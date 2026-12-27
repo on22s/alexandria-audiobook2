@@ -13,6 +13,7 @@ from speaker_traits import (get_persona_state_targets, get_persona_state_entries
                             get_persona_state_chunk_indices)
 from tests import test_state_personas as fixtures
 from tests.test_state_personas import state_script
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class StateEvidenceRegressionTests(unittest.TestCase):
@@ -216,10 +217,10 @@ class StateApiCandidateRegressionTests(unittest.TestCase):
             _, path, targets = self.fixture(directory, stack)
             config = json.loads(path.read_text()); config['NARRATOR'] = {'ready': True}
             config['ARTHUR']['version_timeline'] = [{'from_index': t['from_entry'], 'version_id': t['version_id']} for t in targets]
-            stack.enter_context(patch.object(editor, 'DATA_DIR', directory))
-            stack.enter_context(patch.object(editor, 'SCRIPT_PATH', str(Path(directory, 'annotated_script.json'))))
-            stack.enter_context(patch.object(editor, 'project_manager', ProjectManager(directory)))
-            schedule = stack.enter_context(patch.object(editor, 'schedule_claimed_background_task'))
+            stack.enter_context(patch_family(get_editor_family(), 'DATA_DIR', directory))
+            stack.enter_context(patch_family(get_editor_family(), 'SCRIPT_PATH', str(Path(directory, 'annotated_script.json'))))
+            stack.enter_context(patch_family(get_editor_family(), 'project_manager', ProjectManager(directory)))
+            schedule = stack.enter_context(patch_family(get_editor_family(), 'schedule_claimed_background_task'))
             app = FastAPI(); app.include_router(editor.router)
             client = stack.enter_context(TestClient(app))
             for root_ready, states_ready, expected in ((False, True, 200), (True, False, 409)):

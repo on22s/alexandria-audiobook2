@@ -11,6 +11,7 @@ from unittest.mock import patch
 from fastapi import BackgroundTasks
 from routers import editor
 from tests.test_chapter_export import _project
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class M4bCancellationTests(unittest.TestCase):
@@ -26,7 +27,7 @@ class M4bCancellationTests(unittest.TestCase):
             captured.update(kwargs)
             return False, 'Export cancelled'
         with patch.dict(editor.process_state, {'m4b_export': state}), \
-                patch.object(editor, 'schedule_claimed_background_task', side_effect=schedule), \
+                patch_family(get_editor_family(), 'schedule_claimed_background_task', side_effect=schedule), \
                 patch.object(editor.project_manager, 'merge_m4b', side_effect=merge):
             asyncio.run(editor.merge_m4b_endpoint(editor.M4bExportRequest(), BackgroundTasks()))
             queued[0]()
@@ -53,7 +54,7 @@ class M4bCancellationTests(unittest.TestCase):
                 self.assertTrue(release.wait(3))
                 return load(**kwargs)
             self.assertEqual(400, client.post('/api/merge_m4b/cancel').status_code)
-            with patch.object(editor, 'project_manager', pm), patch.object(pm, '_load_chunks_with_audio', side_effect=held_load):
+            with patch_family(get_editor_family(), 'project_manager', pm), patch.object(pm, '_load_chunks_with_audio', side_effect=held_load):
                 worker = threading.Thread(target=lambda: responses.append(client.post('/api/merge_m4b', json={})))
                 worker.start()
                 try:

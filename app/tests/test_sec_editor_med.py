@@ -20,6 +20,7 @@ from project import ProjectManager
 from routers import editor, scripts_library, system
 from tests.test_chunk_lock_journal_safety import editor_http_fixture
 from tests.test_readalong_r2 import _FixtureMixin
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class _FailingReadStream(io.BytesIO):
@@ -71,9 +72,9 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
                     patch.object(scripts_library, "M4B_PATH", str(root / "cloned_audiobook.m4b")), \
                     patch.object(scripts_library, "CHUNKS_PATH", str(root / "chunks.json")), \
                     patch.object(core, "project_manager", manager), \
-                    patch.object(editor, "DATA_DIR", tmp), \
-                    patch.object(editor, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                    patch.object(editor, "project_manager", manager), \
+                    patch_family(get_editor_family(), "DATA_DIR", tmp), \
+                    patch_family(get_editor_family(), "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                    patch_family(get_editor_family(), "project_manager", manager), \
                     TestClient(app, raise_server_exceptions=False) as client:
                 loaded = client.post("/api/scripts/load", json={"name": "synthetic_book"})
                 self.assertEqual(200, loaded.status_code, loaded.text)
@@ -110,7 +111,7 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
         from task_ownership import acquire_task_lease
         with tempfile.TemporaryDirectory() as shared_tmp:
             with patch.object(core, "DATA_DIR", shared_tmp), \
-                    patch.object(editor, "DATA_DIR", shared_tmp), \
+                    patch_family(get_editor_family(), "DATA_DIR", shared_tmp), \
                     patch.object(scripts_library, "DATA_DIR", shared_tmp):
                 with acquire_task_lease(core.DATA_DIR, "audio", ["audio"]):
                     self.test_3591_take_snapshot_action_after_script_load_with_absent_chunks_does_not_leak_path()
@@ -132,9 +133,9 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
             ])
             app = self._editor_app()
             with patch.object(core, "DATA_DIR", tmp), \
-                    patch.object(editor, "DATA_DIR", tmp), \
-                    patch.object(editor, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                    patch.object(editor, "project_manager", manager), \
+                    patch_family(get_editor_family(), "DATA_DIR", tmp), \
+                    patch_family(get_editor_family(), "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                    patch_family(get_editor_family(), "project_manager", manager), \
                     TestClient(app, raise_server_exceptions=False) as client:
                 token = books.get_book_operation_token(tmp)
                 captured = client.post(
@@ -174,9 +175,9 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
             app = self._editor_app()
 
             with patch.object(core, "DATA_DIR", tmp), \
-                    patch.object(editor, "DATA_DIR", tmp), \
-                    patch.object(editor, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                    patch.object(editor, "project_manager", manager), \
+                    patch_family(get_editor_family(), "DATA_DIR", tmp), \
+                    patch_family(get_editor_family(), "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                    patch_family(get_editor_family(), "project_manager", manager), \
                     TestClient(app, raise_server_exceptions=False) as client:
                 # 1. POST /api/take_snapshots/action
                 with patch.object(manager, "_get_saved_chunks_locked", side_effect=perm_error), \
@@ -326,10 +327,10 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
             cap = self._qwen_ready_capability(with_runtime=False)
             report = {"ok": True, "snapshot": "snap-1"}
             pref = {"timing_mode": "qwen", "timing_device": "cpu", "timing_language": None}
-            with patch.object(editor, "_ensure_editor_integrity_locked", return_value=(report, [])), \
-                    patch.object(editor, "is_source_integrity_admitted", return_value=True), \
-                    patch.object(editor, "_get_readalong_book_token", return_value="a" * 64), \
-                    patch.object(editor, "_get_readaloud_timing_preference", return_value=pref), \
+            with patch_family(get_editor_family(), "_ensure_editor_integrity_locked", return_value=(report, [])), \
+                    patch_family(get_editor_family(), "is_source_integrity_admitted", return_value=True), \
+                    patch_family(get_editor_family(), "_get_readalong_book_token", return_value="a" * 64), \
+                    patch_family(get_editor_family(), "_get_readaloud_timing_preference", return_value=pref), \
                     patch.object(core, "is_task_running", return_value=False), \
                     patch.object(qwen_runtime, "get_qwen_capability", return_value=cap), \
                     TestClient(app, raise_server_exceptions=False) as client:
@@ -403,10 +404,10 @@ class SecEditorMedTests(_FixtureMixin, unittest.TestCase):
             cap = self._qwen_ready_capability(with_runtime=True)
             report = {"ok": True, "snapshot": "snap-1"}
             pref = {"timing_mode": "qwen", "timing_device": "cpu", "timing_language": None}
-            with patch.object(editor, "_ensure_editor_integrity_locked", return_value=(report, [])), \
-                    patch.object(editor, "is_source_integrity_admitted", return_value=True), \
-                    patch.object(editor, "_get_readalong_book_token", return_value="a" * 64), \
-                    patch.object(editor, "_get_readaloud_timing_preference", return_value=pref), \
+            with patch_family(get_editor_family(), "_ensure_editor_integrity_locked", return_value=(report, [])), \
+                    patch_family(get_editor_family(), "is_source_integrity_admitted", return_value=True), \
+                    patch_family(get_editor_family(), "_get_readalong_book_token", return_value="a" * 64), \
+                    patch_family(get_editor_family(), "_get_readaloud_timing_preference", return_value=pref), \
                     patch.object(core, "is_task_running", return_value=False), \
                     patch.object(qwen_runtime, "get_qwen_capability", return_value=cap), \
                     TestClient(app, raise_server_exceptions=False) as client:

@@ -32,6 +32,8 @@ from routers import editor
 from routers import script as script_router
 from routers import scripts_library
 from tests.test_readalong_r4 import _make_source_epub_nested
+from tests.refactor_patch_helpers import get_editor_family, patch_family
+from tests.refactor_patch_helpers import patch_target
 
 CHAPTER_TEXTS = ["Chapter One", "Hello synthetic world.", "Second paragraph here.",
                  "Quoted line here.", "First list item."]
@@ -518,7 +520,7 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             files = [state, root / "chunks.json", self.only_retained_upload(root),
                      root / "readaloud.epub", root / "readaloud.receipt.json",
                      *root.rglob("*.wav")]
-            with self.editor_data_dir(root), patch.object(editor, "SCRIPT_PATH",
+            with self.editor_data_dir(root), patch_family(get_editor_family(), "SCRIPT_PATH",
                                                         str(root / "annotated_script.json")):
                 for contents in (b"{", b'{"active_book_id":"one","active_book_id":"two"}'):
                     with self.subTest(contents=contents):
@@ -1325,7 +1327,7 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             uploads = Path(core.UPLOADS_DIR)
             canonical = self.only_retained_upload(root)
             with self.editor_data_dir(root), \
-                    patch.object(editor, "_get_readaloud_timing_preference",
+                    patch_family(get_editor_family(), "_get_readaloud_timing_preference",
                                  return_value={"timing_mode": "auto",
                                                "timing_device": "auto",
                                                "timing_language": None}), \
@@ -1405,7 +1407,7 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                         return verified
 
                     with self.editor_data_dir(root), \
-                            patch.object(editor, "_get_readaloud_timing_preference",
+                            patch_family(get_editor_family(), "_get_readaloud_timing_preference",
                                          return_value={"timing_mode": "auto",
                                                        "timing_device": "auto",
                                                        "timing_language": None}), \
@@ -1527,7 +1529,7 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                           "dtype": "float16", "languages": ["English"]}
             policy = {"timing_mode": "qwen", "device": "cpu"}
             with self.editor_data_dir(root), \
-                    patch.object(editor, "_get_readaloud_timing_preference",
+                    patch_family(get_editor_family(), "_get_readaloud_timing_preference",
                                  return_value={"timing_mode": "auto",
                                                "timing_device": "auto",
                                                "timing_language": None}), \
@@ -1586,13 +1588,13 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                                    ("SCRIPTS_DIR", scripts), ("SCRIPT_PATH", active),
                                    ("VOICE_CONFIG_PATH", voice)):
                     if hasattr(module, key):
-                        stack.enter_context(patch.object(module, key, str(value)))
+                        stack.enter_context(patch_target(module, key, str(value)))
             for module in (scripts_library, core):
-                stack.enter_context(patch.object(module, "process_state", {}))
+                stack.enter_context(patch_target(module, "process_state", {}))
                 for key, name in (("AUDIOBOOK_PATH", "book.mp3"), ("M4B_PATH", "book.m4b"),
                                   ("CHUNKS_PATH", "chunks.json")):
                     if hasattr(module, key):
-                        stack.enter_context(patch.object(module, key, str(root / name)))
+                        stack.enter_context(patch_target(module, key, str(root / name)))
             yield root, api, _make_source_epub_nested()
 
     def edit_active_script(self, root):
@@ -1654,15 +1656,15 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
     @contextlib.contextmanager
     def editor_data_dir(self, root):
         root = Path(root)
-        with patch.object(editor, "DATA_DIR", str(root)), \
-                patch.object(editor, "UPLOADS_DIR", str(root / "uploads")), \
-                patch.object(editor, "SCRIPTS_DIR", str(root / "scripts")), \
-                patch.object(editor, "ROOT_DIR", str(root)), \
-                patch.object(editor, "AUDIOBOOK_PATH",
+        with patch_family(get_editor_family(), "DATA_DIR", str(root)), \
+                patch_family(get_editor_family(), "UPLOADS_DIR", str(root / "uploads")), \
+                patch_family(get_editor_family(), "SCRIPTS_DIR", str(root / "scripts")), \
+                patch_family(get_editor_family(), "ROOT_DIR", str(root)), \
+                patch_family(get_editor_family(), "AUDIOBOOK_PATH",
                              str(root / "cloned_audiobook.mp3")), \
-                patch.object(editor, "project_manager",
+                patch_family(get_editor_family(), "project_manager",
                              ProjectManager(str(root))), \
-                patch.object(editor, "process_state", {}):
+                patch_family(get_editor_family(), "process_state", {}):
             yield
 
     def bind_saved_script(self, root):

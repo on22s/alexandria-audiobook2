@@ -8,6 +8,7 @@ from unittest.mock import patch
 from fastapi import HTTPException
 from project import ProjectManager
 from routers import editor
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 
@@ -18,7 +19,7 @@ class BatchEUndoTests(unittest.TestCase):
             root = Path(folder)
             manager = ProjectManager(folder)
             manager.save_chunks([{'id': index, 'speaker': 'SYNTHETIC', 'text': f'Synthetic sentence {index}.', 'status': 'pending'} for index in range(5)])
-            with patch.object(editor, 'project_manager', manager), patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), patch.object(editor, '_deleted_chunk_receipts', {}):
+            with patch_family(get_editor_family(), 'project_manager', manager), patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), patch.object(editor, '_deleted_chunk_receipts', {}):
                 deleted, _, token = editor.apply_chunk_deletion(1)
                 rows = manager.load_chunks()
                 rows[0]['text'] = 'SYNTHETIC incompatible edit.'
@@ -35,7 +36,7 @@ class BatchEUndoTests(unittest.TestCase):
             manager = ProjectManager(folder)
             manager.save_chunks([{'id': index, 'speaker': 'SYNTHETIC', 'text': f'Synthetic sentence {index}.', 'status': 'pending'} for index in range(5)])
             original = manager.load_chunks()
-            with patch.object(editor, 'project_manager', manager), patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), patch.object(editor, '_deleted_chunk_receipts', {}):
+            with patch_family(get_editor_family(), 'project_manager', manager), patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), patch.object(editor, '_deleted_chunk_receipts', {}):
                 first, _, first_token = editor.apply_chunk_deletion(1)
                 second, _, second_token = editor.apply_chunk_deletion(2)
                 with patch.object(editor.time, 'monotonic', return_value=editor._deleted_chunk_receipts[first_token]['created'] + 120):
@@ -54,7 +55,7 @@ class BatchEUndoTests(unittest.TestCase):
                 manager.save_chunks([{'id': index, 'speaker': 'SYNTHETIC', 'text': f'Synthetic {index}.'} for index in range(3)])
                 state = {'active_book_id': 'synthetic-a', 'book_generation': 'generation-a'}
                 (root / 'state.json').write_text(json.dumps(state))
-                with patch.object(editor, 'project_manager', manager), patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), patch.object(editor, '_deleted_chunk_receipts', {}):
+                with patch_family(get_editor_family(), 'project_manager', manager), patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), patch.object(editor, '_deleted_chunk_receipts', {}):
                     deleted, _, token = editor.apply_chunk_deletion(1)
                     if change == 'expiry':
                         editor._deleted_chunk_receipts[token]['created'] -= 1801
@@ -72,7 +73,7 @@ class BatchEUndoTests(unittest.TestCase):
             root = Path(folder)
             manager = ProjectManager(folder)
             manager.save_chunks([{'id': index, 'speaker': 'SYNTHETIC', 'text': f'Synthetic {index}.'} for index in range(5)])
-            with patch.object(editor, 'project_manager', manager), patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), patch.object(editor, '_deleted_chunk_receipts', {}):
+            with patch_family(get_editor_family(), 'project_manager', manager), patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), patch.object(editor, '_deleted_chunk_receipts', {}):
                 first, _, first_token = editor.apply_chunk_deletion(1)
                 second, _, second_token = editor.apply_chunk_deletion(2)
                 before = (root / 'chunks.json').read_bytes()

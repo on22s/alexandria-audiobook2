@@ -18,6 +18,7 @@ from tests.export_staging_assertions import delivery_names
 from tests.test_support import get_deep_json_array
 import soundfile as sf
 from fastapi import HTTPException
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -525,8 +526,8 @@ class RouteTests(unittest.TestCase):
             voices = os.path.join(tmp, "voice_config.json")
             Path(script).write_text(json.dumps([{"speaker": "Hero"}, {"speaker": "NARRATOR"}]), encoding="utf-8")
             Path(voices).write_text(json.dumps({"Hero": {"ready": True}}), encoding="utf-8")
-            with patch.object(editor_module, "SCRIPT_PATH", script), \
-                 patch.object(editor_module, "DATA_DIR", tmp), \
+            with patch_family(get_editor_family(), "SCRIPT_PATH", script), \
+                 patch_family(get_editor_family(), "DATA_DIR", tmp), \
                  patch.object(editor_module, "claim_gpu_task"):
                 with self.assertRaises(HTTPException) as ctx:
                     asyncio.run(editor_module.export_chapters(
@@ -543,7 +544,7 @@ class RouteTests(unittest.TestCase):
             editor_module.ChapterExportRequest(padding=7)
 
     def test_zip_404s_when_nothing_is_exported_and_serves_only_listed_files(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(editor_module, "DATA_DIR", tmp):
+        with tempfile.TemporaryDirectory() as tmp, patch_family(get_editor_family(), "DATA_DIR", tmp):
             with self.assertRaises(HTTPException) as ctx:
                 asyncio.run(editor_module.download_chapters_zip())
             self.assertEqual(404, ctx.exception.status_code)
@@ -608,12 +609,12 @@ class DeferredExportCancelTests(unittest.TestCase):
             task_data = stack.enter_context(tempfile.TemporaryDirectory())
             stack.enter_context(patch.object(core, "DATA_DIR", task_data))
             stack.enter_context(patch.object(core, "process_state", state))
-            stack.enter_context(patch.object(editor_module, "process_state", state))
+            stack.enter_context(patch_family(get_editor_family(), "process_state", state))
             stack.enter_context(patch.object(core, "_gpu_leases", {}))
             stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))
-            stack.enter_context(patch.object(editor_module, "project_manager", pm))
-            stack.enter_context(patch.object(editor_module, "DATA_DIR", tmp))
-            stack.enter_context(patch.object(editor_module, "SCRIPT_PATH", pm.script_path))
+            stack.enter_context(patch_family(get_editor_family(), "project_manager", pm))
+            stack.enter_context(patch_family(get_editor_family(), "DATA_DIR", tmp))
+            stack.enter_context(patch_family(get_editor_family(), "SCRIPT_PATH", pm.script_path))
             background = BackgroundTasks()
             if chapter:
                 response = asyncio.run(editor_module.export_chapters(
@@ -806,7 +807,7 @@ class MalformedChapterManifestTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         app = FastAPI()
         app.include_router(editor_module.router)
-        with tempfile.TemporaryDirectory() as tmp, patch.object(editor_module, "DATA_DIR", tmp), TestClient(app) as client:
+        with tempfile.TemporaryDirectory() as tmp, patch_family(get_editor_family(), "DATA_DIR", tmp), TestClient(app) as client:
             output = Path(tmp, CHAPTER_EXPORT_DIR)
             output.mkdir()
             for name in ("01 - Chapter 1.wav", "02 - Chapter 2.wav"):

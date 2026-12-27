@@ -24,6 +24,8 @@ import signal
 import sys
 import threading
 import time
+from contextlib import ExitStack
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 import unittest
 from unittest.mock import patch
 
@@ -141,6 +143,7 @@ class JobsStateMachine(RuleBasedStateMachine):
         super().__init__()
         self.session: IsolatedAppSession | None = None
         self.patches: list = []
+        self.editor_patch_stack = ExitStack()
         self.bg_threads: list[threading.Thread] = []
         self.script_running = False
         self.script_paused = False
@@ -204,6 +207,7 @@ class JobsStateMachine(RuleBasedStateMachine):
         for p in reversed(self.patches):
             p.stop()
         self.patches.clear()
+        self.editor_patch_stack.close()
         if self.session is not None:
             self.session.close()
             self.session = None
@@ -212,6 +216,8 @@ class JobsStateMachine(RuleBasedStateMachine):
         for p in reversed(self.patches):
             p.stop()
         self.patches.clear()
+        self.editor_patch_stack.close()
+        self.editor_patch_stack = ExitStack()
 
         def fake_build_command(*_args, **_kwargs):
             self.script_seq += 1
@@ -281,10 +287,11 @@ class JobsStateMachine(RuleBasedStateMachine):
 
         p1 = patch.object(script_router, "build_generate_script_command", side_effect=fake_build_command)
         p2 = patch.object(script_router, "register_claimed_background_task", side_effect=threaded_register)
-        p3 = patch.object(editor_router, "register_claimed_background_task", side_effect=threaded_register)
+        self.editor_patch_stack.enter_context(
+            patch_family(get_editor_family(), "register_claimed_background_task", side_effect=threaded_register))
         p4 = patch.object(self.session.manager, "generate_chunks_parallel", side_effect=fake_generate_chunks_parallel)
         p5 = patch.object(core, "start_claimed_task_thread", side_effect=tracked_start_thread)
-        for p in (p1, p2, p3, p4, p5):
+        for p in (p1, p2, p4, p5):
             p.start()
             self.patches.append(p)
 

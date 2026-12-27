@@ -20,6 +20,7 @@ import numpy as np
 import soundfile as sf
 
 from project import CHAPTER_EXPORT_DIR, ProjectManager, build_chapter_filenames, get_chapter_selection
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class ChapterBookNumberingTests(unittest.TestCase):
@@ -119,9 +120,9 @@ class ChapterBookNumberingTests(unittest.TestCase):
             self.assertEqual([(c['index'] + 1, c['title']) for c in editor_chapters if c['index'] == 2],
                              [(row['number'], row['title']) for row in exported])
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, 'project_manager', manager), \
-                    patch.object(editor, 'validate_export_readiness', return_value=None), \
-                    patch.object(editor, 'schedule_claimed_background_task'):
+            with patch_family(get_editor_family(), 'project_manager', manager), \
+                    patch_family(get_editor_family(), 'validate_export_readiness', return_value=None), \
+                    patch_family(get_editor_family(), 'schedule_claimed_background_task'):
                 client = TestClient(app)
                 refused = client.post('/api/export_chapters', json={'format': 'wav', 'chapters': [1]})
                 self.assertEqual(422, refused.status_code, refused.text)

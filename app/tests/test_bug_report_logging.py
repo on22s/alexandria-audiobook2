@@ -19,6 +19,7 @@ import core
 import utils
 import review_startup
 from tests import hypothesis_profile  # noqa: F401 - activate the shared CI profile
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 SECRET = "SECRET_SENTINEL_7654321"
@@ -322,7 +323,7 @@ class BugReportLoggingTests(unittest.TestCase):
 
         with (TestClient(application) as client,
               patch.object(script, 'DATA_DIR', str(self.root)),
-              patch.object(editor, 'AUDIOBOOK_PATH', str(audio)),
+              patch_family(get_editor_family(), 'AUDIOBOOK_PATH', str(audio)),
               patch.object(voicelab, 'DATA_DIR', str(self.root)),
               patch.dict(voicelab.VOICELAB_DEFAULTS, {'zips_dir': str(default_zips)}),
               patch.object(voicelab, '_load_voicelab_config', return_value={'zips_dir': str(default_zips)}) as config):

@@ -21,6 +21,7 @@ from routers import lora, pronunciation_panel as panel, script, voice_design, vo
 from tests import test_voice_library_transactions as transactions
 from tests.test_delivery_clip_design import DESCRIPTION, SAMPLE, design_book
 from utils import file_lock
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 def short_lock(path, **kwargs):
@@ -734,7 +735,7 @@ class BookFaultRouteTests(unittest.TestCase):
     def test_chunk_edit(self):
         for fault, status, detail in ((books.BookTransactionError, 500, books.BookTransactionError.DETAIL),
                                       (RecursionError, 409, books.BOOK_STORAGE_FAILURE_DETAIL)):
-            with self.subTest(fault=fault), patch.object(editor, 'ensure_book_state', side_effect=fault('private')):
+            with self.subTest(fault=fault), patch_family(get_editor_family(), 'ensure_book_state', side_effect=fault('private')):
                 self.assert_fault(lambda: editor._apply_chunk_edit(self.fail), status, detail)
 
     def test_markup_preview(self):
@@ -749,8 +750,8 @@ class BookFaultRouteTests(unittest.TestCase):
     def test_idle_audio_cancel(self):
         for fault, status, detail in ((TimeoutError, 409, books.BOOK_STATE_BUSY_DETAIL),
                                       (RecursionError, 409, books.BOOK_STORAGE_FAILURE_DETAIL)):
-            with self.subTest(fault=fault), patch.object(editor, 'process_state', {}), \
-                    patch.object(editor, 'ensure_startup_recovery', side_effect=fault('private')):
+            with self.subTest(fault=fault), patch_family(get_editor_family(), 'process_state', {}), \
+                    patch_family(get_editor_family(), 'ensure_startup_recovery', side_effect=fault('private')):
                 self.assert_fault(editor._apply_audio_cancel, status, detail)
 
     def test_saved_mutation_admission(self):

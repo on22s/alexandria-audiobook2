@@ -10,6 +10,7 @@ from fastapi import BackgroundTasks,FastAPI,HTTPException
 from fastapi.testclient import TestClient
 import core
 from routers import script
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class TaskClaimOwnershipTests(unittest.TestCase):
@@ -157,7 +158,7 @@ class TaskClaimOwnershipTests(unittest.TestCase):
             manager.load_chunks.return_value=[{'text':'alpha beta'}]
             manager.chunks_path = str(Path(tmp) / 'chunks.json')
             manager.read_saved_chunk_rows.side_effect = FileNotFoundError(manager.chunks_path)
-            with patch.object(script,'SCRIPT_PATH',str(path)),patch.object(script,'process_state',self.state),patch.object(editor,'DATA_DIR',tmp),patch.object(editor,'SCRIPT_PATH',str(path)),patch.object(editor,'process_state',self.state),patch.object(editor,'project_manager',manager),patch.object(script,'run_process') as run,TestClient(app,raise_server_exceptions=False) as client:
+            with patch.object(script,'SCRIPT_PATH',str(path)),patch.object(script,'process_state',self.state),patch_family(get_editor_family(),'DATA_DIR',tmp),patch_family(get_editor_family(),'SCRIPT_PATH',str(path)),patch_family(get_editor_family(),'process_state',self.state),patch_family(get_editor_family(),'project_manager',manager),patch.object(script,'run_process') as run,TestClient(app,raise_server_exceptions=False) as client:
                 for url,name in (('/api/merge','audio'),('/api/export_audacity','audacity_export'),('/api/find_nicknames','nicknames'),('/api/review_script','review')):
                     with self.subTest(url=url):
                         with patch.object(BackgroundTasks,'add_task',side_effect=RuntimeError('registration rejected')):

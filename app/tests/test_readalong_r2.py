@@ -15,12 +15,14 @@ import os
 import shutil
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
 from pydub import AudioSegment
 
 from project import ProjectManager
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 def _clip(tmp, name, frames=4800):
@@ -85,15 +87,16 @@ class _FixtureMixin:
             _setup_book(tmp)
         manager = ProjectManager(tmp)
         patches = [
-            patch.object(editor, "DATA_DIR", tmp),
-            patch.object(editor, "SCRIPT_PATH", str(Path(tmp) / "annotated_script.json")),
-            patch.object(editor, "AUDIOBOOK_PATH", str(Path(tmp) / "cloned_audiobook.mp3")),
-            patch.object(editor, "project_manager", manager),
+            patch_family(get_editor_family(), "DATA_DIR", tmp),
+            patch_family(get_editor_family(), "SCRIPT_PATH", str(Path(tmp) / "annotated_script.json")),
+            patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(Path(tmp) / "cloned_audiobook.mp3")),
+            patch_family(get_editor_family(), "project_manager", manager),
             patch.object(core, "DATA_DIR", tmp),
         ]
+        stack = ExitStack()
+        self.addCleanup(stack.close)
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
+            stack.enter_context(item)
         for name in ("readalong_sidecar", "readaloud_epub"):
             editor.process_state[name].update({"running": False, "cancel": False,
                                                "result": None, "logs": []})
@@ -468,14 +471,15 @@ class ReadalongR2RouteTests(unittest.TestCase):
         app.include_router(script_module.router)
         patches = [
             patch("core.DATA_DIR", tmp),
-            patch.object(editor_module, "DATA_DIR", tmp),
-            patch.object(editor_module, "SCRIPT_PATH", str(Path(tmp) / "annotated_script.json")),
-            patch.object(editor_module, "AUDIOBOOK_PATH", str(Path(tmp) / "cloned_audiobook.mp3")),
-            patch.object(editor_module, "project_manager", manager),
+            patch_family(get_editor_family(), "DATA_DIR", tmp),
+            patch_family(get_editor_family(), "SCRIPT_PATH", str(Path(tmp) / "annotated_script.json")),
+            patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(Path(tmp) / "cloned_audiobook.mp3")),
+            patch_family(get_editor_family(), "project_manager", manager),
         ]
+        stack = ExitStack()
+        self.addCleanup(stack.close)
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
+            stack.enter_context(item)
 
         import core
         blocker = core.reserve_background_task("readalong_sidecar", cpu_only=True)

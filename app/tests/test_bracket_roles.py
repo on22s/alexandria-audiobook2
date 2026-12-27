@@ -39,6 +39,8 @@ from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _
 from three_pass_generate import validate_three_pass_checkpoint
 from utils import atomic_json_write
 from tests.test_support import HANG_SECONDS, get_deep_json_array
+from tests.refactor_patch_helpers import get_editor_family, patch_family
+from tests.refactor_patch_helpers import patch_target
 
 GOLDEN = Path(__file__).parent / "fixtures" / "bracket_roles_default_golden.json"
 ALL_SPEECH = dict.fromkeys(br.BRACKET_SHAPES, "speech")
@@ -949,7 +951,7 @@ class StorageApiTests(unittest.TestCase):
                                        (core, "_task_claims", {}), (core, "_gpu_leases", {}),
                                        (core, "DATA_DIR", str(self.root)),
                                        (script, "CONFIG_PATH", str(self.root / "config.json"))):
-                stack.enter_context(patch.object(owner, name, value))
+                stack.enter_context(patch_target(owner, name, value))
             stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))
             stack.enter_context(patch.object(script, "get_active_book_id", return_value="book"))
             stack.enter_context(patch.object(script, "build_generate_script_command", side_effect=build))
@@ -1036,7 +1038,7 @@ class BatchTests(unittest.TestCase):
                     (script, "DATA_DIR", str(data)), (scripts_library, "DATA_DIR", str(data)),
                     (core, "RUN_HISTORY_DIR", str(root / "run_history")),
                     (core, "API_LOG_DIR", str(root / "api-logs"))):
-                stack.enter_context(patch.object(owner, name, value))
+                stack.enter_context(patch_target(owner, name, value))
             stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))
             stack.enter_context(patch.object(script, "three_pass_refusal", return_value=None))
             stack.enter_context(patch.object(script, "load_app_config", return_value={}))
@@ -1191,7 +1193,7 @@ class BatchOutputTests(unittest.TestCase):
             for owner in (core, script, scripts_library):
                 for name, value in paths.items():
                     if hasattr(owner, name):
-                        stack.enter_context(patch.object(owner, name, str(value)))
+                        stack.enter_context(patch_target(owner, name, str(value)))
             for key in ("AUDIOBOOK_PATH", "M4B_PATH", "CHUNKS_PATH"):
                 stack.enter_context(patch.object(scripts_library, key, str(
                     root / Path(getattr(scripts_library, key)).name)))
@@ -1201,7 +1203,7 @@ class BatchOutputTests(unittest.TestCase):
                     (core, "_task_claims", {}), (core, "_gpu_leases", {}),
                     (core, "RUN_HISTORY_DIR", str(root / "run_history")),
                     (core, "API_LOG_DIR", str(root / "api-logs"))):
-                stack.enter_context(patch.object(owner, name, value))
+                stack.enter_context(patch_target(owner, name, value))
 
             def stream(command, *args, **kwargs):
                 if any(name in " ".join(command) for name in failing):
@@ -1536,7 +1538,7 @@ class HtmlContextTests(unittest.TestCase):
                     rows, _ = support.run_book("auto", source, reply, bracket_roles=self.ROLES)
                 request.assert_called_once()
                 self.assertEqual(["SYSTEM", "NARRATOR"], [r["speaker"] for r in rows[:2]])
-                with tempfile.TemporaryDirectory() as root, patch.object(editor, "SCRIPT_PATH", Path(root) / "book.json"):
+                with tempfile.TemporaryDirectory() as root, patch_family(get_editor_family(), "SCRIPT_PATH", Path(root) / "book.json"):
                     atomic_json_write(rows, editor.SCRIPT_PATH)
                     views = editor._get_editor_chunk_views(group_into_chunks(rows), "book")
                 for view, reading in zip(views[:2], ("story", "html"), strict=True):
@@ -1679,7 +1681,7 @@ class HtmlContextTests(unittest.TestCase):
                 {"text": "<Menu>", "speaker": "DANA", "html_choice": dict(choice, origin="other")}]
         chunks = group_into_chunks(rows)
         self.assertEqual("First. Second.", chunks[0]["text"])
-        with tempfile.TemporaryDirectory() as root, patch.object(editor, "SCRIPT_PATH", Path(root) / "book.json"):
+        with tempfile.TemporaryDirectory() as root, patch_family(get_editor_family(), "SCRIPT_PATH", Path(root) / "book.json"):
             atomic_json_write(rows, editor.SCRIPT_PATH)
             views = editor._get_editor_chunk_views(chunks, "book")
         self.assertEqual([None, None, dict(choice, speaker="MARA"),
@@ -1695,7 +1697,7 @@ class HtmlContextTests(unittest.TestCase):
             with self.subTest(prior=prior), tempfile.TemporaryDirectory() as root:
                 manager = ProjectManager(root)
                 atomic_json_write(rows, manager.script_path)
-                with patch.object(editor, "SCRIPT_PATH", manager.script_path), patch.object(editor, "project_manager", manager):
+                with patch_family(get_editor_family(), "SCRIPT_PATH", manager.script_path), patch_family(get_editor_family(), "project_manager", manager):
                     chunks = manager.load_chunks()
                     if prior is not None:
                         chunks[0]["source_entry_indices"] = prior
@@ -1721,8 +1723,7 @@ class HtmlContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             manager = ProjectManager(root)
             atomic_json_write(rows, manager.script_path)
-            with patch.object(editor, "SCRIPT_PATH", manager.script_path), patch.object(
-                    editor, "project_manager", manager):
+            with patch_family(get_editor_family(), "SCRIPT_PATH", manager.script_path), patch_family(get_editor_family(), "project_manager", manager):
                 chunks = manager.load_chunks()
                 uid = chunks[0]["uid"]
                 token = books.get_book_operation_token(root)
@@ -1745,8 +1746,7 @@ class HtmlContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             manager = ProjectManager(root)
             atomic_json_write(rows, manager.script_path)
-            with patch.object(editor, "SCRIPT_PATH", manager.script_path), patch.object(
-                    editor, "project_manager", manager):
+            with patch_family(get_editor_family(), "SCRIPT_PATH", manager.script_path), patch_family(get_editor_family(), "project_manager", manager):
                 first, second = manager.load_chunks()
                 self.assertNotIn("source_entry_indices", second)
                 self.assertNotIn("html_choice", editor._get_editor_chunk_views([second], "book")[0])
@@ -1764,8 +1764,7 @@ class HtmlContextTests(unittest.TestCase):
             with self.subTest(removed=removed), tempfile.TemporaryDirectory() as root:
                 manager = ProjectManager(root)
                 atomic_json_write(rows, manager.script_path)
-                with patch.object(editor, "SCRIPT_PATH", manager.script_path), patch.object(
-                        editor, "project_manager", manager):
+                with patch_family(get_editor_family(), "SCRIPT_PATH", manager.script_path), patch_family(get_editor_family(), "project_manager", manager):
                     chunks = manager.load_chunks()
                     uid = chunks[removed]["uid"]
                     token = books.get_book_operation_token(root)
@@ -1797,8 +1796,7 @@ class HtmlContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             manager = ProjectManager(root)
             atomic_json_write(rows, manager.script_path)
-            with patch.object(editor, "SCRIPT_PATH", manager.script_path), patch.object(
-                    editor, "project_manager", manager):
+            with patch_family(get_editor_family(), "SCRIPT_PATH", manager.script_path), patch_family(get_editor_family(), "project_manager", manager):
                 chunks = manager.load_chunks()
                 token = books.get_book_operation_token(root)
                 def edit(index, text):
@@ -1820,7 +1818,7 @@ class HtmlContextTests(unittest.TestCase):
         rows = [{"text": "First.", "speaker": "MARA", "html_choice": {"model": "story", "role": "speech"}},
                 {"text": "Prose.", "speaker": "MARA"},
                 {"text": "Last.", "speaker": "MARA", "html_choice": {"model": "html", "role": "system"}}]
-        with tempfile.TemporaryDirectory() as root, patch.object(editor, "SCRIPT_PATH", Path(root) / "book.json"):
+        with tempfile.TemporaryDirectory() as root, patch_family(get_editor_family(), "SCRIPT_PATH", Path(root) / "book.json"):
             atomic_json_write(rows, editor.SCRIPT_PATH)
             for mapped in (True, False):
                 chunks = group_into_chunks(rows, include_source_indices=mapped)
@@ -1839,7 +1837,7 @@ class HtmlContextTests(unittest.TestCase):
                 + '"I will not go back there. Not for them. Not for anyone in that house." He left.')
         rows = [{"text": text, "speaker": "NARRATOR", "html_choice": {"model": "html", "role": "speech"}},
                 {"text": "Other.", "speaker": "MARA"}]
-        with tempfile.TemporaryDirectory() as root, patch.object(editor, "SCRIPT_PATH", Path(root) / "book.json"):
+        with tempfile.TemporaryDirectory() as root, patch_family(get_editor_family(), "SCRIPT_PATH", Path(root) / "book.json"):
             atomic_json_write(rows, editor.SCRIPT_PATH)
             layouts = get_active_html_choices(editor.SCRIPT_PATH)
             for keep_together in (True, False):
@@ -1870,7 +1868,7 @@ class HtmlContextTests(unittest.TestCase):
         """An edit must not go ahead before the readings are bound to their rows."""
         from project import group_into_chunks
         rows = [{"text": "Ready.", "speaker": "MARA", "html_choice": {"model": "html", "role": "speech"}}]
-        with tempfile.TemporaryDirectory() as root, patch.object(editor, "SCRIPT_PATH", Path(root) / "book.json"):
+        with tempfile.TemporaryDirectory() as root, patch_family(get_editor_family(), "SCRIPT_PATH", Path(root) / "book.json"):
             Path(editor.SCRIPT_PATH).write_bytes(json.dumps(rows).encode()[:-1] + b"," + get_deep_json_array() + b"]")
             view, = editor._get_editor_chunk_views(group_into_chunks(rows), "book")
             self.assertEqual("Ready.", view["text"])
@@ -1883,7 +1881,7 @@ class HtmlContextTests(unittest.TestCase):
         from project import group_into_chunks
         rows = [{"text": "It was─a lamp.", "speaker": "NARRATOR", "html_choice": {"model": "html", "role": "speech"}},
                 {"text": "Other.", "speaker": "MARA"}]
-        with tempfile.TemporaryDirectory() as root, patch.object(editor, "SCRIPT_PATH", Path(root) / "book.json"):
+        with tempfile.TemporaryDirectory() as root, patch_family(get_editor_family(), "SCRIPT_PATH", Path(root) / "book.json"):
             atomic_json_write(rows, editor.SCRIPT_PATH)
             for contextual, flags in ((True, [True, False]), (False, [True, True, False])):
                 for mapped in (True, False):
@@ -1899,7 +1897,7 @@ class HtmlContextTests(unittest.TestCase):
                        {"text": line, "speaker": "SYSTEM", "html_choice": {"model": "story", "role": "system"}},
                        {"text": "<audio muted>", "speaker": "NARRATOR", "html_choice": {"model": "html", "role": "speech"}}]
         chunks = group_into_chunks(script_rows)
-        with tempfile.TemporaryDirectory() as root, patch.object(editor, "SCRIPT_PATH", Path(root) / "book.json"):
+        with tempfile.TemporaryDirectory() as root, patch_family(get_editor_family(), "SCRIPT_PATH", Path(root) / "book.json"):
             atomic_json_write(script_rows, editor.SCRIPT_PATH)
             views = editor._get_editor_chunk_views(chunks, "book")
             self.assertNotIn("html_choice", views[0])

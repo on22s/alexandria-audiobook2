@@ -1,5 +1,6 @@
 """Audiobookshelf routes: secret storage, server-bound preview/send, and status (#1727)."""
 import asyncio
+import contextlib
 import errno
 import hashlib
 import json
@@ -23,6 +24,7 @@ from routers import editor
 from tests.test_audiobookshelf_delivery import FakeKeyring, RawAbsServer
 from tests.test_support import get_deep_json_array
 import audiobookshelf_delivery as delivery
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class UnreadableKeyring(FakeKeyring):
@@ -79,13 +81,13 @@ class AbsRouteTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def _client(self):
-        return TestClient(self.app), patch.object(editor, 'DATA_DIR', self.data_dir), \
+        return TestClient(self.app), patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), \
             patch.object(delivery, '_get_keyring', return_value=self.fake)
 
     def _flow_patches(self):
         import export_quality_session
         return [
-            patch.object(editor, '_abs_book_check', lambda token: None),
+            patch_family(get_editor_family(), '_abs_book_check', lambda token: None),
             patch.object(delivery, 'get_report_for_export', return_value=self.report),
             patch.object(export_quality_session, 'get_export_input_revision',
                          return_value={'revision': 'rev_1', 'scope': 'full'}),
@@ -99,7 +101,7 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_config_stores_key_in_credential_store_only(self):
         client, patch_dir, patch_keyring = self._client()
-        with patch_dir, patch_keyring, client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             response = client.post('/api/abs/config',
                                    json={'base_url': self.base, 'api_key': 'route-secret'})
             self.assertEqual(200, response.status_code)
@@ -120,7 +122,7 @@ class AbsRouteTests(unittest.TestCase):
         delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
         keyring = UnreadableKeyring()
         client, patch_dir, _ = self._client()
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=keyring), client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=keyring), client:
             response = client.get('/api/abs/config')
             self.assertEqual(200, response.status_code, response.text)
             body = response.json()
@@ -135,7 +137,7 @@ class AbsRouteTests(unittest.TestCase):
     def test_config_read_names_an_insecure_key_store_and_keeps_settings(self):
         delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
         client, patch_dir, _ = self._client()
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=InsecureKeyring()), client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=InsecureKeyring()), client:
             response = client.get('/api/abs/config')
             self.assertEqual(200, response.status_code, response.text)
             body = response.json()
@@ -149,7 +151,7 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_save_config_names_an_insecure_key_store_and_keeps_the_saved_settings(self):
         client, patch_dir, _ = self._client()
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=InsecureKeyring()), client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=InsecureKeyring()), client:
             response = client.post('/api/abs/config', json={
                 'base_url': self.base, 'library_id': 'lib_1', 'folder_id': 'fol_1'})
             self.assertEqual(200, response.status_code, response.text)
@@ -164,7 +166,7 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_save_config_with_a_key_still_refuses_an_insecure_key_store(self):
         client, patch_dir, _ = self._client()
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=InsecureKeyring()), client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=InsecureKeyring()), client:
             response = client.post('/api/abs/config',
                                    json={'base_url': self.base, 'api_key': 'route-secret'})
             self.assertEqual(503, response.status_code, response.text)
@@ -177,7 +179,7 @@ class AbsRouteTests(unittest.TestCase):
     def test_deep_server_config_is_not_reported_as_unconfigured(self):
         path = Path(self.data_dir, delivery.CONFIG_NAME)
         client, patch_dir, patch_keyring = self._client()
-        with patch_dir, patch_keyring, client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             self.assertIsNone(client.get('/api/abs/config').json()['base_url'])
             valid = json.dumps({'base_url': self.base}).encode()
             before = valid[:-1] + b',"extra":' + get_deep_json_array() + b'}'
@@ -194,14 +196,14 @@ class AbsRouteTests(unittest.TestCase):
         Path(self.data_dir, delivery.CONFIG_NAME).write_text(
             json.dumps({'base_url': 'not-a-url'}), encoding='utf-8')
         client, patch_dir, patch_keyring = self._client()
-        with patch_dir, patch_keyring, client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             response = client.get('/api/abs/config')
             self.assertEqual(400, response.status_code, response.text)
 
     def test_save_config_keeps_the_saved_settings_when_the_key_store_cannot_be_read(self):
         keyring = UnreadableKeyring()
         client, patch_dir, _ = self._client()
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=keyring), client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=keyring), client:
             response = client.post('/api/abs/config', json={
                 'base_url': self.base, 'library_id': 'lib_1', 'folder_id': 'fol_1'})
             self.assertEqual(200, response.status_code, response.text)
@@ -217,7 +219,7 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_save_config_with_a_key_still_refuses_when_the_key_store_fails(self):
         client, patch_dir, _ = self._client()
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), client:
             response = client.post('/api/abs/config',
                                    json={'base_url': self.base, 'api_key': 'route-secret'})
             self.assertEqual(503, response.status_code, response.text)
@@ -228,7 +230,7 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_config_refuses_credential_in_url(self):
         client, patch_dir, patch_keyring = self._client()
-        with patch_dir, patch_keyring, client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             response = client.post('/api/abs/config',
                                    json={'base_url': 'http://user:pass@host:13378',
                                          'api_key': 'route-secret'})
@@ -237,7 +239,7 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_routes_return_400_for_malformed_ipv6_control_chars_userinfo_and_bad_ports(self):
         client = TestClient(self.app, raise_server_exceptions=False)
-        with patch.object(editor, 'DATA_DIR', self.data_dir), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), \
                 patch.object(delivery, '_get_keyring', return_value=self.fake), client:
             for bad_query in (
                 'http://%5B',
@@ -273,7 +275,7 @@ class AbsRouteTests(unittest.TestCase):
             saved = client.post('/api/abs/config',
                                 json={'base_url': self.base, 'api_key': 'route-secret'})
             self.assertEqual(200, saved.status_code, saved.text)
-            with patch.object(editor, '_abs_book_check', lambda token: None):
+            with patch_family(get_editor_family(), '_abs_book_check', lambda token: None):
                 preview_body = dict(self._preview_body(), base_url='http://[')
                 preview_resp = client.post('/api/abs/preview', json=preview_body)
                 self.assertEqual(400, preview_resp.status_code, preview_resp.text)
@@ -284,7 +286,7 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_routes_accept_valid_loopback_ipv6_and_https_prefix_urls(self):
         client, patch_dir, patch_keyring = self._client()
-        with patch_dir, patch_keyring, client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             for valid_url in (
                 'http://localhost:13378',
                 'http://127.0.0.1:13378',
@@ -298,7 +300,7 @@ class AbsRouteTests(unittest.TestCase):
                     self.assertEqual(valid_url, response.json()['base_url'])
     def test_save_config_failure_does_not_leave_orphan_api_key(self):
         client, patch_dir, patch_keyring = self._client()
-        with patch_dir, patch_keyring, client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             for field, message in (
                 ('library_id', 'Invalid library_id.'),
                 ('folder_id', 'Invalid folder_id.'),
@@ -326,7 +328,7 @@ class AbsRouteTests(unittest.TestCase):
         before_bytes = config_file.read_bytes()
         other_base = 'http://127.0.0.1:65534'
         client, patch_dir, patch_keyring = self._client()
-        with patch_dir, patch_keyring, client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             for target_base in (self.base, other_base):
                 with self.subTest(target_base=target_base):
                     with patch.object(delivery, 'save_server_config',
@@ -349,7 +351,7 @@ class AbsRouteTests(unittest.TestCase):
         self.fake.set_password(delivery.CREDENTIAL_SERVICE, self.base, 'prior-secret')
         other_base = 'http://127.0.0.1:65534'
         client = TestClient(self.app, raise_server_exceptions=False)
-        with patch.object(editor, 'DATA_DIR', self.data_dir), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), \
                 patch.object(delivery, '_get_keyring', return_value=self.fake), client:
             for target_base in (self.base, other_base):
                 with self.subTest(target_base=target_base):
@@ -382,7 +384,7 @@ class AbsRouteTests(unittest.TestCase):
         for name, keyring_obj, key_error, expected_status in cases:
             with self.subTest(case=name):
                 client = TestClient(self.app, raise_server_exceptions=False)
-                with patch.object(editor, 'DATA_DIR', self.data_dir), \
+                with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), \
                         patch.object(delivery, '_get_keyring', return_value=keyring_obj), client:
                     if key_error is None:
                         response = client.post('/api/abs/config', json={
@@ -423,7 +425,7 @@ class AbsRouteTests(unittest.TestCase):
             replace_calls.append((src, dst))
             return real_replace(src, dst)
 
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
                 patch.object(os, 'replace', side_effect=spy_replace), client:
             response = client.post('/api/abs/config', json={
                 'base_url': new_base,
@@ -442,7 +444,7 @@ class AbsRouteTests(unittest.TestCase):
 
         # Rolling back a previously absent config file ignores FileNotFoundError cleanly.
         config_file.unlink()
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
                 patch.object(delivery, 'save_server_config', return_value={'base_url': new_base}), client:
             response = client.post('/api/abs/config', json={
                 'base_url': new_base,
@@ -463,7 +465,7 @@ class AbsRouteTests(unittest.TestCase):
             return real_replace(src, dst)
 
         client, patch_dir, _ = self._client()
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
                 patch.object(os, 'replace', side_effect=fail_rollback_replace), \
                 self.assertLogs(editor.logger, level='WARNING') as rollback_logs, client:
             response = client.post('/api/abs/config', json={
@@ -493,7 +495,7 @@ class AbsRouteTests(unittest.TestCase):
                 raise OSError('simulated-temp-cleanup-detail')
             return real_unlink(path)
 
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
                 patch.object(os, 'replace', side_effect=fail_rollback_replace), \
                 patch.object(os, 'unlink', side_effect=fail_temp_unlink), \
                 self.assertLogs(editor.logger, level='WARNING') as cleanup_logs, client:
@@ -518,7 +520,7 @@ class AbsRouteTests(unittest.TestCase):
             return real_replace(src, dst)
 
         delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
                 patch.object(os, 'replace', side_effect=fail_rollback_unexpected):
             req = editor.AbsConfigRequest(
                 base_url=new_base, api_key='route-secret', library_id='lib_2', folder_id='fol_2')
@@ -529,7 +531,7 @@ class AbsRouteTests(unittest.TestCase):
 
         # DeliveryError with status 400 preserves 400 and __cause__ when rollback fails.
         original_error = delivery.DeliveryError('Key rejected.', 400)
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=self.fake), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=self.fake), \
                 patch.object(delivery, 'save_api_key', side_effect=original_error), \
                 patch.object(os, 'replace', side_effect=fail_rollback_replace), \
                 self.assertLogs(editor.logger, level='WARNING'):
@@ -545,7 +547,7 @@ class AbsRouteTests(unittest.TestCase):
 
         # Absent prior config file: unlink failure warns and says new settings could not be removed.
         Path(self.data_dir, delivery.CONFIG_NAME).unlink()
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
                 patch.object(os, 'unlink',
                              side_effect=PermissionError(errno.EACCES, 'simulated-unlink-detail')), \
                 self.assertLogs(editor.logger, level='WARNING') as unlink_logs, client:
@@ -563,7 +565,7 @@ class AbsRouteTests(unittest.TestCase):
 
         # Non-DeliveryError from save_api_key still propagates even when rollback fails.
         delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=self.fake), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=self.fake), \
                 patch.object(delivery, 'save_api_key', side_effect=RuntimeError('unexpected-key-crash')), \
                 patch.object(os, 'replace', side_effect=fail_rollback_replace), \
                 self.assertLogs(editor.logger, level='WARNING'):
@@ -578,7 +580,7 @@ class AbsRouteTests(unittest.TestCase):
 
         cfg_path = Path(self.data_dir, delivery.CONFIG_NAME)
         before_bytes = cfg_path.read_bytes()
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=self.fake), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=self.fake), \
                 patch.object(delivery, 'save_api_key', side_effect=_AbortSave('abort')):
             req = editor.AbsConfigRequest(
                 base_url=new_base, api_key='route-secret', library_id='lib_2', folder_id='fol_2')
@@ -587,7 +589,7 @@ class AbsRouteTests(unittest.TestCase):
         self.assertEqual(before_bytes, cfg_path.read_bytes())
 
         cfg_path.unlink()
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=self.fake), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=self.fake), \
                 patch.object(delivery, 'save_api_key', side_effect=_AbortSave('abort')):
             req = editor.AbsConfigRequest(
                 base_url=new_base, api_key='route-secret', library_id='lib_2', folder_id='fol_2')
@@ -612,7 +614,7 @@ class AbsRouteTests(unittest.TestCase):
                     raise AssertionError('os.open should not run when lstat rejects non-regular file')
                 return real_open_guard(path, flags, *args, **kwargs)
 
-            with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+            with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
                     patch.object(os, 'open', side_effect=forbid_cfg_open), \
                     self.assertLogs(editor.logger, level='WARNING') as sym_logs, client:
                 response = client.post('/api/abs/config', json={
@@ -627,7 +629,7 @@ class AbsRouteTests(unittest.TestCase):
             self.assertEqual(b'external-content-do-not-copy', outside.read_bytes())
             self.assertNotIn('external-content-do-not-copy', '\n'.join(sym_logs.output))
             # Following the recovery hint replaces the symlink, then saving with a key succeeds.
-            with patch_dir, patch_keyring, client:
+            with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
                 recovered = client.post('/api/abs/config', json={'base_url': new_base})
                 self.assertEqual(200, recovered.status_code, recovered.text)
                 self.assertFalse(cfg_path.is_symlink())
@@ -643,7 +645,7 @@ class AbsRouteTests(unittest.TestCase):
 
         # Dangling symlink: refused and preserved intact.
         os.symlink(os.path.join(self.data_dir, 'missing-target.json'), str(cfg_path))
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
                 self.assertLogs(editor.logger, level='WARNING'), client:
             response = client.post('/api/abs/config', json={
                 'base_url': new_base, 'api_key': 'route-secret',
@@ -655,7 +657,7 @@ class AbsRouteTests(unittest.TestCase):
 
         # Directory at config_path: invalid URL still returns 400; valid URL refuses with 503.
         cfg_path.mkdir()
-        with patch_dir, patch_keyring, client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             bad = client.post('/api/abs/config', json={
                 'base_url': 'http://example.com:13378', 'api_key': 'route-secret',
             })
@@ -671,7 +673,7 @@ class AbsRouteTests(unittest.TestCase):
         # FIFO (named pipe) on POSIX: invalid URL returns 400; valid URL refuses without blocking.
         if hasattr(os, 'mkfifo'):
             os.mkfifo(str(cfg_path))
-            with patch_dir, patch_keyring, client:
+            with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
                 bad = client.post('/api/abs/config', json={
                     'base_url': 'http://example.com:13378', 'api_key': 'route-secret',
                 })
@@ -685,7 +687,7 @@ class AbsRouteTests(unittest.TestCase):
 
         # Oversized regular file: refused before modifying disk or keyring.
         cfg_path.write_bytes(b'x' * (editor._MAX_ABS_CONFIG_BYTES + 1))
-        with patch_dir, patch_keyring, self.assertLogs(editor.logger, level='WARNING') as size_logs, client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, self.assertLogs(editor.logger, level='WARNING') as size_logs, client:
             refused = client.post('/api/abs/config', json={
                 'base_url': new_base, 'api_key': 'route-secret',
             })
@@ -709,7 +711,7 @@ class AbsRouteTests(unittest.TestCase):
             return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink,
                                    st.st_uid, st.st_gid, 10, st.st_atime, st.st_mtime, st.st_ctime))
 
-        with patch_dir, patch_keyring, patch.object(os, 'open', side_effect=spy_open), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, patch.object(os, 'open', side_effect=spy_open), \
                 patch.object(os, 'fstat', side_effect=small_size_fstat), \
                 self.assertLogs(editor.logger, level='WARNING'), client:
             refused = client.post('/api/abs/config', json={
@@ -737,7 +739,7 @@ class AbsRouteTests(unittest.TestCase):
             return os.stat_result((stat.S_IFIFO | 0o600, st.st_ino, st.st_dev, st.st_nlink,
                                    st.st_uid, st.st_gid, 0, st.st_atime, st.st_mtime, st.st_ctime))
 
-        with patch_dir, patch_keyring, patch.object(os, 'fstat', side_effect=fifo_fstat), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, patch.object(os, 'fstat', side_effect=fifo_fstat), \
                 patch.object(os, 'close', side_effect=spy_close), \
                 self.assertLogs(editor.logger, level='WARNING'), client:
             refused = client.post('/api/abs/config', json={
@@ -754,7 +756,7 @@ class AbsRouteTests(unittest.TestCase):
                 raise perm_error
             return real_open(path, flags, *args, **kwargs)
 
-        with patch_dir, patch_keyring, patch.object(os, 'open', side_effect=fail_snapshot_open), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, patch.object(os, 'open', side_effect=fail_snapshot_open), \
                 self.assertLogs(editor.logger, level='WARNING') as perm_logs:
             req = editor.AbsConfigRequest(base_url=new_base, api_key='route-secret')
             with self.assertRaises(HTTPException) as perm_ctx:
@@ -767,8 +769,8 @@ class AbsRouteTests(unittest.TestCase):
 
         # Exact _MAX_ABS_CONFIG_BYTES boundary succeeds (not rejected by >=).
         exact_bytes = cfg_path.read_bytes()
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
-                patch.object(editor, '_MAX_ABS_CONFIG_BYTES', len(exact_bytes)), client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                patch_family(get_editor_family(), '_MAX_ABS_CONFIG_BYTES', len(exact_bytes)), client:
             response = client.post('/api/abs/config', json={
                 'base_url': new_base, 'api_key': 'route-secret', 'library_id': 'lib_2',
             })
@@ -790,10 +792,10 @@ class AbsRouteTests(unittest.TestCase):
                 raise FileNotFoundError(errno.ENOENT, 'vanished')
             return real_open(path, flags, *args, **kwargs)
 
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
                 patch.object(os, 'lstat', side_effect=real_lstat), \
                 patch.object(os, 'open', side_effect=vanish_on_open), \
-                patch.object(editor, '_sync_abs_config_dir', side_effect=spy_unlink_sync), client:
+                patch_family(get_editor_family(), '_sync_abs_config_dir', side_effect=spy_unlink_sync), client:
             response = client.post('/api/abs/config', json={
                 'base_url': new_base, 'api_key': 'route-secret', 'library_id': 'lib_2',
             })
@@ -826,7 +828,7 @@ class AbsRouteTests(unittest.TestCase):
                 rollback_reg_fsyncs.append(fd)
             return real_fsync(fd)
 
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
                 patch.object(delivery, 'save_server_config', side_effect=track_save_cfg), \
                 patch.object(os, 'fsync', side_effect=fsync_dir_einval), client:
             response = client.post('/api/abs/config', json={
@@ -849,8 +851,8 @@ class AbsRouteTests(unittest.TestCase):
             return real_sync(directory)
 
         try:
-            with patch.object(editor, 'DATA_DIR', ''), \
-                    patch.object(editor, '_sync_abs_config_dir', side_effect=spy_sync), \
+            with patch_family(get_editor_family(), 'DATA_DIR', ''), \
+                    patch_family(get_editor_family(), '_sync_abs_config_dir', side_effect=spy_sync), \
                     patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), client:
                 response = client.post('/api/abs/config', json={
                     'base_url': new_base, 'api_key': 'route-secret', 'library_id': 'lib_2',
@@ -885,7 +887,7 @@ class AbsRouteTests(unittest.TestCase):
                     return real_replace(src, dst)
 
                 client, patch_dir, _ = self._client()
-                with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
                         patch.object(os, 'replace', side_effect=replace), \
                         patch.multiple(delivery, **state), client:
                     response = client.post('/api/abs/config', json={
@@ -918,7 +920,7 @@ class AbsRouteTests(unittest.TestCase):
                     return real_replace(src, dst)
 
                 client, patch_dir, _ = self._client()
-                with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+                with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
                         patch.object(os, 'replace', side_effect=replace), \
                         patch.object(editor.time, 'sleep', side_effect=sleeps.append), client:
                     response = client.post('/api/abs/config', json={
@@ -942,7 +944,7 @@ class AbsRouteTests(unittest.TestCase):
             return real_replace(src, dst)
 
         client, patch_dir, _ = self._client()
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
                 patch.object(os, 'replace', side_effect=always_locked), \
                 patch.object(editor.time, 'sleep', side_effect=exhausted_sleeps.append), \
                 self.assertLogs(editor.logger, level='WARNING'), client:
@@ -966,7 +968,7 @@ class AbsRouteTests(unittest.TestCase):
             return real_replace(src, dst)
 
         delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch.object(delivery, '_get_keyring', return_value=UnwritableKeyring()), \
                 patch.object(os, 'replace', side_effect=other_error), \
                 patch.object(editor.time, 'sleep', side_effect=other_sleeps.append), \
                 self.assertLogs(editor.logger, level='WARNING'), client:
@@ -979,7 +981,7 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_save_config_valid_variants_keep_existing_behavior(self):
         client, patch_dir, patch_keyring = self._client()
-        with patch_dir, patch_keyring, client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             # Save with trailing slash and padded key: canonical URL stored in config and keyring.
             with patch.object(delivery, 'save_api_key', wraps=delivery.save_api_key) as save_key_spy:
                 saved = client.post('/api/abs/config', json={
@@ -1036,7 +1038,8 @@ class AbsRouteTests(unittest.TestCase):
 
         # Write-only keyring: save_api_key succeeds, read-back fails with 503 -> 200 with key_store.
         write_only = UnreadableKeyring()
-        with patch_dir, patch.object(delivery, '_get_keyring', return_value=write_only), client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), \
+                patch.object(delivery, '_get_keyring', return_value=write_only), client:
             saved_wo = client.post('/api/abs/config', json={
                 'base_url': self.base,
                 'api_key': 'write-only-secret',
@@ -1084,7 +1087,7 @@ class AbsRouteTests(unittest.TestCase):
                 base_url=self.base, api_key=None,
                 library_id='lib_winner', folder_id='fol_winner'))
 
-        with patch.object(editor, 'DATA_DIR', self.data_dir), \
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), \
                 patch.object(delivery, '_get_keyring', return_value=self.fake), \
                 patch.object(delivery, 'save_server_config', side_effect=gated_save_server_config), \
                 patch.object(delivery, 'save_api_key', side_effect=blocking_failed_save_api_key):
@@ -1111,7 +1114,7 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_libraries_listing_uses_stored_key(self):
         client, patch_dir, patch_keyring = self._client()
-        with patch_dir, patch_keyring, client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             client.post('/api/abs/config',
                         json={'base_url': self.base, 'api_key': 'route-secret'})
             response = client.get('/api/abs/libraries')
@@ -1124,11 +1127,12 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_full_preview_send_deliveries_flow(self):
         client, patch_dir, patch_keyring = self._client()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
         patches = self._flow_patches()
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
-        with patch_dir, patch_keyring, client:
+            stack.enter_context(item)
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             saved = client.post('/api/abs/config',
                                 json={'base_url': self.base, 'api_key': 'route-secret'})
             self.assertEqual(200, saved.status_code)
@@ -1170,11 +1174,12 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_preview_rejects_server_mismatch(self):
         client, patch_dir, patch_keyring = self._client()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
         patches = self._flow_patches()
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
-        with patch_dir, patch_keyring, client:
+            stack.enter_context(item)
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             client.post('/api/abs/config', json={'base_url': self.base, 'api_key': 'route-secret'})
             wrong = dict(self._preview_body())
             wrong['base_url'] = 'http://127.0.0.1:65534'
@@ -1183,11 +1188,12 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_preview_rejects_unknown_library_before_upload(self):
         client, patch_dir, patch_keyring = self._client()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
         patches = self._flow_patches()
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
-        with patch_dir, patch_keyring, client:
+            stack.enter_context(item)
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             client.post('/api/abs/config', json={'base_url': self.base, 'api_key': 'route-secret'})
             body = dict(self._preview_body())
             body['library_id'] = 'lib_missing'
@@ -1199,11 +1205,12 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_send_requires_right_to_share(self):
         client, patch_dir, patch_keyring = self._client()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
         patches = self._flow_patches()
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
-        with patch_dir, patch_keyring, client:
+            stack.enter_context(item)
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             client.post('/api/abs/config', json={'base_url': self.base, 'api_key': 'route-secret'})
             preview = client.post('/api/abs/preview', json=self._preview_body())
             body = dict(self._preview_body())
@@ -1214,11 +1221,12 @@ class AbsRouteTests(unittest.TestCase):
     def test_send_unknown_stays_unknown_after_reconcile(self):
         self.server.mode = 'server-error'
         client, patch_dir, patch_keyring = self._client()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
         patches = self._flow_patches()
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
-        with patch_dir, patch_keyring, client:
+            stack.enter_context(item)
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             client.post('/api/abs/config', json={'base_url': self.base, 'api_key': 'route-secret'})
             preview = client.post('/api/abs/preview', json=self._preview_body())
             body = dict(self._preview_body())
@@ -1239,11 +1247,12 @@ class AbsRouteTests(unittest.TestCase):
     def test_discard_requires_confirmation_and_releases_unknown(self):
         self.server.mode = 'server-error'
         client, patch_dir, patch_keyring = self._client()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
         patches = self._flow_patches()
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
-        with patch_dir, patch_keyring, client:
+            stack.enter_context(item)
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             client.post('/api/abs/config', json={'base_url': self.base, 'api_key': 'route-secret'})
             preview = client.post('/api/abs/preview', json=self._preview_body())
             body = dict(self._preview_body())
@@ -1284,7 +1293,7 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_discard_refuses_missing_and_non_unknown_records(self):
         client, patch_dir, patch_keyring = self._client()
-        with patch_dir, patch_keyring, client:
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             missing = client.post('/api/abs/discard',
                                   json={'delivery_id': 'no-such-entry', 'confirm': True})
             self.assertEqual(404, missing.status_code, missing.text)
@@ -1302,22 +1311,24 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_cancel_without_active_upload_is_safe(self):
         client, patch_dir, patch_keyring = self._client()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
         patches = self._flow_patches()
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
-        with patch_dir, patch_keyring, client:
+            stack.enter_context(item)
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             response = client.post('/api/abs/cancel', json={'preview_id': 'no-such-preview'})
             self.assertEqual(200, response.status_code)
             self.assertFalse(response.json()['cancelling'])
 
     def test_unexpected_fields_rejected(self):
         client, patch_dir, patch_keyring = self._client()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
         patches = self._flow_patches()
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
-        with patch_dir, patch_keyring, client:
+            stack.enter_context(item)
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             client.post('/api/abs/config', json={'base_url': self.base, 'api_key': 'route-secret'})
             body = dict(self._preview_body())
             body['unexpected_field'] = 'boom'
@@ -1326,11 +1337,12 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_config_rejects_nonstring_api_key_without_echo(self):
         client, patch_dir, patch_keyring = self._client()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
         patches = self._flow_patches()
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
-        with patch_dir, patch_keyring, client:
+            stack.enter_context(item)
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             for malicious in ({'token': 'supersecretvalue'}, ['secret', 'abc'], 12345):
                 response = client.post('/api/abs/config',
                                        json={'base_url': self.base, 'api_key': malicious})
@@ -1341,11 +1353,12 @@ class AbsRouteTests(unittest.TestCase):
 
     def test_full_preview_send_uses_real_parsed_file(self):
         client, patch_dir, patch_keyring = self._client()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
         patches = self._flow_patches()
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
-        with patch_dir, patch_keyring, client:
+            stack.enter_context(item)
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             client.post('/api/abs/config', json={'base_url': self.base, 'api_key': 'route-secret'})
             preview = client.post('/api/abs/preview', json=self._preview_body())
             self.assertEqual(200, preview.status_code, preview.text)
@@ -1367,11 +1380,12 @@ class AbsRouteTests(unittest.TestCase):
     def test_reconcile_promotes_on_exact_bytes_via_api(self):
         self.server.mode = 'server-error'
         client, patch_dir, patch_keyring = self._client()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
         patches = self._flow_patches()
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
-        with patch_dir, patch_keyring, client:
+            stack.enter_context(item)
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             client.post('/api/abs/config', json={'base_url': self.base, 'api_key': 'route-secret'})
             preview = client.post('/api/abs/preview', json=self._preview_body())
             body = dict(self._preview_body())
@@ -1409,11 +1423,12 @@ class AbsRouteTests(unittest.TestCase):
         # as sent; only an explicit verify with exact server bytes promotes.
         self.server.mode = 'accepted-no-persist'
         client, patch_dir, patch_keyring = self._client()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
         patches = self._flow_patches()
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
-        with patch_dir, patch_keyring, client:
+            stack.enter_context(item)
+        with patch_family(get_editor_family(), 'DATA_DIR', self.data_dir), patch_keyring, client:
             client.post('/api/abs/config', json={'base_url': self.base, 'api_key': 'route-secret'})
             preview = client.post('/api/abs/preview', json=self._preview_body())
             self.assertEqual(200, preview.status_code, preview.text)
@@ -1471,9 +1486,9 @@ class AbsConfigAsyncRouteTests(unittest.IsolatedAsyncioTestCase):
         self.data_dir = self.directory.name
         self.base = 'http://127.0.0.1:13378'
         delivery.save_server_config(self.data_dir, self.base, 'lib_1', 'fol_1')
-        data_patch = patch.object(editor, 'DATA_DIR', self.data_dir)
-        data_patch.start()
-        self.addCleanup(data_patch.stop)
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch_family(get_editor_family(), 'DATA_DIR', self.data_dir))
         application = FastAPI()
         application.include_router(editor.router)
 
@@ -1594,7 +1609,7 @@ class AbsConfigPropertyTests(unittest.TestCase):
             )
 
             patches = [
-                patch.object(editor, 'DATA_DIR', data_dir),
+                patch_family(get_editor_family(), 'DATA_DIR', data_dir),
                 patch.object(delivery, '_get_keyring', return_value=fake_keyring),
                 patch.multiple(
                     delivery,
@@ -1624,8 +1639,9 @@ class AbsConfigPropertyTests(unittest.TestCase):
                     side_effect=_PropertyAbort('abort'),
                 ))
 
+            stack = contextlib.ExitStack()
             for item in patches:
-                item.start()
+                stack.enter_context(item)
             try:
                 if failure_kind == 'config_oserror':
                     with self.assertRaises(OSError):
@@ -1658,8 +1674,7 @@ class AbsConfigPropertyTests(unittest.TestCase):
                 if has_ended_upload and failure_kind.startswith('key_'):
                     self.assertFalse(delivery.cancel_preview_upload('pv_ended'))
             finally:
-                for item in reversed(patches):
-                    item.stop()
+                stack.close()
 
 
 if __name__ == '__main__':

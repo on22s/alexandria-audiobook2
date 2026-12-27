@@ -18,6 +18,7 @@ from routers import editor
 from tests.test_support import use_private_cpu_fixture_lock
 from audio_generation_owner import (AudioGenerationCancelled, get_audio_generation_owner,
                                     ensure_audio_generation_publication)
+from tests.refactor_patch_helpers import patch_target
 
 
 class AudioGenerationCancellationTests(unittest.TestCase):
@@ -45,7 +46,7 @@ class AudioGenerationCancellationTests(unittest.TestCase):
                 (core, '_task_claims', {}), (core, '_gpu_leases', {}), (core, 'DATA_DIR', tmp),
                 (editor, 'DATA_DIR', tmp), (editor, 'SCRIPT_PATH', str(root/'annotated_script.json')),
                 (editor, 'CONFIG_PATH', str(config)), (editor, 'project_manager', manager)):
-                stack.enter_context(patch.object(module, name, value))
+                stack.enter_context(patch_target(module, name, value))
             stack.enter_context(use_private_cpu_fixture_lock())
             stack.enter_context(patch('project._export_audio_segment', side_effect=RuntimeError('force real WAV fallback')))
             try:

@@ -15,6 +15,8 @@ from editor_review_facts import get_editor_review_facts
 from project import ProjectManager
 from routers import editor
 from tests.test_support import use_private_cpu_fixture_lock
+from tests.refactor_patch_helpers import get_editor_family, patch_family
+from tests.refactor_patch_helpers import patch_target
 
 
 class OutlierRouteTests(unittest.TestCase):
@@ -40,7 +42,7 @@ class OutlierRouteTests(unittest.TestCase):
                 (editor, "process_state", self.state), (editor, "project_manager", self.manager),
                 (core, "DATA_DIR", str(self.root)), (core, "_task_claims", {}),
                 (core, "_gpu_leases", {})]:
-            contexts.enter_context(patch.object(target, name, value))
+            contexts.enter_context(patch_target(target, name, value))
         contexts.enter_context(use_private_cpu_fixture_lock())
         self.addCleanup(self.release_claims)
 
@@ -107,10 +109,10 @@ class OutlierRouteTests(unittest.TestCase):
                                'voices_key': editor.get_snapshot_digest({})}
         identity = {'synthetic': 'book'}
         token = editor.get_snapshot_digest(identity)
-        with patch.object(editor, 'SCRIPT_PATH', str(self.root / 'annotated_script.json')), \
-                patch.object(editor, 'get_editor_book_identity', return_value=identity), \
-                patch.object(editor, '_ensure_editor_chunks', return_value=chunks), \
-                patch.object(editor, '_get_editor_chunk_views', return_value=chunks), \
+        with patch_family(get_editor_family(), 'SCRIPT_PATH', str(self.root / 'annotated_script.json')), \
+                patch_family(get_editor_family(), 'get_editor_book_identity', return_value=identity), \
+                patch_family(get_editor_family(), '_ensure_editor_chunks', return_value=chunks), \
+                patch_family(get_editor_family(), '_get_editor_chunk_views', return_value=chunks), \
                 patch.object(editor._editor_poll_snapshots, 'ensure_snapshot',
                     return_value={'book_token': token, 'revision': 'a' * 64}):
             result = editor._get_editor_quality_sync(token)

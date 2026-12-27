@@ -32,6 +32,8 @@ from routers import (editor, script, scripts_library as library,
 from tests import test_narration_markup as markup_fixtures
 import utils
 from utils import file_lock
+from tests.refactor_patch_helpers import get_editor_family, patch_family
+from tests.refactor_patch_helpers import patch_target
 
 
 class ChunkEditLockOrderTests(unittest.TestCase):
@@ -56,10 +58,10 @@ class ChunkEditLockOrderTests(unittest.TestCase):
                 def __exit__(self, *args):
                     return real_gpu.__exit__(*args)
 
-            with patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
-                    patch.object(editor, 'ensure_book_state', side_effect=recording_book), \
-                    patch.object(editor, '_gpu_lock', RecordingGpu()), \
-                    patch.object(editor, 'check_global_gpu_lock'):
+            with patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+                    patch_family(get_editor_family(), 'ensure_book_state', side_effect=recording_book), \
+                    patch_family(get_editor_family(), '_gpu_lock', RecordingGpu()), \
+                    patch_family(get_editor_family(), 'check_global_gpu_lock'):
                 result = editor._apply_chunk_edit(lambda: 'applied')
 
             self.assertEqual('applied', result)
@@ -80,8 +82,8 @@ class ChunkEditLockOrderTests(unittest.TestCase):
                     return 'applied'
 
             with patch.object(books, 'book_operator_locked', side_effect=counting_lock), \
-                    patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
-                    patch.object(editor, 'check_global_gpu_lock'):
+                    patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+                    patch_family(get_editor_family(), 'check_global_gpu_lock'):
                 result = editor._apply_chunk_edit(operation)
 
             self.assertEqual('applied', result)
@@ -122,9 +124,9 @@ class DeletedChunkReceiptsTests(unittest.TestCase):
             original_interval = sys.getswitchinterval()
             sys.setswitchinterval(0.000001)
             try:
-                with patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+                with patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
                         patch.object(editor, '_deleted_chunk_receipts', receipts), \
-                        patch.object(editor, 'get_editor_book_identity', return_value='synthetic-book'):
+                        patch_family(get_editor_family(), 'get_editor_book_identity', return_value='synthetic-book'):
                     threads = [threading.Thread(target=reader, daemon=True) for _ in range(3)]
                     threads += [threading.Thread(target=writer, args=(f'w{tag}',), daemon=True)
                                 for tag in range(3)]
@@ -156,8 +158,8 @@ class DeletedChunkReceiptsTests(unittest.TestCase):
                 def __exit__(self, *args):
                     return real_lock.__exit__(*args)
 
-            with patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
-                    patch.object(editor, 'project_manager', manager), \
+            with patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+                    patch_family(get_editor_family(), 'project_manager', manager), \
                     patch.object(editor, '_deleted_chunk_receipts', {}), \
                     patch.object(editor, '_deleted_chunk_receipts_lock', RecordingLock()):
                 deleted, _chunks, _token = editor.apply_chunk_deletion(1)
@@ -168,7 +170,7 @@ class DeletedChunkReceiptsTests(unittest.TestCase):
 
 class JournalErrorMappingTests(unittest.TestCase):
     def test_lock_timeout_is_a_path_free_409(self):
-        with patch.object(editor, 'ensure_book_state', side_effect=TimeoutError(
+        with patch_family(get_editor_family(), 'ensure_book_state', side_effect=TimeoutError(
                 'Could not acquire file lock on /private/data/.active_book_transaction.json.lock '
                 'within 10 seconds.')):
             with self.assertRaises(HTTPException) as raised:
@@ -178,7 +180,7 @@ class JournalErrorMappingTests(unittest.TestCase):
         self.assertNotIn('/', raised.exception.detail)
 
     def test_damaged_journal_is_a_path_free_500(self):
-        with patch.object(editor, 'ensure_book_state',
+        with patch_family(get_editor_family(), 'ensure_book_state',
                           side_effect=BookTransactionError('Invalid active-book transaction')):
             with self.assertRaises(HTTPException) as raised:
                 editor._apply_chunk_edit(lambda: None)
@@ -239,7 +241,7 @@ def editor_http_fixture(rows=None):
                 (core, 'DATA_DIR', str(root)), (core, 'CONFIG_PATH', str(config)),
                 (core, 'process_state', states), (editor, 'process_state', states),
                 (core, '_task_claims', {}), (core, '_gpu_leases', {})):
-            stack.enter_context(patch.object(obj, name, value))
+            stack.enter_context(patch_target(obj, name, value))
         private_lock = use_private_cpu_fixture_lock()
         private_lock.__enter__()
         stack.callback(private_lock.__exit__, None, None, None)
@@ -273,7 +275,7 @@ class MarkupSharedAdmissionTests(unittest.TestCase):
                 (core, 'DATA_DIR', str(self.root)),
                 (core, 'process_state', states), (editor, 'process_state', states),
                 (core, '_task_claims', {}), (core, '_gpu_leases', {})):
-            self.stack.enter_context(patch.object(obj, name, value))
+            self.stack.enter_context(patch_target(obj, name, value))
         private_lock = use_private_cpu_fixture_lock()
         private_lock.__enter__()
         self.addCleanup(private_lock.__exit__, None, None, None)
@@ -383,7 +385,7 @@ def observe_book_wait(module):
         with real_book(*args, **{**kwargs, 'timeout': wait}) as state:
             yield state
 
-    with patch.object(module, 'ensure_book_state', observed_book):
+    with patch_target(module, 'ensure_book_state', observed_book):
         yield reached
 
 
@@ -478,7 +480,7 @@ class RecoveryClassRouteTests(unittest.TestCase):
                     (script, 'CONFIG_PATH', str(config)),
                     (core, 'process_state', states), (script, 'process_state', states),
                     (core, '_task_claims', {}), (core, '_gpu_leases', {})):
-                stack.enter_context(patch.object(obj, name, value))
+                stack.enter_context(patch_target(obj, name, value))
             stack.enter_context(patch.object(core, 'acquire_gpu_lock', return_value=None))
             stack.enter_context(patch.object(script, 'get_active_reasoning_effort', return_value=None))
             stack.enter_context(patch.object(script, 'three_pass_refusal', return_value=None))
@@ -487,8 +489,8 @@ class RecoveryClassRouteTests(unittest.TestCase):
             yield root, source, state
 
     def _route_refusals(self, root, source):
-        with patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
-                patch.object(editor, 'DATA_DIR', str(root)):
+        with patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+                patch_family(get_editor_family(), 'DATA_DIR', str(root)):
             with self.assertRaises(HTTPException) as edit:
                 editor._apply_chunk_edit(lambda: None)
         with self.assertRaises(HTTPException) as started:
@@ -585,7 +587,7 @@ def bypass_routes_fixture():
             (editor, 'process_state', states), (editor, 'project_manager', pm),
         )
         for obj, name, value in shared:
-            stack.enter_context(patch.object(obj, name, value))
+            stack.enter_context(patch_target(obj, name, value))
         private_lock = use_private_cpu_fixture_lock()
         private_lock.__enter__()
         stack.callback(private_lock.__exit__, None, None, None)
@@ -656,7 +658,7 @@ class SavedBookLoadLockOrderTests(unittest.TestCase):
                 # Give the deliberately paused insert time to finish on a loaded runner.
                 return real_book_state(data_dir, timeout=max(timeout, 3))
 
-            with (patch.object(editor, '_gpu_lock', PausingGpu()),
+            with (patch_family(get_editor_family(), '_gpu_lock', PausingGpu()),
                   patch.object(library, 'ensure_book_state', wait_for_book)):
                 insert_thread = threading.Thread(target=do_insert, daemon=True)
                 load_thread = None
@@ -715,7 +717,7 @@ class JournalFaultBypassRouteTests(unittest.TestCase):
             before = book_artifacts(root)
             for error, detail in cases:
                 with self.subTest(error=type(error).__name__):
-                    with patch.object(editor, 'ensure_book_state', side_effect=error):
+                    with patch_family(get_editor_family(), 'ensure_book_state', side_effect=error):
                         cancel = client.post('/api/cancel_audio')
                     with patch.object(library, 'ensure_book_state', side_effect=error):
                         delete = client.delete('/api/scripts/book_b')
@@ -748,7 +750,7 @@ class CancelLocalClaimRaceTests(unittest.TestCase):
                     yield idle
 
             try:
-                with patch.object(editor, 'ensure_startup_recovery', claiming_startup):
+                with patch_family(get_editor_family(), 'ensure_startup_recovery', claiming_startup):
                     response = client.post('/api/cancel_audio')
                 self.assertEqual(200, response.status_code, response.text)
                 self.assertEqual({'status': 'cancelling'}, response.json())
@@ -788,7 +790,7 @@ class CancelLocalClaimRaceTests(unittest.TestCase):
                 return core.reserve_background_task('audio', cpu_only=True)
 
             with patch.object(task_ownership, '_save_task_resources', save_resources), \
-                    patch.object(editor, 'ensure_startup_recovery', startup_fence):
+                    patch_family(get_editor_family(), 'ensure_startup_recovery', startup_fence):
                 reservation = pool.submit(reserve_audio)
                 cancellation = pool.submit(client.post, '/api/cancel_audio')
                 claim_id = reservation.result(timeout=6)

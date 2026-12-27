@@ -15,6 +15,7 @@ from completed_review_receipt import (get_review_entries_fingerprint,
 from project import ProjectManager
 from routers import scripts_library
 from routers.voices import get_voice_rows
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 ENTRIES = [{'type': 'dialogue', 'speaker': 'ALICE', 'text': 'Synthetic line.'}]
 READY_VOICES = {'ALICE': {'type': 'custom', 'description': 'Synthetic voice'}}
@@ -714,8 +715,8 @@ class CollectionOverviewCompletionTests(unittest.TestCase):
         self._states = None
         from export_quality_session import TASKS
         self._states = {task_name: {} for task_name in TASKS}
-        with patch.object(editor, 'DATA_DIR', str(self.root)), \
-                patch.object(editor, 'SCRIPT_PATH', str(self.root / 'annotated_script.json')):
+        with patch_family(get_editor_family(), 'DATA_DIR', str(self.root)), \
+                patch_family(get_editor_family(), 'SCRIPT_PATH', str(self.root / 'annotated_script.json')):
             attempt = editor.get_export_quality_attempt(None, self._states['audio'])
             attempt.publish(dict(status='verified', file='cloned_audiobook.mp3', skipped_chunks=0,
                                  file_version=get_export_file_version(output)))
@@ -788,8 +789,8 @@ class CollectionOverviewCompletionTests(unittest.TestCase):
                 from export_quality_session import TASKS
                 from routers import editor
                 states = {task_name: {} for task_name in TASKS}
-                with patch.object(editor, 'DATA_DIR', str(root)), \
-                        patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')):
+                with patch_family(get_editor_family(), 'DATA_DIR', str(root)), \
+                        patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')):
                     attempt = editor.get_export_quality_attempt(None, states['audio'])
                     attempt.publish(dict(status='verified', file='cloned_audiobook.mp3', skipped_chunks=0,
                                          file_version=get_export_file_version(output)))
@@ -887,16 +888,16 @@ class CollectionOverviewCompletionTests(unittest.TestCase):
         from export_quality import get_export_file_version
         from routers import editor
         self._build_completed()
-        with patch.object(editor, 'DATA_DIR', str(self.root)), \
-                patch.object(editor, 'SCRIPT_PATH', str(self.root / 'annotated_script.json')):
+        with patch_family(get_editor_family(), 'DATA_DIR', str(self.root)), \
+                patch_family(get_editor_family(), 'SCRIPT_PATH', str(self.root / 'annotated_script.json')):
             running = editor.get_export_quality_attempt(None, self._states['audio'])
         self.assertEqual('in_progress', self._active_row('Whole')['render']['status'])
         running.finish(False, 'Export cancelled')
         row = self._active_row('Whole')
         self.assertEqual('cancelled', row['render']['status'])
         self.assertEqual('cancelled', row['overall'])
-        with patch.object(editor, 'DATA_DIR', str(self.root)), \
-                patch.object(editor, 'SCRIPT_PATH', str(self.root / 'annotated_script.json')):
+        with patch_family(get_editor_family(), 'DATA_DIR', str(self.root)), \
+                patch_family(get_editor_family(), 'SCRIPT_PATH', str(self.root / 'annotated_script.json')):
             failed = editor.get_export_quality_attempt(None, self._states['audio'])
         failed.finish(False, 'boom')
         self.assertEqual('failed', self._active_row('Whole')['render']['status'])
@@ -1045,8 +1046,8 @@ class CollectionOverviewBackendRepairTests(unittest.TestCase):
         output = self.root / 'cloned_audiobook.mp3'
         output.write_bytes(b'synthetic completed export')
         states = {task_name: {} for task_name in TASKS}
-        with patch.object(editor, 'DATA_DIR', str(self.root)), \
-                patch.object(editor, 'SCRIPT_PATH', str(self.root / 'annotated_script.json')):
+        with patch_family(get_editor_family(), 'DATA_DIR', str(self.root)), \
+                patch_family(get_editor_family(), 'SCRIPT_PATH', str(self.root / 'annotated_script.json')):
             attempt = editor.get_export_quality_attempt(None, states['audio'])
             attempt.publish(dict(status='verified', file='cloned_audiobook.mp3',
                                  skipped_chunks=1,
@@ -1172,8 +1173,8 @@ class CollectionOverviewBackendRepairTests(unittest.TestCase):
         m4b = self.root / 'audiobook.m4b'
         m4b.write_bytes(b'synthetic m4b export')
         states = {task_name: {} for task_name in TASKS}
-        with patch.object(editor, 'DATA_DIR', str(self.root)), \
-                patch.object(editor, 'SCRIPT_PATH', str(self.root / 'annotated_script.json')):
+        with patch_family(get_editor_family(), 'DATA_DIR', str(self.root)), \
+                patch_family(get_editor_family(), 'SCRIPT_PATH', str(self.root / 'annotated_script.json')):
             first = editor.get_export_quality_attempt(None, states['audio'])
             first.publish(dict(status='verified', file='cloned_audiobook.mp3',
                                skipped_chunks=0,

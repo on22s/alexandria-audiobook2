@@ -15,6 +15,8 @@ from book_state_transaction import get_book_operation_token
 from project import ProjectManager, get_chunk_generation_requests
 from routers import editor
 from tests import test_saved_book_publication as saved_book_tests
+from tests.refactor_patch_helpers import get_editor_family, patch_family
+from tests.refactor_patch_helpers import patch_target
 
 
 class BookRenderAdmissionTests(unittest.TestCase):
@@ -34,9 +36,9 @@ class BookRenderAdmissionTests(unittest.TestCase):
                     (core, 'process_state', states), (editor, 'process_state', states),
                     (core, '_task_claims', {}), (core, '_gpu_leases', {}),
                     (editor, 'project_manager', pm), (editor, 'SCRIPT_PATH', str(pm.script_path))):
-                stack.enter_context(patch.object(owner, name, value))
+                stack.enter_context(patch_target(owner, name, value))
             stack.enter_context(patch.object(core, 'acquire_gpu_lock', return_value=None))
-            stack.enter_context(patch.object(editor, 'load_app_config', return_value={}))
+            stack.enter_context(patch_family(get_editor_family(), 'load_app_config', return_value={}))
             api = FastAPI()
             api.include_router(editor.router)
             try:
@@ -90,7 +92,7 @@ class BookRenderAdmissionTests(unittest.TestCase):
                 tasks = BackgroundTasks()
                 method = 'generate_chunk_audio' if mode == 'single' else 'generate_chunks_' + ('parallel' if mode == 'parallel' else 'batch')
                 result = (True, 'fixture') if mode == 'single' else {'completed': [1], 'failed': []}
-                with patch.object(editor, helper, side_effect=refuse_switch), patch.object(pm, method, return_value=result) as generation:
+                with patch_family(get_editor_family(), helper, side_effect=refuse_switch), patch.object(pm, method, return_value=result) as generation:
                     if mode == 'single':
                         response = asyncio.run(editor.generate_chunk_endpoint(1, tasks, token, uid))
                     else:
@@ -124,7 +126,7 @@ class BookRenderAdmissionTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'registration refused'):
                 asyncio.run(editor.generate_chunk_endpoint(0, RefusedRegistration()))
             self.assertEqual({}, core._task_claims)
-            with patch.object(editor, 'ensure_audio_generation_requests', side_effect=asyncio.CancelledError):
+            with patch_family(get_editor_family(), 'ensure_audio_generation_requests', side_effect=asyncio.CancelledError):
                 with self.assertRaises(asyncio.CancelledError):
                     asyncio.run(editor.generate_chunk_endpoint(0, BackgroundTasks()))
             self.assertEqual({}, core._task_claims)

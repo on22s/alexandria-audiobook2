@@ -14,6 +14,7 @@ import book_state_transaction as book_transaction
 from project import CHAPTER_EXPORT_DIR
 from routers import editor, scripts_library as library
 from tests.test_support import HANG_SECONDS, book_publication_mutations, intercept_book_publications
+from tests.refactor_patch_helpers import patch_target
 
 
 class SavedBookExportTests(unittest.TestCase):
@@ -41,7 +42,7 @@ class SavedBookExportTests(unittest.TestCase):
             for name, value in (("DATA_DIR", str(self.root)),
                                 ("AUDIOBOOK_PATH", str(self.exports[0])),
                                 ("M4B_PATH", str(self.exports[1]))):
-                self.stack.enter_context(patch.object(module, name, value, create=True))
+                self.stack.enter_context(patch_target(module, name, value, create=True))
         for name, value in (("SCRIPT_PATH", str(self.active)),
                             ("SCRIPTS_DIR", str(self.scripts)),
                             ("VOICE_CONFIG_PATH", str(self.root / "voice_config.json")),

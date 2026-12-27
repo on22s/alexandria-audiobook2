@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 from routers import editor
 
 
@@ -14,8 +15,9 @@ class FinalAudioRestoreTests(unittest.TestCase):
     def test_head_checks_the_real_download_without_transferring_audio(self):
         app = FastAPI()
         app.include_router(editor.router)
-        with tempfile.TemporaryDirectory() as tmp, patch.multiple(
-                editor, DATA_DIR=tmp, AUDIOBOOK_PATH=str(Path(tmp) / 'book.mp3')):
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch_family(get_editor_family(), 'DATA_DIR', tmp), \
+                patch_family(get_editor_family(), 'AUDIOBOOK_PATH', str(Path(tmp) / 'book.mp3')):
             with TestClient(app) as client:
                 self.assertEqual(404, client.head('/api/audiobook').status_code)
                 Path(editor.AUDIOBOOK_PATH).write_bytes(b'existing audiobook bytes')

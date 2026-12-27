@@ -17,6 +17,7 @@ import core
 from routers import editor
 from tests.test_chunk_lock_journal_safety import editor_http_fixture
 from tests.test_readalong_r2 import _FixtureMixin
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class SecErr3Tests(_FixtureMixin, unittest.TestCase):
@@ -101,9 +102,9 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
             err_msg = "Permission denied"
             app = self._app()
             pref = {"timing_mode": "chunk", "timing_device": "cpu", "timing_language": None}
-            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
-                    patch.object(editor, "_require_readalong_identity_current"), \
-                    patch.object(editor, "_get_readaloud_timing_preference", return_value=pref), \
+            with patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(mp3)), \
+                    patch_family(get_editor_family(), "_require_readalong_identity_current"), \
+                    patch_family(get_editor_family(), "_get_readaloud_timing_preference", return_value=pref), \
                     patch.object(publication_source, "get_publication_source_capture", return_value="pub-1"), \
                     patch.object(readalong_export, "get_validated_epub_receipt", return_value=receipt), \
                     patch.object(epub_readaloud, "validate_epub_readaloud"), \
@@ -156,9 +157,9 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
                     raise PermissionError(errno.EACCES, err_msg, leaked_path)
                 return real_require(data_dir, path, *args, **kwargs)
 
-            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
-                    patch.object(editor, "_require_readalong_identity_current"), \
-                    patch.object(editor, "_get_readaloud_timing_preference", return_value=pref), \
+            with patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(mp3)), \
+                    patch_family(get_editor_family(), "_require_readalong_identity_current"), \
+                    patch_family(get_editor_family(), "_get_readaloud_timing_preference", return_value=pref), \
                     patch.object(publication_source, "get_publication_source_capture", return_value="pub-1"), \
                     patch.object(readalong_export, "get_validated_epub_receipt", return_value=receipt), \
                     patch.object(readalong_export, "get_verified_retained_epub", return_value=(str(mp3), None)), \
@@ -233,8 +234,8 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
                 ("validate_sidecar", "get_validated_sidecar", "Sidecar is malformed."),
                 ("audio_hash", "get_audio_file_sha256", "Exported audio is empty."),
             )
-            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
-                    patch.object(editor, "_require_readalong_identity_current"), \
+            with patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(mp3)), \
+                    patch_family(get_editor_family(), "_require_readalong_identity_current"), \
                     TestClient(app, raise_server_exceptions=False) as client:
                 for label, attr, leaked_path in oserror_cases:
                     with patch.object(readalong_sidecar, "get_validated_sidecar", return_value=doc), \
@@ -281,7 +282,7 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
                 ("legacy", books.BookJournalMigrationRequired("legacy /synthetic/journal"),
                  409, books.BOOK_JOURNAL_MIGRATION_DETAIL, "safety.generation.book_recovery_detail"),
             )
-            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
+            with patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(mp3)), \
                     patch.object(readalong_sidecar, "get_validated_sidecar", return_value=doc), \
                     patch.object(readalong_sidecar, "get_audio_file_sha256",
                                  return_value=(audio_sha, mp3_len)), \
@@ -292,7 +293,7 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
                         raise _err
                         yield  # pragma: no cover
 
-                    with patch.object(editor, "ensure_book_state", failing_state):
+                    with patch_family(get_editor_family(), "ensure_book_state", failing_state):
                         for route in ("/api/readalong/sidecar", "/api/readalong/sidecar/audio"):
                             with self.subTest(fault=label, route=route), \
                                     self.assertLogs("AlexandriaUI", level="WARNING"):
@@ -336,9 +337,9 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
 
             def _base_patches(pref):
                 return (
-                    patch.object(editor, "AUDIOBOOK_PATH", str(mp3)),
-                    patch.object(editor, "_require_readalong_identity_current"),
-                    patch.object(editor, "_get_readaloud_timing_preference", return_value=pref),
+                    patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(mp3)),
+                    patch_family(get_editor_family(), "_require_readalong_identity_current"),
+                    patch_family(get_editor_family(), "_get_readaloud_timing_preference", return_value=pref),
                     patch.object(publication_source, "get_publication_source_capture", return_value="pub-1"),
                     patch.object(readalong_export, "get_validated_epub_receipt", return_value=receipt),
                     patch.object(epub_readaloud, "validate_epub_readaloud"),
@@ -577,7 +578,7 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
         )
         with TestClient(app, raise_server_exceptions=False) as client:
             for label, error, err_msg, extra_forbidden in cases:
-                with patch.object(editor, "_save_readaloud_timing_preference", side_effect=error), \
+                with patch_family(get_editor_family(), "_save_readaloud_timing_preference", side_effect=error), \
                         self.subTest(case=label), \
                         self.assertLogs("AlexandriaUI", level="WARNING") as captured:
                     response = client.post("/api/readaloud_epub", json={"timing_mode": "chunk"})
@@ -645,9 +646,9 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
                 )
                 self.assertIsInstance(raised_val.exception.__cause__, ValueError)
 
-            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
-                    patch.object(editor, "_require_readalong_identity_current"), \
-                    patch.object(editor, "_get_readaloud_timing_preference", return_value=pref), \
+            with patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(mp3)), \
+                    patch_family(get_editor_family(), "_require_readalong_identity_current"), \
+                    patch_family(get_editor_family(), "_get_readaloud_timing_preference", return_value=pref), \
                     patch.object(publication_source, "get_publication_source_capture", return_value="pub-1"), \
                     patch.object(readalong_export, "get_validated_epub_receipt", return_value=receipt), \
                     patch.object(epub_readaloud, "validate_epub_readaloud"), \
@@ -725,9 +726,9 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
                     raise PermissionError(errno.EACCES, err_msg, leaked_path)
                 return real_open(path, flags, *args, **kwargs)
 
-            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
-                    patch.object(editor, "_require_readalong_identity_current"), \
-                    patch.object(editor, "_get_readaloud_timing_preference", return_value=pref_no_lang), \
+            with patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(mp3)), \
+                    patch_family(get_editor_family(), "_require_readalong_identity_current"), \
+                    patch_family(get_editor_family(), "_get_readaloud_timing_preference", return_value=pref_no_lang), \
                     patch.object(publication_source, "get_publication_source_capture", return_value="pub-1"), \
                     patch.object(readalong_export, "get_validated_epub_receipt", return_value=receipt), \
                     patch.object(epub_readaloud, "validate_epub_readaloud"), \
@@ -805,9 +806,9 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
 
             def _base_patches():
                 return (
-                    patch.object(editor, "AUDIOBOOK_PATH", str(mp3)),
-                    patch.object(editor, "_require_readalong_identity_current"),
-                    patch.object(editor, "_get_readaloud_timing_preference", return_value=pref_with_lang),
+                    patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(mp3)),
+                    patch_family(get_editor_family(), "_require_readalong_identity_current"),
+                    patch_family(get_editor_family(), "_get_readaloud_timing_preference", return_value=pref_with_lang),
                     patch.object(publication_source, "get_publication_source_capture", return_value="pub-1"),
                     patch.object(readalong_export, "get_validated_epub_receipt", return_value=receipt),
                     patch.object(epub_readaloud, "validate_epub_readaloud"),
@@ -1044,9 +1045,9 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
             self.assertIsInstance(raised.exception.__cause__, subprocess.TimeoutExpired)
             self.assertIn(leaked_py, "\n".join(captured.output))
 
-            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
-                    patch.object(editor, "_require_readalong_identity_current"), \
-                    patch.object(editor, "_get_readaloud_timing_preference", return_value=pref_with_lang), \
+            with patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(mp3)), \
+                    patch_family(get_editor_family(), "_require_readalong_identity_current"), \
+                    patch_family(get_editor_family(), "_get_readaloud_timing_preference", return_value=pref_with_lang), \
                     patch.object(publication_source, "get_publication_source_capture", return_value="pub-1"), \
                     patch.object(readalong_export, "get_validated_epub_receipt", return_value=receipt), \
                     patch.object(epub_readaloud, "validate_epub_readaloud"), \

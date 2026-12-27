@@ -5,7 +5,6 @@ import logging
 import json
 import os
 import soundfile
-import stat
 from merge_integrity import get_source_integrity
 from pathlib import Path
 from book_state_transaction import ensure_book_state, get_book_operation_identity

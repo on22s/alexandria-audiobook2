@@ -1,5 +1,5 @@
 from json_depth import loads_bounded
-from audio_generation_owner import AUDIO_GENERATION_CANCELLED, AudioGenerationCancelled
+from audio_generation_owner import AUDIO_GENERATION_CANCELLED
 from merge_integrity import get_source_integrity, is_source_integrity_admitted
 from pathlib import Path
 from file_access import get_task_failure_text
@@ -29,7 +29,6 @@ import os
 import re
 import soundfile
 import shutil
-import stat
 import subprocess
 import tempfile
 import threading

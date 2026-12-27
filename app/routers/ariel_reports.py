@@ -4,7 +4,7 @@ import os
 from file_access import get_task_failure_text
 from review_report import get_review_report_info, apply_review_report_explanation
 from completed_review_receipt import get_review_progress_paths
-from book_state_transaction import ensure_book_state, get_book_operation_token
+from book_state_transaction import ensure_book_state
 from voice_storage import raise_book_fault
 from typing import Optional
 from core import (

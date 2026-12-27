@@ -12,6 +12,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import editor
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 CHECKPOINT = {"completed_batches": 2, "total_batches": 4,
@@ -26,7 +27,7 @@ class ReviewCheckpointSummaryTests(unittest.TestCase):
         import book_state_transaction as books
         app = FastAPI()
         app.include_router(editor.router)
-        with tempfile.TemporaryDirectory() as tmp, patch.object(editor, 'DATA_DIR', tmp), \
+        with tempfile.TemporaryDirectory() as tmp, patch_family(get_editor_family(), 'DATA_DIR', tmp), \
                 TestClient(app, raise_server_exceptions=False) as client:
             Path(tmp, books.JOURNAL).write_text('{invalid', encoding='utf-8')
             response = client.get('/api/review/checkpoints')
@@ -39,10 +40,10 @@ class ReviewCheckpointSummaryTests(unittest.TestCase):
         import book_state_transaction as books
         app = FastAPI()
         app.include_router(editor.router)
-        with tempfile.TemporaryDirectory() as tmp, patch.object(editor, 'DATA_DIR', tmp), \
-                patch.object(editor, 'SCRIPT_PATH', str(Path(tmp, 'script.json'))), \
-                patch.object(editor, 'SCRIPTS_DIR', str(Path(tmp, 'scripts'))), \
-                patch.object(editor, 'ensure_book_state', lambda root: books.ensure_book_state(root, timeout=0.05)), \
+        with tempfile.TemporaryDirectory() as tmp, patch_family(get_editor_family(), 'DATA_DIR', tmp), \
+                patch_family(get_editor_family(), 'SCRIPT_PATH', str(Path(tmp, 'script.json'))), \
+                patch_family(get_editor_family(), 'SCRIPTS_DIR', str(Path(tmp, 'scripts'))), \
+                patch_family(get_editor_family(), 'ensure_book_state', lambda root: books.ensure_book_state(root, timeout=0.05)), \
                 TestClient(app, raise_server_exceptions=False) as client:
             with books.book_operator_locked(tmp):
                 response = client.get('/api/review/checkpoints')
@@ -72,8 +73,8 @@ class ReviewCheckpointSummaryTests(unittest.TestCase):
                 before = {p: p.read_bytes() for p in (active, valid)}
                 app = FastAPI()
                 app.include_router(editor.router)
-                with patch.object(editor, "SCRIPT_PATH", str(script)), \
-                     patch.object(editor, "SCRIPTS_DIR", str(scripts)), \
+                with patch_family(get_editor_family(), "SCRIPT_PATH", str(script)), \
+                     patch_family(get_editor_family(), "SCRIPTS_DIR", str(scripts)), \
                      TestClient(app, raise_server_exceptions=False) as client:
                     response = client.get("/api/review/checkpoints")
                 self.assertEqual(200, response.status_code, response.text)
@@ -121,9 +122,9 @@ class ReviewCheckpointSummaryTests(unittest.TestCase):
 
                 app = FastAPI()
                 app.include_router(editor.router)
-                with patch.object(editor, "SCRIPT_PATH", str(script)), \
-                     patch.object(editor, "SCRIPTS_DIR", str(scripts)), \
-                     patch.object(editor, "process_state", {}), \
+                with patch_family(get_editor_family(), "SCRIPT_PATH", str(script)), \
+                     patch_family(get_editor_family(), "SCRIPTS_DIR", str(scripts)), \
+                     patch_family(get_editor_family(), "process_state", {}), \
                      patch.object(editor.os.path, "getmtime", side_effect=delete_at_stat), \
                      TestClient(app) as client:
                     response = client.get("/api/review/checkpoints")
@@ -151,9 +152,9 @@ class ReviewCheckpointSummaryTests(unittest.TestCase):
             state = {"batch_review": {"running": True, "bidirectional": True,
                      "current_pass": "bwd", "current_task_idx": 0,
                      "tasks": [{"name": "saved", "status": "running"}, None]}}
-            with patch.object(editor, "SCRIPT_PATH", str(script)), \
-                 patch.object(editor, "SCRIPTS_DIR", str(scripts)), \
-                 patch.object(editor, "process_state", state), TestClient(app) as client:
+            with patch_family(get_editor_family(), "SCRIPT_PATH", str(script)), \
+                 patch_family(get_editor_family(), "SCRIPTS_DIR", str(scripts)), \
+                 patch_family(get_editor_family(), "process_state", state), TestClient(app) as client:
                 response = client.get("/api/review/checkpoints")
             self.assertEqual(200, response.status_code)
             result = response.json()

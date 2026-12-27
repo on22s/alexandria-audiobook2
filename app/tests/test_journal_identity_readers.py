@@ -28,6 +28,8 @@ from routers import editor, pronunciation_panel, script, scripts_library
 from script_selection_binding import (BINDING_NAME, capture_generation_selection,
     publish_generated_script)
 from tests.test_support import HANG_SECONDS
+from contextlib import ExitStack
+from tests.refactor_patch_helpers import get_editor_family, patch_family, patch_target
 
 
 class JournalIdentityCases(unittest.TestCase):
@@ -75,16 +77,17 @@ class JournalIdentityCases(unittest.TestCase):
         uploads = root / "uploads"
         patches = (
             patch.object(core, "DATA_DIR", str(root)),
-            patch.object(editor, "project_manager", manager or ProjectManager(str(root))),
-            patch.object(editor, "SCRIPT_PATH", str(root / "annotated_script.json")),
-            patch.object(editor, "DATA_DIR", str(root)),
-            patch.object(editor, "process_state", state if state is not None else {}),
+            patch_family(get_editor_family(), "project_manager", manager or ProjectManager(str(root))),
+            patch_family(get_editor_family(), "SCRIPT_PATH", str(root / "annotated_script.json")),
+            patch_family(get_editor_family(), "DATA_DIR", str(root)),
+            patch_family(get_editor_family(), "process_state", state if state is not None else {}),
             patch.object(script, "UPLOADS_DIR", str(uploads)),
             patch.object(script, "DATA_DIR", str(root)),
         )
+        stack = ExitStack()
+        self.addCleanup(stack.close)
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
+            stack.enter_context(item)
         return TestClient(app, raise_server_exceptions=raise_server_exceptions)
 
     def full_client(self, root, state=None):
@@ -100,20 +103,18 @@ class JournalIdentityCases(unittest.TestCase):
             'AUDIOBOOK_PATH': str(root / 'audiobook.mp3'),
             'M4B_PATH': str(root / 'audiobook.m4b'),
         }
-        patches = []
+        stack = ExitStack()
+        self.addCleanup(stack.close)
         for module in (application, core, script, editor, scripts_library):
             for key, value in values.items():
                 if hasattr(module, key):
-                    patches.append(patch.object(module, key, value))
+                    stack.enter_context(patch_target(module, key, value))
         manager = ProjectManager(str(root))
         for module in (core, editor, scripts_library):
             if hasattr(module, 'project_manager'):
-                patches.append(patch.object(module, 'project_manager', manager))
-        patches.append(patch.object(editor, 'process_state',
-                        state if state is not None else self.export_state()))
-        for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
+                stack.enter_context(patch_target(module, 'project_manager', manager))
+        stack.enter_context(patch_family(get_editor_family(), 'process_state',
+                            state if state is not None else self.export_state()))
         return TestClient(app, raise_server_exceptions=False)
 
     def two_books(self, tmp):
@@ -317,7 +318,7 @@ class StaleJournalReaderTests(JournalIdentityCases):
             before = {p: p.read_bytes() for p in root.iterdir() if p.is_file()}
             state = self.export_state()
             client = self.http_client(root, state=state)
-            with patch.object(editor, "schedule_claimed_background_task") as scheduled:
+            with patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 responses = [
                     client.get("/api/editor/integrity"),
                     client.post("/api/merge"),
@@ -346,14 +347,14 @@ class StaleJournalReaderTests(JournalIdentityCases):
             before = (root / "chunks.json").read_bytes()
             state = self.export_state()
             client = self.http_client(root, state=state)
-            with patch.object(editor, "schedule_claimed_background_task") as scheduled:
+            with patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 response = client.post("/api/export_audacity")
                 scheduled.assert_not_called()
             self.assertEqual(409, response.status_code, response.text)
             self.assertEqual(before, (root / "chunks.json").read_bytes())
             (root / "chunks.json").unlink()
             state["audacity_export"]["running"] = False
-            with patch.object(editor, "schedule_claimed_background_task") as scheduled:
+            with patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 allowed = client.post("/api/export_audacity")
                 scheduled.assert_called_once()
             self.assertEqual(200, allowed.status_code, allowed.text)
@@ -385,7 +386,7 @@ class StaleJournalReaderTests(JournalIdentityCases):
             before = journal.read_bytes()
             state = self.export_state()
             client = self.http_client(root, state=state)
-            with patch.object(editor, "schedule_claimed_background_task") as scheduled:
+            with patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 response = client.post("/api/merge_m4b", json={"require_ready": True})
                 scheduled.assert_not_called()
             self.assertEqual(409, response.status_code, response.text)
@@ -487,7 +488,7 @@ class JournalRecoveryBoundaryTests(JournalIdentityCases):
             source.write_bytes(b"Different source bytes.")
             self.assertEqual(200, self.select(client).status_code)
             self.assertTrue(self.state(root)["script_selection_pending"])
-            with patch.object(editor, "schedule_claimed_background_task") as scheduled:
+            with patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 responses = [client.get("/api/editor/integrity"), client.post("/api/merge")]
                 scheduled.assert_not_called()
             for response in responses:
@@ -502,7 +503,7 @@ class JournalRecoveryBoundaryTests(JournalIdentityCases):
             (root / "chunks.json").unlink()
             state = self.export_state()
             client = self.http_client(root, state=state)
-            with patch.object(editor, "schedule_claimed_background_task") as scheduled:
+            with patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 response = client.post("/api/export_audacity")
                 scheduled.assert_not_called()
             self.assertEqual(409, response.status_code, response.text)
@@ -519,7 +520,7 @@ class JournalRecoveryBoundaryTests(JournalIdentityCases):
             client = self.http_client(root, state=state)
             with patch.object(book_state_transaction, "recover_book_state_locked",
                     side_effect=AssertionError("recovery must not run during preflight")):
-                with patch.object(editor, "schedule_claimed_background_task") as scheduled:
+                with patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                     response = client.post("/api/export_audacity")
                     scheduled.assert_called_once()
             self.assertEqual(200, response.status_code, response.text)
@@ -539,7 +540,7 @@ class JournalRecoveryBoundaryTests(JournalIdentityCases):
                 application._recover_startup_state()
             self.assertTrue(snapshot.is_dir())
             client = self.http_client(root, state=self.export_state())
-            with patch.object(editor, "schedule_claimed_background_task") as scheduled:
+            with patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 response = client.post("/api/export_audacity")
                 scheduled.assert_not_called()
             self.assertEqual(409, response.status_code, response.text)
@@ -557,7 +558,7 @@ class JournalRecoveryBoundaryTests(JournalIdentityCases):
                 application._recover_startup_state()
             self.assertEqual(raw, journal.read_bytes())
             client = self.http_client(root, state=self.export_state())
-            with patch.object(editor, "schedule_claimed_background_task") as scheduled:
+            with patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 response = client.post("/api/export_audacity")
                 scheduled.assert_not_called()
             self.assertEqual(409, response.status_code, response.text)
@@ -579,7 +580,7 @@ class JournalReadBoundaryFollowupTests(JournalIdentityCases):
             self.assertEqual(raw, snapshot.read_bytes())
             self.assertFalse(list(root.glob("chunks.json.corrupt*")))
             client = self.http_client(root, state=self.export_state())
-            with patch.object(editor, "schedule_claimed_background_task") as scheduled:
+            with patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 responses = [client.get("/api/chunks"),
                              client.get("/api/editor/integrity"),
                              client.post("/api/merge")]
@@ -598,7 +599,7 @@ class JournalReadBoundaryFollowupTests(JournalIdentityCases):
             journal = self.write_pending_journal(root)
             journal_before = journal.read_bytes()
             client = self.http_client(root, state=self.export_state())
-            with patch.object(editor, "schedule_claimed_background_task") as scheduled:
+            with patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 responses = [client.post("/api/merge_m4b", json={}),
                              client.get("/api/export_chapters/preview")]
                 scheduled.assert_not_called()
@@ -620,9 +621,9 @@ class JournalReadBoundaryFollowupTests(JournalIdentityCases):
             def publish_journal(*args, **kwargs):
                 self.write_pending_journal(root)
                 return []
-            with patch.object(editor, "get_unready_export_speakers",
+            with patch_family(get_editor_family(), "get_unready_export_speakers",
                     side_effect=publish_journal), \
-                 patch.object(editor, "schedule_claimed_background_task") as scheduled:
+                 patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 response = client.post("/api/merge_m4b", json={"require_ready": True})
                 scheduled.assert_not_called()
             self.assertEqual(409, response.status_code, response.text)
@@ -685,7 +686,7 @@ class JournalReadBoundaryFollowupTests(JournalIdentityCases):
             self.assertEqual(before, snapshot.read_bytes())
             self.assertTrue(journal.is_symlink())
             client = self.http_client(root, state=self.export_state())
-            with patch.object(editor, "schedule_claimed_background_task") as scheduled:
+            with patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 responses = [client.get("/api/chunks"),
                              client.get("/api/editor/integrity"),
                              client.post("/api/merge")]
@@ -719,9 +720,9 @@ class ExportAdmissionIdentityTests(JournalIdentityCases):
             client = self.http_client(root, state=self.export_state())
             reservations = ("schedule_claimed_background_task", "reserve_background_task",
                             "register_claimed_background_task")
-            with patch.object(editor, "get_unready_export_speakers", side_effect=publish_b):
+            with patch_family(get_editor_family(), "get_unready_export_speakers", side_effect=publish_b):
                 with ExitStack() as stack:
-                    reserved = [stack.enter_context(patch.object(editor, name))
+                    reserved = [stack.enter_context(patch_family(get_editor_family(), name))
                                 for name in reservations]
                     m4b = client.post("/api/merge_m4b", json={"require_ready": True})
                     preview = client.get("/api/export_chapters/preview",
@@ -773,7 +774,7 @@ class ExportAdmissionIdentityTests(JournalIdentityCases):
             self.assertEqual(raw, snapshot.read_bytes())
             self.assertFalse(list(root.glob("chunks.json.corrupt*")))
             client = self.http_client(root, state=self.export_state())
-            with patch.object(editor, "schedule_claimed_background_task") as scheduled:
+            with patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 responses = [client.get("/api/chunks"),
                              client.get("/api/editor/integrity"),
                              client.post("/api/merge")]
@@ -824,7 +825,7 @@ class ExportBoundaryFinalTests(JournalIdentityCases):
 
                     with patch.object(os, "lstat", side_effect=fail_lookup), \
                          patch.object(Path, "lstat", new=fail_path_lookup), \
-                         patch.object(editor, "schedule_claimed_background_task") as scheduled, \
+                         patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled, \
                          patch.object(application, "project_manager", manager):
                         responses = [
                             client.get(preview_url),
@@ -886,7 +887,7 @@ class ExportBoundaryFinalTests(JournalIdentityCases):
                         self.switch_to_published_b(root, book_b)
                         return ["N"]
                     client = self.http_client(root, state=self.export_state())
-                    with patch.object(editor, "get_unready_export_speakers",
+                    with patch_family(get_editor_family(), "get_unready_export_speakers",
                             side_effect=switch_and_unready):
                         response = getattr(client, method)(path, **options)
                     self.assertEqual(409, response.status_code, response.text)
@@ -950,12 +951,12 @@ class ExportLateBoundaryTests(JournalIdentityCases):
                         value = real_require()
                         do_load()
                         return value
-                    hook = patch.object(editor, "_require_export_chunks", after_require)
+                    hook = patch_family(get_editor_family(), "_require_export_chunks", after_require)
                 else:
                     async def after_ready(*args, **kwargs):
                         await real_ready(*args, **kwargs)
                         do_load()
-                    hook = patch.object(editor, "validate_export_readiness", after_ready)
+                    hook = patch_family(get_editor_family(), "validate_export_readiness", after_ready)
                 with hook, patch.object(core, "register_claimed_background_task") as registered:
                     response = client.post(path, json=payload)
                 self.assertEqual(409, response.status_code, response.text)
@@ -972,7 +973,7 @@ class ExportLateBoundaryTests(JournalIdentityCases):
             raw = b'{"version":4,"phase":"pending"}'
             async def ready_then_pending(*args, **kwargs):
                 journal.write_bytes(raw)
-            with patch.object(editor, "validate_export_readiness", ready_then_pending), \
+            with patch_family(get_editor_family(), "validate_export_readiness", ready_then_pending), \
                  patch.object(core, "register_claimed_background_task") as registered:
                 preview = client.get("/api/export_chapters/preview")
                 started = client.post("/api/export_chapters", json={"chapters": [0]})
@@ -982,7 +983,7 @@ class ExportLateBoundaryTests(JournalIdentityCases):
                 value = real_require()
                 journal.write_bytes(raw)
                 return value
-            with patch.object(editor, "_require_export_chunks", require_then_pending), \
+            with patch_family(get_editor_family(), "_require_export_chunks", require_then_pending), \
                  patch.object(core, "register_claimed_background_task") as registered:
                 audacity = client.post("/api/export_audacity")
                 registered.assert_not_called()
@@ -1013,7 +1014,7 @@ class ExportLateBoundaryTests(JournalIdentityCases):
                 with real_ensure(*args, **kwargs) as admitted:
                     yield admitted
             with ThreadPoolExecutor(2) as pool, \
-                 patch.object(editor, "schedule_claimed_background_task", hold_before_claim), \
+                 patch_family(get_editor_family(), "schedule_claimed_background_task", hold_before_claim), \
                  patch.object(scripts_library, "ensure_book_state", observe_order):
                 exporting = pool.submit(client.post, "/api/export_audacity", json={})
                 self.assertTrue(at_schedule.wait(3))
@@ -1107,7 +1108,7 @@ class StorageBoundaryFollowupTests(JournalIdentityCases):
                 reads.append(True)
                 return real_rows()
             with patch.object(editor.project_manager, "read_saved_chunk_rows", side_effect=counted), \
-                 patch.object(editor, "schedule_claimed_background_task") as scheduled:
+                 patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 response = client.post("/api/merge_m4b",
                                        json={"require_ready": True})
                 self.assertEqual(200, response.status_code, response.text)
@@ -1115,7 +1116,7 @@ class StorageBoundaryFollowupTests(JournalIdentityCases):
                 scheduled.assert_called_once()
             (root / "voice_config.json").write_text(json.dumps(
                 {"NARRATOR": {"ready": False}, "MIA": {"ready": False}}))
-            with patch.object(editor, "schedule_claimed_background_task") as scheduled:
+            with patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 unready = client.post("/api/merge_m4b", json={"require_ready": True})
                 scheduled.assert_not_called()
             self.assertEqual(409, unready.status_code, unready.text)
@@ -1133,7 +1134,7 @@ class StorageBoundaryFollowupTests(JournalIdentityCases):
                 "ready": False, "versions": {"first": {"type": "custom", "voice": "Ryan", "ready": False}},
                 "version_timeline": [{"from_index": 0, "version_id": "first"}],
             }}))
-            with patch.object(editor, "schedule_claimed_background_task") as scheduled:
+            with patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 absent = client.post("/api/merge_m4b", json={"require_ready": True})
                 self.assertEqual(503, absent.status_code, absent.text)
                 scheduled.assert_not_called()
@@ -1274,7 +1275,7 @@ class StorageAdmissionBoundaryTests(JournalIdentityCases):
             watched = (pending, snapshot, journal, root / "state.json", root / "line-0.wav")
             before = {path: path.read_bytes() for path in watched}
             with self.refuse_version_read(pending), \
-                 patch.object(editor, "schedule_claimed_background_task") as scheduled:
+                 patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                 preview = client.get("/api/export_chapters/preview")
                 start = client.post("/api/export_audacity")
                 scheduled.assert_not_called()
@@ -1362,9 +1363,9 @@ class StorageAdmissionBoundaryTests(JournalIdentityCases):
                                           "injected readiness identity read failure")
                         return real_token(*args, **options)
 
-                    with patch.object(editor, "get_book_operation_token",
+                    with patch_family(get_editor_family(), "get_book_operation_token",
                                       side_effect=fail_readiness), \
-                         patch.object(editor, "schedule_claimed_background_task") as scheduled:
+                         patch_family(get_editor_family(), "schedule_claimed_background_task") as scheduled:
                         response = getattr(client, method)(path, **kwargs)
                         scheduled.assert_not_called()
                     self.assertEqual(2, len(calls))

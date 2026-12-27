@@ -5,6 +5,7 @@ import os
 import types
 from pathlib import Path
 from unittest.mock import patch
+from tests.refactor_patch_helpers import patch_target
 
 import tests.test_readalong_qwen as fixtures
 import tests.test_qwen_review_v2_repairs as review_helpers
@@ -293,7 +294,7 @@ class FinalUiRepairTests(fixtures._FixtureMixin):
             if path == receipt:
                 raise AssertionError('receipt size must be refused before raw read')
             return original(path)
-        with patch.object(Path, 'read_bytes', read_bytes), patch.object(
+        with patch.object(Path, 'read_bytes', read_bytes), patch_target(
                 editor, '_read_bounded_preference_bytes',
                 wraps=editor._read_bounded_preference_bytes) as capture:
             with self.assertRaises(HTTPException) as caught:

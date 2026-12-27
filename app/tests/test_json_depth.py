@@ -31,6 +31,7 @@ from routers import (casting, editor, preparer, pronunciation_panel, script, scr
 from script_selection_binding import MalformedSelectionState, _output_proof_values, _read_selection_state
 import sound_design_context
 from voice_config_store import InvalidVoiceConfigError, read_voice_config
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 def _nested(depth):
@@ -261,8 +262,9 @@ class SavedDepthTests(unittest.TestCase):
         api.include_router(editor.router)
         script_path = self.root / "annotated_script.json"
         voices = self.root / "voice_config.json"
-        with (patch.multiple(editor, DATA_DIR=str(self.root), SCRIPT_PATH=str(script_path)),
-              patch.object(editor, "schedule_claimed_background_task") as schedule,
+        with (patch_family(get_editor_family(), 'DATA_DIR', str(self.root)),
+              patch_family(get_editor_family(), 'SCRIPT_PATH', str(script_path)),
+              patch_family(get_editor_family(), "schedule_claimed_background_task") as schedule,
               TestClient(api, raise_server_exceptions=False) as client):
             with patch.object(editor.MasteringOptions, "model_validate_json", side_effect=AssertionError) as decode:
                 response = client.get("/api/export_chapters/preview", params={"mastering": _nested(65)})
@@ -371,10 +373,12 @@ class SavedDepthTests(unittest.TestCase):
                      {"revision": "0" * 64, "book_token": "0" * 64}),
                     (config, "POST", "/api/persona/recover", {"speaker": "Ann", "persona_json": persona})]
         with ExitStack() as stack:
-            for module in (core, scripts_library, voice_library, voices, script, casting, editor):
-                if module is not core:
+            for module in (core, scripts_library, voice_library, voices, script, casting, *get_editor_family()):
+                if module is not core and module.__name__.startswith("routers.") and not module.__name__.startswith("routers.ariel_"):
                     api.include_router(module.router)
-                stack.enter_context(patch.multiple(module, **{k: v for k, v in paths.items() if hasattr(module, k)}))
+                matching = {k: v for k, v in paths.items() if hasattr(module, k)}
+                if matching:
+                    stack.enter_context(patch.multiple(module, **matching))
             client = stack.enter_context(TestClient(api, raise_server_exceptions=False))
             for target, method, url, body in requests:
                 for depth in (101, 2000, 65000):

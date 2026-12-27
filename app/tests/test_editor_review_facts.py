@@ -15,6 +15,7 @@ from project import ProjectManager
 from routers import editor
 from speech_verification_receipt import get_audio_file_version, get_speech_verification_receipt
 from tests.test_speech_verification_receipt import get_report
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class EditorReviewFactsTests(unittest.TestCase):
@@ -153,7 +154,7 @@ class EditorReviewFactsTests(unittest.TestCase):
             pm.save_chunks([{'id': 0, 'uid': 'one', 'speaker': 'Hero', 'text': 'Synthetic line.', 'status': 'done', 'audio_path': 'one.wav'}])
             (root/'one.wav').write_bytes(b'synthetic')
             api = FastAPI(); api.include_router(editor.router)
-            with patch.object(editor, 'project_manager', pm), patch.object(editor, 'SCRIPT_PATH', str(root/'annotated_script.json')), TestClient(api) as client:
+            with patch_family(get_editor_family(), 'project_manager', pm), patch_family(get_editor_family(), 'SCRIPT_PATH', str(root/'annotated_script.json')), TestClient(api) as client:
                 snapshot = client.get('/api/chunks/status').json()
                 before = (root/'chunks.json').read_bytes()
                 self.assertEqual(422, client.get('/api/chunks/quality').status_code)

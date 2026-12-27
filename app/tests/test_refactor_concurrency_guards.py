@@ -29,7 +29,8 @@ OWNERS = {
 }
 STATE = set().union(*OWNERS.values())
 OWNER_MODULES = {path.removesuffix('.py').replace('/', '.') for path in OWNERS}
-GPU_IMPORTS = ('routers/editor.py', 'routers/pronunciation_panel.py',
+GPU_IMPORTS = ('ariel_export_helpers.py', 'routers/ariel_batch_audio.py',
+               'routers/editor.py', 'routers/pronunciation_panel.py',
                'routers/scripts_library.py', 'routers/system.py')
 SWITCH = 'ensure_book_switch_allowed'
 # These scripts already define exceptions and constant tables. Reject new

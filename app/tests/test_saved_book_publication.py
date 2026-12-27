@@ -18,6 +18,8 @@ import book_state_transaction as books
 import core
 from routers import scripts_library as routes
 from tests.test_support import HANG_SECONDS, book_publication_mutations, intercept_book_publications
+from tests.refactor_patch_helpers import get_editor_family, patch_family
+from tests.refactor_patch_helpers import patch_target
 
 
 class SavedBookPublicationTests(unittest.TestCase):
@@ -122,7 +124,7 @@ class SavedBookPublicationTests(unittest.TestCase):
         def operation():
             changed.append('published')
             raise TimeoutError('late failure')
-        with patch.object(editor, 'check_global_gpu_lock'):
+        with patch_family(get_editor_family(), 'check_global_gpu_lock'):
             with self.assertRaises(HTTPException) as raised:
                 editor._apply_chunk_edit(operation)
         self.assertEqual(['published'], changed)
@@ -133,8 +135,8 @@ class SavedBookPublicationTests(unittest.TestCase):
     def test_chunk_edit_does_not_wait_indefinitely_for_book_under_task_mutex(self):
         from routers import editor
         with self.fixture() as (root, _api), \
-             patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
-             patch.object(editor, 'check_global_gpu_lock'):
+             patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+             patch_family(get_editor_family(), 'check_global_gpu_lock'):
             ready, release, finished = threading.Event(), threading.Event(), threading.Event()
             outcomes = []
             def hold_book():
@@ -303,7 +305,7 @@ class SavedBookPublicationTests(unittest.TestCase):
             for module in (routes,core):
                 for key,value in (('DATA_DIR',root),('SCRIPTS_DIR',saved),('SCRIPT_PATH',script),
                                   ('VOICE_CONFIG_PATH',config),('UPLOADS_DIR',uploads)):
-                    stack.enter_context(patch.object(module,key,str(value)))
+                    stack.enter_context(patch_target(module,key,str(value)))
             stack.enter_context(patch.object(routes,'process_state',{}))
             api=FastAPI();api.include_router(routes.router)
             @api.get('/ping')

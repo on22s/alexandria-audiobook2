@@ -11,7 +11,6 @@ from review_startup import get_path_free_text
 from book_state_transaction import (
     allow_damaged_export_records,
     ensure_book_state,
-    get_book_operation_token,
     raise_if_book_journal_invalid,
 )
 from voice_storage import raise_book_fault, translate_book_storage_errors

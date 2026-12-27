@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 import project
 from routers import editor
 from tests import test_chapter_export as fixtures
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
@@ -38,7 +39,7 @@ class ChapterPreviewSelectionTests(unittest.TestCase):
                 self.assertTrue(ok, message)
                 self.assertEqual(names, writes)
                 return names
-            with patch.object(editor, 'project_manager', pm), TestClient(app) as client:
+            with patch_family(get_editor_family(), 'project_manager', pm), TestClient(app) as client:
                 self.assertEqual(['02 - Chapter 2.wav'], verify(client, [1, 1]))
                 self.assertEqual(['01 - Chapter 1.wav'], verify(client, [0], True))
                 self.assertEqual([], verify(client, None, True))

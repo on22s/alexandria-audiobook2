@@ -25,6 +25,7 @@ from timeline_anchors import build_uid_index, full_uid_index_context, get_anchor
 from tests import test_voice_followups_733 as v733
 from tests import test_drift_voice_states as drift_tests
 from tests.test_support import apply_test_module_providers
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 def style_config(point):
@@ -223,9 +224,9 @@ class RouteTests(unittest.TestCase):
             with self.subTest(uid=uid), tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
                 root, manager, client, path, config, rows = self.fixture(directory, stack)
                 client.app.include_router(editor.router)
-                stack.enter_context(patch.object(editor, "SCRIPT_PATH", manager.script_path))
-                stack.enter_context(patch.object(editor, "project_manager", manager))
-                stack.enter_context(patch.object(editor, "check_global_gpu_lock"))
+                stack.enter_context(patch_family(get_editor_family(), "SCRIPT_PATH", manager.script_path))
+                stack.enter_context(patch_family(get_editor_family(), "project_manager", manager))
+                stack.enter_context(patch_family(get_editor_family(), "check_global_gpu_lock"))
                 point = {"from_index": "002", "character_style": "aged", "extension": {"audit": 7}}
                 if uid is not None:
                     point["from_uid"] = uid
@@ -861,9 +862,9 @@ class RouteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             root, manager, client, path, _config, rows = self.fixture(directory, stack)
             client.app.include_router(editor.router)
-            stack.enter_context(patch.object(editor, "SCRIPT_PATH", manager.script_path))
-            stack.enter_context(patch.object(editor, "project_manager", manager))
-            stack.enter_context(patch.object(editor, "check_global_gpu_lock"))
+            stack.enter_context(patch_family(get_editor_family(), "SCRIPT_PATH", manager.script_path))
+            stack.enter_context(patch_family(get_editor_family(), "project_manager", manager))
+            stack.enter_context(patch_family(get_editor_family(), "check_global_gpu_lock"))
             chunks = Path(manager.chunks_path)
             rows[1].pop("uid")
             chunks.write_text(json.dumps(rows, indent=4) + "\n")
@@ -1406,9 +1407,9 @@ console.log(JSON.stringify(calls.find(call=>call[0]==='POST')));
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             root, manager, client, path, _config, rows = self.fixture(directory, stack)
             client.app.include_router(editor.router)
-            stack.enter_context(patch.object(editor, "SCRIPT_PATH", manager.script_path))
-            stack.enter_context(patch.object(editor, "project_manager", manager))
-            stack.enter_context(patch.object(editor, "check_global_gpu_lock"))
+            stack.enter_context(patch_family(get_editor_family(), "SCRIPT_PATH", manager.script_path))
+            stack.enter_context(patch_family(get_editor_family(), "project_manager", manager))
+            stack.enter_context(patch_family(get_editor_family(), "check_global_gpu_lock"))
             stack.enter_context(patch.object(editor, "_deleted_chunk_receipts", {}))
             token = get_book_operation_token(str(root))
             response = client.post("/api/voices/A/style_timeline", json={
@@ -1449,9 +1450,9 @@ console.log(JSON.stringify(calls.find(call=>call[0]==='POST')));
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             root, manager, client, path, config, rows = self.fixture(directory, stack)
             client.app.include_router(editor.router)
-            stack.enter_context(patch.object(editor, "SCRIPT_PATH", manager.script_path))
-            stack.enter_context(patch.object(editor, "project_manager", manager))
-            stack.enter_context(patch.object(editor, "check_global_gpu_lock"))
+            stack.enter_context(patch_family(get_editor_family(), "SCRIPT_PATH", manager.script_path))
+            stack.enter_context(patch_family(get_editor_family(), "project_manager", manager))
+            stack.enter_context(patch_family(get_editor_family(), "check_global_gpu_lock"))
             stack.enter_context(patch.object(editor, "_deleted_chunk_receipts", {}))
             rows[2]["uid"] = rows[0]["uid"]
             config["A"]["style_timeline"] = [
@@ -1942,9 +1943,9 @@ class IdentityContractTests(unittest.TestCase):
                 "version_timeline": [point, None]}}, indent=4))
             stack.enter_context(patch.object(voices_router, "get_state_voice_candidates", return_value=[]))
             client.app.include_router(editor.router)
-            stack.enter_context(patch.object(editor, "SCRIPT_PATH", manager.script_path))
-            stack.enter_context(patch.object(editor, "project_manager", manager))
-            stack.enter_context(patch.object(editor, "check_global_gpu_lock"))
+            stack.enter_context(patch_family(get_editor_family(), "SCRIPT_PATH", manager.script_path))
+            stack.enter_context(patch_family(get_editor_family(), "project_manager", manager))
+            stack.enter_context(patch_family(get_editor_family(), "check_global_gpu_lock"))
             state_url = "/api/voices/MIRA/state_timeline"
             before = path.read_bytes(), Path(manager.chunks_path).read_bytes()
             response = client.get(state_url)

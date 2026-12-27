@@ -15,6 +15,7 @@ import book_state_transaction as books
 import core
 from routers import editor, script
 from tests.test_chunk_lock_journal_safety import editor_http_fixture
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class BookReadFaultTests(unittest.TestCase):
@@ -184,8 +185,8 @@ class BookReadFaultTests(unittest.TestCase):
                 "title": "T",
             })
 
-            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
-                    patch.object(editor, "M4B_PATH", str(m4b)), \
+            with patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(mp3)), \
+                    patch_family(get_editor_family(), "M4B_PATH", str(m4b)), \
                     patch.object(books, "recover_book_state_locked", wraps=books.recover_book_state_locked) as recover, \
                     TestClient(app, raise_server_exceptions=False) as client:
                 journal.write_bytes(damaged)
@@ -248,7 +249,7 @@ class BookReadFaultTests(unittest.TestCase):
             def timed_out(*_args, **_kwargs):
                 raise TimeoutError(errno.ETIMEDOUT, "Connection timed out")
 
-            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
+            with patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(mp3)), \
                     patch.object(exports, "get_historical_export_reason", side_effect=timed_out), \
                     TestClient(app, raise_server_exceptions=False) as client:
                 response = client.get("/api/audiobook")
@@ -291,7 +292,7 @@ class BookReadFaultTests(unittest.TestCase):
             try:
                 self.assertTrue(held.wait(2.0), "background thread never reached book lock")
                 self.assertTrue(holder_acquired, "background thread never acquired book lock")
-                with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
+                with patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(mp3)), \
                         patch.object(books, "ensure_book_state",
                                      wraps=books.ensure_book_state) as ensure_spy, \
                         TestClient(app, raise_server_exceptions=False) as client:
@@ -343,7 +344,7 @@ class BookReadFaultTests(unittest.TestCase):
                 journal.write_bytes(damaged)
                 return receipt["audio_sha256"], len(mp3_bytes)
 
-            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
+            with patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(mp3)), \
                     patch.object(readalong_export, "get_validated_epub_receipt", return_value=receipt), \
                     patch.object(epub_readaloud, "validate_epub_readaloud"), \
                     patch.object(readalong_sidecar, "get_audio_file_sha256", side_effect=damage_after_admission), \

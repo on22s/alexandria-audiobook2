@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from audio_validation import publish_audio_output
 from routers import editor
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class ExportDownloadSharingTests(unittest.TestCase):
@@ -233,9 +234,11 @@ class ExportDownloadSharingTests(unittest.TestCase):
             path.write_bytes(original)
             pending = root / 'pending'
             pending.write_bytes(replacement)
-            with patch.multiple(editor, AUDIOBOOK_PATH=str(path), M4B_PATH=str(path), DATA_DIR=str(root)), \
-                    patch.object(editor, 'require_scope_export_current'), \
-                    patch.object(editor, '_get_listed_chapter_path', return_value=(str(path), path.name)):
+            with patch_family(get_editor_family(), 'AUDIOBOOK_PATH', str(path)), \
+                    patch_family(get_editor_family(), 'M4B_PATH', str(path)), \
+                    patch_family(get_editor_family(), 'DATA_DIR', str(root)), \
+                    patch_family(get_editor_family(), 'require_scope_export_current'), \
+                    patch_family(get_editor_family(), '_get_listed_chapter_path', return_value=(str(path), path.name)):
                 if route == 'bound':
                     response = editor._serve_bound_audio(hashlib.sha256(original).hexdigest(), path.name, 'Fixture')
                 elif route == 'mp3':

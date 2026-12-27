@@ -21,6 +21,7 @@ from take_retention import make_retained_take
 from tests.test_generation_model_binding import config
 from tests.test_support import write_three_pass_completion_manifest
 import three_pass_generate as three
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 MODES = ('app', 'review', 'single', 'three', 'batch')
@@ -224,8 +225,7 @@ class PublicationTests(unittest.TestCase):
 
     def get_editor_review(self):
         from routers import editor
-        with patch.object(editor, 'SCRIPT_PATH', str(self.script)), patch.object(
-                editor, 'project_manager', ProjectManager(str(self.root))):
+        with patch_family(get_editor_family(), 'SCRIPT_PATH', str(self.script)), patch_family(get_editor_family(), 'project_manager', ProjectManager(str(self.root))):
             return editor._get_editor_quality_sync(self.token)
 
     def get_editor_losses(self):
@@ -280,8 +280,7 @@ class PublicationTests(unittest.TestCase):
         self.publish('review', LINES[1:])
         app = FastAPI()
         app.include_router(editor.router)
-        with patch.object(editor, 'SCRIPT_PATH', str(self.script)), patch.object(
-                editor, 'project_manager', self.manager), TestClient(app) as client:
+        with patch_family(get_editor_family(), 'SCRIPT_PATH', str(self.script)), patch_family(get_editor_family(), 'project_manager', self.manager), TestClient(app) as client:
             def get_review():
                 return client.get('/api/chunks/quality', params={'expected_book_token': self.token}).json()
 
@@ -441,8 +440,7 @@ class PublicationTests(unittest.TestCase):
         app = FastAPI()
         app.include_router(editor.router)
         url = '/api/chunks/quality/dismiss-pronunciation-losses'
-        with patch.object(editor, 'SCRIPT_PATH', str(self.script)), patch.object(
-                editor, 'project_manager', self.manager), TestClient(app) as client:
+        with patch_family(get_editor_family(), 'SCRIPT_PATH', str(self.script)), patch_family(get_editor_family(), 'project_manager', self.manager), TestClient(app) as client:
             for raw in (b'{', b'', b'\xff\xfe', duplicate_top,
                         encode(dict(valid_report, extra='private')),
                         encode(dict(valid_report, pronunciation_rule_losses=[dict(loss, reason='unknown')]))):
@@ -503,8 +501,7 @@ class PublicationTests(unittest.TestCase):
         app = FastAPI()
         app.include_router(editor.router)
         url = '/api/chunks/quality/dismiss-pronunciation-losses'
-        with patch.object(editor, 'SCRIPT_PATH', str(self.script)), patch.object(
-                editor, 'project_manager', self.manager), TestClient(app) as client:
+        with patch_family(get_editor_family(), 'SCRIPT_PATH', str(self.script)), patch_family(get_editor_family(), 'project_manager', self.manager), TestClient(app) as client:
             # 1. Valid-schema report belonging to another book stays hidden and non-dismissible.
             other_raw = encode(dict(valid_report, book_token='0' * 64))
             path.write_bytes(other_raw)
@@ -638,8 +635,7 @@ class PublicationTests(unittest.TestCase):
         def raise_recursion(*args, **kwargs):
             raise RecursionError('synthetic deep script')
 
-        with patch.object(editor, 'SCRIPT_PATH', str(self.script)), patch.object(
-                editor, 'project_manager', self.manager), TestClient(app) as client:
+        with patch_family(get_editor_family(), 'SCRIPT_PATH', str(self.script)), patch_family(get_editor_family(), 'project_manager', self.manager), TestClient(app) as client:
             # Readable valid active script + malformed report stays dismissible and checks MAX_SCRIPT_BYTES.
             for raw in (b'{', b'[]', encode({'warnings': []})):
                 with self.subTest(readable_malformed=raw):
@@ -815,8 +811,7 @@ class PublicationTests(unittest.TestCase):
         app.include_router(editor.router)
         report_path = self.root / binding.RULE_LOSSES_NAME
         saved_report = report_path.read_bytes()
-        with patch.object(editor, 'SCRIPT_PATH', str(self.script)), patch.object(
-                editor, 'project_manager', self.manager), TestClient(app) as client:
+        with patch_family(get_editor_family(), 'SCRIPT_PATH', str(self.script)), patch_family(get_editor_family(), 'project_manager', self.manager), TestClient(app) as client:
             review = client.get('/api/chunks/quality', params={'expected_book_token': self.token}).json()
             request = dict(expected_book_token=self.token,
                            expected_revision=review['pronunciation_losses_revision'])
@@ -859,9 +854,9 @@ class PublicationTests(unittest.TestCase):
                 events.append('dismiss')
                 return real_dismiss(req)
 
-            with patch.object(editor, 'ensure_book_state', spy_book_state), \
-                 patch.object(editor, '_gpu_lock', SpyGpuLock()), \
-                 patch.object(editor, 'check_global_gpu_lock', spy_gpu_guard), \
+            with patch_family(get_editor_family(), 'ensure_book_state', spy_book_state), \
+                 patch_family(get_editor_family(), '_gpu_lock', SpyGpuLock()), \
+                 patch_family(get_editor_family(), 'check_global_gpu_lock', spy_gpu_guard), \
                  patch.object(editor, '_dismiss_pronunciation_losses', spy_dismiss):
                 ok = client.post(url, json=request)
             self.assertEqual(200, ok.status_code)

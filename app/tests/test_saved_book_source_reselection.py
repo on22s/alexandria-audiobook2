@@ -43,6 +43,7 @@ from script_selection_binding import (BINDING_NAME, _path_digest,
                                       make_script_selection_binding,
                                       publish_generated_script)
 from tests.test_support import can_symlink, use_private_cpu_fixture_lock
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 TEXT = ('Synthetic line one about a garden.\n'
         'Synthetic line two about a gate.')
@@ -91,10 +92,10 @@ class SelectionFixture(unittest.TestCase):
         stack.enter_context(patch.object(script, 'UPLOADS_DIR', str(self.uploads)))
         stack.enter_context(patch.object(script, 'SCRIPTS_DIR', str(self.library)))
         stack.enter_context(patch.object(scripts_library, 'DATA_DIR', str(self.root)))
-        stack.enter_context(patch.object(editor, 'DATA_DIR', str(self.root)))
-        stack.enter_context(patch.object(editor, 'SCRIPT_PATH',
+        stack.enter_context(patch_family(get_editor_family(), 'DATA_DIR', str(self.root)))
+        stack.enter_context(patch_family(get_editor_family(), 'SCRIPT_PATH',
                                          str(self.root / 'annotated_script.json')))
-        stack.enter_context(patch.object(editor, 'project_manager',
+        stack.enter_context(patch_family(get_editor_family(), 'project_manager',
                                          ProjectManager(str(self.root))))
         for name, value in (('SCRIPTS_DIR', str(self.library)),
                             ('SCRIPT_PATH', str(self.root / 'annotated_script.json')),
@@ -689,7 +690,7 @@ class ReporterFlowTests(SelectionFixture):
         for value in process_state.values():
             value['running'] = False
         stack.enter_context(patch.object(core, 'process_state', process_state))
-        stack.enter_context(patch.object(editor, 'process_state', process_state))
+        stack.enter_context(patch_family(get_editor_family(), 'process_state', process_state))
         stack.enter_context(patch.object(core, '_task_claims', {}))
         stack.enter_context(patch.object(core, '_gpu_leases', {}))
         stack.enter_context(use_private_cpu_fixture_lock())

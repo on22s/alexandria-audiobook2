@@ -24,7 +24,6 @@ from core import (
     register_claimed_background_task,
     release_gpu_task_claim,
     process_state,
-    is_task_running,
     project_manager,
 )
 from fastapi import APIRouter, BackgroundTasks, HTTPException

@@ -30,6 +30,8 @@ from audio_generation_owner import AudioGenerationCancelled
 from project import ProjectManager
 from routers import editor
 from tests.test_support import HANG_SECONDS, use_private_cpu_fixture_lock
+from tests.refactor_patch_helpers import get_editor_family, patch_family
+from tests.refactor_patch_helpers import patch_target
 
 
 def _m4b_settlement_ok(outcome):
@@ -141,7 +143,7 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                 (core, '_task_claims', {}), (core, '_gpu_leases', {}), (core, 'DATA_DIR', tmp),
                 (editor, 'DATA_DIR', tmp), (editor, 'SCRIPT_PATH', str(root/'annotated_script.json')),
                 (editor, 'CONFIG_PATH', str(config)), (editor, 'project_manager', manager)):
-                stack.enter_context(patch.object(module, name, value))
+                stack.enter_context(patch_target(module, name, value))
             stack.enter_context(use_private_cpu_fixture_lock())
             stack.enter_context(patch('project._export_audio_segment',
                                       side_effect=RuntimeError('force real WAV fallback')))
@@ -630,7 +632,7 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
             watcher = threading.Thread(target=cancel)
             with patch.object(eio, 'os', FakeOs('os')), \
                  patch.object(eio, '_windows_api', lambda: Api()), \
-                 patch.object(editor, 'project_manager', manager):
+                 patch_family(get_editor_family(), 'project_manager', manager):
                 writer.start()
                 try:
                     # lstat() gives up first and so frees the book, and both requests end. A test
@@ -696,7 +698,7 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                 self.assertEqual(200, reply.status_code)
                 cancel_check()
                 raise AssertionError('expected cancellation was not recognized')
-            with patch.object(editor, 'project_manager', manager), \
+            with patch_family(get_editor_family(), 'project_manager', manager), \
                  patch.object(project, 'replace_export_output', cancel_then_refuse), \
                  patch.object(scope_exports, 'write_publication_ledger', failing_write):
                 self.assertEqual(200, client.post('/api/merge_m4b', json={}).status_code)
@@ -867,7 +869,7 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
                     self.assertEqual(200, response.status_code)
                 except BaseException as exc:
                     errors.append(exc)
-            with patch.object(editor, 'project_manager', manager), \
+            with patch_family(get_editor_family(), 'project_manager', manager), \
                  patch.object(ExportSourceSnapshot, '_require_publication_current', held):
                 worker = threading.Thread(target=publish)
                 worker.start()
@@ -1364,7 +1366,7 @@ class AudioPublishMutex2163Tests(unittest.TestCase):
         with self.fixture() as (root, manager, before, states):
             states['audio'].update(running=False, status='done', error=None)
             with patch.object(core, 'process_state', states), \
-                 patch.object(editor, 'process_state', states):
+                 patch_family(get_editor_family(), 'process_state', states):
                 claim = core.reserve_background_task('audio')
                 self.assertEqual('running', states['audio']['status'])
                 core.release_gpu_task_claim('audio', claim, pending_only=True)

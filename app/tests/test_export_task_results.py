@@ -15,6 +15,8 @@ import core
 from routers import editor,script
 from tests.test_chapter_export import _project
 from tests.test_support import HANG_SECONDS
+from tests.refactor_patch_helpers import get_editor_family, patch_family
+from tests.refactor_patch_helpers import patch_target
 
 
 class ExportTaskResultTests(unittest.TestCase):
@@ -23,7 +25,7 @@ class ExportTaskResultTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root,ExitStack() as stack:
             states={name:{'running':False,'logs':[],'cancel':False} for name in core.process_state}
             for module in [core,editor,script]:
-                stack.enter_context(patch.object(module,'process_state',states));stack.enter_context(patch.object(module,'DATA_DIR',root))
+                stack.enter_context(patch_target(module,'process_state',states));stack.enter_context(patch_target(module,'DATA_DIR',root))
             stack.enter_context(patch.object(core,'_task_claims',{}));stack.enter_context(patch.object(core,'_gpu_leases',{}))
             app=FastAPI();app.include_router(editor.router);app.include_router(script.router)
             with TestClient(app) as client:yield root,states,client
@@ -41,8 +43,8 @@ class ExportTaskResultTests(unittest.TestCase):
                 {'speaker': row['speaker'], 'text': row['text']} for row in rows]))
             (root / 'voice_config.json').write_text(json.dumps({
                 'NARRATOR': {'ready': True}, 'MIA': {'ready': False}}))
-            with patch.object(editor, 'project_manager', manager), \
-                    patch.object(editor, 'SCRIPT_PATH', str(script_path)):
+            with patch_family(get_editor_family(), 'project_manager', manager), \
+                    patch_family(get_editor_family(), 'SCRIPT_PATH', str(script_path)):
                 index = next(index for index, row in enumerate(rows) if row['speaker'] == 'MIA')
                 deleted = client.delete(f'/api/chunks/{index}')
                 self.assertEqual(200, deleted.status_code, deleted.text)
@@ -66,8 +68,8 @@ class ExportTaskResultTests(unittest.TestCase):
                 await real_readiness(*args)
                 await editor.asyncio.to_thread(restore)
 
-            with patch.object(editor, 'validate_export_readiness', restore_after_readiness), \
-                    patch.object(editor, 'schedule_claimed_background_task') as schedule:
+            with patch_family(get_editor_family(), 'validate_export_readiness', restore_after_readiness), \
+                    patch_family(get_editor_family(), 'schedule_claimed_background_task') as schedule:
                 response = client.post('/api/export_chapters', json={
                     'require_ready': True, 'format': 'wav', 'per_chunk_chapters': True})
             self.assertEqual(409, response.status_code, response.text)
@@ -86,7 +88,7 @@ class ExportTaskResultTests(unittest.TestCase):
                     restore()
                     return attempt
 
-                with patch.object(editor, 'get_export_quality_attempt', restore_before_capture):
+                with patch_family(get_editor_family(), 'get_export_quality_attempt', restore_before_capture):
                     response = client.post(route, json={'require_ready': True, **options})
                 self.assertEqual(200, response.status_code, response.text)
                 result = states[task]['result']
@@ -120,7 +122,7 @@ class ExportTaskResultTests(unittest.TestCase):
                         restore()
                     return attempt
 
-                with patch.object(editor, 'get_export_quality_attempt', maybe_restore_before_capture):
+                with patch_family(get_editor_family(), 'get_export_quality_attempt', maybe_restore_before_capture):
                     response = client.post('/api/export_chapters', json={
                         'format': 'wav', 'per_chunk_chapters': True, 'chapters': [2]})
                 self.assertEqual(200, response.status_code, response.text)
@@ -156,7 +158,7 @@ class ExportTaskResultTests(unittest.TestCase):
             before = outside.read_bytes()
             pm, chunks = _project(root)
             cover = Path(root) / 'm4b_cover.jpg'
-            with patch.object(editor, 'project_manager', pm), patch.object(pm, 'load_chunks', return_value=chunks):
+            with patch_family(get_editor_family(), 'project_manager', pm), patch.object(pm, 'load_chunks', return_value=chunks):
                 for uploaded in (False, True):
                     with self.subTest(uploaded=uploaded):
                         if uploaded:
@@ -196,7 +198,7 @@ class ExportTaskResultTests(unittest.TestCase):
             entered=threading.Event();release=threading.Event();responses=[];load=pm._load_chunks_with_audio
             def held_load(**kw):entered.set();self.assertTrue(release.wait(3));return load(**kw)
             def request():responses.append(client.post('/api/export_chapters',json={'format':'wav'}))
-            with patch.object(editor,'project_manager',pm),patch.object(pm,'load_chunks',return_value=chunks),patch.object(pm,'_load_chunks_with_audio',side_effect=held_load):
+            with patch_family(get_editor_family(),'project_manager',pm),patch.object(pm,'load_chunks',return_value=chunks),patch.object(pm,'_load_chunks_with_audio',side_effect=held_load):
                 worker=threading.Thread(target=request);worker.start()
                 try:
                     self.assertTrue(entered.wait(HANG_SECONDS), 'the export never started to load the chunks');self.assertEqual(200,client.post('/api/export_chapters/cancel').status_code)
@@ -207,7 +209,7 @@ class ExportTaskResultTests(unittest.TestCase):
     def test_real_audacity_archive_and_chapter_pcm_match_native_success_results(self):
         with self.fixture() as (root,states,client):
             pm,chunks=_project(root)
-            with patch.object(editor,'project_manager',pm),patch.object(pm,'load_chunks',return_value=chunks):
+            with patch_family(get_editor_family(),'project_manager',pm),patch.object(pm,'load_chunks',return_value=chunks):
                 self.assertEqual(200,client.post('/api/export_audacity').status_code)
                 result=client.get('/api/status/audacity_export').json().get('result');self.assertIsNotNone(result);self.assertEqual('done',result['status'])
                 archive=Path(root,'audacity_export.zip');self.assertTrue(archive.is_file())

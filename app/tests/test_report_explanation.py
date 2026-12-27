@@ -1,6 +1,8 @@
 """Creating native review reports must not start an optional LLM explanation."""
 from pathlib import Path
 import tempfile
+from contextlib import ExitStack
+from tests.refactor_patch_helpers import patch_target
 import unittest
 from unittest.mock import patch
 import core
@@ -122,8 +124,9 @@ class ReportExplanationApiTests(unittest.TestCase):
         save_review_report(self.path,self.body,'The review recorded 2 changes.',False)
         self.editor=editor;self.state=copy.deepcopy(core.process_state)
         for row in self.state.values():row['running']=False
+        stack=ExitStack();self.addCleanup(stack.close)
         for target,name,value in [(core,'DATA_DIR',str(self.root)),(core,'process_state',self.state),(editor,'process_state',self.state),(editor,'REPORTS_DIR',str(self.root)),(core,'_task_claims',{}),(core,'_gpu_leases',{}),(core,'acquire_gpu_lock',lambda *a,**k:None),(core,'llm_is_on_this_gpu',lambda:True)]:
-            context=patch.object(target,name,value);context.start();self.addCleanup(context.stop)
+            stack.enter_context(patch_target(target,name,value))
         app=FastAPI();app.add_middleware(core.TaskClaimMiddleware);app.include_router(editor.router)
         self.client=TestClient(app);self.client.__enter__();self.addCleanup(self.client.__exit__,None,None,None)
         self.addCleanup(self.release_claims)
@@ -163,7 +166,7 @@ class ReportExplanationApiTests(unittest.TestCase):
         self.assertEqual({},core._task_claims)
 
     def test_explicit_action_publishes_and_releases_claim(self):
-        with patch.object(self.editor,'_llm_summarize_report',return_value='Inspect the two recorded changes.') as provider:
+        with patch_target(self.editor,'_llm_summarize_report',return_value='Inspect the two recorded changes.') as provider:
             response=self.client.post('/api/reports/review_fixture.md/explain')
         self.assertEqual(200,response.status_code,response.text)
         provider.assert_called_once_with(self.body)
@@ -190,7 +193,7 @@ class ReportExplanationApiTests(unittest.TestCase):
             self.assertEqual(owner,core._task_claims['report_explanation']['id'])
             await tasks()
         before=self.path.read_bytes()
-        with patch.object(self.editor,'_llm_summarize_report') as provider:
+        with patch_target(self.editor,'_llm_summarize_report') as provider:
             asyncio.run(run())
             provider.assert_not_called()
         self.assertEqual(before,self.path.read_bytes())
@@ -272,7 +275,7 @@ class ReportExplanationApiTests(unittest.TestCase):
                 if mode=='cancelled':self.state['report_explanation']['cancel']=True
                 if mode=='stale':self.path.write_text('Externally edited report')
                 return None if mode=='unavailable' else ('Everything looks great.' if mode=='unsupported' else 'Inspect recorded changes.')
-            with self.subTest(mode=mode),patch.object(self.editor,'_llm_summarize_report',side_effect=provider):
+            with self.subTest(mode=mode),patch_target(self.editor,'_llm_summarize_report',side_effect=provider):
                 response=self.client.post('/api/reports/review_fixture.md/explain')
                 self.assertEqual(200,response.status_code,response.text)
                 self.assertEqual(b'Externally edited report' if mode=='stale' else before,self.path.read_bytes())
@@ -282,7 +285,7 @@ class ReportExplanationApiTests(unittest.TestCase):
     def test_incomplete_or_busy_refuses_before_provider_or_new_claim(self):
         from review_report import save_review_report
         save_review_report(self.path,self.body,'The review recorded 2 changes.',True)
-        with patch.object(self.editor,'_llm_summarize_report') as provider:
+        with patch_target(self.editor,'_llm_summarize_report') as provider:
             response=self.client.post('/api/reports/review_fixture.md/explain')
             self.assertEqual(409,response.status_code,response.text)
             self.assertEqual({},core._task_claims)

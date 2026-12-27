@@ -1,6 +1,8 @@
 """Real HTTP boundaries using synthetic saved-book fixtures."""
 import copy
 import json
+from contextlib import ExitStack
+from tests.refactor_patch_helpers import patch_target
 import unittest
 from unittest.mock import patch
 from fastapi import FastAPI
@@ -21,13 +23,13 @@ class NarrationMarkupRouteTests(unittest.TestCase):
         states = copy.deepcopy(core.process_state)
         for state in states.values():
             state['running'] = False
+        stack = ExitStack()
+        self.addCleanup(stack.close)
         for obj, name, value in ((editor, 'project_manager', self.pm),
                 (core, 'DATA_DIR', str(self.root)), (core, 'process_state', states),
                 (editor, 'process_state', states), (core, '_task_claims', {}),
                 (core, '_gpu_leases', {})):
-            active = patch.object(obj, name, value)
-            active.start()
-            self.addCleanup(active.stop)
+            stack.enter_context(patch_target(obj, name, value))
         private_lock = use_private_cpu_fixture_lock()
         private_lock.__enter__()
         self.addCleanup(private_lock.__exit__, None, None, None)

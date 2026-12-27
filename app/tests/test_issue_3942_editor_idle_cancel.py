@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from routers import editor
 from tests.test_issue_3942_stuck_chunk_restore import _HELPER, _publish_proven_row
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 def _set_voice(**fields):
@@ -34,10 +35,10 @@ class EditorIdleCancelRestoreTests(unittest.TestCase):
                 change(root, manager, rows)
                 manager.save_chunks(rows)
                 manager.invalidate_config_cache()
-                with patch.object(editor, "DATA_DIR", str(root)), \
-                     patch.object(editor, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                     patch.object(editor, "project_manager", manager), \
-                     patch.object(editor, "is_task_running", return_value=False):
+                with patch_family(get_editor_family(), "DATA_DIR", str(root)), \
+                     patch_family(get_editor_family(), "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                     patch_family(get_editor_family(), "project_manager", manager), \
+                     patch_family(get_editor_family(), "is_task_running", return_value=False):
                     self.assertEqual({"status": "not_running", "reset_chunks": 1}, editor._apply_audio_cancel())
                 after = manager.load_chunks()[0]
                 self.assertEqual(status, after["status"])
@@ -58,10 +59,10 @@ class EditorIdleCancelRestoreTests(unittest.TestCase):
                     project.save_chunks(live)
                     return {0: "pending"}
 
-                with patch.object(editor, "DATA_DIR", str(root)), \
-                     patch.object(editor, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                     patch.object(editor, "project_manager", manager), \
-                     patch.object(editor, "is_task_running", return_value=False), \
+                with patch_family(get_editor_family(), "DATA_DIR", str(root)), \
+                     patch_family(get_editor_family(), "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                     patch_family(get_editor_family(), "project_manager", manager), \
+                     patch_family(get_editor_family(), "is_task_running", return_value=False), \
                      patch("publication_chunks.get_interrupted_chunk_statuses", compare):
                     self.assertEqual({"status": "not_running", "reset_chunks": 0}, editor._apply_audio_cancel())
                 after = manager.load_chunks()[0]
