@@ -4,6 +4,7 @@
   "dependencies": {
     "eslint": "10.17.0",
     "parse5": "8.1.1",
-    "entities": "9.0.0"
+    "entities": "9.0.0",
+    "acorn": "8.19.2"
   }
 }

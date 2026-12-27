@@ -1,7 +1,10 @@
 // Frontend lint enforcing CLAUDE.md Rule 18 (curly braces on all
 // if/for/while/do/else bodies). Run from the repository root;
 // app/eslint_gate.py invokes this config.
+import * as acorn from "acorn";
 import { DecodingMode, HtmlEntityDecoder } from "entities/decode";
+import fs from "node:fs";
+import path from "node:path";
 import { html, InsertionMode, Parser, Token } from "parse5";
 
 // Complete WHATWG JavaScript MIME type essence list
@@ -303,20 +306,323 @@ function createHtmlScriptProcessor() {
   };
 }
 
+const BROWSER_GLOBALS = [
+  "AbortController", "Audio", "Blob", "CSS", "CSSTransition", "CustomEvent",
+  "DOMParser", "DOMPurify", "Element", "Event", "FileReader", "FormData",
+  "HTMLElement", "HTMLInputElement", "Image", "IntersectionObserver",
+  "KeyboardEvent", "MutationObserver", "Node", "Notification", "Option",
+  "ResizeObserver", "TextDecoder", "TextEncoder", "URL", "URLSearchParams",
+  "bootstrap", "cancelAnimationFrame", "clearInterval", "clearTimeout",
+  "confirm", "console", "crypto", "document", "fetch", "getComputedStyle",
+  "globalThis", "localStorage", "location", "marked", "navigator",
+  "performance", "requestAnimationFrame", "self", "setInterval", "setTimeout",
+  "structuredClone", "window",
+];
+
+function normalizePosixRel(rootDir, filePath) {
+  return path.relative(rootDir, filePath).split(path.sep).join("/");
+}
+
+function collectPatternIds(pattern, out = []) {
+  if (!pattern) {
+    return out;
+  }
+  if (pattern.type === "Identifier") {
+    out.push(pattern);
+    return out;
+  }
+  if (pattern.type === "ObjectPattern") {
+    for (const prop of pattern.properties) {
+      collectPatternIds(prop.type === "RestElement" ? prop.argument : prop.value, out);
+    }
+    return out;
+  }
+  if (pattern.type === "ArrayPattern") {
+    for (const item of pattern.elements) {
+      collectPatternIds(item, out);
+    }
+    return out;
+  }
+  if (pattern.type === "AssignmentPattern") {
+    return collectPatternIds(pattern.left, out);
+  }
+  if (pattern.type === "RestElement") {
+    return collectPatternIds(pattern.argument, out);
+  }
+  return out;
+}
+
+function collectTopLevelDeclarations(program) {
+  const declarations = [];
+  for (const node of program.body) {
+    if ((node.type === "FunctionDeclaration" || node.type === "ClassDeclaration") && node.id) {
+      const kind = node.type === "FunctionDeclaration" ? "function" : "class";
+      declarations.push({ id: node.id, name: node.id.name, kind });
+    } else if (node.type === "VariableDeclaration") {
+      for (const declarator of node.declarations) {
+        for (const id of collectPatternIds(declarator.id)) {
+          declarations.push({ id, name: id.name, kind: node.kind });
+        }
+      }
+    }
+  }
+  return declarations;
+}
+
+function isWindowPropertyTarget(node) {
+  return node
+    && node.type === "MemberExpression"
+    && !node.computed
+    && node.object
+    && node.object.type === "Identifier"
+    && node.object.name === "window"
+    && node.property
+    && node.property.type === "Identifier";
+}
+
+function collectWindowWrites(node, out) {
+  if (!node || typeof node !== "object") {
+    return;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      collectWindowWrites(item, out);
+    }
+    return;
+  }
+  if ((node.type === "AssignmentExpression" && isWindowPropertyTarget(node.left))
+      || (node.type === "UpdateExpression" && isWindowPropertyTarget(node.argument))) {
+    const target = node.type === "AssignmentExpression" ? node.left : node.argument;
+    out.add(target.property.name);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "type" || key === "start" || key === "end" || key === "loc" || key === "range") {
+      continue;
+    }
+    if (value && typeof value === "object") {
+      collectWindowWrites(value, out);
+    }
+  }
+}
+
+function isClassicExternalType(attrs, namespaceURI) {
+  const typeAttr = attrs.find(attr => attr.name === "type" && !attr.namespace);
+  if (typeAttr !== undefined) {
+    return !typeAttr.value || CLASSIC_JS_MIME_RE.test(typeAttr.value);
+  }
+  if (namespaceURI !== html.NS.SVG) {
+    const language = attrs.find(attr => attr.name === "language" && !attr.namespace)?.value;
+    if (language && !CLASSIC_JS_LANG_RE.test(language)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function collectClassicScriptsFromIndex(rootDir) {
+  const indexPath = path.join(rootDir, "app", "static", "index.html");
+  if (!fs.existsSync(indexPath)) {
+    return [];
+  }
+  let htmlText;
+  try {
+    htmlText = fs.readFileSync(indexPath, "utf8");
+  } catch {
+    return [];
+  }
+  const jsRoot = path.resolve(rootDir, "app", "static", "js");
+  const scripts = [];
+  const seenExternal = new Set();
+  const document = FrontendParser.parse(htmlText, { scriptingEnabled: true });
+  const shadowHosts = new Set();
+  const stack = [document];
+  let inlineBlockCount = 0;
+
+  while (stack.length) {
+    const node = stack.pop();
+    if (node.tagName === "script"
+        && (node.namespaceURI === html.NS.HTML || node.namespaceURI === html.NS.SVG)) {
+      const isSvg = node.namespaceURI === html.NS.SVG;
+      const srcAttr = isSvg
+        ? null
+        : node.attrs?.find(attr => attr.name === "src" && !attr.namespace);
+      if (srcAttr && srcAttr.value) {
+        if (isClassicExternalType(node.attrs, node.namespaceURI)) {
+          const cleanUrl = srcAttr.value.trim().split(/[?#]/, 1)[0];
+          const normalized = path.posix.normalize(cleanUrl);
+          if (normalized.startsWith("/static/js/") && normalized.endsWith(".js")) {
+            const relFromJs = normalized.slice("/static/js/".length);
+            const absPath = path.resolve(jsRoot, relFromJs);
+            const relCheck = path.relative(jsRoot, absPath);
+            if (relCheck && !relCheck.startsWith("..") && !path.isAbsolute(relCheck)
+                && !seenExternal.has(absPath) && fs.existsSync(absPath)) {
+              seenExternal.add(absPath);
+              try {
+                scripts.push({
+                  relPath: normalizePosixRel(rootDir, absPath),
+                  source: fs.readFileSync(absPath, "utf8"),
+                  isInline: false,
+                });
+              } catch {
+                // Skip unreadable files here; ESLint reports them directly.
+              }
+            }
+          }
+        }
+      } else {
+        const kind = classifyScriptType(node.attrs, node.namespaceURI);
+        if (kind && node.childNodes.length) {
+          const blockIndex = inlineBlockCount++;
+          if (kind === "classic") {
+            const source = node.childNodes
+              .filter(child => child.nodeName === "#text")
+              .map(child => child.value)
+              .join("");
+            scripts.push({
+              relPath: `app/static/index.html/${blockIndex}_${blockIndex}_classic.js`,
+              source,
+              isInline: true,
+            });
+          }
+        }
+      }
+    }
+    if (isDeclarativeShadowTemplate(node) && !shadowHosts.has(node.parentNode)) {
+      shadowHosts.add(node.parentNode);
+      stack.push(node.content);
+    }
+    for (let i = (node.childNodes?.length ?? 0) - 1; i >= 0; i--) {
+      stack.push(node.childNodes[i]);
+    }
+  }
+  return scripts;
+}
+
+function buildClassicScriptIndex(rootDir) {
+  const scripts = collectClassicScriptsFromIndex(rootDir);
+  const declsByName = new Map();
+  const declsByFile = new Map();
+  const windowProps = new Set();
+
+  for (const script of scripts) {
+    let ast;
+    try {
+      ast = acorn.parse(script.source, { ecmaVersion: "latest", sourceType: "script" });
+    } catch {
+      // ESLint reports fatal syntax errors itself with exact source locations.
+      continue;
+    }
+    const fileDecls = new Set();
+    for (const { name, kind } of collectTopLevelDeclarations(ast)) {
+      fileDecls.add(name);
+      if (!declsByName.has(name)) {
+        declsByName.set(name, []);
+      }
+      declsByName.get(name).push({ relPath: script.relPath, kind });
+    }
+    declsByFile.set(script.relPath, fileDecls);
+    collectWindowWrites(ast, windowProps);
+  }
+
+  return { scripts, declsByName, declsByFile, windowProps };
+}
+
+function createNoDuplicateGlobalDeclRule(rootDir, classicIndex) {
+  return {
+    meta: {
+      type: "problem",
+      docs: {
+        description: "Disallow duplicate top-level declarations across classic browser scripts.",
+      },
+      schema: [],
+    },
+    create(context) {
+      if (context.languageOptions?.sourceType !== "script") {
+        return {};
+      }
+      const relPath = normalizePosixRel(rootDir, context.filename);
+      return {
+        Program(node) {
+          for (const { id, name, kind } of collectTopLevelDeclarations(node)) {
+            const entries = classicIndex.declsByName.get(name);
+            if (!entries || !entries.length) {
+              continue;
+            }
+            const first = entries[0];
+            if (first.relPath !== relPath) {
+              context.report({
+                node: id,
+                message: `Top-level ${kind} '${name}' is already declared in ${first.relPath} (${first.kind}).`,
+              });
+            }
+          }
+        },
+      };
+    },
+  };
+}
+
+function buildGlobalsMap(classicIndex, ownRelPath) {
+  const globals = Object.fromEntries(BROWSER_GLOBALS.map(name => [name, "readonly"]));
+  const ownDecls = ownRelPath ? classicIndex.declsByFile.get(ownRelPath) : null;
+  for (const name of classicIndex.declsByName.keys()) {
+    if (!ownDecls || !ownDecls.has(name)) {
+      globals[name] = "readonly";
+    }
+  }
+  for (const prop of classicIndex.windowProps) {
+    if (!classicIndex.declsByName.has(prop)) {
+      globals[prop] = "writable";
+    }
+  }
+  return globals;
+}
+
+const repoRoot = process.cwd();
+const classicIndex = buildClassicScriptIndex(repoRoot);
 const htmlScripts = createHtmlScriptProcessor();
+const aa2Plugin = {
+  meta: { name: "aa2-classic-scripts", version: "1.0.0" },
+  rules: {
+    "no-duplicate-global-decl": createNoDuplicateGlobalDeclRule(repoRoot, classicIndex),
+  },
+};
+const baseBrowserGlobals = Object.fromEntries(BROWSER_GLOBALS.map(name => [name, "readonly"]));
+const knownScriptFiles = classicIndex.scripts.map(script => script.relPath);
+const perScriptGlobalConfigs = classicIndex.scripts.map(script => ({
+  files: [script.relPath],
+  languageOptions: {
+    globals: buildGlobalsMap(classicIndex, script.relPath),
+  },
+}));
+const unlistedClassicConfig = {
+  files: ["app/static/js/**/*.js", "app/static/index.html/*.js"],
+  ignores: knownScriptFiles,
+  languageOptions: {
+    globals: buildGlobalsMap(classicIndex, null),
+  },
+};
 
 export default [
   {
     files: ["app/static/js/**/*.js", "app/static/index.html/*.js"],
+    plugins: { aa2: aa2Plugin },
     linterOptions: { reportUnusedDisableDirectives: "off", noInlineConfig: true },
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "script",
+      globals: baseBrowserGlobals,
     },
     rules: {
       curly: ["error", "all"],
+      "no-undef": ["error", { typeof: true }],
+      "no-global-assign": "error",
+      "no-redeclare": ["error", { builtinGlobals: false }],
+      "aa2/no-duplicate-global-decl": "error",
     },
   },
+  ...perScriptGlobalConfigs,
+  unlistedClassicConfig,
   {
     files: ["app/static/index.html"],
     processor: htmlScripts,
