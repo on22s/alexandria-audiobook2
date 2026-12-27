@@ -45,14 +45,27 @@ _DOLLAR_QUALIFIERS = {spelling: name.casefold()
                       for dotted in ('.'.join(code.casefold()),)
                       for spelling in (code.casefold(), dotted, dotted + '.')}
 _DOLLAR_QUALIFIERS['united states'] = _SPOKEN_CURRENCIES['US'].casefold()
+# Tab and Unicode space separators can occur inside an amount. A line break ends it.
+_AMOUNT_SPACES = '\t \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000'
+_AMOUNT_SPACE = f'[{_AMOUNT_SPACES}]'
 # Keep even a long run of attached initials together. Across spaces, only
 # scan the two or three initials that can spell a known currency code.
-_DOLLAR_PREFIX = re.compile(r'(?<![\w.])((?:(?:[^\W_]\.)+|(?:[^\W_]\.[ \t\u00a0\u202f]*){1,2})'
-                            r'[^\W_]\.?[ \t\u00a0\u202f]*|[^\W_]+)\$')
+_DOLLAR_PREFIX = re.compile(rf'(?<![\w.])((?:(?:[^\W_]\.)+|(?:[^\W_]\.{_AMOUNT_SPACE}*){{1,2}})'
+                            rf'[^\W_]\.?{_AMOUNT_SPACE}*|[^\W_]+)\$')
 _CURRENCY_SIGNS = ('$', '£', '€')
-_AMOUNT_SIGNS = dict.fromkeys(('-', '−', '－', '﹣', 'minus', 'negative'), '-') | dict.fromkeys(
-    ('+', '＋', '﹢', 'plus', 'positive'), '+')
-_AMOUNT_GROUPING_SPACES = ' \u00a0\u2009\u202f'
+_NEGATIVE_AMOUNT_SIGNS = '-−－﹣'
+_POSITIVE_AMOUNT_SIGNS = '+＋﹢'
+_AMOUNT_SYMBOL_SIGNS = _NEGATIVE_AMOUNT_SIGNS + _POSITIVE_AMOUNT_SIGNS
+_AMOUNT_SIGNS = dict.fromkeys((*_NEGATIVE_AMOUNT_SIGNS, 'minus', 'negative'), '-') | dict.fromkeys(
+    (*_POSITIVE_AMOUNT_SIGNS, 'plus', 'positive'), '+')
+_AMOUNT_SIGN_WORDS = '|'.join(sign for sign in _AMOUNT_SIGNS if sign.isalpha())
+_SIGNED_RANGE_DASHES = _RANGE_DASHES + '−－﹣'
+_RANGE_TO = re.compile(rf'{_AMOUNT_SPACE}+(?ai:to){_AMOUNT_SPACE}+')
+# Use one grammar for finding the endpoint and checking its sign in a unit reading.
+_SIGNED_RANGE_GAP = re.compile(
+    rf'(?:{_AMOUNT_SPACE}*([{_SIGNED_RANGE_DASHES}]){_AMOUNT_SPACE}*|{_RANGE_TO.pattern})'
+    rf'([{_AMOUNT_SYMBOL_SIGNS}]|(?ai:{_AMOUNT_SIGN_WORDS})(?={_AMOUNT_SPACE})){_AMOUNT_SPACE}*')
+_SIGNED_RANGE = re.compile(rf'(?<=\d){_SIGNED_RANGE_GAP.pattern}(?=\d)')
 _CURRENCY_MODIFIERS = frozenset(word for name in _DOLLAR_NAMES for word in name.split()) | {'british'}
 _CURRENCY_UNIT_WORDS = _CURRENCY_UNITS | _CURRENCY_MODIFIERS
 _KNOWN_WORD_BOUNDARY_VARIANTS = frozenset((
@@ -241,13 +254,28 @@ def _get_reading_text(text):
     return _ATTACHED_REFERENCE_MARK.sub('', _ELONGATION.sub('', text))
 
 
-def _has_reading_break(text, start, stop, *, skip_sound_notes=False, currency_unit_at=None):
+def _get_signed_range_signs(text):
+    """Bind an explicit endpoint sign to its position among the digits."""
+    signs = []
+    count = previous_end = 0
+    for match in _SIGNED_RANGE.finditer(text):
+        count += sum(char.isdecimal() for char in text[previous_end:match.start()])
+        signs.append((count, _AMOUNT_SIGNS[match[2].casefold()]))
+        previous_end = match.end()
+    return signs
+
+
+def _has_reading_break(text, start, stop, *, skip_sound_notes=False, currency_unit_at=None,
+                       allow_signed_ranges=False):
     """Only known reading characters may join the words of a spoken unit or hashtag."""
     gap = text[start:stop]
     if skip_sound_notes:
         gap = _SOUND_NOTE.sub(lambda m: ' ' * len(m[0]), gap)
     gap = map_word_boundaries_to_spaces(gap)
     range_dashes = {m.start(1) for m in _RANGE_DASH.finditer(gap)}
+    if allow_signed_ranges:
+        for match in _SIGNED_RANGE.finditer(gap):
+            range_dashes.update(match.start(i) for i, mark in enumerate(match.groups(), 1) if mark)
     for index, char in enumerate(gap):
         category = unicodedata.category(char)
         if category[0] in 'LNM' or category in ('Zs', 'Sc') or char in _READING_JOINERS:
@@ -295,13 +323,12 @@ def _get_digit_separator(gap, word):
     if gap in ('.', ','):
         return gap
     # A masked sound note leaves several spaces between groups.
-    if len(word) == 3 and gap and not gap.strip(_AMOUNT_GROUPING_SPACES):
+    if len(word) == 3 and gap and not gap.strip(_AMOUNT_SPACES):
         return ' '
-    dash = gap.strip()
-    if len(dash) > 1 and dash[0] in _RANGE_DASHES:
-        sign = _AMOUNT_SIGNS.get(dash[1:].strip())
-        if sign:
-            return '-' + sign
+    dash = gap.strip(_AMOUNT_SPACES)
+    signed_range = _SIGNED_RANGE_GAP.fullmatch(dash)
+    if signed_range:
+        return '-' + _AMOUNT_SIGNS[signed_range[2]]
     if dash in ('−', '－', '﹣') or len(dash) > 1 and all(c == '−' or unicodedata.category(c) == 'Pd' for c in dash):
         return dash
     return None
@@ -313,19 +340,22 @@ def _get_amount_predecessor(text, rows, index, projected_break=False):
     gap = text[end:start]
     if word.isdigit() and prior.isdigit() and _get_digit_separator(gap, word) is not None:
         return index - 1
+    if word.isdecimal() and index >= 2 and (prior == 'to' or prior in _AMOUNT_SIGNS):
+        # A range has up to two intervening words, as in "5 to minus 6".
+        left = index - 2
+        if left and rows[left][0] == 'to':
+            left -= 1
+        if rows[left][0].isdecimal():
+            between = text[rows[left][2]:start]
+            if _RANGE_TO.fullmatch(between) or _SIGNED_RANGE_GAP.fullmatch(between):
+                return left
+    # Keep the entire scale phrase so the reading check can see a break
+    # between the number and "million".
     dash = gap.strip()
     if any(c != '−' and unicodedata.category(c) != 'Pd' for c in dash):
         return index
-    if word.isdecimal():
-        if prior.isdecimal() and (dash or projected_break):
-            return index - 1
-        if index >= 2 and rows[index - 2][0].isdecimal() and gap.isspace():
-            before = text[rows[index - 2][2]:rows[index - 1][1]]
-            # The range can read "5 to 6" or include an explicit sign, as in "5–minus 6".
-            if prior == 'to' and before.isspace():
-                return index - 2
-            if prior in _AMOUNT_SIGNS and len(before.strip()) == 1 and before.strip() in _RANGE_DASHES:
-                return index - 2
+    if word.isdecimal() and prior.isdecimal() and (dash or projected_break):
+        return index - 1
     if prior == 'a':
         joins = word in _AMOUNT_SCALES or word in _UNIT_FRACTIONS
     elif prior == 'and':
@@ -400,12 +430,17 @@ def _get_dollar_prefixes(text, rows, notes=()):
     if '$' not in text:
         return {}
     starts = {start: i for i, (_, start, _) in enumerate(rows)}
+    # Match initials without their marks, then read the original code. A
+    # marked initial stays part of the prefix but cannot identify a currency.
+    offsets = [i for i, char in enumerate(text) if unicodedata.category(char)[0] != 'M']
+    unmarked = text if len(offsets) == len(text) else ''.join(text[i] for i in offsets)
     prefixes = {}
-    for match in _DOLLAR_PREFIX.finditer(text):
-        if match.start() not in starts:
+    for match in _DOLLAR_PREFIX.finditer(unmarked):
+        start = offsets[match.start()]
+        if start not in starts:
             continue
-        first = starts[match.start()]
-        code = match[1].rstrip()
+        first = starts[start]
+        code = text[start:offsets[match.end() - 1]].rstrip()
         end = first + len(code.rstrip('.').split('.'))
         while end < len(notes) and notes[end]:
             end += 1
@@ -444,16 +479,15 @@ def _get_reading_keys(words, prefixes):
 def _get_amount_prefix(side, index):
     boundary = _get_boundary_before_cues(side, index)
     previous_end = side.rows[boundary - 1][2] if boundary else 0
-    gap = side.text[previous_end:side.rows[index][1]]
     # The currency symbol and the amount sign can have spaces on either side.
-    prefix = gap.rstrip(' \t\u00a0\u202f')
+    prefix = side.text[previous_end:side.rows[index][1]].rstrip(_AMOUNT_SPACES)
     if prefix[-1:] in _AMOUNT_SIGNS:
-        gap = prefix[:-1]
-    return gap, gap.rstrip()
+        prefix = prefix[:-1].rstrip(_AMOUNT_SPACES)
+    return prefix
 
 
 def _get_currency_symbol(side, index):
-    _, prefix = _get_amount_prefix(side, index)
+    prefix = _get_amount_prefix(side, index)
     symbol = prefix[-1:]
     if symbol == '$' and index in side.prefixes:
         name = side.prefixes[index][1]
@@ -483,13 +517,13 @@ def _get_amount_sign(side, index):
     prefix_index = side.prefixes.get(index, (index, None))[0]
     previous = _get_boundary_before_cues(side, prefix_index) - 1
     previous_end = side.rows[previous][2] if previous >= 0 else 0
-    prefix = side.text[previous_end:side.rows[index][1]].rstrip()
+    prefix = side.text[previous_end:side.rows[index][1]].rstrip(_AMOUNT_SPACES)
     # Check for a sign next to the number or just before the currency.
     if prefix[-1:] not in _AMOUNT_SIGNS:
         if prefix_index != index:
-            prefix = side.text[previous_end:side.rows[prefix_index][1]].rstrip()
+            prefix = side.text[previous_end:side.rows[prefix_index][1]].rstrip(_AMOUNT_SPACES)
         elif prefix[-1:] in _CURRENCY_SIGNS:
-            prefix = prefix[:-1].rstrip()
+            prefix = prefix[:-1].rstrip(_AMOUNT_SPACES)
     # A hyphen attached to the preceding word ("paid-€5") is not a sign.
     if prefix == '-' and previous >= 0:
         return ''
@@ -516,9 +550,13 @@ def _get_currency_amounts(side):
         span = rows[start:stop]
         separators = []
         for i, (left, right) in enumerate(pairwise(span)):
-            if not (left[0].isdigit() and right[0].isdigit()):
+            gap = side.text[left[2]:right[1]]
+            if left[0].isdigit() and right[0].isdigit():
+                separator = _get_digit_separator(gap, right[0])
+            elif left[0] == 'to' and right[0].isdecimal():
+                separator = _AMOUNT_SIGNS.get(gap.strip(_AMOUNT_SPACES))
+            else:
                 continue
-            separator = _get_digit_separator(side.text[left[2]:right[1]], right[0])
             if separator is not None:
                 separators.append((i, separator))
         first, last = positions[start], positions[stop - 1]
@@ -595,7 +633,7 @@ def _get_currency_reading(words, symbol_side, index, unit_side, first, last,
     amount = _get_currency_amount_start(symbol_side, index, reading_break_positions if from_transcript else ())
     if amount is None:
         return None
-    gap, prefix = _get_amount_prefix(symbol_side, amount)
+    prefix = _get_amount_prefix(symbol_side, amount)
     symbol = prefix[-1:]
     # Walk back over just the aligned amount, skipping transcript notes.
     begin = first
@@ -650,10 +688,16 @@ def _get_currency_reading(words, symbol_side, index, unit_side, first, last,
         paired_break = (any(char in _READING_COMMAS for char in unit_gap)
                         and (_has_reading_break(text, rows[index - 1][2], rows[following][1])
                              or from_transcript and any(index <= pos <= following for pos in reading_break_positions)))
+    # A doubled dash can mark a break. Treat it as an endpoint sign only
+    # when the aligned amount on the other side has the same explicit sign.
+    signs = _get_signed_range_signs(written) if matched_amount else []
+    signed_range = bool(signs) and signs == _get_signed_range_signs(unit_reading)
     split = (paired_break or any(left < pos < right for pos in reading_break_positions)
-             or _has_reading_break(gap, len(prefix), len(gap))
-             or _has_reading_break(written, 0, len(written), currency_unit_at=len(written))
-             or _has_reading_break(unit_reading, 0, len(unit_reading), currency_unit_at=unit_at))
+             or prefix[-1:].isspace()
+             or _has_reading_break(written, 0, len(written), currency_unit_at=len(written),
+                                   allow_signed_ranges=signed_range)
+             or _has_reading_break(unit_reading, 0, len(unit_reading), currency_unit_at=unit_at,
+                                   allow_signed_ranges=signed_range))
     reading = 'reading_break' if split else 'numeric_normalization'
     spoken_sign = _get_spoken_currency_symbol(words[-1], name)
     # A symbol and a spelled denomination can independently report the same
