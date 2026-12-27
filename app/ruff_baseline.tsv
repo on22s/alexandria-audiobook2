@@ -367,6 +367,9 @@ app/external_tts_capabilities.py	B904	9996532c85c9cd48	Preserve exception chains
 app/external_tts_capabilities.py	B905	d0bbcfea83089937 5ab84af6ef00fe88	Preserve zip truncation until input lengths are checked.
 app/external_tts_client.py	BLE001	83fcc7631208b018	run_client_worker - Boundary reports failure or records an unavailable result.
 app/external_tts_executor.py	BLE001	90616ef105413968	_run - Boundary reports failure or records an unavailable result.
+app/geese_export_journals.py	B023	da27f295d5f34ef6	Keep loop closure binding pending a lifetime review.
+app/geese_export_journals.py	B904	d3cd3b508ff30ba9	Preserve exception chains and existing error reporting.
+app/geese_export_publish.py	BLE001	daaa6f3b0f718c87	publish_export_with_receipt - Recovery failure leaves publication unconfirmed.
 app/generate_personas.py	B023	7799b4b0a5b6d607	Keep loop closure binding pending a lifetime review.
 app/generate_personas.py	BLE001	4368118ab38e94dd	main - Boundary reports failure or records an unavailable result.
 app/generate_script.py	BLE001	486fd77cfb053a57	call_llm_for_entries - Boundary reports failure or records an unavailable result.
@@ -421,9 +424,6 @@ app/project.py	BLE001	d33719ee91f7de5b	get_chunk_audio_segment - Boundary report
 app/project.py	BLE001	693bc88a312e6199	get_engine - Boundary reports failure or records an unavailable result.
 app/project.py	BLE001	bf9695538cd97dde	merge_audio - Boundary reports failure or records an unavailable result.
 app/project.py	BLE001	5611cfd6aa26ed2f	merge_m4b - Boundary reports failure or records an unavailable result.
-app/project_scope_exports.py	B023	da27f295d5f34ef6	Keep loop closure binding pending a lifetime review.
-app/project_scope_exports.py	B904	d3cd3b508ff30ba9	Preserve exception chains and existing error reporting.
-app/project_scope_exports.py	BLE001	daaa6f3b0f718c87	publish_export_with_receipt - Recovery failure leaves publication unconfirmed.
 app/project_scope_literal.py	B905	c932df46a45df1b0	Preserve zip truncation until input lengths are checked.
 app/project_scope_partition.py	B905	518ac0bad9c3ca00 d890907a9ac83efd 8217b24dcb9869ea	Preserve zip truncation until input lengths are checked.
 app/prompt_loader.py	B904	c0db55e8926c0d6d c99d886a9963a30b	Preserve exception chains and existing error reporting.

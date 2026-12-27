@@ -640,9 +640,11 @@ class CancellationAndRecoveryHandlingTests(unittest.TestCase):
                     raise ExportCancelled("cancelled between publications")
                 return orig_ensure(check)
 
+            import geese_export_journals
             with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move', side_effect=flaky_replace), \
                     patch_family((talhand_bounded_io, talhand_export_assembly, talhand_retained_source, talhand_export_builders), "ensure_audio_export_active", side_effect=cancel_after_publish), \
-                    patch.object(project_scope_exports, "recover_failed_export_set", return_value=False):
+                    patch_family((geese_export_journals, project_scope_exports),
+                                 "recover_failed_export_set", return_value=False):
                 ok, msg = rexp.build_sidecar_export(manager, lambda: False)
             self.assertFalse(ok)
             self.assertIn("rollback is pending recovery", msg.lower())
@@ -661,7 +663,9 @@ class CancellationAndRecoveryHandlingTests(unittest.TestCase):
                     return False
                 return result
 
-            with patch.object(project_scope_exports, "write_set_journal", side_effect=cleanup_pending_journal):
+            import geese_export_publish
+            with patch_family((geese_export_publish, project_scope_exports),
+                              "write_set_journal", side_effect=cleanup_pending_journal):
                 ok, msg = rexp.build_sidecar_export(manager, lambda: False)
             self.assertFalse(ok)
             self.assertIn("export committed; pending recovery", msg.lower())
@@ -681,7 +685,11 @@ class CancellationAndRecoveryHandlingTests(unittest.TestCase):
                     raise OSError(errno.EIO, "commit durability")
                 return real_sync(root, name)
 
-            with patch.object(project_scope_exports, "sync_parent_directory", side_effect=fail_commit_sync):
+            import geese_export_journals
+            import geese_export_ledger
+            import geese_export_publish
+            with patch_family((geese_export_ledger, geese_export_journals, geese_export_publish, project_scope_exports),
+                              "sync_parent_directory", side_effect=fail_commit_sync):
                 with self.assertRaisesRegex(ExportCommitUncertain, "pending recovery"):
                     rexp.build_sidecar_export(manager, lambda: False)
             self.assertTrue(journal.exists())
@@ -721,9 +729,11 @@ class CancellationAndRecoveryHandlingTests(unittest.TestCase):
                     raise ExportCancelled("cancelled between publications")
                 return orig_ensure(check)
 
+            import geese_export_journals
             with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move', side_effect=flaky_replace), \
                     patch_family((talhand_bounded_io, talhand_export_assembly, talhand_retained_source, talhand_export_builders), "ensure_audio_export_active", side_effect=cancel_after_publish), \
-                    patch.object(project_scope_exports, "recover_failed_export_set", return_value=False):
+                    patch_family((geese_export_journals, project_scope_exports),
+                                 "recover_failed_export_set", return_value=False):
                 ok, msg = rexp.build_epub_export(manager, lambda: False)
             self.assertFalse(ok)
             self.assertIn("rollback is pending recovery", msg.lower())
@@ -744,7 +754,11 @@ class CancellationAndRecoveryHandlingTests(unittest.TestCase):
                     raise OSError(errno.EIO, "commit durability")
                 return real_sync(root, name)
 
-            with patch.object(project_scope_exports, "sync_parent_directory", side_effect=fail_commit_sync):
+            import geese_export_journals
+            import geese_export_ledger
+            import geese_export_publish
+            with patch_family((geese_export_ledger, geese_export_journals, geese_export_publish, project_scope_exports),
+                              "sync_parent_directory", side_effect=fail_commit_sync):
                 with self.assertRaisesRegex(ExportCommitUncertain, "pending recovery") as caught:
                     rexp.build_epub_export(manager, lambda: False)
             self.assertTrue(journal.exists())

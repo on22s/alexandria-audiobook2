@@ -29,6 +29,7 @@ from project_scope_plan import get_scope_preview
 from routers import editor, scripts_library as library, sound_design
 from script_selection_binding import capture_generation_selection, publish_generated_script
 from sound_design_download import open_sound_delivery
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import intercept_book_publications
 import ghislaine_book_journal
 import ghislaine_book_workspace_cleanup
@@ -279,7 +280,9 @@ class ScopeAndSelectionReaderTests(ExportReaderFixture, unittest.TestCase):
         (self.root / UNDO).unlink(missing_ok=True)
 
     def _apply_legacy_shape(self, keys):
-        with patch('project_scope_exports.EXPORTS', keys):
+        import geese_export_ledger
+        import geese_export_publish
+        with patch_family((geese_export_ledger, geese_export_publish, exports), 'EXPORTS', keys):
             with self.admission():
                 plan = get_scope_preview(self.root, 1)
                 apply_source_scope(self.root, 1, plan['revision'])
@@ -598,8 +601,12 @@ class SavedBookLoadReaderTests(ExportReaderFixture, unittest.TestCase):
                 raise OSError(errno.EIO, 'receipt write')
             return write_ledger(root, raw, **kwargs)
 
+        import geese_export_journals
+        import geese_export_ledger
+        import geese_export_publish
         with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=fail_before_commit), \
-                patch.object(exports, 'write_publication_ledger', side_effect=fail_receipt_write):
+                patch_family((geese_export_ledger, geese_export_journals, geese_export_publish, exports),
+                             'write_publication_ledger', side_effect=fail_receipt_write):
             with self.assertRaisesRegex(OSError, 'receipt write'):
                 self._load()
         self.assertTrue(journal.exists())

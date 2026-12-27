@@ -11,17 +11,21 @@ from unittest.mock import patch
 import export_publication
 import export_quality
 from tests import test_project_export_quality as fixtures
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import HANG_SECONDS
 
 
 class ExportPublicationTests(unittest.TestCase):
     def test_real_mp3_rebuild_keeps_artifact_reads_outside_the_editor_lock(self):
-        import project_scope_exports as exports
+        import geese_export_journals
+        import geese_export_ledger
+        import geese_export_publish
+        import project_scope_files
 
         with tempfile.TemporaryDirectory() as directory:
             manager, _ = fixtures.ProjectExportQualityTests().fixture(directory)
             self.assertTrue(manager.merge_audio()[0])
-            capture = exports.capture_scope_file
+            capture = project_scope_files.capture_scope_file
             observed = []
 
             def inspect(root, name, *args, **kwargs):
@@ -30,7 +34,8 @@ class ExportPublicationTests(unittest.TestCase):
                     observed.append(name)
                 return capture(root, name, *args, **kwargs)
 
-            with patch.object(exports, 'capture_scope_file', inspect):
+            with patch_family((geese_export_ledger, geese_export_journals, geese_export_publish),
+                              'capture_scope_file', inspect):
                 self.assertTrue(manager.merge_audio()[0])
             self.assertIn('cloned_audiobook.mp3', observed)
 
@@ -77,8 +82,12 @@ class ExportPublicationTests(unittest.TestCase):
                 write_ledger(root, raw, **kwargs)
                 target.write_bytes(b'independent writer')
 
+            import geese_export_journals
+            import geese_export_ledger
+            import geese_export_publish
             with ensure_book_state(root), \
-                    patch.object(exports, 'write_publication_ledger', change_target_after_ledger):
+                    patch_family((geese_export_ledger, geese_export_journals, geese_export_publish, exports),
+                                 'write_publication_ledger', change_target_after_ledger):
                 with self.assertRaisesRegex(ValueError, 'target changed outside publication'):
                     exports.publish_export_with_receipt(root, stage, target, None,
                                                         lambda: stage.replace(target))
@@ -166,7 +175,11 @@ class ExportPublicationTests(unittest.TestCase):
             def fail_once(root, raw, **kwargs):
                 raise OSError('injected ledger failure')
 
-            with patch.object(project_scope_exports, 'write_publication_ledger', fail_once):
+            import geese_export_journals
+            import geese_export_ledger
+            import geese_export_publish
+            with patch_family((geese_export_ledger, geese_export_journals, geese_export_publish, project_scope_exports),
+                              'write_publication_ledger', fail_once):
                 with self.assertRaisesRegex(OSError, 'ledger failure'):
                     manager.merge_audio()
             from book_state_transaction import ensure_book_state
@@ -393,8 +406,11 @@ class ExportReceiptSettlementTests(unittest.TestCase):
                     raise OSError('settlement failure')
                 return original_save(root, raw, **kwargs)
 
-            with patch.object(project_scope_exports, 'write_publication_ledger',
-                              fail_on_settlement):
+            import geese_export_journals
+            import geese_export_ledger
+            import geese_export_publish
+            with patch_family((geese_export_ledger, geese_export_journals, geese_export_publish, project_scope_exports),
+                              'write_publication_ledger', fail_on_settlement):
                 with self.assertRaisesRegex(OSError, 'settlement failure'):
                     manager.merge_audio()
             self.assertEqual(original, output.read_bytes())
