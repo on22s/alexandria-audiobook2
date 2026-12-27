@@ -19,6 +19,18 @@ try:
     from lxml.etree import ParserError, XMLSyntaxError
     EPUB_AVAILABLE = True
 except ImportError:
+    ebooklib = None
+    epub = None
+    parse_string = None
+    BeautifulSoup = None
+    CData = None
+    NavigableString = None
+    RubyParenthesisString = None
+    RubyTextString = None
+    HTMLParserTreeBuilder = None
+    BeautifulSoupHTMLParser = None
+    ParserError = None
+    XMLSyntaxError = None
     EPUB_AVAILABLE = False
 
 

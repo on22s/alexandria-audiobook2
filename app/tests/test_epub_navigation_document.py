@@ -18,6 +18,8 @@ from fastapi import FastAPI
 import httpx
 import alexandria_alignment
 import core
+import nanahoshi_epub_navigation_text
+import nanahoshi_epub_text_decode
 from alexandria_alignment import EPUB_XML_DECL_MAX_BYTES
 from epub_package import (EpubMissingSpineResourceError,
                           get_epub_declared_encoding, is_navigation_document,
@@ -352,7 +354,7 @@ class EpubNavigationDocumentTests(unittest.TestCase):
         import alexandria_alignment
         self.assertEqual(
             pi.decode('ascii'),
-            alexandria_alignment._normalize_xml_declaration_to_utf8(
+            nanahoshi_epub_text_decode._normalize_xml_declaration_to_utf8(
                 pi.decode('ascii')))
         nav_body = (pi + b'<html xmlns="http://www.w3.org/1999/xhtml" '
                     b'xmlns:epub="http://www.idpf.org/2007/ops"><body>'
@@ -526,7 +528,7 @@ class NavigationTextBoundsTests(unittest.TestCase):
         # A heading can itself hold a link. Check title selection independently
         # of read-along list repairs for this nonstandard list item.
         inside = beside.replace(link, f'<h2>{link}</h2>')
-        _, links = alexandria_alignment._get_navigation_headings_and_labels(inside, optional_headings=True)
+        _, links = nanahoshi_epub_navigation_text._get_navigation_headings_and_labels(inside, optional_headings=True)
         self.assertEqual([('尴尬', 'one.xhtml', True), ('River', 'two.xhtml', True)], links)
 
     def test_legacy_encoding_checks_contents_limits_before_using_label_evidence(self):
@@ -543,7 +545,7 @@ class NavigationTextBoundsTests(unittest.TestCase):
         )
         for member, raw in books:
             with self.subTest(member=member), patch.object(
-                    alexandria_alignment, '_MAX_NAVIGATION_DEPTH', 3), patch(
+                    nanahoshi_epub_navigation_text, '_MAX_NAVIGATION_DEPTH', 3), patch(
                     'epub_package.EpubNavigationEvidence.get_heading_choice',
                     side_effect=AssertionError('over-limit label reached encoding evidence')):
                 text, report = extract(raw)
@@ -586,7 +588,7 @@ class NavigationTextBoundsTests(unittest.TestCase):
                              ('GBK', '尴尬'.encode()), ('Shift_JIS', '第一章'.encode('shift_jis'))):
             for member, raw in self._legacy_navigation_books(codec, title, 65):
                 with self.subTest(codec=codec, member=member), patch.object(
-                        alexandria_alignment, 'get_epub_mixed_navigation_labels',
+                        nanahoshi_epub_navigation_text, 'get_epub_mixed_navigation_labels',
                         side_effect=AssertionError('discarded contents reached label recovery')):
                     text, report = extract(raw)
                     self.assertEqual(UNLABELLED_CHAPTERS, text)
@@ -633,18 +635,18 @@ class NavigationTextBoundsTests(unittest.TestCase):
                     '<nav epub:type="toc" hidden="hidden"/><nav epub:type="toc"><a href="one.xhtml">'
                     + '<em>' * depth + 'Ÿ' + '</em>' * depth + '</a></nav></body></html>')
             with self.subTest(depth=depth):
-                tie = alexandria_alignment._is_short_cp1251_cyrillic_tie(page, page.encode().decode('cp1251'))
+                tie = nanahoshi_epub_navigation_text._is_short_cp1251_cyrillic_tie(page, page.encode().decode('cp1251'))
                 self.assertEqual(depth == 1, tie)
                 if depth == 1:
                     self.assertEqual((['Parts'], [('Ÿ', 'one.xhtml', True)]),
-                                     alexandria_alignment._get_navigation_headings_and_labels(page))
+                                     nanahoshi_epub_navigation_text._get_navigation_headings_and_labels(page))
                     # The heading costs six visits. The visible TOC needs only four.
-                    with patch.object(alexandria_alignment, '_MAX_NAVIGATION_TEXT_WORK', 5):
+                    with patch.object(nanahoshi_epub_navigation_text, '_MAX_NAVIGATION_TEXT_WORK', 5):
                         self.assertEqual(([], [('Ÿ', 'one.xhtml', True)]),
-                                         alexandria_alignment._get_navigation_headings_and_labels(page))
+                                         nanahoshi_epub_navigation_text._get_navigation_headings_and_labels(page))
                 else:
                     with self.assertRaises(alexandria_alignment.EpubMarkupRefusal):
-                        alexandria_alignment._get_navigation_headings_and_labels(page)
+                        nanahoshi_epub_navigation_text._get_navigation_headings_and_labels(page)
 
     def test_replacing_a_damaged_link_cannot_hide_its_original_depth(self):
         title = 'Часть'.encode() + b' \x92\xe9'
@@ -652,7 +654,7 @@ class NavigationTextBoundsTests(unittest.TestCase):
             with zipfile.ZipFile(io.BytesIO(book)) as archive:
                 page = archive.read(member).replace(b'<em>', b'<v:em>').replace(b'</em>', b'</v:em>')
             with self.subTest(member=member), patch.object(
-                    alexandria_alignment, 'get_epub_mixed_navigation_labels',
+                    nanahoshi_epub_navigation_text, 'get_epub_mixed_navigation_labels',
                     side_effect=AssertionError('oversized damaged link reached label recovery')):
                 text, report = extract(_put_member(book, member, page))
                 self.assertEqual(UNLABELLED_CHAPTERS, text)
@@ -694,7 +696,7 @@ class NavigationTextBoundsTests(unittest.TestCase):
                 book = _put_member(book, member, raw)
                 for method in ('import', 'export'):
                     with self.subTest(depth=depth, member=member, method=method), patch.object(
-                            alexandria_alignment, 'get_epub_mixed_navigation_labels',
+                            nanahoshi_epub_navigation_text, 'get_epub_mixed_navigation_labels',
                             side_effect=AssertionError('malformed contents reached label recovery')):
                         if method == 'export':
                             on_warning = Mock()
@@ -840,9 +842,9 @@ class NavigationTextBoundsTests(unittest.TestCase):
                + b'<nav epub:type="toc">' * 50 + b'<h1>' + mixed
                + b'</h1><ol><li><a href="one.xhtml">Morning</a></li></ol>' + b'<i/>' * 5000
                + b'</nav>' * 50 + b'</body></html>')
-        with patch.object(alexandria_alignment, '_check_navigation_text_limits',
-                          wraps=alexandria_alignment._check_navigation_text_limits) as check:
-            self.assertTrue(alexandria_alignment._is_damaged_navigation_bounded(nav))
+        with patch.object(nanahoshi_epub_navigation_text, '_check_navigation_text_limits',
+                          wraps=nanahoshi_epub_navigation_text._check_navigation_text_limits) as check:
+            self.assertTrue(nanahoshi_epub_navigation_text._is_damaged_navigation_bounded(nav))
         check.assert_called_once()
         self.assertEqual(5000, len(check.call_args.args[0].findall('.//i')))
 
@@ -851,7 +853,7 @@ class NavigationTextBoundsTests(unittest.TestCase):
         nav = (b'<?xml version="1.0" encoding="windows-1252"?>'
                b'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
                b'<body><a href="one.xhtml">' + b'<v:em>' * 65 + mixed + b'</v:em>' * 65 + b'</a></body></html>')
-        with patch.object(alexandria_alignment, 'get_epub_mixed_navigation_labels',
+        with patch.object(nanahoshi_epub_navigation_text, 'get_epub_mixed_navigation_labels',
                           side_effect=AssertionError('oversized page without nav reached label recovery')):
             text, report = extract(navigation_epub(nav_body=nav))
             self.assertEqual(UNLABELLED_CHAPTERS, text)

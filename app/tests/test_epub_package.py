@@ -10,6 +10,7 @@ import zipfile
 
 import alexandria_alignment
 import archive_utils
+import nanahoshi_epub_navigation_text
 import epub_package
 from epub_package import (EpubAmbiguousResourceError, EpubNavigationEvidence,
                           EpubResourceResolver, MAX_EPUB_XML_MEMBER_BYTES,
@@ -897,7 +898,7 @@ class EpubPackageHardeningTests(unittest.TestCase):
         evidence = self._make_evidence({'OEBPS/ch1.xhtml': page.encode()})
         # The heading and the fragment each read 71 elements and two characters.
         for budget, expected in ((146, 'utf-8'), (145, None)):
-            with self.subTest(budget=budget), patch.object(alexandria_alignment, '_MAX_NAVIGATION_TEXT_WORK', budget):
+            with self.subTest(budget=budget), patch.object(nanahoshi_epub_navigation_text, '_MAX_NAVIGATION_TEXT_WORK', budget):
                 self.assertEqual(expected, evidence.get_heading_choice('OEBPS/nav.xhtml', pairs))
 
     def test_over_budget_chapter_prevents_a_choice_based_on_partial_evidence(self):
@@ -906,7 +907,7 @@ class EpubPackageHardeningTests(unittest.TestCase):
         first = '<html><body><h2>甲乙</h2></body></html>'.encode()
         second = '<html><body><h2>庚辛</h2></body></html>'.encode()
         pages = {'OEBPS/one.xhtml': first, 'OEBPS/two.xhtml': second}
-        with patch.object(alexandria_alignment, '_MAX_NAVIGATION_TEXT_WORK', 3):
+        with patch.object(nanahoshi_epub_navigation_text, '_MAX_NAVIGATION_TEXT_WORK', 3):
             evidence = self._make_evidence(pages)
             self.assertEqual('utf-8', evidence.get_heading_choice('OEBPS/nav.xhtml', pairs[:1]))
             self.assertIsNone(evidence.get_heading_choice('OEBPS/nav.xhtml', pairs))
@@ -934,10 +935,10 @@ class EpubPackageHardeningTests(unittest.TestCase):
         manifest = {'nav': {'path': 'nav.xhtml', 'properties': 'nav'}}
         raw = self._build_zip([('nav.xhtml', nav.encode(), zipfile.ZIP_STORED, 0)])
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-            with patch.object(alexandria_alignment, '_MAX_NAVIGATION_TEXT_WORK', 29):
+            with patch.object(nanahoshi_epub_navigation_text, '_MAX_NAVIGATION_TEXT_WORK', 29):
                 entries, _ = _get_epub3_toc_entries(archive, manifest)
                 self.assertEqual([('one', None, 'Coreend'), ('two', None, 'Core')] * 2, entries)
-            with patch.object(alexandria_alignment, '_MAX_NAVIGATION_TEXT_WORK', 28):
+            with patch.object(nanahoshi_epub_navigation_text, '_MAX_NAVIGATION_TEXT_WORK', 28):
                 entries, decisions = _get_epub3_toc_entries(archive, manifest)
                 self.assertIsNone(entries)
                 self.assertEqual([('nav.xhtml', 'missing_or_malformed_navigation')], decisions)

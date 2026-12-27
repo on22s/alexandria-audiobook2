@@ -31,6 +31,11 @@ EPUB_INSTRUMENT_MODULES = [
     "epub_extraction_report",
     "ruby_text",
     "alexandria_alignment",
+    "nanahoshi_alignment_text_match",
+    "nanahoshi_epub_html_flow",
+    "nanahoshi_epub_text_decode",
+    "nanahoshi_epub_markup_cleanup",
+    "nanahoshi_epub_navigation_text",
     "source_normalization",
 ]
 
@@ -52,6 +57,11 @@ PARITY_INSTRUMENT_MODULES = [
     "epub_extraction_report",
     "ruby_text",
     "alexandria_alignment",
+    "nanahoshi_alignment_text_match",
+    "nanahoshi_epub_html_flow",
+    "nanahoshi_epub_text_decode",
+    "nanahoshi_epub_markup_cleanup",
+    "nanahoshi_epub_navigation_text",
 ]
 
 
@@ -416,12 +426,15 @@ _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
 
 _SCRIPT = APP_DIR / "routers" / "script.py"
 _ALIGNMENT = REPO_ROOT / "alexandria_alignment.py"
+_TEXT_DECODE = REPO_ROOT / "nanahoshi_epub_text_decode.py"
+_MARKUP_CLEANUP = REPO_ROOT / "nanahoshi_epub_markup_cleanup.py"
 _PACKAGE = APP_DIR / "epub_package.py"
-_MARKUP_SITES = {"_decode_epub_markup_checked", "_decode_epub_markup_text",
-                 "_decode_bomless_utf16_markup_text"}
+_TEXT_DECODE_SITES = {"_decode_epub_markup_text", "_decode_bomless_utf16_markup_text"}
+_MARKUP_CLEANUP_SITES = {"_decode_epub_markup_checked"}
 _RESOURCE_SITES = {
     _SCRIPT: {"_ensure_skipped_elements_closed", "_omit_xml_ignored_subtrees"},
-    _ALIGNMENT: _MARKUP_SITES | {
+    _TEXT_DECODE: _TEXT_DECODE_SITES,
+    _MARKUP_CLEANUP: _MARKUP_CLEANUP_SITES | {
         "cut_xml_subtrees", "_xml_start_tag_end", "processing_instruction",
         "start_element", "end_element"},
 }
@@ -429,11 +442,14 @@ _EXTRACT_SITES = {
     _SCRIPT: {"extract_epub_text"},
     _PACKAGE: {"get_epub_package", "read_member", "parse_epub_xml", "resolve",
                "get_epub_navigation_omissions", "validate_retained_member_name"},
-    _ALIGNMENT: _MARKUP_SITES | {"validate_epub_archive", "validate_epub_manifest_ids"},
+    _TEXT_DECODE: _TEXT_DECODE_SITES,
+    _MARKUP_CLEANUP: _MARKUP_CLEANUP_SITES,
+    _ALIGNMENT: {"validate_epub_archive", "validate_epub_manifest_ids"},
 }
 _LOAD_SITES = {
-    _ALIGNMENT: _MARKUP_SITES | {
-        "validate_epub_archive", "validate_epub_manifest_ids", "_load_epub"},
+    _TEXT_DECODE: _TEXT_DECODE_SITES,
+    _MARKUP_CLEANUP: _MARKUP_CLEANUP_SITES,
+    _ALIGNMENT: {"validate_epub_archive", "validate_epub_manifest_ids", "_load_epub"},
 }
 
 
