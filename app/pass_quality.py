@@ -13035,6 +13035,7 @@ _AUTO_NON_NAME_WORDS = _SENTENCE_OPENING_WORDS | _AUTO_CLAUSE_INTRODUCER | froze
     "guess pity surely suppose supposing "
     "imagine assuming provided providing pretend wish lest whether nearly almost hardly scarcely barely rarely "
     "seldom never can cannot assume conceivably purportedly theoretically ideally let likely say seemingly "
+    "arguably doubtful doubtless evidently granted hopefully potentially reputedly "
     "android chrome excel firefox linux outlook safari slack reuters variety vogue punch".split())
 _AUTO_WRITTEN_WORD_RE = re.compile(
     rf"(?:{_AUTO_WRITTEN_MEDIA_WORDS}|{_AUTO_TEXT_PART_WORDS}|{_AUTO_WRITTEN_VERB_WORDS}|"
@@ -13117,10 +13118,13 @@ _AUTO_SILENT_DELIVERY = re.compile(
 )
 _AUTO_SILENT_DELIVERY_START = re.compile(
     r"\s*(?:[,;:—–]\s*)?(?:in\s+(?:(?:complete|total)\s+)?silence|silently|wordlessly|saying\s+nothing(?!\s+(?:else|more)\b)|"
-    r"without\s+(?:a\s+(?:sound|word)(?!\s+(?:from|of)\b)|"
+    r"without\s+(?:a\s+(?:murmur|sound|whisper|word)(?!\s+(?:from|of)\b)|"
     r"(?:making|saying|uttering)\s+(?:anything|a\s+(?:single\s+)?(?:noise|sound|thing|word)))|"
-    r"(?:without|never)\s+(?:opening|moving)\s+(?:his|her|my|our|their|your)\s+(?:lips|mouth)|"
-    r"mouthing\s+(?:it|the\s+words)|using\s+gestures?|by\s+(?:blinking|flashing\s+a\s+light))\b",
+    rf"(?:without|never)\s+(?:(?:even|ever)\s+)?(?:opening|moving)\s+{_POSSESSIVE}\s+(?:lips|mouth)|"
+    rf"(?:and\s+)?{_POSSESSIVE}\s+(?:lips|mouth)\s+never\s+(?:moved|moving|opened|opening)|"
+    r"mouthing\s+(?:it|the\s+words)|using\s+gestures?|"
+    r"by\s+(?:blinking|flashing\s+a\s+light|(?:raising|holding\s+up)\s+(?:a|one|two|three|four|five)\s+fingers?|"
+    rf"shaking\s+{_POSSESSIVE}\s+head))\b",
     re.I,
 )
 _AUTO_TAIL_ADVERB = (
@@ -13192,15 +13196,26 @@ _AUTO_UNCONFIRMED_READ = re.compile(
     r"(?:i|we)\s+(?:guess|suppose|think)(?=\s*[.!?…]?\s*$))\b|"
     # "Read aloud, I believe" and "read aloud, he claimed" take it back.
     r",\s*(?:he|i|it|she|they|we)\s+[\w’'-]+\s*[.!?…]?\s*$", re.I)
-# An immediate qualification can withdraw the claim made by any of the delivery shapes.
-_AUTO_HEDGE_SUBJECT = r"(?:i|you|he|she|it|we|they)"
-_AUTO_HEDGE_VERB = r"(?:guess(?:ed|es)?|hope[ds]?|imagine[ds]?|suppose[ds]?|think|thinks|thought)"
+# A comment right after the clause can take it back: "or did it?", "it seemed", "unless it was the wind".
+# "Or rather" and "if only faintly" keep it.
 _AUTO_UNCERTAIN_ASIDE = re.compile(
-    rf"\s*(?:or\s+(?:(?:{_AUTO_HEDGE_ADVERB})\b|"
-    rf"so\s+(?:it\s+(?:seems?|seemed|appears?|appeared)|{_AUTO_HEDGE_SUBJECT}\s+{_AUTO_HEDGE_VERB})\b|"
-    rf"(?:did|does|do|was|were|is|are|would|could)\s+{_AUTO_HEDGE_SUBJECT}(?:\s+be)?(?=\s*\?))|"
-    r"if\s+(?:memory\s+serves|(?:anyone|anybody)\s+(?:was|were)\s+listening)\b|"
-    rf"(?:(?:{_AUTO_HEDGE_ADVERB})|{_AUTO_HEDGE_SUBJECT}\s+{_AUTO_HEDGE_VERB})(?=\s*[,!.?…]|\s*$))", re.I)
+    rf"\s*(?:or\b(?!\s+(?:even|rather)\b)|if\b(?!\s+(?:only|you)\b)|unless\b|not\s+that\b|though\s+(?:no|nobody)\b|"
+    r"(?:is|are|was|were|do|does|did|has|had|would|could)(?:n[’']t)?\s+(?:he|i|it|she|that|there|they|we|you)\b|"
+    rf"(?:{_AUTO_HEDGE_ADVERB}|(?:he|i|it|she|they|we|you)\s+[\w’'-]+)(?=\s*[,!.?…]|\s*$))", re.I)
+_AUTO_QUALIFIER_BOUNDARY = re.compile(r"[,;:—–…]|--|\b(?=(?:and|but|if|only|or|then|when|while)\b)", re.I)
+_AUTO_NEXT_CLAUSE = re.compile(r"\s(?:and|as|before|but|until|when|while)\b", re.I)
+_AUTO_FURTHER_CLAUSE = re.compile(r"\s*(?:and|but|then|when|while)\b", re.I)
+_AUTO_IMAGINED_DELIVERY = re.compile(
+    rf"\s*(?:but\s+)?only\s+(?:in|inside)\s+(?:the|{_POSSESSIVE})\s+(?:dreams?|head|imagination|mind)\b", re.I)
+# "Gave the order" does not say that anybody spoke. After a comma or dash, a new clause or a voice keeps it spoken.
+# "With a curt nod", "by lamp", and "signed and sealed" do not.
+_AUTO_SPOKEN_ASIDE = re.compile(
+    r"\s*(?:,|--|[—–…])\s*(?:(?![\w\s])|(?!only\b)"
+    rf"(?:and|as|because|but|for|however|loud|so|then|until|when|which|while|who|{_AUTO_DELIVERY_ADVERB}|"
+    r"adding|calling|declaring|shouting|warning|not\s+(?:he|her|him|i|me|she|them|they|us|we|you)|saying\s+nothing\s+(?:else|more)|without\s+a\s+(?:sound|word)\s+(?:from|of)|"
+    rf"(?:by|over|through)\s+(?:the\s+)?(?:{'|'.join(sorted(_AUTO_SPOKEN_CHANNEL))})|"
+    r"(?:[\w’'-]+\s+){0,2}(?:his|her|my|our|their|your)\s+voices?|(?:in|with)\s+(?:an?|his|her)\s+(?:[\w’'-]+\s+){0,2}(?:roar|shout|tone|voice|whisper))\b|"
+    rf"(?:he|i|she|they|we|you|the\s+[\w’'-]+|(?-i:[A-Z])[\w’'-]*)\s+{_HISTORY_PAST_VERB}\b)", re.I)
 _AUTO_VOCATIVE_CLAUSE = re.compile(
     r"ah|attention|aye|easy|fire|good(?:bye|\s+(?:day|evening|god|heavens|lord|morning|night))|"
     r"hello|help|hey|hi|hold\s+your\s+fire|hurry|no|now|oh|please|quick|quiet|sorry|take\s+cover|"
@@ -13305,7 +13320,12 @@ def _is_auto_open_delivery(tail, *, named=True, audible=False):
             pos = nod.end()
             continue
         if _AUTO_PHRASE_END.match(tail, pos):
-            return True
+            if (comma_place := re.match(r"\s*,", tail[pos:])) and (
+                    step := _AUTO_PLACE_STEP.match(tail, pos + comma_place.end())):
+                if step["head"].casefold() in _AUTO_OPEN_PLACE_WORD:
+                    pos = step.end()
+                    continue
+            return audible or not re.match(r"\s*(?:,|--|[—–…])", tail[pos:]) or bool(_AUTO_SPOKEN_ASIDE.match(tail, pos))
         step = _AUTO_PLACE_STEP.match(tail, pos)
         if not step:
             return False
@@ -13352,10 +13372,17 @@ def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lea
     sentence = _split_auto_sentences(named_lead[-_AUTO_LEAD_WINDOW:])[-1]
     if _AUTO_WRITTEN_VETO.search(sentence) or _AUTO_SILENT_DELIVERY.search(tail):
         return False
-    _, *asides = re.split(r"[,;:—–]", tail, maxsplit=1)
-    if asides and (_AUTO_UNCERTAIN_ASIDE.match(asides[0])
-                   or noun not in _AUTO_MENTAL_NOUNS and _AUTO_SILENT_DELIVERY_START.match(asides[0])):
-        return False
+    # A location or nod may come before a qualification. Stop at a later
+    # action before its silence or uncertainty can change this event.
+    for boundary in _AUTO_QUALIFIER_BOUNDARY.finditer(tail):
+        pos = boundary.end()
+        if (_AUTO_UNCERTAIN_ASIDE.match(tail, pos)
+                or noun not in _AUTO_MENTAL_NOUNS and (
+                    not _AUTO_NEXT_CLAUSE.search(tail[:boundary.start()]) and _AUTO_SILENT_DELIVERY_START.match(tail, pos)
+                    or _AUTO_IMAGINED_DELIVERY.match(tail, pos))):
+            return False
+        if _AUTO_FURTHER_CLAUSE.match(tail, pos):
+            break
     if noun in _AUTO_VOCAL_NOUNS | _AUTO_DUAL_USE_NOUNS:
         aloud = _AUTO_ALOUD_TAIL.match(tail)
         if aloud and not sentence.strip():
@@ -13372,7 +13399,8 @@ def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lea
         return False
     if noun in _AUTO_MENTAL_NOUNS:
         # `The "New Deal" idea` names a plan. `The "I'm doomed" thought` is a thought.
-        is_label = re.fullmatch(r"\s*(?:[^\Wa-z_]\w*(?:\s+|$))+", body)
+        is_label = (noun == "idea" and not _AUTO_CLAUSE_SHAPED_BODY.search(body)
+                    or re.fullmatch(r"\s*(?:[^\Wa-z_]\w*(?:\s+|$))+", body))
         return not is_label and not sentence.strip() and bool(_AUTO_THOUGHT_TAIL.match(tail))
     if noun == "voice" and not _AUTO_CLAUSE_SHAPED_BODY.search(body):
         return False
@@ -13394,12 +13422,13 @@ def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lea
         if moved:
             # A cry comes out of a mouth. An order also comes out in print.
             return (noun in _AUTO_VOCAL_NOUNS if moved["out"]
-                    else bool(_AUTO_PLACE_STEP.match(tail, moved.end())) and _is_auto_open_delivery(tail[moved.end():], named=False))
+                    else bool(_AUTO_PLACE_STEP.match(tail, moved.end())) and _is_auto_open_delivery(
+                        tail[moved.end():], named=False, audible=noun not in _AUTO_DUAL_USE_NOUNS))
     # Rule 2: plain immediate animate/human subject + vocal/issuing verb.
     if noun in _AUTO_VOCAL_NOUNS | _AUTO_DUAL_USE_NOUNS:
         issuing = _AUTO_ISSUING_VERB.match(sentence)
         if (issuing and _is_auto_plain_speaker_subject(issuing["subject"])
-                and _is_auto_open_delivery(tail, audible=issuing["unspecified"] is None)):
+                and _is_auto_open_delivery(tail, audible=noun not in _AUTO_DUAL_USE_NOUNS or issuing["unspecified"] is None)):
             return True
     return False
 

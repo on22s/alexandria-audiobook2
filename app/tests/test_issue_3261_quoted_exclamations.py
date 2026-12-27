@@ -995,3 +995,113 @@ class QuotedExclamationTests(unittest.TestCase):
                 with self.subTest(marks=marks, lead=lead):
                     self.assert_step1(lead, "Get back!", "cry from the hall.", marks, spoken=False)
             self.assert_step1("He gave the", "Get back!", "order, saying nothing more.", marks, spoken=True)
+
+    def test_an_order_given_after_a_comma_needs_a_voice_or_a_new_clause(self):
+        for marks in MARKS:
+            for lead, tail, spoken in (
+                ("Nora gave the", "order, with a curt nod.", False),
+                ("Nora gave the", "order, not saying a word.", False),
+                ("Nora gave the", "order, holding up a flag.", False),
+                ("Nora issued the", "order, signed and sealed.", False),
+                ("Nora issued the", "order, by post.", False),
+                ("The", "order came from the captain, by hand.", False),
+                ("Nora gave the", "order, and the men stood still.", True),
+                ("Nora gave the", "order, which nobody obeyed.", True),
+                ("Nora gave the", "order; his men stood still.", True),
+                ("Nora gave the", "order, in a hoarse whisper.", True),
+                ("Nora gave the", "order, the guard obeyed.", True),
+                ("Nora gave the", "order, without raising her voice.", True),
+                ("Nora gave the", "order, by radio.", True),
+                ("Nora gave the", "order, not me.", True),
+                ("Nora shouted the", "order, holding up a flag.", True),
+                ("Nora gave the", "cry, holding up a flag.", True),
+            ):
+                with self.subTest(marks=marks, lead=lead, tail=tail):
+                    self.assert_step1(lead, "Get back!", tail, marks, spoken=spoken)
+
+    def test_the_opening_of_a_comment_shows_its_doubt(self):
+        for marks in MARKS:
+            for tail, spoken in (
+                ("cry rang out -- or did it?", False),
+                ("cry rang out… or did it?", False),
+                ("cry rang out… it seemed.", False),
+                ("cry rang out, had it?", False),
+                ("cry rang out, or was it the wind?", False),
+                ("cry rang out, or had she dreamed it?", False),
+                ("cry rang out, didn’t it?", False),
+                ("cry rang out, it seemed.", False),
+                ("cry rang out, unless it was the wind.", False),
+                ("cry rang out, though nobody had spoken.", False),
+                ("cry rang out, if only faintly.", True),
+                ("cry rang out, or even closer.", True),
+                ("cry rang out -- and the men ran.", True),
+                ("cry rang out, though faintly.", True),
+            ):
+                with self.subTest(marks=marks, tail=tail):
+                    self.assert_step1("The", "Get back!", tail, marks, spoken=spoken)
+
+    def test_a_silent_listener_does_not_silence_the_cry(self):
+        for marks in MARKS:
+            for tail, spoken in (
+                ("cry and, without a word, ran to the door.", True),
+                ("cry as he ran, without a sound.", True),
+                ("cry -- silently.", False),
+                ("cry, without a word.", False),
+            ):
+                with self.subTest(marks=marks, tail=tail):
+                    self.assert_step1("Nora heard the", "Get back!", tail, marks, spoken=spoken)
+
+    def test_words_of_doubt_before_a_name_are_no_first_name(self):
+        for marks in MARKS:
+            for word in ("Arguably", "Doubtless", "Evidently", "Granted", "Hopefully", "Potentially", "Reputedly"):
+                with self.subTest(marks=marks, word=word):
+                    self.assert_step1(f"{word} Nora heard the", "Get back!", "cry.", marks, spoken=False)
+
+    def test_same_event_silent_manner_keeps_orders_in_narration(self):
+        for marks in MARKS:
+            for tail, spoken in (
+                ("order, by raising two fingers.", False),
+                ("order, her lips never moving.", False),
+                ("order, and her lips never moved.", False),
+                ("order from the hall, without ever opening her mouth.", False),
+                ("order, without a murmur.", False),
+                ("order but only in her head.", False),
+                ("order, but only in her imagination.", False),
+                ("order, then waved without moving her lips.", True),
+                ("order, and Iris imagined the doors slamming in her mind.", True),
+            ):
+                with self.subTest(marks=marks, tail=tail):
+                    self.assert_step1("Nora gave the", "Get back!", tail, marks, spoken=spoken)
+        for marks in MARKS:
+            for tail in ("order, without a murmur.", "order from the hall, without ever opening her mouth.",
+                         "order, by raising two fingers."):
+                with self.subTest(marks=marks, whispered=tail):
+                    self.assert_step1("Nora whispered the", "Get back!", tail, marks, spoken=False)
+
+    def test_same_event_qualifiers_can_follow_a_place_or_predicate(self):
+        for marks in MARKS:
+            for lead, tail, spoken in (
+                ("Nora gave the", "order, or had she?", False),
+                ("Nora gave the", "order, or not.", False),
+                ("Nora gave the", "order, or so Iris thought.", False),
+                ("Nora gave the", "order, at the gate, or did she?", False),
+                ("Nora gave the", "order, if I remember correctly.", False),
+                ("The", "thought entered her mind if the account can be trusted.", False),
+                ("The", "thought entered her mind, or had it?", False),
+                ("Nora gave the", "order, at the gate, and stepped inside.", True),
+                ("The", "thought entered her mind, and Iris fled, perhaps.", True),
+            ):
+                with self.subTest(marks=marks, tail=tail):
+                    self.assert_step1(lead, "Get back!", tail, marks, spoken=spoken)
+
+    def test_sentence_case_idea_labels_keep_narration(self):
+        for marks in MARKS:
+            for body, tail, spoken in (
+                ("Free trade", "idea crossed her mind.", False),
+                ("Zero-Tolerance", "idea entered her mind.", False),
+                ("No smoking", "idea came to him.", False),
+                ("I ought to run.", "idea suddenly came to her.", True),
+                ("It's time", "thought entered her mind.", True),
+            ):
+                with self.subTest(marks=marks, body=body):
+                    self.assert_step1("The", body, tail, marks, spoken=spoken)
