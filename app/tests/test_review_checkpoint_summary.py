@@ -194,7 +194,11 @@ class ReviewCheckpointWriteLockTests(unittest.TestCase):
     def test_delete_waits_for_inflight_save_and_does_not_recreate_checkpoint(self):
         from contextlib import contextmanager
         import threading
+        import cliff_review_checkpoint
         import review_script
+        import cliff_review_source_order
+        import cliff_speaker_dedupe
+        from tests.refactor_patch_helpers import patch_family
         from utils import atomic_json_write, file_lock
         with tempfile.TemporaryDirectory() as tmp:
             output = str(Path(tmp, 'book.json'))
@@ -229,8 +233,8 @@ class ReviewCheckpointWriteLockTests(unittest.TestCase):
                                       name='checkpoint-writer')
             deleter = threading.Thread(target=run, args=(lambda:review_script.clear_checkpoint(output),),
                                        name='checkpoint-deleter')
-            with patch.object(review_script, 'atomic_json_write', side_effect=publish), \
-                 patch.object(review_script, 'file_lock', observed_lock):
+            with patch_family((cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'atomic_json_write', side_effect=publish), \
+                 patch_family((cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'file_lock', observed_lock):
                 writer.start()
                 try:
                     self.assertTrue(writer_paused.wait(2))
@@ -253,14 +257,18 @@ class ReviewCheckpointWriteLockTests(unittest.TestCase):
             assert_file_lock_released(str(path))
 
     def test_publication_failure_preserves_old_checkpoint_and_releases_lock(self):
+        import cliff_review_checkpoint
         import review_script
+        import cliff_review_source_order
+        import cliff_speaker_dedupe
+        from tests.refactor_patch_helpers import patch_family
         with tempfile.TemporaryDirectory() as tmp:
             output = str(Path(tmp, 'book.json'))
             path = Path(review_script._checkpoint_path(output))
             prior = b'{"prior":"checkpoint"}'
             path.write_bytes(prior)
             denied = PermissionError(errno.EACCES, 'fixture denied', str(path))
-            with patch.object(review_script, 'atomic_json_write', side_effect=denied), \
+            with patch_family((cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'atomic_json_write', side_effect=denied), \
                  patch('builtins.print') as diagnostic:
                 self._save(output)
             self.assertEqual(prior, path.read_bytes())
@@ -270,14 +278,18 @@ class ReviewCheckpointWriteLockTests(unittest.TestCase):
             self.assertNotIn(tmp, str(diagnostic.call_args))
 
     def test_lock_timeout_keeps_checkpoint_and_reports_existing_warning_contract(self):
+        import cliff_review_checkpoint
         import review_script
+        import cliff_review_source_order
+        import cliff_speaker_dedupe
+        from tests.refactor_patch_helpers import patch_family
         with tempfile.TemporaryDirectory() as tmp:
             output = str(Path(tmp, 'book.json'))
             path = Path(review_script._checkpoint_path(output))
             prior = b'{"prior":"checkpoint"}'
             path.write_bytes(prior)
             held = TimeoutError(f'Could not acquire file lock on {path}.lock within 1 seconds.')
-            with patch.object(review_script, 'file_lock', side_effect=held), \
+            with patch_family((cliff_review_source_order, cliff_review_checkpoint, cliff_speaker_dedupe), 'file_lock', side_effect=held), \
                  patch('builtins.print') as diagnostic:
                 self._save(output)
             self.assertEqual(prior, path.read_bytes())

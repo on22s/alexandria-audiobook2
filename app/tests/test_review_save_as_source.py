@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import core
+import cliff_review_source_order
 from book_state_transaction import get_book_operation_token
 from completed_review_receipt import get_review_receipt_path
 from routers import script as routes, scripts_library as library
@@ -193,7 +194,7 @@ class ReviewSaveAsSourceTests(unittest.TestCase):
                     self.bind(root, path, parent)
                 if cycle:
                     self.bind(root, chain[2], chain[1])
-                diagnostics = stack.enter_context(patch.object(spans.review, 'record_failure'))
+                diagnostics = stack.enter_context(patch.object(cliff_review_source_order, 'record_failure'))
                 reads = stack.enter_context(patch('script_selection_binding._read_source_snapshot',
                                                  wraps=_read_source_snapshot))
                 self.assertIsNone(spans.review.get_review_source_snapshot(
@@ -220,7 +221,7 @@ class ReviewSaveAsSourceTests(unittest.TestCase):
             self.bind(root, child, copy)
             with patch('generate_script.get_preprocessed_source', return_value=(raw, {})), \
                  patch('three_pass_generate.prepare_source_text', return_value=(variant, {})), \
-                 patch.object(spans.review, 'record_failure'):
+                 patch.object(cliff_review_source_order, 'record_failure'):
                 snapshot = spans.review.get_review_source_snapshot(str(root), str(copy),
                     copy.read_bytes(), parent_rows)
                 self.assertIsNotNone(snapshot)

@@ -17,7 +17,9 @@ from pydantic import ValidationError
 import core
 from config_settings import GenerationConfig
 from generate_script import LLMGenParams
+import cliff_review_checkpoint
 import review_script
+from tests.refactor_patch_helpers import patch_family
 from routers import script
 import three_pass_generate
 
@@ -291,7 +293,7 @@ class ReviewResumeAndFailureTests(unittest.TestCase):
                                  "batches_failed": 0, "batches_skipped_vram": 0}
                         return (list(active_entries[:resume_offset]), stats, None, 1,
                                 [resume_offset], [], resume_offset, None)
-                    stack.enter_context(patch.object(review_script, "_load_resume_state",
+                    stack.enter_context(patch_family((review_script, cliff_review_checkpoint), "_load_resume_state",
                                                      side_effect=forced_resume))
                 with patch.object(review_script.sys, "argv",
                                   ["review_script.py", "--input", str(source),

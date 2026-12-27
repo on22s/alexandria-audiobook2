@@ -14,7 +14,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import generate_script
+import cliff_review_checkpoint
 import review_script as rev
+import cliff_review_source_order
+from tests.refactor_patch_helpers import patch_family
 from completed_review_receipt import get_review_progress_paths
 from tests import test_review_source_spans as spans
 from tests.test_pass_boundary_retry_regressions import client_for
@@ -260,7 +263,7 @@ class ReviewKeyOrderLineageTests(unittest.TestCase):
                 raise OSError(errno.EIO, 'synthetic second-read error')
             return open(path, *args, **kwargs)
         with patch.object(rev, 'get_reusable_review_completion', side_effect=capture), \
-                patch.object(rev, 'open', side_effect=fail_read, create=True):
+                patch.object(cliff_review_source_order, 'open', side_effect=fail_read, create=True):
             _, error = self.cli(src, out, [], 'failed-read')
         self.assertTrue(matched)
         self.assertIsInstance(error, OSError)
@@ -280,7 +283,7 @@ class ReviewKeyOrderLineageTests(unittest.TestCase):
             cancel.touch()
             return snapshot(*args, **kwargs)
         with patch.dict(os.environ, {'ALEXANDRIA_REVIEW_CANCEL_FILE': str(cancel)}), \
-                patch.object(rev, 'get_coherent_output_snapshot', side_effect=request_cancel):
+                patch_family((rev, cliff_review_checkpoint), 'get_coherent_output_snapshot', side_effect=request_cancel):
             _, error = self.cli(src, out, [], 'cancelled')
         self.assertIsInstance(error, SystemExit)
         self.assertEqual(old, out.read_bytes())

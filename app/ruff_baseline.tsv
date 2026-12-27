@@ -96,6 +96,13 @@ app/calibre_opds.py	S110	60b4d6709741accf	_read_capped - Best-effort cleanup pre
 app/calibre_opds.py	S110	7c4a99582b096ae4 7c4a99582b096ae4 7c4a99582b096ae4 7c4a99582b096ae4 7c4a99582b096ae4 7c4a99582b096ae4	capture_epub, get - Best-effort cleanup preserves the primary outcome.
 app/calibre_opds.py	S110	3ddc2915fd210c09 3ddc2915fd210c09	close - Best-effort cleanup preserves the primary outcome.
 app/chunk_outlier_check.py	B905	b6a297dd4c49f4b4 b0a70410bf300045	Preserve zip truncation until input lengths are checked.
+app/cliff_review_checkpoint.py	B007	08fae86a92d7a572	Retain the existing loop unpacking.
+app/cliff_review_checkpoint.py	B905	3add49d1ca4297aa	Preserve zip truncation until input lengths are checked.
+app/cliff_review_checkpoint.py	BLE001	121069d1d58f334a	_legacy_dispatch_is_equivalent - Failure denies a match or access.
+app/cliff_review_checkpoint.py	BLE001	4c12f35b2130f7df	get_legacy_review_fingerprint - Failure denies a match or access.
+app/cliff_review_source_order.py	B007	ef97cee0a5837c45	Retain the existing loop unpacking.
+app/cliff_review_source_order.py	B905	6d47bb4acd2c6efb aecbd52a175ea6b8 49846f0c5b926610 c5a79917fecea3bd 9bc0ed22a86f289e 6f030fd2533ce148	Preserve zip truncation until input lengths are checked.
+app/cliff_speaker_dedupe.py	BLE001	5deb36f131f68789	dedupe_speakers - Boundary reports failure or records an unavailable result.
 app/config_change_preview.py	B905	2ece130242bb43b3	Preserve zip truncation until input lengths are checked.
 app/core.py	B904	06dbbdae6973abfd 06dbbdae6973abfd de08308de32af417 ec65ac8f330da2c5	Preserve exception chains and existing error reporting.
 app/core.py	B905	6ca76d5dd247d289 263fad44022558a5	Preserve zip truncation until input lengths are checked.
@@ -448,11 +455,7 @@ app/recall_core.py	B905	e02befc0bca73684	Preserve zip truncation until input len
 app/reference_cleanup.py	BLE001	c2f0680da3bccf53 c2f0680da3bccf53	_verify_affine_candidate - Boundary reports failure or records an unavailable result.
 app/repair_source_encoding.py	B023	630d72d6ccbc4ca7 ff5a2838ec9865b5	Keep loop closure binding pending a lifetime review.
 app/repair_source_llm.py	BLE001	dc3208c17d4ab5dc	main - Boundary reports failure or records an unavailable result.
-app/review_script.py	B007	08fae86a92d7a572 ef97cee0a5837c45	Retain the existing loop unpacking.
-app/review_script.py	B905	3add49d1ca4297aa 6d47bb4acd2c6efb aecbd52a175ea6b8 49846f0c5b926610 c5a79917fecea3bd 9bc0ed22a86f289e 6f030fd2533ce148 8486035f22acaf4f e81b6d52c6841e13 44ff012346a485e3 c0fbeac249fc5d73 13c7bc98b326a632	Preserve zip truncation until input lengths are checked.
-app/review_script.py	BLE001	121069d1d58f334a	_legacy_dispatch_is_equivalent - Failure denies a match or access.
-app/review_script.py	BLE001	5deb36f131f68789	dedupe_speakers - Boundary reports failure or records an unavailable result.
-app/review_script.py	BLE001	4c12f35b2130f7df	get_legacy_review_fingerprint - Failure denies a match or access.
+app/review_script.py	B905	8486035f22acaf4f e81b6d52c6841e13 44ff012346a485e3 c0fbeac249fc5d73 13c7bc98b326a632	Preserve zip truncation until input lengths are checked.
 app/review_script.py	BLE001	cb558523f17b88df	get_vram_usage - Optional VRAM probe permits unavailable telemetry.
 app/review_script.py	BLE001	fdfb619965a0630b	main - Boundary reports failure or records an unavailable result.
 app/review_script.py	S110	2c5c1f239d6cd8e1	get_vram_usage - Optional VRAM probe permits unavailable telemetry.

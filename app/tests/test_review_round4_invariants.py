@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 from tests import test_review_round4_independent as h
 import review_script as rev
+import cliff_review_source_order
 from utils import file_lock
 
 class Boundaries(unittest.TestCase):
@@ -52,7 +53,7 @@ class Boundaries(unittest.TestCase):
         def schedule(*args):
             signal.touch()
             return derive(*args)
-        with patch.dict(os.environ,{'ALEXANDRIA_REVIEW_CANCEL_FILE':str(signal)}),patch.object(rev,'get_review_source_order_templates',side_effect=schedule):
+        with patch.dict(os.environ,{'ALEXANDRIA_REVIEW_CANCEL_FILE':str(signal)}),patch.object(cliff_review_source_order,'get_review_source_order_templates',side_effect=schedule):
             calls,exc,success=self.invoke([],'reuse')
         self.assertTrue(signal.exists())
         self.assertEqual(0,calls)

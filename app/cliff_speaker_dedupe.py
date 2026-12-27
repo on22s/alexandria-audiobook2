@@ -1,0 +1,1168 @@
+"""Speaker deduplication and voice_config remapping helpers for script review.
+
+Third layer of the review_script split (#4261); depends on cliff_review_source_order and cliff_review_checkpoint.
+"""
+import errno
+import os
+import stat
+from core import SPEAKER_MERGE_MARKER
+import json
+import time
+import copy
+from dataclasses import replace
+from collections import Counter
+from functools import cache
+from completed_review_receipt import get_review_sidecar_identity
+from generate_script import LLMGenParams, call_llm_for_object
+from lora_evidence import get_tts_model_settings
+from voice_config_store import _MAX_VOICE_CONFIG_DEPTH, is_voice_config_depth_exceeded
+from json_metadata import safe_load_json
+from utils import file_lock, atomic_json_write
+from speaker_identity import (
+    get_normalized_speaker_label,
+    resolve_alias_source,
+    resolve_speaker_label,
+    is_group_speaker_label,
+    is_speaker_merge_allowed,
+    get_resolved_speaker_merge_map,
+    get_validated_alias_graph,
+    get_safe_alias_proposals,
+)
+from review_startup import record_failure, get_safe_file_name, get_safe_error
+from bracket_roles import is_bracket_system_row
+
+from cliff_review_source_order import _loads_bounded_json
+from cliff_review_checkpoint import SPEAKER_DEDUPE_SYSTEM_PROMPT
+
+
+def _collect_speaker_samples(entries, max_per_speaker=4):
+    samples = {}
+    for e in entries:
+        if is_bracket_system_row(e):
+            continue
+        sp = (e.get("speaker") or e.get("type") or "").strip()
+        txt = (e.get("text") or "").strip()
+        if not get_normalized_speaker_label(sp) or not txt:
+            continue
+        lines = samples.setdefault(sp, [])
+        if len(lines) < max_per_speaker:
+            lines.append(txt[:160])
+    return samples
+
+
+class DedupeResult(tuple):
+    """The usual three-tuple plus the alias identity this operation committed."""
+
+    alias_identity: dict[str, str | None] | None
+    alias_bytes: dict | None
+    alias_expected: dict[str, str | None] | None
+
+    def __new__(cls, mapping, renamed, changes, alias_identity=None, alias_bytes=None,
+                alias_expected=None):
+        result = super().__new__(cls, (mapping, renamed, changes))
+        result.alias_identity = alias_identity
+        result.alias_bytes = alias_bytes
+        result.alias_expected = alias_expected
+        return result
+
+
+def dedupe_speakers(client, model_name, entries, registry_path=None,
+                    max_tokens=2000, temperature=0.2, context_length=None, params=None,
+                    registry_staging=None, stage_aliases=False):
+    """Ask the LLM to merge speaker labels that are the same character.
+    Does not mutate `entries` - the caller applies the returned changes. If
+    `registry_path` is given, the shared canonical names there are fed to the
+    model and updated, so the same character keeps one canonical name across
+    multiple books (a series).
+    Returns (mapping, renamed_count, changes), where changes is a list of
+    (index, key, new_value) tuples to apply to the caller's own entries list.
+
+    This stage runs AFTER the review's last batch, so it reports its own
+    progress under SPEAKER_MERGE_MARKER instead of leaving the finished
+    "Reviewing batch N/N" line as the newest marker (#2037). Every whole label
+    list goes to the model in ONE call, so its count is that call's number:
+    "call 1/1". The lines are plain stdout like the review's own, so they land
+    in the task log the UI reads and in the downloadable review log."""
+    import hashlib
+    started = time.monotonic()
+    samples = _collect_speaker_samples(entries)
+    speakers = sorted(samples.keys())
+    if not speakers:
+        return DedupeResult({}, 0, [])
+
+    planned_calls = 1 if len(speakers) >= 2 else 0
+    plan = "1 model call" if planned_calls else "no model call needed"
+    print(f"{SPEAKER_MERGE_MARKER} {len(speakers)} speaker label(s), {plan}", flush=True)
+
+    # Load existing alias map / cross-book canonical registry. Entries here are
+    # treated as KNOWN aliases and applied deterministically (this is how a
+    # nickname file from find_nicknames.py gets honored on a re-run).
+    def get_current_registry():
+        if not registry_path or not os.path.exists(registry_path):
+            return {}
+        try:
+            with open(registry_path, "r", encoding="utf-8-sig") as f:
+                current = _loads_bounded_json(f.read())
+            get_validated_alias_graph(current)
+            return current
+        except (ValueError, OSError) as e:
+            raise ValueError(f"Invalid alias registry at {get_safe_file_name(registry_path)}: {e}") from e
+
+    initial_registry = get_current_registry()
+    registry = get_resolved_speaker_merge_map(initial_registry, saved=True)
+    existing_canonicals = sorted(set(registry.values())) if registry else []
+
+    def _resolve_label(name):
+        """Return the actual speaker label that `name` refers to (using the
+        same normalization generation uses), or None."""
+        return resolve_speaker_label(name, samples.keys())
+
+    def get_script_merges(stored, proposed=None):
+        resolved = proposed | stored if proposed else stored
+        clean = {}
+        for actual in speakers:
+            variant = resolve_alias_source(actual, resolved, speakers)
+            canonical = resolved.get(variant)
+            if not canonical or actual == canonical:
+                continue
+            # A saved link can keep its old rule, but a punctuation-insensitive
+            # lookup must not extend that rule to a newly matched group.
+            saved = variant in stored and (is_group_speaker_label(variant) or not is_group_speaker_label(actual))
+            if is_speaker_merge_allowed(actual, canonical, saved=saved):
+                clean[actual] = canonical
+        return clean
+
+    forced_map = get_script_merges(registry)
+
+    catalog_lines = []
+    for sp in speakers:
+        sample_str = " | ".join(samples[sp])
+        catalog_lines.append(f'- "{sp}": {sample_str}')
+    user_parts = []
+    if existing_canonicals:
+        user_parts.append("EXISTING CANONICAL NAMES (reuse these exact spellings when applicable):")
+        user_parts.append(", ".join(existing_canonicals))
+        user_parts.append("")
+    if forced_map:
+        user_parts.append("KNOWN ALIASES (already confirmed — apply these and reuse the spelling):")
+        user_parts.append(json.dumps(forced_map, ensure_ascii=False))
+        user_parts.append("")
+    user_parts.append("SPEAKER LABELS IN THIS SCRIPT:")
+    user_parts.extend(catalog_lines)
+    user_parts.append("\nReturn the JSON merge map now.")
+    user_prompt = "\n".join(user_parts)
+
+    mapping = {}
+    if planned_calls:
+        print(f"{SPEAKER_MERGE_MARKER} call 1/1 - asking the model", flush=True)
+    call_started = time.monotonic()
+    try:
+        call_params = replace(params or LLMGenParams(), max_tokens=max_tokens,
+                              temperature=temperature,
+                              context_length=(context_length if context_length is not None
+                                              else params.context_length if params else None),
+                              hard_max_tokens=12000,
+                              task_max_tokens=max_tokens, task_hard_max_tokens=12000,
+                              request_output_ceiling=12000)
+        result = (call_llm_for_object(
+            client, model_name, SPEAKER_DEDUPE_SYSTEM_PROMPT, user_prompt, call_params,
+            label="SPEAKER DEDUPE") if len(speakers) >= 2 else {})
+        # call_llm_for_object returns {} for an accepted (possibly empty) object
+        # and [] when every attempt failed, so this is the one place the two are
+        # distinguishable - say which happened instead of reporting the failure
+        # as a 0-label success.
+        mapping = result if isinstance(result, dict) else {}
+        if planned_calls:
+            outcome = (f"{len(mapping)} label(s) proposed" if isinstance(result, dict)
+                       else "no usable response - applying known aliases only")
+            print(f"{SPEAKER_MERGE_MARKER} call 1/1 finished in "
+                  f"{time.monotonic() - call_started:.1f}s - {outcome}", flush=True)
+    except Exception as e:
+        # LLM unavailable — still apply the known aliases from the file
+        if planned_calls:
+            print(f"{SPEAKER_MERGE_MARKER} call 1/1 failed after "
+                  f"{time.monotonic() - call_started:.1f}s ({type(e).__name__}: {e}) - "
+                  f"applying known aliases only", flush=True)
+        print(f"  Speaker dedupe LLM step failed ({e}); applying known aliases only.")
+
+    # Sanitize: drop no-ops, self-maps, and any NARRATOR merges
+    proposals = []
+    for variant, canonical in mapping.items():
+        if not isinstance(variant, str) or not isinstance(canonical, str):
+            continue
+        variant, canonical = variant.strip(), canonical.strip()
+        if not get_normalized_speaker_label(variant) or not get_normalized_speaker_label(canonical):
+            continue
+        actual = _resolve_label(variant)
+        if not actual or actual == canonical:
+            continue
+        # A removed human alias must not be restored by the in-flight model.
+        if resolve_alias_source(actual, initial_registry, speakers) is not None:
+            continue
+        proposals.append({actual: canonical})
+
+    def get_updated_registry(current):
+        accepted = get_safe_alias_proposals(proposals, speakers, current)
+        updated = dict(current)
+        updated.update(accepted)
+        # Resolve stored chains separately so a proposal cannot inherit their old rule.
+        stored = get_resolved_speaker_merge_map(current, saved=True)
+        resolved = get_resolved_speaker_merge_map(updated) if accepted else {}
+        return updated, get_script_merges(stored, resolved)
+
+    alias_identity = None
+    alias_bytes = None
+    alias_expected = None
+    if registry_path:
+        # Revalidate while locked before deriving either saved aliases or the
+        # changes returned to the caller. Keep human registry entries verbatim.
+        with file_lock(registry_path):
+            current_registry = get_current_registry()
+            updated_registry, clean_map = get_updated_registry(current_registry)
+            if registry_staging is not None:
+                from project_scope_files import capture_scope_file
+                parent = os.path.dirname(os.path.abspath(registry_path))
+                _, raw = capture_scope_file(parent, os.path.basename(registry_path),
+                                             limit=4 * 1024**2, include_bytes=True)
+                # Tie the decisions above to the exact bytes that will be
+                # compared again under the publication lock.
+                try:
+                    captured = _loads_bounded_json(raw.decode('utf-8-sig')) if raw is not None else {}
+                except (ValueError, UnicodeError) as e:
+                    raise ValueError(
+                        f"Invalid alias registry at {get_safe_file_name(registry_path)}: {e}"
+                    ) from e
+                if captured != current_registry:
+                    raise ValueError('Alias registry changed during review')
+                registry_staging.update(path=os.path.abspath(registry_path), before=raw,
+                    after=(json.dumps(updated_registry, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
+                           if updated_registry != current_registry else None))
+            else:
+                # Direct callers keep the historical contract of persisting
+                # accepted aliases. main() opts into staging so standalone
+                # publication can commit companions with the script.
+                from project_scope_files import capture_scope_file
+                parent = os.path.dirname(os.path.abspath(registry_path))
+                _, observed_alias = capture_scope_file(parent,
+                    os.path.basename(registry_path), limit=4 * 1024**2,
+                    include_bytes=True)
+                alias_expected = ({'path': os.path.abspath(registry_path),
+                    'sha256': hashlib.sha256(observed_alias).hexdigest()
+                    if observed_alias is not None else None})
+                if updated_registry != current_registry:
+                    alias_bytes = updated_registry
+                    alias_payload = json.dumps(alias_bytes, ensure_ascii=False,
+                        indent=2, allow_nan=False).encode('utf-8')
+                else:
+                    alias_payload = observed_alias
+                    alias_bytes = None
+                if not stage_aliases and updated_registry != current_registry:
+                    atomic_json_write(updated_registry, registry_path,
+                                      allow_nonatomic_fallback=False)
+                alias_identity = ({'path': os.path.abspath(registry_path),
+                                   'sha256': hashlib.sha256(alias_payload).hexdigest()}
+                                  if alias_payload is not None
+                                  else {'path': os.path.abspath(registry_path), 'sha256': None})
+    else:
+        _, clean_map = get_updated_registry({})
+
+    if not clean_map:
+        print(f"{SPEAKER_MERGE_MARKER} no duplicate names found in "
+              f"{time.monotonic() - started:.1f}s", flush=True)
+        return DedupeResult({}, 0, [], alias_identity, alias_bytes, alias_expected)
+
+    renamed = 0
+    changes = []
+    for i, e in enumerate(entries):
+        if is_bracket_system_row(e):
+            continue
+        sp = (e.get("speaker") or e.get("type") or "").strip()
+        if sp in clean_map:
+            key = "speaker" if "speaker" in e else "type"
+            changes.append((i, key, clean_map[sp]))
+            renamed += 1
+
+    for variant, canonical in clean_map.items():
+        print(f"  [MERGE] '{variant}' -> '{canonical}'")
+
+    print(f"{SPEAKER_MERGE_MARKER} {len(clean_map)} label(s) merged, {renamed} "
+          f"entries updated in {time.monotonic() - started:.1f}s", flush=True)
+    return DedupeResult(clean_map, renamed, changes, alias_identity, alias_bytes, alias_expected)
+
+
+# What makes a card's voice. A join takes all of it from one card: a mixture would be a voice that nobody chose.
+_CARD_STATES = ("character_style", "default_style", "style_timeline", "versions", "narrator_strategy")
+_CARD_VOICE_FIELDS = frozenset((
+    "type", "voice", "seed", "ref_audio", "ref_text", "description", "adapter_id", "adapter_path",
+    "adapter_generation_sha256", "members", "version_timeline", "active_version", "active_candidate",
+    "alias_of", "alias", "ready", "voice_status", *_CARD_STATES))
+
+
+# The first voice of AVAILABLE_VOICES in app-core.js. A browser shows it for a character without a card.
+_PAGE_DEFAULT_VOICE = "Aiden"
+
+
+# What a card keeps of the voice that a preset replaced. The page never writes these for a character without a card.
+_REPLACED_VOICE_FIELDS = ("ref_audio", "adapter_id", "adapter_path", "members")
+
+
+def _has_own_voice(name, card):
+    """Whether somebody chose the voice on the card of `name`, or linked it to another one.
+
+    One edit on the Voices page saves the first voice of its list with seed -1 for every character without
+    a card, its button for stable seeds gives each of them the seed of its name, and a card can hold only a
+    note or a state. Nobody chose those voices. Any other preset was picked. So was the first one if it
+    replaced another kind of voice, or came with a cast: only a cast or a suggestion writes `voice_gender`."""
+    from tts import get_voice_alias, voice_category
+    from utils import character_voice_seed
+    if not isinstance(card, dict):
+        return False
+    if get_voice_alias(card) or voice_category(card) != "custom" or card.get("version_timeline"):
+        return True
+    if "voice" not in card:
+        return False
+    return (card["voice"] not in (None, "", _PAGE_DEFAULT_VOICE)
+            or str(card.get("seed")) not in ("None", "", "-1", str(character_voice_seed(name)))
+            or any(card.get(field) for field in (*_CARD_STATES, *_REPLACED_VOICE_FIELDS)) or "voice_gender" in card
+            or bool(card.get("ready")) or card.get("voice_status") in ("assigned", "reviewed", "approved"))
+
+
+def _is_voice_finished(card):
+    """Whether the recording, the adapter, the description or the group of the kind of voice that was picked is there."""
+    from tts import voice_category
+    needed = {"clone": ("ref_audio", "ref_text"), "lora": ("adapter_path",), "design": ("description",), "ensemble": ("members",)}
+    return all(card.get(field) for field in needed.get(voice_category(card), ()))
+
+
+def _is_voice_missing(card, is_usable):
+    """Whether generation refuses every line of this card, because the voice that was picked is not there yet.
+
+    The local model speaks a design voice without a description, and a voice change can bring a finished voice."""
+    from tts import active_version_id, get_voice_alias, get_voice_change_lines, get_voice_config_for_version, voice_category
+    try:
+        used = [get_voice_config_for_version(card, active_version_id(card, line)) for line in get_voice_change_lines({"": card})]
+    except ValueError:  # a damaged voice change, which generation reports
+        used = [card]
+    return not (any(get_voice_alias(voice) or _is_voice_finished(voice) for voice in (card, *used))
+                or any(voice_category(voice) == "design" and (is_usable is None or is_usable(voice)) for voice in used))
+
+
+def _is_voice_usable(card, config, busy_folders=None):
+    """Whether the TTS mode of the settings speaks this kind of voice, and its files are still there.
+
+    None means the recording or adapter could not be checked and may still be usable.
+    `busy_folders` collects the folders whose adapter list another program holds: one wait for each of them."""
+    from lora_evidence import GENERATION_FILES
+    from tts import _resolve_asset_path, voice_category
+    from tts_capabilities import get_tts_backend_capabilities
+    from voice_manifest import (ensure_adapter_asset_file_info, get_adapter_asset_family,
+                                get_resolved_adapter_path, get_saved_recording_file_info)
+    kind, folder = voice_category(card), None
+    busy = set() if busy_folders is None else busy_folders
+
+    def get_folder():
+        folder = get_adapter_asset_family(path) if kind == "clone" else os.path.dirname(path)
+        return os.path.normcase(os.path.realpath(folder)) if folder is not None else None
+
+    def has_lora_files(adapter):
+        for name in GENERATION_FILES:
+            info = os.stat(os.path.join(adapter, name))
+            if not stat.S_ISREG(info.st_mode) or not info.st_size:
+                return False
+        return True
+
+    def get_usability_while_busy():
+        try:
+            if kind == "lora":
+                try:
+                    os.lstat(path)
+                except FileNotFoundError:  # The adapter may have a new name.
+                    return None
+                return has_lora_files(path)
+            info = get_saved_recording_file_info(path)
+        except TimeoutError:
+            return None
+        except (OSError, ValueError):
+            return False
+        return None if info is None else info.st_size > 0
+
+    try:
+        if kind not in get_tts_backend_capabilities(get_tts_model_settings(config)["mode"])["voice_categories"]:
+            return False
+        path = {"clone": card.get("ref_audio"), "lora": card.get("adapter_path")}.get(kind)
+        if not path:
+            return True
+        path = path if os.path.isabs(path) else _resolve_asset_path(path)
+        if kind == "lora" and os.path.basename(path).startswith("builtin_"):  # downloaded when a line needs it
+            return True
+        # On Python 3.10 even manifest discovery can time out. Never repeat it in the timeout handler.
+        folder = get_folder()
+        if folder in busy:
+            return get_usability_while_busy()
+        if kind == "clone":
+            info, _ = ensure_adapter_asset_file_info(path, recording=True, for_join=True)
+            return info.st_size > 0
+        return has_lora_files(get_resolved_adapter_path(path))
+    except TimeoutError as error:
+        if error.errno == errno.ETIMEDOUT or folder is None:
+            return None
+        # A lock timeout still allows a metadata check on the saved path.
+        busy.add(folder)
+        return get_usability_while_busy()
+    except (AttributeError, OSError, TypeError, ValueError):  # damaged settings must not stop the review
+        return False
+
+
+def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=(),
+                           original_speakers=None, is_usable=None, reviewed_entries=()):
+    """Return (remapped_config, moved) without touching `cfg`.
+
+    Joining Al into Alice keeps Alice's saved spelling, if she has one. Who speaks with it:
+    1. the joined card that Alice was linked to;
+    2. Alice herself, if somebody chose a voice for her and a line can use it;
+    3. the first usable joined voice, with unresolved voices as a last choice;
+    4. nobody was chosen: Alice's card, filled up from the joined cards.
+    That voice is taken whole. Notes that only a joined card has are added, and so are the voices that
+    were saved to choose from and the lines that use a whisper or shout recording. Links and groups that
+    named Al follow Alice unless a saved voice still needs Al's card. A broken link stays visible for repair.
+
+    `remaining_speakers` names everyone in the edited script. A card may still serve another spelling.
+    `original_speakers` distinguishes a newly introduced spelling from one already in the script.
+    `reviewed_entries` locates the lines that still use a partly working voice after the join.
+    `is_usable` tells about a card what the cards cannot tell: whether the files and the TTS mode allow it.
+    A recording that might resolve later can fill an empty slot if no usable voice can be confirmed.
+    A cycle in `mapping` fails loud. Rule 17: the caller owns `cfg`, and the result shares nothing with it.
+    """
+    from replaced_voice_lines import get_person_words, get_voice_card_entry
+    from speaker_identity import get_joined_names, get_person_key
+    from timeline_anchors import TIMELINE_KEYS, resolve_timeline_anchors
+    from tts import (VERSION_OVERLAY_EXCLUDED, get_chunk_render_voice_selection, get_ensemble_member_names,
+                     get_resolved_speaker, get_shared_voice_name, get_voice_alias, get_voice_change_lines,
+                     get_voice_config_for_version, get_voice_config_key, iter_dispatch_voice_names,
+                     resolve_flat_ensemble_members, voice_category)
+    from voice_candidates import get_refused_fields
+    from voice_collisions import get_saved_spellings, get_split_people, is_split_person
+
+    if is_voice_config_depth_exceeded(cfg):
+        raise ValueError("Voice configuration nesting exceeds maximum supported depth")
+
+    # Read changes at their actual lines. Keep the original points, including
+    # their fallback indices, on every card that we write back.
+    scheduled = resolve_timeline_anchors(cfg)
+
+    def get_scheduled(voices):
+        return scheduled if voices is cfg else resolve_timeline_anchors(voices)
+
+    def get_stored_key(speaker, voices):
+        try:
+            return get_voice_config_key(speaker, voices)
+        except AttributeError:  # Generation reports a malformed legacy style on its own line.
+            return None
+
+    # Record the old bindings before moving any cards. Saved links and
+    # ensemble members name exact keys, just as they do in the renderer.
+    script_joins = get_joined_names(mapping)
+    remaining, unbound = {}, {}
+    for speaker in remaining_speakers if script_joins else ():
+        key = get_stored_key(speaker, scheduled)
+        if key in cfg:
+            remaining.setdefault(key, set()).add(speaker)
+        elif key == speaker:
+            unbound[speaker] = get_person_key(speaker)
+    sources, protected = {}, set()
+    for name, root in script_joins.items():
+        try:
+            source, _ = get_voice_card_entry(scheduled, name, same_person_only=True)
+        except AttributeError:  # Leave the implicated saved cards available for repair.
+            continue
+        if source is not None:
+            if source not in sources or name == source:
+                sources[source] = root
+            if name in (keep_sources or ()):
+                protected.add(source)
+
+    by_root = {}
+    for source, root in sources.items():
+        by_root.setdefault(root, []).append(source)
+
+    def get_line_voices(voices, name, line):
+        speaker, cards, _ = get_chunk_render_voice_selection(voices, name, {}, line)
+        voice = cards.get(speaker)
+        if not voice:
+            return ()
+        members = resolve_flat_ensemble_members(cards, voice) if voice_category(voice) == "ensemble" else ()
+        return (voice, *(cards[member] for member in members))
+
+    def get_voice_usability(name, voices=cfg):
+        """Whether generation can use the voice of `name` on every line. One that it refuses must not replace a voice that works.
+
+        Returns True when verified usable, False when refused, or None when an adapter lock prevented checking.
+        The renderer itself says which cards it reads, so links, groups and voice changes count at every depth."""
+        voices = get_scheduled(voices)
+        card = voices[name]
+        if not isinstance(card, dict) or get_refused_fields(card) or not isinstance(card.get("character_style") or "", str):
+            return False
+        used = {}
+        try:
+            for line in get_voice_change_lines(voices):
+                line_voices = get_line_voices(voices, name, line)
+                if not line_voices:
+                    return False
+                for voice in line_voices:
+                    used[repr([voice.get(field) for field in ("type", "ref_audio", "ref_text", "adapter_path", "description")])] = voice
+        except (AttributeError, TypeError, ValueError):  # a damaged card, links that form a loop, or a member without a voice
+            return False
+        unresolved = False
+        for voice in used.values():
+            if not _is_voice_finished(voice):
+                return False
+            if is_usable is None:
+                continue
+            usable = is_usable(voice)
+            if usable is None:
+                unresolved = True
+            elif not usable:
+                return False
+        return None if unresolved else True
+
+    def can_speak(name, voices=cfg):
+        return get_voice_usability(name, voices) is not False
+
+    @cache
+    def get_spoken_changes():
+        """Only a partly broken voice needs grouping. A saved book can still use an older layout."""
+        from bisect import bisect_right
+        from project import get_saved_chunk_layouts, group_into_chunks
+        changes = get_voice_change_lines(scheduled)
+        spoken = {}
+        for layout in get_saved_chunk_layouts(reviewed_entries):
+            for index, row in enumerate(group_into_chunks(reviewed_entries, **layout)):
+                spoken.setdefault(row["speaker"], set()).add(changes[bisect_right(changes, index) - 1])
+        return spoken
+
+    def is_broken(voices, name, *, require_all, speaker=None):
+        """Check each change the speaker uses. A new spelling must work at every change.
+
+        Without the script, leave a partly working voice with its owner. Generation reports missing recordings."""
+        def has_voice(line):
+            try:
+                return bool(get_line_voices(voices, name, line))
+            except (TypeError, ValueError):  # a loop, or a member without a voice
+                return False
+
+        try:
+            voices = get_scheduled(voices)
+            lines = get_voice_change_lines(voices)
+            if speaker and reviewed_entries and not require_all and len(lines) > 1:
+                failed = {line for line in lines if not has_voice(line)}
+                if not failed or len(failed) == len(lines):
+                    return bool(failed)
+                return not failed.isdisjoint(get_spoken_changes().get(speaker, ()))
+            check = all if require_all else any
+            return not check(has_voice(line) for line in lines)
+        except AttributeError:  # Generation reports a malformed legacy style on its own line.
+            return False
+
+    def get_reachable(starts, edges):
+        pending, seen = list(starts), set()
+        while pending:
+            name = pending.pop()
+            if name not in seen:
+                seen.add(name)
+                pending.extend(edges.get(name, ()))
+        return seen
+
+    def get_saved_references(card):
+        versions = card.get("versions")
+        for version in (None, *(versions if isinstance(versions, dict) else ())):
+            state = get_voice_config_for_version(card, version)
+            alias = get_voice_alias(state)
+            members = get_ensemble_member_names(state) if not alias and voice_category(state) == "ensemble" else None
+            yield version, alias, members
+
+    # A borrower can be renamed in the same review. Follow saved links
+    # before a new spelling can overwrite the card an outside speaker uses.
+    borrowers = {}
+    if by_root.keys() - cfg.keys():
+        for name, card in cfg.items():
+            if isinstance(card, dict):
+                for _, alias, members in get_saved_references(card):
+                    for ref in (alias,) if alias else members or ():
+                        borrowers.setdefault(ref, set()).add(name)
+
+    def is_borrowed(target, names):
+        owners = get_reachable(borrowers.get(target, ()), borrowers)
+        return any(owner not in names and (owner in remaining or owner in sources) for owner in owners)
+
+    def is_unfinished(name):
+        """A plain link to an empty card is also unfinished. Keep selectable versions intact."""
+        try:
+            for key, member in iter_dispatch_voice_names(scheduled, name, 0):
+                card = cfg.get(key)
+                if (member or not card or not isinstance(card, dict)
+                        or any(card.get(field) for field in ("versions", *TIMELINE_KEYS))):
+                    return False
+                if not get_voice_alias(card):
+                    return _is_voice_missing(card, is_usable)
+        except (AttributeError, TypeError, ValueError):
+            return False  # A damaged change is not an empty card.
+        return False
+
+    def follows_join(name, targets):
+        """Every scheduled voice reaches one of the joined names by a link, not as a group member."""
+        try:
+            return all(any(key != name and not member and script_joins.get(key) in targets
+                           for key, member in iter_dispatch_voice_names(scheduled, name, line))
+                       for line in get_voice_change_lines(scheduled))
+        except (TypeError, ValueError):  # A damaged change cannot confirm a join.
+            return False
+
+    joined, shared_targets, cards_of_roots, unfinished_fallbacks = {}, {}, {}, {}
+    destinations = Counter(get_person_words(name) for name in by_root)
+    new_cards = {}
+    for root, names in by_root.items():
+        try:
+            target, _ = get_voice_card_entry(scheduled, root, same_person_only=True)
+            preset = None
+            # When two joins introduce different spellings of one person,
+            # let them agree on a card before filling an unfinished voice.
+            if (target not in (None, root) and destinations[get_person_words(root)] == 1
+                    and is_unfinished(target) and not is_borrowed(target, names)):
+                preset = next((name for name in names if name in script_joins and name not in protected
+                               and isinstance(cfg[name], dict) and not get_voice_alias(cfg[name])
+                               and can_speak(name)), None)
+            new_spelling = original_speakers is not None and root not in original_speakers and root not in cfg
+            unused = new_spelling and not (remaining.get(target, set()) - {root})
+            # Only an exact source can displace a partly working voice on
+            # the lines of an existing speaker. A new spelling must work throughout.
+            exact = set(names) & script_joins.keys()
+            if (preset is None and target not in (None, root) and cfg[target]
+                    and is_broken(cfg, target, require_all=new_spelling, speaker=root if exact else None)):
+                target = None
+            # A new spelling need not inherit an unused card if the surviving
+            # and incoming speakers agree. Never overrule an exact choice.
+            if ((target is None or unused) and is_split_person(scheduled, root)
+                    and set(names).isdisjoint(get_saved_spellings(cfg, root))):
+                active = {key for key in get_saved_spellings(cfg, root) if key in remaining.get(key, ())}
+                incoming = {name for name in names if _has_own_voice(name, cfg[name])} if new_spelling else set()
+                choices = active | (incoming or set(names))
+                # Exact links into this join follow its chosen voice. The
+                # completed plan checks whether those links can actually move.
+                joining_targets = active | {root}
+                # When all of them are links, they may already share a voice.
+                comparable = {name for name in choices if not follows_join(name, joining_targets)} or choices
+                exact_choices = comparable & (active | exact)
+                if (active and get_shared_voice_name(scheduled, root, comparable) is not None
+                        and all(can_speak(name) for name in choices)):
+                    target = None
+                elif (target is None and active and exact
+                      and get_shared_voice_name(scheduled, root, exact_choices) is not None
+                      and all(can_speak(name) for name in exact)):
+                    # A fallback source must not veto an exact join whose
+                    # voice already agrees with the surviving spelling.
+                    names = [name for name in names if name in exact]
+                # Two saved cards that no line uses must not cost the joined
+                # speaker a voice that works. Without the script, keep both.
+                elif target is None and (active or original_speakers is None):
+                    if new_spelling and active and exact and not any(can_speak(name) for name in names):
+                        active_key = get_shared_voice_name(scheduled, root, active)
+                        if active_key is not None and can_speak(active_key):
+                            cards_of_roots[root] = active_key
+                    continue
+        except AttributeError:
+            continue
+        names = [name for name in names if name != target]
+        if not names:
+            cards_of_roots[root] = target
+            continue
+        # Two joins can introduce Carol and CAROL together. With no card
+        # for either, choose once, just as for two joins into Carol.
+        if target is None and (person := get_person_key(root)):
+            target = new_cards.setdefault(person, root)
+        elif preset is not None and target is not None:
+            unfinished_fallbacks[target] = preset
+        elif target is not None and (remaining.get(target, set()) - {root}
+                                     or (target != root and is_borrowed(target, names))):
+            # A fallback destination can lend its old voice through an exact
+            # link, even when no other line has that speaker's spelling.
+            shared_targets[root] = target
+            target = root
+        cards_of_roots[root] = target or root
+        joined.update(dict.fromkeys(names, target or root))
+    # An unresolved spelling still in the script needs the same new
+    # voice, even if removing a card makes a different fallback possible.
+    for key, speakers in remaining.items():
+        # A broken fallback may still have a saved version the user can select.
+        if not isinstance(cfg[key], dict) or cfg[key].get("versions"):
+            continue
+        for speaker in speakers - {key}:
+            person = get_person_key(speaker)
+            if person in new_cards and is_broken(cfg, key, require_all=False):
+                unbound[speaker] = person
+    for speaker, person in unbound.items():
+        if person in new_cards:
+            cards_of_roots.setdefault(speaker, new_cards[person])
+    kept = {*remaining, *protected, *joined.values()}
+    moves = {name: root for name, root in joined.items() if name not in kept}
+
+    def get_linked_card(card, root, *, version=False):
+        """The last card on the link path of `card` that is joined into `root`. None: no such card, or a loop."""
+        found, seen = None, set()
+        while (name := get_voice_alias(card)) is not None:
+            if name in seen or card.get("versions") or any(card.get(key) for key in TIMELINE_KEYS):
+                return None  # Keep the link. Replacing it would drop the owner's voice changes.
+            seen.add(name)
+            card = cfg.get(name)
+            if version and isinstance(card, dict) and (card.get("versions") or any(card.get(key) for key in TIMELINE_KEYS)):
+                return None  # A version overlay cannot carry another card's timeline.
+            # Alice now has the voice of Al. A change of his that spoke as Alice keeps the voice she had.
+            if moves.get(name) == root or version and name == root and root in replaced:
+                found = card
+        return found if isinstance(found, dict) and found else None
+
+    def speaks_through(card, root):
+        """Whether the voice of `card` leads back to the characters that are joined into `root`."""
+        names, seen, cards = set(), set(), [card]
+        while cards:
+            card = cards.pop()
+            alias = get_voice_alias(card)
+            names.update([alias] if alias else get_ensemble_member_names(card) if voice_category(card) == "ensemble" else [])
+            cards.extend(cfg.get(name) for name in names - seen)
+            seen |= names
+        return root in names or any(joined.get(name) == root for name in names)
+
+    def get_joined_card(root):
+        """The proposed card and whether another speaker would lose the old voice."""
+        own_key = shared_targets.get(root, root)
+        own, names = cfg.get(own_key), [name for name in joined if joined[name] == root]
+        cards = [cfg[name] for name in names if isinstance(cfg[name], dict)]
+        if not isinstance(own, dict) or not own:
+            own = None
+        voice = linked = get_linked_card(own, root)
+        chosen = linked is not None or _has_own_voice(own_key, own)
+        if not chosen or linked is None and _is_voice_missing(own, is_usable):
+            # A protected speaker can only fill an empty place. An ordinary
+            # shared source can supply a voice without moving its card.
+            unresolved_voice = None
+            for name in names:
+                if (not (name in moves or own is None or name in remaining and name not in protected)
+                        or not _has_own_voice(name, cfg[name])):
+                    continue
+                usable = get_voice_usability(name)
+                if usable is False or speaks_through(cfg[name], root):
+                    continue
+                if usable is True:
+                    voice = cfg[name]
+                    break
+                # An unchecked LoRA needs a complete set of files. Prefer a single recording in a tie.
+                if unresolved_voice is None or (voice_category(unresolved_voice) == "lora" and voice_category(cfg[name]) == "clone"):
+                    unresolved_voice = cfg[name]
+            else:
+                voice = unresolved_voice
+        if root in unfinished_fallbacks and (voice is None or linked is not None and _is_voice_missing(linked, is_usable)):
+            # The link of the old card may lead to an unfinished card that joins too.
+            voice, linked = cfg[unfinished_fallbacks[root]], None
+        # A link through a joined card can come back to its owner on a later line.
+        # Keep a working source even if its voice is the default.
+        if voice is None:
+            first = own_key if own else next((name for name in names if isinstance(cfg[name], dict)), None)
+            alias = get_voice_alias(cfg.get(first))
+            if (alias and (own is None or alias in names and not own.get("versions"))
+                    and is_broken(cfg, first, require_all=not reviewed_entries, speaker=root)):
+                voice = next((cfg[name] for name in names if name in moves and can_speak(name)
+                              and not speaks_through(cfg[name], root)), None)
+        if voice is None and own is None:
+            if not cards:
+                return (cfg[root] if root in cfg else cfg[names[0]]), False
+            own = get_linked_card(cards[0], root) or cards[0]
+        if voice is None:
+            result = dict(own)
+        else:
+            result = {key: value for key, value in (own or {}).items() if key not in _CARD_VOICE_FIELDS}
+            result.update((key, value) for key, value in voice.items() if key in _CARD_VOICE_FIELDS)
+            if own is not None and linked is None:  # states that were set before a voice was
+                result.update((key, own[key]) for key in _CARD_STATES if own.get(key) and not result.get(key))
+        for name, card in ((name, cfg[name]) for name in names if isinstance(cfg[name], dict)):
+            only_notes = chosen or voice is not None or _has_own_voice(name, card)
+            for key, value in card.items():
+                if not (only_notes and key in _CARD_VOICE_FIELDS):
+                    result.setdefault(key, value)
+        if voice_category(result) != "design" and not result.get("description"):  # then nothing speaks from it: a note
+            result.update([("description", card["description"]) for card in (own, *cards)
+                           if card is not None and card.get("description")][:1])
+        # The speaking card comes last, so its recording, its choice for a line and its saved voice win.
+        sources = [*{id(card): card for card in (voice, own, *cards) if card is not None}.values()][::-1]
+        clips, lines, saved = ([card[key] for card in sources if key in card] for key in ("delivery_clips", "delivery_lines", "candidates"))
+        if len(clips) > 1 and all(isinstance(part, dict) for part in clips):
+            result["delivery_clips"] = {name: clip for part in clips for name, clip in part.items()}
+        if len(lines) > 1 and all(isinstance(part, list) for part in lines):
+            result["delivery_lines"] = [line for part in lines for line in part]
+        if len(saved) > 1 and all(isinstance(part, list) for part in saved):
+            result["candidates"] = list({repr(item.get("candidate_id") if isinstance(item, dict) else item): item
+                                         for part in saved for item in part}.values())
+        return result, voice is not None and linked is None
+
+    def get_renamed_card(card, new_names, *, version=False):
+        """The card with the new names in its link and its group. Alice speaks once in a group that had her and Al."""
+        if not isinstance(card, dict) or not new_names:
+            return card
+        renamed = dict(card)
+        alias, members = get_voice_alias(card), get_ensemble_member_names(card)
+        if alias in new_names:
+            # An overlay's legacy alias cannot override an inherited alias_of.
+            # Keep the spelling of the field on both sides of that overlay.
+            if (version or card.get("versions")) and not card.get("alias_of"):
+                renamed["alias"] = new_names[alias]
+            else:
+                renamed.pop("alias", None)
+                renamed["alias_of"] = new_names[alias]
+        if not new_names.keys().isdisjoint(members):
+            renamed["members"] = []
+            for name in members:
+                if name not in new_names:
+                    renamed["members"].append(name)
+                elif new_names[name] not in [*members, *renamed["members"]]:
+                    renamed["members"].append(new_names[name])
+        return renamed
+
+    def get_saved_state(state, owner):
+        linked = get_linked_card(state, owner, version=True)
+        if linked is not None:  # the state spoke as a joined name, and that voice has no card of its own now
+            state = {**{key: value for key, value in state.items() if key not in _CARD_VOICE_FIELDS},
+                     "type": "custom", "voice": "Ryan", "seed": -1, "character_style": "", "default_style": "",
+                     "adapter_generation_sha256": None,  # nothing of the voice under the state may stay
+                     **{key: value for key, value in linked.items()
+                        if key in _CARD_VOICE_FIELDS and key not in VERSION_OVERLAY_EXCLUDED}}
+        return state
+
+    def get_redirects(cards, moves, owners):
+        """Only redirect a link when the destination can take the missing card's place.
+
+        The graph includes every saved state. A line ID can move a change and a version
+        with no scheduled lines can be selected again. All these links name exact keys.
+        """
+        if not moves:
+            return {}, set(), set()
+        edges, reverse = {}, {}
+        saved, groups, members, timed = set(), set(), set(), set()
+        saved_members, base_groups = set(), {}
+        for name, card in cards.items():
+            if not isinstance(card, dict):
+                continue
+            if any(card.get(key) for key in TIMELINE_KEYS):
+                timed.add(name)
+            versions = card.get("versions")
+            for version, alias, group_members in get_saved_references(card):
+                if alias:
+                    refs = {alias}
+                    if (version is not None and get_voice_alias(versions[version])
+                            and (alias not in moves or get_person_key(name) != get_person_key(moves[alias]))):
+                        saved.add(alias)
+                elif group_members is not None:
+                    refs = set(group_members)
+                    groups.add(name)
+                    members.update(refs)
+                    if version is not None:
+                        saved_members.update(refs)
+                    else:
+                        base_groups[name] = group_members
+                else:
+                    continue
+                edges.setdefault(name, set()).update(refs)
+                for ref in refs:
+                    reverse.setdefault(ref, set()).add(name)
+
+        # A borrowed timeline needs every link on the path to it. Saved
+        # versions keep their own choice even when the base voice changes.
+        used = get_reachable(cards.keys() - moves.keys(), edges)
+        required = get_reachable(timed, reverse)
+        # An alias that serves only spellings of the destination follows
+        # that person. Keeping two voices here would block both spellings.
+        for name in required & moves.keys():
+            person = get_person_key(moves[name])
+            links = get_reachable(reverse.get(name, ()), reverse)
+            if person and all(get_person_key(owner) == person for owner in links):
+                required.remove(name)
+        active = get_reachable(owners, edges)
+        # A surviving spelling can use the source through an exact alias.
+        # Moving that link to a different person can split the old speaker.
+        for name, target in moves.items():
+            person = get_person_key(name)
+            if (person and person != get_person_key(target)
+                    and any(get_person_key(owner) == person for owner in reverse.get(name, set()) & active)):
+                required.add(name)
+            # A borrowed link can return to another spelling of the borrower.
+            # Keep that shared voice when both spellings still speak.
+            prior_voice = get_voice_alias(cfg[name])
+            if prior_voice in remaining and get_person_key(prior_voice) != get_person_key(target):
+                person = get_person_key(prior_voice)
+                if person and any(owner != prior_voice and owner in remaining
+                                  and get_person_key(owner) == person and get_voice_alias(cfg[owner]) == name
+                                  for owner in reverse.get(name, ())):
+                    required.add(name)
+            # A spelling fallback finds the joined speaker's card, but an
+            # unrelated speaker's exact link still names that old voice.
+            if name in script_joins or cards[name] == cards[target]:
+                continue
+            person = get_person_key(target)
+            # The other speaker may get a new name in this review too.
+            linked = get_reachable(reverse.get(name, ()), reverse) & owners
+            if any(get_voice_alias(cards[owner]) and get_person_key(owner) != person for owner in linked):
+                required.add(name)
+        # A group keeps its members when redirecting one would change
+        # its card or combine two parts, even two copies of the same voice.
+        for group in active & base_groups.keys():
+            direct_members = base_groups[group]
+            counts = Counter(moves.get(member, member) for member in direct_members)
+            for member in get_reachable(direct_members, edges) & moves.keys():
+                target = moves[member]
+                if counts[target] > 1 or cards[member] != cards[target]:
+                    required.add(member)
+        saved_paths = get_reachable(saved, edges)
+        for name in saved_paths & moves.keys():
+            if cards[name] != cards[moves[name]]:
+                required.add(name)
+        for group in groups & saved_paths:
+            saved_members.update(edges[group])
+        required.update(get_reachable(saved_members, edges))
+
+        # A redirect must neither close a loop nor put a group inside a group.
+        # Include the other planned redirects when following a crossed join.
+        for name, root in moves.items():
+            edges.setdefault(name, set()).add(root)
+            reverse.setdefault(root, set()).add(name)
+        in_group = get_reachable(members, edges)
+        leads_to_group = get_reachable(groups, reverse)
+        for root in set(moves.values()):
+            paths = get_reachable([root], edges)
+            # A broken alias on the destination must not strand a working
+            # link on a different card.
+            try:
+                broken = get_resolved_speaker(root, cards, match_script_spelling=False) not in cards
+            except ValueError:
+                broken = True
+            required.update(name for name, target in moves.items() if target == root and (broken or name in paths))
+        nested = {name for name, root in moves.items() if name in in_group and root in leads_to_group}
+        redirects = {name: root for name, root in moves.items()
+                     if name not in used or (name not in required and name not in nested)}
+        return redirects, used - cards.keys(), moves.keys() - redirects.keys() - nested
+
+    proposed, replaced = {}, set()
+    for root in dict.fromkeys(joined.values()):
+        proposed[root], changed = get_joined_card(root)
+        if changed:
+            replaced.add(root)
+    old_keys = {speaker: key for key, speakers in remaining.items() for speaker in speakers if cfg[key]}
+    exact_joins = {joined[name] for name in script_joins.keys() & joined.keys()}
+    deferred = set()
+
+    def get_plan():
+        """Resolve spelling copies, alias paths and members before testing the exact cards we would save."""
+        unchanged = {root: key for root, key in shared_targets.items() if proposed.get(root) == cfg[key]}
+        cards = {**cfg, **{root: card for root, card in proposed.items() if root not in unchanged}}
+        redirects = {name: unchanged.get(root, root) for name, root in moves.items() if root not in deferred}
+        for root in set(redirects.values()) | (replaced - deferred - unchanged.keys()):
+            card = cards[root]
+            if isinstance(card, dict) and not get_voice_alias(card) and isinstance(card.get("versions"), dict):
+                cards[root] = {**card, "versions": {key: get_saved_state(state, root)
+                                                   for key, state in card["versions"].items()}}
+
+        # A surviving spelling can need a copy of the old voice. When the
+        # old voice was a link into the join, its card is now the joined one.
+        # A card with no chosen or finished voice must not win over the voice of an exact join.
+        bindings = {**old_keys, **{speaker: unchanged.get(key, key) for speaker, key in cards_of_roots.items()}}
+        for speaker, key in old_keys.items():
+            if (speaker not in cards_of_roots and key in replaced and key not in deferred and cards[key] != cfg[key]
+                    and key not in exact_joins):
+                cards[speaker] = cfg[key]
+                bindings[speaker] = speaker
+        gone, missing, retained = get_redirects(cards, redirects, set(bindings.values()))
+        result = {}
+        for name, card in cards.items():
+            if name in gone:
+                continue
+            result[name] = get_renamed_card(card, gone)
+            if gone and isinstance(card, dict) and isinstance(card.get("versions"), dict):
+                result[name]["versions"] = {key: get_renamed_card(state, gone, version=True)
+                                            for key, state in card["versions"].items()}
+
+        # A saved version may still need the old card. Only the live link
+        # of another spelling of the destination should follow the join.
+        for name in dict.fromkeys(bindings.values()):
+            alias = get_voice_alias(result.get(name))
+            if alias not in retained:
+                continue
+            target = redirects[alias]
+            if name != target and get_person_key(name) == get_person_key(target):
+                card = get_renamed_card(result[name], {alias: target})
+                if can_speak(name, {**result, name: card}):
+                    result[name] = card
+
+        # Adding an exact key may make a different spelling ambiguous. Each
+        # pass binds at least one spelling permanently or finishes the check.
+        expected = {speaker: key for speaker, key in bindings.items() if key in result}
+        conflicts = []
+        while cards_of_roots:
+            effective = get_scheduled(result)
+            added = False
+            for speaker, key in expected.items():
+                exact = speaker in missing and speaker in cards_of_roots
+                if speaker not in result and (exact or get_stored_key(speaker, effective) != key):
+                    result[speaker], added = result[key], True
+            if added:
+                continue
+            try:
+                conflicts = get_split_people(effective, expected, cards_of_roots)
+            except AttributeError:
+                break  # A malformed legacy style is checked on its own line.
+            # The editor also checks unused spellings if one is missing.
+            # Bind those speakers explicitly, then recheck the whole plan.
+            for spellings, _ in conflicts:
+                for speaker in spellings:
+                    if speaker not in result:
+                        result[speaker], added = result[expected[speaker]], True
+            if not added:
+                break
+        return result, conflicts, gone, unchanged
+
+    while True:
+        result, conflicts, gone, unchanged_targets = get_plan()
+        # A borrowed version can point back to the new owner. Check the
+        # actual voices at each change, since two links may never play together.
+        broken = {key for key in (replaced - deferred) & cfg.keys()
+                  if cfg[key] and is_broken(result, key, require_all=True)
+                  and not is_broken(cfg, key, require_all=True)}
+        if broken:
+            proposed.update((key, cfg[key]) for key in broken)
+            deferred.update(broken)
+            continue
+        retry = False
+        for spellings, _ in conflicts:
+            targets = {cards_of_roots[n] for n in spellings if n in cards_of_roots} & (proposed.keys() - deferred)
+            if not targets:
+                continue
+            try:
+                previous = get_shared_voice_name(scheduled, spellings[0], {old_keys[n] for n in spellings if n in old_keys})
+            except AttributeError:
+                previous = None
+            # Defer each destination at most once. Its source cards stay,
+            # so rebuild references before checking another conflict.
+            for key in targets:
+                original = shared_targets.get(key, key)
+                if cfg.get(original):
+                    proposed[key] = cfg[original]
+                elif previous is not None:
+                    proposed[key] = cfg[previous]
+                else:
+                    proposed.pop(key, None)
+            deferred.update(targets)
+            retry = True
+        if not retry:
+            break
+
+    moved = len(gone) + len({root for name, root in joined.items()
+                            if name not in gone and root not in unchanged_targets
+                            and root in proposed and (root not in cfg or result[root] != cfg[root])})
+    if not moved and result != cfg:
+        moved = 1  # A spelling now needs its own card, even if no source moved.
+    try:
+        return copy.deepcopy(result), moved
+    except RecursionError as error:
+        raise ValueError("Voice configuration nesting exceeds maximum supported depth") from error
+
+
+def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, strict=False,
+                        expected_sha256=None, stage_only=False, keep_sources=(), remaining_speakers=(),
+                        original_speakers=None, is_usable=None, reviewed_entries=()):
+    """Rename voice keys; optionally stage bytes for a shared commit."""
+    import hashlib
+    def result(moved, identity=None, staged=None):
+        if stage_only:
+            return moved, identity, staged
+        return (moved, identity) if return_identity else moved
+    if not voice_config_path or not mapping:
+        return result(0, get_review_sidecar_identity(voice_config_path))
+    if not os.path.exists(voice_config_path) and not strict:
+        return result(0, get_review_sidecar_identity(voice_config_path))
+    # Hold the lock across the whole read-modify-write so this can't lose an
+    # update to (or clobber) a concurrent write from the UI, e.g. "apply cast
+    # to multiple books" writing the same companion voice_config.json.
+    try:
+        with file_lock(voice_config_path):
+            if strict:
+                present = os.path.exists(voice_config_path)
+                if not present:
+                    if expected_sha256 is None:
+                        return result(0, get_review_sidecar_identity(voice_config_path))
+                    raise OSError(
+                        f"Review stopped: the required voice config {get_safe_file_name(voice_config_path)} "
+                        "disappeared before remapping. The old script was kept; retry.")
+                with open(voice_config_path, 'rb') as stream:
+                    raw = stream.read()
+                try:
+                    cfg = _loads_bounded_json(raw, limit=_MAX_VOICE_CONFIG_DEPTH)
+                except (ValueError, UnicodeError) as error:
+                    raise ValueError(
+                        f"Invalid voice configuration at {get_safe_file_name(voice_config_path)}: "
+                        f"{get_safe_error(error)}"
+                    ) from error
+                if not isinstance(cfg, dict):
+                    raise ValueError(f"Invalid voice configuration at {get_safe_file_name(voice_config_path)}")
+            else:
+                try:
+                    cfg = safe_load_json(voice_config_path)
+                except RecursionError:
+                    cfg = None
+                if cfg is not None and (not isinstance(cfg, dict) or is_voice_config_depth_exceeded(cfg)):
+                    cfg = None
+            if cfg is None:
+                return result(0, get_review_sidecar_identity(voice_config_path))
+            cfg, moved = _remapped_voice_config(cfg, mapping, keep_sources=keep_sources,
+                                                 remaining_speakers=remaining_speakers,
+                                                 original_speakers=original_speakers, is_usable=is_usable,
+                                                 reviewed_entries=reviewed_entries)
+            staged = cfg if moved else None
+            staged_payload = (json.dumps(cfg, ensure_ascii=False, indent=2,
+                                 allow_nan=False).encode('utf-8') if moved else None)
+            if moved and not stage_only:
+                try:
+                    atomic_json_write(cfg, voice_config_path, allow_nonatomic_fallback=False)
+                except OSError as e:
+                    if e.errno == errno.EXDEV:
+                        # The strict writer refused a cross-device publish. Stop
+                        # before the review publishes its output: the in-memory
+                        # remap has not reached disk, so the voice config is still
+                        # the last good version.
+                        record_failure('voice_config_remap_write_exdev', e, task='review',
+                                       resource=voice_config_path, operation='remap_voice_config')
+                        raise OSError(errno.EXDEV,
+                            f"Review stopped: the voice config could not be written atomically "
+                            f"at {get_safe_file_name(voice_config_path)} (errno {errno.EXDEV}, EXDEV cross-device "
+                            "link). Keep the data directory on one filesystem, then retry. "
+                            "The voice config on disk is unchanged.") from e
+                    if moved and strict:
+                        # A required remap that cannot be written must stop the
+                        # review before it publishes a renamed script whose
+                        # voice keys were left behind.
+                        raise OSError(
+                            f"Review stopped: the required voice remap could not be "
+                            f"written to {get_safe_file_name(voice_config_path)} ({get_safe_error(e)}). The old voice file "
+                            "was kept; retry after the storage error is resolved.") from e
+                    print(f"  Warning: failed to write {get_safe_file_name(voice_config_path)}: {get_safe_error(e)}")
+                    moved = 0
+                    staged = None
+            if stage_only:
+                identity = ({'path': os.path.abspath(voice_config_path),
+                             'sha256': hashlib.sha256(staged_payload).hexdigest()}
+                            if staged is not None
+                            else get_review_sidecar_identity(voice_config_path))
+                return result(moved, identity, staged)
+            return result(moved, get_review_sidecar_identity(voice_config_path))
+    except TimeoutError as e:
+        if mapping and strict:
+            raise OSError(
+                f"Review stopped: the required voice remap could not lock "
+                f"{get_safe_file_name(voice_config_path)} ({get_safe_error(e)}). The old voice file was kept; retry "
+                "after the competing writer finishes.") from e
+        print(f"  Warning: could not lock {get_safe_file_name(voice_config_path)} for speaker remap ({get_safe_error(e)}); skipping.")
+        return result(0, get_review_sidecar_identity(voice_config_path))

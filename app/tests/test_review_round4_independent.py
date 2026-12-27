@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import generate_script
 import review_script as rev
+import cliff_review_source_order
 from completed_review_receipt import get_review_progress_paths, get_review_entries_fingerprint
 from tests.test_pass_boundary_retry_regressions import client_for
 from tests import test_review_source_spans as spans
@@ -214,7 +215,7 @@ class Independent(unittest.TestCase):
             self.edit(self.src,editor)
             fired.append(True)
             return matcher(*args)
-        with patch.object(rev,'get_review_source_order_templates',side_effect=edit_after_source_read):
+        with patch.object(cliff_review_source_order,'get_review_source_order_templates',side_effect=edit_after_source_read):
             count,error,success=self.invoke([],'reuse')
         self.assertEqual([True],fired)
         self.assertEqual(0,count)

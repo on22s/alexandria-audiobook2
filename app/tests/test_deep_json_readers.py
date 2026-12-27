@@ -28,7 +28,7 @@ REVIEWED_READERS = {
         alias_registry_apply.py:get_alias_reasons
         """,
     "the caller handled RecursionError with the same answer before": """
-        review_script.py:_remap_voice_config routers/script.py:_read_annotated_script_comparison
+        cliff_speaker_dedupe.py:_remap_voice_config routers/script.py:_read_annotated_script_comparison
         routers/voice_library.py:_read_saved_book_voices routers/voice_library.py:_get_saved_script_counts
         script_recovery_facts.py:get_saved_script_recovery_manifest
         """,

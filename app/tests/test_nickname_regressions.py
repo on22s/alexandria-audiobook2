@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 import find_nicknames
 import generate_script
 import llm_provider
+import cliff_speaker_dedupe
 
 
 class SetupReached(Exception):
@@ -395,7 +396,7 @@ class ReservedNarratorAliasTests(unittest.TestCase):
             entries = [{"speaker": "众人", "text": "We can start now."},
                        {"speaker": "村民们", "text": "So can we."},
                        {"speaker": "张三", "text": "Please do."}]
-            with patch.object(review_script, "call_llm_for_object", return_value={"村民们": "张三"}) as model, \
+            with patch.object(cliff_speaker_dedupe, "call_llm_for_object", return_value={"村民们": "张三"}) as model, \
                     redirect_stdout(io.StringIO()):
                 result = review_script.dedupe_speakers(None, "fixture", entries, registry_path=str(registry))
             self.assertIn('"众人": "张三"', model.call_args.args[3])
@@ -410,7 +411,7 @@ class ReservedNarratorAliasTests(unittest.TestCase):
             path = Path(tmp) / "aliases.json"
             proposed = {"太郎 花子": "健司"}
             expected = (proposed, 1, [(1, "speaker", "健司")])
-            with patch.object(review_script, "call_llm_for_object", side_effect=[proposed, {}]), \
+            with patch.object(cliff_speaker_dedupe, "call_llm_for_object", side_effect=[proposed, {}]), \
                     redirect_stdout(io.StringIO()):
                 first = review_script.dedupe_speakers(None, "fixture", entries, registry_path=str(path))
                 self.assertEqual(expected, first)
@@ -427,7 +428,7 @@ class ReservedNarratorAliasTests(unittest.TestCase):
                 path = Path(tmp) / "aliases.json"
                 path.write_text(json.dumps({stored: "健司"}), encoding="utf-8")
                 entries = [{"speaker": name, "text": "Please wait."} for name in (actual, "健司")]
-                with patch.object(review_script, "call_llm_for_object", return_value={}), redirect_stdout(io.StringIO()):
+                with patch.object(cliff_speaker_dedupe, "call_llm_for_object", return_value={}), redirect_stdout(io.StringIO()):
                     merges, _, _ = review_script.dedupe_speakers(None, "fixture", entries, registry_path=str(path))
                 self.assertEqual({actual: "健司"}, merges)
                 self.assertEqual({stored: "健司"}, json.loads(path.read_bytes()))
@@ -440,7 +441,7 @@ class ReservedNarratorAliasTests(unittest.TestCase):
             stored = {"老李": "阿伯", "阿伯": "众人"}
             path.write_text(json.dumps(stored), encoding="utf-8")
             entries = [{"speaker": name, "text": "Please wait."} for name in ("老李", "小王", "王明", "众人")]
-            with patch.object(review_script, "call_llm_for_object", return_value={"小王": "王明"}), \
+            with patch.object(cliff_speaker_dedupe, "call_llm_for_object", return_value={"小王": "王明"}), \
                     redirect_stdout(io.StringIO()):
                 merges, _, changes = review_script.dedupe_speakers(None, "fixture", entries, registry_path=str(path))
             self.assertEqual({"老李": "众人", "小王": "王明"}, merges)
@@ -463,7 +464,7 @@ class ReservedNarratorAliasTests(unittest.TestCase):
                 return {"村民们": "李四", "小李": "李四", "小李 ": "众人", "阿明": "众人"}
 
             staging = {}
-            with patch.object(review_script, "call_llm_for_object", side_effect=propose), \
+            with patch.object(cliff_speaker_dedupe, "call_llm_for_object", side_effect=propose), \
                     redirect_stdout(io.StringIO()):
                 result = review_script.dedupe_speakers(None, "fixture", entries, registry_path=str(registry),
                                                        registry_staging=staging)

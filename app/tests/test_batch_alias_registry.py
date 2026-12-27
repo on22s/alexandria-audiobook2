@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import core
 import review_script
+import cliff_speaker_dedupe
 from routers import script
 
 
@@ -44,7 +45,7 @@ class BatchAliasRegistryTests(unittest.TestCase):
                     stack.enter_context(patch.object(script,'_init_task_log',return_value=str(root/'task.log')))
                     stack.enter_context(patch.object(script,'_stream_subprocess_to_logs',side_effect=worker))
                     stack.enter_context(patch.object(script,'_insert_llm_summary',side_effect=lambda lines,*a,**k:lines))
-                    stack.enter_context(patch.object(review_script,'call_llm_for_object',return_value={}))
+                    stack.enter_context(patch.object(cliff_speaker_dedupe,'call_llm_for_object',return_value={}))
                     app=FastAPI();app.add_middleware(core.TaskClaimMiddleware);app.include_router(script.router)
                     with TestClient(app) as client:
                         self.assertEqual(200,client.post('/api/character_aliases',json=aliases).status_code)

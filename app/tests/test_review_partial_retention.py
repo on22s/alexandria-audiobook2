@@ -13,6 +13,7 @@ import httpx2
 from openai import OpenAI
 import generate_script as generation
 from generate_script import LLMGenParams
+import cliff_review_checkpoint
 import review_script as review
 from generation_checkpoint_deltas import load_generation_checkpoint_document
 from completed_review_receipt import get_review_receipt_path
@@ -615,7 +616,7 @@ class PartialPublicationTests(unittest.TestCase):
         def fingerprint():
             return review.get_completed_review_fingerprint(config, config['llm_remote'], params,
                                                          args, object(), 'fixture')
-        with patch.object(review, 'REVIEW_ALGORITHM_VERSION', 6):old = fingerprint()
+        with patch.object(cliff_review_checkpoint, 'REVIEW_ALGORITHM_VERSION', 6):old = fingerprint()
         current = fingerprint()
         self.assertNotEqual(old, current)
         with tempfile.TemporaryDirectory() as directory:
