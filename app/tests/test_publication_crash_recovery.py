@@ -22,6 +22,7 @@ import project_scope_exports as exports
 from book_state_transaction import ExportTransactionError, ensure_book_state
 from routers import editor
 from tests import test_project_export_quality
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import HANG_SECONDS
 
 OLD = b'previous complete artifact'
@@ -162,7 +163,9 @@ class PublicationCrashTests(unittest.TestCase):
                 os.kill(os.getpid(), signal.SIGKILL)
 
             try:
-                with patch.object(exports, 'publish_export_with_receipt', stop_before_intent):
+                import geese_export_publish
+                with patch_family((geese_export_publish, exports),
+                                  'publish_export_with_receipt', stop_before_intent):
                     manager.export_audacity()
             finally:
                 os._exit(2)
@@ -198,7 +201,11 @@ class PublicationCrashTests(unittest.TestCase):
                     raise OSError(errno.EIO, 'chapter directory sync')
             return sync(root, name)
 
-        with patch.object(exports, 'sync_parent_directory', fail_one_nested_sync):
+        import geese_export_journals
+        import geese_export_ledger
+        import geese_export_publish
+        with patch_family((geese_export_ledger, geese_export_journals, geese_export_publish, exports),
+                          'sync_parent_directory', fail_one_nested_sync):
             with ensure_book_state(self.root):
                 pass
             self.assertEqual(OLD, chapter.read_bytes())
@@ -397,7 +404,9 @@ class PublicationCrashTests(unittest.TestCase):
                             writer.replace(sidecar)
                         return version
 
-                    with patch.object(exports, 'publish_export_set_member', replace_after_first):
+                    import geese_export_journals
+                    with patch_family((geese_export_journals, exports),
+                                      'publish_export_set_member', replace_after_first):
                         with self.assertRaises(exports.ExportSetChanged):
                             _publish_pair_transaction(Snapshot(), pairs, None, stage, [False])
                 for _ in range(2):
@@ -621,7 +630,11 @@ class PublicationCrashTests(unittest.TestCase):
             response = await self.client.get('/api/chapter_exports/zip')
             return response.status_code
 
-        with patch.object(exports, 'sync_parent_directory', fail_commit_sync):
+        import geese_export_journals
+        import geese_export_ledger
+        import geese_export_publish
+        with patch_family((geese_export_ledger, geese_export_journals, geese_export_publish, exports),
+                          'sync_parent_directory', fail_commit_sync):
             with self.assertRaisesRegex(exports.ExportCommitUncertain, 'pending recovery'):
                 manager.export_chapters(fmt='wav', chapters=[0])
             self.assertEqual([True, True], faults)

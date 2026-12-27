@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 import book_state_transaction as books
 import core
 from routers import editor, script
+from tests.refactor_patch_helpers import patch_family
 from tests.test_chunk_lock_journal_safety import editor_http_fixture
 
 
@@ -248,8 +249,9 @@ class BookReadFaultTests(unittest.TestCase):
             def timed_out(*_args, **_kwargs):
                 raise TimeoutError(errno.ETIMEDOUT, "Connection timed out")
 
+            import geese_export_publish
             with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
-                    patch.object(exports, "get_historical_export_reason", side_effect=timed_out), \
+                    patch_family((geese_export_publish, exports), "get_historical_export_reason", side_effect=timed_out), \
                     TestClient(app, raise_server_exceptions=False) as client:
                 response = client.get("/api/audiobook")
             self.assertEqual(409, response.status_code, response.text)

@@ -16,6 +16,7 @@ from project_scope_apply import (apply_source_scope, apply_source_scope_undo,
 from project_scope_plan import get_scope_preview
 from project_scope_admission import ensure_scope_admission
 from script_selection_binding import BINDING_NAME
+from tests.refactor_patch_helpers import patch_family
 
 
 class ScopeApplyTests(unittest.TestCase):
@@ -133,7 +134,10 @@ class ScopeApplyTests(unittest.TestCase):
     def _apply_legacy_exports(self, version=2):
         # Caller must hold admission. Patch EXPORTS only for preview+apply so
         # the persisted undo exports are the historical four-key inventory.
-        with patch('project_scope_exports.EXPORTS', project_scope_exports.LEGACY_EXPORTS):
+        import geese_export_ledger
+        import geese_export_publish
+        with patch_family((geese_export_ledger, geese_export_publish, project_scope_exports),
+                          'EXPORTS', project_scope_exports.LEGACY_EXPORTS):
             plan = get_scope_preview(self.root, 1)
             self.assertEqual(set(project_scope_exports.LEGACY_EXPORTS), set(plan['export_inventory']))
             self.assertEqual(4, len(plan['export_inventory']))

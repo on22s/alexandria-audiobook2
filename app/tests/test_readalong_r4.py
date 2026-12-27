@@ -605,6 +605,7 @@ class R4PublicationTests(unittest.TestCase):
             chunks = json.loads((Path(tmp) / "chunks.json").read_text(encoding="utf-8"))
             chunks[0]["pause_after"] = 500
             (Path(tmp) / "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
+            import geese_export_journals
             import project_scope_exports
             import readalong_export
             orig_ensure = readalong_export.ensure_audio_export_active
@@ -623,11 +624,12 @@ class R4PublicationTests(unittest.TestCase):
                     raise ExportCancelled("cancelled between publications")
                 return orig_ensure(check)
 
+            from tests.refactor_patch_helpers import patch_family
             with patch.object(book_state_transaction, "_move", side_effect=flaky_replace), \
                     patch.object(readalong_export, "ensure_audio_export_active",
                                  side_effect=cancel_after_publish), \
-                    patch.object(project_scope_exports, "recover_failed_export_set",
-                                 return_value=False):
+                    patch_family((geese_export_journals, project_scope_exports),
+                                 "recover_failed_export_set", return_value=False):
                 ok, msg = build_sidecar_export(manager, lambda: False)
             self.assertFalse(ok)
             self.assertIn("rollback is pending recovery", msg.lower())

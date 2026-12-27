@@ -15,6 +15,7 @@ from unittest.mock import patch
 import numpy as np
 from tests.export_quality_assertions import stable_chapter_evidence
 from tests.export_staging_assertions import delivery_names
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import get_deep_json_array
 import soundfile as sf
 from fastapi import HTTPException
@@ -273,11 +274,12 @@ class ExportChaptersTests(unittest.TestCase):
                         cancelled = True
                     return result
 
+                import geese_export_journals
                 import project_scope_exports
                 with patch.object(book_state_transaction, '_move',
                                   side_effect=cancel_after_first_publication), \
-                        patch.object(project_scope_exports, 'recover_failed_export_set',
-                                     return_value=False):
+                        patch_family((geese_export_journals, project_scope_exports),
+                                     'recover_failed_export_set', return_value=False):
                     success, message = pm.export_chapters(
                         fmt='wav', cancel_check=lambda: cancelled)
             self.assertFalse(success)

@@ -1,6 +1,5 @@
 """Keep large older deliveries on disk while fencing unchanged pre-scope files."""
 from export_file_io import PUBLICATION_JOURNAL, PUBLICATION_SET_JOURNAL
-from project_scope_files import capture_scope_file
 from geese_export_ledger import (
     BASE_EXPORTS,
     EXPORTS,
@@ -9,7 +8,6 @@ from geese_export_ledger import (
     MIXED_DELIVERIES,
     PUBLICATIONS_FILE,
     SAVED_BOOK_FILE_REMOVALS,
-    _is_valid_receipt,
     export_reader_admission,
     get_compacted_publication_receipts,
     get_restored_export_versions,
@@ -27,11 +25,6 @@ from geese_export_journals import (
     ExportRecoveryPending,
     ExportSetChanged,
     JOURNAL_PHASES,
-    _capture_proof,
-    _get_owned_ledger,
-    _move_guarded_set_file,
-    _remove_publication_backup,
-    _require_set_version,
     get_export_set_cleanup_pending_detail,
     get_export_set_rollback_pending_detail,
     get_waiting_export_fault,
@@ -76,7 +69,6 @@ __all__ = (
     'PUBLICATION_JOURNAL',
     'PUBLICATION_SET_JOURNAL',
     'SAVED_BOOK_FILE_REMOVALS',
-    'capture_scope_file',
     'export_reader_admission',
     'get_compacted_publication_receipts',
     'get_export_reader_identity',

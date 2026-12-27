@@ -30,10 +30,13 @@ from export_file_io import EXPORT_RETIREMENT_DIRECTORY
 import export_staging
 from export_staging_directory import StageDirectoryChanged
 import file_access
+import geese_export_journals
+import geese_export_publish
 import project_scope_exports as exports
 from tests import _damaged_journal_walk as walk
 from tests import hypothesis_profile  # noqa: F401 - installs shared profile
 from tests import test_book_workspace_js as workspace_page
+from tests.refactor_patch_helpers import patch_family
 from tests.test_issue_3884_damaged_journal_startup import _run_startup
 
 APP = Path(__file__).resolve().parents[1]
@@ -172,7 +175,8 @@ class StartTests(unittest.TestCase):
             return books.apply_book_input_selection(str(self.root), str(self.root / "other.txt"), "other")
         names = (exports.PUBLICATIONS_FILE, SINGLE, "state.json", "annotated_script.json")
         before = {name: (self.root / name).read_bytes() for name in names}
-        with patch.object(exports, "_get_owned_ledger", side_effect=OSError(errno.EIO, "Input/output error")), \
+        with patch_family((geese_export_journals, geese_export_publish), "_get_owned_ledger",
+                          side_effect=OSError(errno.EIO, "Input/output error")), \
                 self.assertRaises(books.ExportUnsettledError) as refused:
             switch()
         self.assertEqual(before, {name: (self.root / name).read_bytes() for name in names})
@@ -201,8 +205,10 @@ class StartTests(unittest.TestCase):
         settled = []
         for damaged, other, name in (("recover_publication_journal", "recover_set_journal", SINGLE),
                                      ("recover_set_journal", "recover_publication_journal", SET)):
-            with patch.object(exports, damaged, side_effect=ValueError("broken")), \
-                    patch.object(exports, other, side_effect=settled.append):
+            with patch_family((geese_export_journals, geese_export_publish, exports), damaged,
+                              side_effect=ValueError("broken")), \
+                    patch_family((geese_export_journals, geese_export_publish, exports), other,
+                                 side_effect=settled.append):
                 fault = exports.get_export_record_fault(self.root, recover=True)
             self.assertEqual((name,), fault.files)
         self.assertEqual([self.root, self.root], settled)
@@ -217,7 +223,8 @@ class StartTests(unittest.TestCase):
                 self.assertIn(name, str(fault))
                 self.assertIn(name, fault.evidence)
                 (self.root / name).unlink()
-        with patch.object(exports, "read_set_journal", side_effect=PermissionError(errno.EACCES, "denied")), \
+        with patch_family((geese_export_journals, geese_export_publish, exports), "read_set_journal",
+                          side_effect=PermissionError(errno.EACCES, "denied")), \
                 patch.object(file_access, "get_file_refusal", return_value=None):
             fault = exports.get_export_record_fault(self.root, recover=False)
         self.assertEqual(((SET,), "folder"), (fault.files, fault.reason))
@@ -229,9 +236,11 @@ class StartTests(unittest.TestCase):
     def test_a_held_lock_a_full_disk_and_a_file_in_use_are_not_called_damage(self):
         for error in (OSError(errno.ENOSPC, "No space left on device"),
                       OSError(errno.ENAMETOOLONG, "File name too long", str(self.root / SINGLE))):
-            with patch.object(exports, "recover_publication_journal", side_effect=error):
+            with patch_family((geese_export_journals, geese_export_publish, exports),
+                              "recover_publication_journal", side_effect=error):
                 self.assertIs(error, exports.get_export_record_fault(self.root, recover=True))
-        with patch.object(exports, "recover_publication_journal", side_effect=TimeoutError("held")), \
+        with patch_family((geese_export_journals, geese_export_publish, exports),
+                          "recover_publication_journal", side_effect=TimeoutError("held")), \
                 self.assertRaises(TimeoutError):
             exports.get_export_record_fault(self.root, recover=True)
 
@@ -413,7 +422,8 @@ class AnswerTests(unittest.TestCase):
             made = exports.publish_export_set_member(self.root, member, report)
             if committed:
                 exports.record_export_publication(self.root, target, made["sha256"], made["file_version"], export_set=True)
-                with patch.object(exports, "recover_set_journal", return_value=False):
+                with patch_family((geese_export_journals, geese_export_publish, exports),
+                                  "recover_set_journal", return_value=False):
                     exports.write_set_journal(self.root, [target], [backup], committed=True)
                 self.assertEqual("committed", exports.read_set_journal(self.root)["phase"])
             staging.finish(remove=False)
@@ -516,7 +526,8 @@ class AnswerTests(unittest.TestCase):
         self.stop_set_export()
         (self.root / SINGLE).write_bytes(b"{}")
         with patch.object(export_staging, "retire_settled_export_staging", side_effect=OSError(errno.EIO, "stopped")), \
-                patch.object(exports, "recover_publication_journal", return_value=False):
+                patch_family((geese_export_journals, geese_export_publish, exports),
+                             "recover_publication_journal", return_value=False):
             with self.assertRaises(books.ExportUnsettledError) as refused:
                 self.open_other_book()
         self.assertEqual("settled", exports.read_set_journal(self.root)["phase"])
@@ -617,13 +628,15 @@ class AnswerTests(unittest.TestCase):
         self.stop_set_export()
         held = PermissionError(errno.EACCES, "The process cannot access the file", str(self.root / SET))
         with patch.object(file_access, "get_file_refusal", return_value=True), \
-                patch.object(exports, "recover_set_journal", side_effect=held):
+                patch_family((geese_export_journals, geese_export_publish, exports),
+                             "recover_set_journal", side_effect=held):
             self.assertEqual({"files": [SET], "reason": "folder"}, self.get_named_record())
         self.assertIsNone(self.get_named_record())  # The next look settles it, and the message goes away.
 
     def test_a_file_error_that_passes_needs_no_step_of_the_guide(self):
         self.stop_set_export()
-        with patch.object(exports, "_get_owned_ledger", side_effect=OSError(errno.EIO, "Input/output error")), \
+        with patch_family((geese_export_journals, geese_export_publish), "_get_owned_ledger",
+                          side_effect=OSError(errno.EIO, "Input/output error")), \
                 self.assertRaises(books.ExportUnsettledError):
             self.open_other_book()
         self.open_other_book()  # "Try again" was right.
@@ -661,7 +674,8 @@ class AnswerTests(unittest.TestCase):
                                   walk=lambda path: iter(()))
         with patch.multiple(file_access, os=windows, _is_open_elsewhere=lambda path: True,
                             is_windows_read_only=lambda path: False, are_long_windows_paths_enabled=lambda: True), \
-                patch.object(exports, "recover_publication_journal", side_effect=error):
+                patch_family((geese_export_journals, geese_export_publish, exports),
+                             "recover_publication_journal", side_effect=error):
             answer = self.ask("POST")
             with self.assertLogs("AlexandriaUI", "WARNING"):
                 self.assertEqual(STARTED, _run_startup(self.root))

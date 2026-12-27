@@ -1487,7 +1487,12 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                             records = scope.read_publication_receipts(root)
                             self.assertEqual(before, records[name]["file_version"])
                             records[name]["file_version"] = linked
-                            with patch.object(scope, "read_publication_receipts", return_value=records):
+                            import geese_export_journals
+                            import geese_export_ledger
+                            import geese_export_publish
+                            from tests.refactor_patch_helpers import patch_family
+                            with patch_family((geese_export_ledger, geese_export_journals, geese_export_publish, scope),
+                                              "read_publication_receipts", return_value=records):
                                 response = get()
                         self.assertEqual(200, response.status_code, response.text[:200])
                         self.assertEqual(served.content, response.content)

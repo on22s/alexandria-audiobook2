@@ -4263,8 +4263,8 @@ def _validate_recovery_journal_shape(root, journal, data):
 
 
 def _validate_export_rollback_evidence(data, rows):
-    from project_scope_exports import (PUBLICATIONS_FILE, SAVED_BOOK_FILE_REMOVALS,
-                                       _is_valid_receipt)
+    from geese_export_ledger import _is_valid_receipt
+    from project_scope_exports import PUBLICATIONS_FILE, SAVED_BOOK_FILE_REMOVALS
     rollback = data['export_rollback']
     by_name = {row['path']: row for row in rows}
     ledger = by_name.get(PUBLICATIONS_FILE)

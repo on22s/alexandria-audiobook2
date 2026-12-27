@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import geese_export_journals
 import project_scope_exports as exports
 from book_state_transaction import ensure_book_state
 import windows_export_staging_directory as windows
@@ -179,10 +180,10 @@ class ReadOnlyBackupTests(unittest.TestCase):
         os.chmod(self.backup, stat.S_IREAD)
 
     def test_the_backup_of_a_read_only_export_is_removed(self):
-        proof, _raw = exports._capture_proof(self.root, self.backup.name)
+        proof, _raw = geese_export_journals._capture_proof(self.root, self.backup.name)
         with refuse_read_only_deletes():
             try:
-                exports._remove_publication_backup(self.root, self.backup.name, proof['sha256'])
+                geese_export_journals._remove_publication_backup(self.root, self.backup.name, proof['sha256'])
             except PermissionError as error:
                 self.fail(f'The backup stays: {error.strerror}')
         self.assertFalse(self.backup.exists())
@@ -232,7 +233,7 @@ class ReadOnlyBackupTests(unittest.TestCase):
 
     def test_a_changed_backup_is_kept(self):
         with self.assertRaisesRegex(ValueError, 'changed outside publication'):
-            exports._remove_publication_backup(self.root, self.backup.name, '0' * 64)
+            geese_export_journals._remove_publication_backup(self.root, self.backup.name, '0' * 64)
         self.assertTrue(self.backup.exists())
 
     def test_a_missing_file_is_refused_unless_the_caller_allows_it(self):
