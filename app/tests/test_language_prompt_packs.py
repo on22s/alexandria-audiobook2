@@ -533,6 +533,138 @@ class AutoDetectorTests(unittest.TestCase):
                 with self.subTest(text=text, length=len(sample)):
                     self.assertEqual(expected, lpp.resolve_book_prompt_language("auto", sample))
 
+    def test_bulgarian_article_endings_and_russian_noun_stems(self):
+        for noun in ("жените", "учениците", "родителите", "братята", "момичетата", "сестрите", "децата"):
+            self._assert_auto_variants("off", f"Как там говорят\n{noun} «договор»?")
+        for phrase in ("звучало пианото", "звучала музиката", "звучат мелодиите", "звучат барабаните"):
+            self._assert_auto_variants("off", f"Как там громко {phrase}?")
+        for phrase in ("болото замерзло", "золото заблестело", "звучат голоса края", "звучат песни родного края"):
+            self._assert_auto_variants("ru", f"Как там\n{phrase}?")
+
+    def test_verb_endings_on_objects_and_ethnonyms_need_a_predicate(self):
+        for verb in ("чуваш", "чуеш"):
+            self._assert_auto_variants("off", f"{verb} ли как там говорят «договор»?")
+        for phrase in (
+            "чуваш ответ", "чуваш отчет", "купи жилет", "купи корсет", "купи буфет",
+            "намери метеорит", "намери факультет", "намери авторитет", "купя полет", "купи амулет",
+        ):
+            self._assert_auto_variants("off", f"Как {phrase}\nпо интернету?")
+        for noun in ("герой", "жокей", "плейбой"):
+            self._assert_auto_variants("off", f"Как резервираш полет за {noun}?")
+            self._assert_auto_variants("off", f"Там за {noun} оставил пари.")
+        for phrase in (
+            "чуваш пишет по интернету", "чуваш говорит по интернету", "лаваш лежит на столе",
+            "лежит лаваш под стеклом", "палаш лежал под столом", "лаваш тихо лежит под стеклом",
+            "лаваш лежит тихо рядом прямо под стеклом", "лаваш лежит под чистым стеклом",
+        ):
+            self._assert_auto_variants("ru", f"Как {phrase}?")
+
+    def test_plural_questions_require_russian_context_with_shared_endings(self):
+        for phrase in (
+            "подредят\nкниги по рафта", "спят дома жените", "произнасят дома «договор»",
+            "играят дома жените", "знаят книги наизуст",
+        ):
+            self._assert_auto_variants("off", f"Как там {phrase}?")
+        for phrase in ("кричат дети в зале", "лежат книги на столе", "говорят по интернету", "держат громко «договор»"):
+            self._assert_auto_variants("ru", f"Как там {phrase}?")
+
+    def test_reporting_clause_allows_names_objects_and_modifiers_across_wraps(self):
+        for report in (
+            "Она проворчала", "Она спросила тихо сестру", "Она спросила сестру тихо и строго",
+            "Она проговорила тихо и медленно", "Она вскрикнула от страха",
+        ):
+            self._assert_auto_variants("ru", f"{report}:\n«Он сказал правду».")
+        for report in ("с улыбкой спросила Вера", "тихо\nспросила Вера", "Ирина тихо спросила"):
+            self._assert_auto_variants("ru", f"«Куда ты идёшь?» — {report}.")
+        self._assert_auto_variants("off", "После Иван написал: „Ты вернёшься сюда?“ По-късно затвори тетрадката.")
+        self._assert_auto_variants("ru", "Анна написала: «Ты вернёшься сюда?» Рядом был подъезд.")
+
+    def test_serbian_motion_and_clitics_survive_wrapping_and_modifiers(self):
+        for phrase in (
+            "ушла тихо\nу болницу", "ушла тихо у зелену продавницу", "пришла одна у болницу",
+            "пришла у село", "ушла у море", "ушла у позориште", "читала дома", "читала тихо",
+        ):
+            self._assert_auto_variants("off", f"Она после рада {phrase}.")
+        self._assert_auto_variants(
+            "off", "Деца су након неког\nвеома дугог тешког мирног светлог топлог сунчаног ведрог "
+            "хладног мирног дана нашла лопту или торбу.",
+        )
+        for phrase in ("читала роман", "готовила обед", "сидела дома", "работала на кухне", "танцевала", "просто спала"):
+            self._assert_auto_variants("ru", f"Она после Рада {phrase}.")
+        self._assert_auto_variants("ru", "Она читала роман\nпосле Рада.")
+
+    def test_portuguese_proper_names_and_wrapped_nail_phrases(self):
+        for subject in ("o Non", "Non", "a Doutora Muller", "a Dra. Muller"):
+            self._assert_auto_variants("pt", f"O problema foi a unha do pé\nque {subject} viu na vila.")
+            self._assert_auto_variants(
+                "pt", f"O problema foi a unha que {subject} viu na sala e depois ela mostrou as unhas.",
+            )
+        self._assert_auto_variants(
+            "pt", "O problema foi a unha que a Dra. Muller viu na sala e depois ela mostrou as unhas."
+            "\n\n. Muller viu na sala e depois ela mostrou as unhas.",
+        )
+        self._assert_auto_variants("off", "Ela foi a unha que a muller non viu na vila e depois mostrou as unhas.")
+        for prep in ("com", "sem", "para", "por"):
+            self._assert_auto_variants("pt", f"O problema foi a unha do pé que apareceu {prep} Non na vila ontem.")
+        self._assert_auto_variants("pt", "A causa foi a unha\nem si e ela mostrou as unhas.")
+        self._assert_auto_variants(
+            "pt", "Ela viu aquela longa, fina, clara, velha, dura, seca unha na caixa e depois viu as unhas do pé.",
+        )
+        for noun in ("casa", "tenda"):
+            self._assert_auto_variants("off", f"Ela foi a unha {noun}\nque viu na vila para o mercado.")
+            self._assert_auto_variants("off", f"Ela foi a unha {noun} que viu na vila e depois levou pan para o mercado.")
+        self._assert_auto_variants("off", "Ela foi a unha\nque estaba na casa de pedra para o mercado.")
+        self._assert_auto_variants("off", "Ela foi a unha que estaba na vila e depois levou pan para o mercado.")
+
+    def test_catalan_kinship_terms_outside_wrapped_names(self):
+        first, second = "[«Amb de la del Pel»]", "[«Els Van Pel»]"
+        self._assert_auto_variants("off", f"El pare de {first} viu al valle. El avi de {second} torna en el tren.")
+        self._assert_auto_variants("off", "El pare de Jardín viu al valle. El avi de Nina torna en el tren.")
+        spanish = f"El padre de {first} vive en el valle. El abuelo de {second} vuelve en el tren desde la ciudad."
+        self._assert_auto_variants("es", spanish)
+
+    def test_clipped_italian_surnames_need_a_matching_complete_name(self):
+        sentence = "Il libro di [«Els Van Pels Amb Aquest»] parla della casa e non della strada."
+        self._assert_auto_variants("it", sentence)
+        for fragment in ("Pels Amb Aquest»]\n\n", "\n\ndi [«Els Van Pels Amb"):
+            text = fragment + sentence if fragment.endswith("\n\n") else sentence + fragment
+            self.assertEqual("it", lpp.resolve_book_prompt_language("auto", text.upper()))
+        other = sentence + "\n\nEls van amb aquest llibre i les dones miren el carrer."
+        self.assertEqual("off", lpp.resolve_book_prompt_language("auto", other.upper()))
+
+    def test_nominative_after_za_does_not_supply_russian_case(self):
+        text = "Там за тролей оставил пари."
+        for sample in (text, text.upper()):
+            self.assertEqual("off", lpp.resolve_book_prompt_language("auto", sample))
+
+    def test_serbian_clitic_host_distinguishes_russian_name_after_preposition(self):
+        for text in (
+            "Она после Су долго читала статью и ждала.",
+            "Она около Су сидела и ждала.",
+        ):
+            for sentence in (text, text.upper()):
+                book = (sentence + "\n") * (lpp.DETECT_SAMPLE_CHARS // len(sentence) + 10)
+                self.assertEqual("ru", lpp.resolve_book_prompt_language("auto", book))
+        self._assert_auto_variants("off", "После су они радили до мрака.")
+        self._assert_auto_variants("off", "После су деца нашла лопту или торбу.")
+        self._assert_auto_variants("off", "После дугог рада су гости читали роман.")
+
+    def test_portuguese_nail_with_modifier_before_anatomy_phrase(self):
+        self._assert_auto_variants(
+            "pt", "Foi a unha curta do dedão que a Non cortou com a tesoura na sala e depois mostrou as unhas.",
+        )
+        for text in (
+            "Foi a unha do dedão que a Non cortou com a tesoura na sala.",
+            "Foi a unha grossa do polegar que a Non cortou com a tesoura.",
+            "Foi a unha mais fina da mão, e a Non cortou depois com a tesoura.",
+            "Foi a unha muito fina, bem rosa, curta e bastante fraca do dedo que a Non cortou com a tesoura.",
+        ):
+            for sentence in (text, text.upper()):
+                book = (sentence + "\n") * (lpp.DETECT_SAMPLE_CHARS // len(sentence) + 10)
+                with self.subTest(text=text):
+                    self.assertEqual("pt", lpp.resolve_book_prompt_language("auto", book))
+        self._assert_auto_variants("off", "Foi a unha festa con música e baile para o seu irmán.")
+
     def test_french_context_distinguishes_names_and_mentioned_words(self):
         for text in (
             "Amb sait que les clefs que les voisines cherchent restent dans le jardin. "
@@ -1168,6 +1300,7 @@ class AutoDetectorTests(unittest.TestCase):
     def test_foi_with_portuguese_context_and_galician_destinations(self):
         for text in (
             "O problema foi a unha que doeu e depois ela mostrou as unhas.",
+            "O problema foi a unha\nque doeu e depois ela mostrou as unhas.",
             "O problema foi a unha que doeu e ela mostrou as unhas para o médico.",
             "A causa foi a unha em si e ela mostrou as unhas.",
             "O problema foi a unha do pé e ela mostrou as unhas na feira.",
@@ -1185,7 +1318,6 @@ class AutoDetectorTests(unittest.TestCase):
             "Ela foi a unha casa onde a muller gardaba a chave da porta.",
             "Ela foi a unha da vila e gardaba a chave da porta.",
             "Ela foi a unha feira da vila e depois levou pan para o mercado.",
-            "O problema foi a unha\nque doeu e depois ela mostrou as unhas.",
         ):
             self._assert_auto_variants("off", text)
 
@@ -2380,6 +2512,25 @@ class LanguagePackPropertyTests(unittest.TestCase):
         names = [f"de{gap}{brackets[0]}{opening}{word}{inner}{closer}{brackets[1]}" for word in ("Amb", "Els")]
         text = f"El padre {names[0]} vive en el valle. El abuelo {names[1]} vuelve en el tren."
         self.assertEqual("es", lpp.resolve_book_prompt_language("auto", text.upper() if upper else text))
+
+    @given(st.sampled_from(("Анна Петровна", "тихо Мария", "девочка Ирина")), st.booleans())
+    @hyp_example("Анна Петровна", False)
+    def test_reporting_verbs_with_two_named_or_modifying_words(self, subject, upper):
+        for text in (
+            f"Спросила {subject}: «Ты вернёшься сюда?»",
+            f"«Ты вернёшься сюда?» — {subject} спросила.",
+        ):
+            self.assertEqual("ru", lpp.resolve_book_prompt_language("auto", text.upper() if upper else text))
+
+    @given(st.sampled_from(("[]", "()")), st.sampled_from(("", "«»")), st.sampled_from((" ", "\n")))
+    @hyp_example("[]", "«»", " ")
+    def test_wrapped_multiword_surname_keeps_rival_tokens_together(self, brackets, marks, gap):
+        opening, closing = marks or ("", "")
+        name = f"{brackets[0]}{opening}Els Van Pels{gap}Amb Aquest{closing}{brackets[1]}"
+        italian = f"Il libro di {name} parla della casa e non della strada."
+        catalan = f"Els van amb aquest llibre di {name} i les dones miren el carrer."
+        self.assertEqual("it", lpp.resolve_book_prompt_language("auto", italian.upper()))
+        self.assertEqual("off", lpp.resolve_book_prompt_language("auto", catalan.upper()))
 
     def test_hypothesis_profile_active(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
