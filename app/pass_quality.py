@@ -2307,11 +2307,14 @@ _CREDIT_TITLE_JOIN = re.compile(
 _CREDIT_PUBLISHER_JOIN = re.compile(rf",[{_HORIZONTAL_SPACE}]+(?:издательство|издательский дом)[{_HORIZONTAL_SPACE}]+", re.I)
 _CREDIT_ALIAS_JOIN = re.compile(rf",[{_HORIZONTAL_SPACE}]+он[аи]? же[{_HORIZONTAL_SPACE}]+", re.I)
 _CREDIT_PSEUDONYM_LEAD = re.compile(
-    rf"(?:[^\W\d_]+(?:ые|ие)[{_HORIZONTAL_SPACE}]+)?"
-    rf"(?:стихи|рассказы|романы|очерки|переводы|пьесы|роман|повесть|поэма|сборник|рассказ)"
-    rf"(?:[{_HORIZONTAL_SPACE}]+(?:вышел|вышла|вышли)"
-    rf"|,[{_HORIZONTAL_SPACE}]+(?:опубликованн|напечатанн|изданн)[^\W\d_]+)?"
-    rf"[{_HORIZONTAL_SPACE}]+под[{_HORIZONTAL_SPACE}]+псевдонимом", re.I)
+    rf"(?:(?:его|е[её]|их|мой|моя|мо[иё]|наш|наша|наши|перв\w+|втор\w+|последн\w+|все|всё|ранн\w+|поздн\w+"
+    rf"|[^\W\d_]+(?:ые|ие|ый|ий|ая|яя|ое|ее))[{_HORIZONTAL_SPACE}]+){{0,2}}"
+    rf"(?:стихи|рассказы|романы|очерки|переводы|пьесы|роман|повесть|поэма|сборник|рассказ|книга|книги|произведения)"
+    rf"(?:[{_HORIZONTAL_SPACE}]+(?:вышел|вышла|вышли|печатались|печатался|печаталась"
+    rf"|публиковались|публиковался|публиковалась|издавались|издавался|издавалась"
+    rf"|были?[{_HORIZONTAL_SPACE}]+(?:написан|опубликован|напечатан|издан)\w*)"
+    rf"|,[{_HORIZONTAL_SPACE}]+(?:опубликованн|напечатанн|изданн|написанн)[^\W\d_]+)?"
+    rf"[{_HORIZONTAL_SPACE}]+под[{_HORIZONTAL_SPACE}]+(?:этим[{_HORIZONTAL_SPACE}]+)?псевдонимом", re.I)
 _RUSSIAN_DIALOGUE_VERB = re.compile(
     r"(?<![^\W_])(?:"
     r"пиш(?:у|ешь|ет|ем|ете|ут|и|ите)|писал[аи]?|написал[аи]?|"
@@ -2590,17 +2593,21 @@ def _is_explicit_russian_credit(text, start, end, nested):
         return False
     (first, first_close), (last, close) = nested
     lead = text[start:first].strip(_HORIZONTAL_SPACE + "—–")
-    if not lead or re.search(r"[!?…]|[^\W\d_]{2,}\.[ \t]+", lead) or _has_clause_word(lead):
+    if not lead or re.search(r"[!?…]|[^\W\d_]{2,}\.[ \t]+", lead):
         return False
     tail = text[close:end].strip(_HORIZONTAL_SPACE + ".,;")
     if tail and not _is_credit_part(tail):
         return False
     gap = text[first_close:last]
+    # Nominal alias credits allow passive `был`/`были` (`Роман был опубликован под псевдонимом`).
+    if _CREDIT_ALIAS_JOIN.fullmatch(gap) and _CREDIT_PSEUDONYM_LEAD.fullmatch(lead):
+        return True
+    if _has_clause_word(lead):
+        return False
     return bool(
         _CREDIT_PUBLISHER_JOIN.fullmatch(gap) and lead.endswith(",")
         and not _RUSSIAN_DIALOGUE_VERB.match(lead)
-        and _is_credit_name(lead[:-1].rstrip(_HORIZONTAL_SPACE))
-        or _CREDIT_ALIAS_JOIN.fullmatch(gap) and _CREDIT_PSEUDONYM_LEAD.fullmatch(lead))
+        and _is_credit_name(lead[:-1].rstrip(_HORIZONTAL_SPACE)))
 
 
 def _has_stopped_dash_lead(text, start, end):

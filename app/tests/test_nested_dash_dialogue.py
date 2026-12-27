@@ -1762,6 +1762,18 @@ class DashTurnGrowthTests(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.assertLess(get_seconds(fragment, 6000), 9 * get_seconds(fragment, 1500))
 
+    def test_spaces_behind_a_word_for_a_work_are_read_once(self):
+        def get_seconds(count):
+            source = "— “Go,” — said Jo. The book called" + " " * count + "x “Emma”"
+            times = []
+            for _ in range(3):
+                start = time.process_time()
+                pq.analyze_outer_quote_regions(source)
+                times.append(time.process_time() - start)
+            return min(times)
+
+        self.assertLess(get_seconds(12000), 9 * get_seconds(3000))
+
     def test_a_long_tail_of_roman_numerals_is_read_once(self):
         def get_seconds(count):
             text = "act I scene " * count
@@ -2685,6 +2697,70 @@ class ContextualDashResumeTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.check_worker_and_resume(mode, "\n".join(lines), truth, wrong, keep_reply=True)
 
+    @given(st.sampled_from(("auto", "lexical", "llm")), st.sampled_from(("Mon père", "Paul", "Ta mère")),
+           st.sampled_from(("lui", "hier", "au moins", "qui a tout vu")),
+           st.sampled_from(("a dit non", "a dit la vérité", "a demandé pardon", "avait déclaré forfait",
+                            "a répondu la première", "a remarqué Paul", "ont ajouté du sel")),
+           st.sampled_from(("", "\n— Tais-toi, dit Anne.")))
+    @example("auto", "Mon père", "lui", "a dit non", "")
+    @example("llm", "Mon père", "lui", "a dit non", "")
+    @example("auto", "Paul", "hier", "a demandé pardon", "\n— Tais-toi, dit Anne.")
+    def test_a_french_perfect_in_an_unquoted_line_stays_speech(self, mode, subject, aside, words, below):
+        line = f"{subject}, {aside}, {words}."
+        rest = (("S", "Tais-toi,"), ("N", "dit Anne.")) if below else ()
+        self.check_worker_and_resume(
+            mode, f"— {line}{below}", _rows(("S", line), *rest),
+            _rows(("N", line), *rest), keep_reply=True)
+
+    def test_a_title_can_be_the_subject_of_a_french_perfect(self):
+        for words in ("a déclaré la guerre à l’ennui.", "a répondu à ma question.", "avait conclu la soirée."):
+            for mode in ("auto", "lexical", "llm"):
+                with self.subTest(words=words, mode=mode):
+                    source = f"— « Au feu ! » {words}"
+                    self.assertNotEqual("quote_presegmented", tp.quote_regions_decision(
+                        mode, source, pq.analyze_outer_quote_regions(source, auto_quote_roles=mode == "auto"))[1])
+                    self.assertTrue(_passes_step_one(source, _rows(("S", f"« Au feu ! » {words}"))))
+
+    @given(st.sampled_from((("— ", " — "), ("—", "—"), ("– ", " – "))),
+           st.sampled_from((
+               ("“", "”", "Come,", "said Jo,", "stay,", "she added,", "here."),
+               ("“", "”", "Come,", "said Jo,", "stay,", "she teased,", "here."),
+               ("«", "»", "Vete,", "dijo Ana,", "ya,", "añadió ella,", "ahora."),
+               ("„", "“", "Geh,", "sagte Paul,", "schnell,", "fügte er hinzu,", "jetzt."))),
+           st.integers(1, 3))
+    @example(("— ", " — "), ("“", "”", "Come,", "said Jo,", "stay,", "she added,", "here."), 1)
+    def test_each_later_quotation_with_a_comma_clause_is_speech(self, dashes, turn, middle):
+        (lead, dash), (opener, closer, first, tag, again, clause, last) = dashes, turn
+        source = (f"{lead}{opener}{first}{closer}{dash}{tag} "
+                  + f"{opener}{again}{closer} {clause} " * middle + f"{opener}{last}{closer}")
+        truth = _rows(("S", first), ("N", tag), *(("S", again), ("N", clause)) * middle, ("S", last))
+        narrated = source.split(tag, 1)[1].strip()
+        for mode in ("auto", "lexical", "llm"):
+            with self.subTest(mode=mode):
+                self.check_worker_and_resume(mode, source, truth, _rows(("S", first), ("N", f"{tag} {narrated}")))
+        self.assertEqual(["quote_presegmented"], tp.get_step1_quote_resolutions([source], _auto_params()))
+
+    def test_a_clause_behind_the_last_quotation_is_narration(self):
+        for source, first, clause, second, last in (
+                ("— “Come,” — said Jo, “stay,” she added.", "Come,", "said Jo,", "stay,", "she added."),
+                ("— “Go!” said Tom. “And hurry!” He left.", "Go!", "said Tom.", "And hurry!", "He left."),
+                ("— «Иди!» сказал он. «И живо!» Он ушёл.", "Иди!", "сказал он.", "И живо!", "Он ушёл.")):
+            truth = _rows(("S", first), ("N", clause), ("S", second), ("N", last))
+            wrong = _rows(("S", first), ("N", source[source.index(clause):]))
+            for mode in ("auto", "lexical", "llm"):
+                with self.subTest(source=source, mode=mode):
+                    self.check_worker_and_resume(mode, source, truth, wrong)
+
+    def test_speech_resumes_behind_a_clause_that_holds_a_title(self):
+        for source, first, clause, second in (
+                ("— Go, — said Tom, “Emma” in hand, — and stay away.", "Go,", "said Tom, “Emma” in hand,", "and stay away."),
+                ("— Иди, — сказал он, «Чайку» закрывая, — и молчи.", "Иди,", "сказал он, «Чайку» закрывая,", "и молчи.")):
+            truth = _rows(("S", first), ("N", clause), ("S", second))
+            wrong = _rows(("S", first), ("N", f"{clause} — {second}"))
+            for mode in ("auto", "lexical", "llm"):
+                with self.subTest(source=source, mode=mode):
+                    self.check_worker_and_resume(mode, source, truth, wrong)
+
     def test_a_title_in_the_narrators_clause_keeps_the_role_of_the_reply(self):
         for source, speech, clause in (
                 ("— «Иди», — сказал он, открыв «Чайку».", "Иди", "сказал он, открыв «Чайку»."),
@@ -2798,6 +2874,88 @@ class ContextualDashResumeTests(unittest.TestCase):
                 self.assertEqual("quote_presegmented", quotes_label)
                 want_spoken = sum(1 for r, _ in expected if r == "SPOKEN")
                 self.assertEqual(want_spoken, sum(1 for row in quotes_rows if row["type"] == "SPOKEN"))
+
+    def test_nominal_russian_credits_stay_narrated_with_determiners_and_passives(self):
+        for source in (
+                "— Его стихи под псевдонимом «Ночь», она же «Тень».",
+                "— Её роман вышел под псевдонимом «Ночь», она же «Тень».",
+                "— Мой роман вышел под псевдонимом «Ночь», она же «Тень».",
+                "— Первый роман вышел под псевдонимом «Ночь», она же «Тень».",
+                "— Все стихи под псевдонимом «Ночь», она же «Тень».",
+                "— Его ранние стихи под псевдонимом «Ночь», она же «Тень».",
+                "— Стихи были написаны под псевдонимом «Ночь», она же «Тень».",
+                "— Роман был опубликован под псевдонимом «Ночь», она же «Тень».",
+                "— Рассказы печатались под псевдонимом «Ночь», они же «Тени».",
+                "— Роман вышел под этим псевдонимом «Ночь», она же «Тень»."):
+            for mode in ("auto", "lexical", "llm"):
+                with self.subTest(source=source, mode=mode):
+                    self.check_worker_and_resume(
+                        mode, source, _rows(("N", source)), _rows(("S", source)), keep_reply=True)
+
+    def test_period_stopped_and_subject_first_multi_quote_turns(self):
+        for source, expected in (
+                ("— “Halt!” Tom said. “Run.” Ann cried. “Now!”",
+                 [("SPOKEN", "“Halt!”"), ("NARRATOR", "Tom said."), ("SPOKEN", "“Run.”"),
+                  ("NARRATOR", "Ann cried."), ("SPOKEN", "“Now!”")]),
+                ("— « Va ! » dit Paul. « Et vite. » cria Anne. « Non ! »",
+                 [("SPOKEN", "« Va ! »"), ("NARRATOR", "dit Paul."), ("SPOKEN", "« Et vite. »"),
+                  ("NARRATOR", "cria Anne."), ("SPOKEN", "« Non ! »")]),
+                ("— „Geh!“ sagte Paul. „Und schnell.“ fragte Anna. „Wirklich?“",
+                 [("SPOKEN", "„Geh!“"), ("NARRATOR", "sagte Paul."), ("SPOKEN", "„Und schnell.“"),
+                  ("NARRATOR", "fragte Anna."), ("SPOKEN", "„Wirklich?“")]),
+                ("— «¡Corre!» dijo Ana. «¡Y espera.» añadió Luis. «¡Ahora!»",
+                 [("SPOKEN", "«¡Corre!»"), ("NARRATOR", "dijo Ana."), ("SPOKEN", "«¡Y espera.»"),
+                  ("NARRATOR", "añadió Luis."), ("SPOKEN", "«¡Ahora!»")]),
+                ("— «Иди!» сказал он. «И быстро.» добавила она. «Нет!»",
+                 [("SPOKEN", "«Иди!»"), ("NARRATOR", "сказал он."), ("SPOKEN", "«И быстро.»"),
+                  ("NARRATOR", "добавила она."), ("SPOKEN", "«Нет!»")]),
+                ("— „Idź!” powiedział Jan. „I szybko.” dodała Anna. „Teraz!”",
+                 [("SPOKEN", "„Idź!”"), ("NARRATOR", "powiedział Jan."), ("SPOKEN", "„I szybko.”"),
+                  ("NARRATOR", "dodała Anna."), ("SPOKEN", "„Teraz!”")]),
+                ("— «Vai!» disse Marco. «E presto.» aggiunse Luca. «Ora!»",
+                 [("SPOKEN", "«Vai!»"), ("NARRATOR", "disse Marco."), ("SPOKEN", "«E presto.»"),
+                  ("NARRATOR", "aggiunse Luca."), ("SPOKEN", "«Ora!»")]),
+                ("— «Vai!» disse Paulo. «E depressa.» acrescentou João. «Agora!»",
+                 [("SPOKEN", "«Vai!»"), ("NARRATOR", "disse Paulo."), ("SPOKEN", "«E depressa.»"),
+                  ("NARRATOR", "acrescentou João."), ("SPOKEN", "«Agora!»")]),
+                ("— “Halt!” Tom said. “Run!”",
+                 [("SPOKEN", "“Halt!”"), ("NARRATOR", "Tom said."), ("SPOKEN", "“Run!”")]),
+                ("— “Halt!” Tom said. “Run!” Ann cried. “Now!”",
+                 [("SPOKEN", "“Halt!”"), ("NARRATOR", "Tom said."), ("SPOKEN", "“Run!”"),
+                  ("NARRATOR", "Ann cried."), ("SPOKEN", "“Now!”")]),
+                ("— “Halt.” said Tom. “Run!”",
+                 [("SPOKEN", "“Halt.”"), ("NARRATOR", "said Tom."), ("SPOKEN", "“Run!”")])):
+            with self.subTest(source=source):
+                analysis = pq.analyze_outer_quote_regions(source, auto_quote_roles=True)
+                self.assertEqual([(r, t) for r, t in expected], [(x["type"], x["text"]) for x in analysis["regions"]])
+                self.assertEqual("quote_presegmented", tp.quote_regions_decision("auto", source, analysis)[1])
+
+    def test_french_compound_past_inversion_and_subject_first_behind_quotes(self):
+        for source, speech, tag in (
+                ("— « Va ! » avait-elle répondu.", "« Va ! »", "avait-elle répondu."),
+                ("— « Va ! » ont-ils crié.", "« Va ! »", "ont-ils crié."),
+                ("— « Va ! » a-t-il dit.", "« Va ! »", "a-t-il dit."),
+                ("— « Va ! » ont crié les enfants.", "« Va ! »", "ont crié les enfants."),
+                ("— « Va ! » avaient murmuré les voisins.", "« Va ! »", "avaient murmuré les voisins."),
+                ("— « Va ! » Paul a dit.", "« Va ! »", "Paul a dit."),
+                ("— « Va ! » Anne avait répondu.", "« Va ! »", "Anne avait répondu."),
+                ("— « Va ! » les enfants ont crié.", "« Va ! »", "les enfants ont crié."),
+                ("— « Va ! » les voisins avaient murmuré.", "« Va ! »", "les voisins avaient murmuré.")):
+            with self.subTest(source=source):
+                self.assertEqual(["quote_presegmented"], tp.get_step1_quote_resolutions([source], _auto_params()))
+                kept = tp.segment_chunk_adaptively(
+                    _stub_client([_rows(("N", speech), ("S", tag))]), "stub", source, _auto_params())
+                self.assertEqual(_rows(("S", speech), ("N", tag)), kept)
+        for source, expected in (
+                ("— « Va ! » Paul a dit. « Et vite ! »",
+                 [("SPOKEN", "« Va ! »"), ("NARRATOR", "Paul a dit."), ("SPOKEN", "« Et vite ! »")]),
+                ("— « Va ! » Anne avait répondu. « Et vite ! »",
+                 [("SPOKEN", "« Va ! »"), ("NARRATOR", "Anne avait répondu."), ("SPOKEN", "« Et vite ! »")])):
+            with self.subTest(source=source):
+                analysis = pq.analyze_outer_quote_regions(source, auto_quote_roles=True)
+                self.assertEqual([(r, t) for r, t in expected], [(x["type"], x["text"]) for x in analysis["regions"]])
+                self.assertEqual("quote_presegmented", tp.quote_regions_decision("auto", source, analysis)[1])
+        self.assertTrue(_passes_step_one("— « Va ! » Paul a dit non.", _rows(("S", "« Va ! » Paul a dit non."))))
 
     def test_spaced_single_dash_french_guillemets_keep_auto_certification(self):
         for source, speech, tag in (
