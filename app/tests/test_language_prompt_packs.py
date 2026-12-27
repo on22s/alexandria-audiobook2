@@ -574,6 +574,37 @@ class AutoDetectorTests(unittest.TestCase):
         # One Portuguese contraction alongside two independent Hausa cues.
         self._assert_auto_variants("off", "da na da na do da na sayi shinkafa da na da na")
 
+    def test_shared_tea_and_future_endings_need_independent_spanish_cues(self):
+        for text in (
+            "El té está en el patio. El jardinero espera que el viento pare. El sol ya sale sobre el jardín.",
+            "El hombre bebe té en la mesa mientras espera que pare pronto de hablar en el salón de la casa.",
+            "El hijo de Amb vive en un pueblo en el valle. El tío de Els llega de un viaje en tren.",
+            "El té queda en la mesa. Esperamos que el viento pare en el valle.",
+            "Amb comía en el patio del barrio. Els tenía un gato en el patio.",
+            "Amb espera en el jardín del barrio mientras Els lee un libro en casa.",
+        ):
+            self._assert_auto_variants("es", text)
+        for text in (
+            "El pare va arribar a casa. El té era calent i la taula era gran en un racó de la sala.",
+            "També aniré amb els nens al parc del barri i compraré pa; després tornaré a casa i faré el sopar.",
+            "El pare va guardar un paraigua en un racó. La mare es va asseure sobre el banc a l'ombra.",
+            "El noi va posar el got sobre el banc. En un moment, el pare va tornar i es va asseure al seu costat.",
+            "El nen va arribar a la casa del poble en un carro de fusta. On va? A casa.",
+        ):
+            self._assert_auto_variants("off", text)
+
+    def test_portuguese_plural_loans_and_hausa_consonants(self):
+        for text in (
+            "O sushi da barraca fica na mesa ao lado dos kits de sashimi, mas ninguém toca na comida.",
+            "O sushi da banca chega na mesa. O sashimi sai da casa. Os rapazes de shorts vão embora cedo.",
+            "O sushi da casa chega na bandeja; sashimi sai da cozinha, e os kits ficam na mesa.",
+            "O sushi da casa chega na mesa. O shawarma sai da banca, e os kits ficam na loja.",
+        ):
+            self._assert_auto_variants("pt", text)
+        self._assert_auto_variants("off", "Da na ga tsuntsu da na ga tsamiya da na dawo da su gida.")
+        self._assert_auto_variants("off", "Da safe na ga tsuntsu da dare na sha ruwan tsamiya.")
+        self._assert_auto_variants("off", "Da safe na ji tsuntsu a kan tsamiya da rana na koma can.")
+
     def test_grammar_distinguishes_passages_with_shared_articles(self):
         for text in (
             "Na beira do mar, as luces da vila reflectían nas ondas e os barcos do porto voltaban no luscofusco.",
@@ -854,6 +885,63 @@ class AutoDetectorTests(unittest.TestCase):
         self._assert_auto_variants("off", "На двары стаяла малая хата, а кругом сад.")
         self._assert_auto_variants("off", "Я встаю, я мовчу, я чекаю до ранку.")
 
+    def test_russian_present_and_short_adjectives(self):
+        for text in (
+            "Она после обеда молчит. Она молчит до вечера.",
+            "Она не молчит, она тихо молчит.",
+            "Она после концерта шуршит бумагой.",
+            "Она не молчит дома вечером.",
+            "Она после молчит до рассвета.",
+            "Она после обеда сидит у окна.",
+            "Она носит пакет и билет в сумке.",
+            "Она сидит и смотрит на дом.",
+            "Она после обеда читает и пишет.",
+            "Она после ужина долго молчит.",
+            "Она молчит долго и тихо дома.",
+            "Она бледна и полна сил после сна.",
+            "Она грустна и нарочито тиха после разговора.",
+        ):
+            self._assert_auto_variants("ru", text)
+        for text in (
+            "Она носи пакет и билет у торби.",
+            "Она има билет и кредит у банци.",
+            "Она има кредит и депозит у банци.",
+            "Они носе апарат и плакат у торби.",
+            "Она пакет и билет носи у торби.",
+            "Они апарат и плакат носе у торби.",
+            "Она после носи пакет и билет у торби.",
+            "Они после носе апарат и плакат у торби.",
+            "Она ради, она броји, она пева до мрака.",
+            "Она мирна, она тиха, она сталожена.",
+        ):
+            self._assert_auto_variants("off", text)
+
+    def test_russian_instrumentals_and_indeclinable_nouns(self):
+        for text in (
+            "Ты там с сестрой, а мы дома.",
+            "Вы там с тётей, а мы дома до утра.",
+            "Ты там с\nбратом, а мы с утра дома.",
+            "Она после обеда сидела у какаду.",
+            "Он после обеда сидел у кенгуру.",
+        ):
+            self._assert_auto_variants("ru", text)
+        self._assert_auto_variants("off", "Ты там з сястрой, а мы каля дома.")
+        self._assert_auto_variants("off", "Они после певали у хору.")
+
+    def test_short_russian_clauses_only_activate_above_the_letter_minimum(self):
+        for text in ("Она после обеда молчит.", "Ты там босиком, а мы дома.", "Вы там с тётей, а мы дома."):
+            for sample in (text, text.upper()):
+                self.assertEqual("", lpp.detect_book_language(sample))
+            self._assert_auto_variants("ru", (text + "\n") * 2)
+
+    def test_russian_joint_subjects_and_serbian_locatives(self):
+        self._assert_auto_variants("ru", "Она и он играли на дворе до ночи.")
+        self._assert_auto_variants("ru", "Она и он читали книгу дома.")
+        self._assert_auto_variants("ru", "Она и он вместе ужинали дома.")
+        self._assert_auto_variants("off", "Он и она радили, ходали и певали.")
+        self._assert_auto_variants("off", "Она после концерта причала о плесу.")
+        self._assert_auto_variants("off", "Она на путу певала песму.")
+
     def test_bulgarian_and_ukrainian_shared_words_do_not_select_russian(self):
         for text in (
             "Все още не знам какво да правя, но после ще разбера.",
@@ -911,6 +999,22 @@ class AutoDetectorTests(unittest.TestCase):
         # Sampling start/middle/end detects mixed books even if the middle differs.
         mixed_large = (SAMPLES["fr"] + "\n") * 1500 + (SAMPLES["ru"] + "\n") * 2000 + (SAMPLES["fr"] + "\n") * 1500
         self.assertEqual("", lpp.detect_book_language(mixed_large))
+
+    def test_sample_edges_do_not_supply_partial_words(self):
+        for word in ("sushi", "какаду"):
+            with self.subTest(word=word):
+                book = (word + " ") * 3071
+                sample = lpp._get_detection_sample(book)
+                self.assertEqual({word}, set(sample.split()))
+                self.assertEqual(3, len(sample.splitlines()))
+        # Script detection also supports long runs with no word separators.
+        self.assertEqual("zh", lpp.detect_book_language("天空" * 8000))
+        aligned = "word " * (lpp.DETECT_SLICE_CHARS // 5)
+        self.assertEqual("\n".join([aligned] * 3), lpp._get_detection_sample(aligned * 4))
+        # A slice ending in "va" followed by one starting with "a"
+        # must not invent the Spanish construction "va a".
+        phrase = "EL PARE VA ARRIBAR A CASA AMB EL NEN DEL CARRER EN UN COTXE."
+        self.assertEqual("", lpp.detect_book_language((phrase + "\n") * (lpp.DETECT_SAMPLE_CHARS // len(phrase) + 2)))
 
 
 class BraceSafetyAndQuoteStyleTests(unittest.TestCase):
@@ -1420,6 +1524,15 @@ class LanguagePackPropertyTests(unittest.TestCase):
         for separator, expected in ((" ", "ru"), (". ", "off"), (" она ", "off")):
             text = " ".join(["Они после обеда", *modifiers]) + separator + "говорили."
             self.assertEqual(expected, lpp.resolve_book_prompt_language("auto", text.upper() if upper else text))
+
+    @given(st.sampled_from(("Она носи", "Она има", "Они носе")),
+           st.permutations(("билет", "кредит", "пакет", "апарат", "плакат", "депозит")), st.booleans())
+    @hyp_example("Она носи", ("пакет", "билет", "кредит", "апарат", "плакат", "депозит"), False)
+    @hyp_example("Они носе", ("плакат", "апарат", "кредит", "билет", "пакет", "депозит"), True)
+    @hyp_example("Она има", ("кредит", "депозит", "билет", "пакет", "апарат", "плакат"), True)
+    def test_serbian_objects_cannot_supply_russian_predicates(self, subject_and_verb, nouns, upper):
+        text = f"{subject_and_verb} {nouns[0]} и {nouns[1]} у торби."
+        self.assertEqual("", lpp.detect_book_language(text.upper() if upper else text))
 
     @given(st.sampled_from(_NAMES_IN_PROSE), st.integers(min_value=1, max_value=12))
     @hyp_example(_NAMES_IN_PROSE[0], 1)
