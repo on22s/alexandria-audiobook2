@@ -99,8 +99,29 @@ def get_reference_samples(character_ref, max_chars=2000):
 _REFERENCE_END = re.compile(rf"(?:[。！？]|(?P<stop>[.!?…]+))[{re.escape(CLOSERS)}]*")
 _NEXT_NONSPACE = re.compile(r"\S")
 _TOKEN_POINTS = ".．"
+_NUMBER_POINTS = _TOKEN_POINTS + "٫"
+_NUMBER_GROUP_SPACES = "\u00a0\u2007\u2008\u2009\u202f"
+_NUMBER_AFFIX_SPACES = " " + _NUMBER_GROUP_SPACES
+_NUMBER_SIGNS = "+-−＋﹣－"
+_CURRENCY_CODE = re.compile("[A-Z]+")
 # Give the sentence splitter context beyond the cut without parsing a whole book.
 _REFERENCE_LOOKAHEAD = 256
+
+
+def _get_reference_cluster_cut(text, limit):
+    """Back up over marks, joined emoji and syllables without changing source offsets."""
+    while limit:
+        char = text[limit]
+        # Two preceding characters cover even a decomposed Hangul syllable.
+        before = text[max(0, limit - 2):limit]
+        if (unicodedata.category(char).startswith("M") or char in "ﾞﾟ\u200d"
+                or before.endswith("\u200d") or "🏻" <= char <= "🏿"
+                or unicodedata.normalize("NFC", before + char)
+                != unicodedata.normalize("NFC", before) + unicodedata.normalize("NFC", char)):
+            limit -= 1
+        else:
+            break
+    return limit
 
 
 def _is_reference_token_char(char):
@@ -117,18 +138,70 @@ def _is_reference_joiner(text, index):
     if index + 1 >= len(text):
         return False
     char = text[index]
-    if char in _TOKEN_POINTS and text[index + 1].isdecimal():
+    if char in _NUMBER_POINTS and text[index + 1].isdecimal():
         return True
     if index == 0:
         return False
-    if char in ",，٫٬\u00a0\u2007\u2009\u202f":
+    if char in ",，٬:：∶−/" or char in _NUMBER_GROUP_SPACES:
         return text[index - 1].isdecimal() and text[index + 1].isdecimal()
-    return ((char in _TOKEN_POINTS or char in "'’ʼ＇-‐‑－_") and _is_reference_token_char(text[index - 1])
-            and _is_reference_token_char(text[index + 1]))
+    # A clause dash separates words even when neither side has a space.
+    internal = (char in _TOKEN_POINTS or char in "'’ʼ＇·״׳"
+                or (unicodedata.category(char) in {"Pd", "Pc"} and char not in "—–―"))
+    return internal and _is_reference_token_char(text[index - 1]) and _is_reference_token_char(text[index + 1])
 
 
-def _is_number_prefix(char):
-    return char in "+-−＋－" or unicodedata.category(char) == "Sc"
+def _is_number_affix(char):
+    return char in _NUMBER_SIGNS or char in "%٪％‰‱" or unicodedata.category(char) == "Sc"
+
+
+def _has_number_after_affix(text, index, *, allow_space):
+    """Recognize a signed amount, including forms such as -US$1 and $−.59."""
+    while index < len(text) and text[index] in _NUMBER_SIGNS:
+        index += 1
+    code = _CURRENCY_CODE.match(text, index)
+    if code and code.end() < len(text) and unicodedata.category(text[code.end()]) == "Sc":
+        index = code.end()
+    while index < len(text) and _is_number_affix(text[index]):
+        index += 1
+    if allow_space and index < len(text) and text[index] in _NUMBER_AFFIX_SPACES:
+        index += 1
+    if index < len(text) and text[index] in _NUMBER_POINTS:
+        index += 1
+    return index < len(text) and text[index].isdecimal()
+
+
+def _get_number_end_before_suffix(text, index):
+    """Find the last digit before a suffix, preferring a directly attached prefix in '100 $20'."""
+    if index >= len(text) or not _is_number_affix(text[index]):
+        return None
+    end = index - bool(index and text[index - 1] in _NUMBER_AFFIX_SPACES)
+    if not end or not text[end - 1].isdecimal():
+        return None
+    if end < index and _has_number_after_affix(text, index, allow_space=False):
+        return None
+    # A hyphen before whitespace can finish a phrase even after a number.
+    if text[index] == "-" and index + 1 < len(text) and text[index + 1].isspace():
+        return None
+    return end
+
+
+def _get_number_prefix_start(text, start):
+    """Include a sign or currency prefix even when the cut falls inside it."""
+    left = start - bool(start and text[start - 1] in _NUMBER_AFFIX_SPACES)
+    while left and _is_number_affix(text[left - 1]):
+        left -= 1
+    if not _is_number_affix(text[left]):
+        return start
+    # A completed amount owns its suffix even if another number follows.
+    if _get_number_end_before_suffix(text, left) is not None:
+        return start
+    # The cut can be on either side of the letters in a prefix like -US$.
+    if unicodedata.category(text[left]) == "Sc":
+        while left and "A" <= text[left - 1] <= "Z":
+            left -= 1
+        while left and text[left - 1] in _NUMBER_SIGNS:
+            left -= 1
+    return left if _has_number_after_affix(text, left, allow_space=True) else start
 
 
 def _get_reference_word_cut(text, limit):
@@ -141,31 +214,36 @@ def _get_reference_word_cut(text, limit):
     # The next character can continue the token directly or through a joiner.
     # A final period can also belong to an abbreviation such as U.S.A.
     continues = _is_reference_token_char(text[limit]) or _is_reference_joiner(text, limit)
+    # A percent or currency mark can follow the last digit, with or without a space.
+    number_end = _get_number_end_before_suffix(text, limit + (text[limit] in _NUMBER_AFFIX_SPACES))
+    if number_end is not None:
+        start = number_end
+        continues = True
     if continues or text[limit] in _TOKEN_POINTS:
         while start:
             if prefix.endswith("..", 0, start):
                 return prefix[:start]
-            if _is_reference_joiner(text, start - 1):
+            previous = _get_reference_cluster_cut(text, start - 1)
+            if _is_reference_joiner(text, previous):
                 continues = True
-            elif not _is_reference_token_char(text[start - 1]):
+            elif not _is_reference_token_char(text[previous]):
                 break
-            start -= 1
+            start = previous
 
-    # A cut can also separate the sign from the currency symbol or first digit.
-    if start and _is_number_prefix(text[start - 1]):
-        number = start
-        while number < len(text) and _is_number_prefix(text[number]):
-            number += 1
-        if number < len(text) and text[number] in _TOKEN_POINTS:
-            number += 1
-        if number < len(text) and text[number].isdecimal():
-            while start and _is_number_prefix(text[start - 1]):
-                start -= 1
-            continues = True
-    # A grouping space between words is an ordinary word break.
+    number_start = _get_number_prefix_start(text, start)
+    if number_start < start:
+        return prefix[:number_start].rstrip()
     if (continues and start < limit) or (start and text[start - 1].isspace()):
         return prefix[:start].rstrip()
-    return prefix.rsplit(" ", 1)[0].rstrip()
+    if not continues and not text[limit].isspace():
+        return prefix.rstrip()
+    # Fall back to a space only if it does not split an amount like "$ 100" or "100 %".
+    space = prefix.rfind(" ")
+    if (space > 0 and not prefix[-1].isdecimal() and not _is_number_affix(prefix[-1])
+            and _get_number_prefix_start(text, space) == space
+            and _get_number_end_before_suffix(text, space + 1) is None):
+        return prefix[:space].rstrip()
+    return prefix.rstrip()
 
 
 def get_bounded_sample(text, max_chars, latest_boundary=False):
@@ -177,6 +255,9 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     """
     if len(text) <= max_chars:
         return text
+    max_chars = _get_reference_cluster_cut(text, max_chars)
+    if not max_chars:
+        return ""
     prefix = text[:max_chars]
     window = text[:max_chars + _REFERENCE_LOOKAHEAD]
     sentence_ends = None
@@ -184,6 +265,8 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     rejected_ellipsis = None
     for match in _REFERENCE_END.finditer(prefix):
         end = match.end()
+        if _get_reference_cluster_cut(text, end) != end:
+            continue
         if match["stop"]:
             if match["stop"].endswith(("..", "…")):
                 following = _NEXT_NONSPACE.search(text, end)
@@ -229,18 +312,21 @@ def get_design_text_range(config):
     return min(bounded("design_text_min_chars", DESIGN_TEXT_MIN_CHARS), max_chars), max_chars
 
 
-def get_design_text_candidates(lines, min_chars=DESIGN_TEXT_MIN_CHARS, max_chars=DESIGN_TEXT_MAX_CHARS):
+def get_design_text_candidates(lines, min_chars=DESIGN_TEXT_MIN_CHARS, max_chars=DESIGN_TEXT_MAX_CHARS,
+                               *, spoken_limit=False):
     """Return the lines a voice may be designed from (#1232).
 
     Lines longer than ``max_chars`` are cut at a sentence end. Lines inside the
     range are returned in source order. When none are, the result is the one
     longest line below ``min_chars``, never a longer one.
+    Automatic personas also use the spoken budget for numbered passages.
     """
     bounded = []
     for line in lines or []:
         if not isinstance(line, str) or not line.strip():
             continue
-        text = get_bounded_sample(line.strip(), max_chars, latest_boundary=True)
+        text = (_get_bounded_passage(line.strip(), min_chars, max_chars) if spoken_limit
+                else get_bounded_sample(line.strip(), max_chars, latest_boundary=True))
         if text and not get_unsafe_text_controls(text) and text not in bounded:
             bounded.append(text)
     in_range = [text for text in bounded if min_chars <= len(text) <= max_chars]

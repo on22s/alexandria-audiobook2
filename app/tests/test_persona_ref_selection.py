@@ -148,6 +148,71 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
             run_main(tmp, args, engine=engine, config=config, reply=reply)
             self.assertEqual(["Saved line.", "Go!"], engine.texts)
 
+    def test_automatic_literal_reference_obeys_the_spoken_limit(self):
+        for advanced in ([], ["--advanced"]):
+            for minimum, count, expected_count in ((12, 216, 125), (200, 216, 200), (12, 90, 90)):
+                with self.subTest(advanced=advanced, minimum=minimum, count=count), \
+                     tempfile.TemporaryDirectory() as tmp:
+                    line = "灯" * count + "。"
+                    expected = line if count == expected_count else "灯" * expected_count
+                    book, voices = Path(tmp, "annotated_script.json"), Path(tmp, "voice_config.json")
+                    book.write_text(json.dumps([{"speaker": "ALICE", "text": line}]))
+                    voices.write_text("{}")
+                    engine = FakeEngine(tmp)
+                    with patch.object(personas, "_discover_batch_characters", return_value=[]):
+                        run_main(tmp, ["--speaker", "ALICE", *advanced], engine=engine,
+                                 config={"tts": {"design_text_min_chars": minimum}},
+                                 reply=Mock(return_value={"description": "Calm voice.", "ref_text": line}))
+                    saved = json.loads(voices.read_text())["ALICE"]["ref_text"]
+                    self.assertEqual(([expected], expected), (engine.texts, saved))
+                    self.assertEqual([line], validation.get_selectable_design_texts([line]))
+                    if count > expected_count:
+                        # A numbered fallback could mask a shorter literal candidate.
+                        self.assertEqual([expected], validation.get_design_text_candidates(
+                            [line], minimum, spoken_limit=True))
+
+    def test_numbered_preview_and_saved_reference_keep_forms_whole_at_the_cut(self):
+        prefix = "灯" * 124
+        cases = [
+            ("1000%", 500, prefix),
+            ("１０００％", 500, prefix),
+            ("1000\u202f%", 500, prefix),
+            ("1000 %", 500, prefix),
+            ("12:34", 500, prefix),
+            ("12/26", 500, prefix),
+            ("3/4", 126, prefix),
+            ("US$1000", 127, prefix),
+            ("HK$1000", 500, prefix),
+            ("אבגד״ה", 500, prefix),
+            ("€1\u2008234,56", 500, prefix),
+            ("٫٥٩٠٠", 500, prefix),
+            ("€\u00a01234", 500, prefix),
+            ("well﹣known", 500, prefix),
+            ("col·laborar", 500, prefix),
+            ("abcｶﾞ", 500, prefix + "abc"),
+            ("100%", 500, prefix + "100%"),
+            ("100$", 500, prefix + "100$"),
+            ("100% 1234", 500, prefix + "100%"),
+            ("100€ 1234", 500, prefix + "100€"),
+            ("か\u3099", 125, prefix),
+            ("か\u3099", 126, prefix + "か\u3099"),
+            ("각", 126, prefix),
+            ("abc✈\ufe0f", 500, prefix + "abc"),
+            ("ab👩\u200d🚀", 500, prefix + "ab"),
+        ]
+        for token, limit, expected in cases:
+            with self.subTest(token=token, limit=limit), tempfile.TemporaryDirectory() as tmp:
+                line = prefix + token + "到了。" + "x" * 300
+                book, voices = Path(tmp, "annotated_script.json"), Path(tmp, "voice_config.json")
+                book.write_text(json.dumps([{"speaker": "ALICE", "text": line}]))
+                voices.write_text("{}")
+                engine = FakeEngine(tmp)
+                run_main(tmp, ["--speaker", "ALICE"], engine=engine,
+                         config={"tts": {"design_text_max_chars": limit}},
+                         reply=lambda *args, **kwargs: {"description": "Calm voice.", "ref_choice": 1})
+                saved = json.loads(voices.read_text())["ALICE"]["ref_text"]
+                self.assertEqual(([expected], expected), (engine.texts, saved))
+
     def test_request_persona_with_evidence_resolves_build_prompt_ref_candidates(self):
         def build_prompt(parts):
             return "Prompt for persona."
@@ -601,7 +666,7 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
                             prefix + gap + following, len(prefix), latest_boundary=True))
 
     def test_grouping_spaces_only_join_decimal_digits(self):
-        for space in ("\u00a0", "\u2007", "\u2009", "\u202f"):
+        for space in ("\u00a0", "\u2007", "\u2008", "\u2009", "\u202f"):
             with self.subTest(space=repr(space)):
                 for left, right in (("Take", "care"), ("Take", "234"), ("123", "more")):
                     self.assertEqual(left, validation.get_bounded_sample(
@@ -612,6 +677,49 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
                 self.assertEqual(amount, validation.get_bounded_sample(
                     amount + " more", len(amount) + 2))
         self.assertEqual("123", validation.get_bounded_sample("123 456", 5))
+
+    def test_amount_affixes_stay_with_their_number_at_every_cut(self):
+        for space in ("", " ", "\u00a0", "\u2007", "\u2008", "\u2009", "\u202f"):
+            for mark in "%٪％‰‱$€₹+-−＋﹣－":
+                for amount in (mark + space + "1234", "1234" + space + mark):
+                    with self.subTest(amount=amount):
+                        line = "灯" + amount + "到了。"
+                        for cut in range(2, 1 + len(amount)):
+                            self.assertEqual("灯", validation.get_bounded_sample(line, cut), cut)
+                        self.assertEqual("灯" + amount, validation.get_bounded_sample(line, 1 + len(amount)))
+        for first in ("100%", "100€", "100 %", "100\u202f€"):
+            line = first + " 1234"
+            for limit in range(len(first), len(line)):
+                with self.subTest(first=first, limit=limit):
+                    self.assertEqual(first, validation.get_bounded_sample(line, limit))
+        for amount in ("$1234", "−1234", "€1234", "US$1234", "−US$1234", "$−.59"):
+            line = "灯100 " + amount
+            for cut in range(4, len(line)):
+                self.assertEqual("灯100", validation.get_bounded_sample(line, cut), (amount, cut))
+        for prefix in ("Pay 100%", "Pay 100", "US$ 1000后", "100 %到"):
+            self.assertEqual(prefix, validation.get_bounded_sample(prefix + " next", len(prefix)))
+
+    def test_clause_dashes_and_non_numeric_separators_allow_a_break(self):
+        for separator in "—–―/∶−":
+            with self.subTest(separator=separator):
+                self.assertEqual("word", validation.get_bounded_sample("word" + separator + "word", 4))
+                self.assertEqual("word" + separator, validation.get_bounded_sample("word" + separator + "word", 6))
+        self.assertEqual("We know", validation.get_bounded_sample("We know—she said", 7))
+        for word in ("אב״גד", "אב׳גד", "well֊known", "part‿two", "col·laborar", "O’Neil", "OʼBrien"):
+            for cut in range(1, len(word)):
+                self.assertEqual("", validation.get_bounded_sample(word, cut), (word, cut))
+
+    def test_reference_cuts_preserve_clusters_including_the_last_complete_one(self):
+        for unit in ("か\u3099", "ｶﾞ", "ﾊﾟ", "각", "각", "灯\U000e0100", "✈\ufe0f",
+                     "👨\u200d👩\u200d👧", "👩🏽\u200d🚀", "क\u093e", "a\u0308\u0301"):
+            with self.subTest(unit=unit):
+                for offset in range(1, len(unit)):
+                    self.assertEqual("", validation.get_bounded_sample(unit, offset))
+                    self.assertEqual("灯", validation.get_bounded_sample("灯" + unit + "到了。", 1 + offset))
+                self.assertEqual("灯" + unit, validation.get_bounded_sample(
+                    "灯" + unit + "到了。", 1 + len(unit)))
+        for unit in ("✈\ufe0f", "ｶﾞ", "灯\U000e0100", "か\u3099", "灯。\ufe0f", "👩\u200d🚀"):
+            self.assertEqual(unit, validation.get_bounded_sample(unit + "hello", len(unit) + 1))
 
     def test_punctuation_joins_only_matching_neighbors(self):
         for prefix, token in (("Wait,", "Dr.O’Neil"), ("灯，", "１２．５９"),
@@ -977,6 +1085,25 @@ class PersonaRefCandidateRules(unittest.TestCase):
     @example("O’Neil")
     @example("OʼBrien")
     @example("non‑breaking")
+    @example("well﹣known")
+    @example("well֊known")
+    @example("col·laborar")
+    @example("אב״גד")
+    @example("אב׳גד")
+    @example("12:34")
+    @example("１２：３４")
+    @example("3∶4")
+    @example("3/4")
+    @example("12/26")
+    @example("1−5")
+    @example("US$1000")
+    @example("HK$1000")
+    @example("R$1000")
+    @example("MX$1000")
+    @example("−US$\u00a01,000.50")
+    @example("€1\u2008234,56")
+    @example("٫٥٩٠٠")
+    @example("€\u00a01234")
     @example("Ｄｒ．Ｏ＇Ｎｅｉｌ")
     @example("x" * 300 + ".net")
     def test_fallback_avoids_every_internal_cut_in_a_dotted_token(self, token):

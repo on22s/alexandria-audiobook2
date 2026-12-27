@@ -1665,7 +1665,8 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
         # Only lines inside the Voice Design length range may become ref_text (#1232).
         min_chars = design_text_range[0]
         source_reference_lines = get_reference_samples(selected, max_chars=sys.maxsize)
-        reference_samples = get_design_text_candidates(source_reference_lines, *design_text_range)
+        reference_samples = get_design_text_candidates(
+            source_reference_lines, *design_text_range, spoken_limit=True)
         ref_choice_candidates = get_ref_choice_candidates(
             source_reference_lines, *design_text_range, narration_lines=narration_lines)
         if not ref_choice_candidates or (not source_samples and not narration_lines):
@@ -2840,7 +2841,7 @@ def main():
             ref_candidates = get_ref_choice_candidates(
                 lines, *args.design_text_range,
                 narration_lines=_collect_ref_narration(script, speaker))
-            candidates = get_design_text_candidates(lines, *args.design_text_range)
+            candidates = get_design_text_candidates(lines, *args.design_text_range, spoken_limit=True)
             allowed_ref_texts = set(candidates) | set(ref_candidates)
 
             user_prompt = persona_user.format(
