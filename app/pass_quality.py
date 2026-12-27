@@ -2307,14 +2307,17 @@ _CREDIT_TITLE_JOIN = re.compile(
 _CREDIT_PUBLISHER_JOIN = re.compile(rf",[{_HORIZONTAL_SPACE}]+(?:издательство|издательский дом)[{_HORIZONTAL_SPACE}]+", re.I)
 _CREDIT_ALIAS_JOIN = re.compile(rf",[{_HORIZONTAL_SPACE}]+он[аи]? же[{_HORIZONTAL_SPACE}]+", re.I)
 _CREDIT_PSEUDONYM_LEAD = re.compile(
-    rf"(?:(?:его|е[её]|их|мой|моя|мо[иё]|наш|наша|наши|перв\w+|втор\w+|последн\w+|все|всё|ранн\w+|поздн\w+"
-    rf"|[^\W\d_]+(?:ые|ие|ый|ий|ая|яя|ое|ее))[{_HORIZONTAL_SPACE}]+){{0,2}}"
-    rf"(?:стихи|рассказы|романы|очерки|переводы|пьесы|роман|повесть|поэма|сборник|рассказ|книга|книги|произведения)"
-    rf"(?:[{_HORIZONTAL_SPACE}]+(?:вышел|вышла|вышли|печатались|печатался|печаталась"
-    rf"|публиковались|публиковался|публиковалась|издавались|издавался|издавалась"
-    rf"|были?[{_HORIZONTAL_SPACE}]+(?:написан|опубликован|напечатан|издан)\w*)"
+    rf"(?:(?:его|е[её]|их|перв\w+|втор\w+|последн\w+|все|всё|ранн\w+|поздн\w+"
+    rf"|[^\W\d_]+(?:ые|ие|ый|ий|ой|ая|яя|ое|ее))[{_HORIZONTAL_SPACE}]+){{0,3}}"
+    rf"(?:стихи|стихотворени[ея]|рассказы|романы|очерки|переводы|пьесы|роман|повесть|поэма"
+    rf"|сборник|рассказ|книга|книги|произведени[ея])"
+    rf"(?:[{_HORIZONTAL_SPACE}]+(?:вышел|вышла|вышли(?:[{_HORIZONTAL_SPACE}]+из[{_HORIZONTAL_SPACE}]+печати)?"
+    rf"|печатались|печатался|печаталась|публиковались|публиковался|публиковалась"
+    rf"|издавались|издавался|издавалась"
+    rf"|(?:был[аои]?|будет|будут)[{_HORIZONTAL_SPACE}]+(?:написан|опубликован|напечатан|издан)[аоы]?)"
     rf"|,[{_HORIZONTAL_SPACE}]+(?:опубликованн|напечатанн|изданн|написанн)[^\W\d_]+)?"
     rf"[{_HORIZONTAL_SPACE}]+под[{_HORIZONTAL_SPACE}]+(?:этим[{_HORIZONTAL_SPACE}]+)?псевдонимом", re.I)
+_FIRST_PERSON_RU_LEAD = re.compile(r"(?<![^\W_])(?:мой|моя|мо[иё]|наш[аеи]?|я|мне|меня|мы|нас)(?![^\W_])", re.I)
 _RUSSIAN_DIALOGUE_VERB = re.compile(
     r"(?<![^\W_])(?:"
     r"пиш(?:у|ешь|ет|ем|ете|ут|и|ите)|писал[аи]?|написал[аи]?|"
@@ -2600,7 +2603,8 @@ def _is_explicit_russian_credit(text, start, end, nested):
         return False
     gap = text[first_close:last]
     # Nominal alias credits allow passive `был`/`были` (`Роман был опубликован под псевдонимом`).
-    if _CREDIT_ALIAS_JOIN.fullmatch(gap) and _CREDIT_PSEUDONYM_LEAD.fullmatch(lead):
+    if (_CREDIT_ALIAS_JOIN.fullmatch(gap) and _CREDIT_PSEUDONYM_LEAD.fullmatch(lead)
+            and not _FIRST_PERSON_RU_LEAD.search(lead)):
         return True
     if _has_clause_word(lead):
         return False

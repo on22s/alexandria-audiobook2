@@ -654,6 +654,14 @@ _DASH_COMPOUND_PARTICIPLES = frozenset(
     "manifestado observado objetado indicado".split())
 _DASH_FRENCH_COMPOUND_AUXILIARIES = frozenset("a avait ont avaient".split())
 _DASH_FRENCH_PRONOUNS = frozenset("il elle ils elles on".split())
+_DASH_FRENCH_SINGULAR_SPEAKERS = frozenset(
+    "docteur professeur médecin maître père mère frère sœur soeur roi reine prêtre curé "
+    "juge capitaine commissaire directeur garçon fille homme femme général soldat gardien "
+    "vieillard voisin voisine baron comte duc prince monsieur madame mademoiselle".split())
+# Capitalized or not, these open a sentence of the speaker (`« Au feu ! » Qui a crié ?`), not a clause that names one.
+_DASH_FRENCH_INDEFINITES = frozenset("qui on personne rien tout cela ça ceci chacun chacune nul nulle aucun aucune".split())
+# Where a quotation stands in front of a clause: it begins the turn, or other speech comes first.
+_FIRST_QUOTE, _INNER_QUOTE = "first", "inner"
 _DASH_FRENCH_COMPOUND_PARTICIPLES = frozenset(
     "dit répondu demandé crié murmuré ajouté déclaré expliqué chuchoté hurlé "
     "soupiré répliqué rétorqué interrompu remarqué conclu avoué continué repris répété".split())
@@ -3762,7 +3770,18 @@ def _dash_tabled_tag_word(words, index):
                 and words[index + 1].group().lower() == "on")
 
 
-def _dash_tag_verb(words, *, after_quote=False):
+def _is_french_subject_first(before, auxiliary):
+    """Do these words name who speaks in front of a French perfect (`Paul a dit`, `les enfants ont crié`)?
+
+    An object pronoun alone (`« Le Monde » l’a dit.`) leaves the quotation as the subject.
+    """
+    if len(before) == 2 and before[0].lower() == "les":
+        return auxiliary in ("ont", "avaient")
+    return (before[-1].lower() not in _DASH_FRENCH_INDEFINITES
+            and (before[-1].lower() in _DASH_FRENCH_PRONOUNS or before[-1][:1].isupper()))
+
+
+def _dash_tag_verb(words, *, after_quote=None):
     """-> (verb_index, subject_index) for the tag verb in `words`, or None.
 
     A Spanish compound tag (`ha dicho Ana`) starts at its auxiliary and its
@@ -3790,11 +3809,15 @@ def _dash_tag_verb(words, *, after_quote=False):
             word = words[index].group().lower()
             if word in _DASH_FRENCH_COMPOUND_AUXILIARIES:
                 if (index + 2 < len(words)
-                        and words[index + 1].group().lower() in _DASH_FRENCH_COMPOUND_PARTICIPLES
-                        and (words[index + 2].group()[0].isupper()
-                             or word in ("ont", "avaient") and words[index + 2].group().lower() == "les"
-                             and index + 3 == len(words) - 1)):
-                    return index, index + 2
+                        and words[index + 1].group().lower() in _DASH_FRENCH_COMPOUND_PARTICIPLES):
+                    subject_lead = words[index + 2].group()
+                    if (subject_lead[0].isupper()
+                            or (word in ("ont", "avaient") and subject_lead.lower() == "les"
+                                and index + 3 < len(words))
+                            or (subject_lead.lower() in ("le", "la", "un", "une")
+                                and index + 3 < len(words)
+                                and words[index + 3].group().lower() in _DASH_FRENCH_SINGULAR_SPEAKERS)):
+                        return index, index + 2
                 if (index + 2 < len(words)
                         and words[index + 1].group().lower() in _DASH_FRENCH_PRONOUNS
                         and words[index + 2].group().lower() in _DASH_FRENCH_COMPOUND_PARTICIPLES):
@@ -3804,13 +3827,24 @@ def _dash_tag_verb(words, *, after_quote=False):
                         and words[index + 2].group().lower() in _DASH_FRENCH_PRONOUNS
                         and words[index + 3].group().lower() in _DASH_FRENCH_COMPOUND_PARTICIPLES):
                     return index, index + 3
-                if (index >= 1 and index + 1 == len(words) - 1
-                        and words[index + 1].group().lower() in _DASH_FRENCH_COMPOUND_PARTICIPLES):
+                # `Quand j’ai dit « Non », il a crié.` is one sentence of the speaker, so the quotation must come first.
+                if (after_quote == _FIRST_QUOTE and index >= 1 and index + 1 == len(words) - 1
+                        and words[index + 1].group().lower() in _DASH_FRENCH_COMPOUND_PARTICIPLES
+                        and _is_french_subject_first([other.group() for other in words[:index]], word)):
                     return index, index + 2
     return None
 
 
-def _dash_tag_candidate(text, pos, limit, introducer, *, after_quote_close=False, after_quote=False):
+def _get_clause_quote(text, pos, limit, after_quote):
+    """-> `after_quote`, or None where the clause is a question (`« Le Monde » a-t-il répondu ?`): no narrator asks it."""
+    if after_quote:
+        stop = re.compile(r"[.!?…«»“”„]").search(text, pos, limit)
+        if stop and stop.group() == "?":
+            return None
+    return after_quote
+
+
+def _dash_tag_candidate(text, pos, limit, introducer, *, after_quote_close=False, after_quote=None):
     """Could a reporting-verb tag start at `pos`?
 
     A comma is only a break candidate when a listed verb follows within the
@@ -3822,7 +3856,7 @@ def _dash_tag_candidate(text, pos, limit, introducer, *, after_quote_close=False
     """
     clause_end, _delimiter = _dash_tag_clause_end(text, pos, limit)
     words = _dash_tag_tokens(text, pos, clause_end)
-    found = _dash_tag_verb(words, after_quote=after_quote)
+    found = _dash_tag_verb(words, after_quote=_get_clause_quote(text, pos, limit, after_quote))
     if found is None:
         return False
     index = found[0]
@@ -3844,7 +3878,7 @@ _DASH_NOT_TAG = "not_tag"
 _DASH_FRENCH_INCISE = "french_incise"
 
 
-def _dash_tag_evidence(text, pos, limit, introducer, *, after_quote=False):
+def _dash_tag_evidence(text, pos, limit, introducer, *, after_quote=None):
     """-> True when a reporting-verb tag starts at `pos`."""
     return _get_dash_tag_verdict(text, pos, limit, introducer, after_quote=after_quote) == _DASH_TAG
 
@@ -3990,7 +4024,7 @@ def is_quote_reporting_tag(tail, *, allow_bare=False, inside_speech=False):
         return True
     if not inside_speech and _is_cjk_reporting_tag(clause):
         return True
-    return _dash_tag_evidence(clause, 0, len(clause), ",", after_quote=not inside_speech)
+    return _dash_tag_evidence(clause, 0, len(clause), ",", after_quote=None if inside_speech else _FIRST_QUOTE)
 
 
 _DASH_GERMAN_SPEAKERS = frozenset(
@@ -4020,7 +4054,7 @@ def _is_inverted_tag_subject(tail):
             or _dash_word_looks_like_subject(tail[0]))
 
 
-def _get_dash_tag_verdict(text, pos, limit, introducer, *, after_quote=False):
+def _get_dash_tag_verdict(text, pos, limit, introducer, *, after_quote=None):
     """-> `_DASH_TAG`, `_DASH_FRENCH_INCISE` or `_DASH_NOT_TAG` at `pos`.
 
     `introducer` is the break character before the tag. The `!`/`?`/ellipsis
@@ -4029,7 +4063,7 @@ def _get_dash_tag_verdict(text, pos, limit, introducer, *, after_quote=False):
     """
     clause_end, _delimiter = _dash_tag_clause_end(text, pos, limit)
     words = _dash_tag_tokens(text, pos, clause_end)
-    found = _dash_tag_verb(words, after_quote=after_quote)
+    found = _dash_tag_verb(words, after_quote=_get_clause_quote(text, pos, limit, after_quote))
     if found is None:
         return _DASH_NOT_TAG
     verb_index, subject_index = found
@@ -4112,7 +4146,7 @@ def _get_dash_tag_verdict(text, pos, limit, introducer, *, after_quote=False):
     return _DASH_NOT_TAG
 
 
-def _split_dash_line_with_break(text, start, end, *, quote_stops=(), quotes=None, quote_gaps=()):
+def _split_dash_line_with_break(text, start, end, *, quote_stops=(), quotes=None, quote_gaps=None):
     """Like `split_dash_line`, also returning the first interior break.
 
     The fourth value lists the ranges whose speaker is not vouched for: the
@@ -4120,8 +4154,8 @@ def _split_dash_line_with_break(text, start, end, *, quote_stops=(), quotes=None
     dialogue ambiguity, so the source map never overrides the model's own
     label for them (#2390 review 1).
 
-    `quotes` maps the start of each nested quotation to its end, and `quote_gaps`
-    holds the marks and spaces right behind them, where a clause reports the quotation.
+    `quotes` maps the start of each nested quotation to its end. `quote_gaps` maps the marks
+    and spaces right behind them, where a clause reports the quotation, to the quotation's place.
     """
     while start < end and text[start] in HORIZONTAL_SPACE:
         start += 1
@@ -4184,7 +4218,7 @@ def _split_dash_line_with_break(text, start, end, *, quote_stops=(), quotes=None
             elif (match.start() in quote_stops
                   and _dash_tag_clause_end(text, after, limit)[1] != ","):
                 after_quote_close = True
-        after_quote = match.start() in quote_gaps
+        after_quote = quote_gaps.get(match.start()) if quote_gaps else None
         if not _dash_tag_candidate(text, after, limit, sep, after_quote_close=after_quote_close,
                                    after_quote=after_quote):
             # An ordinary comma is punctuation inside speech, and `!`/`?`/
@@ -4250,7 +4284,7 @@ def _split_dash_line_with_break(text, start, end, *, quote_stops=(), quotes=None
                     while behind < closing.start() and text[behind] in HORIZONTAL_SPACE + ",;:.":
                         behind += 1
                     if behind == closing.start() or _dash_tag_evidence(
-                            text, behind, closing.start(), ",", after_quote=True):
+                            text, behind, closing.start(), ",", after_quote=_INNER_QUOTE):
                         closing = None
             if closing:
                 clause_end, delimiter = closing.end(), closing.group()
@@ -4310,7 +4344,7 @@ def _split_dash_line_with_break(text, start, end, *, quote_stops=(), quotes=None
 _QUOTE_TURN_GAP = re.compile(rf"([,;:.!?…]*)[{HORIZONTAL_SPACE}]*({_DASH_MARK_PATTERN})?[{HORIZONTAL_SPACE}]*")
 # A comma clause between two quotations (`“stay,” she added, “here.”`), without a mark inside it.
 _QUOTE_INCISE = re.compile(
-    rf"[{HORIZONTAL_SPACE}]*(,?)[{HORIZONTAL_SPACE}]*([^\W\d_][^,;:.!?…—–]*),[{HORIZONTAL_SPACE}]*")
+    rf"(?:[{HORIZONTAL_SPACE}]*(,))?[{HORIZONTAL_SPACE}]*([^\W\d_][^,;:.!?…—–]*),[{HORIZONTAL_SPACE}]*")
 _DASH_WORK_TITLE_LEAD = re.compile(
     rf"\b(?:book|novel|poem|story|chapter|play|volume)[{HORIZONTAL_SPACE}]+"
     rf"(?:(?:was|is)[{HORIZONTAL_SPACE}]+)?(?:called|titled|entitled)"
@@ -4395,15 +4429,30 @@ def _get_masked_line_reading(line, masked, spans):
             chars[b - 1] = "…" if body.endswith("...") else body[-1]
             quote_stops.add(b - 1)
     masked = "".join(chars)
-    gaps = set()
-    for _, b in spans:
+    gaps = {}
+    for a, b in spans:
+        place = _INNER_QUOTE if masked[:a].strip(HORIZONTAL_SPACE) else _FIRST_QUOTE
         at = b - 1
         while at == b - 1 or at < len(line) and line[at] in HORIZONTAL_SPACE + ",;:.!?…":
-            gaps.add(at)
+            gaps[at] = place
             at += 1
-        gaps.add(at)
+        gaps[at] = place
     options = {"quote_stops": quote_stops, "quotes": dict(spans), "quote_gaps": gaps}
     return masked, _split_dash_line_with_break(masked, 0, len(masked), **options), options
+
+
+def _is_clause_behind_speech(line, start, end, clause):
+    """Is `clause`, right behind the later quotation at `start`, the narrator's?
+
+    A stop inside the marks ends the speech, so the clause needs no listed verb
+    (`“Run!” she teased.`). Without that stop (`“Emma” fell from his hand.`) the
+    quotation can name a thing, and only a reporting clause proves speech.
+    """
+    if not clause[:1].isalpha() or _DASH_MARK_RE.search(clause) or _DASH_WORK_TITLE_LEAD.search(clause):
+        return False
+    inner = get_inner_stop(line, start, end)
+    return (inner in tuple(",!?…" if clause[0].islower() else ".!?…")
+            or is_quote_reporting_tag(clause))
 
 
 def get_dash_line_reading(text, start, end):
@@ -4457,25 +4506,28 @@ def get_dash_line_reading(text, start, end):
                 if (tag < limit and not _DASH_MARK_RE.search(line, tag, limit)
                         and is_quote_reporting_tag(line[tag:limit])):
                     settled = [("SPOKEN", a, gap.end(1)), ("NARRATOR", tag, limit)]
-        elif (settled is None and len(parts) in (1, 2)
-                and parts[0][0] == "SPOKEN"
+        elif (settled is None and parts[0][0] == "SPOKEN"
                 and not _QUOTE_TURN_GAP.match(masked, b).group(2)):
             # A period-stopped reporting tag before a second quotation
             # (`— « Va ! » dit Paul. « Et vite ! »`, `— “Halt!” Tom said. “Run!”`)
             # settles without a dash; comma incises stay deferred.
             next_start = spans[1][0]
-            tag_start = parts[1][1] if len(parts) == 2 else b
+            # The first split can stand behind the second quotation (`“Halt!” Tom said. “Run!” she said.`).
+            has_first_tag = len(parts) == 2 and parts[1][1] < next_start
+            tag_start = parts[1][1] if has_first_tag else b
             while tag_start < next_start and line[tag_start] in HORIZONTAL_SPACE:
                 tag_start += 1
             before = line[tag_start:next_start].rstrip(HORIZONTAL_SPACE)
             if (before.endswith(".") and not _DASH_MARK_RE.search(before)
                     and not _DASH_WORK_TITLE_LEAD.search(line, tag_start, next_start)
                     and is_quote_reporting_tag(before)):
-                if len(parts) == 2 and parts[1][0] == "NARRATOR":
+                if has_first_tag:
                     settled = parts
-                elif len(parts) == 1:
+                else:
                     limit = len(line.rstrip(HORIZONTAL_SPACE + "\r"))
                     settled = [("SPOKEN", a, b), ("NARRATOR", tag_start, limit)]
+                    # The loop below settles the later quotations, or the reply does.
+                    ambiguous, tails = True, [(next_start, limit)]
         if settled is None:
             return [(role, start + a, start + b) for role, a, b in parts], True, None, [(start, end)], None
         parts = settled
@@ -4520,28 +4572,19 @@ def get_dash_line_reading(text, start, end):
                         pending_tail = ("NARRATOR", incise.start(2), tag_end)
                         prev_had_dash = True
                         continue
+                    rest_end = spans[span_idx][0] if span_idx < len(spans) else tag_end
+                    rest = line[qb:rest_end].strip(HORIZONTAL_SPACE)
+                    if span_idx < len(spans) and rest[-1:] in tuple(".!?…") and _is_clause_behind_speech(line, qa, qb, rest):
+                        split_parts.append(("SPOKEN", qa, qb))
+                        pending_tail = ("NARRATOR", rest_end - len(line[qb:rest_end].lstrip(HORIZONTAL_SPACE)), tag_end)
+                        prev_had_dash = True
+                        continue
                     sub_parts, sub_ambiguous, _, _ = _split_dash_line_with_break(
                         masked, qa, tag_end, **split_options)
                     if len(sub_parts) == 1:
                         split_parts.append(("SPOKEN", qa, qb))
-                        if span_idx < len(spans):
-                            next_start = spans[span_idx][0]
-                            next_tag = qb
-                            while next_tag < next_start and line[next_tag] in HORIZONTAL_SPACE:
-                                next_tag += 1
-                            next_before = line[next_tag:next_start].rstrip(HORIZONTAL_SPACE)
-                            if (next_before.endswith(".") and not _DASH_MARK_RE.search(next_before)
-                                    and not _DASH_WORK_TITLE_LEAD.search(line, next_tag, next_start)
-                                    and is_quote_reporting_tag(next_before)):
-                                # Interior quote ending in `.` (`“Run.” Ann cried. “Now!”`).
-                                pending_tail = ("NARRATOR", next_tag, tag_end)
-                                prev_had_dash = False
-                                continue
-                        rest = line[qb:tag_end].lstrip(HORIZONTAL_SPACE)
                         split_ok = span_idx == len(spans) and not rest
-                        if (span_idx == len(spans) and rest[:1].isupper() and not _DASH_MARK_RE.search(rest)
-                                and get_inner_stop(line, qa, qb) in tuple(".!?…")):
-                            # `“And hurry!” He left.`: a new sentence behind the last quotation is narration.
+                        if span_idx == len(spans) and _is_clause_behind_speech(line, qa, qb, rest):
                             split_parts.append(("NARRATOR", tag_end - len(rest), tag_end))
                             split_ok = True
                     elif not line[qb:sub_parts[0][2]].strip(",;:.!?…"):
