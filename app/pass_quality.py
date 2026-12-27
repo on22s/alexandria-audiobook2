@@ -50,6 +50,7 @@ from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             _DASH_ENGLISH_FORMS, _DASH_HEADING_SHAPE, _DASH_TAG_FORMS, _NESTED_MARK_RE,
                             _is_closer_shaped as _is_straight_closer_shaped,
                             HORIZONTAL_SPACE as _HORIZONTAL_SPACE,
+                            _BOOK_DASH_SPACE,
                             LINE_BREAK as _LINE_BREAK,
                             LOCAL_ELISION_RE as _LOCAL_ELISION,
                             PAIRED as _PAIRED, QUOTE_MARKS as _DS_QUOTE_MARKS,
@@ -23519,8 +23520,9 @@ def _get_tag_source_index(source_text):
     span_index = {}
     for span_pos, (start, end) in enumerate(spans):
         content = source_text[start:end]
-        content_start = start + len(content) - len(content.lstrip(_HORIZONTAL_SPACE))
-        content_end = end - len(content) + len(content.rstrip(_HORIZONTAL_SPACE))
+        # Typographic spaces (U+2000-U+200A, U+205F) stay part of the quotation here.
+        content_start = start + len(content) - len(content.lstrip(_BOOK_DASH_SPACE))
+        content_end = end - len(content) + len(content.rstrip(_BOOK_DASH_SPACE))
         span_index[content_end] = (content_start, span_pos)
     if any(char in source_text for char in SILENT_WORD_CHARACTERS):
         from array import array
