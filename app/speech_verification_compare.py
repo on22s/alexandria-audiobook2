@@ -7,7 +7,8 @@ import unicodedata
 
 from silent_word_characters import map_word_boundaries_to_spaces, remove_silent_word_characters
 from speech_numbers import _SPOKEN_CURRENCIES
-from speech_policy import SCENE_BREAK_CHARS, SCENE_BREAK_MARKER, _ROW_OR_HEART_RE, extract_delivery_cues, get_divider_text
+from speech_policy import (ELONGATION_CHARS, SCENE_BREAK_CHARS, SCENE_BREAK_MARKER,
+                           _ROW_OR_HEART_RE, extract_delivery_cues, get_divider_text)
 from word_timing import get_word_tokens
 
 # Exact word-boundary resplit and internal repeated/dropped/junk candidate checks
@@ -47,7 +48,19 @@ _CONTRACTION_ENDINGS = tuple(
     {"n't": 'not', "'m": 'am', "'re": 'are', "'ve": 'have', "'ll": 'will', **unclear}
     for unclear in ({"'d": 'would', "'s": 'is'}, {"'d": 'had', "'s": 'has'}))
 # Whisper writes a sound it did not take for speech as [Music], (sighs) or *laughs*.
-_SOUND_NOTE = re.compile(r'\[[^\[\]]{1,80}\]|\([^()]{1,80}\)|\*[^*]{1,80}\*')
+_NOTE_WRAPPERS = {'(': ')', '[': ']', '（': '）', '［': '］', '*': '*'}
+# Authored brackets can contain prose. Only a named stage cue can sit inside a currency reading.
+_STAGE_CUE = re.compile('|'.join(re.escape(a) + r'[ \t]{0,32}(?:music|pause|laughs|laughter|sighs|applause)[ \t]{0,32}'
+                                 + re.escape(b) for a, b in _NOTE_WRAPPERS.items()), re.IGNORECASE)
+_SOUND_NOTE = re.compile(r'\[[^\[\]]{1,80}\]|\([^()]{1,80}\)|\*[^*]{1,80}\*|' + _STAGE_CUE.pattern, re.IGNORECASE)
+_SILENT_FORMAT = dict.fromkeys(map(ord, '\u061c\u200c\u200d\u200e\u200f\ufeff\u206a\u206b\u206c\u206d\u206e\u206f'))
+_DIRECTION_SPAN_CONTROLS = re.compile(r'[\u202a-\u202e\u2066-\u2069]')
+_DIRECTION_SPAN_END = {
+    **dict.fromkeys('\u202a\u202b\u202d\u202e', '\u202c'),
+    **dict.fromkeys('\u2066\u2067\u2068', '\u2069'),
+}
+_ATTACHED_REFERENCE_MARK = re.compile(r'(?<=\w)[†‡]+(?=[\s,，、،()\[\]（）［］])')
+_ELONGATION = re.compile(r'(?<=\w)[' + re.escape(''.join(sorted(ELONGATION_CHARS))) + r']+')
 _NUMBER_WORDS = frozenset(('zero one two three four five six seven eight nine ten eleven twelve '
     'thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty '
     'seventy eighty ninety hundred thousand million billion first second third fourth fifth sixth '
@@ -197,6 +210,23 @@ def _is_after_scaled_amount(wanted, index):
     return 0 < start < index and _has_digit([wanted[start - 1]])
 
 
+def _get_reading_text(text):
+    """Fold silent notation before assigning comparison offsets. Keep unpaired controls."""
+    text = map_word_boundaries_to_spaces(remove_silent_word_characters(text)).translate(_SILENT_FORMAT)
+    pending, paired = [], set()
+    for match in _DIRECTION_SPAN_CONTROLS.finditer(text):
+        char = match[0]
+        closer = _DIRECTION_SPAN_END.get(char)
+        if closer:
+            pending.append((match.start(), closer))
+        elif pending and pending[-1][1] == char:
+            start, _ = pending.pop()
+            paired.update((start, match.start()))
+    if paired:
+        text = ''.join(char for index, char in enumerate(text) if index not in paired)
+    return _ATTACHED_REFERENCE_MARK.sub('', _ELONGATION.sub('', text))
+
+
 def _has_reading_break(text, start, stop, *, skip_sound_notes=False):
     """Only known reading characters may join the words of a spoken unit or hashtag."""
     gap = text[start:stop]
@@ -228,7 +258,7 @@ def _get_currency_amount_start(text, rows, index):
     while amount:
         word, start, _ = rows[amount]
         prior, _, end = rows[amount - 1]
-        gap = map_word_boundaries_to_spaces(remove_silent_word_characters(text[end:start]))
+        gap = text[end:start]
         # Digit groups and decimal points belong to one number.
         if gap in ('.', ',') and word.isdigit() and prior.isdigit():
             amount -= 1
@@ -257,34 +287,46 @@ def _get_currency_amount_start(text, rows, index):
 
 
 def _get_currency_reading(words, text, rows, index, unit_text, unit_rows, first, last,
-                          *, reading_break_positions, transcript_notes=None):
-    """Classify an aligned unit. Only a unit from the transcript has note flags."""
+                          *, reading_break_positions, unit_notes, from_transcript):
+    """Classify an aligned unit, excluding notes on the side spelling out the unit."""
     if not first or not 1 <= len(words) <= 3 or words[-1] not in _CURRENCY_UNITS:
         return None
     amount = _get_currency_amount_start(text, rows, index)
     if amount is None:
         return None
     end = rows[amount - 1][2] if amount else 0
-    gap = map_word_boundaries_to_spaces(remove_silent_word_characters(text[end:rows[amount][1]]))
+    gap = text[end:rows[amount][1]]
     prefix = gap.rstrip()
     symbol = prefix[-1:]
     # Walk back over just the aligned amount, skipping transcript notes.
     begin = first
     for pos in reversed(range(amount, index)):
         prior = begin - 1
-        while prior >= 0 and transcript_notes and transcript_notes[prior]:
+        while prior >= 0 and unit_notes[prior]:
             prior -= 1
         if prior < 0 or unit_rows[prior][0] != rows[pos][0]:
             break
         begin = prior
     # A separator lost during preparation counts only inside the authored reading.
-    left, right = (amount, index) if transcript_notes is not None else (begin, last + 1)
-    written = remove_silent_word_characters(text[rows[amount][1]:rows[index - 1][2]])
+    left, right = (amount, index) if from_transcript else (begin, last + 1)
+    written = text[rows[amount][1]:rows[index - 1][2]]
+    unit_start, unit_stop = unit_rows[begin][1], unit_rows[last][2]
+    unit_reading = unit_text[unit_start:unit_stop]
+    if not from_transcript and begin < first:
+        # A balanced annotation can spell out the denomination of this amount.
+        previous_end = unit_rows[begin][2]
+        gap_before_unit = unit_text[previous_end:unit_rows[first][1]].rstrip()
+        closer = _NOTE_WRAPPERS.get(gap_before_unit[-1:])
+        end = unit_stop
+        while end < len(unit_text) and (unit_text[end] == '\t' or unicodedata.category(unit_text[end]) == 'Zs'):
+            end += 1
+        if closer and unit_text.startswith(closer, end):
+            opener = previous_end + len(gap_before_unit) - 1
+            unit_reading = unit_text[unit_start:opener] + ' ' + unit_text[opener + 1:unit_stop]
     split = (any(left < pos < right for pos in reading_break_positions)
              or _has_reading_break(gap, len(prefix), len(gap))
              or _has_reading_break(written, 0, len(written))
-             or _has_reading_break(unit_text, unit_rows[begin][1], unit_rows[last][2],
-                                   skip_sound_notes=transcript_notes is not None))
+             or _has_reading_break(unit_reading, 0, len(unit_reading), skip_sound_notes=from_transcript))
     reading = 'reading_break' if split else 'numeric_normalization'
     name = ' '.join(words[:-1])
     if symbol == '$' and words[-1] in ('dollar', 'dollars'):
@@ -295,7 +337,7 @@ def _get_currency_reading(words, text, rows, index, unit_text, unit_rows, first,
             if not name or named_dollar.casefold() == name:
                 return reading
         # Only ASR may omit the qualifier when writing a bare dollar sign.
-        elif not name or (transcript_notes is None and name in _DOLLAR_NAMES):
+        elif not name or (not from_transcript and name in _DOLLAR_NAMES):
             return reading
     if symbol == '£' and words[-1] in ('pound', 'pounds') and name in ('', 'british'):
         return reading
@@ -421,7 +463,7 @@ def _get_validated_tokens_with_offsets(text):
         raise SpeechComparisonUnavailable('text_limit')
     if any(0xD800 <= ord(char) <= 0xDFFF for char in text):
         raise SpeechComparisonUnavailable('invalid_unicode')
-    normalized = unicodedata.normalize('NFC', text)
+    normalized = unicodedata.normalize('NFC', _get_reading_text(text))
     if any(unicodedata.category(char).startswith('M') for char in normalized):
         token_rows = _get_marked_word_tokens(normalized)
     else:
@@ -436,8 +478,9 @@ def get_comparison_tokens(text):
 
 
 def get_reading_break_positions(source_text, actual_text, transformations):
-    """Project separators between aligned words, keeping emphasis and single hearts out of scene breaks."""
+    """Project separators between aligned words or recorded replacements."""
     dropped = set()
+    substitutions = []
     for change in transformations:
         kind = change.get('type')
         if kind == 'delivery_cues':
@@ -452,6 +495,8 @@ def get_reading_break_positions(source_text, actual_text, transformations):
             dropped.update(c for c in change['symbols'] if _has_reading_break(c, 0, 1))
         elif kind in ('removed_silent_word_characters', 'dropped_emoji_joiners'):
             source_text = source_text.translate(dict.fromkeys(map(ord, change['symbols'])))
+        elif kind == 'pronunciation_lexicon':
+            substitutions.extend(change['substitutions'])
     if not dropped or dropped.isdisjoint(source_text):
         return ()
     source, rows = _get_validated_tokens_with_offsets(source_text)
@@ -463,9 +508,38 @@ def get_reading_break_positions(source_text, actual_text, transformations):
         return positions
     if (len(words) + 1) * (len(actual) + 1) > MAX_CELLS:
         raise SpeechComparisonUnavailable('comparison_limit')
-    return tuple(start + pos - left
-                 for kind, left, right, start, _ in get_speech_token_opcodes(words, actual)
-                 if kind == 'equal' for pos in positions if left < pos < right)
+    starts, stops = {len(words): len(actual)}, {0: 0}
+    for kind, left, right, start, _ in get_speech_token_opcodes(words, actual):
+        if kind == 'equal':
+            for pos in range(left, right):
+                starts[pos] = start + pos - left
+                stops[pos + 1] = start + pos - left + 1
+    # A diff can merge consecutive substitutions or trim a shared prefix.
+    # Verify each recorded phrase in order at an already aligned edge.
+    cursor = 0
+    for row in substitutions:
+        name, spoken = (get_comparison_tokens(row.get(key, '')) for key in ('name', 'spoken'))
+        if not name or not spoken:
+            continue
+        for left in range(cursor, len(words) - len(name) + 1):
+            right = left + len(name)
+            if words[left:right] != name:
+                continue
+            # Other preparation steps can also expand words beside this one.
+            low = next(stops[i] for i in range(left, -1, -1) if i in stops)
+            high = next(starts[i] for i in range(right, len(words) + 1) if i in starts)
+            start = next((i for i in range(low, high - len(spoken) + 1)
+                          if actual[i:i + len(spoken)] == spoken), None)
+            if start is None:
+                continue
+            starts[left], stops[right] = start, start + len(spoken)
+            for pos in range(left + 1, right):
+                starts.pop(pos, None)
+                stops.pop(pos, None)
+            cursor = right
+            break
+    # Only an edge shared by consecutive spans can carry the source separator.
+    return tuple(stops[pos] for pos in positions if pos in stops and starts.get(pos) == stops[pos])
 
 
 def _get_optional_point_groups(word):
@@ -604,6 +678,9 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
     blocks, matched = [], 0
     function_words = _get_function_words(language)
     note_flags = _get_sound_note_flags(observed_text, observed_rows)
+    # Keep original token coordinates and evidence even for a silent cue.
+    unit_text = _STAGE_CUE.sub(lambda m: ' ' * len(m[0]), wanted_text)
+    stage_flags = [unit_text[start] == ' ' for _, start, _ in wanted_rows]
     expected_counts, observed_counts = Counter(wanted), Counter(observed)
     for kind, left, right, start, end in get_speech_token_opcodes(wanted, observed):
         if kind == 'equal':
@@ -621,8 +698,8 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
             spoken = [observed[index] for index in spoken_indices]
             if spoken:
                 reading = _get_currency_reading(spoken, wanted_text, wanted_rows, left,
-                    observed_text, observed_rows, start, spoken_indices[-1],
-                    reading_break_positions=reading_break_positions, transcript_notes=note_flags)
+                    observed_text, observed_rows, spoken_indices[0], spoken_indices[-1],
+                    reading_break_positions=reading_break_positions, unit_notes=note_flags, from_transcript=True)
             if (left < len(wanted) and end < len(observed)
                     and spoken in (['hashtag'], ['hash', 'tag'], ['hash'])):
                 offset = wanted_rows[left][1]
@@ -631,8 +708,11 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
                                                observed_rows[end][1] + 1, skip_sound_notes=True)
                     reading = 'reading_break' if split else 'word_boundary_normalization'
         elif kind == 'delete':
-            reading = _get_currency_reading(reference, observed_text, observed_rows, start,
-                wanted_text, wanted_rows, left, right - 1, reading_break_positions=reading_break_positions)
+            units = [index for index in range(left, right) if not stage_flags[index]]
+            if units:
+                reading = _get_currency_reading([wanted[i] for i in units], observed_text, observed_rows, start,
+                    unit_text, wanted_rows, units[0], units[-1],
+                    reading_break_positions=reading_break_positions, unit_notes=stage_flags, from_transcript=False)
         currency = reading == 'numeric_normalization'
         # A digit in a sound note cannot turn an unrelated spoken unit into a number.
         if currency or (reading is None and _is_numeric(reference + hypothesis)):

@@ -43,6 +43,7 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
         if not is_close_owned_cpu_asr_supported(): return
         import hashlib
         from project import ProjectManager
+        from pronunciation import get_pronunciation_result
         from speech_text import get_speech_normalization
         from speech_verification_receipt import SpeechContentMismatchError
         from tests.test_speech_verification_receipt import get_identity
@@ -74,9 +75,18 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
                 (plain.replace('million British','million⭐️⭐️British'), True, True),
                 (plain.replace('British pounds','British *** pounds'), True, True),
                 (plain.replace('British pounds','British ___ pounds'), True, True),
+                (plain.replace('million British','mil·British'), True, True),
+                (plain.replace('million British','mil|British'), True, True),
+                (plain.replace('million British','mil British'), True, False),
+                (plain.replace('million British','million† British'), True, False),
+                (plain.replace('million British','million‡ British'), False, False),
+                (plain.replace('five million British','fiveM·British'), True, True),
                 (plain.replace('guide collected','guide†collected'), True, False)):
             with self.subTest(source=source, prepared=prepared):
-                preparation = get_speech_normalization(source) if prepared else {'text':source}
+                with patch('pronunciation.apply_pronunciation',
+                           side_effect=lambda text: get_pronunciation_result(
+                               text, {'mil':'million','fiveM':'five million'})):
+                    preparation = get_speech_normalization(source) if prepared else {'text':source}
                 text = preparation['text']
                 if prepared:
                     self.assertEqual(plain, text)

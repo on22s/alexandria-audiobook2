@@ -761,6 +761,181 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(SpeechComparisonUnavailable,'comparison_limit'):
             locate('a|b '+'c '*1024,'a b '+'d '*1024,dropped)
 
+    def test_separator_alignment_requires_a_recorded_adjacent_replacement(self):
+        locate = comparison_module.get_reading_break_positions
+        source = 'Five mil·British pounds, then five million British pounds.'
+        actual = 'Five million British pounds, then five million British pounds.'
+        trace = [dict(type='structural_break')]
+        self.assertEqual((), locate(source, actual, trace))
+        trace.append(dict(type='pronunciation_lexicon',
+                          substitutions=[dict(name='mil', spoken='million')]))
+        self.assertEqual((2,), locate(source, actual, trace))
+        self.assertEqual((), locate(source, actual.replace('million British', 'million and British', 1), trace))
+        trace[-1]['substitutions'] = [dict(name='mil British', spoken='million British')]
+        self.assertEqual((), locate(source, actual, trace))
+        for partial in (dict(spoken='million'),dict(name='mil'),dict(name='mil',spoken='...')):
+            with self.subTest(partial=partial):
+                trace[-1]['substitutions'] = [partial]
+                self.assertEqual((), locate(source, actual, trace))
+                self.assertEqual((2,), locate('A new·phrase mil', 'A new phrase million', trace))
+
+    def test_recorded_phrase_edges_survive_expansions_and_adjacent_changes(self):
+        from pronunciation import get_pronunciation_result
+        for text, entries, positions in (
+                ('A fiver·British pounds.', {'fiver':'five million'}, (3,)),
+                ('A five·British pounds.', {'five':'five million'}, (3,)),
+                ('A five mil·British pounds.', {'five mil':'five million'}, (3,)),
+                ('A five mil·British pounds.', {'five mil':'half a million'}, (4,)),
+                ('A five mil·Brit pounds.', {'mil':'million','Brit':'British'}, (3,)),
+                ('A five mil·Brit pounds.', {'mil Brit':'million British'}, ()),
+                ('A five mil·British pounds.', {'British':'British sterling'}, (3,)),
+                ('A five million·Brit pounds.', {'Brit pounds':'British pounds'}, (3,)),
+                ('A five mil·British pounds then five mil|British pounds.', {'mil':'million'}, (3,8)),
+                ('She paid $5.50 mil|Brit lbs today.', {'mil':'million','Brit':'British','lbs':'pounds'}, (8,)),
+                ('She paid $5.50 then five mil·British pounds.', {'mil':'million'}, (10,))):
+            with self.subTest(text=text, entries=entries):
+                with patch('pronunciation.apply_pronunciation',
+                           side_effect=lambda value, entries=entries: get_pronunciation_result(value,entries)):
+                    p=get_speech_normalization(text)
+                self.assertEqual(positions,comparison_module.get_reading_break_positions(
+                    text,p['text'],p['transformations']))
+        trace=[dict(type='structural_break'),dict(type='pronunciation_lexicon',
+               substitutions=[dict(name='mil',spoken='million',scope='occurrence')])]
+        locate=comparison_module.get_reading_break_positions
+        self.assertEqual((5,),locate('mil British then five mil·British pounds',
+                                     'mil British then five million British pounds',trace))
+        # One recorded change cannot certify a second identical replacement.
+        self.assertEqual((2,),locate('A mil·British then mil·British',
+                                     'A million British then million British',trace))
+        self.assertEqual((),locate('five mil·British pounds','five billion British pounds',trace))
+        self.assertEqual((),locate('five mil·British pounds','five million plus British pounds',trace))
+        self.assertEqual((),locate('five mil·British pounds','five British pounds million',trace))
+        self.assertEqual((1,),locate('mil·British','million British',trace))
+        self.assertEqual((1,),locate('five·mil','five million',trace))
+        self.assertEqual((),locate('five·mil','five million extra',[
+            dict(type='structural_break'),dict(type='pronunciation_lexicon',
+            substitutions=[dict(name='five mil',spoken='five million extra')])]))
+
+    def test_reading_formats_keep_words_whole_and_leave_real_breaks_visible(self):
+        for mark in ('\u061c','\u200e','\u200f','\u00ad','\u2060','\u200c','\u200d','\ufeff',
+                     '\u206a','\u206b','\u206c','\u206d','\u206e','\u206f',
+                     '\u202a\u202c','\u202b\u202c','\u202d\u202c','\u202e\u202c',
+                     '\u2066\u2069','\u2067\u2069','\u2068\u2069','\u2066\u202a\u202c\u2069'):
+            with self.subTest(mark=repr(mark)):
+                self.assertEqual(['british','500'],comparison_module.get_comparison_tokens(
+                    f'Brit{mark}ish 5{mark}00'))
+                for token in ('शाम','กี่','كَتَبَ','שׁוֹן'):
+                    self.assertEqual([token],comparison_module.get_comparison_tokens(token[0]+mark+token[1:]))
+                for written, heard in (
+                        (f'£{mark}five million',f'five mil{mark}lion British{mark} pounds'),
+                        (f'500{mark}†{mark} (British pounds{mark})','£500'),
+                        (f'#{mark}winning',f'hash{mark} tag winning')):
+                    for stop in ('','.'):
+                        a='The guide announced '+written+' before lunch today.'
+                        b='The guide announced '+heard+' before lunch today.'
+                        a=a.replace('500', '500'+stop)
+                        b=b.replace('British','British'+stop).replace('tag','tag'+stop)
+                        p=get_speech_normalization(a)
+                        positions=comparison_module.get_reading_break_positions(a,p['text'],p['transformations'])
+                        for result in (get_speech_comparison(a,b),
+                                       get_speech_comparison(p['text'],b,reading_break_positions=positions)):
+                            self.assertEqual(bool(stop),bool(get_corroborated_regions(result,result)),(a,b))
+        for chars in ('\u2066','\u202c','\u2066\u202c','\u202b\u2069','\u2063','\u200b–'):
+            source=f'The guide paid 500{chars} British pounds before lunch today.'
+            result=get_speech_comparison(source,'The guide paid £500 before lunch today.')
+            self.assertEqual(['delete'],[r['kind'] for r in get_corroborated_regions(result,result)])
+
+    def test_notes_and_unit_wrappers_do_not_erase_clause_punctuation(self):
+        line='The guide paid {} before leaving the shop today.'
+        for written,heard,material in (
+                ('500\u00a0（\u202fBritish pounds\u00a0）','£500',False),
+                ('500 ［British pounds］','£500',False),
+                ('500 [British pounds)','£500',True),
+                ('500 (British pounds. )','£500',True),
+                ('500 (\nBritish pounds)','£500',True),
+                ('500 (British pounds\n)','£500',True),
+                ('500†, British pounds','£500',False),
+                ('500 † British pounds','£500',True),
+                ('500†[British pounds]','£500',False),
+                ('500‡（British pounds）','£500',False),
+                ('500†‡ British pounds','£500',False),
+                ('five~ million British pounds','£five million',False),
+                ('five million† British pounds','£five million',False),
+                ('five million†British pounds','£five million',True),
+                ('500 (British† pounds)','£500',False),
+                ('500. [British pounds]','£500',True),
+                ('500† | British pounds','£500',True),
+                ('500 [music] British pounds','£500',False),
+                ('500 (sighs) British pounds','£500',False),
+                ('500 British *laughs* pounds','£500',False),
+                ('500 [pause] British pounds','£500',False),
+                ('500 [music] (British pounds)','£500',False),
+                ('500 (British pounds [pause])','£500',False),
+                ('500 ([applause] British pounds)','£500',False),
+                ('500 ([applause] British pounds at noon)','£500 at noon',True),
+                ('500 ［laughter］ (British pounds)','£500',False),
+                ('500\t[ PAUSE ] (\tBritish pounds\t)','£500',False),
+                ('500 [pause]. British pounds','£500',True),
+                ('500 [music] British. pounds','£500',True),
+                ('500 [secret phrase] British pounds','£500',True),
+                ('500 (pause at noon) British pounds','£500',True),
+                ('500 music British pounds','£500',True),
+                ('500 [music] Canadian dollars','£500',True),
+                ('£500','500 [music – softly.] British pounds',False),
+                ('£500','500 （sighs） British pounds',False),
+                ('£500','500 （stray extra words） British pounds',True),
+                ('£500','500 ［music］. British pounds',True),
+                ('£500','500 [music – softly.]. British pounds',True),
+                ('£500','500 *laughs!* British (pause) pounds',False),
+                ('£500','500 *laughs!* British. (pause) pounds',True),
+                ('£500','500 [music] stray British pounds',True)):
+            with self.subTest(written=written, heard=heard):
+                source=line.format(written)
+                p=get_speech_normalization(source)
+                positions=comparison_module.get_reading_break_positions(source,p['text'],p['transformations'])
+                for result in (get_speech_comparison(source,line.format(heard)),
+                               get_speech_comparison(p['text'],line.format(heard),reading_break_positions=positions)):
+                    self.assertEqual(material,bool(get_corroborated_regions(result,result)))
+        # The limit applies to the compared input. Preparation collapses the padding.
+        padded=line.format('500 ['+' '*80+'pause] British pounds')
+        for source,material in ((padded,True),(get_speech_normalization(padded)['text'],False)):
+            result=get_speech_comparison(source,line.format('£500'))
+            self.assertEqual(material,bool(get_corroborated_regions(result,result)))
+
+    def test_balanced_amount_unit_annotation_does_not_split_the_reading(self):
+        line = 'The guide paid {} before lunch.'
+        for written, heard, material in (
+                ('500 (British pounds)', '£500', False), ('500 [British pounds]', '£500', False),
+                ('500（ British pounds ）', '£500', False), ('500 (British pounds', '£500', True),
+                ('500 (British: pounds)', '£500', True), ('500. (British pounds)', '£500', True),
+                ('500 (British pounds at the shop)', '£500 at the shop', True)):
+            with self.subTest(written=written, heard=heard):
+                result = get_speech_comparison(line.format(written), line.format(heard))
+                self.assertEqual(material, bool(get_corroborated_regions(result, result)))
+
+    def test_direction_marks_are_transparent_inside_amount_and_tag_readings(self):
+        for source, heard in (
+                ('The guide paid £five\u200e million before lunch at the shop.',
+                 'The guide paid five million British pounds before lunch at the shop.'),
+                ('The guide posted #\u200fwinning before lunch at the shop.',
+                 'The guide posted hash\u061c tag winning before lunch at the shop.'),
+                ('The guide paid \u2066500\u2069 British pounds at the shop.',
+                 'The guide paid £500 at the shop.'),
+                ('The guide paid £500 at the shop.',
+                 'The guide paid \u2066\u202a500\u202c\u2069 British pounds at the shop.')):
+            with self.subTest(source=source):
+                result = get_speech_comparison(source, heard)
+                self.assertTrue(result['differences'])
+                self.assertEqual(['insert'] if '£' in source or '#' in source else ['delete'],
+                                 [row['kind'] for row in result['differences']])
+                self.assertEqual([], get_corroborated_regions(result, result))
+        for source in (
+                'The guide paid 500\u2069 British pounds at the shop.',
+                'The guide paid \u2066500\u2069. British pounds at the shop.'):
+            with self.subTest(source=source):
+                result = get_speech_comparison(source, 'The guide paid £500 at the shop.')
+                self.assertEqual(['delete'], [row['kind'] for row in get_corroborated_regions(result, result)])
+
     def test_preparation_preserves_only_recorded_separator_gaps(self):
         from speech_policy import SCENE_BREAK_CHARS
         locate=comparison_module.get_reading_break_positions
@@ -1128,6 +1303,23 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
 
 
 class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
+    @given(value=st.integers(min_value=1, max_value=9999),
+           mark=st.sampled_from(('†', '‡', '\u061c', '\u200e', '\u200f')))
+    @example(value=500, mark='†')
+    @example(value=500, mark='\u200f')
+    def test_silent_marks_keep_the_same_reading_but_do_not_hide_a_period(self, value, mark):
+        tail = 'before lunch at the shop.'
+        for punctuation, material in ((' ', False), ('. ', True)):
+            source = f'The guide paid {value}{mark}{punctuation}British pounds {tail}'
+            normalized = get_speech_normalization(source)
+            heard = f'The guide paid £{value}{punctuation}{tail}'
+            positions = comparison_module.get_reading_break_positions(
+                source, normalized['text'], normalized['transformations'])
+            raw = get_speech_comparison(source, heard)
+            rendered = get_speech_comparison(normalized['text'], heard, reading_break_positions=positions)
+            for result in (raw, rendered):
+                self.assertEqual(material, bool(get_corroborated_regions(result, result)))
+
     @given(mark=st.sampled_from(('·','•','‣','∙','■')),
            prefix=st.sampled_from(('', 'She had paid $5.50. ',
                                    'She had counted five million British pounds. ')))
