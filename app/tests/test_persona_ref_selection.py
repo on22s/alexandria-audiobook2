@@ -148,7 +148,7 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
 
     def test_numbered_preview_keeps_sentence_before_closing_quote_at_cap(self):
         for advanced in (False, True):
-            for opener, closer in (('"', '"'), ("“", "”")):
+            for opener, closer in (('"', '"'), ("“", "”"), ("'", "'")):
                 with self.subTest(advanced=advanced, closer=closer):
                     passage = f"Wait. The keeper told me, {opener}Bring both lanterns to the back gate!"
                     script = [{"speaker": "ALICE", "text": passage + closer + " Then she hurried home."}]
@@ -552,6 +552,7 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
         self.assertEqual("Bring both lamps!", cut('Bring both lamps!"', 17))
         self.assertEqual("Wait.", cut("Wait. Go! Next", 8, latest_boundary=True))
         self.assertEqual("Wait.", cut("Wait. Go!”again", 9, latest_boundary=True))
+        self.assertEqual("Wait.", cut("Wait. Go!'again", 9, latest_boundary=True))
         self.assertEqual("先看。", cut("先看。然后", 3))
         self.assertEqual("先看。", cut("先看。「再来！」然后", 7))
         self.assertEqual("先看。「再来！", cut("先看。「再来！」然后", 7, latest_boundary=True))
@@ -566,6 +567,26 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
             self.assertEqual("Read", cut("Read " + word, 5 + cap))
             self.assertEqual([], validation.get_reference_samples({"sample_lines": [word]}, cap))
             self.assertEqual([], validation.get_design_text_candidates([word], 1, cap))
+
+    def test_sentence_closers_at_the_character_limit(self):
+        # The original prefix matcher kept a terminator at the cap for every closer.
+        cut = validation.get_bounded_sample
+        closers = [chr(i) for i in range(0x110000) if unicodedata.category(chr(i)) in {"Pe", "Pf", "Pi", "Ps"}]
+        closers.extend("\"'＂＇>﹥＞′″\x60⸀⸁⸆⸇⸈⸋")
+        # Quote ornaments and the Unicode 14 brackets missing from Python 3.10's data.
+        for first, last in ((0x275B, 0x2760), (0x1F676, 0x1F678), (0x2E55, 0x2E5C)):
+            closers.extend(map(chr, range(first, last + 1)))
+        for terminal in ".!?。！？":
+            passage = "Wait. Bring both lamps" + terminal
+            for closer in closers:
+                self.assertEqual(passage, cut(passage + closer + " Next.", len(passage), True), repr(closer))
+        for stack in ("'”", "”)", "»】」"):
+            line = "Wait. Go!" + stack
+            for cap in range(9, len(line) + 1):
+                self.assertEqual(line[:cap], cut(line + " Next.", cap, True))
+                self.assertEqual("Wait.", cut(line + "again", cap, True))
+        self.assertEqual("Wait.", cut("Wait. Go!, Next.", 9, True))
+        self.assertEqual("先看。”", cut("先看。”“再来！”", 5))
 
     def test_target_and_short_groups_fill_in_book_order(self):
         target, short = "灯" * 65, "灯" * 64 + "。。。"
@@ -771,9 +792,10 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
 
 class PersonaRefCandidateRules(unittest.TestCase):
-    @given(st.sampled_from(('"', "’", "”")), st.sampled_from(".!?"),
+    @given(st.sampled_from(('"', "'", "’", "”")), st.sampled_from(".!?"),
            st.sampled_from(("", "  The keeper left.", "\tThe keeper left.")), st.booleans())
     @example("”", "!", "  The keeper left.", False)
+    @example("'", "!", "  The keeper left.", False)
     @example('"', ".", "", False)
     def test_closing_quote_at_cap_preserves_the_sentence(self, closer, terminal, tail, include_closer):
         passage = f"Wait. The keeper told me to carry the lantern to the gate{terminal}"

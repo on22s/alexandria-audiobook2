@@ -17089,6 +17089,7 @@
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_many_short_lines_do_not_push_out_the_longer_passages"
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_narrator_context_scans_nearest_first_after_then_before"
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_pick_ref_text_uses_joined_short_lines"
+    , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_sentence_closers_at_the_character_limit"
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_short_adjacent_lines_are_joined_toward_target_length"
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_spoken_budget_uses_original_offsets_and_the_last_fitting_prefix"
     , "tests.test_persona_ref_selection.PersonaRefCandidateBuildingTests.test_spoken_length_uses_the_weights_of_the_audio_duration_checks"

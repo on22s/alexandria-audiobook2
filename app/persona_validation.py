@@ -105,12 +105,17 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     if max_chars <= 0:
         return ""
     prefix = text[:max_chars]
-    # Read one closing quote past the cap, and check the original next character.
-    matches = re.finditer(r'[.!?]["’”]?|(?P<cjk>[。！？][」』”]?)', text[:max_chars + 1])
+    # UAX #29 Close outside Python 3.10's bracket and quote categories, plus
+    # fullwidth quotes, angle brackets, primes and the backtick.
+    extra_closers = "\"'＂＇>﹥＞′″\x60❛❜❝❞❟❠🙶🙷🙸⸀⸁⸆⸇⸈⸋⹕⹖⹗⹘⹙⹚⹛⹜"
     ends = []
-    for match in matches:
+    for match in re.finditer(r"[.!?]|(?P<cjk>[。！？])", prefix):
         end = match.end()
-        if match.start() < max_chars and (match["cjk"] or end == len(text) or text[end].isspace()):
+        # A CJK ending may touch the opening bracket of the next sentence.
+        categories = ("Pe", "Pf") if match["cjk"] else ("Pe", "Pf", "Pi", "Ps")
+        while end < len(text) and (unicodedata.category(text[end]) in categories or text[end] in extra_closers):
+            end += 1
+        if match["cjk"] or end == len(text) or text[end].isspace():
             ends.append(min(end, max_chars))
     if ends:
         return prefix[:ends[-1] if latest_boundary else ends[0]]
