@@ -1,4 +1,4 @@
-"""Tests for app/lazy_regex.py and deferred regexes in qwen_align and luke_group_labels."""
+"""Tests for app/lazy_regex.py and deferred regexes in linia_* and luke_group_labels."""
 
 from concurrent.futures import ThreadPoolExecutor
 import copy
@@ -18,8 +18,9 @@ from unittest.mock import patch
 from hypothesis import given, strategies as st
 
 import lazy_regex
+import linia_sentence_boundaries
+import linia_token_windows
 import luke_group_labels
-import qwen_align
 from tests import hypothesis_profile  # noqa: F401  (registers the profile)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -203,7 +204,11 @@ class LazyRegexTests(unittest.TestCase):
         self.assertTrue(_is_compiled(p4))
 
     def test_g1_compile_all_verifies_deferred_modules_and_metadata(self):
-        for mod, expected_min in ((qwen_align, 60), (luke_group_labels, 35)):
+        for mod, expected_min in (
+            (linia_sentence_boundaries, 60),
+            (linia_token_windows, 1),
+            (luke_group_labels, 35),
+        ):
             with self.subTest(module=mod.__name__):
                 patterns = _collect_lazy_patterns(mod)
                 self.assertGreaterEqual(len(patterns), expected_min)
@@ -222,7 +227,7 @@ class LazyRegexTests(unittest.TestCase):
         env.pop("PYTHONOPTIMIZE", None)
         probe = """
 import importlib, json, types
-import lazy_regex, luke_group_labels, qwen_align, speaker_identity
+import lazy_regex, linia_sentence_boundaries, linia_token_windows, luke_group_labels, qwen_align, speaker_identity
 
 def find_lazy(mod):
     found, seen, stack = [], set(), [mod]
@@ -248,7 +253,7 @@ def find_lazy(mod):
     return found
 
 stats = {}
-for mod in (qwen_align, luke_group_labels):
+for mod in (linia_sentence_boundaries, linia_token_windows, luke_group_labels):
     pats = find_lazy(mod)
     stats[mod.__name__] = {
         'total': len(pats),
@@ -257,6 +262,8 @@ for mod in (qwen_align, luke_group_labels):
 
 reloaded = importlib.reload(lazy_regex)
 assert reloaded is lazy_regex
+assert importlib.reload(linia_sentence_boundaries) is linia_sentence_boundaries
+assert importlib.reload(linia_token_windows) is linia_token_windows
 assert importlib.reload(qwen_align) is qwen_align
 assert importlib.reload(luke_group_labels) is luke_group_labels
 assert importlib.reload(speaker_identity) is speaker_identity
@@ -274,8 +281,10 @@ print(json.dumps(stats))
         import json
 
         stats = json.loads(done.stdout.strip())
-        self.assertGreaterEqual(stats["qwen_align"]["total"], 60)
-        self.assertEqual(0, stats["qwen_align"]["compiled"])
+        self.assertGreaterEqual(stats["linia_sentence_boundaries"]["total"], 60)
+        self.assertEqual(0, stats["linia_sentence_boundaries"]["compiled"])
+        self.assertGreaterEqual(stats["linia_token_windows"]["total"], 1)
+        self.assertEqual(0, stats["linia_token_windows"]["compiled"])
         self.assertGreaterEqual(stats["luke_group_labels"]["total"], 35)
         self.assertEqual(0, stats["luke_group_labels"]["compiled"])
 

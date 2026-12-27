@@ -12,6 +12,10 @@ from fastapi.testclient import TestClient
 import core
 import lmstudio_settings as settings
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 
 
 class LlmUrlValidationTests(unittest.TestCase):
@@ -215,7 +219,7 @@ class LlmUrlValidationTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp, \
                 patch("llm_provider.make_llm_client") as make_client, \
-                patch.object(system, "CONFIG_PATH", str(Path(tmp, "config.json"))), \
+                patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", str(Path(tmp, "config.json"))), \
                 patch.object(system, "claim_gpu_task", return_value="owner"), \
                 patch.object(system, "release_gpu_task_claim"), \
                 TestClient(app) as client:

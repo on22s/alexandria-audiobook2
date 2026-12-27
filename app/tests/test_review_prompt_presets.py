@@ -16,6 +16,10 @@ import config_settings
 from config_settings import AppConfig, PromptConfig, load_app_config_result
 from review_prompts import REVIEW_SYSTEM_PROMPT, REVIEW_USER_PROMPT
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 
 
 def make_config(**prompts):
@@ -100,8 +104,11 @@ class ReviewPresetApiTests(unittest.TestCase):
         self.addCleanup(self.root.cleanup)
         self.path = Path(self.root.name, "config.json")
         self.path.write_text("{}", encoding="utf-8")
+        config_ctx = patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats),
+                                  "CONFIG_PATH", str(self.path))
+        config_ctx.__enter__()
+        self.addCleanup(config_ctx.__exit__, None, None, None)
         self.patches = [
-            patch.object(system, "CONFIG_PATH", str(self.path)),
             patch.object(system, "project_manager", SimpleNamespace(reset_engine=lambda: None, engine=None)),
         ]
         for item in self.patches:

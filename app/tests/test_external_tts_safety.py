@@ -263,6 +263,8 @@ class ExternalTTSUrlValidationTests(unittest.TestCase):
     def test_local_and_mlx_modes_preserve_main_lenience_while_external_stays_strict(self):
         from fastapi import HTTPException
         from routers import system
+        import julie_config_validation
+        from tests.refactor_patch_helpers import patch_family
         import tts
 
         # (a) Local and MLX TTSEngine init and settings keep origin/main lenience.
@@ -318,7 +320,7 @@ class ExternalTTSUrlValidationTests(unittest.TestCase):
             {"mode": "external", "url": "http://127.0.0.1:7860", "external_urls": [], "external_timeout_seconds": 0},
         ):
             loaded = SimpleNamespace(warnings=[], data={"tts": bad_tts})
-            with mock.patch.object(system, "load_app_config_result", return_value=loaded):
+            with patch_family((system, julie_config_validation), "load_app_config_result", return_value=loaded):
                 with self.assertRaises(HTTPException) as raised:
                     system.get_tts_external_capabilities(req)
             self.assertEqual(400, raised.exception.status_code)
@@ -327,7 +329,7 @@ class ExternalTTSUrlValidationTests(unittest.TestCase):
             warnings=[],
             data={"tts": {"mode": "local", "url": "", "external_urls": [], "external_timeout_seconds": 0}},
         )
-        with mock.patch.object(system, "load_app_config_result", return_value=blank_local):
+        with patch_family((system, julie_config_validation), "load_app_config_result", return_value=blank_local):
             self.assertEqual({"mode": "local"}, system.get_tts_external_clone_delivery())
 
         # (c) ExternalTTSClient always rejects invalid URLs and timeouts unconditionally.

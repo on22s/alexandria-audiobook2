@@ -354,8 +354,8 @@ Sentence boundaries use text heuristics rather than semantic sentence
 recognition. Terminal-acronym policy (#1872): a capital dotted acronym of
 two or more letters (`U.S.`, `U.K.`) ends its sentence only when the next
 word is on a short, closed list of sentence starters (pronouns, articles,
-`This`/`There`, `But`/`And`/`So`/`Then`/`When`, ... — `_SENTENCE_STARTERS`
-in `app/qwen_align.py`), so `He lives in the U.S. He works there.` gives
+`This`/`There`, `But`/`And`/`So`/`Then`/`When`, and the rest of `_SENTENCE_STARTERS`
+in `app/linia_sentence_boundaries.py`), so `He lives in the U.S. He works there.` gives
 two spans while `The U.S. Army marched.` stays one. Single initials
 (`J. Smith`), lowercase forms (`e.g.`) and listed abbreviations (`Dr.`)
 never end a sentence this way. The list is conservative: an acronym
@@ -434,10 +434,11 @@ semantic sentence.
   from the donor's LIS fast path, and the parent diagnostics that
   used the donor's exact function are not proof of this code.
 - **Provider-code identity.** The provider digest also hashes the
-  actual bytes of `qwen_align_worker.py`, `qwen_score_decoder.py` and
-  `qwen_align.py`, so changing the encoder adapter, decoder or shared
-  alignment logic changes identity and a
-  stale artifact cannot download as fresh.
+  actual bytes of `qwen_align_worker.py`, `qwen_score_decoder.py`,
+  `qwen_align.py`, `linia_align_core.py`,
+  `linia_sentence_boundaries.py`, and `linia_token_windows.py`, so
+  changing the encoder adapter, decoder, or shared alignment logic
+  changes identity and a stale artifact cannot download as fresh.
 - **Staging PCM formats.** Row staging supports the core PCM contract
   widths 1/2/4 (see `get_pcm_source_shape`); the official Qwen decode
   path (soundfile/librosa into mono float32) has no 16-bit

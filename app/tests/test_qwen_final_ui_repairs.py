@@ -14,6 +14,9 @@ class FinalUiRepairTests(fixtures._FixtureMixin):
     def test_retained_epub_byte_read_reports_growth_after_admission(self):
         import audio_source_io
         import readalong_export
+        import talhand_bounded_io
+        import talhand_retained_source
+        from tests.refactor_patch_helpers import patch_family
         source = Path(self._mkdtmp()) / "book.source.epub"
         source.write_bytes(b"book")
         checks = 0
@@ -26,7 +29,7 @@ class FinalUiRepairTests(fixtures._FixtureMixin):
                     writer.write(b"C")
             return False
 
-        with patch.object(readalong_export, "MAX_RETAINED_EPUB_BYTES", 4):
+        with patch_family((readalong_export, talhand_bounded_io, talhand_retained_source), "MAX_RETAINED_EPUB_BYTES", 4):
             with self.assertRaises(audio_source_io.EpubSizeLimitError) as caught:
                 readalong_export.get_retained_epub_bytes(source, grow_after_open)
         self.assertEqual(b"bookC", source.read_bytes())
@@ -146,6 +149,7 @@ class FinalUiRepairTests(fixtures._FixtureMixin):
     def _source_capture_cancel(self, active):
         import project_scope_files
         import readalong_export
+        import talhand_export_builders
         from audio_generation_owner import AudioGenerationCancelled
         _editor, manager = self._fixture(self._mkdtmp())
         original = project_scope_files.capture_scope_file
@@ -159,7 +163,7 @@ class FinalUiRepairTests(fixtures._FixtureMixin):
                 raise AudioGenerationCancelled('Controlled source-reader rejection')
             return original(root, name, **kwargs)
         with patch.object(project_scope_files, 'capture_scope_file', side_effect=capture), \
-                patch.object(readalong_export, '_assemble_with_store', side_effect=AssertionError('source refusal must precede PCM assembly')):
+                patch.object(talhand_export_builders, '_assemble_with_store', side_effect=AssertionError('source refusal must precede PCM assembly')):
             outcome = readalong_export.build_epub_export(manager, lambda: state['cancel'])
         self.assertTrue(state['captured'])
         self.assertFalse((Path(manager.root_dir) / 'readaloud.epub').exists())
@@ -433,6 +437,9 @@ class FinalUiRepairTests(fixtures._FixtureMixin):
     def test_retained_epub_growth_names_the_source(self):
         import audio_source_io
         import readalong_export
+        import talhand_bounded_io
+        import talhand_retained_source
+        from tests.refactor_patch_helpers import patch_family
         from fastapi import HTTPException
         from routers.editor import ReadaloudEpubRequest
         editor, manager = self._fixture(self._mkdtmp())
@@ -451,7 +458,7 @@ class FinalUiRepairTests(fixtures._FixtureMixin):
                     writer.write(b"C")
             return original(stream, limit, check, **kwargs)
 
-        with patch.object(readalong_export, "MAX_RETAINED_EPUB_BYTES", size), \
+        with patch_family((readalong_export, talhand_bounded_io, talhand_retained_source), "MAX_RETAINED_EPUB_BYTES", size), \
                 patch.object(audio_source_io, "read_bounded_audio_hash", side_effect=grow):
             with self.assertRaises(HTTPException) as caught:
                 editor._validated_epub_bytes()

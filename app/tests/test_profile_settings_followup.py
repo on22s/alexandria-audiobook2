@@ -21,6 +21,10 @@ import llm_bench
 import llm_provider
 import lmstudio_settings as settings
 import routers.system as system_module
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 from config_settings import AppConfig, LLMConfig
 from lmstudio_settings import (get_active_llm_config, get_failover_llm_config,
                                is_executable_failover_profile)
@@ -58,18 +62,18 @@ def _load(path):
 
 
 def _get(tmp):
-    with patch.object(system_module, "CONFIG_PATH", os.path.join(tmp, "config.json")):
+    with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", os.path.join(tmp, "config.json")):
         return asyncio.run(system_module.get_config())
 
 
 def _preview(tmp, document):
-    with patch.object(system_module, "CONFIG_PATH", os.path.join(tmp, "config.json")):
+    with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", os.path.join(tmp, "config.json")):
         return asyncio.run(system_module.preview_config(document))
 
 
 def _save(tmp, document):
     path = os.path.join(tmp, "config.json")
-    with patch.object(system_module, "CONFIG_PATH", path), \
+    with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
          patch.object(system_module.project_manager, "invalidate_config_cache"), \
          patch.object(system_module.project_manager, "engine", None):
         asyncio.run(system_module.save_config(AppConfig.model_validate(document)))
@@ -78,7 +82,7 @@ def _save(tmp, document):
 
 def _save_preview(tmp, document):
     from fastapi import HTTPException
-    with patch.object(system_module, "CONFIG_PATH", os.path.join(tmp, "config.json")):
+    with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", os.path.join(tmp, "config.json")):
         try:
             asyncio.run(system_module.preview_config(document))
             return 200
@@ -350,7 +354,7 @@ class ManualClassificationTests(unittest.TestCase):
             _seed(tmp, {"llm_mode": "local", "llm": dict(manual), "llm_local": dict(manual),
                         "llm_remote": dict(manual), "llm_failover": True,
                         "tts": {"mode": "local"}, "generation": {}})
-            with patch.object(system_module, "CONFIG_PATH", path), \
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
                  patch.object(system_module, "get_current_status",
                               side_effect=AssertionError("manual must not be probed")):
                 status = asyncio.run(system_module.lmstudio_status())
@@ -863,7 +867,7 @@ class StrictEndpointApiTests(unittest.TestCase):
             app = FastAPI()
             app.include_router(system_module.router)
             client = TestClient(app, raise_server_exceptions=True)
-            with patch.object(system_module, "CONFIG_PATH", path), \
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
                     patch.object(system_module.project_manager, "engine", None), \
                     patch.object(system_module.project_manager, "invalidate_config_cache"):
                 payload = _form(_get(tmp))
@@ -874,7 +878,7 @@ class StrictEndpointApiTests(unittest.TestCase):
                                "llm": dict(LOW, base_url="http://[::1]:1234/v1"),
                                "llm_local": dict(LOW, base_url="http://[::1]:1234/v1"),
                                "tts": {}, "generation": {}})
-            with patch.object(system_module, "CONFIG_PATH", path), \
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
                     patch.object(system_module.project_manager, "engine", None), \
                     patch.object(system_module.project_manager, "invalidate_config_cache"):
                 payload = _form(_get(tmp))
@@ -924,7 +928,7 @@ class ExplicitBodyRepresentationTests(unittest.TestCase):
             app = FastAPI()
             app.include_router(system_module.router)
             client = TestClient(app, raise_server_exceptions=True)
-            with patch.object(system_module, "CONFIG_PATH", path), \
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
                     patch.object(system_module.project_manager, "engine", None), \
                     patch.object(system_module.project_manager, "invalidate_config_cache"):
                 form = _form(_get(tmp))
@@ -946,7 +950,7 @@ class ExplicitBodyRepresentationTests(unittest.TestCase):
             app = FastAPI()
             app.include_router(system_module.router)
             client = TestClient(app, raise_server_exceptions=True)
-            with patch.object(system_module, "CONFIG_PATH", path), \
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
                     patch.object(system_module.project_manager, "engine", None), \
                     patch.object(system_module.project_manager, "invalidate_config_cache"):
                 form = _form(_get(tmp))
@@ -957,7 +961,7 @@ class ExplicitBodyRepresentationTests(unittest.TestCase):
                 self.assertEqual(200, client.post("/api/config", json=form).status_code)
             self.assertEqual({"flag": 2}, _load(path)["llm_local"]["provider_extra_body"])
 
-            with patch.object(system_module, "CONFIG_PATH", path), \
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
                     patch.object(system_module.project_manager, "engine", None), \
                     patch.object(system_module.project_manager, "invalidate_config_cache"):
                 form = _form(_get(tmp))
@@ -976,7 +980,7 @@ class BooleanNumberReceiptTests(StalePredigestReceiptTests):
         with tempfile.TemporaryDirectory() as tmp:
             path = _seed(tmp, {"llm_mode": "local", "llm": dict(new, **self._receipt(old)),
                                "llm_local": dict(new), "tts": {}, "generation": {}})
-            with patch.object(system_module, "CONFIG_PATH", path):
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path):
                 proposal = system_module.get_config_to_save(
                     AppConfig.model_validate(_load(path)), _load(path))
             written = settings.get_document_with_retained_cache(proposal.model_dump(), _load(path))
@@ -1058,7 +1062,7 @@ class InactiveSlotExactBodyTests(unittest.TestCase):
 
 
 def _get_preview_rows(tmp, document):
-    with patch.object(system_module, "CONFIG_PATH", os.path.join(tmp, "config.json")):
+    with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", os.path.join(tmp, "config.json")):
         return asyncio.run(system_module.preview_config(document))["changes"]
 
 
@@ -1072,7 +1076,7 @@ class ProviderBodyValidationTests(unittest.TestCase):
                 app = FastAPI()
                 app.include_router(system_module.router)
                 client = TestClient(app, raise_server_exceptions=True)
-                with patch.object(system_module, "CONFIG_PATH", path), \
+                with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
                         patch.object(system_module.project_manager, "engine", None), \
                         patch.object(system_module.project_manager, "invalidate_config_cache"):
                     form = _form(_get(tmp))
@@ -1095,7 +1099,7 @@ class ProviderBodyValidationTests(unittest.TestCase):
             app = FastAPI()
             app.include_router(system_module.router)
             client = TestClient(app, raise_server_exceptions=True)
-            with patch.object(system_module, "CONFIG_PATH", path), \
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
                     patch.object(system_module.project_manager, "engine", None), \
                     patch.object(system_module.project_manager, "invalidate_config_cache"):
                 form = _form(_get(tmp))
@@ -1138,7 +1142,7 @@ class StructuredNonfiniteTests(unittest.TestCase):
             app = FastAPI()
             app.include_router(system_module.router)
             client = TestClient(app, raise_server_exceptions=True)
-            with patch.object(system_module, "CONFIG_PATH", path), \
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
                     patch.object(system_module.project_manager, "engine", None), \
                     patch.object(system_module.project_manager, "invalidate_config_cache"):
                 form = _form(_get(tmp))
@@ -1261,7 +1265,7 @@ class SaveRedactionTests(unittest.TestCase):
                 app = FastAPI()
                 app.include_router(system_module.router)
                 client = TestClient(app, raise_server_exceptions=True)
-                with patch.object(system_module, "CONFIG_PATH", path), \
+                with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
                         patch.object(system_module.project_manager, "engine", None), \
                         patch.object(system_module.project_manager, "invalidate_config_cache"):
                     form = _form(_get(tmp))
@@ -1376,7 +1380,7 @@ class AuthoritativeRawShapeTests(unittest.TestCase):
                 app = FastAPI()
                 app.include_router(system_module.router)
                 client = TestClient(app, raise_server_exceptions=True)
-                with patch.object(system_module, "CONFIG_PATH", path), \
+                with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
                         patch.object(system_module.project_manager, "engine", None), \
                         patch.object(system_module.project_manager, "invalidate_config_cache"):
                     form = _form(_get(tmp))
@@ -1406,7 +1410,7 @@ class AuthoritativeRawShapeTests(unittest.TestCase):
                 app = FastAPI()
                 app.include_router(system_module.router)
                 client = TestClient(app, raise_server_exceptions=True)
-                with patch.object(system_module, "CONFIG_PATH", path), \
+                with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
                         patch.object(system_module.project_manager, "engine", None), \
                         patch.object(system_module.project_manager, "invalidate_config_cache"):
                     form = _form(_get(tmp))

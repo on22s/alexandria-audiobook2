@@ -195,6 +195,7 @@ class BugReportLoggingTests(unittest.TestCase):
 
     def test_llm_models_failure_has_context(self):
         from routers import system
+        import julie_llm_diagnostics
         import llm_provider
         request = system.LlmModelsRequest(base_url='http://127.0.0.1:1234/v1', api_key=SECRET)
         client = Mock()
@@ -205,6 +206,7 @@ class BugReportLoggingTests(unittest.TestCase):
 
     def test_llm_diagnostic_write_failure_is_not_silent(self):
         from routers import system
+        import julie_llm_diagnostics
         original_open = Path.open
 
         def fail_legacy_open(path, *args, **kwargs):
@@ -212,7 +214,7 @@ class BugReportLoggingTests(unittest.TestCase):
                 raise OSError(PRIVATE)
             return original_open(path, *args, **kwargs)
 
-        with patch.object(Path, 'open', fail_legacy_open), self.capture_failure('llm_log_write_failed', 'llm', resource=system.os.path.join(system.API_LOG_DIR, 'llm_test-latest.log')):
+        with patch.object(Path, 'open', fail_legacy_open), self.capture_failure('llm_log_write_failed', 'llm', resource=system.os.path.join(julie_llm_diagnostics.API_LOG_DIR, 'llm_test-latest.log')):
             self.assertEqual('', system._log_llm_failure('test', RuntimeError(PRIVATE)))
 
     def test_voicelab_probe_launch_timeout_and_decode_failures(self):

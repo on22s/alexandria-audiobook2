@@ -174,9 +174,13 @@ mode='fail';await assert.rejects(context.saveConfigPayload(context.buildConfigPa
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         from routers import system
+        import julie_config_secrets
+        import julie_config_validation
+        import julie_gpu_stats
+        from tests.refactor_patch_helpers import patch_family
         from attribution_prompt_variants import builtin_presets
         app=FastAPI();app.include_router(system.router)
-        with tempfile.TemporaryDirectory() as root,patch.object(system,'CONFIG_PATH',str(Path(root,'config.json'))),patch.object(system,'project_manager',SimpleNamespace(reset_engine=lambda:None,engine=None)),TestClient(app,raise_server_exceptions=False) as client:
+        with tempfile.TemporaryDirectory() as root,patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH',str(Path(root,'config.json'))),patch.object(system,'project_manager',SimpleNamespace(reset_engine=lambda:None,engine=None)),TestClient(app,raise_server_exceptions=False) as client:
             path=Path(root,'config.json');path.write_text('{}');original_bytes=path.read_bytes();requests=[];statuses=[];reads=[]
             class Handler(BaseHTTPRequestHandler):
                 protocol_version = "HTTP/1.1"
@@ -201,7 +205,7 @@ mode='fail';await assert.rejects(context.saveConfigPayload(context.buildConfigPa
                 def do_POST(self):
                     body=self.rfile.read(int(self.headers['Content-Length']));requests.append(json.loads(body))
                     if len(requests)==1:
-                        with patch.object(system,'atomic_json_write',side_effect=OSError('fixture disk write failure')) as write:
+                        with patch.object(julie_config_validation,'atomic_json_write',side_effect=OSError('fixture disk write failure')) as write:
                             response=client.post(self.path,content=body,headers={'Content-Type':'application/json'});write.assert_called_once()
                         assert path.read_bytes()==original_bytes
                     else:response=client.post(self.path,content=body,headers={'Content-Type':'application/json'})

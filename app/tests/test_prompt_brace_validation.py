@@ -25,6 +25,9 @@ from experimental_prompts import (
 )
 from routers import script as script_router
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -53,12 +56,13 @@ class PromptBraceValidationTests(unittest.TestCase):
         self.addCleanup(self.root.cleanup)
         self.path = Path(self.root.name, "config.json")
         self.path.write_text("{}", encoding="utf-8")
-        for patcher in (
-            patch.object(system, "CONFIG_PATH", str(self.path)),
-            patch.object(system, "project_manager", SimpleNamespace(reset_engine=lambda: None, engine=None)),
-        ):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        config_ctx = patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats),
+                                  "CONFIG_PATH", str(self.path))
+        config_ctx.__enter__()
+        self.addCleanup(config_ctx.__exit__, None, None, None)
+        patcher = patch.object(system, "project_manager", SimpleNamespace(reset_engine=lambda: None, engine=None))
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.client = TestClient(self.app)
 
     def test_json_example_is_refused_by_save_endpoint_naming_step_and_preset(self):

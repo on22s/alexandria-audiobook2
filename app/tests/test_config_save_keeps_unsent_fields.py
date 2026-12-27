@@ -7,6 +7,10 @@ import unittest
 from unittest.mock import patch
 
 import routers.system as system_module
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 from config_settings import AppConfig
 
 
@@ -23,7 +27,7 @@ def _saved_config(tmp, generation, tts=None):
 class KeepUnsentFieldsTests(unittest.TestCase):
     def _save(self, tmp, payload):
         path = os.path.join(tmp, "config.json")
-        with patch.object(system_module, "CONFIG_PATH", path), \
+        with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
              patch.object(system_module.project_manager, "invalidate_config_cache"), \
              patch.object(system_module.project_manager, "engine", None):
             asyncio.run(system_module.save_config(AppConfig.model_validate(payload)))
@@ -123,7 +127,7 @@ class AttributionPresetSaveTests(unittest.TestCase):
 
     def _save(self, tmp, payload):
         path = os.path.join(tmp, "config.json")
-        with patch.object(system_module, "CONFIG_PATH", path), \
+        with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
              patch.object(system_module.project_manager, "invalidate_config_cache"), \
              patch.object(system_module.project_manager, "engine", None):
             asyncio.run(system_module.save_config(AppConfig.model_validate(payload)))

@@ -35,7 +35,10 @@ from pydub import AudioSegment
 import core
 import project
 import readalong_export
+import talhand_export_builders
+import talhand_retained_source
 import three_pass_generate as tp
+from tests.refactor_patch_helpers import patch_family
 from epub_readaloud import (
     build_epub_readaloud,
     get_spoken_text,
@@ -981,7 +984,7 @@ class SavedScriptNormalizationWriterTests(unittest.TestCase):
         # Only the saved-book retained-EPUB walk and the published-selection
         # gate are stubbed; the real export still reads and validates the
         # companion, assembles audio, maps rows and writes the EPUB.
-        with patch.object(readalong_export, "_locate_retained_epub",
+        with patch.object(talhand_export_builders, "_locate_retained_epub",
                           lambda *args, **kwargs: (epub, str(script_path))), \
              patch("script_selection_binding.require_published_selection",
                    lambda *args, **kwargs: None), \
@@ -1156,7 +1159,7 @@ class SavedScriptNormalizationWriterTests(unittest.TestCase):
         # crash the rewrite if the call depth changed. The reader refuses a
         # document deeper than its fixed limit instead, whatever the stack.
         _repeated, _epub, changes, entries = self._read_repro_book()
-        limit = readalong_export._MAX_JSON_DOCUMENT_DEPTH
+        limit = talhand_retained_source._MAX_JSON_DOCUMENT_DEPTH
         with tempfile.TemporaryDirectory() as tmp:
             scripts_dir = Path(tmp)
             script_path, _saved = _write_saved_book_with_records(
@@ -1902,7 +1905,8 @@ class ReadaloudNormalizationPersistenceTests(unittest.TestCase):
                               str(root / "voice_config.json")), \
                  patch.object(scripts_library, "_saved_book_strip_front_matter",
                               new=lambda *args, **kwargs: False), \
-                 patch.object(readalong_export, "get_recorded_source_normalizations", spy):
+                 patch_family((readalong_export, talhand_retained_source, talhand_export_builders),
+                              "get_recorded_source_normalizations", spy):
                 result = scripts_library._save_script_sync(req)
             self.assertEqual("saved", result["status"])
             self.assertEqual([False], calls)

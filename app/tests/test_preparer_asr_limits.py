@@ -16,6 +16,8 @@ from unittest.mock import DEFAULT, patch
 import numpy as np
 import soundfile as sf
 import alexandria_preparer_rocm_compatible as preparer
+import zanoba_preparer_runtime
+import zanoba_preparer_transcription
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -167,11 +169,11 @@ class PreparerAsrLimitTests(unittest.TestCase):
                         if name!=selected:raise RuntimeError('fixture backend failed')
                         return ([{'word':'hello','start':0.0,'end':1.0}],'en')
                     return transcribe
-                with patch.object(preparer,'TRANSFORMERS_WHISPER_AVAILABLE',True), \
-                     patch.object(preparer,'WHISPER_CPP_AVAILABLE',True),patch.object(preparer,'WHISPERX_AVAILABLE',True), \
-                     patch.object(preparer,'transcribe_with_wav2vec2',side_effect=provider('primary')), \
-                     patch.object(preparer,'transcribe_with_whisper_cpp',side_effect=provider('cpp')), \
-                     patch.object(preparer,'transcribe_with_whisperx_cpu',side_effect=provider('whisperx')):
+                with patch.object(zanoba_preparer_runtime,'TRANSFORMERS_WHISPER_AVAILABLE',True), \
+                     patch.object(zanoba_preparer_runtime,'WHISPER_CPP_AVAILABLE',True),patch.object(zanoba_preparer_runtime,'WHISPERX_AVAILABLE',True), \
+                     patch.object(zanoba_preparer_transcription,'transcribe_with_wav2vec2',side_effect=provider('primary')), \
+                     patch.object(zanoba_preparer_transcription,'transcribe_with_whisper_cpp',side_effect=provider('cpp')), \
+                     patch.object(zanoba_preparer_transcription,'transcribe_with_whisperx_cpu',side_effect=provider('whisperx')):
                     words,language=preparer.choose_and_transcribe(audio,'cpu','en',limit=1)
                 self.assertEqual('en',language);self.assertEqual('hello',words[0]['word'])
                 self.assertTrue(observed)
@@ -182,7 +184,7 @@ class PreparerAsrLimitTests(unittest.TestCase):
         for limit,wanted in ((None,80),(1,30),(2,57),(3,80)):
             self.assertEqual(wanted*16000,preparer.get_asr_sample_count(80*16000,16000,limit))
         for limit in (0,-1,True,1.5):
-            with self.subTest(limit=limit),patch.object(preparer,'transcribe_with_wav2vec2') as backend:
+            with self.subTest(limit=limit),patch.object(zanoba_preparer_transcription,'transcribe_with_wav2vec2') as backend:
                 with self.assertRaises(ValueError):preparer.choose_and_transcribe(np.zeros(16000),'cpu','en',limit)
                 backend.assert_not_called()
             with self.subTest(direct=limit),self.assertRaises(ValueError):
@@ -218,20 +220,25 @@ class PreparerAsrLimitTests(unittest.TestCase):
                 existing_handlers=list(preparer.logger.handlers)
                 try:
                     os.chdir(root)
-                    with patch.object(sys,'argv',argv),patch.object(preparer,'acquire_run_lock',side_effect=acquire), \
-                         patch.object(preparer,'_lazy_import_torch'),patch.object(preparer,'resolve_cuda_device',return_value='cpu'), \
-                         patch.multiple(preparer,log_torch_info=DEFAULT,log_gpu_stats=DEFAULT,warn_if_audio_is_cut=DEFAULT) as mocks, \
-                         patch.object(preparer,'validate_inputs',return_value=90.0),patch.object(preparer,'clear_vram'), \
-                         patch.object(preparer,'_lazy_import_librosa',return_value=SimpleNamespace(
-                             load=lambda path,**kwargs:sf.read(path,dtype='float32'),resample=resample)), \
-                         patch.object(preparer,'detect_speaker_count',side_effect=detect), \
-                         patch.object(preparer,'diarize_audio',side_effect=diarize), \
-                         patch.object(preparer,'TRANSFORMERS_WHISPER_AVAILABLE',True), \
-                         patch.object(preparer,'WHISPER_CPP_AVAILABLE',True), \
-                         patch.object(preparer,'get_missing_speaker_packages',return_value=[]), \
-                         patch.object(preparer,'transcribe_with_wav2vec2',side_effect=primary), \
-                         patch.object(preparer,'transcribe_with_whisper_cpp',side_effect=fallback), \
-                         contextlib.redirect_stdout(io.StringIO()):
+                    with contextlib.ExitStack() as stack:
+                        stack.enter_context(patch.object(sys,'argv',argv))
+                        stack.enter_context(patch.object(preparer,'acquire_run_lock',side_effect=acquire))
+                        stack.enter_context(patch.object(zanoba_preparer_runtime,'_lazy_import_torch'))
+                        stack.enter_context(patch.object(zanoba_preparer_runtime,'resolve_cuda_device',return_value='cpu'))
+                        stack.enter_context(patch.multiple(zanoba_preparer_runtime,log_torch_info=DEFAULT,log_gpu_stats=DEFAULT))
+                        mocks=stack.enter_context(patch.multiple(preparer,warn_if_audio_is_cut=DEFAULT))
+                        stack.enter_context(patch.object(preparer,'validate_inputs',return_value=90.0))
+                        stack.enter_context(patch.object(zanoba_preparer_runtime,'clear_vram'))
+                        stack.enter_context(patch.object(zanoba_preparer_runtime,'_lazy_import_librosa',return_value=SimpleNamespace(
+                            load=lambda path,**kwargs:sf.read(path,dtype='float32'),resample=resample)))
+                        stack.enter_context(patch.object(preparer,'detect_speaker_count',side_effect=detect))
+                        stack.enter_context(patch.object(preparer,'diarize_audio',side_effect=diarize))
+                        stack.enter_context(patch.object(zanoba_preparer_runtime,'TRANSFORMERS_WHISPER_AVAILABLE',True))
+                        stack.enter_context(patch.object(zanoba_preparer_runtime,'WHISPER_CPP_AVAILABLE',True))
+                        stack.enter_context(patch.object(zanoba_preparer_transcription,'get_missing_speaker_packages',return_value=[]))
+                        stack.enter_context(patch.object(zanoba_preparer_transcription,'transcribe_with_wav2vec2',side_effect=primary))
+                        stack.enter_context(patch.object(zanoba_preparer_transcription,'transcribe_with_whisper_cpp',side_effect=fallback))
+                        stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                         self.assertEqual(0,preparer.main())
                 finally:
                     os.chdir(previous)
@@ -274,14 +281,14 @@ class WhisperCppWatchdogAndImportTests(unittest.TestCase):
             holder["proc"] = proc
             return proc
 
-        with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
-                patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
+        with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_BIN", "/bin/whisper"), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_MODEL", "/models/small"), \
                 patch.object(preparer.sf, "write"), \
-                patch.object(preparer, "threading", clock.threading), \
-                patch.object(preparer, "time", clock.time), \
-                patch.object(preparer, "start_owned_subprocess", side_effect=fake_start), \
-                patch.object(preparer, "stop_owned_subprocess", side_effect=lambda p, **k: p.stop(p, **k)):
+                patch.object(zanoba_preparer_transcription, "threading", clock.threading), \
+                patch.object(zanoba_preparer_transcription, "time", clock.time), \
+                patch.object(zanoba_preparer_transcription, "start_owned_subprocess", side_effect=fake_start), \
+                patch.object(zanoba_preparer_transcription, "stop_owned_subprocess", side_effect=lambda p, **k: p.stop(p, **k)):
             words, language = preparer.transcribe_with_whisper_cpp(_DurationOnlyAudio(2 * 3600), "en")
 
         self.assertEqual("en", language)
@@ -311,12 +318,12 @@ class WhisperCppWatchdogAndImportTests(unittest.TestCase):
                     **kwargs,
                 )
 
-            with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                    patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
-                    patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
-                    patch.object(preparer, "WHISPER_CPP_SILENCE_LIMIT_SECONDS", 0.35), \
-                    patch.object(preparer, "WHISPER_CPP_WATCHDOG_INTERVAL_SECONDS", 0.05), \
-                    patch.object(preparer, "start_owned_subprocess", side_effect=launch):
+            with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                    patch.object(zanoba_preparer_runtime, "WHISPER_CPP_BIN", "/bin/whisper"), \
+                    patch.object(zanoba_preparer_runtime, "WHISPER_CPP_MODEL", "/models/small"), \
+                    patch.object(zanoba_preparer_transcription, "WHISPER_CPP_SILENCE_LIMIT_SECONDS", 0.35), \
+                    patch.object(zanoba_preparer_transcription, "WHISPER_CPP_WATCHDOG_INTERVAL_SECONDS", 0.05), \
+                    patch.object(zanoba_preparer_transcription, "start_owned_subprocess", side_effect=launch):
                 with self.assertRaises(subprocess.TimeoutExpired) as caught:
                     preparer.transcribe_with_whisper_cpp(np.zeros(16000, dtype=np.float32), "en")
 
@@ -351,14 +358,14 @@ class WhisperCppWatchdogAndImportTests(unittest.TestCase):
             holder["proc"] = proc
             return proc
 
-        with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
-                patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
+        with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_BIN", "/bin/whisper"), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_MODEL", "/models/small"), \
                 patch.object(preparer.sf, "write"), \
-                patch.object(preparer, "threading", clock.threading), \
-                patch.object(preparer, "time", clock.time), \
-                patch.object(preparer, "start_owned_subprocess", side_effect=fake_start), \
-                patch.object(preparer, "stop_owned_subprocess", side_effect=lambda p, **k: p.stop(p, **k)):
+                patch.object(zanoba_preparer_transcription, "threading", clock.threading), \
+                patch.object(zanoba_preparer_transcription, "time", clock.time), \
+                patch.object(zanoba_preparer_transcription, "start_owned_subprocess", side_effect=fake_start), \
+                patch.object(zanoba_preparer_transcription, "stop_owned_subprocess", side_effect=lambda p, **k: p.stop(p, **k)):
             with self.assertRaises(subprocess.TimeoutExpired):
                 preparer.transcribe_with_whisper_cpp(_DurationOnlyAudio(3600), "en")
 
@@ -382,12 +389,12 @@ class WhisperCppWatchdogAndImportTests(unittest.TestCase):
         def launch(command, **kwargs):
             return real_start([sys.executable, "-u", "-c", script, *command[1:]], **kwargs)
 
-        with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
-                patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
-                patch.object(preparer, "WHISPER_CPP_SILENCE_LIMIT_SECONDS", 0.35), \
-                patch.object(preparer, "WHISPER_CPP_WATCHDOG_INTERVAL_SECONDS", 0.05), \
-                patch.object(preparer, "start_owned_subprocess", side_effect=launch):
+        with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_BIN", "/bin/whisper"), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_MODEL", "/models/small"), \
+                patch.object(zanoba_preparer_transcription, "WHISPER_CPP_SILENCE_LIMIT_SECONDS", 0.35), \
+                patch.object(zanoba_preparer_transcription, "WHISPER_CPP_WATCHDOG_INTERVAL_SECONDS", 0.05), \
+                patch.object(zanoba_preparer_transcription, "start_owned_subprocess", side_effect=launch):
             words, language = preparer.transcribe_with_whisper_cpp(np.zeros(1600, dtype=np.float32), "en")
 
         self.assertEqual("en", language)
@@ -430,10 +437,10 @@ class WhisperCppWatchdogAndImportTests(unittest.TestCase):
                     return interrupt_on_join(self_thread, timeout=timeout)
                 return orig_join(self_thread, timeout=timeout)
 
-            with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                    patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
-                    patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
-                    patch.object(preparer, "start_owned_subprocess", side_effect=launch), \
+            with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                    patch.object(zanoba_preparer_runtime, "WHISPER_CPP_BIN", "/bin/whisper"), \
+                    patch.object(zanoba_preparer_runtime, "WHISPER_CPP_MODEL", "/models/small"), \
+                    patch.object(zanoba_preparer_transcription, "start_owned_subprocess", side_effect=launch), \
                     patch.object(threading.Thread, "join", maybe_interrupt):
                 with self.assertRaises(KeyboardInterrupt):
                     preparer.transcribe_with_whisper_cpp(np.zeros(16000, dtype=np.float32), "en")
@@ -536,14 +543,14 @@ class WhisperCppWatchdogAndImportTests(unittest.TestCase):
             holder["proc"] = proc
             return proc
 
-        with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
-                patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
+        with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_BIN", "/bin/whisper"), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_MODEL", "/models/small"), \
                 patch.object(preparer.sf, "write"), \
-                patch.object(preparer, "threading", clock.threading), \
-                patch.object(preparer, "time", clock.time), \
-                patch.object(preparer, "start_owned_subprocess", side_effect=fake_start), \
-                patch.object(preparer, "stop_owned_subprocess", side_effect=lambda p, **k: p.stop(p, **k)):
+                patch.object(zanoba_preparer_transcription, "threading", clock.threading), \
+                patch.object(zanoba_preparer_transcription, "time", clock.time), \
+                patch.object(zanoba_preparer_transcription, "start_owned_subprocess", side_effect=fake_start), \
+                patch.object(zanoba_preparer_transcription, "stop_owned_subprocess", side_effect=lambda p, **k: p.stop(p, **k)):
             with self.assertRaises(subprocess.TimeoutExpired):
                 preparer.transcribe_with_whisper_cpp(_DurationOnlyAudio(3600), "en")
         self.assertIsNotNone(holder["proc"].stopped_at)
@@ -593,19 +600,19 @@ class WhisperCppWatchdogAndImportTests(unittest.TestCase):
         # Blank lines emitted periodically must still time out under the watchdog.
         clock = _SimulatedClock()
         steps = [(20 * 60, b"   \n") for _ in range(10)]
-        with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
-                patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
+        with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_BIN", "/bin/whisper"), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_MODEL", "/models/small"), \
                 patch.object(preparer.sf, "write"), \
-                patch.object(preparer, "threading", clock.threading), \
-                patch.object(preparer, "time", clock.time), \
+                patch.object(zanoba_preparer_transcription, "threading", clock.threading), \
+                patch.object(zanoba_preparer_transcription, "time", clock.time), \
                 patch.object(
-                    preparer, "start_owned_subprocess",
+                    zanoba_preparer_transcription, "start_owned_subprocess",
                     side_effect=lambda cmd, **_k: _ScriptedWhisperProcess(
                         clock, steps, cmd[cmd.index("--output-file") + 1] + ".json", write_output=False
                     ),
                 ), \
-                patch.object(preparer, "stop_owned_subprocess", side_effect=lambda p, **k: p.stop(p, **k)):
+                patch.object(zanoba_preparer_transcription, "stop_owned_subprocess", side_effect=lambda p, **k: p.stop(p, **k)):
             with self.assertRaises(subprocess.TimeoutExpired):
                 preparer.transcribe_with_whisper_cpp(_DurationOnlyAudio(3600), "en")
 
@@ -645,13 +652,13 @@ class WhisperCppWatchdogAndImportTests(unittest.TestCase):
             "    time.sleep(0.05)\n"
         )
         real_start = preparer.start_owned_subprocess
-        with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
-                patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
-                patch.object(preparer, "WHISPER_CPP_SILENCE_LIMIT_SECONDS", 0.35), \
-                patch.object(preparer, "WHISPER_CPP_WATCHDOG_INTERVAL_SECONDS", 0.05), \
+        with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_BIN", "/bin/whisper"), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_MODEL", "/models/small"), \
+                patch.object(zanoba_preparer_transcription, "WHISPER_CPP_SILENCE_LIMIT_SECONDS", 0.35), \
+                patch.object(zanoba_preparer_transcription, "WHISPER_CPP_WATCHDOG_INTERVAL_SECONDS", 0.05), \
                 patch.object(
-                    preparer, "start_owned_subprocess",
+                    zanoba_preparer_transcription, "start_owned_subprocess",
                     side_effect=lambda cmd, **kw: real_start(
                         [sys.executable, "-u", "-c", script, *cmd[1:]], **kw
                     ),
@@ -680,18 +687,18 @@ class WhisperCppWatchdogAndImportTests(unittest.TestCase):
             if join_calls[0] == 2:
                 time.sleep(0.5)
 
-        with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
-                patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
-                patch.object(preparer, "WHISPER_CPP_SILENCE_LIMIT_SECONDS", 0.35), \
-                patch.object(preparer, "WHISPER_CPP_WATCHDOG_INTERVAL_SECONDS", 0.05), \
+        with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_BIN", "/bin/whisper"), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_MODEL", "/models/small"), \
+                patch.object(zanoba_preparer_transcription, "WHISPER_CPP_SILENCE_LIMIT_SECONDS", 0.35), \
+                patch.object(zanoba_preparer_transcription, "WHISPER_CPP_WATCHDOG_INTERVAL_SECONDS", 0.05), \
                 patch.object(
-                    preparer, "start_owned_subprocess",
+                    zanoba_preparer_transcription, "start_owned_subprocess",
                     side_effect=lambda cmd, **kw: real_start(
                         [sys.executable, "-u", "-c", clean_script, *cmd[1:]], **kw
                     ),
                 ), \
-                patch.object(preparer, "_join_thread_interruptible", side_effect=delayed_join):
+                patch.object(zanoba_preparer_transcription, "_join_thread_interruptible", side_effect=delayed_join):
             words, lang = preparer.transcribe_with_whisper_cpp(np.zeros(1600, dtype=np.float32), "en")
         self.assertEqual("en", lang)
         self.assertEqual([{"word": "done", "start": 0.0, "end": 0.1}], words)
@@ -710,13 +717,13 @@ class WhisperCppWatchdogAndImportTests(unittest.TestCase):
                 "    'transcription': [{'text': 'ok', 'offsets': {'from': 0, 'to': 100}}],\n"
                 "}))\n"
             )
-            with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                    patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
-                    patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
-                    patch.object(preparer, "WHISPER_CPP_SILENCE_LIMIT_SECONDS", 0.35), \
-                    patch.object(preparer, "WHISPER_CPP_WATCHDOG_INTERVAL_SECONDS", 0.05), \
+            with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                    patch.object(zanoba_preparer_runtime, "WHISPER_CPP_BIN", "/bin/whisper"), \
+                    patch.object(zanoba_preparer_runtime, "WHISPER_CPP_MODEL", "/models/small"), \
+                    patch.object(zanoba_preparer_transcription, "WHISPER_CPP_SILENCE_LIMIT_SECONDS", 0.35), \
+                    patch.object(zanoba_preparer_transcription, "WHISPER_CPP_WATCHDOG_INTERVAL_SECONDS", 0.05), \
                     patch.object(
-                        preparer, "start_owned_subprocess",
+                        zanoba_preparer_transcription, "start_owned_subprocess",
                         side_effect=lambda cmd, **kw: real_start(
                             [sys.executable, "-u", "-c", gc_script, str(gc_pid_file), *cmd[1:]], **kw
                         ),
@@ -745,10 +752,10 @@ class WhisperCppWatchdogAndImportTests(unittest.TestCase):
             poll=lambda: 3,
             wait=lambda timeout=None: 3,
         )
-        with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
-                patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
-                patch.object(preparer, "start_owned_subprocess", return_value=failed):
+        with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_BIN", "/bin/whisper"), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_MODEL", "/models/small"), \
+                patch.object(zanoba_preparer_transcription, "start_owned_subprocess", return_value=failed):
             with self.assertRaises(RuntimeError) as caught:
                 preparer.transcribe_with_whisper_cpp(np.zeros(1600, dtype=np.float32), "en")
         self.assertIn("exited with code 3", str(caught.exception))
@@ -764,19 +771,19 @@ class WhisperCppWatchdogAndImportTests(unittest.TestCase):
             watchdog_calls.append(kwargs)
             proc.stop(proc, **kwargs)
 
-        with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
-                patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
+        with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_BIN", "/bin/whisper"), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_MODEL", "/models/small"), \
                 patch.object(preparer.sf, "write"), \
-                patch.object(preparer, "threading", clock.threading), \
-                patch.object(preparer, "time", clock.time), \
+                patch.object(zanoba_preparer_transcription, "threading", clock.threading), \
+                patch.object(zanoba_preparer_transcription, "time", clock.time), \
                 patch.object(
-                    preparer, "start_owned_subprocess",
+                    zanoba_preparer_transcription, "start_owned_subprocess",
                     side_effect=lambda cmd, **_k: _ScriptedWhisperProcess(
                         clock, [(2 * 3600, b"")], cmd[cmd.index("--output-file") + 1] + ".json", write_output=False
                     ),
                 ), \
-                patch.object(preparer, "stop_owned_subprocess", side_effect=record_watchdog_stop):
+                patch.object(zanoba_preparer_transcription, "stop_owned_subprocess", side_effect=record_watchdog_stop):
             with self.assertRaises(subprocess.TimeoutExpired):
                 preparer.transcribe_with_whisper_cpp(_DurationOnlyAudio(3600), "en")
 
@@ -798,12 +805,12 @@ class WhisperCppWatchdogAndImportTests(unittest.TestCase):
             cancel_calls.append(kwargs)
             fake_proc.returncode = -2
 
-        with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
-                patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
-                patch.object(preparer, "start_owned_subprocess", return_value=fake_proc), \
-                patch.object(preparer, "stop_owned_subprocess", side_effect=record_cancel_stop), \
-                patch.object(preparer, "_join_thread_interruptible", side_effect=KeyboardInterrupt("cancelled")):
+        with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_BIN", "/bin/whisper"), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_MODEL", "/models/small"), \
+                patch.object(zanoba_preparer_transcription, "start_owned_subprocess", return_value=fake_proc), \
+                patch.object(zanoba_preparer_transcription, "stop_owned_subprocess", side_effect=record_cancel_stop), \
+                patch.object(zanoba_preparer_transcription, "_join_thread_interruptible", side_effect=KeyboardInterrupt("cancelled")):
             with self.assertRaises(KeyboardInterrupt):
                 preparer.transcribe_with_whisper_cpp(np.zeros(1600, dtype=np.float32), "en")
 

@@ -17,6 +17,8 @@ import tests.hypothesis_profile  # noqa: F401 - selects the bounded profile
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import alexandria_preparer_rocm_compatible as preparer
+import zanoba_preparer_runtime
+import zanoba_preparer_transcription
 
 
 # Times are sixteenths of a second: exact as floats, and one step is more than
@@ -171,14 +173,14 @@ class WordSegmentValidationTests(unittest.TestCase):
         invalid = [{"word": "bad", "start": 0.5, "end": 0.5}]
         valid = [{"word": "good", "start": 0.1, "end": 0.4}]
 
-        with patch.object(preparer, "TRANSFORMERS_WHISPER_AVAILABLE", True), \
-                patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                patch.object(preparer, "WHISPERX_AVAILABLE", True), \
-                patch.object(preparer, "transcribe_with_wav2vec2",
+        with patch.object(zanoba_preparer_runtime, "TRANSFORMERS_WHISPER_AVAILABLE", True), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                patch.object(zanoba_preparer_runtime, "WHISPERX_AVAILABLE", True), \
+                patch.object(zanoba_preparer_transcription, "transcribe_with_wav2vec2",
                              return_value=(invalid, "en")) as primary, \
-                patch.object(preparer, "transcribe_with_whisper_cpp",
+                patch.object(zanoba_preparer_transcription, "transcribe_with_whisper_cpp",
                              return_value=(valid, "en")) as fallback, \
-                patch.object(preparer, "transcribe_with_whisperx_cpu") as final:
+                patch.object(zanoba_preparer_transcription, "transcribe_with_whisperx_cpu") as final:
             words, language = preparer.choose_and_transcribe(
                 audio, "cuda", "en")
 
@@ -225,10 +227,10 @@ class WhisperCppTests(unittest.TestCase):
                 "stderr": io.StringIO(""), "poll": lambda self: 0,
                 "wait": lambda self, timeout=None: 0})()
 
-        with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
-                patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
-                patch.object(preparer, "start_owned_subprocess",
+        with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_BIN", "/bin/whisper"), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_MODEL", "/models/small"), \
+                patch.object(zanoba_preparer_transcription, "start_owned_subprocess",
                              side_effect=fake_start) as run:
             words, language = preparer.transcribe_with_whisper_cpp(
                 np.zeros(16000, dtype=np.float32))
@@ -246,17 +248,17 @@ class WhisperCppTests(unittest.TestCase):
             "pid": 1, "returncode": 9, "stdout": io.StringIO(""),
             "stderr": io.StringIO("GPU failed"), "poll": lambda self: 9,
             "wait": lambda self, timeout=None: 9})()
-        with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
-                patch.object(preparer, "WHISPER_CPP_BIN", "/bin/whisper"), \
-                patch.object(preparer, "WHISPER_CPP_MODEL", "/models/small"), \
-                patch.object(preparer, "start_owned_subprocess",
+        with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_BIN", "/bin/whisper"), \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_MODEL", "/models/small"), \
+                patch.object(zanoba_preparer_transcription, "start_owned_subprocess",
                              return_value=failed), \
                 self.assertRaisesRegex(RuntimeError, "GPU failed"):
             preparer.transcribe_with_whisper_cpp(
                 np.zeros(16000, dtype=np.float32))
 
     def test_english_only_model_rejects_other_languages(self):
-        with patch.object(preparer, "WHISPER_CPP_AVAILABLE", True), \
+        with patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True), \
                 patch.dict(os.environ, ALEXANDRIA_WHISPER_CPP_MODEL="/models/small"), \
                 self.assertRaisesRegex(ValueError, "only supports English"):
             preparer.transcribe_with_whisper_cpp(

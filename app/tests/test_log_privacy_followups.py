@@ -34,6 +34,11 @@ import tts
 from project import GENERATION_INPUTS_CHANGED
 from review_startup import _LOG_TOKEN, get_path_free_text, get_path_free_traceback, get_safe_error
 from routers import editor, preparer, system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+import julie_llm_diagnostics
+from tests.refactor_patch_helpers import patch_family
 from tests import test_private_task_logs
 from validation_reporting import get_text_fingerprint
 
@@ -1689,9 +1694,9 @@ class RouteRedactionTests(unittest.TestCase):
                 state = {'lmstudio_optimize': {'running': False, 'cancel': False, 'logs': []}}
                 stack.enter_context(patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(root)}))
                 stack.enter_context(patch.object(core, 'API_LOG_DIR', str(log_dir)))
-                stack.enter_context(patch.object(system, 'API_LOG_DIR', str(log_dir)))
-                stack.enter_context(patch.object(system, 'load_app_config', return_value=cfg))
-                stack.enter_context(patch.object(system, 'get_active_llm_config', return_value=cfg['llm_remote']))
+                stack.enter_context(patch.object(julie_llm_diagnostics, 'API_LOG_DIR', str(log_dir)))
+                stack.enter_context(patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'load_app_config', return_value=cfg))
+                stack.enter_context(patch_family((system, julie_config_secrets), 'get_active_llm_config', return_value=cfg['llm_remote']))
                 stack.enter_context(patch.object(system, 'get_current_status', return_value=ownership))
                 stack.enter_context(patch.object(system, 'is_remote_llm', return_value=True))
                 stack.enter_context(patch.object(system, 'apply_remote_lmstudio_settings',
@@ -1748,7 +1753,7 @@ class RouteRedactionTests(unittest.TestCase):
                 self.assertIn(expected_excerpt, task_text)
                 if expected_category == 'ssh_exit_1':
                     self.assertNotIn(oversized_tail, task_text)
-                    self.assertLessEqual(len(task_text), system._OPTIMIZE_STDERR_MAX_CHARS + 256)
+                    self.assertLessEqual(len(task_text), julie_llm_diagnostics._OPTIMIZE_STDERR_MAX_CHARS + 256)
                 elif expected_excerpt == 'Permission denied':
                     self.assertIn('lms', task_text)
                 for secret in ('zq7host.invalid', 'Zq7', '/srv/', ssh_alias, ssh_alias.upper()):
@@ -1791,9 +1796,9 @@ class RouteRedactionTests(unittest.TestCase):
                 state = {'lmstudio_optimize': {'running': False, 'cancel': False, 'logs': []}}
                 stack.enter_context(patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(root)}))
                 stack.enter_context(patch.object(core, 'API_LOG_DIR', str(log_dir)))
-                stack.enter_context(patch.object(system, 'API_LOG_DIR', str(log_dir)))
-                stack.enter_context(patch.object(system, 'load_app_config', return_value=cfg))
-                stack.enter_context(patch.object(system, 'get_active_llm_config', return_value=cfg['llm_local']))
+                stack.enter_context(patch.object(julie_llm_diagnostics, 'API_LOG_DIR', str(log_dir)))
+                stack.enter_context(patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'load_app_config', return_value=cfg))
+                stack.enter_context(patch_family((system, julie_config_secrets), 'get_active_llm_config', return_value=cfg['llm_local']))
                 stack.enter_context(patch.object(system, 'get_current_status', return_value=ownership))
                 stack.enter_context(patch.object(system, 'is_remote_llm', return_value=False))
                 stack.enter_context(patch.object(system, 'apply_lmstudio_settings',

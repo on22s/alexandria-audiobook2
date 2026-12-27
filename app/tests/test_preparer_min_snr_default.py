@@ -22,6 +22,9 @@ import alexandria_run_manifest as run_manifest
 from routers.preparer import PreparerQualityConfig
 from tests.test_preparer_kept_work import GOOD, LATE, KeptWorkCase
 from tests.test_preparer_run_state import preparer
+from tests.refactor_patch_helpers import patch_family
+import zanoba_preparer_audio
+import zanoba_preparer_runtime
 
 GOES_ON = "goes on with --min-snr 15"
 
@@ -67,7 +70,7 @@ class MinSnrCase(KeptWorkCase):
             lock = run_manifest.acquire_run_lock((folder or self.folder) / "dataset_temp")  # The phase closes it.
             environment = {run_manifest.LOCK_ENV: str(lock)}
         with patch.dict(os.environ, environment), patch.object(preparer, "annotate_chunks", annotate), \
-                patch.object(preparer, "_wav_overflow_info", return_value=(True, 1, 0)), \
+                patch_family((zanoba_preparer_audio, preparer), "_wav_overflow_info", return_value=(True, 1, 0)), \
                 patch.object(preparer, "_ffmpeg_decode_to_wav",
                              lambda _source, target, *_a, **_k: Path(target).write_bytes(b"scratch")):
             self.assertEqual("annotated", self.run_preparer(arguments, folder=folder), self.log)
@@ -217,7 +220,7 @@ class MinSnrDefaultTests(MinSnrCase):
 
     def test_a_new_transcription_alone_and_its_annotation_use_the_new_limit(self):
         self.stop_book(self.one, "clip at 15", "--min-snr", "15")
-        with patch.object(preparer, "_lazy_import_torch", side_effect=SystemExit("transcribing")):
+        with patch.object(zanoba_preparer_runtime, "_lazy_import_torch", side_effect=SystemExit("transcribing")):
             self.assertEqual("transcribing", self.run_alone(self.one, "--phase", "asr"))
         saved = run_manifest.get_manifest(self.folder / "dataset_temp")
         self.assertEqual(25, saved["identity"]["options"]["min_snr"])

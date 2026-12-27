@@ -10,6 +10,10 @@ import unittest
 from unittest.mock import Mock, patch
 import core
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 from synthesis_settings import get_synthesis_window_settings
 from task_ownership import acquire_task_lease, TaskOwnershipBusy
 from tests import test_occurrence_pronunciation_panel as panel_fixtures
@@ -21,8 +25,10 @@ class SynthesisWindowSettingsAdmissionTests(unittest.TestCase):
     def setUp(self):
         panel_fixtures.OccurrencePanelTests.setUp(self)
         self.client.app.include_router(system.router)
-        for name, value in (('CONFIG_PATH', self.pm.config_path), ('project_manager', self.pm)):
-            active = patch.object(system, name, value); active.start(); self.addCleanup(active.stop)
+        config_ctx = patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats),
+                                  'CONFIG_PATH', self.pm.config_path)
+        config_ctx.__enter__(); self.addCleanup(config_ctx.__exit__, None, None, None)
+        active = patch.object(system, 'project_manager', self.pm); active.start(); self.addCleanup(active.stop)
 
     def policy(self, chars=20, enabled=True):
         return get_synthesis_window_settings({'enabled': enabled, 'budgets': {'local.custom': {'max_chars': chars}}})
@@ -114,7 +120,7 @@ class SynthesisWindowSettingsAdmissionTests(unittest.TestCase):
     def test_config_write_failure_keeps_cached_engine_and_releases_admission(self):
         self.store(self.policy()); engine = self.engine(self.policy()); self.pm.engine = engine
         config = Path(self.pm.config_path).read_bytes(); rows = self.pm.get_saved_chunks()
-        with patch.object(system, 'atomic_json_write', side_effect=OSError('synthetic disk failure')):
+        with patch.object(julie_config_validation, 'atomic_json_write', side_effect=OSError('synthetic disk failure')):
             result = self.save(self.policy(30))
         self.assertEqual(409, result.status_code, result.text); self.assertEqual(config, Path(self.pm.config_path).read_bytes())
         self.assertEqual(rows, self.pm.get_saved_chunks()); self.assertIs(engine, self.pm.engine); engine.close_external.assert_not_called()

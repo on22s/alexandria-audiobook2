@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import linia_token_windows
 import qwen_align as qa
 import qwen_runtime as qr
 from tests.test_readalong_qwen import _CaptureTasks, _FixtureMixin
@@ -86,6 +87,7 @@ class FinalGpuLeaseTests(_FixtureMixin):
 
     def test_builder_forwards_captured_worker_environment(self):
         import readalong_export as export
+        import talhand_export_builders
 
         tmp = self._mkdtmp()
         _editor, manager = self._fixture(tmp)
@@ -102,7 +104,7 @@ class FinalGpuLeaseTests(_FixtureMixin):
             observed.append(kwargs)
             raise ValueError('controlled collect stop')
 
-        with patch.object(export, 'collect_aligned_rows', side_effect=collect):
+        with patch.object(talhand_export_builders, 'collect_aligned_rows', side_effect=collect):
             success, message = export.build_epub_export(manager, lambda: False, timing=timing)
         self.assertFalse(success)
         self.assertIn('controlled collect stop', message)
@@ -114,6 +116,7 @@ class FinalWorkerBridgeTests(unittest.TestCase):
     def test_collector_retains_distinct_gpu_and_task_descriptors(self):
         import core
         import readalong_export as export
+        import talhand_export_builders
         import subprocess_ownership as ownership
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -602,7 +605,7 @@ class FinalPunctuationPlannerTests(unittest.TestCase):
 
         # A C-level list copy at each lookup costs no extra Python comparisons.
         import bisect
-        with patch.object(qa, 'enumerate', enumerate_indexes, create=True), \
+        with patch.object(linia_token_windows, 'enumerate', enumerate_indexes, create=True), \
                 patch.object(bisect, 'bisect_left', wraps=bisect.bisect_left) as lookup:
             windows = qa.get_aligner_windows(60.0, sentences, text=text)
         self.assertGreater(lookup.call_count, 1)
@@ -635,7 +638,7 @@ class FinalPunctuationPlannerTests(unittest.TestCase):
                 return local
 
             def tracer(frame, event, arg):
-                if frame.f_code.co_filename != qa.__file__:
+                if frame.f_code.co_filename != linia_token_windows.__file__:
                     return None
                 frame.f_trace_opcodes = True
                 return local

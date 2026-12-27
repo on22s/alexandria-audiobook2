@@ -9,6 +9,9 @@ from unittest.mock import patch
 import numpy as np
 import soundfile as sf
 from tests import test_preparer_run_state as support
+from tests.refactor_patch_helpers import patch_family
+import zanoba_preparer_annotation
+import zanoba_preparer_runtime
 
 p = support.preparer
 
@@ -30,7 +33,7 @@ class PreparerBatchEtaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             os.chdir(tmp)
             try:
-                with patch.object(p, 'ensure_run_manifest'), patch.object(p, '_load_llm', return_value=SimpleNamespace(create_chat_completion=complete)), patch.object(p, 'log_gpu_stats') as gpu, patch.object(p, 'clear_vram'), patch.object(p, '_calculate_chunk_snr', side_effect=snr), patch.object(p.time, 'monotonic', side_effect=lambda: now[0]), self.assertLogs('alexandria', 'DEBUG') as logs:
+                with patch_family((zanoba_preparer_annotation, p), 'ensure_run_manifest'), patch.object(zanoba_preparer_annotation, '_load_llm', return_value=SimpleNamespace(create_chat_completion=complete)), patch.object(zanoba_preparer_runtime, 'log_gpu_stats') as gpu, patch.object(zanoba_preparer_runtime, 'clear_vram'), patch.object(zanoba_preparer_annotation, '_calculate_chunk_snr', side_effect=snr), patch.object(p.time, 'monotonic', side_effect=lambda: now[0]), self.assertLogs('alexandria', 'DEBUG') as logs:
                     rows = p.annotate_chunks(words, 'fixture.gguf', 1, samples,
                         batch_size=3, min_chunk_duration=1, run_identity={'test': 'eta'})
                 saved = [json.loads(line) for line in Path('dataset_temp/metadata.jsonl').read_text().splitlines()]

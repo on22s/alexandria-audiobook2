@@ -22,8 +22,9 @@ from english_noun_heads import (DEPICTION_OBJECT_NOUNS as _DEPICTION_OBJECT_NOUN
 from recall_core import tokens, ngrams, counter_recall
 from quotation_style import (BookMarks, Doubt, get_book_style, get_plain_copy, get_reply_reading, get_saved_reading,
                              has_style_opener, is_apostrophe_style, QUOTATION_STYLE_KEY)
+from linia_sentence_boundaries import _SENTENCE_STARTERS
 from qwen_align import (CLOSERS as _SENTENCE_CLOSERS, DOTTED_TITLE_PREFIXES,
-                        TERMINATORS as _SENTENCE_TERMINATORS, _SENTENCE_STARTERS,
+                        TERMINATORS as _SENTENCE_TERMINATORS,
                         is_rank_name_join, split_sentences)
 from review_script import normalize_text
 from scene_breaks import is_scene_break_ornament

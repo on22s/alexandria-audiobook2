@@ -12,6 +12,10 @@ from unittest.mock import patch
 from fastapi import FastAPI
 import httpx
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 from utils import file_lock
 
 
@@ -66,8 +70,8 @@ class ConfigSaveConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             task = None
             engine = object()
             try:
-                with patch.object(system, "CONFIG_PATH", str(path)), \
-                     patch.object(system, "file_lock", side_effect=observed_lock), \
+                with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", str(path)), \
+                     patch_family((system, julie_config_validation), "file_lock", side_effect=observed_lock), \
                      patch.object(system.project_manager, "invalidate_config_cache") as invalidate, \
                      patch.object(system.project_manager, "engine", engine):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
@@ -114,8 +118,8 @@ class ConfigSaveConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             app = FastAPI()
             app.include_router(system.router)
             engine = object()
-            with patch.object(system, 'CONFIG_PATH', str(path)), \
-                 patch.object(system, 'atomic_json_write', side_effect=PermissionError('fixture publication denied')), \
+            with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', str(path)), \
+                 patch.object(julie_config_validation, 'atomic_json_write', side_effect=PermissionError('fixture publication denied')), \
                  patch.object(system.project_manager, 'invalidate_config_cache') as invalidate, \
                  patch.object(system.project_manager, 'engine', engine):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url='http://fixture') as client:
@@ -157,7 +161,7 @@ class ConfigEngineReloadTests(unittest.TestCase):
             before_payload = copy.deepcopy(payload)
             with patch.object(project.os.path,'getmtime',return_value=123), \
                  patch.object(project,'TTSEngine',side_effect=make_engine), \
-                 patch.object(system,'CONFIG_PATH',str(path)), \
+                 patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH',str(path)), \
                  patch.object(system,'project_manager',manager), \
                  TestClient(app) as client:
                 original_engine = manager.get_engine()

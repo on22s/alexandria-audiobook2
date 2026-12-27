@@ -26,22 +26,9 @@ alexandria_batch_processor.py	BLE001	1ee2723d3c53fcab	check_disk_space - Boundar
 alexandria_batch_processor.py	BLE001	b0f20dc220f3c950	get_gpu_stats - Boundary reports failure or records an unavailable result.
 alexandria_batch_processor.py	BLE001	ccb83bc2a2358ec1	process_file - Boundary reports failure or records an unavailable result.
 alexandria_compare.py	BLE001	3cc78a7c62ecd926	log_decision - Boundary reports failure or records an unavailable result.
-alexandria_preparer_rocm_compatible.py	B905	3c9d1fba48f0bb0d	Preserve zip truncation until input lengths are checked.
-alexandria_preparer_rocm_compatible.py	BLE001	9ebe77d0e73d594c	_annotate_batch - Boundary reports failure or records an unavailable result.
-alexandria_preparer_rocm_compatible.py	BLE001	dfc55aaa2a3bffb6	_sweep_orphan_wavs - Boundary reports failure or records an unavailable result.
-alexandria_preparer_rocm_compatible.py	BLE001	a6eba8e5e47691af	_wav_overflow_info - Preserve WAV overflow fallback. Review false negatives.
-alexandria_preparer_rocm_compatible.py	BLE001	32669225a5a2c853	annotate_chunks - Annotation failures count against the failure limit before text fallback.
-alexandria_preparer_rocm_compatible.py	BLE001	9a0c62f6d88d289e	annotate_chunks - Boundary reports failure or records an unavailable result.
-alexandria_preparer_rocm_compatible.py	BLE001	c82a81b105ab94cc	apply_annotation_batch - Annotation failures count against the failure limit before text fallback.
-alexandria_preparer_rocm_compatible.py	BLE001	42c41c0a0f92fc29 c6b48bddb11da5e9 7691e841ebab0ef4	choose_and_transcribe - Boundary reports failure or records an unavailable result.
-alexandria_preparer_rocm_compatible.py	BLE001	19011d5ad099e0e1	detect_speaker_count - Boundary reports failure or records an unavailable result.
-alexandria_preparer_rocm_compatible.py	BLE001	43ee0f7fce1d74f7	extract_metadata_for_naming - Boundary reports failure or records an unavailable result.
-alexandria_preparer_rocm_compatible.py	BLE001	37233ed094aae700 05a487269a9275d2	get_gpu_stats - Boundary reports failure or records an unavailable result.
 alexandria_preparer_rocm_compatible.py	BLE001	aa853fe32f7c5bd5	main - Best-effort cleanup preserves the primary outcome.
 alexandria_preparer_rocm_compatible.py	BLE001	69f23f928885427b 52ced1c712b95f63 87c73eac739b4bf7	main - Boundary reports failure or records an unavailable result.
 alexandria_preparer_rocm_compatible.py	BLE001	9db21293b1927180	validate_inputs - Boundary reports failure or records an unavailable result.
-alexandria_preparer_rocm_compatible.py	F821	6026789b55be0962	apply_annotation_batch calls _annotate_batch before annotate_chunks deletes the captured llm.
-alexandria_preparer_rocm_compatible.py	F821	d06807616a44c6f0	apply_annotation_batch uses llm for fallback before annotate_chunks deletes it.
 alexandria_preparer_rocm_compatible.py	S110	7c4a99582b096ae4	main - Best-effort cleanup preserves the primary outcome.
 app/attribution_adapter.py	B904	e7c9fca851464d6c 3591c5a482033771	Preserve exception chains and existing error reporting.
 app/attribution_prompt_variants.py	B905	7fd606fd3261397d 97f2c8d41d2c75c4 3b210f82c520efbc	Preserve zip truncation until input lengths are checked.
@@ -390,6 +377,10 @@ app/ghislaine_book_transaction_recovery.py	B905	ffe1af4feb055941 17ee972eb5c7aae
 app/ghislaine_book_workspace_cleanup.py	B905	ffe1af4feb055941 ea82f7e82d21e899 82e4478d02116842	Preserve zip truncation until input lengths are checked.
 app/gpu_progress.py	B905	3b02f4405de37831 5abf886d653afbd6	Preserve zip truncation until input lengths are checked.
 app/integration_corpus.py	BLE001	6a0eb31289f1282d	build_manifest - Boundary reports failure or records an unavailable result.
+app/julie_config_secrets.py	B904	89024b437ab8dde3	Preserve exception chains and existing error reporting.
+app/julie_gpu_stats.py	BLE001	ee00e38f50b79b9b f79b3e70be3120ff 05a487269a9275d2	get_gpu_stats - Boundary reports failure or records an unavailable result.
+app/julie_llm_diagnostics.py	BLE001	b93a7f55f90c8012 5f06b8d3cb100bfd	_run_llm_test - Boundary reports failure or records an unavailable result.
+app/linia_token_windows.py	B905	a648a9ba0578462f 8f253d190870602f	Preserve zip truncation until input lengths are checked.
 app/llm_bench.py	BLE001	bb85a7ea273a6f65	measure_throughput - Boundary reports failure or records an unavailable result.
 app/llm_provider.py	BLE001	18f0df707e15df91	close - Boundary reports failure or records an unavailable result.
 app/llm_provider.py	BLE001	bcf2e4dffbb85b9e	ensure_active_runtime_profile - Profile status includes the runtime error.
@@ -441,19 +432,11 @@ app/pronunciation.py	BLE001	4b18f5adaadc2206	ensure_pronunciation_snapshot - Bou
 app/quote_role_parser.py	BLE001	ac0aeaa69ba9ed02	_ensure_parser - Boundary reports failure or records an unavailable result.
 app/quote_role_parser.py	BLE001	0c6c9c6dd91beaa5	_get_lexicon - Missing parser evidence blocks the positive classification.
 app/quote_role_parser.py	BLE001	1df520c48ecb9842	is_quoted_noun_modifier - Missing parser evidence blocks the positive classification.
-app/qwen_align.py	B905	a648a9ba0578462f 8f253d190870602f	Preserve zip truncation until input lengths are checked.
 app/qwen_align_worker.py	B023	77b82eebd9e67dd4	Keep loop closure binding pending a lifetime review.
 app/qwen_align_worker.py	BLE001	6f973070bd4e2a06 d176283c3a0b78bb f401a27fee605c09	main - Boundary reports failure or records an unavailable result.
 app/qwen_align_worker.py	BLE001	6fdf71537e0c0dbd	main - Version metadata is optional.
 app/qwen_align_worker.py	S110	e62582b9a556fb71	main - Version metadata is optional.
 app/qwen_runtime.py	BLE001	4c12f35b2130f7df	_read_worker_error - Lookup returns unavailable. Preserve caller policy.
-app/readalong_export.py	B905	10df513cfc94cc84 93ed17ebdd096332 4b4f6056a19bc2a7	Preserve zip truncation until input lengths are checked.
-app/readalong_export.py	BLE001	e1f9a0c2c7b1642a	_get_word_cache_for_row - Preserve timing fallback. Review missing cache and live-row evidence.
-app/readalong_export.py	BLE001	6daabbfee25a231c	_live_index_map - Preserve timing fallback. Review missing cache and live-row evidence.
-app/readalong_export.py	BLE001	5564c0e5f97548e9	_resolve_word_runtime - Preserve timing fallback. Review missing cache and live-row evidence.
-app/readalong_export.py	BLE001	67b798ba38e3a44d	build_epub_export - Boundary reports failure or records an unavailable result.
-app/readalong_export.py	BLE001	5e97319ed7bcc9f6	build_sidecar_export - Boundary reports failure or records an unavailable result.
-app/readalong_export.py	BLE001	ecc4cb7745a9f2de	build_sidecar_export - Preserve timing fallback. Review missing cache and live-row evidence.
 app/recall_core.py	B905	e02befc0bca73684	Preserve zip truncation until input lengths are checked.
 app/reference_cleanup.py	BLE001	c2f0680da3bccf53 c2f0680da3bccf53	_verify_affine_candidate - Boundary reports failure or records an unavailable result.
 app/repair_source_encoding.py	B023	630d72d6ccbc4ca7 ff5a2838ec9865b5	Keep loop closure binding pending a lifetime review.
@@ -494,9 +477,6 @@ app/routers/script.py	S110	f43f41e116da20c3	upload_file - Best-effort cleanup pr
 app/routers/sound_design.py	B008	74e45a17890707b2	Preserve definition-time initialization.
 app/routers/speaker_review.py	BLE001	7befa14203c31386 475301b8f83dd222	_run_review - Boundary reports failure or records an unavailable result.
 app/routers/system.py	B008	8fff378c48c48ab4	Preserve definition-time initialization.
-app/routers/system.py	B904	89024b437ab8dde3	Preserve exception chains and existing error reporting.
-app/routers/system.py	BLE001	b93a7f55f90c8012 5f06b8d3cb100bfd	_run_llm_test - Boundary reports failure or records an unavailable result.
-app/routers/system.py	BLE001	ee00e38f50b79b9b f79b3e70be3120ff 05a487269a9275d2	get_gpu_stats - Boundary reports failure or records an unavailable result.
 app/routers/system.py	BLE001	bbbfe468337f1464	get_tts_diagnostics - Boundary reports failure or records an unavailable result.
 app/routers/system.py	BLE001	7429733ba1eeb731	get_tts_external_capabilities - Boundary reports failure or records an unavailable result.
 app/routers/system.py	BLE001	957f0545ec443869	llm_models - Boundary reports failure or records an unavailable result.
@@ -554,6 +534,14 @@ app/synthesis_recovery_serving.py	B009	6ad37ce05ca248e4	Preserve dynamic attribu
 app/take_metadata_pool.py	B007	f6aecfa9c178e493	Retain the existing loop unpacking.
 app/take_metadata_pool.py	B905	c84211bedb8dd7fb 548b4fefd3f4da4c	Preserve zip truncation until input lengths are checked.
 app/take_publication.py	B905	70d5a5ec424f2950	Preserve zip truncation until input lengths are checked.
+app/talhand_export_assembly.py	B905	10df513cfc94cc84 93ed17ebdd096332	Preserve zip truncation until input lengths are checked.
+app/talhand_export_assembly.py	BLE001	e1f9a0c2c7b1642a	_get_word_cache_for_row - Preserve timing fallback. Review missing cache and live-row evidence.
+app/talhand_export_assembly.py	BLE001	6daabbfee25a231c	_live_index_map - Preserve timing fallback. Review missing cache and live-row evidence.
+app/talhand_export_assembly.py	BLE001	5564c0e5f97548e9	_resolve_word_runtime - Preserve timing fallback. Review missing cache and live-row evidence.
+app/talhand_export_builders.py	B905	4b4f6056a19bc2a7	Preserve zip truncation until input lengths are checked.
+app/talhand_export_builders.py	BLE001	67b798ba38e3a44d	build_epub_export - Boundary reports failure or records an unavailable result.
+app/talhand_export_builders.py	BLE001	5e97319ed7bcc9f6	build_sidecar_export - Boundary reports failure or records an unavailable result.
+app/talhand_export_builders.py	BLE001	ecc4cb7745a9f2de	build_sidecar_export - Preserve timing fallback. Review missing cache and live-row evidence.
 app/tests/hypothesis_profile.py	B018	1dbee8ab67bb15b7 256d03200d4f0366	Review expression intent separately.
 app/tests/hypothesis_profile.py	BLE001	9c7d2173f2a17cae	_unreadable_modules - Boundary reports failure or records an unavailable result.
 app/tests/native_windows_cleanup_checks.py	B023	d7094da8c89e7095 ccb2629a5f445dcb a7d8c0aed67fe689 21c75a75eda3ba27 de9db949def27c99 4139366501972444 28b1f3e456f9c99e a08e307a6558eb43 073f03aa2e0f4b41 c3ac5aa93be632a9 75a7e3555d185725 050c1f231bcc5a18 af2bf86ead1c42a6 56bc02d18fcaf787	Keep loop closure binding pending a lifetime review.
@@ -1247,3 +1235,16 @@ tools/voice_lab/voice_profiler.py	BLE001	c4e5236252fa1a0c	get_ref_wav - Boundary
 tools/voice_lab/voice_profiler.py	BLE001	2cf73ff926f47e0e 4b1b16f74e4abad9 03cafbf8881d83b5 016d30b27cea6805	main - Boundary reports failure or records an unavailable result.
 tools/windows_export_staging_qualification.py	B904	14dd1ffdfa802a1f	Preserve exception chains and existing error reporting.
 tools/windows_export_staging_qualification.py	BLE001	6fd21068fd3504bc	run_check - Boundary reports failure or records an unavailable result.
+zanoba_preparer_annotation.py	B905	3c9d1fba48f0bb0d	Preserve zip truncation until input lengths are checked.
+zanoba_preparer_annotation.py	BLE001	9ebe77d0e73d594c	_annotate_batch - Boundary reports failure or records an unavailable result.
+zanoba_preparer_annotation.py	BLE001	dfc55aaa2a3bffb6	_sweep_orphan_wavs - Boundary reports failure or records an unavailable result.
+zanoba_preparer_annotation.py	BLE001	32669225a5a2c853	annotate_chunks - Annotation failures count against the failure limit before text fallback.
+zanoba_preparer_annotation.py	BLE001	9a0c62f6d88d289e	annotate_chunks - Boundary reports failure or records an unavailable result.
+zanoba_preparer_annotation.py	BLE001	c82a81b105ab94cc	apply_annotation_batch - Annotation failures count against the failure limit before text fallback.
+zanoba_preparer_annotation.py	F821	6026789b55be0962	apply_annotation_batch calls _annotate_batch before annotate_chunks deletes the captured llm.
+zanoba_preparer_annotation.py	F821	d06807616a44c6f0	apply_annotation_batch uses llm for fallback before annotate_chunks deletes it.
+zanoba_preparer_audio.py	BLE001	a6eba8e5e47691af	_wav_overflow_info - Preserve WAV overflow fallback. Review false negatives.
+zanoba_preparer_dataset.py	BLE001	43ee0f7fce1d74f7	extract_metadata_for_naming - Boundary reports failure or records an unavailable result.
+zanoba_preparer_runtime.py	BLE001	37233ed094aae700 05a487269a9275d2	get_gpu_stats - Boundary reports failure or records an unavailable result.
+zanoba_preparer_transcription.py	BLE001	42c41c0a0f92fc29 c6b48bddb11da5e9 7691e841ebab0ef4	choose_and_transcribe - Boundary reports failure or records an unavailable result.
+zanoba_preparer_transcription.py	BLE001	19011d5ad099e0e1	detect_speaker_count - Boundary reports failure or records an unavailable result.

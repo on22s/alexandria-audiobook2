@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from hypothesis import example, given, strategies as st
 from tests import hypothesis_profile  # noqa: F401
 from tests import test_preparer_run_state as support
+import zanoba_preparer_runtime
 
 preparer = support.preparer
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,7 +21,7 @@ class PreparerGpuLoggingTests(unittest.TestCase):
             with self.subTest(metadata=metadata):
                 llm = SimpleNamespace(n_gpu_layers=99, metadata=metadata,
                                       create_chat_completion=Mock(return_value={}))
-                with patch.object(preparer, 'Llama', return_value=llm) as constructor, self.assertLogs('alexandria', 'DEBUG') as logs:
+                with patch.object(zanoba_preparer_runtime, 'Llama', return_value=llm) as constructor, self.assertLogs('alexandria', 'DEBUG') as logs:
                     self.assertIs(llm, preparer._load_llm('fixture.gguf'))
                 text = '\n'.join(logs.output)
                 self.assertNotIn('GPU inference verified', text)
@@ -116,7 +117,7 @@ class PreparerGpuLoggingTests(unittest.TestCase):
 
     def test_broken_pipe_retry_preserves_the_requested_layers(self):
         llm = SimpleNamespace(n_gpu_layers=99, metadata={}, create_chat_completion=Mock())
-        with patch.object(preparer, 'Llama', side_effect=[BrokenPipeError(), llm]) as constructor, self.assertLogs('alexandria', 'DEBUG') as logs:
+        with patch.object(zanoba_preparer_runtime, 'Llama', side_effect=[BrokenPipeError(), llm]) as constructor, self.assertLogs('alexandria', 'DEBUG') as logs:
             self.assertIs(llm, preparer._load_llm('fixture.gguf'))
         self.assertEqual([99, 99], [call.kwargs['n_gpu_layers'] for call in constructor.call_args_list])
         self.assertEqual([True, False], [call.kwargs['verbose'] for call in constructor.call_args_list])
@@ -125,7 +126,7 @@ class PreparerGpuLoggingTests(unittest.TestCase):
     def test_failed_warmup_is_not_reported_as_verified(self):
         llm = SimpleNamespace(n_gpu_layers=99, metadata={},
                               create_chat_completion=Mock(side_effect=RuntimeError('warmup failed')))
-        with patch.object(preparer, 'Llama', return_value=llm), self.assertLogs('alexandria', 'DEBUG') as logs:
+        with patch.object(zanoba_preparer_runtime, 'Llama', return_value=llm), self.assertLogs('alexandria', 'DEBUG') as logs:
             with self.assertRaisesRegex(RuntimeError, 'warmup failed'):
                 preparer._load_llm('fixture.gguf')
         self.assertNotIn('responsiveness verified', '\n'.join(logs.output))

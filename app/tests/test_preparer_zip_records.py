@@ -11,6 +11,7 @@ import alexandria_batch_processor as batch
 import alexandria_preparer_rocm_compatible as preparer
 import alexandria_zip_publication as publication
 from tests.test_preparer_speech_steps import MainCase
+import zanoba_preparer_runtime
 
 JOURNAL, LIST = publication.JOURNAL_SUFFIX, publication.MANIFEST_SUFFIX
 DAMAGED = {"empty": "", "cut": '{"volumes": ["x', "zeros": "\0" * 40, "nested": "[" * 200000, "other": "[1]",
@@ -147,7 +148,7 @@ class PreparerStartTests(MainCase):
 
     def test_the_transcription_alone_needs_no_output(self):
         Path("x.zip" + JOURNAL).write_text("")
-        with patch.object(preparer, "_lazy_import_torch", side_effect=SystemExit(7)):
+        with patch.object(zanoba_preparer_runtime, "_lazy_import_torch", side_effect=SystemExit(7)):
             self.assertEqual(7, self.run_main("--output", "x.zip", "--phase", "asr")[0])
 
 

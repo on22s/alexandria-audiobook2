@@ -90,12 +90,16 @@ class DesignTextConfigTests(unittest.TestCase):
         from fastapi import HTTPException
         from config_settings import AppConfig
         from routers import system
+        import julie_config_secrets
+        import julie_config_validation
+        import julie_gpu_stats
+        from tests.refactor_patch_helpers import patch_family
         llm = {"base_url": "http://127.0.0.1:1/v1", "api_key": "local", "model_name": "fixture"}
         config = AppConfig.model_validate({"llm": llm, "llm_local": llm,
                                            "tts": {"design_text_min_chars": 300, "design_text_max_chars": 100}})
         with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(system, "CONFIG_PATH", str(Path(tmp, "config.json"))), \
-             patch.object(system, "atomic_json_write") as write:
+             patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", str(Path(tmp, "config.json"))), \
+             patch.object(julie_config_validation, "atomic_json_write") as write:
             with self.assertRaises(HTTPException) as raised:
                 asyncio.run(system.save_config(config))
         self.assertEqual(raised.exception.status_code, 400)
