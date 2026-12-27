@@ -47,9 +47,13 @@ _CONTRACTION_ENDINGS = tuple(
     for unclear in ({"'d": 'would', "'s": 'is'}, {"'d": 'had', "'s": 'has'}))
 # Whisper writes a sound it did not take for speech as [Music], (sighs) or *laughs*.
 _SOUND_NOTE = re.compile(r'\[[^\[\]]{1,80}\]|\([^()]{1,80}\)|\*[^*]{1,80}\*')
-# A period between digits is part of the amount. Commas and hyphens can
-# join a reading, as in "five million, British pounds" or "hash-tag".
-_READING_BREAK = re.compile(r'(?<!\d)\.|\.(?!\d)|[!?;:/…—。！？；：\r\n\v\f\x1c-\x1f\x85\u2028\u2029]')
+# Keep decimal points and range markers between digits. A double hyphen
+# can mark a break without spaces. Single hyphens, figure and en dashes,
+# and horizontal bars need spaces on both sides to separate clauses.
+_READING_BREAK = re.compile(
+    r'(?<!\d)(?:\.|--)|(?:\.|--)(?!\d)'
+    r'|(?<=\s)[-\u2010-\u2013\u2015](?=\s)'
+    r'|[!?;:/|…—。！？；：\r\n\v\f\x1c-\x1f\x85\u2028\u2029]')
 _NUMBER_WORDS = frozenset(('zero one two three four five six seven eight nine ten eleven twelve '
     'thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty '
     'seventy eighty ninety hundred thousand million billion first second third fourth fifth sixth '

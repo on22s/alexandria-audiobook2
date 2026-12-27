@@ -576,6 +576,10 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                 ('HK$\u20605\u200bmillion','5 million Hong Kong dollars'),
                 ('£half\u00ad a million','half a million pounds'),
                 ('£twenty-five million','twenty five million pounds'),
+                ('£twenty-five million','twenty-five million British pounds'),
+                ('£five-million','five-million pounds'),
+                ('£20–30 million','20–30 million British pounds'),
+                ('£five million','five million [music – softly | pause] British pounds'),
                 ('£twenty five million','twenty five million pounds'),
                 ('£one hundred and twenty five million','one hundred and twenty five million pounds'),
                 ('HK$5 million','5 million [music] Hong Kong dollars'),
@@ -655,6 +659,12 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
 
     def test_currency_and_hashtag_readings_stay_in_one_clause(self):
         line='The guide collected {} before leaving the shop later.'
+        for joined in ('twenty-five','five-million','hash-tag','20–30','20--30','1.25'):
+            with self.subTest(joined=joined):
+                self.assertFalse(comparison_module._has_reading_break(joined,0,len(joined)))
+        for split in ('5--pounds','hashtag--7','5. Pounds','tag.7','20---30'):
+            with self.subTest(split=split):
+                self.assertTrue(comparison_module._has_reading_break(split,0,len(split)))
         for mark in ('.','!','?',';',':','/','…','—','。','！','？','；','：',
                      '\n','\r','\v','\f','\x1c','\x85','\u2028','\u2029'):
             for written, heard, kind in [
@@ -684,6 +694,10 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                 ('. #winning','[music.] . hash (sighs!) tag winning',False),
                 ('#winning','hash winning',False),('winning','hash winning',True),
                 ('#winning','hash-tag winning',False),('#winning','Hashtag. Winning',True),
+                ('#winning','hash‐tag winning',False),('#winning','hash‑tag winning',False),
+                ('#winning','hashtag–winning',False),('#winning','hash [music -- softly] tag winning',False),
+                ('#winning','hash- tag winning',False),('#winning','hash -tag winning',False),
+                ('#7','hashtag--7',True),
                 ('winning','hashtag winning',True),('#winning','hashtag banana winning',True),
                 ('#winning today','winning hashtag today',True),('#winning','banana winning',True)]:
             with self.subTest(written=written,heard=heard):
@@ -1021,6 +1035,31 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
 
 
 class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
+    @given(dash=st.sampled_from(('–','―','‒','‐','‑','-','--','---','|')),
+           spacing=st.sampled_from((' ','\t','\xa0','\u202f')))
+    @example(dash='–',spacing=' ')
+    @example(dash='-',spacing=' ')
+    @example(dash='--',spacing=' ')
+    @example(dash='―',spacing='\xa0')
+    @example(dash='‒',spacing='\u202f')
+    @example(dash='---',spacing=' ')
+    @example(dash='--',spacing='')
+    @example(dash='---',spacing='')
+    @example(dash='|',spacing='')
+    def test_spaced_clause_dashes_keep_currency_and_hashtags_material(self,dash,spacing):
+        separator=f'{spacing}{dash}{spacing}'
+        for source,heard,kind in (
+                (f'The guide collected five million{separator}British pounds filled the sack.',
+                 'The guide collected £five million. Filled the sack.','delete'),
+                ('The guide collected £five million. She filled the sack.',
+                 f'The guide collected five million{separator}British pounds she filled the sack.','insert'),
+                ('The guide collected £5. She filled the sack.',
+                 f'The guide collected 5{separator}British pounds she filled the sack.','insert'),
+                ('The guide ended the show. #winning appeared on the screen.',
+                 f'The guide ended the show hashtag{separator}Winning appeared on the screen.','insert')):
+            result=get_speech_comparison(source,heard)
+            self.assertEqual([kind],[region['kind'] for region in get_corroborated_regions(result,result)])
+
     @given(pair=st.sampled_from([('كَ','كُ'),('שׁ','שׂ'),('בָ','בַ'),('مِ','مْ')]),
            before=st.integers(0,5),after=st.integers(0,5))
     @example(pair=('كَ','كُ'),before=0,after=2)
