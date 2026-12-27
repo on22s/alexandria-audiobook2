@@ -10,8 +10,8 @@ import unicodedata
 from bisect import bisect_right
 
 from audio_validation import _count_speech_units
-from qwen_align import (CLOSERS, _get_sentence_starter, _is_abbreviation, _is_confident_tts_sentence_start,
-                        _is_terminal_acronym, split_sentences)
+from qwen_align import (CLOSERS, _RANK_PRONOUN_CONTRACTION, _RANK_PRONOUNS, _get_sentence_starter,
+                        _is_abbreviation, _is_confident_tts_sentence_start, _is_terminal_acronym)
 from utils import get_unsafe_text_controls
 
 
@@ -99,6 +99,8 @@ def get_reference_samples(character_ref, max_chars=2000):
 
 _REFERENCE_END = re.compile(rf"(?:[。！？]|(?P<stop>[.!?…]+))[{re.escape(CLOSERS)}]*")
 _NEXT_NONSPACE = re.compile(r"\S")
+_DISCOURSE_STARTERS = {"Then", "However", "Meanwhile", "Later", "Now", "Still", "Yes", "No", "So"}
+_STRAIGHT_QUOTES = "\"'＂＇"
 _TOKEN_POINTS = ".．․﹒"
 _REFERENCE_SUFFIX = re.compile(r"(?<![\w.])(?:[^\W\d_]|(?i:jr|sr|ft|hr|min|sec))\Z")
 _APOSTROPHES = "'‘’ʼ＇"
@@ -180,7 +182,7 @@ _INDIC_CONSONANT = re.compile(
     r"\U00011909\U0001190C-\U00011913\U00011915-\U00011916\U00011918-\U0001192F\U00011A00"
     r"\U00011A0B-\U00011A32\U00011A50\U00011A5C-\U00011A83\U00011F04-\U00011F10\U00011F12-\U00011F33]"
 )
-# Give the sentence splitter context beyond the cut without parsing a whole book.
+# Read past the cut without parsing a whole book.
 _REFERENCE_LOOKAHEAD = 256
 
 
@@ -371,28 +373,62 @@ def _get_reference_word_cut(text, limit, cluster_ends):
     return prefix.rstrip()
 
 
+def _is_compact_reference_char(char):
+    """Include halfwidth kana and Hangul without changing their speech weights."""
+    return _count_speech_units(char) == 4 or (char.isalpha() and unicodedata.east_asian_width(char) == "H")
+
+
 def _get_reference_sentence_window(window):
-    """Let the splitter read other ellipses and closers at their original offsets."""
+    """Map punctuation to its role without moving source offsets."""
     chars = []
-    for char in window:
-        if char in "⋯︙‥":
+    quoted = set()
+    for i, char in enumerate(window):
+        previous = chars[-1] if chars else " "
+        if char in _STRAIGHT_QUOTES and not _is_reference_joiner(window, i):
+            # Close an existing quotation first. Otherwise a bare mark before a
+            # word opens it, except after a sentence end such as 'Come back!"'.
+            following = window[i + 1:i + 2]
+            if char in quoted:
+                quoted.remove(char)
+            elif (previous.isspace() or previous in "(,:;，：；—–" or _is_compact_reference_char(following)
+                  or (following and (following.isalnum() or _is_reference_extend(following))
+                      and previous not in CLOSERS + ".!?…。！？")):
+                quoted.add(char)
+                char = "("
+        if unicodedata.category(char) in {"Ps", "Pi"} or (previous == "(" and _is_reference_extend(char)):
+            char = "("
+        elif char in "⋯︙‥":
             char = "…"
-        elif (chars and chars[-1] in CLOSERS + ".!?…。！？" and
+        elif (previous in CLOSERS + ".!?…。！？" and
               (unicodedata.category(char) in {"Pe", "Pf"} or char in "＂＇" or _is_reference_extend(char))):
             char = ")"
         chars.append(char)
     return "".join(chars)
 
 
-def _is_terminal_reference_stop(text, match, sentence_ends):
-    """Resolve abbreviated endings against the full line, even across a long gap."""
+def _is_terminal_reference_stop(text, match, window):
+    """Check the source on both sides of a possible sentence end."""
     dot, end = match.start("stop"), match.end()
     while dot and _is_reference_extend(text[dot - 1]):
         dot -= 1
+    if not text[end].isspace() and window[end] != "(":
+        return (match["stop"].endswith(("!", "?")) and dot > 0 and _is_compact_reference_char(text[dot - 1])
+                and _is_compact_reference_char(text[end]))
     if match["stop"] != "." or not _is_abbreviation(text, dot, (), None):
-        return end in sentence_ends
+        return True
+    # A quoted starter can follow a long gap. Leave the abbreviation at its source offset.
+    start = end
+    while start < len(text) and (text[start].isspace() or text[start] in _STRAIGHT_QUOTES
+                                 or unicodedata.category(text[start]) in {"Ps", "Pi"}
+                                 or _is_reference_extend(text[start])):
+        start += 1
+    text = text[:end] + " " + text[start:start + _REFERENCE_LOOKAHEAD]
     starter = _get_sentence_starter(text, end)
-    if not starter or starter.end() == len(text) or not text[starter.end()].isspace():
+    if not starter or starter.end() == len(text):
+        return False
+    adjacent = text[starter.end()]
+    if not (adjacent.isspace() or adjacent in "!?" or (adjacent in ",." and starter[1] in _DISCOURSE_STARTERS)
+            or (starter[1] in _RANK_PRONOUNS and _RANK_PRONOUN_CONTRACTION.match(text, starter.end()))):
         return False  # Another initial or a compound surname, e.g. "I." or "He-Chen".
     return (_REFERENCE_SUFFIX.search(text, max(0, dot - 3), dot) is not None
             or _is_terminal_acronym(text, dot, end)
@@ -422,7 +458,6 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     if not max_chars:
         return ""
     prefix = text[:max_chars]
-    sentence_ends = None
     boundary = None
     rejected_ellipsis = None
     sentence_window = _get_reference_sentence_window(window)
@@ -439,11 +474,7 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
                         stop.endswith(("..", "…")) and following and following[0].islower()):
                     rejected_ellipsis = (match.start("stop"), end)
                     continue
-            if not text[end].isspace():
-                continue
-            if sentence_ends is None:
-                sentence_ends = {finish for _, finish in split_sentences(sentence_window)}
-            if not _is_terminal_reference_stop(text, match, sentence_ends):
+            if not _is_terminal_reference_stop(text, match, sentence_window):
                 continue
         boundary = end
         if not latest_boundary:
@@ -455,8 +486,12 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
         start, end = rejected_ellipsis
         # At the mark itself a space-based cut can also lose the word before it.
         if len(sample) <= end:
-            return prefix[:start].rstrip()
-    return sample
+            sample = prefix[:start].rstrip()
+    # A word or ellipsis cut can leave nested openers, including their combining marks.
+    end = len(sample)
+    while end and (end not in cluster_ends or sentence_window[end - 1] == "(" or text[end - 1].isspace()):
+        end -= 1
+    return sample[:end]
 
 
 DESIGN_TEXT_MIN_CHARS = 12
@@ -591,15 +626,15 @@ def _is_over_target(text, min_chars, max_chars):
 
 def _get_bounded_passage(line, min_chars, max_chars):
     """Cut a line to the design range, and to the speech length that range allows a Latin line."""
-    text = get_bounded_sample(line, max_chars, latest_boundary=True)
+    # Choose one cut against the original line so both limits see the same next sentence.
+    limit = min(len(line), max_chars)
     longest = max(max_chars, DESIGN_TEXT_MAX_CHARS)
-    if get_spoken_length(text) <= longest:
-        return text
-    # Measure source prefixes so NFC composition never changes the cut offset.
-    # A space after the last word marks its end but is trimmed before speech.
-    limit = bisect_right(range(1, len(text) + 1), longest,
-                         key=lambda end: get_spoken_length(text[:end].rstrip()))
-    return get_bounded_sample(text, max(min_chars, limit), latest_boundary=True)
+    if get_spoken_length(line[:limit]) > longest:
+        # Measure source prefixes so NFC composition never changes the cut offset.
+        spoken = bisect_right(range(1, limit + 1), longest,
+                              key=lambda end: get_spoken_length(line[:end].rstrip()))
+        limit = min(limit, max(min_chars, spoken))
+    return get_bounded_sample(line, limit, latest_boundary=True)
 
 
 def _order_ref_candidates(candidates, max_candidates, min_chars, max_chars):

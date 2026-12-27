@@ -273,12 +273,27 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
             ("O’Connor", ". Then wait."),
             ("I spoke to Dr. A.", " Then we left."),
             ("I asked Mr. J.”", " Then we left."),
+            ("Wait. I spoke to Dr. A.", " Then, we left."),
+            ("Wait. I spoke to Dr. A.", " He'll call back."),
+            ("Wait. I spoke to Dr. A.", " “Then we left,” I said."),
+            ("Wait. I spoke to Dr. A.", " Then?"),
+            ("Wait. I live in the U.S.", " Then, I travel."),
+            ("待って。もう行くよ!", "「早く！」"),
+            ("灯亮了。走吧!", "我等你。"),
+            ("불이 켜졌다. 가자!", "“빨리 와!”"),
             ("I left the U.S.", " She followed."),
             ("Pay €1 000,50", ". Then wait."),
             ("Bring 12 kg,", " then wait."),
             ("I packed ink, etc.", " Then we left."),
         )
-        for expected, tail in cases:
+        limits = [(expected, tail, len(expected)) for expected, tail in cases]
+        limits.extend((
+            ("灯" * 119 + "xWait. I spoke to Dr. A.", " Then, we left.", 500),
+            ("灯" * 122 + "xx。走吧!", "我等你。", 500),
+            ("Hold", ' ["a very long word"]', 7),
+            ("灯" * 124, " ‘some more words’", 500),
+        ))
+        for expected, tail, cap in limits:
             for advanced in ([], ["--advanced"]):
                 for choice in ({"ref_choice": 1}, {"ref_text": expected}):
                     with self.subTest(text=expected, advanced=advanced, choice=choice), \
@@ -290,7 +305,7 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
                         engine = FakeEngine(tmp)
                         with patch.object(personas, "_discover_batch_characters", return_value=[]):
                             run_main(tmp, ["--speaker", "ALICE", *advanced], engine=engine,
-                                     config={"tts": {"design_text_max_chars": len(expected)}},
+                                     config={"tts": {"design_text_max_chars": cap}},
                                      reply=Mock(return_value={"description": "Calm voice.", **choice}))
                         self.assertEqual([expected], engine.texts)
                         self.assertEqual(expected, json.loads(voices.read_text())["ALICE"]["ref_text"])
@@ -888,7 +903,7 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
                     self.assertEqual("灯", validation.get_bounded_sample(line, 1 + offset), offset)
                 self.assertEqual("灯" + form, validation.get_bounded_sample(line, 1 + len(form)))
         for left, tail in (("123", " 456"), ("123", " 456 $20"),
-                           ('Wait"', "שׁם"), ('灯"', "שׁם")):
+                           ('"Wait"', "שׁם"), ('"灯"', "שׁם")):
             with self.subTest(left=left, tail=tail):
                 self.assertEqual(left, validation.get_bounded_sample(left + tail, len(left) + 1))
 
@@ -936,7 +951,8 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
             for left, right in ((char, "שׁ"), ("שׁ", char)):
                 for quote in ('"', "＂"):
                     self.assertEqual(left, validation.get_bounded_sample(left + quote + right, 1))
-        for char in "‘’‐.":
+        self.assertEqual("灯\u0301", validation.get_bounded_sample("灯\u0301‘abc", 4))
+        for char in "’‐.":
             self.assertEqual("灯\u0301" + char, validation.get_bounded_sample("灯\u0301" + char + "abc", 4))
 
     def test_ellipsis_keeps_its_full_run_and_closing_punctuation(self):
@@ -956,7 +972,7 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
     def test_punctuation_joins_only_matching_neighbors(self):
         for prefix, token in (("Wait,", "Dr.O’Neil"), ("灯，", "１２．５９"),
-                              ("灯'", "well-known"), ("灯-", "Mr.Smith"), ("灯+", "Dr.Smith")):
+                              ("'灯'", "well-known"), ("灯-", "Mr.Smith"), ("灯+", "Dr.Smith")):
             with self.subTest(prefix=prefix, token=token):
                 self.assertEqual(prefix, validation.get_bounded_sample(
                     prefix + token, len(prefix) + 2))
@@ -1004,6 +1020,20 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
                 self.assertEqual("Wait.", validation.get_bounded_sample(
                     prefix + " Next.", len(prefix) - 1, latest_boundary=True))
 
+    def test_word_fallback_keeps_the_word_before_an_opening_mark(self):
+        for word, opener, continuation in (
+            ("Hold", "[", "a very long word]"),
+            ("Say", "“", "something softly.”"),
+            ("Wait", "([", "inside)]"),
+            ("Read", '"', 'this"'),
+            ("Read", "'", "this'"),
+            ("Hold", "[( “\ufe0f", "the last word”)]"),
+        ):
+            prefix = word + " " + opener
+            with self.subTest(prefix=prefix):
+                self.assertEqual(word, validation.get_bounded_sample(
+                    prefix + continuation, len(prefix), latest_boundary=True))
+
     def test_cjk_sentence_end_at_the_cut_needs_no_following_space(self):
         for mark in "。！？":
             prefix = "等一下。走吧" + mark
@@ -1013,7 +1043,17 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
                     with self.subTest(mark=mark, closers=closers, count=count):
                         self.assertEqual(prefix + closers[:count], validation.get_bounded_sample(
                             line, len(prefix) + count, latest_boundary=True))
-        # Only the CJK mark can end a sentence without a following space.
+        for first, second, next_sentence in (
+            ("等一下。", "走吧", "明天见。"),
+            ("ちょっと。", "行こう", "「またね。」"),
+            ("잠깐만요.", "가자", "“빨리 와!”"),
+        ):
+            for mark in "!?":
+                prefix = first + second + mark
+                with self.subTest(prefix=prefix):
+                    self.assertEqual(prefix, validation.get_bounded_sample(
+                        prefix + next_sentence, len(prefix), latest_boundary=True))
+        # Two different successive stop marks keep the existing fullwidth boundary.
         self.assertEqual("走吧！", validation.get_bounded_sample("走吧！!明天见。", 4, latest_boundary=True))
 
     def test_word_ending_exactly_at_the_spoken_limit_is_kept(self):
@@ -1375,9 +1415,82 @@ class PersonaRefCandidateRules(unittest.TestCase):
         for continuation in (" Then we left.", " She walked away."):
             self.assertEqual(phrase, validation.get_bounded_sample(
                 phrase + continuation, len(phrase), latest_boundary=True))
-        for continuation in (" Smith arrived.", " He-Chen arrived.", " I. Smith arrived."):
+        for continuation in (" Smith arrived.", " He-Chen arrived.", " I. Smith arrived.", " He, the doctor, arrived."):
             self.assertEqual(previous, validation.get_bounded_sample(
                 phrase + continuation, len(phrase), latest_boundary=True))
+
+    @given(st.sampled_from(("I met Dr. A.", "I live in the U.S.", "We left at 5 p.m.")),
+           st.text(alphabet=st.characters(categories=("Pi", "Ps")), min_size=1, max_size=5),
+           st.sampled_from(("Then, we left.", "He'll call back.", "Then?", "She walked away.")))
+    @example("I spoke to Dr. A.", "“", "Then we left.”")
+    @example("I live in the U.S.", "[", "Then, we left.]")
+    def test_openers_belong_to_the_following_words(self, sentence, marks, following):
+        for whole in ("Wait. " + sentence, "Hold"):
+            line = whole + " " + marks + following
+            for cap in range(len(whole), len(whole) + len(marks) + 2):
+                self.assertEqual(whole, validation._get_bounded_passage(line, 1, cap))
+
+    def test_every_cut_preserves_complete_sentences_that_fit_both_limits(self):
+        for sentence, tail in (
+            ("The lamp stayed on.", " I left."),
+            ("I met Dr. A.", " Then, we left."),
+            ("I met Dr. E\u0301.", " However, she stayed."),
+            ("I met Dr. A.", ' ["He’ll call."]'),
+            ("I met Dr. J.", "“We’ll see.”"),
+            ("I met Dr. J.", " “\ufe0fThen, we left.”"),
+            ("I met Dr. J.", " Yes, I did."),
+            ("I met Dr. J.", " Then."),
+            ("We left the U.S.", " " * 300 + "«Then?»"),
+            ("I packed ink, etc.", " Then!"),
+            ("We left at 5 p.m.", " ‘They’ll go.’"),
+            ("走吧!", "明天见。"),
+            ("「もう行くよ?」", "「早く！」"),
+            ("가자!", "“여기요.”"),
+            ("각?", "나중에요."),
+            ("ｶﾞ?", "もう一度。"),
+            ("走吧?!", "ｶﾞﾝﾊﾞﾚ!"),
+            ("行こう!", '"またね。"'),
+            ('Come back!")', ' "You can go."'),
+            ('"行こう!"', '次に行こう。'),
+        ):
+            for first in ("", "Wait. "):
+                whole = first + sentence
+                line = whole + tail
+                for cap in range(len(line) + 3):
+                    result = validation._get_bounded_passage(line, 1, cap)
+                    self.assertTrue(line[:cap].startswith(result), (line, cap, result))
+                    self.assertLessEqual(validation.get_spoken_length(result), 500)
+                    for prefix in (first.rstrip(), whole, line):
+                        if cap >= len(prefix):
+                            self.assertTrue(result.startswith(prefix), (line, cap, result))
+                # Let the spoken limit fall exactly after the same complete sentence.
+                count, extra = divmod(500 - validation.get_spoken_length(whole), 4)
+                exact = "灯" * count + "x" * extra + whole
+                self.assertEqual(500, validation.get_spoken_length(exact))
+                self.assertEqual(exact, validation._get_bounded_passage(exact + tail, 1, 500))
+
+    def test_no_cut_ends_at_an_opening_mark(self):
+        openers = [chr(i) for i in range(sys.maxunicode + 1) if unicodedata.category(chr(i)) in ("Pi", "Ps")]
+        for mark in [*openers, '"', "'", "＂", "＇"]:
+            for word, gap in (("", ""), ("Hold", " "), ("Hold", " [\t"), ("Say:", ""), ("灯", "")):
+                prefix = word + gap + mark + "\ufe0f"
+                line = prefix + "word closing."
+                for cap in range(len(line) + 3):
+                    result = validation.get_bounded_sample(line, cap, latest_boundary=True)
+                    if len(word) <= cap < len(prefix + "word"):
+                        self.assertEqual(word, result, (line, cap, result))
+                    self.assertFalse(len(word) < len(result) <= len(prefix), (line, cap, result))
+        for whole in ('Say "hello"', "Say 'hello'", "O'Neil", "Read James'", "Pay (1,200)", '"Go!"'):
+            self.assertEqual(whole, validation.get_bounded_sample(whole + " Next.", len(whole)))
+        # Without an earlier matching quote the mark introduces the next word.
+        for word, tail in (("Wait", '"שׁם'), ("灯", '"שׁם'), ("灯", "'well-known"), ("Hold", '"inside')):
+            for offset in range(1, len(tail)):
+                self.assertEqual(word, validation.get_bounded_sample(word + tail, len(word) + offset))
+        self.assertEqual("Hold", validation.get_bounded_sample("Hold \u0600[inside]", 7))
+        for mark in ('"', "'"):
+            for prefix in ("灯亮了。", "灯亮了!", "Hold ", "Say:"):
+                self.assertEqual(prefix.rstrip(), validation.get_bounded_sample(
+                    prefix + mark + "明天见。", len(prefix) + 1))
 
     def test_every_cut_keeps_fitting_words_numbers_and_graphemes_around_punctuation(self):
         for token in ("word", "O’Connor", "well-known", "cafe\u0301", "S:t", "Dr.King", "J", "3.1", "3.14", "1,234",
