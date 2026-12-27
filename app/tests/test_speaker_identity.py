@@ -7,8 +7,19 @@ import time
 import unicodedata
 import unittest
 
+import luke_alias_graph
+import luke_group_labels
+import luke_identity_keys
 import speaker_identity
 from english_noun_heads import HUMAN_ROLE_NOUNS
+from luke_alias_graph import _get_alias_roots
+from luke_identity_keys import (
+    _CANDRABINDU_ANUSVARA,
+    _IDENTITY_MARK_SCRIPTS,
+    _identity_key,
+    _is_identity_mark,
+    _main_identity_key,
+)
 from speaker_identity import (build_speaker_consistency_report,
                               get_alias_identity_review_rows,
                               get_resolved_speaker_merge_map,
@@ -20,13 +31,11 @@ from speaker_identity import (build_speaker_consistency_report,
                               is_group_speaker_label,
                               is_speaker_merge_allowed, resolve_speaker_label,
                               stabilize_speaker_identities,
-                              _CANDRABINDU_ANUSVARA, _IDENTITY_MARK_SCRIPTS,
-                              _get_alias_roots, _identity_key,
                               get_case_folded,
-                              _main_identity_key,
-                              _is_extended_person_name, _is_identity_mark,
+                              _is_extended_person_name,
                               _uncertain_candidates)
 import ruijerd_script_recovery_admission
+from tests.refactor_patch_helpers import patch_family
 
 
 def _entry(speaker):
@@ -1757,7 +1766,7 @@ class FoldPairResolutionAndZwjNameTests(unittest.TestCase):
         # the interpreter the list was written on. Scan every code point so a
         # future Cf addition cannot leave a silent-only "name" visible.
         import unicodedata
-        from speaker_identity import (
+        from luke_identity_keys import (
             _get_cf_speaker_codepoints, _is_invisible_speaker_character,
             get_normalized_speaker_label)
         cf = [codepoint for codepoint in range(0x110000)
@@ -2367,8 +2376,8 @@ class RespellingAliasChainTests(unittest.TestCase):
         from unittest.mock import patch
         import speaker_identity
         registry = {f"Alias{i}": f"Name{i}" for i in range(1000)}
-        with patch.object(speaker_identity, "_get_pre_fold_key",
-                          wraps=speaker_identity._get_pre_fold_key) as legacy:
+        with patch_family([luke_alias_graph, luke_identity_keys], "_get_pre_fold_key",
+                          wraps=luke_identity_keys._get_pre_fold_key) as legacy:
             index = speaker_identity.get_alias_resolution_index(get_validated_alias_map(registry))
             self.assertEqual("Alias999", index.get_next_source("alias999"))
             legacy.assert_not_called()
@@ -2649,7 +2658,7 @@ class OnePersonGroupMentionTests(unittest.TestCase):
         for noun in nouns:
             self.assert_one_person(f"THE {noun.upper()} IN THE CROWD")
             self.assert_group(f"THE {plurals.get(noun, noun + 's').upper()} IN THE CROWD")
-        self.assertEqual(set(nouns), speaker_identity._EXTRA_PERSON_NOUNS)
+        self.assertEqual(set(nouns), luke_group_labels._EXTRA_PERSON_NOUNS)
         self.assertEqual(set(), HUMAN_ROLE_NOUNS.intersection(nouns))
 
     def test_shared_role_nouns_count_except_plurals_and_guard(self):
