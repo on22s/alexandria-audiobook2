@@ -10199,7 +10199,8 @@ def _has_real_mark_history(text, references, *, marking, inscription):
 
 
 def _contrasts_same_inscription(following, marking, inscription):
-    if not marking or marking.re is not _PRINTED_LABEL:
+    if (not marking or marking.re.pattern != _PRINTED_LABEL.pattern
+            or marking.re.flags != _PRINTED_LABEL.flags):
         return False
     first = _REAL_BLANK_SURFACE.match(following)
     if first:

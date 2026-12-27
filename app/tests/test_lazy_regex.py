@@ -235,6 +235,35 @@ class LazyRegexTests(unittest.TestCase):
             self.assertEqual(frame.flags, start_pat.flags)
             self.assertEqual(frame.pattern.removesuffix("$"), start_pat.pattern)
 
+    def test_printed_label_contrast_recognizes_lazy_pattern_match(self):
+        # _contrasts_same_inscription checks that a Match came from _PRINTED_LABEL;
+        # identity against the LazyPattern wrapper fails because Match.re is the
+        # underlying compiled re.Pattern (#4261).
+        plaque = (
+            "The copper plaque read “Rev. Vale.” Only in her dream could she "
+            "read those letters on the copper plaque, and in reality it was blank. "
+        )
+        self.assertFalse(
+            pass_quality.is_attested_destination_cut(plaque + "He dashed past the Rev.", "Vale.")
+        )
+        self.assertTrue(
+            pass_quality.is_attested_destination_cut(
+                plaque
+                + "The letters she remembered had worn away in the winter storms. "
+                + "He dashed past the Rev.",
+                "Vale.",
+            )
+        )
+        explicit = pass_quality._EXPLICIT_NAME.search("Her full name was ")
+        self.assertIsNotNone(explicit)
+        self.assertFalse(
+            pass_quality._contrasts_same_inscription(
+                "In reality it was blank, and only in her dream could she read those letters on it.",
+                explicit,
+                "Rev. Vale",
+            )
+        )
+
     def test_g3_fresh_app_import_keeps_deferred_modules_lazy(self):
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
         env.pop("PYTHONPATH", None)
