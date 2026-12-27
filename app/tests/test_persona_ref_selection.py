@@ -138,6 +138,14 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
         for advanced in (False, True):
             self.assert_preview([{"speaker": "ALICE", "text": wide}], wide[:125], {"ref_text": wide}, advanced=advanced)
 
+    def test_numbered_preview_keeps_the_passage_with_reordered_combining_marks(self):
+        passage = "Hi " + "灯" * 124 + "l\u0304\u0323"
+        script = [{"speaker": "ALICE", "text": passage + " carry the lantern home."}]
+        config = {"tts": {"design_text_max_chars": len(passage) + 2}}
+        for advanced in (False, True):
+            with self.subTest(advanced=advanced):
+                self.assert_preview(script, passage, {"ref_choice": 1}, advanced=advanced, config=config)
+
     def test_empty_cut_preserves_saved_voice_and_allows_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             saved = {"ALICE": {"description": "Calm voice.", "ref_text": "Saved line."}}
@@ -509,8 +517,17 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
     def test_spoken_budget_uses_original_offsets_and_the_last_fitting_prefix(self):
         self.assertEqual(500, validation.DESIGN_TEXT_MAX_CHARS)
         kana = unicodedata.normalize("NFD", "ガ")
+        stem = "灯" * 124 + "abc"
+        marked = stem + "l\u0304\u0323"
+        jamo = "\u1100\u1161\u11a8"
         for line, high, expected in (("灯" * 216 + "。" * 284, 500, "灯" * 125), ("灯" * 150, 80, "灯" * 80),
+                                     ("灯" * 126, 125, "灯" * 125),
+                                     ("灯" * 124 + "a\u0301bcdxx", 500, "灯" * 124 + "a\u0301bcd"),
                                      ("灯" * 150, 140, "灯" * 125), (kana * 150, 500, kana * 125),
+                                     (marked, 128, stem), (marked, 129, stem), (marked + "x", 131, marked),
+                                     ("灯" * 124 + jamo + "x", 500, "灯" * 124 + jamo),
+                                     ("灯" + "\u0304" * 499, 500, ""),
+                                     ("Hi. " + "灯" * 124 + " ", 500, "Hi. " + "灯" * 124),
                                      ("The " + "한" * 124 + "  next", 500, "The " + "한" * 124)):
             self.assertEqual(expected, validation._get_bounded_passage(line, 12, high))
         self.assertEqual("", validation._get_bounded_passage("", 12, 500))
@@ -520,6 +537,7 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
     def test_hard_cuts_keep_whole_letters_and_look_past_dots(self):
         cut = validation.get_bounded_sample
         self.assertEqual("Go", cut("Go  ", 4))
+        self.assertEqual("Go now", cut("Go now  faster", 11))
         self.assertEqual("", cut("abc", -1))
         self.assertEqual("Wait.", cut("Wait. Go! Next", 9))
         self.assertEqual("先看。", cut("先看。然后", 3))
@@ -738,6 +756,19 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
 
 class PersonaRefCandidateRules(unittest.TestCase):
+    @given(st.sampled_from("lLrR"), st.sampled_from(("\u0304\u0323", "\u0323\u0304", "\u0304\u0323\u0301")),
+           st.sampled_from((" ", "  ", "\t", "\u00a0")), st.integers(0, 12))
+    @example("l", "\u0304\u0323", " ", 0)
+    @example("l", "\u0304\u0323", " ", 2)
+    @example("l", "\u0323\u0304", "\t", 2)
+    def test_spoken_budget_keeps_the_whole_combining_sequence(self, letter, marks, gap, extra):
+        intro = "H " if len(marks) == 3 else "Hi "
+        passage = intro + "灯" * 124 + letter + marks
+        line = passage + gap + "carry the lantern home."
+        limit = len(passage) + extra
+        self.assertEqual(500, validation.get_spoken_length(passage))
+        self.assertEqual(passage, validation._get_bounded_passage(line, 12, limit))
+
     @given(
         st.lists(st.sampled_from([
             "Hi.", "No.", "Room 42 is upstairs.", "Keep the gate shut until I return.",

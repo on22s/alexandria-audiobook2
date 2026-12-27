@@ -116,7 +116,8 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
         while end and not (prefix[end - 1].isspace() or is_unspaced_char(prefix[end - 1])):
             end -= 1
         return prefix[:end].rstrip()
-    return prefix.rsplit(" ", 1)[0].rstrip()
+    complete = prefix if prefix[-1].isspace() else prefix.rsplit(" ", 1)[0]
+    return complete.rstrip()
 
 
 DESIGN_TEXT_MIN_CHARS = 12
@@ -254,11 +255,17 @@ def _get_bounded_passage(line, min_chars, max_chars):
     # Choose one cut against the original line so both limits see the same next sentence.
     limit = min(len(line), max_chars)
     longest = max(max_chars, DESIGN_TEXT_MAX_CHARS)
-    if get_spoken_length(line[:limit]) > longest:
-        # Measure source prefixes so NFC composition never changes the cut offset.
-        spoken = bisect_right(range(1, limit + 1), longest,
-                              key=lambda end: get_spoken_length(line[:end].rstrip()))
-        limit = min(limit, max(min_chars, spoken))
+    units = get_spoken_length(line[:limit])
+    if units > longest:
+        # NFC can shorten a prefix when the next combining mark lets it compose.
+        # Search only complete combining sequences, using offsets in the source.
+        ends = [0]
+        ends.extend(end for end in range(1, limit + 1)
+                    if end == len(line) or not unicodedata.category(line[end]).startswith("M"))
+        insertion = bisect_right(ends, longest, key=lambda end: get_spoken_length(line[:end].rstrip()))
+        limit = min(limit, max(min_chars, ends[insertion - 1]))
+    elif units == longest and line[limit:limit + 1].isspace():
+        limit += 1  # Include the word boundary. The sample drops the trailing space.
     return get_bounded_sample(line, limit, latest_boundary=True)
 
 
