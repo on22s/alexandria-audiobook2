@@ -504,12 +504,12 @@ class PersonaPreviewReferenceIntegrationTests(unittest.TestCase):
                 self.assertNotIn("falls over", log.getvalue())
 
     def test_review_log_floors_the_decimal_match_percentage(self):
-        for score, percent in ((0.29, 29), (0.57, 57), (0.58, 58),
-                               (0.795, 79), (0.7999, 79), (math.nextafter(0.8, 0), 79)):
+        for score, percent in ((0.29, 29), (0.57, 57), (0.58, 58), (0.79, 79), (0.795, 79),
+                               (0.7999, 79), (math.nextafter(0.8, 0), 79), (0.8, 80), (-0.1, 0),
+                               (1.1, 100), (math.inf, None), (math.nan, None)):
             with self.subTest(score=score), tempfile.TemporaryDirectory() as tmp:
                 clip = str(constant_wav_bytes(Path(tmp, "source.wav"), 4000))
-                engine = SimpleNamespace(
-                    generate_voice_design=lambda _clip=clip, **kwargs: (_clip, None))
+                engine = SimpleNamespace(generate_voice_design=lambda _clip=clip, **kwargs: (_clip, None))
                 report = {"version": 1, "status": "review", "score": score}
                 log = io.StringIO()
                 with patch.object(ref_check, "trim_and_select_best_reference_take",
@@ -517,8 +517,13 @@ class PersonaPreviewReferenceIntegrationTests(unittest.TestCase):
                      contextlib.redirect_stdout(log):
                     self.assertTrue(personas._save_generated_preview(
                         tmp, engine, {}, "ALICE", "Warm voice.", "The lantern burns quietly."))
-                self.assertIn(f"matched only {percent}%", log.getvalue())
-                self.assertNotIn("80%", log.getvalue())
+                if percent is None:
+                    meta = next(Path(tmp).rglob("meta.json"))
+                    self.assertEqual("unavailable", json.loads(meta.read_text())["ref_check"]["status"])
+                    self.assertNotIn("matched only", log.getvalue())
+                else:
+                    self.assertIn(f"matched only {percent}%", log.getvalue())
+                    self.assertEqual(percent == 80, "80%" in log.getvalue())
 
     def test_save_generated_preview_survives_unavailable_verifier_byte_exact(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -19,6 +19,7 @@ import hashlib
 from contextlib import nullcontext, suppress
 from decimal import Decimal
 from functools import partial
+from math import isfinite
 from book_state_transaction import (ensure_book_state, get_book_snapshot,
                                     require_book_snapshot_current, get_book_snapshot_token)
 from config_settings import load_app_config, get_llm_retry_delay_settings
@@ -1399,6 +1400,8 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
         try:
             best_path, ref_check, _reports = persona_ref_check.trim_and_select_best_reference_take(
                 candidate_paths, ref_text, root, language=getattr(engine, "_language", None))
+            if ref_check["status"] == "review" and not isfinite(ref_check["score"]):
+                ref_check = {"version": 1, "status": "unavailable", "reason": "Non-finite match score"}
         except (OSError, ValueError, TypeError, KeyError, RuntimeError, ImportError) as error:
             best_path = candidate_paths[0]
             ref_check = {"version": 1, "status": "unavailable",
@@ -1433,7 +1436,8 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
 
     print(f"Persona generated and preview saved for {speaker}: {get_safe_file_name(dest_path)}")
     if ref_check["status"] == "review":
-        percent = int(Decimal(str(ref_check["score"])) * 100)
+        score = Decimal(str(ref_check["score"]))
+        percent = int(min(1, max(0, score)) * 100)
         print(f"Check the voice preview for {speaker}: speech recognition matched only "
               f"{percent}% of its text. Listen to it, and generate the voice "
               "again if words are wrong or missing.")
