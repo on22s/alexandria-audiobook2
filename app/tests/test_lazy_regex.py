@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -120,6 +121,7 @@ class LazyRegexTests(unittest.TestCase):
                 nonlocal calls
                 with count_lock:
                     calls += 1
+                time.sleep(0.002)  # Hold the first compile open so that every thread overlaps it.
                 return real_compile(pattern, flags)
 
             def worker(_idx: int) -> tuple[str, str] | None:
