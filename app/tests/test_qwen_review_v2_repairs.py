@@ -114,15 +114,15 @@ class SentenceResourceTests(unittest.TestCase):
 
     def test_source_segment_budget_precedes_normalization(self):
         import epub_readaloud as er
-        import readaloud_markup
+        import norn_readaloud_markup
         from tests.test_epub_readaloud_sentences import _source_epub
         source = _source_epub('<p id="lead">One. Two.</p>')
         entries = [dict(index=0, prepared_text="One. Two.",
                         start_frame=0, end_frame=RATE, sample_rate=RATE)]
         tokens = [dict(text="One", start_time=0.0, end_time=.4),
                   dict(text="Two", start_time=.5, end_time=.9)]
-        with patch.object(readaloud_markup, "MAX_SENTENCE_SOURCE_CHARS", 4), \
-                patch.object(readaloud_markup, "get_normalized_stream", side_effect=AssertionError("must not normalize")) as normalize:
+        with patch.object(norn_readaloud_markup, "MAX_SENTENCE_SOURCE_CHARS", 4), \
+                patch.object(norn_readaloud_markup, "get_normalized_stream", side_effect=AssertionError("must not normalize")) as normalize:
             with self.assertRaisesRegex(ValueError, "segment.*budget"):
                 er.build_epub_readaloud(retained_epub_bytes=source,
                     audio_bytes=b"\xff\xfbmp3", audio_filename="audiobook.mp3",
@@ -132,17 +132,17 @@ class SentenceResourceTests(unittest.TestCase):
     def test_stack_snapshots_refuse_before_exceeding_budget(self):
         import xml.etree.ElementTree as ET
         import epub_readaloud as er
-        import readaloud_markup
+        import norn_readaloud_markup
         nodes = [ET.Element("em") for _ in range(16)]
         events = [("open", node) for node in nodes] + [("text", "One.")]
         events += [("close", node) for node in reversed(nodes)]
-        with patch.object(readaloud_markup, "MAX_INLINE_STACK_CELLS", 64):
+        with patch.object(norn_readaloud_markup, "MAX_INLINE_STACK_CELLS", 64):
             with self.assertRaisesRegex(ValueError, "stack.*budget"):
                 er._event_index(events)
 
     def test_repeated_inline_attributes_refuse_before_clone_budget(self):
         import epub_readaloud as er
-        import readaloud_markup
+        import norn_readaloud_markup
         from tests.refactor_patch_helpers import patch_family
         from tests.test_epub_readaloud_sentences import _source_epub
         source = _source_epub('<p id="lead"><strong data-pad="' + 'a' * 512 + '">One. Two. Three.</strong></p>')
@@ -150,7 +150,7 @@ class SentenceResourceTests(unittest.TestCase):
                         start_frame=0, end_frame=RATE * 2, sample_rate=RATE)]
         tokens = [dict(text=word, start_time=i * .5, end_time=i * .5 + .4)
                   for i, word in enumerate(("One", "Two", "Three"))]
-        with patch_family((readaloud_markup, er), "MAX_SENTENCE_CLONE_BYTES", 1024):
+        with patch_family((norn_readaloud_markup, er), "MAX_SENTENCE_CLONE_BYTES", 1024):
             with self.assertRaisesRegex(ValueError, "clone.*budget"):
                 er.build_epub_readaloud(retained_epub_bytes=source,
                     audio_bytes=b"\xff\xfbmp3", audio_filename="audiobook.mp3",
@@ -186,14 +186,14 @@ class DeepMetadataTests(unittest.TestCase):
 
     def test_early_language_checks_archive_budget_before_xml(self):
         import epub_readaloud as er
-        import epub_xml_safety
-        import readaloud_navigation
+        import norn_epub_xml_safety
+        import norn_readaloud_navigation
         import archive_utils
         from tests.refactor_patch_helpers import patch_family
         from tests.test_epub_readaloud_sentences import _source_epub
         source = _source_epub('<p id="lead">One sentence.</p>')
         with patch.object(archive_utils, 'MAX_ARCHIVE_MEMBERS', 0), \
-                patch_family((epub_xml_safety, readaloud_navigation), 'get_epub_package', side_effect=AssertionError('must not parse XML')) as parse:
+                patch_family((norn_epub_xml_safety, norn_readaloud_navigation), 'get_epub_package', side_effect=AssertionError('must not parse XML')) as parse:
             with self.assertRaisesRegex(ValueError, 'too many members'):
                 er.get_epub_language_from_path(io.BytesIO(source))
         parse.assert_not_called()

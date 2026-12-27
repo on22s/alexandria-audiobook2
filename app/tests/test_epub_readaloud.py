@@ -12,9 +12,9 @@ import xml.etree.ElementTree as ET
 
 import alexandria_alignment as alignment
 import epub_readaloud as er
-import epub_structure
-import epub_xml_safety
-import readaloud_navigation
+import norn_epub_structure
+import norn_epub_xml_safety
+import norn_readaloud_navigation
 from epub_readaloud import (build_epub_readaloud, map_spine_to_chunks,
                             validate_epub_readaloud, get_xhtml_segments,
                             get_ncx_points, get_spine_documents)
@@ -563,7 +563,7 @@ class UnknownDeclaredEncodingReaderTests(unittest.TestCase):
             with self.subTest(declaration=declaration):
                 raw = _replace_declaration(
                     source, 'META-INF/container.xml', declaration)
-                with patch_family((epub_xml_safety, readaloud_navigation),
+                with patch_family((norn_epub_xml_safety, norn_readaloud_navigation),
                                   'get_epub_package',
                                   return_value=(opf_path, package)):
                     with self.assertRaisesRegex(
@@ -4294,7 +4294,7 @@ class MalformedHrefReaderTests(unittest.TestCase):
         item.set('href', 'http://[')
         item.set('media-type', er.SMIL_MEDIA_TYPE)
         with patch_family(
-                (epub_structure, er),
+                (norn_epub_structure, er),
                 'get_spine_documents',
                 return_value=(opf_path, package, namespace, manifest, spine, meta)):
             with self.assertRaisesRegex(

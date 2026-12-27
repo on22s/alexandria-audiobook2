@@ -50,7 +50,7 @@ from functools import cache, partial
 from pathlib import PurePosixPath
 from urllib.parse import unquote
 
-from epub_xml_safety import (
+from norn_epub_xml_safety import (
     CONTAINER_NS,
     MAX_EPUB_READALOUD_XML_BYTES,
     MAX_PUBLICATION_XML_BYTES,
@@ -109,7 +109,7 @@ from epub_package import (
     split_epub_href,
 )
 
-from epub_structure import (
+from norn_epub_structure import (
     DC_NS,
     EPUB3_MEDIA_TYPE,
     MAX_SENTENCE_CLONE_BYTES,
@@ -161,7 +161,7 @@ from epub_structure import (
     get_xhtml_segments,
     is_head_body_chapter,
 )
-from readaloud_markup import (
+from norn_readaloud_markup import (
     _ExportCancelledError,
     _apply_span_group_wrappers,
     _clip_bounds_ms,
@@ -178,7 +178,7 @@ from readaloud_markup import (
     build_smil_document,
     is_wordless_epub_row,
 )
-from readaloud_navigation import (
+from norn_readaloud_navigation import (
     MissingNavTarget,
     _ensure_html5_doctype,
     _fresh_id,
@@ -199,7 +199,7 @@ from readaloud_navigation import (
     validate_readaloud_spine,
     validate_retained_nav_count,
 )
-from readaloud_alignment import (
+from norn_readaloud_alignment import (
     _HIDDEN_WORDS_NOTE,
     _JOINED_WORDS_NOTE,
     _describe_hidden_words,

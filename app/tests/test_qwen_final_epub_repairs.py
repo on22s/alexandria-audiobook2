@@ -12,8 +12,8 @@ import zipfile
 import xml.etree.ElementTree as ET
 
 import epub_readaloud as er
-import epub_xml_safety
-import readaloud_navigation
+import norn_epub_xml_safety
+import norn_readaloud_navigation
 import readalong_export
 from tests.refactor_patch_helpers import patch_family
 from tests.test_epub_readaloud_sentences import _source_epub
@@ -176,7 +176,7 @@ class FinalEpubAdmissionTests(unittest.TestCase):
                     state["changed"] = True
                     return result
 
-                with patch_family((epub_xml_safety, readaloud_navigation),
+                with patch_family((norn_epub_xml_safety, norn_readaloud_navigation),
                                   "get_epub_package", side_effect=change_after_parse):
                     with self.assertRaises(ValueError):
                         er.get_epub_language_from_path(source)
@@ -317,7 +317,7 @@ class FinalEpubAdmissionTests(unittest.TestCase):
     def test_unavailable_metadata_codec_diagnostic_is_bounded(self):
         raw = _source_epub("<p>Echo.</p>")
         cause = RuntimeError("x" * 1024)
-        with patch_family((epub_xml_safety, readaloud_navigation),
+        with patch_family((norn_epub_xml_safety, norn_readaloud_navigation),
                           "get_epub_package", side_effect=cause):
             with self.assertRaisesRegex(ValueError, "unsupported or unavailable") as caught:
                 er.get_epub_language_from_path(io.BytesIO(raw))
@@ -359,7 +359,7 @@ class FinalEpubAdmissionTests(unittest.TestCase):
                 os.utime(source, ns=(info.st_atime_ns, info.st_mtime_ns + 1000000000))
                 return result
 
-            with patch_family((epub_xml_safety, readaloud_navigation),
+            with patch_family((norn_epub_xml_safety, norn_readaloud_navigation),
                               "get_epub_package", side_effect=change_after_parse):
                 with self.assertRaises(ValueError):
                     er.get_epub_language_from_path(source)
@@ -388,7 +388,7 @@ class FinalEpubAdmissionTests(unittest.TestCase):
             er.get_epub_language_from_path(io.BytesIO(missing))
         for error in (KeyError("missing container"), RecursionError("deep metadata")):
             with self.subTest(error=type(error).__name__), \
-                    patch_family((epub_xml_safety, readaloud_navigation),
+                    patch_family((norn_epub_xml_safety, norn_readaloud_navigation),
                                  "get_epub_package", side_effect=error):
                 with self.assertRaises(ValueError):
                     er.get_epub_language_from_path(io.BytesIO(raw))

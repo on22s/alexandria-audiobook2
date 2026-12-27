@@ -13,8 +13,8 @@ import zipfile
 from hypothesis import example, given, strategies as st
 
 import epub_readaloud as er
-import epub_xml_safety
-import readaloud_markup
+import norn_epub_xml_safety
+import norn_readaloud_markup
 from tests import hypothesis_profile as _hypothesis_profile
 from tests.refactor_patch_helpers import patch_family
 from tests.test_epub_readaloud_dos_safety import _make_epub, _shift_utf7_markup
@@ -163,7 +163,7 @@ class EpubReadaloudSecurityProperties(unittest.TestCase):
 
         svg = '<!DOCTYPE svg [<!--%s--><!ENTITY x "%s">]><svg><g d="%s"/><!--%s--></svg>' % (
             "c" * comment, "A" * 4000, "&x;" * 17, " " * padding)
-        with patch_family((epub_xml_safety, readaloud_markup), "_tighten_expat_amplification"), \
+        with patch_family((norn_epub_xml_safety, norn_readaloud_markup), "_tighten_expat_amplification"), \
                 self.assertRaises(er.UnsafeXmlEntityError):
             er._svg_has_text(_ShortReads(svg.encode("ascii")))
 

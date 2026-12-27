@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
 from pathlib import PurePosixPath
 
-from epub_xml_safety import (
+from norn_epub_xml_safety import (
     UnsafeXmlEntityError,
     XHTML_NS,
     _EXPAT_AMPLIFICATION_ERROR,
@@ -57,7 +57,7 @@ from qwen_align import (
     cover_ranges,
 )
 
-from epub_structure import (
+from norn_epub_structure import (
     MAX_INLINE_STACK_CELLS,
     MAX_SENTENCE_CLONE_BYTES,
     MAX_SENTENCE_SOURCE_CHARS,

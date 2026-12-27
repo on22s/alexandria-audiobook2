@@ -19,10 +19,10 @@ import zipfile
 
 import archive_utils
 import epub_readaloud as er
-import epub_structure
-import epub_xml_safety
-import readaloud_markup
-import readaloud_navigation
+import norn_epub_structure
+import norn_epub_xml_safety
+import norn_readaloud_markup
+import norn_readaloud_navigation
 from tests.refactor_patch_helpers import patch_family
 
 
@@ -250,7 +250,7 @@ class RetainedLimitsAndZipBombTests(unittest.TestCase):
             extra_spine='<itemref idref="s1"/>',
             extra_entries=[("OEBPS/pic.svg", svg, zipfile.ZIP_DEFLATED, 0)],
         )
-        with patch.object(epub_xml_safety, "MAX_EPUB_READALOUD_SVG_BYTES", 4096):
+        with patch.object(norn_epub_xml_safety, "MAX_EPUB_READALOUD_SVG_BYTES", 4096):
             with self.assertRaisesRegex(ValueError, "limit|exceeds"):
                 er.build_epub_readaloud(
                     retained_epub_bytes=epub,
@@ -355,7 +355,7 @@ class RetainedLimitsAndZipBombTests(unittest.TestCase):
                 ("OEBPS/small.css", b"P { color: green; }\n", zipfile.ZIP_DEFLATED, 0),
             ],
         )
-        with patch.object(epub_xml_safety, "MAX_EPUB_READALOUD_CSS_BYTES", 64), \
+        with patch.object(norn_epub_xml_safety, "MAX_EPUB_READALOUD_CSS_BYTES", 64), \
                 patch.object(er.Html5Reader, "get_chapter", side_effect=_fake_get_chapter):
             converted = er._get_xhtml_book(epub_css)
         self.assertIsNotNone(converted)
@@ -715,7 +715,7 @@ class EntityExpansionAndShiftedEncodingTests(unittest.TestCase):
                 "c" * comment, "A" * 4000, "&x;" * 40, " " * comment)
             # Expat's own limit, where Python can set it, must not be what refuses this.
             with self.subTest(comment=comment), patch_family(
-                    (epub_xml_safety, readaloud_markup), "_tighten_expat_amplification"), \
+                    (norn_epub_xml_safety, norn_readaloud_markup), "_tighten_expat_amplification"), \
                     self.assertRaises(er.UnsafeXmlEntityError):
                 er._svg_has_text(io.BytesIO(svg.encode("ascii")))
 
@@ -943,7 +943,7 @@ class EntityExpansionAndShiftedEncodingTests(unittest.TestCase):
         valid_epub = _make_epub()
         with patch.dict(sys.modules, {"readalong_export": None}):
             self.assertEqual("en", er.get_epub_language_from_path(io.BytesIO(valid_epub)))
-            with patch.object(epub_xml_safety, "_DEFAULT_MAX_RETAINED_EPUB_BYTES", 64):
+            with patch.object(norn_epub_xml_safety, "_DEFAULT_MAX_RETAINED_EPUB_BYTES", 64):
                 with self.assertRaisesRegex(ValueError, "size bound"):
                     er.get_epub_language_from_path(io.BytesIO(valid_epub))
         with patch.dict(sys.modules, {"readalong_export": types.SimpleNamespace(MAX_RETAINED_EPUB_BYTES=64)}):
@@ -1289,10 +1289,10 @@ class Round2PrecheckSecurityAndMutationTests(unittest.TestCase):
             pass
 
         sample_zip = _make_zip([("OEBPS/ch1.xhtml", b"<svg/>", zipfile.ZIP_DEFLATED, 0)])
-        with patch_family((epub_xml_safety, readaloud_markup),
+        with patch_family((norn_epub_xml_safety, norn_readaloud_markup),
                           "_EXTRA_CORRUPT_ZIP_ERRORS", (_FakeZstdError,)):
             with zipfile.ZipFile(io.BytesIO(sample_zip)) as zf:
-                with patch.object(epub_xml_safety, "read_epub_member_chunk", side_effect=_FakeZstdError("bad frame")):
+                with patch.object(norn_epub_xml_safety, "read_epub_member_chunk", side_effect=_FakeZstdError("bad frame")):
                     with self.assertRaises(er.EpubCorruptStreamError):
                         er._read_archive_member_bounded(zf, "OEBPS/ch1.xhtml", 1024)
                     with zipfile.ZipFile(io.BytesIO(), "w", zipfile.ZIP_DEFLATED) as out:
@@ -1310,7 +1310,7 @@ class Round2PrecheckSecurityAndMutationTests(unittest.TestCase):
             with self.assertRaises(er.EpubCorruptStreamError):
                 er._svg_has_text(_BoomStream(), resource="OEBPS/direct.svg")
 
-            with patch_family((epub_xml_safety, epub_structure),
+            with patch_family((norn_epub_xml_safety, norn_epub_structure),
                               "_get_retained_package", side_effect=_FakeZstdError("bad container")):
                 with self.assertRaisesRegex(ValueError, "malformed"):
                     er.get_epub_language_from_path(io.BytesIO(_make_epub()))
@@ -1520,7 +1520,7 @@ class Round2PrecheckSecurityAndMutationTests(unittest.TestCase):
             seen["frag"] = get_stylesheet("#frag")
             return _FakeChapter()
 
-        with patch_family((epub_xml_safety, epub_structure, readaloud_navigation, er),
+        with patch_family((norn_epub_xml_safety, norn_epub_structure, norn_readaloud_navigation, er),
                           "_read_archive_member_bounded", side_effect=_spy_read), \
                 patch.object(er.Html5Reader, "get_chapter", side_effect=_fake_get_chapter):
             converted = er._get_xhtml_book(epub)
@@ -1540,7 +1540,7 @@ class Round2PrecheckSecurityAndMutationTests(unittest.TestCase):
             return orig_read(archive, name, max_bytes, member_index=member_index)
 
         with patch.object(archive_utils, "MAX_ARCHIVE_BYTES", 65536), \
-                patch_family((epub_xml_safety, epub_structure, readaloud_navigation, er),
+                patch_family((norn_epub_xml_safety, norn_epub_structure, norn_readaloud_navigation, er),
                              "_read_archive_member_bounded", side_effect=_cap_spy_read), \
                 patch.object(er.Html5Reader, "get_chapter", side_effect=_fake_get_chapter):
             er._get_xhtml_book(epub)
@@ -1574,9 +1574,9 @@ class Round2PrecheckSecurityAndMutationTests(unittest.TestCase):
         self.assertEqual(budgets[0][1] - len(a1), budgets[1][1])
 
         # Also verify cumulative exhaustion fails closed when the 2nd asset exceeds remaining budget.
-        with patch_family((epub_xml_safety, readaloud_navigation),
+        with patch_family((norn_epub_xml_safety, norn_readaloud_navigation),
                           "_preflight_readaloud_archive", lambda *_a, **_kw: None), \
-                patch_family((epub_xml_safety, readaloud_markup, er),
+                patch_family((norn_epub_xml_safety, norn_readaloud_markup, er),
                              "_get_retained_archive_limit", return_value=2000):
             with self.assertRaisesRegex(ValueError, "archive limit"):
                 er.build_epub_readaloud(
@@ -1941,11 +1941,11 @@ class ParserOutputLimitTests(unittest.TestCase):
         # Stored 20-byte member has exact ratio 1:1 (20/20): max_ratio=1 passes, max_ratio=0.99 fails.
         stored_zip = _make_zip([("OEBPS/r.bin", b"A" * 20, zipfile.ZIP_STORED, 0)])
         with zipfile.ZipFile(io.BytesIO(stored_zip)) as src:
-            with patch_family((epub_xml_safety, readaloud_markup, er), "EPUB_MAX_EXPANSION_RATIO", 1):
+            with patch_family((norn_epub_xml_safety, norn_readaloud_markup, er), "EPUB_MAX_EXPANSION_RATIO", 1):
                 self.assertEqual(b"A" * 20, er._read_archive_member_bounded(src, "OEBPS/r.bin", 100))
                 with zipfile.ZipFile(io.BytesIO(), "w", zipfile.ZIP_DEFLATED) as dst:
                     self.assertEqual(20, er._stream_retained_member(src, dst, "OEBPS/r.bin", max_ratio=1))
-            with patch_family((epub_xml_safety, readaloud_markup, er), "EPUB_MAX_EXPANSION_RATIO", 0.99):
+            with patch_family((norn_epub_xml_safety, norn_readaloud_markup, er), "EPUB_MAX_EXPANSION_RATIO", 0.99):
                 with self.assertRaisesRegex(ValueError, "expansion ratio"):
                     er._read_archive_member_bounded(src, "OEBPS/r.bin", 100)
             with zipfile.ZipFile(io.BytesIO(), "w", zipfile.ZIP_DEFLATED) as dst:

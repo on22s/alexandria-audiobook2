@@ -9,9 +9,9 @@ from itertools import zip_longest
 from scene_breaks import is_scene_break_ornament
 from source_normalization import map_recorded_source_normalizations
 
-from epub_xml_safety import XHTML_NS
+from norn_epub_xml_safety import XHTML_NS
 
-from epub_structure import (
+from norn_epub_structure import (
     _XHTML_BODY_EXCLUDE,
     _flow_name,
     _get_excluded_tags,
@@ -24,7 +24,7 @@ from epub_structure import (
     get_spoken_text,
     get_spoken_words,
 )
-from readaloud_markup import _get_script_words, _get_structure_hint
+from norn_readaloud_markup import _get_script_words, _get_structure_hint
 
 
 def get_former_entries(script_entries):

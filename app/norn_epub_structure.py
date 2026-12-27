@@ -13,7 +13,7 @@ from contextvars import ContextVar
 from pathlib import PurePosixPath
 from urllib.parse import quote, unquote
 
-from epub_xml_safety import (
+from norn_epub_xml_safety import (
     MAX_EPUB_READALOUD_XML_BYTES,
     XHTML_NS,
     _get_archive_member_index,

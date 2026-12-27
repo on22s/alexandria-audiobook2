@@ -10,7 +10,7 @@ from functools import partial
 from itertools import pairwise
 from pathlib import PurePosixPath
 
-from epub_xml_safety import (
+from norn_epub_xml_safety import (
     MAX_PUBLICATION_XML_BYTES,
     XHTML_NS,
     _ASCII_WHITESPACE,
@@ -48,7 +48,7 @@ from epub_package import (
     split_epub_navigation_href,
 )
 
-from epub_structure import (
+from norn_epub_structure import (
     OPF_NS,
     OPS_NS,
     SMIL_MEDIA_TYPE,
@@ -65,7 +65,7 @@ from epub_structure import (
     _resolve_uri_path,
     get_readaloud_toc_status,
 )
-from readaloud_markup import _parse_clock_ms
+from norn_readaloud_markup import _parse_clock_ms
 
 
 def validate_retained_nav_count(nav_items):
