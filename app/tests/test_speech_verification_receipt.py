@@ -35,6 +35,40 @@ def get_report(path,text,transcript=None,status='no_content_candidate'):
 
 
 class SpeechVerificationReceiptTests(unittest.TestCase):
+    def test_break_positions_are_bound_to_saved_speech_even_without_a_primary_pass(self):
+        import json
+        for unavailable in (True, False):
+            report = get_report(self.path, self.text)
+            if unavailable:
+                del report['primary']
+                report.update(status='unavailable', stage='primary_identity')
+            report['reading_break_positions'] = [1, 2]
+            saved = get_speech_verification_receipt(report, self.chunk, 'f'*64, 'take', self.input)
+            report['reading_break_positions'].clear()
+
+            def current(receipt):
+                return get_current_speech_verification_receipt({**self.chunk, 'speech_verification':receipt})
+
+            with self.subTest(unavailable=unavailable):
+                self.assertEqual([1, 2], current(json.loads(json.dumps(saved)))['reading_break_positions'])
+                for invalid in (None, 1, True, {}, [False], [True], [0], [1.0], [3], [4], [1, 1], [2, 1]):
+                    self.assertIsNone(current(dict(saved, reading_break_positions=invalid)), invalid)
+                self.assertIsNotNone(current(dict(saved, reading_break_positions=[])))
+                for changed in ('', 'One word', '!!!', 'x\u20dd'):
+                    self.assertIsNone(current(dict(saved, expected_text=changed,
+                        expected_sha256=hashlib.sha256(changed.encode()).hexdigest())))
+                self.assertIsNone(current(dict(saved, expected_text=None, expected_sha256=None,
+                                               input_provenance=None, language=None)))
+                legacy = saved.copy()
+                del legacy['reading_break_positions']
+                self.assertIsNotNone(current(legacy))
+                if not unavailable:
+                    wrong_count = dict(saved['primary'], expected_words=4, unmatched_expected=1)
+                    self.assertIsNone(current(dict(saved, primary=wrong_count)))
+                with self.assertRaisesRegex(ValueError, 'speech input'):
+                    get_speech_verification_receipt(report, self.chunk, 'f'*64, 'take',
+                                                    dict(self.input, text='A different line.'))
+
     def test_recorded_input_states_preserve_absent_invalid_and_stale_reasons(self):
         receipt = get_speech_verification_receipt(get_report(self.path, self.text), self.chunk, 'f'*64, 'take', self.input)
         row = {**self.chunk, 'audio_path': str(self.path), 'speech_verification': receipt}
@@ -207,7 +241,10 @@ class SpeechVerificationReceiptTests(unittest.TestCase):
         valid=get_speech_verification_receipt(get_report(self.path,self.text),self.chunk,'f'*64,'take',self.input)
         mutations=[{'version':True},{'status':'passed'},{'audio':{'sha256':None,'size':1}},
                    {'expected_sha256':'0'*64},{'seconds':float('inf')},{'primary':{}},
-                   {'corroborated_region_count':True},{'audio_revision':4}]
+                   {'corroborated_region_count':True},{'audio_revision':4},
+                   {'reading_break_positions':None},{'reading_break_positions':[True]},
+                   {'reading_break_positions':[0]},
+                   {'reading_break_positions':[valid['primary']['expected_words']]}]
         for changes in mutations:
             with self.subTest(changes=changes):
                 self.assertIsNone(get_current_speech_verification_receipt(
@@ -346,7 +383,7 @@ class SpeechVerificationReceiptTests(unittest.TestCase):
             'word_boundary_normalization']
         self.assertIsNotNone(get_current_speech_verification_receipt(
             {**self.chunk,'speech_verification':four},'f'*64))
-        for ambiguity in (['unknown_reason'],['word_boundary_normalization']*5,
+        for ambiguity in ({'numeric_normalization':1},['unknown_reason'],['word_boundary_normalization']*5,
                           ['word_boundary_normalization']*2):
             with self.subTest(ambiguity=ambiguity):
                 bad=copy.deepcopy(receipt)
