@@ -173,6 +173,14 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
             run_main(tmp, ["--speaker", "ALICE", "--recovered-speaker", "ALICE"], engine=engine, config=config)
             self.assertEqual(["Saved line."], engine.texts)
 
+    def test_preview_keeps_the_sentence_when_the_cap_splits_terminal_punctuation(self):
+        passage = "Wait. The keeper asked, “Did you bring both lanterns to the gate?"
+        script = [{"speaker": "ALICE", "text": passage + "!” She looked outside."}]
+        config = {"tts": {"design_text_max_chars": len(passage)}}
+        for advanced in (False, True):
+            with self.subTest(advanced=advanced):
+                self.assert_preview(script, passage, {"ref_choice": 1}, advanced=advanced, config=config)
+
     def test_request_persona_with_evidence_resolves_build_prompt_ref_candidates(self):
         def build_prompt(parts):
             return "Prompt for persona."
@@ -588,6 +596,19 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
         self.assertEqual("Wait.", cut("Wait. Go!, Next.", 9, True))
         self.assertEqual("先看。”", cut("先看。”“再来！”", 5))
 
+    def test_stacked_endings_keep_the_next_opener_and_scan_each_run_once(self):
+        cut = validation.get_bounded_sample
+        for ending in ("！？", "？！", "。。", "…", "……", "…」", "!？", "！…", "！？！」"):
+            passage = "先看" + ending
+            for cap in range(3, len(passage) + 2):
+                for latest in (False, True):
+                    self.assertEqual(passage[:cap], cut(passage + "「再来！」", cap, latest))
+        self.assertEqual("!", cut("! Go! Next.", 6))
+        passage = "Go" + "!”" * 64
+        with patch.object(unicodedata, "category", wraps=unicodedata.category) as category:
+            self.assertEqual(passage, cut(passage + " Next.", len(passage) + 1))
+        self.assertLess(category.call_count, 2 * len(passage))
+
     def test_target_and_short_groups_fill_in_book_order(self):
         target, short = "灯" * 65, "灯" * 64 + "。。。"
         self.assertEqual([target, short], validation.get_ref_choice_candidates([short, target]))
@@ -792,6 +813,21 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
 
 class PersonaRefCandidateRules(unittest.TestCase):
+    @given(st.sampled_from(("?!", "!?", "...", '!”).', "!']!", "…", "……", "…!", "!…", ".”…")), st.integers(0, 8))
+    @example("?!", 0)
+    @example("...", 1)
+    @example('!”).', 2)
+    @example("…", 0)
+    @example("!…", 0)
+    def test_cap_inside_a_sentence_ending_preserves_the_fitting_prefix(self, ending, offset):
+        stem = "Wait. Bring both lanterns to the gate"
+        cap = len(stem) + 1 + offset % len(ending)
+        passage = stem + ending
+        self.assertEqual(passage[:cap], validation.get_bounded_sample(
+            passage + " The keeper left.", cap, latest_boundary=True))
+        self.assertEqual("Wait.", validation.get_bounded_sample(
+            passage + "again", cap, latest_boundary=True))
+
     @given(st.sampled_from(('"', "'", "’", "”")), st.sampled_from(".!?"),
            st.sampled_from(("", "  The keeper left.", "\tThe keeper left.")), st.booleans())
     @example("”", "!", "  The keeper left.", False)

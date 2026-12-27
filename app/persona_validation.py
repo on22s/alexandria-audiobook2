@@ -105,17 +105,25 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     if max_chars <= 0:
         return ""
     prefix = text[:max_chars]
+    cjk_marks = "。！？"
+    terminals = ".!?…" + cjk_marks
     # UAX #29 Close outside Python 3.10's bracket and quote categories, plus
     # fullwidth quotes, angle brackets, primes and the backtick.
-    extra_closers = "\"'＂＇>﹥＞′″\x60❛❜❝❞❟❠🙶🙷🙸⸀⸁⸆⸇⸈⸋⹕⹖⹗⹘⹙⹚⹛⹜"
+    closing = terminals + "\"'＂＇>﹥＞′″\x60❛❜❝❞❟❠🙶🙷🙸⸀⸁⸆⸇⸈⸋⹕⹖⹗⹘⹙⹚⹛⹜"
     ends = []
-    for match in re.finditer(r"[.!?]|(?P<cjk>[。！？])", prefix):
-        end = match.end()
+    scanned_through = 0
+    for start, mark in enumerate(prefix):
+        if start < scanned_through or mark not in terminals:
+            continue
+        end = start + 1
         # A CJK ending may touch the opening bracket of the next sentence.
-        categories = ("Pe", "Pf") if match["cjk"] else ("Pe", "Pf", "Pi", "Ps")
-        while end < len(text) and (unicodedata.category(text[end]) in categories or text[end] in extra_closers):
+        cjk = mark in cjk_marks or (mark == "…" and start > 0 and is_unspaced_char(text[start - 1]))
+        while end < len(text) and (text[end] in closing or unicodedata.category(text[end]) in
+                                   (("Pe", "Pf") if cjk else ("Pe", "Pf", "Pi", "Ps"))):
+            cjk = cjk or text[end] in cjk_marks
             end += 1
-        if match["cjk"] or end == len(text) or text[end].isspace():
+        scanned_through = end
+        if cjk or end == len(text) or text[end].isspace():
             ends.append(min(end, max_chars))
     if ends:
         return prefix[:ends[-1] if latest_boundary else ends[0]]
