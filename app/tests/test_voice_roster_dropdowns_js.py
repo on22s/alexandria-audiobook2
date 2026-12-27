@@ -164,7 +164,7 @@ context.document.addEventListener=()=>{};
 let chunkCalls=0;Object.assign(context,{invalidateEditorIntegrity:()=>{},deliveryReviewView:0,loadChunksTimer:null,refreshEditorIntegrity:()=>{},refreshDeliveryReview:async()=>{},
  ensureChunkRefresh:async()=>{chunkCalls++;const html=context.buildSpeakerSelect({id:0,speaker:'Alice'});return html;}});
 const chunksStart=source.indexOf('async function loadChunks(');const chunksEnd=source.slice(chunksStart).match(/^        }$/m);vm.runInContext(source.slice(chunksStart,chunksStart+chunksEnd.index+chunksEnd[0].length),context);
-vm.runInContext(workbench.slice(workbench.indexOf('// Init'),workbench.indexOf('// ── Preparer')),context);
+vm.runInContext(workbench.slice(workbench.indexOf('// Init')),context);
 (async()=>{assert.equal(voiceCalls,0);const loading=context.loadChunks();await new Promise(resolve=>setImmediate(resolve));assert.equal(chunkCalls,0);completeConfig();await loading;assert.equal(voiceCalls,1);assert.equal(chunkCalls,1);assert.equal(context.window._voiceRosterStartupPending,null);
  const fresh=select('speaker','Alice');assert.equal(ensure(fresh),true);assert.equal(fresh.options.length,3);
  context.currentBookFilename='another.json';assert.equal(ensure(fresh),false);

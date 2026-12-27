@@ -341,7 +341,7 @@ assert(fieldStart>=0&&fieldEnd>fieldStart,'openConfigField boundaries must exist
 vm.runInContext(core.slice(fieldStart,fieldEnd),context);
 const workbench=fs.readFileSync(process.argv[3],'utf8');
 const statusStart=workbench.indexOf('function applySystemStatusText(');
-assert(statusStart>=0,'applySystemStatusText must exist in app-workbench.js');
+assert(statusStart>=0,'applySystemStatusText must exist in app-kishirika-system-stats.js');
 vm.runInContext(workbench.slice(statusStart,workbench.indexOf('\n        }',statusStart)+10),context);
 load();
 '''
@@ -354,7 +354,7 @@ class LabelsOnlyPointerNavigationTests(unittest.TestCase):
         from tests.test_ui_help_js import DOM_FIXTURE
         result = subprocess.run(['node', '-e', "eval(require('fs').readFileSync(0,'utf8'));",
                                  str(STATIC / 'js' / 'app-settings.js'), str(SOURCE),
-                                 str(STATIC / 'js' / 'app-workbench.js')],
+                                 str(STATIC / 'js' / 'app-kishirika-system-stats.js')],
                                 input=DOM_FIXTURE + POINTER_SETUP + script,
                                 capture_output=True, text=True, encoding='utf-8', timeout=15)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)

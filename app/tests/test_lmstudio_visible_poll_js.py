@@ -34,7 +34,7 @@ assert.strictEqual(voiceLoads,2);nav.classList.remove('show');ctx.window.innerWi
         static = build_frontend_js_dir()
         code = r"""
 const assert=require('assert'),fs=require('fs'),vm=require('vm');
-const work=fs.readFileSync(process.argv[1],'utf8'),core=fs.readFileSync(process.argv[2],'utf8');
+const work=fs.readFileSync(process.argv[1],'utf8'),core=fs.readFileSync(process.argv[2],'utf8'),initSrc=fs.readFileSync(process.argv[3],'utf8');
 const timers=[],events={},calls=[],posts=[],toasts=[];
 const setup={style:{display:'block'}},editor={style:{display:'none'}},badge={},toggle={checked:true};
 function classes(){const s=new Set();return {add:x=>s.add(x),remove:x=>s.delete(x),contains:x=>s.has(x)};}
@@ -49,8 +49,8 @@ const ctx={document:doc,setInterval:(fn,ms)=>{timers.push({fn,ms});},rememberTab
 for(const name of ['loadConfig','loadCastList','loadVoices','loadSavedScripts','loadDesignedVoices','dsbLoadProjects','updateSystemStats','updateEtaStatus','reattachRunningPollers','loadChunks']){ctx[name]=name==='loadConfig'?async()=>{}:()=>{};}
 ctx.window=ctx.window||{};ctx.window.location={hash:'#setup'};ctx.window.history={pushState:(_s,_t,hash)=>ctx.window.location.hash=hash};ctx.window.addEventListener=()=>{};
 vm.createContext(ctx);vm.runInContext(core.slice(core.indexOf('function showActionError('),core.indexOf('function showConfirm(')),ctx);
-let a=work.indexOf('function pollLmStudioStatus()'),b=work.indexOf('function reattachTaskActivity(',a);assert(a>=0&&b>a);vm.runInContext(work.slice(a,b),ctx);
-a=work.indexOf('// Init');b=work.indexOf('// ── Preparer',a);assert(a>=0&&b>a);vm.runInContext(work.slice(a,b),ctx);
+let a=work.indexOf('function pollLmStudioStatus()');assert(a>=0);vm.runInContext(work.slice(a),ctx);
+a=initSrc.indexOf('// Init');assert(a>=0);vm.runInContext(initSrc.slice(a),ctx);
 a=core.indexOf('const TAB_STORAGE_KEY =');b=core.indexOf('// --- Theme ---',a);assert(a>=0&&b>a);vm.runInContext(core.slice(a,b),ctx);ctx.bindTabNavigationListeners();
 let finished=false;process.on('beforeExit',()=>assert(finished,'All async assertions must execute'));
 (async()=>{
@@ -69,5 +69,5 @@ let finished=false;process.on('beforeExit',()=>assert(finished,'All async assert
  finished=true;
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """
-        result = subprocess.run(['node','-e',code,str(static/'app-workbench.js'),str(static/'app-core.js')],capture_output=True,text=True,timeout=10)
+        result = subprocess.run(['node','-e',code,str(static/'app-kishirika-system-stats.js'),str(static/'app-core.js'),str(static/'app-workbench.js')],capture_output=True,text=True,timeout=10)
         self.assertEqual(0,result.returncode,result.stderr)

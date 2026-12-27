@@ -140,7 +140,7 @@ vm.runInContext(settings.slice(settings.indexOf('function renderUiLocaleChrome('
   assert.deepStrictEqual([bar.style.display, badge.hidden], ['none', true]);
   console.log(JSON.stringify('done'));
 })();'''
-        done = subprocess.run(['node', '-e', script, str(APP / 'static/js/app-workbench.js'), str(APP / 'static/js/app-settings.js')],
+        done = subprocess.run(['node', '-e', script, str(APP / 'static/js/app-kishirika-system-stats.js'), str(APP / 'static/js/app-settings.js')],
                               capture_output=True, text=True, timeout=20)
         self.assertEqual('"done"\n', done.stdout, done.stderr)
 
@@ -157,7 +157,7 @@ for (const language of ['en', 'es-419', 'zh-CN', 'ja']) {
 }
 console.log(JSON.stringify([new Date(0).getTimezoneOffset(), dates]));'''
         offset, dates = json.loads(subprocess.check_output(
-            ['node', '-e', script, str(APP / 'static/js/app-workbench.js'), day], env={**os.environ, 'TZ': zone}, timeout=20))
+            ['node', '-e', script, str(APP / 'static/js/app-kishirika-system-stats.js'), day], env={**os.environ, 'TZ': zone}, timeout=20))
         self.assertEqual(ZONES[zone], offset, 'node must use the time zone')
         return dates
 

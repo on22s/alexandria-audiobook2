@@ -53,7 +53,7 @@ const pending=button.onclick();picker.setDisabled(true);assert.equal(select.disa
     def test_preparer_start_consumes_preview_once_and_same_file_can_start_again(self):
         self.run_js(r'''
 picker.dispose();await flush();
-const workbench=fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-workbench.js'),'utf8');
+const workbench=fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-kishirika-preparer.js'),'utf8');
 const core=fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-core.js'),'utf8');
 const lookup=document.getElementById;
 document.getElementById=id=>{let node=lookup(id);if(!node){node=new Element('input',{id});node.value='';node.checked=false;node.files=[];body.appendChild(node);}return node;};

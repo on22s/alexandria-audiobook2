@@ -82,7 +82,7 @@ class MinSnrDefaultTests(MinSnrCase):
         from preparer_numeric_settings import DEFAULT_MIN_SNR
         static = ROOT / "app/static"
         page = re.search(r'<input[^>]*id="prep-snr"[^>]*>', (static / "index.html").read_text(encoding="utf-8"))[0]
-        script = (static / "js/app-workbench.js").read_text(encoding="utf-8")
+        script = (static / "js/app-kishirika-preparer.js").read_text(encoding="utf-8")
         contract = json.loads((ROOT / "app/api_contract/openapi.json").read_text(encoding="utf-8"))
         limits = {
             "page": int(re.search(r'value="(\d+)"', page)[1]),

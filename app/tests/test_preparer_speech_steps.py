@@ -374,7 +374,7 @@ class SpeakerPackagesPageTests(RouteCase):
 
     def test_the_page_turns_the_choices_off_and_says_why(self):
         static = ROOT / "app/static"
-        source = (static / "js/app-workbench.js").read_text(encoding="utf-8")
+        source = (static / "js/app-kishirika-preparer.js").read_text(encoding="utf-8")
         start = source.index("async function loadPreparerSpeakerPackages(")
         function = source[start:source.index("async function loadPreparerOutputs(")]
         result = subprocess.run(["node", "-e", """

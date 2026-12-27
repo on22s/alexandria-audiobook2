@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from tests.frontend_source import build_frontend_js_dir
 
-SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-workbench.js'
+SOURCE = Path(__file__).resolve().parent.parent / 'static/js/app-kishirika-dataset.js'
 
 
 class ParsedHtml(HTMLParser):

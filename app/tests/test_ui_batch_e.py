@@ -97,7 +97,7 @@ class BatchEMarkupTests(unittest.TestCase):
         core = ((build_frontend_js_dir() / 'app-core.js')).read_text(encoding='utf8')
         self.assertIn('function setFieldFeedback(', core)
         self.assertIn("setFieldFeedback('design-description'", (STATIC / 'js/app-scripts.js').read_text(encoding='utf8'))
-        self.assertIn("setFieldFeedback('prep-audio-file'", (STATIC / 'js/app-workbench.js').read_text(encoding='utf8'))
+        self.assertIn("setFieldFeedback('prep-audio-file'", (STATIC / 'js/app-kishirika-preparer.js').read_text(encoding='utf8'))
         self.assertIn('new URL(baseUrl)', core)
 
     def test_real_field_feedback_preserves_descriptions_and_clears_on_edit(self):

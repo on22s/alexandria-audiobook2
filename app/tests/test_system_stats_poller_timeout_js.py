@@ -13,6 +13,7 @@ const vm = require('vm');
 
 const coreSource = fs.readFileSync(process.argv[1] + '/app-core.js', 'utf8');
 const wbSource = fs.readFileSync(process.argv[1] + '/app-workbench.js', 'utf8');
+const statsSource = fs.readFileSync(process.argv[1] + '/app-kishirika-system-stats.js', 'utf8');
 
 function makeClassList(initial = []) {
     const set = new Set(initial);
@@ -105,10 +106,10 @@ function createHarness({ includeInit = false, pageBuild = 'old123' } = {}) {
     assert(apiStart >= 0 && apiEnd > apiStart, 'API slice bounds must match app-core.js');
     vm.runInContext(coreSource.slice(apiStart, apiEnd), context);
 
-    const statsStart = wbSource.indexOf('const PAGE_BUILD =');
-    const statsEnd = wbSource.indexOf('// Format a duration', statsStart);
-    assert(statsStart >= 0 && statsEnd > statsStart, 'updateSystemStats slice bounds must match app-workbench.js');
-    vm.runInContext(wbSource.slice(statsStart, statsEnd), context);
+    const statsStart = statsSource.indexOf('const PAGE_BUILD =');
+    const statsEnd = statsSource.indexOf('// Format a duration', statsStart);
+    assert(statsStart >= 0 && statsEnd > statsStart, 'updateSystemStats slice bounds must match app-kishirika-system-stats.js');
+    vm.runInContext(statsSource.slice(statsStart, statsEnd), context);
 
     return {
         context,
@@ -119,9 +120,8 @@ function createHarness({ includeInit = false, pageBuild = 'old123' } = {}) {
         errors,
         runInit() {
             const initStart = wbSource.indexOf('// Init');
-            const initEnd = wbSource.indexOf('// ── Preparer', initStart);
-            assert(initStart >= 0 && initEnd > initStart, 'Init slice bounds must match app-workbench.js');
-            vm.runInContext(wbSource.slice(initStart, initEnd), context);
+            assert(initStart >= 0, 'Init slice bounds must match app-workbench.js');
+            vm.runInContext(wbSource.slice(initStart), context);
         },
     };
 }

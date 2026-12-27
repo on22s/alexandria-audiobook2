@@ -5,7 +5,7 @@ import subprocess
 import unittest
 
 
-SOURCE = Path(__file__).resolve().parent.parent / "static/js/app-workbench.js"
+SOURCE = Path(__file__).resolve().parent.parent / "static/js/app-kishirika-dataset.js"
 
 
 class DatasetSeedJsTests(unittest.TestCase):

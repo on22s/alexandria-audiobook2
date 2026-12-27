@@ -267,7 +267,8 @@ JS_BASELINE = {
     'app-synthesis-windows.js': 28, 'app-take-history.js': 28, 'app-training.js': 217,
     'app-translated-edition.js': 9, 'app-tts-capabilities.js': 28,
     'app-tts-diagnostics.js': 11, 'app-voicelab.js': 115, 'app-word-timing.js': 23,
-    'app-workbench.js': 282, 'app-workspace.js': 74,
+    'app-kishirika-dataset.js': 57, 'app-kishirika-preparer.js': 88,
+    'app-kishirika-system-stats.js': 63, 'app-workbench.js': 68, 'app-workspace.js': 74,
 }
 
 

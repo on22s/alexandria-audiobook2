@@ -242,7 +242,7 @@ class RenderedUiFollowupTests(unittest.TestCase):
 
     def check_timer_layout(self, progress):
         source = get_localized_page_source()
-        workbench = (STATIC / 'js/app-workbench.js').read_text(encoding='utf-8')
+        workbench = (STATIC / 'js/app-kishirika-system-stats.js').read_text(encoding='utf-8')
         scripts = (STATIC / 'js/app-i18n.js').read_text(encoding='utf-8')
         scripts += '\n' + extract_function(workbench, 'applySystemStatusText')
         scripts += workbench[workbench.index('        function formatDuration('):
@@ -379,7 +379,7 @@ class RenderedUiFollowupTests(unittest.TestCase):
         for locale in ('zh-CN', 'ja', 'es-419'):
             messages = json.loads((STATIC / f'i18n/ui.{locale}.json').read_text(encoding='utf-8'))
             scripts += '\nuiCatalogs.set(' + json.dumps(locale) + ',{messages:' + json.dumps(messages) + '});'
-        workbench = (STATIC / 'js/app-workbench.js').read_text(encoding='utf-8')
+        workbench = (STATIC / 'js/app-kishirika-system-stats.js').read_text(encoding='utf-8')
         scripts += '\n' + workbench[workbench.index('function applySystemStatusText('):workbench.index('let _systemStatsPending')]
         scripts += r'''
         (async()=>{

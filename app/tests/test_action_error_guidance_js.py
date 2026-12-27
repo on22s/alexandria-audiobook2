@@ -16,7 +16,7 @@ API:{post:async()=>{if(failure){throw failure;}}},showToast:(...a)=>messages.pus
 refreshLmStudioStatus:async()=>refreshes++};vm.createContext(c);Object.assign(c,{t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),formatUiSafetyText:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),tSafety:(k,e,v={})=>({primary:'',secondary:null}),renderUiSafety:(target,k,e,v={})=>{target.textContent=String(e);},getIntlUiLocale:()=> 'en'});
 vm.runInContext(core.slice(core.indexOf('function showActionError('),core.indexOf('function showConfirm(')),c);
 const start=s.indexOf('async function toggleLmStudioOptimize()');
-vm.runInContext(s.slice(start,s.indexOf('\n        //',start)),c);
+vm.runInContext(s.slice(start),c);
 (async()=>{
 await c.toggleLmStudioOptimize();assert(messages.at(-1)[0].includes('Check the refreshed LM Studio status'));
 assert(messages.at(-1)[0].includes('Failed to fetch'));assert(!toggle.checked);assert(!toggle.disabled);
@@ -26,7 +26,7 @@ assert.strictEqual(messages.at(-1)[1],'success');done=true;
 })().catch(e=>{console.error(e);process.exitCode=1;});
 process.on('beforeExit',()=>assert(done,'settings failure checks must complete'));'''
         result = subprocess.run(['node', '-e', code, str((build_frontend_js_dir() / 'app-core.js')),
-                                 str(base/'app-workbench.js')], capture_output=True,
+                                 str(base/'app-kishirika-system-stats.js')], capture_output=True,
                                 text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 

@@ -42,7 +42,7 @@ class WorkspaceNavigationCapabilityJsTests(unittest.TestCase):
         result = subprocess.run(
             ['node', '-e', DOM_FIXTURE + SETUP + script,
              str(STATIC / 'app-workspace.js'), str((build_frontend_js_dir() / 'app-core.js')),
-             str(STATIC / 'app-workbench.js'), json.dumps(old), json.dumps(new)],
+             str(STATIC / 'app-kishirika-system-stats.js'), json.dumps(old), json.dumps(new)],
             capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
