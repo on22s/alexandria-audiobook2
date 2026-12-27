@@ -25461,8 +25461,10 @@
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_a_nearby_digit_cannot_hide_a_dash_in_the_written_amount"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_a_number_in_a_sound_note_does_not_change_numeric_ambiguity"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_a_written_sound_note_is_not_a_junk_word"
+    , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_adjacent_currency_evidence_stops_at_a_clause_break"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_adjacent_pronunciation_and_numeric_uncertainty_preserves_missing_tail"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_an_authored_cue_cannot_move_the_spoken_insertion_boundary"
+    , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_apostrophe_grouping_preserves_dollar_codes"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_article_starts_an_amount_only_before_a_scale_or_fraction"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_authored_repetition_permits_only_its_actual_multiplicity"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_balanced_amount_unit_annotation_does_not_split_the_reading"
@@ -25533,6 +25535,7 @@
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_word_boundary_check_is_fast_on_max_bounded_input"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_word_boundary_resplits_are_tagged_without_rewriting_tokens"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_wrapped_units_are_spoken_even_when_the_sound_notes_differ"
+    , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_written_amount_bounds_are_part_of_currency_agreement"
   ]
   , "test_speech_verification_cpu_admission": [
     "tests.test_speech_verification_cpu_admission.SpeechVerificationCPUAdmissionTests.test_request_cancellation_retains_cpu_claim_and_late_report_cannot_publish"

@@ -57,20 +57,29 @@ _DOLLAR_QUALIFIERS['united states'] = _SPOKEN_CURRENCIES['US'].casefold()
 _AMOUNT_SPACES = '\t \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000'
 _AMOUNT_SPACE = f'[{_AMOUNT_SPACES}]'
 _AMOUNT_SEPARATORS = '.,/٫٬·⁄'
+_APOSTROPHE_GROUPED_DIGITS = r"\d{1,3}(?:['’]\d{3})+(?!\d)"
+_APOSTROPHE_GROUPED_AMOUNT = re.compile(_APOSTROPHE_GROUPED_DIGITS)
 _MINOR_CURRENCY_UNITS = {'cent': 'cent', 'cents': 'cent', 'penny': 'penny', 'pence': 'penny'}
 _CURRENCY_SIGNS = ('$', '£', '€')
 _NEGATIVE_AMOUNT_SIGNS = '-−－﹣'
-_AMOUNT_SIGNS = _NEGATIVE_AMOUNT_SIGNS + '+＋﹢'
+_POSITIVE_AMOUNT_SIGNS = '+＋﹢'
+_AMOUNT_SIGNS = _NEGATIVE_AMOUNT_SIGNS + _POSITIVE_AMOUNT_SIGNS
 _INEXACT_AMOUNT_SIGNS = '±∓~≈≃≅≤≥<>'
+_INEXACT_QUALIFIER_SIGNS = _INEXACT_AMOUNT_SIGNS + '+'
 _APPROXIMATE_AMOUNT_WORDS = frozenset(
     ('about', 'approx', 'approximately', 'around', 'roughly', 'circa', 'nearly', 'almost', 'over', 'under'))
+_AMOUNT_BOUND = re.compile(
+    rf'(?<!\w)(?ai:(?:no{_AMOUNT_SPACE}+)?(?:more|less|greater){_AMOUNT_SPACE}+than'
+    rf'|up{_AMOUNT_SPACE}+to|at{_AMOUNT_SPACE}+(?:least|most))\Z')
+_AMOUNT_CLAUSE_BREAK = re.compile(r'[;!?；！？。\r\n\u2028\u2029]|[:：]\s')
 # Keep even a long run of attached initials together. Across spaces, only
 # scan the two or three initials that can spell a known currency code.
 _DOLLAR_PREFIX = re.compile(rf'(?<![\w.])((?:(?:[^\W_]\.)+|(?:[^\W_]\.{_AMOUNT_SPACE}*){{1,2}})'
                             rf'[^\W_]\.?{_AMOUNT_SPACE}*|[^\W_]{{2,3}}{_AMOUNT_SPACE}+|[^\W_]+)'
                             rf'(?:[{_AMOUNT_SIGNS}{_INEXACT_AMOUNT_SIGNS}]{_AMOUNT_SPACE}*)?\$')
 _DOLLAR_CODE_SUFFIX = re.compile(
-    rf'\${_AMOUNT_SPACE}*[{_AMOUNT_SIGNS}{_INEXACT_AMOUNT_SIGNS}]?{_AMOUNT_SPACE}*(\d+)'
+    rf'\${_AMOUNT_SPACE}*[{_AMOUNT_SIGNS}{_INEXACT_AMOUNT_SIGNS}]?{_AMOUNT_SPACE}*'
+    rf'({_APOSTROPHE_GROUPED_DIGITS}|\d+)'
     rf'(?:[{_AMOUNT_SEPARATORS}]\d+|{_AMOUNT_SPACE}+\d{{2,3}}(?!\d))*'
     rf'[{_AMOUNT_SIGNS}{_INEXACT_AMOUNT_SIGNS}]?'
     rf'(?:{_AMOUNT_SPACE}+(?ai:{"|".join(sorted(_AMOUNT_SCALES))}))?{_AMOUNT_SPACE}+'
@@ -405,6 +414,7 @@ def _get_reading_side(text, rows, notes):
 def _is_amount_start(rows, index):
     word = rows[index][0]
     return (word.isnumeric() or word in _AMOUNT_WORDS or
+            ("'" in word and _APOSTROPHE_GROUPED_AMOUNT.fullmatch(word) is not None) or
             (word == 'a' and index + 1 < len(rows) and rows[index + 1][0] in _AMOUNT_SCALES | _UNIT_FRACTIONS))
 
 
@@ -548,6 +558,11 @@ def _is_currency_conflict(expected, observed):
     return not ('$' in (expected, observed) and expected.endswith('$') and observed.endswith('$'))
 
 
+def _has_amount_clause_break(gap):
+    gap = gap.lstrip(_AMOUNT_SIGNS + _INEXACT_AMOUNT_SIGNS)
+    return bool(_AMOUNT_CLAUSE_BREAK.search(gap) or (len(gap) > 1 and gap[0] in '.,' and gap[1].isspace()))
+
+
 def _get_amount_qualifier(side, index):
     """Keep signs on either side of the currency symbol or a country code."""
     first = side.prefixes.get(index, (index, None))[0]
@@ -560,24 +575,40 @@ def _get_amount_qualifier(side, index):
         return after
     if inexact:
         return inexact
+    sign_word = side.rows[prior][0] if prior >= 0 else ''
+    has_spoken_sign = sign_word in ('minus', 'negative', 'plus', 'positive')
+    qualifier_end = _get_boundary_before_cues(side, prior) - 1 if has_spoken_sign else prior
     qualifier = ''
-    if prior >= 0 and side.rows[prior][0] in _APPROXIMATE_AMOUNT_WORDS:
-        qualifier = side.rows[prior][0] + ' '
-    elif prior > 0 and side.rows[prior - 1][0] == 'at' and side.rows[prior][0] in ('least', 'most'):
-        qualifier = 'at ' + side.rows[prior][0] + ' '
+    if qualifier_end >= 0:
+        word = side.rows[qualifier_end][0]
+        if word in _APPROXIMATE_AMOUNT_WORDS:
+            qualifier = word + ' '
+        else:
+            first_word = qualifier_end
+            for _ in range(2):
+                first_word = max(0, _get_boundary_before_cues(side, first_word) - 1)
+            start = side.rows[first_word][1]
+            stop = side.rows[qualifier_end][2]
+            bound = _AMOUNT_BOUND.search(side.text[start:stop])
+            if bound:
+                qualifier = ' '.join(bound[0].lower().split()) + ' '
     # A hyphen between amounts is a range separator. Conflicting signs
     # around the same code, as in "-CAD +$5", cannot establish a swap.
     if prior >= 0 and side.rows[prior][0].isnumeric():
         prefix = prefix.lstrip(_AMOUNT_SPACES).removeprefix('-')
     signs = {char in _NEGATIVE_AMOUNT_SIGNS for char in prefix if char in _AMOUNT_SIGNS}
-    if prior >= 0 and side.rows[prior][0] in ('minus', 'negative', 'positive'):
-        signs.add(side.rows[prior][0] != 'positive')
+    if has_spoken_sign:
+        signs.add(sign_word in ('minus', 'negative'))
     if after and after in _AMOUNT_SIGNS:
         # In "5-CAD $6" the dash joins two amounts.
         following = index + 1
         while following < len(side.rows) and (side.notes[following] or following in side.code_indices):
             following += 1
-        if following == len(side.rows) or not _is_amount_start(side.rows, following):
+        if (following == len(side.rows) or not _is_amount_start(side.rows, following)
+                or _has_amount_clause_break(side.text[side.rows[index][2] + 1:side.rows[following][1]])):
+            if after in _POSITIVE_AMOUNT_SIGNS:
+                # A postfix plus can mean a lower bound.
+                return '+'
             signs.add(after in _NEGATIVE_AMOUNT_SIGNS)
     if len(signs) > 1:
         return '±'
@@ -595,14 +626,14 @@ def _get_adjacent_amount_parts(side, index, step):
                 or word in ('to', 'through', 'thru', 'and', 'a', 'plus', 'minus', 'negative', 'positive')):
             pos += step
             continue
-        if not _is_amount_start(side.rows, pos):
-            if parts and step == 1:
-                unit = _MINOR_CURRENCY_UNITS.get(word)
-            break
         first, last = sorted((index, pos))
         end, start = side.rows[first][2], side.rows[last][1]
         gap = side.text[end:start]
-        if len(gap) > 1 and gap[0] in '.,' and gap[1].isspace():
+        if _has_amount_clause_break(gap):
+            break
+        if not _is_amount_start(side.rows, pos):
+            if parts and step == 1:
+                unit = _MINOR_CURRENCY_UNITS.get(word)
             break
         signs = _get_signed_range_signs(side.text[end - 1:start + 1])
         qualifier = _get_amount_qualifier(side, pos)
@@ -1140,7 +1171,7 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
                 heard_parts, heard_unit = _get_adjacent_amount_parts(heard, j, 1)
                 # A full currency swap can change the minor unit. Compare the
                 # units from the two recognizers when confirming that swap.
-                if (written[0] in _INEXACT_AMOUNT_SIGNS or spoken_sign[0] in _INEXACT_AMOUNT_SIGNS
+                if (written[0] in _INEXACT_QUALIFIER_SIGNS or spoken_sign[0] in _INEXACT_QUALIFIER_SIGNS
                         or wanted_parts != heard_parts or bool(wanted_unit) != bool(heard_unit)
                         or _get_adjacent_amount_parts(authored, i, -1)
                         != _get_adjacent_amount_parts(heard, j, -1)):

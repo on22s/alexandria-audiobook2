@@ -1175,6 +1175,35 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
             for primary, confirmation in (reports, reports[::-1]):
                 self.assertEqual(count, len(get_corroborated_regions(primary, confirmation)))
 
+    def test_written_amount_bounds_are_part_of_currency_agreement(self):
+        for first, second in (
+            ('more than €5', 'less than €5'),
+            ('up to €5', '€5'),
+            ('no less than €5', '€5'),
+            ('more than minus €5', 'less than minus €5'),
+            ('€5+', '€5'),
+            ('€5+', '+€5'),
+            ('$5+ CAD', '$5 CAD'),
+        ):
+            with self.subTest(primary=first, confirmation=second):
+                self._assert_currency_agreement('£5', first, second, 0)
+        self._assert_currency_agreement('£5.25', '€5.25+', '€5.25', 0)
+        self._assert_currency_agreement('£5', '+€5', '€5', 1)
+        self._assert_currency_agreement('£5', 'at least CAD $5', 'at least CAD $5', 1)
+
+    def test_apostrophe_grouping_preserves_dollar_codes(self):
+        for digits in ("5'000", '5’000', '5’000.25'):
+            with self.subTest(digits=digits):
+                self._assert_currency_agreement(f'£{digits}', f'${digits} CAD', f'CAD ${digits}', 1)
+                self._assert_currency_agreement(f'£{digits}', f'${digits} CAD', f'${digits} AUD', 0)
+
+    def test_adjacent_currency_evidence_stops_at_a_clause_break(self):
+        self._assert_currency_agreement(
+            '£5; 25 tickets were sold', '€5; 25 tickets were sold', '€5; 35 tickets were sold', 1)
+        self._assert_currency_agreement(
+            '£5. 25 tickets were sold', '€5. 25 tickets were sold', '€5. 35 tickets were sold', 1)
+        self._assert_currency_agreement('£5.25', '€5.25', '€5.35', 0)
+
     def test_trailing_dollar_code_keeps_complete_localized_amount(self):
         for amount in ('5 000', '5\u202f000', '5٫25', '5٬000', '5/8', '5\u202f000٫25'):
             source = '£' + amount
