@@ -2307,8 +2307,22 @@ _CREDIT_TITLE_JOIN = re.compile(
 _CREDIT_PUBLISHER_JOIN = re.compile(rf",[{_HORIZONTAL_SPACE}]+(?:издательство|издательский дом)[{_HORIZONTAL_SPACE}]+", re.I)
 _CREDIT_ALIAS_JOIN = re.compile(rf",[{_HORIZONTAL_SPACE}]+он[аи]? же[{_HORIZONTAL_SPACE}]+", re.I)
 _CREDIT_PSEUDONYM_LEAD = re.compile(r"(?<!\w)под псевдонимом$", re.I)
-_RUSSIAN_FIRST_PERSON_VERB = re.compile(
-    r"^(?:пишу|купил[аи]?|прочитал[аи]?|читал[аи]?|написал[аи]?|говорю|сказал[аи]?)(?![^\W_])", re.I)
+_RUSSIAN_DIALOGUE_VERB = re.compile(
+    r"(?<![^\W_])(?:"
+    r"пиш(?:у|ешь|ет|ем|ете|ут|и|ите)|писал[аи]?|написал[аи]?|"
+    r"чита(?:ю|ешь|ет|ем|ете|ют|л[аи]?|й|йте)|прочитал[аи]?|"
+    r"работа(?:ю|ешь|ет|ем|ете|ют|л[аи]?)|печата(?:юсь|ется|ются|л[аи]?)|"
+    r"выступа(?:ю|ешь|ет|ем|ете|ют|л[аи]?)|"
+    r"бер(?:у|ёшь|ёт|ём|ёте|ут|и|ите)|взял[аи]?|"
+    r"игра(?:ю|ешь|ет|ем|ете|ют|л[аи]?)|"
+    r"(?:о)?публику(?:ю|ешь|ет|ем|ете|ют|й|йте)|"
+    r"куп(?:ил[аи]?|лю|ит|ят)|"
+    r"говор(?:ю|ишь|ит|им|ите|ят|ил[аи]?)|сказал[аи]?|скаж(?:у|и|ите)|"
+    r"подписыва(?:юсь|ется|лся|лась)|называ(?:юсь|ется|ют)|зна(?:ю|ешь|ет|ем|ете|ют)"
+    r")(?![^\W_])", re.I)
+_FRENCH_REPORTING_TAG = re.compile(
+    r"(?:dit|cria|demanda|répondit|murmura|ajouta|fit|reprit|souffla|chuchota|soupira|lança|hurla|"
+    r"répliqua|rétorqua|poursuivit|interrompit|s[’']écria|s[’']exclama)(?![^\W_])", re.I)
 _CREDIT_TITLE_LEAD = re.compile(r"(?<=\w), (?:in|from|dans|en|em|aus|из|в|w|da)$", re.I)
 # `the opening of`, `The first line of`, `Opening line of`, `From a letter in`
 _CREDIT_PHRASE_LEAD = re.compile(
@@ -2356,8 +2370,12 @@ _CREDIT_EDITION = re.compile(
 # At the start of the turn, "No." can be a complete reply. Inside a longer lead it can stand for "number".
 _STANDALONE_NO = re.compile(rf"[{_HORIZONTAL_SPACE}—–]*No\.[{_HORIZONTAL_SPACE}]*", re.I)
 _STOPPED_DASH_LEAD = re.compile(
-    rf"(?<![^\W_])(?!(?:mr|mrs|ms|dr|st|jr|sr|vs|cf|ed|tr|no|ch|chap|fr|prof|capt|gen|col|rev|sgt|vol|pp|introd|pref|гл|ср|см)\.)"
-    rf"(?:[^\W\d_]{{2,}}|\d+)\.[{_HORIZONTAL_SPACE}]*$|[!?…][{_HORIZONTAL_SPACE}]*$", re.I)
+    rf"(?:(?<![^\W_])(?!(?:mr|mrs|ms|dr|st|jr|sr|vs|cf|ed|tr|no|ch|chap|fr|prof|capt|gen|col|rev|sgt|vol|pp|introd|pref|гл|ср|см)\.)[^\W\d_]{{2,}}"
+    rf"|\d+(?:-[^\W\d_]+|(?:st|nd|rd|th))?)\.[{_HORIZONTAL_SPACE}]*$"
+    rf"|(?:[!?…]\.*|\.\.+|\.(?:[{_HORIZONTAL_SPACE}]+\.)+)[{_HORIZONTAL_SPACE}]*$", re.I)
+# The words behind a quotation, up to the end of the line, without a mark inside them.
+_QUOTE_FIRST_TAG = re.compile(
+    rf"[{_HORIZONTAL_SPACE},;:.!?…]*([^\s,;:.!?…—–\"“”„«»][^\r\n,;:.!?…—–\"“”„«»]*[.!?…]*)[{_HORIZONTAL_SPACE}\r]*")
 _POSSESSIVE_CONTRACTION_STEMS = frozenset((
     "he", "she", "it", "that", "what", "who", "there", "here", "let",
     "where", "when", "how", "why", "everyone", "someone", "nobody",
@@ -2571,7 +2589,7 @@ def _is_explicit_russian_credit(text, start, end, nested):
         return False
     (first, first_close), (last, close) = nested
     lead = text[start:first].strip(_HORIZONTAL_SPACE + "—–")
-    if not lead or re.search(r"[!?…]", lead) or _has_clause_word(lead) or _RUSSIAN_FIRST_PERSON_VERB.match(lead):
+    if not lead or re.search(r"[!?…]|[^\W\d_]{3,}\.[ \t]+", lead) or _has_clause_word(lead):
         return False
     tail = text[close:end].strip(_HORIZONTAL_SPACE + ".,;")
     if tail and not _is_credit_part(tail):
@@ -2579,12 +2597,14 @@ def _is_explicit_russian_credit(text, start, end, nested):
     gap = text[first_close:last]
     return bool(
         _CREDIT_PUBLISHER_JOIN.fullmatch(gap) and lead.endswith(",")
+        and not _RUSSIAN_DIALOGUE_VERB.match(lead)
         and _is_credit_name(lead[:-1].rstrip(_HORIZONTAL_SPACE))
-        or _CREDIT_ALIAS_JOIN.fullmatch(gap) and _CREDIT_PSEUDONYM_LEAD.search(lead))
+        or _CREDIT_ALIAS_JOIN.fullmatch(gap) and _CREDIT_PSEUDONYM_LEAD.search(lead)
+        and not _RUSSIAN_DIALOGUE_VERB.search(lead))
 
 
 def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_spans=()):
-    """-> ({dash: reading}, {dash: range the reply decides}) for the dash lines that are dialogue turns.
+    """-> ({dash: reading}, {dash: range the reply decides}, {dash: [range behind a clause]}) for the dialogue turns.
 
     A chunk that also has quotation marks outside its dash lines can be a book
     in quotation marks. There, a line dash also begins a credit (`— Leo
@@ -2597,6 +2617,7 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
     undecided = []
     stopped = set()
     reporting_starts = {}
+    clauses = {}
     explicit_credits = set()
     for at, end in dash_lines.items():
         reading = _get_dash_line_reading(text, at + 1, end)
@@ -2616,6 +2637,7 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
                  or _STANDALONE_NO.fullmatch(text, at + 1, opener))
                     and (_is_quote_reporting_tag(tail)
                          or _get_inner_stop(text, opener, closer) == "," and _is_dash_attribution(tail.strip(" .")))
+                    and not any(role == "NARRATOR" and stop <= opener for role, _, stop in reading[0])
                     and not _is_wrapped_narration_dash(text, at, end)):
                 stopped.add(at)
         readings[at] = reading
@@ -2628,6 +2650,14 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
                 # The lead can belong to quoted dialogue or the surrounding
                 # narration. A separate reporting tag belongs to neither reading's speech.
                 reporting_starts[at] = parts[1][1]
+            elif len(parts) > 2 and parts[1][0] == "NARRATOR" and parts[1][2] <= nested[0][0]:
+                # `—Eso es raro —dijo Ana—, y leí...`: no reply can speak the clause before the quotation.
+                clauses[at] = parts[1][1:]
+            elif len(parts) == 1 and len(nested) == 1 and not text[at:nested[0][0]].strip(_HORIZONTAL_SPACE + "—–"):
+                # `—“Go!” Tom said.`: the clause must reach the end of the line. Behind a comma, speech can go on.
+                tag = _QUOTE_FIRST_TAG.fullmatch(text, nested[0][1], end)
+                if tag and _is_quote_reporting_tag(tag[1]):
+                    reporting_starts[at] = tag.start(1)
 
     def is_quote_alone(at):
         parts, _, _, _, nested = readings[at]
@@ -2684,13 +2714,17 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
     else:
         undecided = sorted({*undecided, *credits, *wrapped_narr})
     ranges = {}
+    resumed = {}
     previous = (0, -2)
     for at in undecided:
         readings.pop(at, None)
         # A narrated row can cover adjacent lines.
         start = previous[0] if previous[1] + 1 == at else _get_wrapped_line_start(text, at)
         ranges[at] = previous = (start, reporting_starts.get(at, dash_lines[at]))
-    return readings, ranges
+        if at in clauses:
+            ranges[at] = start, clauses[at][0]
+            resumed[at] = [(clauses[at][1], dash_lines[at], False)]
+    return readings, ranges, resumed
 
 
 def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, mixed_siblings=True,
@@ -3008,10 +3042,11 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 kept[at] = end
             dash_lines = kept
         if dash_lines and (has_marks or single_spans):
-            dash_readings, undecided = _get_dash_turns(
+            dash_readings, undecided, resumed = _get_dash_turns(
                 text, dash_lines, wrapped_ranges,
                 allow_open_end=allow_open_end, single_spans=single_spans)
             doubtful_turns.update(undecided)
+            extra_doubtful_ranges.update(resumed)
             dash_lines = {at: end for at, end in dash_lines.items() if at in dash_readings}
     # The marks settled these turns before single quotation marks counted beside a dash (#3067).
     released_dash_turns = not has_marks and len(dash_lines) < dash_turns
@@ -3367,8 +3402,15 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             # narration on its second physical line, even in another turn.
             if len(parts) > 1 or nested:
                 split_dash = True
-            if parts and line_end < len(text):
+            # A credit seldom has a final stop. It is narration, so the line below it is no wrapped speech.
+            if parts and line_end < len(text) and parts != [("NARRATOR", index, line_end)]:
                 last = text[index:line_end].rstrip()[-1]
+                if (nested and last in _PAIRED_CLOSERS
+                        and parts[-1] == ("SPOKEN", *nested[-1])):
+                    # A closed quotation ending in a sentence stop finishes its speech on this line.
+                    inner_last = _get_inner_stop(text, *nested[-1])
+                    if inner_last in _SENTENCE_END:
+                        last = inner_last
                 following = line_end + 1
                 while following < len(text) and text[following] in _HORIZONTAL_SPACE:
                     following += 1
@@ -3423,7 +3465,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                     and dialogue_dashes and index <= dialogue_dashes[-1] < nested[0][0]
                     and text[nested[0][0]] == "«"):
                 a, b = nested[0]
-                if ((parts[0][1] == a and text[b - 2] == " "
+                dash_run = text[index:a].rstrip(_HORIZONTAL_SPACE)
+                spaced_french = (len(dash_run) == 1 and text[index:a] != dash_run and len(parts) > 1
+                                 and _FRENCH_REPORTING_TAG.match(text[parts[1][1]:parts[1][2]]) is not None)
+                if ((parts[0][1] == a and text[b - 2] == " " and not spaced_french
                      and _get_inner_stop(text, a, b) in ("!", "?"))
                         or _is_auto_quote_hint(text, a, b - 1, soft_marks=not earlier_reading)):
                     dash_title_hint = True
@@ -11416,14 +11461,16 @@ def _get_range_checkpoint_regions(chunks, analyses):
     return regions
 
 
-def _are_legacy_region_roles_matching(rows, source, regions, model_system, *, skip_system_rows=False, skip_rows=()):
+def _are_legacy_region_roles_matching(rows, source, regions, model_system, *, skip_system_rows=False, skip_rows=(),
+                                      dash_turns=False):
     """Check each saved row's role after legacy word matching accepted the text.
 
     With `skip_system_rows`, a SYSTEM row takes no region role, as in the live
     gate's `_quote_region_findings`; the caller checks its text with
     `_get_model_system_mismatch` (`_are_exact_system_rows_matching`). Row
     numbers in `skip_rows` (1-based) are checked for text only, for entries
-    inside a view's `unverified_carried_ranges`.
+    inside a view's `unverified_carried_ranges`. `dash_turns` says that the
+    source has a dash turn with a quotation.
     """
     def compact(text):
         if model_system:
@@ -11472,7 +11519,7 @@ def _are_legacy_region_roles_matching(rows, source, regions, model_system, *, sk
             if not _row_matches_slice_role(row, roles[offset:end], saved if by_word else None):
                 return False
             # The comma of `«Иди», — сказал он.` is speech. It must not make the tag behind it pass as speech.
-            if row.get("type") == "SPOKEN" and {
+            if dash_turns and row.get("type") == "SPOKEN" and {
                     role for role, char in zip(roles[offset:end], saved, strict=True) if char.isalnum()} == {"NARRATOR"}:
                 return False
         offset = end
@@ -11573,7 +11620,8 @@ def _get_exact_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=Fals
                 return end if _get_source_label_mismatch(rows[cursor:end], regions)[0] is None else None
     end = _get_legacy_exact_chunk_end(rows, cursor, chunk, analysis, auto_quote_roles, model_system)
     if (end is not None and regions is not None and not region_matched
-            and not _are_legacy_region_roles_matching(rows[cursor:end], chunk, regions, model_system)):
+            and not _are_legacy_region_roles_matching(
+                rows[cursor:end], chunk, regions, model_system, dash_turns=bool(analysis.get("dash_quote_marks")))):
         return None
     return end
 
@@ -11650,7 +11698,8 @@ def _check_legacy_range(rows, cursor, end, chunks, analyses):
         return None
     regions = _get_range_checkpoint_regions(chunks, analyses)
     if regions is not None and not _are_legacy_region_roles_matching(
-            rows[cursor:end], " ".join(chunks), regions, False):
+            rows[cursor:end], " ".join(chunks), regions, False,
+            dash_turns=any(analysis.get("dash_quote_marks") for analysis in analyses)):
         return None
     return end
 
@@ -11893,28 +11942,35 @@ def get_segment_chunk_quality(source_text, entries, quote_analysis, controls, *,
         source_cut=source_cut)
 
 
+_DASH_CHECKPOINT_PART = re.compile(r"[—–,]|[^—–,]+")
+
+
 def _matches_older_dash_rows(rows, chunk, analysis):
     """Do rows saved before #3067 give each word of a chunk with a quoted dash turn the role that it has now?
 
     The earlier reader kept the dashes and the comma behind a quotation in the narrator's rows (`— «Иди», — сказал
-    он, — «живо».`). Now they can stand in the spoken row, so no role is read from them. The rows must still hold
-    every character of the source in order, apart from spaces and quote marks.
+    он, — «живо».`). Now they can stand in the spoken row, so no role is read from them. The rows must still keep
+    the source words and punctuation under the checkpoint's quote-mark spacing rules.
     """
     if not analysis.get("dash_quote_marks"):
         return False
 
     def read(parts):
-        return [(char, part["type"]) for part in parts for char in part["text"]
-                if not char.isspace() and not _CHECKPOINT_QUOTE_MARK.match(char)]
+        return [(char, part["type"]) for part in parts for char in part["text"] if char.isalnum()]
+
+    def dash_words(words):
+        # A separator can sit on either side of a row cut. Word breaks elsewhere still matter.
+        return [part for word in words for part in _DASH_CHECKPOINT_PART.findall(word)]
 
     if any(not isinstance(row, dict) or not isinstance(row.get("text"), str) or not isinstance(row.get("type"), str)
            or row["type"] != "NARRATOR" and not any(map(str.isalnum, row["text"])) for row in rows):
         return False
-    saved = read(rows)
-    if [char for char, _ in saved] != [char for char, _ in read([{"type": None, "text": chunk}])]:
+    saved_text = " ".join(row["text"] for row in rows)
+    if not any(dash_words(get_words(saved_text)) == dash_words(words)
+               for get_words, words in _iter_checkpoint_word_variants(chunk)):
         return False
-    return ([part for part in saved if part[0].isalnum()]
-            == [part for part in read(analysis["regions"]) if part[0].isalnum()])
+    regions = analysis["regions"]
+    return read(rows) == read(regions) and _get_source_label_mismatch(rows, regions)[0] is None
 
 
 def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settled,
@@ -12157,7 +12213,9 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
         if key in seen:
             return seen[key]
         if index == chunks_done - 1:
-            result = check_chunk(index, segmented[cursor:])
+            # The gate reads every row again for each row it refuses, so ask it only about a length it can accept.
+            result = ((settled[index] or len(segmented) in get_model_chunk_ends(index, cursor, len(segmented)))
+                      and check_chunk(index, segmented[cursor:]))
         else:
             max_end = len(segmented) - (chunks_done - index - 1)
             result = False

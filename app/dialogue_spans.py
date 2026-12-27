@@ -1522,7 +1522,7 @@ def _has_measured_word_before(text, position):
 
 MIN_CONVENTION_PAIRS = 5
 
-_CLOSE_FOLLOW = r"[\s,.;:!?…]"
+_CLOSE_FOLLOW = r"[\s,.;:!?…—–]"
 
 
 def _count_guillemet_shapes(text, opener, closer):
@@ -4316,7 +4316,7 @@ def _has_quotation_with_its_own_tag(line, nested, parts):
     return False
 
 
-_REPEATED_DASH = re.compile("(?<=[—–])[—–]")
+_REPEATED_DASH = re.compile(rf"(?<=[—–])[{HORIZONTAL_SPACE}]*[—–]")
 
 
 def _get_masked_line_reading(line, masked, spans):
@@ -4325,8 +4325,8 @@ def _get_masked_line_reading(line, masked, spans):
     A stop just inside the closing mark ends the speech before a tag
     (`« Va ! » dit Paul.`). Leave it visible in the closing mark's place.
     """
-    # Each dash behind another one reads as a space, so `“Go,”——said Tom.` splits like `“Go,”—said Tom.`
-    chars = list(_REPEATED_DASH.sub(" ", masked))
+    # Each dash behind another one (even across spaces, `– —`) reads as spaces, preserving offsets.
+    chars = list(_REPEATED_DASH.sub(lambda match: " " * len(match.group(0)), masked))
     quote_stops = set()
     for a, b in spans:
         body = line[a:b].rstrip(HORIZONTAL_SPACE + "".join(_NESTED_CLOSERS))
@@ -4391,6 +4391,30 @@ def get_dash_line_reading(text, start, end):
         if settled is None:
             return [(role, start + a, start + b) for role, a, b in parts], True, None, [(start, end)], None
         parts = settled
+        if (len(spans) > 1 and len(parts) == 2
+                and parts[0][0] == "SPOKEN" and parts[1][0] == "NARRATOR"
+                and _QUOTE_TURN_GAP.match(masked, b).group(2)):
+            # A later quotation right after punctuation inside the reporting
+            # clause continues the turn (`— “Come now,” — said Jo, “and stay.”`),
+            # whereas words before it (`said Jo, reading “Emma.”`) keep a title narrated.
+            split_parts = [parts[0]]
+            pos, tail_end = parts[1][1], parts[1][2]
+            split_ok = True
+            for qa, qb in spans[1:]:
+                if qa < pos or qb > tail_end:
+                    split_ok = False
+                    break
+                before = line[pos:qa].rstrip(HORIZONTAL_SPACE)
+                if not before or before[-1] not in ",.;:!?…" or _DASH_MARK_RE.search(before):
+                    split_ok = False
+                    break
+                split_parts.append(("NARRATOR", pos, pos + len(before)))
+                split_parts.append(("SPOKEN", qa, qb))
+                pos = qb
+            if split_ok and not line[pos:tail_end].strip(HORIZONTAL_SPACE):
+                parts = split_parts
+                ambiguous = False
+                tails = []
     elif _has_quotation_with_its_own_tag(line, spans, parts):
         return [(role, start + a, start + b) for role, a, b in parts], True, None, [(start, end)], None
     return ([(role, start + a, start + b) for role, a, b in parts], ambiguous,

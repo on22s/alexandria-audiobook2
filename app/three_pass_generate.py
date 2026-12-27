@@ -1937,24 +1937,24 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
         adopted = [*((start, end) for _, start, end, _ in reading.get("adopted_single_quote_spans", ())),
                    *((start, end) for start, end, *_ in (*reading.get("single_speeches", ()),
                                                          *reading.get("open_single_ranges", ())))]
-        credits = reading.get("dash_credit_ranges", ())
-        cursor = credit_index = 0
+        # A narrator row can hold a credit and the lines beside it. Its quotation marks belong to the credit.
+        credit_marks = {at for start, end in reading.get("dash_credit_ranges", ()) for at in range(start, end)
+                        if chunk[at] in QUOTE_MARKS or chunk[at] == "”"}
+        cursor = 0
         quote_split = []
         for number, entry in enumerate(repaired["entries"], 1):
             text = str(entry.get("text") or "").strip()
             # Locate the row in source order. The same quoted words can
             # occur both inside a single-quoted turn and as a separate turn.
             nested = in_credit = False
-            if adopted or credits:
+            if adopted or credit_marks:
                 at = chunk.find(text, cursor)
                 if at >= 0:
                     cursor = at + len(text)
                     nested = any(start <= at and cursor <= end for start, end in adopted)
-                    while credit_index < len(credits) and credits[credit_index][1] <= at:
-                        credit_index += 1
-                    if credit_index < len(credits):
-                        start, end = credits[credit_index]
-                        in_credit = start <= at and cursor <= end
+                    in_credit = bool(credit_marks) and all(
+                        at + offset in credit_marks for offset, char in enumerate(text)
+                        if char in QUOTE_MARKS or char == "”")
             if is_model_system_row(entry, is_model_system_allowed(params)):
                 quote_split.append(entry)
                 continue
