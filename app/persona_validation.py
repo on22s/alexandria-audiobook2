@@ -105,9 +105,13 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     if max_chars <= 0:
         return ""
     prefix = text[:max_chars]
-    # Check the original text even when the prefix ends at a decimal point.
-    matches = re.finditer(r'[.!?]["’”]?|(?P<cjk>[。！？][」』”]?)', prefix)
-    ends = [m.end() for m in matches if m["cjk"] or text[m.end()].isspace()]
+    # Read one closing quote past the cap, and check the original next character.
+    matches = re.finditer(r'[.!?]["’”]?|(?P<cjk>[。！？][」』”]?)', text[:max_chars + 1])
+    ends = []
+    for match in matches:
+        end = match.end()
+        if match.start() < max_chars and (match["cjk"] or end == len(text) or text[end].isspace()):
+            ends.append(min(end, max_chars))
     if ends:
         return prefix[:ends[-1] if latest_boundary else ends[0]]
     if prefix.endswith(".") and text[max_chars].isalnum():

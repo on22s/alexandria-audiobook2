@@ -146,6 +146,15 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
             with self.subTest(advanced=advanced):
                 self.assert_preview(script, passage, {"ref_choice": 1}, advanced=advanced, config=config)
 
+    def test_numbered_preview_keeps_sentence_before_closing_quote_at_cap(self):
+        for advanced in (False, True):
+            for opener, closer in (('"', '"'), ("“", "”")):
+                with self.subTest(advanced=advanced, closer=closer):
+                    passage = f"Wait. The keeper told me, {opener}Bring both lanterns to the back gate!"
+                    script = [{"speaker": "ALICE", "text": passage + closer + " Then she hurried home."}]
+                    config = {"tts": {"design_text_max_chars": len(passage)}}
+                    self.assert_preview(script, passage, {"ref_choice": 1}, advanced=advanced, config=config)
+
     def test_empty_cut_preserves_saved_voice_and_allows_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             saved = {"ALICE": {"description": "Calm voice.", "ref_text": "Saved line."}}
@@ -540,7 +549,13 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
         self.assertEqual("Go now", cut("Go now  faster", 11))
         self.assertEqual("", cut("abc", -1))
         self.assertEqual("Wait.", cut("Wait. Go! Next", 9))
+        self.assertEqual("Bring both lamps!", cut('Bring both lamps!"', 17))
+        self.assertEqual("Wait.", cut("Wait. Go! Next", 8, latest_boundary=True))
+        self.assertEqual("Wait.", cut("Wait. Go!”again", 9, latest_boundary=True))
         self.assertEqual("先看。", cut("先看。然后", 3))
+        self.assertEqual("先看。", cut("先看。「再来！」然后", 7))
+        self.assertEqual("先看。「再来！", cut("先看。「再来！」然后", 7, latest_boundary=True))
+        self.assertEqual("先看。「再来！」", cut("先看。「再来！」然后", 8, latest_boundary=True))
         self.assertEqual("Wait. Go!", cut("Wait. Go! Next", 9, latest_boundary=True))
         for mark in ("\u0301", "\u093e", "\u20dd"):
             for cap in (3, 4):
@@ -756,6 +771,16 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
 
 class PersonaRefCandidateRules(unittest.TestCase):
+    @given(st.sampled_from(('"', "’", "”")), st.sampled_from(".!?"),
+           st.sampled_from(("", "  The keeper left.", "\tThe keeper left.")), st.booleans())
+    @example("”", "!", "  The keeper left.", False)
+    @example('"', ".", "", False)
+    def test_closing_quote_at_cap_preserves_the_sentence(self, closer, terminal, tail, include_closer):
+        passage = f"Wait. The keeper told me to carry the lantern to the gate{terminal}"
+        source = passage + closer + tail
+        expected = passage + closer if include_closer else passage
+        self.assertEqual(expected, validation.get_bounded_sample(source, len(expected), latest_boundary=True))
+
     @given(st.sampled_from("lLrR"), st.sampled_from(("\u0304\u0323", "\u0323\u0304", "\u0304\u0323\u0301")),
            st.sampled_from((" ", "  ", "\t", "\u00a0")), st.integers(0, 12))
     @example("l", "\u0304\u0323", " ", 0)
