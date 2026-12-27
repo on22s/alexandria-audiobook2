@@ -1053,8 +1053,10 @@ def intercept_book_publications(module, before=None, after=None):
     companion exchange that a rollback makes has the same direction, so after
     a deliberate abort the same target can be seen again.
     """
+    from tests.refactor_patch_helpers import patch_family
     _require_callback_arity(before, 1, 'intercept_book_publications before')
     _require_callback_arity(after, 1, 'intercept_book_publications after')
+    family = _book_mutation_family(module)
     original_move, original_exchange = module._move, module._exchange
     def wrap(original, exchange):
         def publication(source, destination, **kwargs):
@@ -1066,9 +1068,17 @@ def intercept_book_publications(module, before=None, after=None):
                 after(target)
             return result
         return publication
-    with patch.object(module, '_move', side_effect=wrap(original_move, False)), \
-            patch.object(module, '_exchange', side_effect=wrap(original_exchange, True)):
+    with patch_family(family, '_move', side_effect=wrap(original_move, False)), \
+            patch_family(family, '_exchange', side_effect=wrap(original_exchange, True)):
         yield
+
+
+def _book_mutation_family(module):
+    if getattr(module, '__name__', None) != 'book_state_transaction':
+        return (module,)
+    import ghislaine_book_exchange
+    import ghislaine_book_transaction_recovery
+    return (ghislaine_book_exchange, ghislaine_book_transaction_recovery, module)
 
 
 # Every post-journal mutation a book publication makes. A v3 row is a backup
@@ -1092,8 +1102,10 @@ def book_publication_mutations(module, *, before=None, after=None):
     dict holds the running `count`, so a test can pin how many points the
     protocol has and sweep them all instead of naming one protocol's ordinals.
     """
+    from tests.refactor_patch_helpers import patch_family
     _require_callback_arity(before, 3, 'book_publication_mutations before')
     _require_callback_arity(after, 3, 'book_publication_mutations after')
+    family = _book_mutation_family(module)
     originals = {name: getattr(module, name) for name in BOOK_MUTATION_SEAMS}
     state = {'count': 0}
     def wrap(name, original):
@@ -1109,7 +1121,7 @@ def book_publication_mutations(module, *, before=None, after=None):
         return call
     with ExitStack() as stack:
         for name, original in originals.items():
-            stack.enter_context(patch.object(module, name, side_effect=wrap(name, original)))
+            stack.enter_context(patch_family(family, name, side_effect=wrap(name, original)))
         yield state
 
 

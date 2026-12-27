@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unittest
 import wave
+import ghislaine_book_workspace_cleanup
 
 APP_DIR = Path(__file__).resolve().parent.parent
 WINDOWS = os.name == 'nt'
@@ -31,7 +32,8 @@ def serve_app():
     from fastapi.testclient import TestClient
     import app as application
     import book_state_transaction as books
-    finish = books._finish_transaction
+    import ghislaine_book_transaction_recovery
+    finish = ghislaine_book_workspace_cleanup._finish_transaction
 
     def stop_before_cleanup(*_args, **_kwargs):
         raise PermissionError(13, 'Access is denied')
@@ -43,7 +45,8 @@ def serve_app():
         answer('ready')
         for line in sys.stdin:
             request = json.loads(line)
-            books._finish_transaction = stop_before_cleanup if request.pop('stop_cleanup') else finish
+            target_finish = stop_before_cleanup if request.pop('stop_cleanup') else finish
+            books._finish_transaction = ghislaine_book_transaction_recovery._finish_transaction = target_finish
             files = {name: (upload, data.encode('latin-1'), kind)
                      for name, (upload, data, kind) in (request.pop('files') or {}).items()}
             response = client.request(request.pop('method'), request.pop('path'),

@@ -16,7 +16,7 @@ from ghislaine_book_path_identity import (BookJournalPublicationUncertain, COMMI
     _get_book_path_info, _get_journal_temporary_name, _is_book_file_generation_current, _journal_pairs,
     _refuse_book_io)
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("book_state_transaction")
 
 def _get_path(root, relative):
     if not isinstance(relative, str) or not relative or Path(relative).is_absolute():

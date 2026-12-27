@@ -15,6 +15,8 @@ import book_state_transaction as books
 import core
 from routers import editor, script
 from tests.test_chunk_lock_journal_safety import editor_http_fixture
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 
 class BookReadFaultTests(unittest.TestCase):
@@ -104,8 +106,7 @@ class BookReadFaultTests(unittest.TestCase):
 
                 legacy_journal = b'{"version":1}'
                 journal.write_bytes(legacy_journal)
-                with patch.object(
-                    books, "_validate_recovery_journal_shape",
+                with patch_family((ghislaine_book_transaction_recovery, books), '_validate_recovery_journal_shape',
                     side_effect=books.BookJournalMigrationRequired("legacy v1 journal"),
                 ):
                     with self.subTest(fault="legacy"):

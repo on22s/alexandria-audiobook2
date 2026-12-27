@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 import book_state_transaction as books
 from tests.test_book_state_streaming import stream
+import ghislaine_book_workspace_cleanup
+from tests.refactor_patch_helpers import patch_family
 
 
 class CleanupRecheckCostTests(unittest.TestCase):
@@ -18,12 +20,15 @@ class CleanupRecheckCostTests(unittest.TestCase):
             for index in range(count):
                 (root / f'f{index}.bin').write_bytes(b'old' * 1024)
             name = '_get_digest' if kind == 'byte' else '_bounded_book_file_digest'
-            digest, calls = getattr(books, name), [0]
+            import ghislaine_book_path_identity, ghislaine_book_transaction_recovery
+            digest, calls = getattr(ghislaine_book_path_identity, name), [0]
             def counting(path, *args, **kwargs):
                 if Path(path).name == 'f0.bin':
                     calls[0] += 1
                 return digest(path, *args, **kwargs)
-            with patch.object(books, name, side_effect=counting):
+            family = ((ghislaine_book_path_identity, ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books)
+                      if name == '_get_digest' else (ghislaine_book_path_identity,))
+            with patch_family(family, name, side_effect=counting):
                 with books.ensure_book_state(root):
                     if kind == 'byte':
                         books.apply_book_state_locked(
@@ -44,13 +49,13 @@ class CleanupRecheckCostTests(unittest.TestCase):
             root = Path(tmp)
             for index in range(3):
                 (root / f'f{index}.bin').write_bytes(b'old')
-            validate, changed = books._validate_byte_cleanup_targets, []
+            validate, changed = ghislaine_book_workspace_cleanup._validate_byte_cleanup_targets, []
             def change_row_one(rows, targets, phase, cancel_check=None, index=None):
                 if index == 1 and not changed:
                     (root / 'f1.bin').write_bytes(b'writer edit')
                     changed.append(True)
                 return validate(rows, targets, phase, cancel_check=cancel_check, index=index)
-            with patch.object(books, '_validate_byte_cleanup_targets', side_effect=change_row_one), \
+            with patch_family((ghislaine_book_workspace_cleanup, books), '_validate_byte_cleanup_targets', side_effect=change_row_one), \
                     self.assertRaisesRegex(ValueError, 'changed'):
                 with books.ensure_book_state(root):
                     books.apply_book_state_locked(
@@ -67,12 +72,12 @@ class CleanupRecheckCostTests(unittest.TestCase):
     def test_entry_names_and_indexes_are_strict(self):
         for name in ('old-01', 'old--1', 'OLD-0', 'old-1-2', 'x', 'stage-1'):
             with self.subTest(name=name), self.assertRaises(ValueError):
-                books._get_workspace_entry_index(name)
-        self.assertEqual(12, books._get_workspace_entry_index('discard-12'))
+                ghislaine_book_workspace_cleanup._get_workspace_entry_index(name)
+        self.assertEqual(12, ghislaine_book_workspace_cleanup._get_workspace_entry_index('discard-12'))
         rows, targets = [{'path': 'a'}], [Path('a')]
         for index in (1, -1, True):
             with self.subTest(index=index), self.assertRaises(ValueError):
-                books._validate_byte_cleanup_targets(rows, targets, 'committed', index=index)
+                ghislaine_book_workspace_cleanup._validate_byte_cleanup_targets(rows, targets, 'committed', index=index)
 
     def test_a_targets_hashing_does_not_grow_with_the_target_count(self):
         for kind in ('byte', 'stream'):

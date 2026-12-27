@@ -17,6 +17,12 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import ghislaine_book_path_identity
+import ghislaine_book_journal
+import ghislaine_book_exchange
+import ghislaine_book_workspace_cleanup
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 
 def _wrong_host_status():
@@ -580,18 +586,18 @@ class NativeWindowsBookMoveTests(unittest.TestCase):
             source = root / 'artifact'
             owned = b'owned original'
             source.write_bytes(owned)
-            version = books._book_target_version(source)
+            version = ghislaine_book_path_identity._book_target_version(source)
             identity = [version[index] for index in (0, 1, 2, 3, 5, 6)]
             failure = OSError('fixture generation failure')
-            with patch.object(books, 'get_book_file_generation',
+            with patch_family((ghislaine_book_path_identity, ghislaine_book_exchange, books), 'get_book_file_generation',
                               side_effect=failure) as generation:
                 with self.assertRaises(ValueError) as raised:
-                    books._move(source, root / 'old-0', exclusive=True, anchor=root,
+                    ghislaine_book_exchange._move(source, root / 'old-0', exclusive=True, anchor=root,
                                 expected_source_identity=identity, expected_source_generation=1)
             generation.assert_called_once_with(source)
             self.assertIs(raised.exception.__cause__, failure)
             self.assertEqual(owned, source.read_bytes())
-            self.assertEqual(version, books._book_target_version(source))
+            self.assertEqual(version, ghislaine_book_path_identity._book_target_version(source))
             self.assertFalse(os.path.lexists(root / 'old-0'))
 
 
@@ -942,7 +948,7 @@ class NativeWindowsHandleRenameTests(unittest.TestCase):
             (root / 'a').write_bytes(b'a')
             (root / 'b').write_bytes(b'b')
             with self.assertRaises(OSError) as raised:
-                books._exchange(root / 'a', root / 'b', anchor=root,
+                ghislaine_book_exchange._exchange(root / 'a', root / 'b', anchor=root,
                                 expect_source=lambda *a: True, expect_destination=lambda *a: True)
             self.assertEqual(errno.ENOTSUP, raised.exception.errno)
             self.assertEqual((b'a', b'b'), ((root / 'a').read_bytes(), (root / 'b').read_bytes()))
@@ -959,7 +965,7 @@ class NativeWindowsHandleRenameTests(unittest.TestCase):
         self.identity = [info.st_dev, info.st_ino]
 
     def move(self):
-        books._move(self.source, self.destination, exclusive=True, anchor=self.root,
+        ghislaine_book_exchange._move(self.source, self.destination, exclusive=True, anchor=self.root,
                     expected_source_identity=self.identity)
 
     def test_name_substituted_after_the_path_check_is_never_moved(self):
@@ -1017,7 +1023,7 @@ class NativeWindowsHandleRenameTests(unittest.TestCase):
                     source = root / 'state.json'
                     source.write_bytes(b'verified')
                     info = source.lstat()
-                    books._move(source, root / 'stage' / leaf, exclusive=True, anchor=root,
+                    ghislaine_book_exchange._move(source, root / 'stage' / leaf, exclusive=True, anchor=root,
                                 expected_source_identity=[info.st_dev, info.st_ino, info.st_size,
                                                           info.st_mtime_ns, info.st_mode, info.st_nlink])
                     self.assertEqual([leaf], [path.name for path in (root / 'stage').iterdir()])
@@ -1039,14 +1045,14 @@ class NativeWindowsParentChainTests(unittest.TestCase):
         (self.root / 'sub' / 'file.json').write_bytes(b'original')
 
     def interrupt_after_journal(self):
-        save, documents = books._save_journal, []
+        save, documents = ghislaine_book_journal._save_journal, []
         def recording(directory, document, **kwargs):
             documents.append(json.loads(json.dumps(document)))
             return save(directory, document, **kwargs)
         def crash(*args, **kwargs):
             raise self._Crash()
         # Process death: the failure handler's own cleanup must not run either.
-        with patch.object(books, '_save_journal', side_effect=recording), \
+        with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=recording), \
                 patch.object(books, '_validate_staged_replacement', side_effect=crash), \
                 patch.object(books, '_retire_unpublished_journal', side_effect=crash), \
                 self.assertRaises(self._Crash):
@@ -1084,7 +1090,7 @@ class NativeWindowsParentChainTests(unittest.TestCase):
         # it) keep their identities, so only a full-chain recheck can tell.
         (self.root / 'a' / 'b').mkdir(parents=True)
         (self.root / 'a' / 'b' / 'file.json').write_bytes(b'original')
-        save, crash = books._save_journal, lambda *a, **k: (_ for _ in ()).throw(self._Crash())
+        save, crash = ghislaine_book_journal._save_journal, lambda *a, **k: (_ for _ in ()).throw(self._Crash())
         with patch.object(books, '_validate_staged_replacement', side_effect=crash),                 patch.object(books, '_retire_unpublished_journal', side_effect=crash),                 self.assertRaises(self._Crash):
             with books.ensure_book_state(self.root):
                 books.apply_book_state_locked(self.root, {'a/b/file.json': b'replacement'}, [])

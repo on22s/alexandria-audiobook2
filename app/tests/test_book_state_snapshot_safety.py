@@ -17,6 +17,10 @@ from hypothesis import example, given, strategies as st
 import book_placeholder
 import book_state_transaction as books
 from tests.test_support import create_test_symlink_or_skip
+import ghislaine_book_path_identity
+import ghislaine_book_journal
+import ghislaine_book_exchange
+from tests.refactor_patch_helpers import patch_family
 
 
 _SAFE_TEXT = st.text(
@@ -151,7 +155,7 @@ class BookSnapshotSafetyTests(unittest.TestCase):
         self.assertEqual(opened_fds, closed_fds)
 
         # Windows reparse-point attribute is refused even when S_ISREG is true.
-        real_info = books._get_book_path_info
+        real_info = ghislaine_book_path_identity._get_book_path_info
         class _ReparseStat:
             def __init__(self, st):
                 self.st_mode = st.st_mode
@@ -166,7 +170,7 @@ class BookSnapshotSafetyTests(unittest.TestCase):
             st = real_info(path, follow_symlinks=follow_symlinks)
             return _ReparseStat(st) if Path(path).name == "state.json" and st is not None else st
         with patch.object(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400, create=True), \
-             patch.object(books, "_get_book_path_info", side_effect=reparse_info):
+             patch_family((ghislaine_book_path_identity, ghislaine_book_journal, books), '_get_book_path_info', side_effect=reparse_info):
             with self.assertRaisesRegex(ValueError, "must be a regular file"):
                 books.get_book_snapshot(self.root)
 
@@ -186,7 +190,7 @@ class BookSnapshotSafetyTests(unittest.TestCase):
         def zero_ino_fstat(fd):
             st = real_fstat(fd)
             return zero_ino_after if (st.st_dev, st.st_ino) == (state_st.st_dev, state_st.st_ino) else st
-        with patch.object(books, "_get_book_path_info", side_effect=zero_ino_info), \
+        with patch_family((ghislaine_book_path_identity, ghislaine_book_journal, books), '_get_book_path_info', side_effect=zero_ino_info), \
              patch.object(books.os, "fstat", side_effect=zero_ino_fstat):
             with self.assertRaisesRegex(ValueError, "changed while opening"):
                 books.get_book_snapshot(self.root)
@@ -209,7 +213,7 @@ class BookSnapshotSafetyTests(unittest.TestCase):
         fifo_stat = os.stat_result(
             (stat.S_IFIFO | 0o600,) + tuple(real_stat)[1:]
         )
-        with patch.object(books, "_get_book_path_info", return_value=fifo_stat):
+        with patch_family((ghislaine_book_path_identity, ghislaine_book_journal, books), '_get_book_path_info', return_value=fifo_stat):
             with self.assertRaises(ValueError):
                 books.get_book_snapshot(self.root)
 
@@ -536,9 +540,9 @@ class BookSnapshotSafetyTests(unittest.TestCase):
             "identity": [info.st_dev, info.st_ino],
             "generation": None,
         }
-        self.assertIsNotNone(books._read_book_placeholder(valid_evidence, path=target))
+        self.assertIsNotNone(ghislaine_book_exchange._read_book_placeholder(valid_evidence, path=target))
         self.assertIsNotNone(
-            books._read_book_placeholder({**valid_evidence, "identity": (info.st_dev, info.st_ino)}, path=target)
+            ghislaine_book_exchange._read_book_placeholder({**valid_evidence, "identity": (info.st_dev, info.st_ino)}, path=target)
         )
         # Boolean inside identity must not match numeric st_dev=1 or st_ino=1.
         one_stat = os.stat_result((info.st_mode, 1, 1) + tuple(info)[3:])
@@ -546,13 +550,13 @@ class BookSnapshotSafetyTests(unittest.TestCase):
         def one_fstat(fd):
             st = real_fstat(fd)
             return one_stat if (st.st_dev, st.st_ino) == (info.st_dev, info.st_ino) else st
-        with patch.object(books, "_stat_book_placeholder", return_value=one_stat), \
+        with patch.object(ghislaine_book_exchange, '_stat_book_placeholder', return_value=one_stat), \
              patch.object(books.os, "fstat", side_effect=one_fstat):
             self.assertIsNotNone(
-                books._read_book_placeholder({**valid_evidence, "identity": [1, 1]}, path=target)
+                ghislaine_book_exchange._read_book_placeholder({**valid_evidence, "identity": [1, 1]}, path=target)
             )
             self.assertIsNone(
-                books._read_book_placeholder({**valid_evidence, "identity": [True, 1]}, path=target)
+                ghislaine_book_exchange._read_book_placeholder({**valid_evidence, "identity": [True, 1]}, path=target)
             )
 
         # Malformed identity and generation shapes return None cleanly (never TypeError).
@@ -567,7 +571,7 @@ class BookSnapshotSafetyTests(unittest.TestCase):
             {"kind": "file", "nonce": nonce, "identity": [info.st_dev, info.st_ino], "generation": "bad"},
         ):
             with self.subTest(evidence=bad_evidence):
-                self.assertIsNone(books._read_book_placeholder(bad_evidence, path=target))
+                self.assertIsNone(ghislaine_book_exchange._read_book_placeholder(bad_evidence, path=target))
 
         # Boolean generation=True must not match integer file generation 1.
         bool_gen_evidence = {
@@ -576,10 +580,10 @@ class BookSnapshotSafetyTests(unittest.TestCase):
             "identity": [info.st_dev, info.st_ino],
             "generation": True,
         }
-        with patch.object(books, "get_book_file_generation", return_value=1):
-            self.assertIsNone(books._read_book_placeholder(bool_gen_evidence, path=target))
+        with patch_family((ghislaine_book_path_identity, ghislaine_book_exchange, books), 'get_book_file_generation', return_value=1):
+            self.assertIsNone(ghislaine_book_exchange._read_book_placeholder(bool_gen_evidence, path=target))
             valid_gen = {**bool_gen_evidence, "generation": 1}
-            self.assertIsNotNone(books._read_book_placeholder(valid_gen, path=target))
+            self.assertIsNotNone(ghislaine_book_exchange._read_book_placeholder(valid_gen, path=target))
 
         # inspect_book_recovery_state handles a malformed placeholder identity without crashing.
         journal = self.root / books.JOURNAL
@@ -748,7 +752,7 @@ class SnapshotSafetyPropertyTests(unittest.TestCase):
             target.write_bytes(book_placeholder.get_book_placeholder_bytes(nonce))
             os.chmod(target, 0o600)
             evidence = {"kind": "file", "nonce": nonce, "identity": bad_identity}
-            self.assertIsNone(books._read_book_placeholder(evidence, path=target))
+            self.assertIsNone(ghislaine_book_exchange._read_book_placeholder(evidence, path=target))
 
 
 if __name__ == "__main__":

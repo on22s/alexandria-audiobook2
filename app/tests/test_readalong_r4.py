@@ -29,6 +29,9 @@ from readalong_sidecar import (
     build_readalong_sidecar,
     get_validated_sidecar,
 )
+import ghislaine_book_exchange
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 
 def _clip(tmp, name, data, width=2, rate=24000, channels=1):
@@ -466,7 +469,7 @@ class R4PublicationTests(unittest.TestCase):
 
     def _fail_once_on_target(self, target_suffix, move=None):
         if move is None:
-            move = book_state_transaction._move
+            move = ghislaine_book_exchange._move
         state = {"failed": False}
 
         def flaky(src, dst, **kwargs):
@@ -500,7 +503,7 @@ class R4PublicationTests(unittest.TestCase):
             chunks = json.loads((Path(tmp) / "chunks.json").read_text(encoding="utf-8"))
             chunks[0]["pause_after"] = 500
             (Path(tmp) / "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
-            with patch.object(book_state_transaction, "_move",
+            with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move',
                               side_effect=self._fail_once_on_target("readalong.sidecar.json")):
                 ok, _msg = build_sidecar_export(manager, lambda: False)
             self.assertFalse(ok)
@@ -511,7 +514,7 @@ class R4PublicationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             _setup_book(tmp, [(4800, 24000, 1, 2)] * 2)
             manager = ProjectManager(tmp)
-            with patch.object(book_state_transaction, "_move",
+            with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move',
                               side_effect=self._fail_once_on_target("readalong.sidecar.json")):
                 ok, _msg = build_sidecar_export(manager, lambda: False)
             self.assertFalse(ok)
@@ -547,7 +550,7 @@ class R4PublicationTests(unittest.TestCase):
                 chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
                 chunks[0]["pause_after"] = 500
                 chunks_path.write_text(json.dumps(chunks), encoding="utf-8")
-                with patch.object(book_state_transaction, "_move",
+                with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move',
                                   side_effect=self._fail_once_on_target("readaloud.receipt.json")):
                     ok, msg = build_epub_export(manager, lambda: False)
                 self.assertFalse(ok)
@@ -572,7 +575,7 @@ class R4PublicationTests(unittest.TestCase):
             (Path(tmp) / "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
             import readalong_export
             orig_ensure = readalong_export.ensure_audio_export_active
-            move = book_state_transaction._move
+            move = ghislaine_book_exchange._move
             published = []
 
             def flaky_replace(src, dst, **kwargs):
@@ -587,7 +590,7 @@ class R4PublicationTests(unittest.TestCase):
                     raise ExportCancelled("cancelled between publications")
                 return orig_ensure(check)
 
-            with patch.object(book_state_transaction, "_move", side_effect=flaky_replace), \
+            with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move', side_effect=flaky_replace), \
                     patch.object(readalong_export, "ensure_audio_export_active",
                                  side_effect=cancel_after_publish):
                 ok, msg = build_sidecar_export(manager, lambda: False)
@@ -608,7 +611,7 @@ class R4PublicationTests(unittest.TestCase):
             import project_scope_exports
             import readalong_export
             orig_ensure = readalong_export.ensure_audio_export_active
-            move = book_state_transaction._move
+            move = ghislaine_book_exchange._move
             published = []
 
             def flaky_replace(src, dst, **kwargs):
@@ -623,7 +626,7 @@ class R4PublicationTests(unittest.TestCase):
                     raise ExportCancelled("cancelled between publications")
                 return orig_ensure(check)
 
-            with patch.object(book_state_transaction, "_move", side_effect=flaky_replace), \
+            with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move', side_effect=flaky_replace), \
                     patch.object(readalong_export, "ensure_audio_export_active",
                                  side_effect=cancel_after_publish), \
                     patch.object(project_scope_exports, "recover_failed_export_set",
@@ -641,7 +644,7 @@ class R4PublicationTests(unittest.TestCase):
             self.assertTrue(ok, msg)
             old_mp3 = (Path(tmp) / "cloned_audiobook.mp3").read_bytes()
             old_side = (Path(tmp) / "readalong.sidecar.json").read_bytes()
-            move = book_state_transaction._move
+            move = ghislaine_book_exchange._move
             mutated = []
 
             def stale_after_mp3(src, dst, **kwargs):
@@ -653,7 +656,7 @@ class R4PublicationTests(unittest.TestCase):
                     (Path(tmp) / "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
                 return result
 
-            with patch.object(book_state_transaction, "_move", side_effect=stale_after_mp3):
+            with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move', side_effect=stale_after_mp3):
                 ok, _msg = build_sidecar_export(manager, lambda: False)
             self.assertFalse(ok)
             self.assertEqual(old_mp3, (Path(tmp) / "cloned_audiobook.mp3").read_bytes())
@@ -670,7 +673,7 @@ class R4PublicationTests(unittest.TestCase):
             chunks = json.loads((Path(tmp) / "chunks.json").read_text(encoding="utf-8"))
             chunks[0]["pause_after"] = 500
             (Path(tmp) / "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
-            move = book_state_transaction._move
+            move = ghislaine_book_exchange._move
             second = {"failed": False}
             restore_attempts = []
 
@@ -684,7 +687,7 @@ class R4PublicationTests(unittest.TestCase):
                     raise OSError("injected rollback failure")
                 return move(src, dst, **kwargs)
 
-            with patch.object(book_state_transaction, "_move", side_effect=flaky):
+            with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move', side_effect=flaky):
                 ok, msg = build_sidecar_export(manager, lambda: False)
             self.assertFalse(ok)
             self.assertTrue(second["failed"], "must reach the second-target publication failure")

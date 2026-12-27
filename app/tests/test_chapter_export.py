@@ -18,6 +18,9 @@ from tests.export_staging_assertions import delivery_names
 from tests.test_support import get_deep_json_array
 import soundfile as sf
 from fastapi import HTTPException
+import ghislaine_book_exchange
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -241,14 +244,14 @@ class ExportChaptersTests(unittest.TestCase):
                         self.assertTrue(pm.export_chapters(fmt='wav')[0])
                     before = {name: (out / name).read_bytes() for name in delivery_names(self, out)} if existing else {}
                     _tone(str(Path(tmp, 'voicelines', 'c0.wav')), 0.9, hz=700)
-                    move = book_state_transaction._move
+                    move = ghislaine_book_exchange._move
                     def cancel_after_first_publication(src, dst, **kwargs):
                         nonlocal cancelled
                         result = move(src, dst, **kwargs)
                         if Path(dst).parent == out and Path(dst).suffix == '.wav':
                             cancelled = True
                         return result
-                    with patch.object(book_state_transaction, '_move',
+                    with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move',
                                       side_effect=cancel_after_first_publication):
                         result = pm.export_chapters(fmt='wav', cancel_check=lambda: cancelled)
                     self.assertEqual((False, 'Export cancelled'), result)
@@ -264,7 +267,7 @@ class ExportChaptersTests(unittest.TestCase):
             with patch.object(pm, 'load_chunks', return_value=chunks):
                 self.assertTrue(pm.export_chapters(fmt='wav')[0])
                 _tone(str(Path(tmp, 'voicelines', 'c0.wav')), 0.9, hz=700)
-                move = book_state_transaction._move
+                move = ghislaine_book_exchange._move
 
                 def cancel_after_first_publication(src, dst, **kwargs):
                     nonlocal cancelled
@@ -274,7 +277,7 @@ class ExportChaptersTests(unittest.TestCase):
                     return result
 
                 import project_scope_exports
-                with patch.object(book_state_transaction, '_move',
+                with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move',
                                   side_effect=cancel_after_first_publication), \
                         patch.object(project_scope_exports, 'recover_failed_export_set',
                                      return_value=False):
@@ -293,14 +296,14 @@ class ExportChaptersTests(unittest.TestCase):
                 old = (out / '01 - Chapter 1.wav').read_bytes()
                 old_manifest = (out / 'manifest.json').read_bytes()
                 _tone(str(Path(tmp, 'voicelines', 'c0.wav')), 0.9, hz=700)
-                move = book_state_transaction._move
+                move = ghislaine_book_exchange._move
                 def refuse_publish_and_restore(src, dst, **kwargs):
                     target = Path(dst)
                     if target.parent == out and (target.name == '02 - Chapter 2.wav'
                             or Path(src).parent.name == 'old'):
                         raise OSError('synthetic publish/restore failure')
                     return move(src, dst, **kwargs)
-                with patch.object(book_state_transaction, '_move', side_effect=refuse_publish_and_restore):
+                with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move', side_effect=refuse_publish_and_restore):
                     with self.assertRaisesRegex(RuntimeError, 'recovery files kept at') as error:
                         pm.export_chapters(fmt='wav')
                 staging = (list(out.glob('.chapter-export-*'))
@@ -334,7 +337,7 @@ class ExportChaptersTests(unittest.TestCase):
                         cache.write_bytes(baseline_cache)
                     _tone(str(source), 0.9, hz=700)
                     from project import _export_audio_segment
-                    move = book_state_transaction._move
+                    move = ghislaine_book_exchange._move
                     def fail_encode(segment, path, fmt, **kwargs):
                         if boundary == 'encode' and Path(path).name == names[1]:
                             raise OSError('synthetic encode failure')
@@ -349,7 +352,7 @@ class ExportChaptersTests(unittest.TestCase):
                         return move(src, dst, **kwargs)
                     with patch.object(pm, 'load_chunks', return_value=chunks), \
                             patch('project._export_audio_segment', side_effect=fail_encode), \
-                            patch.object(book_state_transaction, '_move', side_effect=fail_publish):
+                            patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move', side_effect=fail_publish):
                         with self.assertRaises(OSError):
                             pm.export_chapters(fmt='wav')
                     for name, contents in before.items():

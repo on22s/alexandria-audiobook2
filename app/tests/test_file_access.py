@@ -25,6 +25,7 @@ from generation_checkpoint_deltas import GenerationCheckpointDeltas
 from generation_checkpoint_shards import GenerationCheckpointShards
 from tests.test_files_in_use import build_deep_folder
 from voice_storage import raise_book_fault
+import ghislaine_book_path_identity
 
 CATALOGS = Path(__file__).parent.parent / 'static' / 'i18n'
 FOLDER = 'C:\\Users\\Synthetic Reader\\books'
@@ -244,7 +245,7 @@ class ShortNames(unittest.TestCase):
 
     def test_the_temporary_files_of_a_book_change_fit_and_old_ones_are_still_found(self):
         import book_state_transaction as books
-        names = [books._get_journal_temporary_name(name) for name in (books.JOURNAL, *books._BOOK_INTENTS)]
+        names = [ghislaine_book_path_identity._get_journal_temporary_name(name) for name in (books.JOURNAL, *ghislaine_book_path_identity._BOOK_INTENTS)]
         self.assertLessEqual(max(map(len, names)), 58)
         old = [books.JOURNAL + '.new-' + '0' * 32]
         with tempfile.TemporaryDirectory() as folder:

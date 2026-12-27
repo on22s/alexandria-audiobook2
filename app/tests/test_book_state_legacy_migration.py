@@ -13,6 +13,10 @@ from unittest.mock import patch
 
 import book_state_recovery as command
 import book_state_transaction as books
+import ghislaine_book_path_identity
+import ghislaine_book_exchange
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 
 class _Crash(BaseException):
@@ -143,7 +147,7 @@ class LegacyMigrationTests(unittest.TestCase):
         chapters = self.root / 'chapters'
         (chapters / 'nested').mkdir(parents=True)
         (chapters / 'nested' / 'one').write_bytes(b'one')
-        digest = books._get_digest(chapters)
+        digest = ghislaine_book_path_identity._get_digest(chapters)
         (self.root / books.JOURNAL).write_text(json.dumps(
             {'version': 1, 'phase': 'recovered', 'workspace': self.workspace.name,
              'entries': [{'path': 'chapters', 'existed': True, 'old_sha256': digest,
@@ -179,12 +183,12 @@ class LegacyMigrationTests(unittest.TestCase):
         (self.root / 'script.json').write_bytes(b'new script')
         raw = self.legacy('committed', [('script.json', b'old script', b'new script')],
                           {'old-0': b'old script'})
-        move = books._move
+        move = ghislaine_book_exchange._move
         def die_on_journal(source, destination, **kwargs):
             if Path(source).name == books.JOURNAL:
                 raise _Crash()
             return move(source, destination, **kwargs)
-        with patch.object(books, '_move', side_effect=die_on_journal), self.assertRaises(_Crash):
+        with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=die_on_journal), self.assertRaises(_Crash):
             self.run_command('migrate-legacy', '--trust-journal-hashes')
         [migration] = self.migrations()
         # Ordinary recovery still refuses a v1 journal and touches nothing.
@@ -241,7 +245,7 @@ class RecoverySummaryTests(unittest.TestCase):
     def test_the_first_offered_fix_for_a_recoverable_switch_restores_the_originals(self):
         (self.root / 'a.json').write_bytes(b'old-a')
         (self.root / 'b.json').write_bytes(b'old-b')
-        validate = books._validate_staged_replacement
+        validate = ghislaine_book_path_identity._validate_staged_replacement
         def die_on_second(*args, **kwargs):
             published = self.root / 'a.json'
             if published.exists() and published.read_bytes() == b'new-a':

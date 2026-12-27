@@ -34,6 +34,9 @@ from tests.test_readalong_r2 import _FixtureMixin as _R2FixtureMixin
 from tests.test_readalong_r4 import _setup_book, _setup_epub_book
 from tests.test_support import can_symlink
 from tts import ExportCancelled
+import ghislaine_book_exchange
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 _WIN_REPARSE_ATTR = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 
@@ -618,7 +621,7 @@ class CancellationAndRecoveryHandlingTests(unittest.TestCase):
             chunks[0]["pause_after"] = 500
             (Path(tmp) / "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
             orig_ensure = rexp.ensure_audio_export_active
-            move = book_state_transaction._move
+            move = ghislaine_book_exchange._move
             published = []
 
             def flaky_replace(src, dst, **kwargs):
@@ -632,7 +635,7 @@ class CancellationAndRecoveryHandlingTests(unittest.TestCase):
                     raise ExportCancelled("cancelled between publications")
                 return orig_ensure(check)
 
-            with patch.object(book_state_transaction, "_move", side_effect=flaky_replace), \
+            with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move', side_effect=flaky_replace), \
                     patch.object(rexp, "ensure_audio_export_active", side_effect=cancel_after_publish), \
                     patch.object(project_scope_exports, "recover_failed_export_set", return_value=False):
                 ok, msg = rexp.build_sidecar_export(manager, lambda: False)
@@ -699,7 +702,7 @@ class CancellationAndRecoveryHandlingTests(unittest.TestCase):
             chunks[0]["pause_after"] = 500
             (Path(tmp) / "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
             orig_ensure = rexp.ensure_audio_export_active
-            move = book_state_transaction._move
+            move = ghislaine_book_exchange._move
             published = []
 
             def flaky_replace(src, dst, **kwargs):
@@ -713,7 +716,7 @@ class CancellationAndRecoveryHandlingTests(unittest.TestCase):
                     raise ExportCancelled("cancelled between publications")
                 return orig_ensure(check)
 
-            with patch.object(book_state_transaction, "_move", side_effect=flaky_replace), \
+            with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move', side_effect=flaky_replace), \
                     patch.object(rexp, "ensure_audio_export_active", side_effect=cancel_after_publish), \
                     patch.object(project_scope_exports, "recover_failed_export_set", return_value=False):
                 ok, msg = rexp.build_epub_export(manager, lambda: False)

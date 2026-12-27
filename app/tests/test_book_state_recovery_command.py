@@ -13,6 +13,9 @@ from unittest.mock import patch
 
 import book_state_recovery as command
 import book_state_transaction as books
+import ghislaine_book_exchange
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 APP_DIR = Path(__file__).parent.parent
 
@@ -130,7 +133,7 @@ class RecoveryCommandTests(unittest.TestCase):
     def test_an_operator_quarantine_interrupted_before_any_move_is_rerun(self):
         self.interrupted_switch()
         self.target.write_bytes(b'someone else')
-        with patch.object(books, '_move', side_effect=_Crash()), self.assertRaises(_Crash):
+        with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=_Crash()), self.assertRaises(_Crash):
             self.run_command('quarantine', '--accept-current-files')
         code, result = self.run_command('inspect')
         [entry] = result['report']['quarantines']
@@ -144,12 +147,12 @@ class RecoveryCommandTests(unittest.TestCase):
     def test_an_operator_quarantine_interrupted_after_the_workspace_move_is_finished(self):
         self.interrupted_switch()
         self.target.write_bytes(b'someone else')
-        move = books._move
+        move = ghislaine_book_exchange._move
         def die_on_journal(source, destination, **kwargs):
             if Path(source).name == books.JOURNAL:
                 raise _Crash()
             return move(source, destination, **kwargs)
-        with patch.object(books, '_move', side_effect=die_on_journal), self.assertRaises(_Crash):
+        with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=die_on_journal), self.assertRaises(_Crash):
             self.run_command('quarantine', '--accept-current-files')
         # Past the point of no return, recovery keeps the operator's decision.
         self.assertEqual(0, self.run_command('finish')[0])

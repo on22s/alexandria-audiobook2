@@ -302,9 +302,10 @@ with intercept_book_publications(books,after=die):
         worker = '''import os,sys
 from pathlib import Path
 import book_state_transaction as books
+import ghislaine_book_transaction_recovery
 from script_selection_binding import capture_generation_selection,publish_generated_script
 root=Path(sys.argv[1]); source=root/'source.txt'; selected=capture_generation_selection(str(root),str(source))
-books._finish_transaction=lambda *args,**kwargs: os._exit(78)
+books._finish_transaction=ghislaine_book_transaction_recovery._finish_transaction=lambda *args,**kwargs: os._exit(78)
 publish_generated_script(str(root),selected['book_token'],str(source),selected['source_sha256'],b'[{"text":"One line."}]',expected_run_id='a'*32)
 '''
         with self.fixture() as (root, states, old, publish):

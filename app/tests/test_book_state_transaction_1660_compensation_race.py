@@ -15,6 +15,12 @@ from tests.test_support import (MOVE_PARENT_CHANGED_MESSAGE, ORIGINAL_MISSING_ME
                                 assert_book_journal_fenced, get_book_journal_version,
                                 get_book_original_slot,
                                 intercept_book_publications)
+import ghislaine_book_path_identity
+import ghislaine_book_journal
+import ghislaine_book_exchange
+import ghislaine_book_workspace_cleanup
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 OWNED = b'owned original'
 GENERATED = b'generated'
@@ -114,7 +120,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             target = parent / 'file'
             target.write_bytes(OWNED)
             retained_a = root / 'retained-a'
-            validate = books._validate_staged_replacement
+            validate = ghislaine_book_path_identity._validate_staged_replacement
             staged_calls, swapped = [], []
             def substitute(*args, **kwargs):
                 result = validate(*args, **kwargs)
@@ -144,13 +150,13 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             source = parent / 'artifact'
             destination = workspace / 'old-0'
             source.write_bytes(OWNED)
-            source_version = books._book_target_version(source)
+            source_version = ghislaine_book_path_identity._book_target_version(source)
             identity = [source_version[index] for index in (0, 1, 2, 3, 5, 6)]
             flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
             root_fd = os.open(root, flags)
             try:
-                source_chain = books._capture_target_parent_identities(root_fd, 'a/b/artifact')
-                destination_chain = books._capture_target_parent_identities(root_fd, 'workspace/old-0')
+                source_chain = ghislaine_book_path_identity._capture_target_parent_identities(root_fd, 'a/b/artifact')
+                destination_chain = ghislaine_book_path_identity._capture_target_parent_identities(root_fd, 'workspace/old-0')
             finally:
                 os.close(root_fd)
             retained = root / 'retained-a'
@@ -166,7 +172,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             with patch.object(publication, 'move_source_upload_exclusively',
                               side_effect=swap_after_move):
                 with self.assertRaisesRegex(ValueError, 'parent changed'):
-                    books._move(
+                    ghislaine_book_exchange._move(
                         source, destination, exclusive=True, anchor=root,
                         source_parent_identity=source_chain,
                         destination_parent_identity=destination_chain,
@@ -181,14 +187,14 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             target = root / 'artifact'
             target.write_bytes(GENERATED)
             workspace = root / '.book-switch-test'
-            target_version = books._book_target_version(target)
+            target_version = ghislaine_book_path_identity._book_target_version(target)
             document = {'version': 3, 'phase': 'publishing', 'workspace': workspace.name,
                         'entries': [{'path': 'artifact', 'existed': False,
                                      'old_sha256': None,
                                      'new_sha256': hashlib.sha256(GENERATED).hexdigest(),
                                      'new_file_identity': [target_version[0], target_version[1]]}]}
-            books._save_journal(root, document)
-            validate = books._validate_byte_replacement
+            ghislaine_book_journal._save_journal(root, document)
+            validate = ghislaine_book_path_identity._validate_byte_replacement
             recreated = []
             def recreate_after_validation(*args, **kwargs):
                 result = validate(*args, **kwargs)
@@ -197,7 +203,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
                     (workspace / 'foreign').write_bytes(FOREIGN)
                     recreated.append(True)
                 return result
-            with patch.object(books, '_validate_byte_replacement', side_effect=recreate_after_validation):
+            with patch_family((ghislaine_book_path_identity, ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery), '_validate_byte_replacement', side_effect=recreate_after_validation):
                 with self.assertRaisesRegex(ValueError, 'parent changed'):
                     books.recover_book_state_locked(root)
             self.assertEqual([True], recreated)
@@ -212,7 +218,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             root = Path(temporary).resolve()
             target = root / 'artifact'
             target.write_bytes(GENERATED)
-            target_version = books._book_target_version(target)
+            target_version = ghislaine_book_path_identity._book_target_version(target)
             workspace = root / '.book-switch-test'
             workspace.mkdir()
             workspace_info = workspace.lstat()
@@ -224,7 +230,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
                              'new_sha256': hashlib.sha256(GENERATED).hexdigest(),
                              'new_file_identity': [target_version[0], target_version[1]]}],
             }
-            books._save_journal(root, document)
+            ghislaine_book_journal._save_journal(root, document)
             retained = root / 'retained-workspace'
             workspace.rename(retained)
             workspace.mkdir()
@@ -243,7 +249,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             workspace.mkdir()
             original = workspace / 'old-0'
             original.write_bytes(OWNED)
-            old_version = books._book_target_version(original)
+            old_version = ghislaine_book_path_identity._book_target_version(original)
             workspace_info = workspace.lstat()
             document = {
                 'version': 3, 'phase': 'publishing', 'workspace': workspace.name,
@@ -253,7 +259,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
                              'new_sha256': None,
                              'old_file_identity': [old_version[i] for i in (0, 1, 2, 3, 5, 6)]}],
             }
-            books._save_journal(root, document)
+            ghislaine_book_journal._save_journal(root, document)
             lexists = os.path.lexists
             observations = []
             def create_after_absent_observation(path):
@@ -277,12 +283,12 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             root = Path(temporary).resolve()
             source = root / 'artifact'
             source.write_bytes(OWNED)
-            version = books._book_target_version(source)
+            version = ghislaine_book_path_identity._book_target_version(source)
             identity = [version[index] for index in (0, 1, 2, 3, 5, 6)]
-            with patch.object(books, 'get_book_file_generation',
+            with patch_family((ghislaine_book_path_identity, ghislaine_book_exchange, books), 'get_book_file_generation',
                               side_effect=OSError('fixture generation failure')):
                 with self.assertRaises(ValueError) as raised:
-                    books._move(source, root / 'old-0', exclusive=True, anchor=root,
+                    ghislaine_book_exchange._move(source, root / 'old-0', exclusive=True, anchor=root,
                                 expected_source_identity=identity, expected_source_generation=1)
             self.assertIsInstance(raised.exception.__cause__, OSError)
             self.assertEqual(OWNED, source.read_bytes())
@@ -297,15 +303,15 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             workspace.mkdir()
             original = workspace / 'old-0'
             original.write_bytes(OWNED)
-            old_version = books._book_target_version(original)
-            new_version = books._book_target_version(target)
+            old_version = ghislaine_book_path_identity._book_target_version(original)
+            new_version = ghislaine_book_path_identity._book_target_version(target)
             document = {'version': 3, 'phase': 'publishing', 'workspace': workspace.name,
                         'entries': [{'path': 'artifact', 'existed': True,
                                      'old_sha256': hashlib.sha256(OWNED).hexdigest(),
                                      'new_sha256': hashlib.sha256(GENERATED).hexdigest(),
                                      'old_file_identity': [old_version[i] for i in (0, 1, 2, 3, 5, 6)],
                                      'new_file_identity': [new_version[0], new_version[1]]}]}
-            books._save_journal(root, document)
+            ghislaine_book_journal._save_journal(root, document)
             real_move = publication.move_source_upload_exclusively
             retained = workspace / 'owned-retained'
             moved = []
@@ -330,7 +336,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             root = Path(temporary).resolve()
             target = root / 'artifact'
             target.write_bytes(GENERATED)
-            target_version = books._book_target_version(target)
+            target_version = ghislaine_book_path_identity._book_target_version(target)
             workspace = root / '.book-switch-test'
             workspace.mkdir()
             workspace_info = workspace.lstat()
@@ -343,7 +349,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
                              'new_sha256': hashlib.sha256(GENERATED).hexdigest(),
                              'new_file_identity': [target_version[0], target_version[1]]}],
             }
-            books._save_journal(root, document)
+            ghislaine_book_journal._save_journal(root, document)
             real_lstat = Path.lstat
             observations = []
             def fail_absent_target(path, *args, **kwargs):
@@ -367,10 +373,10 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             source = root / 'artifact'
             source.write_bytes(OWNED)
             with self.assertRaisesRegex(ValueError, 'expectation'):
-                books._move(source, root / 'old-0', exclusive=True,
+                ghislaine_book_exchange._move(source, root / 'old-0', exclusive=True,
                             expected_source_identity=[1, 2])
             with self.assertRaisesRegex(ValueError, 'expectation'):
-                books._move(source, root / 'old-0', exclusive=False, anchor=root,
+                ghislaine_book_exchange._move(source, root / 'old-0', exclusive=False, anchor=root,
                             expected_source_identity=[1, 2])
             self.assertEqual(OWNED, source.read_bytes())
 
@@ -519,8 +525,8 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
                 workspace = root / '.book-switch-test'
                 workspace.mkdir()
                 (workspace / 'old-0').write_bytes(OWNED)
-                old_version = books._book_target_version(workspace / 'old-0')
-                new_version = books._book_target_version(target)
+                old_version = ghislaine_book_path_identity._book_target_version(workspace / 'old-0')
+                new_version = ghislaine_book_path_identity._book_target_version(target)
                 budget = {'bytes': 100000, 'entries': 10}
                 document = {'version': 2 if streaming else 3, 'phase': 'publishing', 'workspace': workspace.name,
                             'entries': [{'path': 'artifact', 'existed': True,
@@ -530,8 +536,8 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
                                          'new_file_identity': [new_version[0], new_version[1]]}]}
                 if streaming:
                     document['stream_limits'] = budget
-                books._save_journal(root, document)
-                validate = books._validate_stream_original if streaming else books._validate_byte_original
+                ghislaine_book_journal._save_journal(root, document)
+                validate = ghislaine_book_path_identity._validate_stream_original if streaming else ghislaine_book_path_identity._validate_byte_original
                 swapped = []
                 def swap_after_validate(*args, **kwargs):
                     result = validate(*args, **kwargs)
@@ -541,7 +547,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
                         swapped.append(True)
                     return result
                 name = '_validate_stream_original' if streaming else '_validate_byte_original'
-                with patch.object(books, name, side_effect=swap_after_validate):
+                with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery), name, side_effect=swap_after_validate):
                     with self.assertRaises(ValueError):
                         books.recover_book_state_locked(root)
                 self.assertEqual([True], swapped)
@@ -561,7 +567,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             target = sub / 'file.json'
             target.write_bytes(OWNED)
             retained_sub = root / 'retained-sub'
-            validate = books._validate_staged_replacement
+            validate = ghislaine_book_path_identity._validate_staged_replacement
             swapped, staged_calls = [], []
             def substitute_after_check(*args, **kwargs):
                 result = validate(*args, **kwargs)
@@ -595,7 +601,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             workspace = root / 'workspace'
             workspace.mkdir()
             with self.assertRaisesRegex(ValueError, 'Book move root changed'):
-                books._move(root / 'artifact', workspace / 'old-0', exclusive=True, anchor=root,
+                ghislaine_book_exchange._move(root / 'artifact', workspace / 'old-0', exclusive=True, anchor=root,
                             anchor_identity=old_identity)
             self.assertEqual(FOREIGN, (root / 'artifact').read_bytes())
             self.assertFalse((workspace / 'old-0').exists())
@@ -611,15 +617,15 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             workspace = root / '.book-switch-test'
             workspace.mkdir()
             (workspace / 'old-0').write_bytes(OWNED)
-            old_version = books._book_target_version(workspace / 'old-0')
-            new_version = books._book_target_version(target)
+            old_version = ghislaine_book_path_identity._book_target_version(workspace / 'old-0')
+            new_version = ghislaine_book_path_identity._book_target_version(target)
             document = {'version': 3, 'phase': 'publishing', 'workspace': workspace.name,
                         'entries': [{'path': 'artifact', 'existed': True,
                                      'old_sha256': hashlib.sha256(OWNED).hexdigest(),
                                      'new_sha256': hashlib.sha256(GENERATED).hexdigest(),
                                      'old_file_identity': [old_version[i] for i in (0, 1, 2, 3, 5, 6)],
                                      'new_file_identity': [new_version[0], new_version[1]]}]}
-            books._save_journal(root, document)
+            ghislaine_book_journal._save_journal(root, document)
             retained_root = base / 'retained-book'
             real_move = publication.move_source_upload_exclusively
             moved = []
@@ -703,15 +709,15 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             workspace = root / '.book-switch-test'
             workspace.mkdir()
             (workspace / 'old-0').write_bytes(OWNED)
-            old_version = books._book_target_version(workspace / 'old-0')
-            new_version = books._book_target_version(target)
+            old_version = ghislaine_book_path_identity._book_target_version(workspace / 'old-0')
+            new_version = ghislaine_book_path_identity._book_target_version(target)
             document = {'version': 3, 'phase': 'publishing', 'workspace': workspace.name,
                         'entries': [{'path': 'artifact', 'existed': True,
                                      'old_sha256': hashlib.sha256(OWNED).hexdigest(),
                                      'new_sha256': hashlib.sha256(GENERATED).hexdigest(),
                                      'old_file_identity': [old_version[i] for i in (0, 1, 2, 3, 5, 6)],
                                      'new_file_identity': [new_version[0], new_version[1]]}]}
-            books._save_journal(root, document)
+            ghislaine_book_journal._save_journal(root, document)
             real_move = publication.move_source_upload_exclusively
             swapped = []
             def swap_before_rename(source, destination, **kwargs):
@@ -749,7 +755,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
                 return result
             with patch.object(books.os, 'fstat', rename_on_first_fstat):
                 with self.assertRaises(ValueError) as raised:
-                    books._move(source, root / 'old-0', exclusive=True, anchor=root)
+                    ghislaine_book_exchange._move(source, root / 'old-0', exclusive=True, anchor=root)
             self.assertEqual([True], moved)
             self.assertEqual(ROOT_CHANGED_MESSAGE, str(raised.exception))
             self.assertIsInstance(raised.exception.__cause__, FileNotFoundError)
@@ -765,7 +771,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             sub = root / 'sub'
             sub.symlink_to(outside, target_is_directory=True)
             with self.assertRaises(ValueError) as raised:
-                books._move(root / 'sub/file', root / 'old-0', exclusive=True, anchor=root)
+                ghislaine_book_exchange._move(root / 'sub/file', root / 'old-0', exclusive=True, anchor=root)
             self.assertEqual(MOVE_PARENT_CHANGED_MESSAGE, str(raised.exception))
             self.assertIsInstance(raised.exception.__cause__, OSError)
             self.assertEqual(OWNED, (outside / 'file').read_bytes())
@@ -808,7 +814,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             with patch.object(publication, 'move_source_upload_exclusively', relocate), \
                  patch.object(books.os, 'fsync', hooked_sync):
                 try:
-                    books._move(source, workspace / 'old-0', exclusive=True, anchor=root)
+                    ghislaine_book_exchange._move(source, workspace / 'old-0', exclusive=True, anchor=root)
                 except BaseException as error:
                     raised = error
                 else:
@@ -859,7 +865,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             with patch.object(publication, 'move_source_upload_exclusively', move_then_remove_root), \
                  patch.object(books.os, 'fsync', fail_first_sync):
                 with self.assertRaises(ValueError) as raised:
-                    books._move(source, root / 'old-0', exclusive=True, anchor=root)
+                    ghislaine_book_exchange._move(source, root / 'old-0', exclusive=True, anchor=root)
             self.assertTrue(state['sync_failed'])
             self.assertIn('root changed', str(raised.exception))
             self.assertIsInstance(raised.exception.__cause__, OSError)
@@ -933,7 +939,7 @@ class BookStateTransaction1660CompensationRaceTests(BookProtocolCases, unittest.
             with patch.object(publication, 'move_source_upload_exclusively', side_effect=move_then_mark), \
                  patch.object(books.os, 'fsync', side_effect=fail_first_sync):
                 with self.assertRaisesRegex(OSError, 'fixture first parent sync failure'):
-                    books._move(source, destination, exclusive=True, anchor=root)
+                    ghislaine_book_exchange._move(source, destination, exclusive=True, anchor=root)
             self.assertEqual(2, len(sync_calls))
             self.assertEqual({root.stat().st_ino, workspace.stat().st_ino},
                              {entry[1] for entry in sync_calls})
@@ -1328,7 +1334,7 @@ class BookStateTransaction1660MoveExpectationTests(unittest.TestCase):
                 'entries': [{'path': 'artifact', 'existed': False,
                              'old_sha256': None, 'new_sha256': None}],
             }
-            books._save_journal(root, document)
+            ghislaine_book_journal._save_journal(root, document)
             lexists = os.path.lexists
             observations = []
             def create_after_absent_observation(path):
@@ -1352,7 +1358,7 @@ class BookStateTransaction1660MoveExpectationTests(unittest.TestCase):
             source = root / 'artifact'
             source.write_bytes(OWNED)
             with self.assertRaisesRegex(ValueError, 'generation requires an identity-bound move'):
-                books._move(
+                ghislaine_book_exchange._move(
                     source, root / 'old-0', exclusive=True, anchor=root,
                     expected_source_generation=1)
             self.assertEqual(OWNED, source.read_bytes())
@@ -1365,11 +1371,11 @@ class BookStateTransaction1660MoveExpectationTests(unittest.TestCase):
             source.write_bytes(OWNED)
             info = source.stat()
             with self.assertRaisesRegex(ValueError, 'Book artifact changed'):
-                books._move(
+                ghislaine_book_exchange._move(
                     source, root / 'old-0', exclusive=True, anchor=root,
                     expected_source_identity=[info.st_dev, info.st_ino + 999])
             with self.assertRaisesRegex(ValueError, 'Book move parent changed'):
-                books._move(
+                ghislaine_book_exchange._move(
                     source, root / 'old-0', exclusive=True, anchor=root,
                     source_parent_identity=[root.stat().st_dev, root.stat().st_ino + 999])
             self.assertEqual(OWNED, source.read_bytes())
@@ -1381,9 +1387,9 @@ class BookStateTransaction1660MoveExpectationTests(unittest.TestCase):
             source = root / 'artifact'
             destination = root / 'old-0'
             source.write_bytes(OWNED)
-            version = books._book_target_version(source)
+            version = ghislaine_book_path_identity._book_target_version(source)
             identity = tuple(version[index] for index in (0, 1, 2, 3, 5, 6))
-            books._move(source, destination, exclusive=True, anchor=root,
+            ghislaine_book_exchange._move(source, destination, exclusive=True, anchor=root,
                         expected_source_identity=identity)
             self.assertFalse(source.exists())
             self.assertEqual(OWNED, destination.read_bytes())
@@ -1394,7 +1400,7 @@ class BookStateTransaction1660MoveExpectationTests(unittest.TestCase):
             source = root / 'artifact'
             source.write_bytes(OWNED)
             with self.assertRaisesRegex(ValueError, 'parent changed'):
-                books._move(source, root / 'old-0', exclusive=True, anchor=root,
+                ghislaine_book_exchange._move(source, root / 'old-0', exclusive=True, anchor=root,
                             source_parent_identity=[True, root.stat().st_ino])
             self.assertEqual(OWNED, source.read_bytes())
             self.assertFalse((root / 'old-0').exists())

@@ -177,11 +177,12 @@ class CompanionSelectionTests(BookProtocolCases, unittest.TestCase):
         worker = '''
 import os,sys
 import book_state_transaction as books
+import ghislaine_book_transaction_recovery
 import source_upload_publication as publication
 root,protocol=sys.argv[1],sys.argv[2]
 if protocol=='v3':
  publication.probe_exchange_support=lambda _fd:False
-books._finish_transaction=lambda *args,**kwargs: os._exit(77)
+books._finish_transaction=ghislaine_book_transaction_recovery._finish_transaction=lambda *args,**kwargs: os._exit(77)
 books.apply_book_input_selection(root,root+'/uploads/source.txt','source')
 '''
         with tempfile.TemporaryDirectory() as tmp, \

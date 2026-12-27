@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 import book_state_transaction as books
+import ghislaine_book_path_identity
 
 
 class PathParentChainTests(unittest.TestCase):
@@ -21,7 +22,7 @@ class PathParentChainTests(unittest.TestCase):
 
     def test_chain_records_each_parent_and_a_missing_suffix(self):
         (self.root / 'sub' / 'deeper').mkdir(parents=True)
-        capture = books._capture_target_parent_identities_path
+        capture = ghislaine_book_path_identity._capture_target_parent_identities_path
         self.assertEqual([self.identity(self.root)], capture(self.root, 'state.json'))
         self.assertEqual([self.identity(self.root), self.identity(self.root / 'sub'),
                           self.identity(self.root / 'sub' / 'deeper')],
@@ -32,14 +33,14 @@ class PathParentChainTests(unittest.TestCase):
     def test_a_parent_that_is_not_a_plain_directory_is_refused(self):
         (self.root / 'sub').write_bytes(b'a file where a folder belongs')
         with self.assertRaisesRegex(ValueError, 'not a plain directory'):
-            books._capture_target_parent_identities_path(self.root, 'sub/file.json')
+            ghislaine_book_path_identity._capture_target_parent_identities_path(self.root, 'sub/file.json')
         for bad in ('/abs/file.json', '../escape.json', ''):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                books._capture_target_parent_identities_path(self.root, bad)
+                ghislaine_book_path_identity._capture_target_parent_identities_path(self.root, bad)
 
     def test_chains_are_rechecked_only_where_they_were_captured(self):
         chains = [[[1, 2]]]
-        check = books._validate_parent_identity_scheme
+        check = ghislaine_book_path_identity._validate_parent_identity_scheme
         posix, windows = {'target_parent_identities': chains}, {
             'target_parent_identities': chains, 'target_parent_identity_scheme': books.WINDOWS_PARENT_SCHEME}
         check(posix, platform='posix')

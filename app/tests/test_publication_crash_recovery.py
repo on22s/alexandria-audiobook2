@@ -23,6 +23,9 @@ from book_state_transaction import ExportTransactionError, ensure_book_state
 from routers import editor
 from tests import test_project_export_quality
 from tests.test_support import HANG_SECONDS
+import ghislaine_book_exchange
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 OLD = b'previous complete artifact'
 NEW = b'new complete artifact'
@@ -325,7 +328,7 @@ class PublicationCrashTests(unittest.TestCase):
         pid = os.fork()
         if pid == 0:
             import book_state_transaction
-            move = book_state_transaction._move
+            move = ghislaine_book_exchange._move
 
             def kill_on_manifest_backup(source, destination, **kwargs):
                 move(source, destination, **kwargs)
@@ -333,7 +336,7 @@ class PublicationCrashTests(unittest.TestCase):
                     os.kill(os.getpid(), signal.SIGKILL)
 
             try:
-                with patch.object(book_state_transaction, '_move', kill_on_manifest_backup):
+                with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move', kill_on_manifest_backup):
                     manager.export_chapters(fmt='wav', chapters=[0])
             finally:
                 os._exit(2)
@@ -643,7 +646,7 @@ class PublicationCrashTests(unittest.TestCase):
         first, second = (out / row['file'] for row in manifest['chapters'])
         original, unaffected = first.read_bytes(), second.read_bytes()
         writer_bytes = b'late independent chapter'
-        move = book_state_transaction._move
+        move = ghislaine_book_exchange._move
         injected = []
 
         def write_after_backup(source, destination, **kwargs):
@@ -653,7 +656,7 @@ class PublicationCrashTests(unittest.TestCase):
                 injected.append(True)
             return move(source, destination, **kwargs)
 
-        with patch.object(book_state_transaction, '_move', write_after_backup):
+        with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move', write_after_backup):
             result = manager.export_chapters(fmt='wav', chapters=[0])
         self.assertEqual([True], injected)
         self.assertFalse(result[0], result)

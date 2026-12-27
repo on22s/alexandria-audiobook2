@@ -353,12 +353,13 @@ if point:
             books.apply_book_input_selection(root, 'new.txt', 'new')
 else:
     def run():
-        save = books._save_journal
+        import ghislaine_book_journal, ghislaine_book_transaction_recovery, ghislaine_book_workspace_cleanup
+        save = ghislaine_book_journal._save_journal
         def stop_after_commit(root, journal, **kwargs):
             result = save(root, journal, **kwargs)
             if journal['phase'] == 'committed': os._exit(78)
             return result
-        books._save_journal = stop_after_commit
+        ghislaine_book_workspace_cleanup._save_journal = ghislaine_book_transaction_recovery._save_journal = books._save_journal = stop_after_commit
         books.apply_book_input_selection(root, 'new.txt', 'new')
 run()
 """

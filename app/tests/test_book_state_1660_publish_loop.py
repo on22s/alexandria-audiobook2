@@ -9,6 +9,11 @@ from unittest.mock import patch
 import book_state_transaction as books
 from audio_generation_owner import AudioGenerationCancelled
 from tests.test_support import intercept_book_publications
+import ghislaine_book_path_identity
+import ghislaine_book_journal
+import ghislaine_book_workspace_cleanup
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 
 @unittest.skipUnless(os.name != 'nt' and os.open in os.supports_dir_fd,
@@ -27,11 +32,11 @@ class PublishLoopParentRecheckTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             replacements = self.book(root, count)
-            walk, calls = books._require_target_parent_identities, [0]
+            walk, calls = ghislaine_book_path_identity._require_target_parent_identities, [0]
             def counting(*args, **kwargs):
                 calls[0] += 1
                 return walk(*args, **kwargs)
-            with patch.object(books, '_require_target_parent_identities', side_effect=counting):
+            with patch.object(ghislaine_book_path_identity, '_require_target_parent_identities', side_effect=counting):
                 with books.ensure_book_state(root):
                     books.apply_book_state_locked(root, replacements, [])
             self.assertEqual(b'new', (root / 'part0/state.json').read_bytes())
@@ -51,7 +56,7 @@ class PublishLoopParentRecheckTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             replacements = self.book(root, 4)
-            staged, walk = books._validate_staged_replacement, books._require_target_parent_identities
+            staged, walk = ghislaine_book_path_identity._validate_staged_replacement, ghislaine_book_path_identity._require_target_parent_identities
             cancelled, checked, after_cancel = [False], [0], [0]
             def check_then_cancel(*args, **kwargs):
                 result = staged(*args, **kwargs)
@@ -64,7 +69,7 @@ class PublishLoopParentRecheckTests(unittest.TestCase):
                     after_cancel[0] += 1
                 return walk(*args, **kwargs)
             with patch.object(books, '_validate_staged_replacement', side_effect=check_then_cancel), \
-                    patch.object(books, '_require_target_parent_identities', side_effect=counting), \
+                    patch.object(ghislaine_book_path_identity, '_require_target_parent_identities', side_effect=counting), \
                     self.assertRaises(AudioGenerationCancelled):
                 with books.ensure_book_state(root):
                     books.apply_book_state_locked(root, replacements, [],
@@ -82,7 +87,7 @@ class PublishLoopParentRecheckTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             replacements = self.book(root, 4)
-            save, moves, phases = books._save_journal, [0], []
+            save, moves, phases = ghislaine_book_journal._save_journal, [0], []
             def publication_then_swap(target):
                 # Intercept whichever primitive publishes this host's protocol
                 # so the test runs without exchange support too (#1660).
@@ -94,7 +99,7 @@ class PublishLoopParentRecheckTests(unittest.TestCase):
                 phases.append(document['phase'])
                 return save(directory, document, **kwargs)
             with intercept_book_publications(books, after=publication_then_swap), \
-                    patch.object(books, '_save_journal', side_effect=recording), \
+                    patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=recording), \
                     self.assertRaisesRegex(ValueError, 'parent changed'):
                 with books.ensure_book_state(root):
                     books.apply_book_state_locked(root, replacements, [])

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import book_state_recovery as command
 import book_state_transaction as books
+import ghislaine_book_path_identity
 
 
 def staging_name(hex_text='a' * 32):
@@ -86,7 +87,7 @@ class LeftoverReportTests(unittest.TestCase):
         (workspace / 'new-0').write_bytes(b'live')
         orphan = self.root / staging_name('d' * 32)
         orphan.mkdir()
-        self.assertIsNotNone(books._STAGING_LEFTOVER_NAME.fullmatch(workspace.name))
+        self.assertIsNotNone(ghislaine_book_path_identity._STAGING_LEFTOVER_NAME.fullmatch(workspace.name))
         (self.root / books.JOURNAL).write_text(json.dumps({
             'version': 2, 'phase': 'publishing', 'workspace': workspace.name,
             'entries': []}), encoding='utf-8')
@@ -96,7 +97,7 @@ class LeftoverReportTests(unittest.TestCase):
     def test_an_unreadable_journal_reports_no_orphans(self):
         orphan = self.root / staging_name()
         orphan.mkdir()
-        self.assertIsNotNone(books._STAGING_LEFTOVER_NAME.fullmatch(orphan.name))
+        self.assertIsNotNone(ghislaine_book_path_identity._STAGING_LEFTOVER_NAME.fullmatch(orphan.name))
         (self.root / books.JOURNAL).write_bytes(b'{not json')
         report = books.inspect_book_recovery_state(self.root)
         self.assertEqual([], report['orphaned_staging'])
@@ -124,7 +125,7 @@ class LeftoverReportTests(unittest.TestCase):
         (target / 'new-0').write_bytes(b'not ours')
         link = self.root / staging_name()
         make_link(target, link)
-        self.assertIsNotNone(books._STAGING_LEFTOVER_NAME.fullmatch(link.name))
+        self.assertIsNotNone(ghislaine_book_path_identity._STAGING_LEFTOVER_NAME.fullmatch(link.name))
         report = books.inspect_book_recovery_state(self.root)
         self.assertEqual([], report['orphaned_staging'])
         self.assertTrue(link.exists())
