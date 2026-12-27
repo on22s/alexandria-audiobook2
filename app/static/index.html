@@ -2914,33 +2914,33 @@
                         <div class="d-flex justify-content-between align-items-center">
                             <small data-i18n="script.review.intro" class="text-muted">Sends the book to your LLM to split it into annotated chunks with speaker labels and voice directions.</small>
                             <div class="form-check form-switch ms-3 flex-shrink-0">
-                                <input class="form-check-input" type="checkbox" id="review-batch-mode" onchange="toggleReviewBatchMode()">
+                                <input class="form-check-input" type="checkbox" data-review-option autocomplete="off" id="review-batch-mode" onchange="toggleReviewBatchMode()">
                                 <label data-i18n="script.review.batch-mode" class="form-check-label" for="review-batch-mode">Review saved books</label>
                             </div>
                         </div>
 
                         <div class="form-check">
-                            <input class="form-check-input" type="checkbox" id="review-dedupe-speakers" checked onchange="syncBatchReviewOptions(this)">
+                            <input class="form-check-input" type="checkbox" data-review-option autocomplete="off" id="review-dedupe-speakers" checked onchange="syncBatchReviewOptions(this)">
                             <label class="form-check-label small" for="review-dedupe-speakers">
                                 <span data-i18n="script.review.dedupe.before-examples">Merge duplicate character names &mdash; unify aliases of the same character (e.g.</span> <em><span data-i18n="script.review.dedupe.examples">"Kenji" / "Kenji Sato" / "the boy"</span></em> &rarr; <span data-i18n="script.review.dedupe.after-examples">one voice). In Batch Mode names stay consistent across the whole series.</span>
                             </label>
                         </div>
 
                         <div class="form-check">
-                            <input class="form-check-input" type="checkbox" id="script-strip-front-matter" checked>
+                            <input class="form-check-input" type="checkbox" data-review-option autocomplete="off" id="script-strip-front-matter" checked>
                             <label class="form-check-label small" for="script-strip-front-matter">
                                 <span data-i18n="script.review.strip-front-matter">Strip known translator front matter &mdash; remove non-story boilerplate (translator's notes, tables of contents) some compiled web-novel uploads include, before it's sent to the LLM.</span>
                             </label>
                         </div>
                         <div class="form-check mb-2">
-                            <input class="form-check-input" type="checkbox" id="script-literal-source-preserving">
+                            <input class="form-check-input" type="checkbox" data-review-option autocomplete="off" id="script-literal-source-preserving">
                             <label class="form-check-label small" for="script-literal-source-preserving">
                                 <span data-i18n="script.review.preserve-source">Preserve source words through annotation and review. Speech preparation may expand numbers and symbols later.</span>
                             </label>
                         </div>
 
                         <div class="form-check">
-                            <input class="form-check-input" type="checkbox" id="review-force-rerun">
+                            <input class="form-check-input" type="checkbox" data-review-option autocomplete="off" id="review-force-rerun">
                             <label data-i18n="script.review.force-rerun" class="form-check-label small" for="review-force-rerun">Review again even if nothing changed since the completed review.</label>
                         </div>
 
@@ -2990,11 +2990,11 @@
                                 <i class="fas fa-info-circle me-1"></i><strong data-i18n="script.review.batch.title">Batch Review:</strong> <span data-i18n="script.review.batch.intro">Select saved scripts to review in sequence. Each is reviewed and saved back in place. With character-name merging on, canonical names are kept consistent across every selected book.</span>
                             </div>
                             <div class="form-check mb-2">
-                                <input class="form-check-input" type="checkbox" id="review-batch-find-nicknames" checked onchange="syncBatchReviewOptions(this)">
+                                <input class="form-check-input" type="checkbox" data-review-option autocomplete="off" id="review-batch-find-nicknames" checked onchange="syncBatchReviewOptions(this)">
                                 <label data-i18n="script.review.batch.discover-nicknames" class="form-check-label small" for="review-batch-find-nicknames">Discover nicknames first (per book, shared across the series) before merging</label>
                             </div>
                             <div class="form-check mb-2">
-                                <input class="form-check-input" type="checkbox" id="review-batch-bidirectional" onchange="syncBatchReviewOptions(this)">
+                                <input class="form-check-input" type="checkbox" data-review-option autocomplete="off" id="review-batch-bidirectional" onchange="syncBatchReviewOptions(this)">
                                 <label data-i18n="script.review.batch.two-pass" class="form-check-label small" for="review-batch-bidirectional">Two-pass (forward + backward) — after reading-order discovery, re-scan from the end so early books pick up names that only make sense later. Needs nickname discovery; ~2× the time.</label>
                             </div>
                             <small data-i18n="script.review.batch.option_requirement" class="text-muted d-block mb-2">Discovering nicknames also turns on character-name merging; two-pass also turns on discovery.</small>
