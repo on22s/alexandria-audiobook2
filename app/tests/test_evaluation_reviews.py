@@ -22,6 +22,8 @@ from hypothesis import example, given, strategies as st
 
 import evaluation_reviews as er
 from tests import hypothesis_profile as _hypothesis_profile
+import pursena_lora_review
+from tests.refactor_patch_helpers import patch_family
 
 assert _hypothesis_profile.ACTIVE_SETTINGS is not None
 
@@ -434,7 +436,7 @@ class ReviewConsumptionFailureTests(unittest.TestCase):
                 app = FastAPI()
                 app.include_router(lora.router)
                 endpoint = f"/api/lora/models/voice_x/review/session/{pending['session_id']}"
-                with patch.object(lora, "EVALUATION_REVIEWS_DIR", tmp), \
+                with patch_family((lora, pursena_lora_review), "EVALUATION_REVIEWS_DIR", tmp), \
                      patch.object(lora, "_current_evidence_fingerprint", return_value=_fp()), \
                      TestClient(app) as client:
                     with patch.object(er.os, "unlink", side_effect=fail_consumption):

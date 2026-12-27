@@ -15,6 +15,7 @@ from hypothesis import example, given, strategies as st
 
 import archive_utils
 from routers import lora
+import pursena_lora_catalog
 from tests import hypothesis_profile
 from tests.test_training_extraction_symlinks import training
 
@@ -140,7 +141,7 @@ class ArchiveMemberTypeTests(unittest.TestCase):
                 path = self.make_archive(root, stat.S_IFLNK)
                 if kind == 'http':
                     with zipfile.ZipFile(path) as archive, self.assertRaises(HTTPException) as error:
-                        lora._safe_extractall(archive, str(dest))
+                        pursena_lora_catalog._safe_extractall(archive, str(dest))
                     self.assertEqual(400, error.exception.status_code)
                 else:
                     with self.assertRaisesRegex(ValueError, 'special file'):
@@ -160,7 +161,7 @@ class ArchiveMemberTypeTests(unittest.TestCase):
                     dos = zipfile.ZipInfo('dos.txt'); dos.create_system = 0; dos.external_attr = 0x20
                     archive.writestr(dos, b'DOS bytes')
                 with zipfile.ZipFile(path) as archive:
-                    lora._safe_extractall(archive, str(dest))
+                    pursena_lora_catalog._safe_extractall(archive, str(dest))
                 self.assertEqual(b'known member bytes', (dest / 'train/clip.wav').read_bytes())
                 self.assertEqual(b'DOS bytes', (dest / 'dos.txt').read_bytes())
                 self.assertTrue((dest / 'empty').is_dir())
@@ -303,7 +304,7 @@ class ArchivePathAndSizeValidationTests(unittest.TestCase):
                         archive.writestr(bad_name, b'payload')
                     if kind == 'http':
                         with zipfile.ZipFile(zip_path) as archive, self.assertRaises(HTTPException) as error:
-                            lora._safe_extractall(archive, str(dest))
+                            pursena_lora_catalog._safe_extractall(archive, str(dest))
                         self.assertEqual(400, error.exception.status_code)
                         self.assertIn('unsafe path', error.exception.detail)
                     else:
@@ -334,7 +335,7 @@ class ArchivePathAndSizeValidationTests(unittest.TestCase):
                         continue
                     archive.writestr(name, data)
             with zipfile.ZipFile(zip_path) as archive:
-                lora._safe_extractall(archive, str(dest))
+                pursena_lora_catalog._safe_extractall(archive, str(dest))
             for name, data in extractable:
                 self.assertEqual(data, (dest / name).read_bytes(), name)
 

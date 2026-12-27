@@ -14,6 +14,11 @@ from fastapi import HTTPException
 
 import core
 from routers import lora
+import pursena_lora_catalog
+import pursena_lora_promotion
+import pursena_lora_review
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 import adapter_naming_transaction as transaction
 from adapter_publication import NAMING_PUBLICATION_JOURNAL, get_adapter_publication_recovery_command
 from tests.test_support import (use_private_cpu_fixture_lock, write_test_adapter,
@@ -88,13 +93,13 @@ class AdapterDeletionTransactionTests(unittest.TestCase):
             for name, value in (('VOICE_CONFIG_PATH', str(data / 'voice_config.json')),
                                 ('VOICE_LIBRARY_PATH', str(data / 'voice_library.json')),
                                 ('SCRIPTS_DIR', str(data / 'scripts'))):
-                stack.enter_context(patch.object(lora, name, value))
+                stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving), name, value))
             for module in (core, lora):
                 stack.enter_context(patch.object(module, 'process_state', state))
-            stack.enter_context(patch.object(lora, 'LORA_MODELS_DIR', str(self.root)))
-            stack.enter_context(patch.object(lora, 'LORA_MODELS_MANIFEST', str(self.manifest)))
-            stack.enter_context(patch.object(lora, 'project_manager', SimpleNamespace(engine=object())))
-            stack.enter_context(patch.object(lora, '_load_builtin_lora_manifest', return_value=[]))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), 'LORA_MODELS_DIR', str(self.root)))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_review, pursena_lora_serving), 'LORA_MODELS_MANIFEST', str(self.manifest)))
+            stack.enter_context(patch_family((lora, pursena_lora_promotion, pursena_lora_serving), 'project_manager', SimpleNamespace(engine=object())))
+            stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_serving), '_load_builtin_lora_manifest', return_value=[]))
             stack.enter_context(patch.object(core, 'llm_is_on_this_gpu', return_value=True))
             subject = lora.lora_delete_model
             baseline = os.environ.get('ADAPTER_DELETE_BASELINE_FILE')

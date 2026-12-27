@@ -10,6 +10,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import archive_utils
 from routers import lora
+import pursena_lora_catalog
+from tests.refactor_patch_helpers import patch_family
 from tests.test_voicelab_pipeline_scripts import batch_train
 
 
@@ -32,7 +34,7 @@ class ArchiveHeadroomTests(unittest.TestCase):
                     datasets.mkdir()
                     prior = datasets / 'keep.txt'
                     prior.write_bytes(b'prior dataset bytes')
-                    with patch.object(lora, 'LORA_DATASETS_DIR', str(datasets)), \
+                    with patch_family((lora, pursena_lora_catalog), 'LORA_DATASETS_DIR', str(datasets)), \
                             patch.object(archive_utils, setting, limit), \
                             patch.object(zipfile.ZipFile, 'extractall', side_effect=AssertionError('must not extract')) as extract, \
                             TestClient(app) as client:
@@ -58,7 +60,7 @@ class ArchiveHeadroomTests(unittest.TestCase):
                              patch.object(zipfile.ZipFile,'extractall',side_effect=AssertionError('must not extract')) as extract:
                             if caller=='api':
                                 with zipfile.ZipFile(path) as zf, self.assertRaises(HTTPException) as error:
-                                    lora._safe_extractall(zf,str(destination))
+                                    pursena_lora_catalog._safe_extractall(zf,str(destination))
                                 self.assertEqual(400,error.exception.status_code)
                             else:
                                 with self.assertRaises(ValueError):

@@ -16,6 +16,11 @@ from fastapi.testclient import TestClient
 import core
 import lora_evidence as evidence
 from routers import lora
+import pursena_lora_catalog
+import pursena_lora_promotion
+import pursena_lora_review
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 from tests import test_lora_candidate_promotion as promotion_fixture
 from tests import test_lora_evaluation as evaluation_fixture
 from tests.test_support import SyntheticEvaluationEngine, get_speechbrain_fetching_modules, write_test_serving_adapter
@@ -260,8 +265,13 @@ class ObservedServingEvidenceTests(unittest.TestCase):
                         (lora, "process_state", state), (core, "_task_claims", {}),
                         (core, "_gpu_leases", {}), (lora, "LORA_MODELS_DIR", str(models)),
                         (lora, "LORA_MODELS_MANIFEST", str(manifest))):
-                    stack.enter_context(patch.object(owner, key, value))
-                stack.enter_context(patch.object(lora, "load_app_config", return_value=config))
+                    if owner is lora:
+                        stack.enter_context(patch_family(
+                            (lora, pursena_lora_catalog, pursena_lora_promotion,
+                             pursena_lora_review, pursena_lora_serving), key, value))
+                    else:
+                        stack.enter_context(patch.object(owner, key, value))
+                stack.enter_context(patch.object(pursena_lora_catalog, "load_app_config", return_value=config))
                 stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))
                 stack.enter_context(patch.object(core, "llm_is_on_this_gpu", return_value=True))
                 with lora.lock_adapter_naming(str(models), str(manifest)):
@@ -295,8 +305,8 @@ class ObservedServingEvidenceTests(unittest.TestCase):
             rows = json.loads(manifest.read_text())
             rows[0]["evaluation_candidates"] = ["epoch_002"]
             manifest.write_text(json.dumps(rows))
-            with patch.object(lora, "project_manager", SimpleNamespace(engine=SyntheticEvaluationEngine())), \
-                 patch.object(lora, "load_app_config", return_value={}):
+            with patch_family((lora, pursena_lora_promotion, pursena_lora_serving), "project_manager", SimpleNamespace(engine=SyntheticEvaluationEngine())), \
+                 patch.object(pursena_lora_catalog, "load_app_config", return_value={}):
                 before = self.get_files(models)
                 for operation in (lora._get_lora_candidate_comparison, lora._promote_lora_candidate):
                     with self.assertRaises(HTTPException) as raised:
@@ -373,14 +383,14 @@ class ObservedServingEvidenceTests(unittest.TestCase):
                 models, manifest, adapter = self.make_comparison(tmp, recorded)
                 engine = SyntheticEvaluationEngine()
                 with patch.object(engine, "get_lora_serving_identity", return_value=observed), \
-                     patch.object(lora, "project_manager", SimpleNamespace(engine=engine)), \
-                     patch.object(lora, "load_app_config", return_value={}):
+                     patch_family((lora, pursena_lora_promotion, pursena_lora_serving), "project_manager", SimpleNamespace(engine=engine)), \
+                     patch.object(pursena_lora_catalog, "load_app_config", return_value={}):
                     before = self.get_files(models)
                     comparison = lora._get_lora_candidate_comparison("voice", str(models), str(manifest))
                     self.assertEqual("historical", comparison["evidence_state"])
                     self.assertEqual(1, len(comparison["probe_pairs"]))
                     self.assertIn("audio_url", comparison["probe_pairs"][0]["production"])
-                    summary = lora._get_candidate_summary(json.loads(manifest.read_text())[0], str(adapter))
+                    summary = pursena_lora_promotion._get_candidate_summary(json.loads(manifest.read_text())[0], str(adapter))
                     self.assertEqual("historical", summary["evidence_state"])
                     with self.assertRaises(HTTPException) as raised:
                         lora._promote_lora_candidate("voice", str(models), str(manifest))
@@ -394,11 +404,11 @@ class ObservedServingEvidenceTests(unittest.TestCase):
             models, manifest, adapter = self.make_comparison(tmp, identity)
             expected = (adapter / "candidates" / "epoch_002" / "adapter_model.safetensors").read_bytes()
             original = (adapter / "adapter_model.safetensors").read_bytes()
-            with patch.object(lora, "project_manager", SimpleNamespace(engine=SyntheticEvaluationEngine())), \
-                 patch.object(lora, "load_app_config", return_value={}):
+            with patch_family((lora, pursena_lora_promotion, pursena_lora_serving), "project_manager", SimpleNamespace(engine=SyntheticEvaluationEngine())), \
+                 patch.object(pursena_lora_catalog, "load_app_config", return_value={}):
                 comparison = lora._get_lora_candidate_comparison("voice", str(models), str(manifest))
                 self.assertEqual("current", comparison["evidence_state"])
-                summary = lora._get_candidate_summary(json.loads(manifest.read_text())[0], str(adapter))
+                summary = pursena_lora_promotion._get_candidate_summary(json.loads(manifest.read_text())[0], str(adapter))
                 self.assertEqual("mode_matched", summary["evidence_state"])
                 self.assertEqual("candidate_recommended", summary["state"])
                 promoted = lora._promote_lora_candidate("voice", str(models), str(manifest))
@@ -420,8 +430,8 @@ class ObservedServingEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             models, manifest, adapter = self.make_comparison(tmp, identity)
             engine = SyntheticEvaluationEngine({"tts": {"language": "French"}})
-            with patch.object(lora, "project_manager", SimpleNamespace(engine=engine)), \
-                 patch.object(lora, "load_app_config", return_value={}):
+            with patch_family((lora, pursena_lora_promotion, pursena_lora_serving), "project_manager", SimpleNamespace(engine=engine)), \
+                 patch.object(pursena_lora_catalog, "load_app_config", return_value={}):
                 comparison = lora._get_lora_candidate_comparison("voice", str(models), str(manifest))
                 self.assertEqual("historical", comparison["evidence_state"])
                 result_path = adapter / "evaluation.json"
@@ -482,18 +492,18 @@ class ObservedServingEvidenceTests(unittest.TestCase):
         identity = SyntheticEvaluationEngine().get_lora_serving_identity()
         with tempfile.TemporaryDirectory() as tmp:
             models, manifest, adapter = self.make_comparison(tmp, identity)
-            with patch.object(lora, "project_manager", SimpleNamespace(engine=SyntheticEvaluationEngine())), \
-                 patch.object(lora, "load_app_config", return_value={}), \
-                 patch.object(lora, "get_evidence_error", wraps=evidence.get_evidence_error) as integrity:
+            with patch_family((lora, pursena_lora_promotion, pursena_lora_serving), "project_manager", SimpleNamespace(engine=SyntheticEvaluationEngine())), \
+                 patch.object(pursena_lora_catalog, "load_app_config", return_value={}), \
+                 patch.object(pursena_lora_promotion, "get_evidence_error", wraps=evidence.get_evidence_error) as integrity:
                 comparison = lora._get_lora_candidate_comparison("voice", str(models), str(manifest))
             self.assertEqual("current", comparison["evidence_state"])
             self.assertEqual(2, integrity.call_count)
 
     def test_missing_evaluation_and_engine_are_historical_without_settings_diagnosis(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(lora, "project_manager", SimpleNamespace()), \
-                 patch.object(lora, "load_app_config", return_value={}):
-                summary = lora._get_candidate_summary({}, tmp)
+            with patch_family((lora, pursena_lora_promotion, pursena_lora_serving), "project_manager", SimpleNamespace()), \
+                 patch.object(pursena_lora_catalog, "load_app_config", return_value={}):
+                summary = pursena_lora_promotion._get_candidate_summary({}, tmp)
             self.assertEqual("historical", summary["evidence_state"])
             self.assertIn("unavailable", summary["evidence_reason"])
 
@@ -558,9 +568,9 @@ class ObservedServingEvidenceTests(unittest.TestCase):
             saved = json.loads(manifest.read_text())[0]
             self.assertEqual([{"id": "epoch_002"}], saved["evaluation_candidates"])
             self.assertNotIn("recommended_candidate", saved["evaluation"])
-            with patch.object(lora, "load_app_config", return_value={}), \
-                 patch.object(lora, "project_manager", SimpleNamespace(engine=engine_type())):
-                summary = lora._get_candidate_summary(saved, str(adapter))
+            with patch.object(pursena_lora_catalog, "load_app_config", return_value={}), \
+                 patch_family((lora, pursena_lora_promotion, pursena_lora_serving), "project_manager", SimpleNamespace(engine=engine_type())):
+                summary = pursena_lora_promotion._get_candidate_summary(saved, str(adapter))
             self.assertEqual("awaiting_evaluation", summary["state"])
             saved["evaluation"]["recommended_candidate"] = "epoch_002"
             manifest.write_text(json.dumps([saved]))

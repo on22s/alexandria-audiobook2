@@ -27,6 +27,10 @@ import generation_checkpoint_shards as shards
 import promote_adapters
 import tight_selection
 from routers import dataset_builder, lora, scripts_library
+import pursena_lora_catalog
+import pursena_lora_promotion
+import pursena_lora_serving
+from tests.refactor_patch_helpers import patch_family
 from tests.junction_support import JunctionMaker, ReparseInfo, get_files
 from tests.test_adapter_checkpoint_transaction import _write as write_voice_version
 from tests.test_support import write_test_adapter
@@ -400,7 +404,7 @@ class VoiceFolderTests(VoiceFolderCase):
         self.make_junction(candidates / 'epoch_002', candidates / 'epoch_003')
         self.save_rows([{'id': 'alice', 'evaluation': {'recommended_candidate': 'epoch_002'},
                          'evaluation_candidates': [{'id': 'epoch_002'}, {'id': 'epoch_003'}]}])
-        with patch.object(lora, '_require_current_candidate_evidence'):
+        with patch.object(pursena_lora_promotion, '_require_current_candidate_evidence'):
             refusal = self.get_refusal(lora.HTTPException, lora._promote_lora_candidate,
                                        'alice', str(self.models), str(self.manifest))
         self.assertEqual(before, self.get_candidate_files('epoch_003'))
@@ -647,9 +651,9 @@ class DatasetDeleteJunctionTests(JunctionCase):
         else:
             cases.append(('in_tree_symlink', 'dataset_sym', symlink_path))
 
-        with patch.object(lora, 'LORA_DATASETS_DIR', str(datasets)), \
-                patch.object(lora, 'claim_gpu_task', return_value='owner') as claim, \
-                patch.object(lora, 'release_gpu_task_claim'), \
+        with patch_family((lora, pursena_lora_catalog), 'LORA_DATASETS_DIR', str(datasets)), \
+                patch_family((lora, pursena_lora_serving), 'claim_gpu_task', return_value='owner') as claim, \
+                patch_family((lora, pursena_lora_serving), 'release_gpu_task_claim'), \
                 patch.object(lora.shutil, 'rmtree') as rmtree:
             for label, name, link_path in cases:
                 with self.subTest(case=label):
@@ -674,10 +678,10 @@ class DatasetDeleteJunctionTests(JunctionCase):
                 return calls['count'] >= 2
             return real_check(path)
 
-        with patch.object(lora, 'LORA_DATASETS_DIR', str(datasets)), \
-                patch.object(lora, 'claim_gpu_task', return_value='owner'), \
-                patch.object(lora, 'release_gpu_task_claim') as release, \
-                patch.object(lora, 'is_link_or_junction', side_effect=swap_to_junction), \
+        with patch_family((lora, pursena_lora_catalog), 'LORA_DATASETS_DIR', str(datasets)), \
+                patch_family((lora, pursena_lora_serving), 'claim_gpu_task', return_value='owner'), \
+                patch_family((lora, pursena_lora_serving), 'release_gpu_task_claim') as release, \
+                patch_family((lora, pursena_lora_catalog, pursena_lora_promotion), 'is_link_or_junction', side_effect=swap_to_junction), \
                 patch.object(lora.shutil, 'rmtree') as rmtree:
             with self.assertRaises(HTTPException) as raised:
                 asyncio.run(lora.lora_delete_dataset('dataset_a'))
@@ -688,9 +692,9 @@ class DatasetDeleteJunctionTests(JunctionCase):
 
         # Deleting a genuine real directory still succeeds.
         disposable = self.make_folder('lora_datasets/real_ds', {'metadata.jsonl': b'{}\n'})
-        with patch.object(lora, 'LORA_DATASETS_DIR', str(datasets)), \
-                patch.object(lora, 'claim_gpu_task', return_value='owner'), \
-                patch.object(lora, 'release_gpu_task_claim'):
+        with patch_family((lora, pursena_lora_catalog), 'LORA_DATASETS_DIR', str(datasets)), \
+                patch_family((lora, pursena_lora_serving), 'claim_gpu_task', return_value='owner'), \
+                patch_family((lora, pursena_lora_serving), 'release_gpu_task_claim'):
             result = asyncio.run(lora.lora_delete_dataset('real_ds'))
         self.assertEqual({'status': 'deleted', 'dataset_id': 'real_ds'}, result)
         self.assertFalse(disposable.exists())
@@ -772,9 +776,9 @@ class DatasetDeleteJunctionTests(JunctionCase):
             self.make_junction(lora_parent, lora_evil)
             return 'owner'
 
-        with patch.object(lora, 'LORA_DATASETS_DIR', str(lora_parent)), \
-                patch.object(lora, 'claim_gpu_task', side_effect=swap_lora_parent_on_claim), \
-                patch.object(lora, 'release_gpu_task_claim') as release, \
+        with patch_family((lora, pursena_lora_catalog), 'LORA_DATASETS_DIR', str(lora_parent)), \
+                patch_family((lora, pursena_lora_serving), 'claim_gpu_task', side_effect=swap_lora_parent_on_claim), \
+                patch_family((lora, pursena_lora_serving), 'release_gpu_task_claim') as release, \
                 patch.object(lora.shutil, 'rmtree') as rmtree:
             with self.assertRaises(HTTPException) as raised:
                 asyncio.run(lora.lora_delete_dataset('ds_ok'))
@@ -815,9 +819,9 @@ class DatasetDeleteJunctionTests(JunctionCase):
         steady_lora_child = self.make_folder('steady_real_root/child_lora', {'metadata.jsonl': b'{}\n'})
         steady_builder_child = self.make_folder('steady_real_root/child_builder', {'state.json': b'{"samples":[]}'})
         steady_link = self.make_junction(self.root / 'steady_linked_root', steady_real)
-        with patch.object(lora, 'LORA_DATASETS_DIR', str(steady_link)), \
-                patch.object(lora, 'claim_gpu_task', return_value='owner'), \
-                patch.object(lora, 'release_gpu_task_claim'):
+        with patch_family((lora, pursena_lora_catalog), 'LORA_DATASETS_DIR', str(steady_link)), \
+                patch_family((lora, pursena_lora_serving), 'claim_gpu_task', return_value='owner'), \
+                patch_family((lora, pursena_lora_serving), 'release_gpu_task_claim'):
             self.assertEqual('deleted', asyncio.run(lora.lora_delete_dataset('child_lora'))['status'])
         self.assertFalse(steady_lora_child.exists())
         with patch.object(dataset_builder, 'DATASET_BUILDER_DIR', str(steady_link)):
@@ -832,13 +836,13 @@ class DatasetDeleteJunctionTests(JunctionCase):
             drive_dir.mkdir()
             (drive_dir / 'keep.txt').write_bytes(b'drive')
         other_lora = self.make_folder('guard_lora/ds_other', {'keep.txt': b'other'})
-        with patch.object(lora, 'LORA_DATASETS_DIR', str(guard_lora)), \
-                patch.object(lora, 'claim_gpu_task', return_value='owner') as claim, \
+        with patch_family((lora, pursena_lora_catalog), 'LORA_DATASETS_DIR', str(guard_lora)), \
+                patch_family((lora, pursena_lora_serving), 'claim_gpu_task', return_value='owner') as claim, \
                 patch.object(lora.shutil, 'rmtree') as rmtree:
             with self.assertRaises(HTTPException) as raised:
                 asyncio.run(lora.lora_delete_dataset('C:ds_a'))
             self.assertEqual(400, raised.exception.status_code)
-            with patch.object(lora, 'get_lora_dataset_path', return_value=str(other_lora)):
+            with patch_family((lora, pursena_lora_catalog), 'get_lora_dataset_path', return_value=str(other_lora)):
                 with self.assertRaises(HTTPException) as alias_raised:
                     asyncio.run(lora.lora_delete_dataset('ds_alias'))
                 self.assertEqual(400, alias_raised.exception.status_code)
@@ -872,9 +876,9 @@ class DatasetDeleteJunctionTests(JunctionCase):
             self.make_junction(lora_root_link, retarget_lora_b)
             return 'owner'
 
-        with patch.object(lora, 'LORA_DATASETS_DIR', str(lora_root_link)), \
-                patch.object(lora, 'claim_gpu_task', side_effect=retarget_lora_root_on_claim), \
-                patch.object(lora, 'release_gpu_task_claim') as release, \
+        with patch_family((lora, pursena_lora_catalog), 'LORA_DATASETS_DIR', str(lora_root_link)), \
+                patch_family((lora, pursena_lora_serving), 'claim_gpu_task', side_effect=retarget_lora_root_on_claim), \
+                patch_family((lora, pursena_lora_serving), 'release_gpu_task_claim') as release, \
                 patch.object(lora.shutil, 'rmtree') as rmtree:
             with self.assertRaises(HTTPException) as raised:
                 asyncio.run(lora.lora_delete_dataset('ds_ok'))

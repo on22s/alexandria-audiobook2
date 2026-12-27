@@ -15,6 +15,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import HTTPException, UploadFile
 from routers import dataset_builder as builder, lora
+import pursena_lora_catalog
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import get_fixture_process_context
 
 
@@ -35,7 +37,7 @@ class DatasetPublicationTests(unittest.TestCase):
             yield context
 
     def test_builder_is_invisible_until_all_audio_reference_and_metadata_are_ready(self):
-        with self.fixture() as (_,_,work,output,_,_), patch.object(lora,'LORA_DATASETS_DIR',str(output)):
+        with self.fixture() as (_,_,work,output,_,_), patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',str(output)):
             entered=threading.Event();release=threading.Event();real_copy=shutil.copy2
             def held_copy(source,destination):
                 result=real_copy(source,destination)
@@ -86,7 +88,7 @@ class DatasetPublicationTests(unittest.TestCase):
             self.assertEqual((output/'voice/sample_001.wav').read_bytes(),(output/'voice/ref.wav').read_bytes())
 
     def test_upload_is_invisible_during_extraction_and_publishes_validated_rows(self):
-        with self.fixture() as (_,_,work,output,_,_),patch.object(lora,'LORA_DATASETS_DIR',str(output)):
+        with self.fixture() as (_,_,work,output,_,_),patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',str(output)):
             document=io.BytesIO()
             with zipfile.ZipFile(document,'w') as archive:
                 archive.writestr('sample.wav',(work/'sample_000.wav').read_bytes())
@@ -142,7 +144,7 @@ class DatasetPublicationTests(unittest.TestCase):
     def test_interrupted_private_stage_is_hidden_and_does_not_block_a_new_publish(self):
         from dataset_publication import apply_dataset_publication
         context=get_fixture_process_context()
-        with tempfile.TemporaryDirectory() as tmp,patch.object(lora,'LORA_DATASETS_DIR',tmp):
+        with tempfile.TemporaryDirectory() as tmp,patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',tmp):
             process=context.Process(target=_crash_during_dataset_publication,args=(tmp,))
             process.start()
             # A spawn child must re-import this module before it can crash;
@@ -166,7 +168,7 @@ class DatasetPublicationTests(unittest.TestCase):
             self.assertEqual(b'partial private bytes',(abandoned[0]/'partial.wav').read_bytes())
 
     def test_cancelled_upload_leaves_archive_owned_until_worker_finishes_publication(self):
-        with self.fixture() as (_,_,work,output,_,_),patch.object(lora,'LORA_DATASETS_DIR',str(output)):
+        with self.fixture() as (_,_,work,output,_,_),patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',str(output)):
             document=io.BytesIO()
             with zipfile.ZipFile(document,'w') as archive:
                 archive.writestr('sample.wav',(work/'sample_000.wav').read_bytes())
@@ -193,7 +195,7 @@ class DatasetPublicationTests(unittest.TestCase):
 
     def test_internal_paths_cannot_be_selected_or_deleted_and_lock_suffix_is_a_valid_dataset_name(self):
         from dataset_publication import apply_dataset_publication
-        with tempfile.TemporaryDirectory() as tmp,patch.object(lora,'LORA_DATASETS_DIR',tmp):
+        with tempfile.TemporaryDirectory() as tmp,patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',tmp):
             for name in ('voice','voice.lock'):
                 with apply_dataset_publication(tmp,name) as stage:
                     (Path(stage)/'metadata.jsonl').write_text('{"text":"complete"}\n')
@@ -204,7 +206,7 @@ class DatasetPublicationTests(unittest.TestCase):
             self.assertTrue((Path(tmp)/'.dataset-locks/voice.lock').is_file())
 
     def test_upload_and_builder_share_the_destination_lock_and_preserve_upload_bytes(self):
-        with self.fixture() as (_,_,work,output,_,_),patch.object(lora,'LORA_DATASETS_DIR',str(output)):
+        with self.fixture() as (_,_,work,output,_,_),patch_family((lora, pursena_lora_catalog),'LORA_DATASETS_DIR',str(output)):
             document=io.BytesIO();audio=(work/'sample_000.wav').read_bytes()
             with zipfile.ZipFile(document,'w') as archive:
                 archive.writestr('uploaded.wav',audio)
