@@ -410,9 +410,46 @@ if (scenario === 'active') {
     assert.equal(retries, 1);
 } else {
     assert.deepEqual(display(), before);
-    assert.equal(retries, 0, 'the canceled batch must not poll again');
+    assert(![...timers.values()].includes(2000), 'the canceled batch must not poll again');
     assert.equal(pending.length, scenario === 'replaced' ? 2 : 1);
 }
+''')
+
+    def test_cancel_keeps_following_a_batch_that_is_still_running(self):
+        for scenario in ('refused', 'failed read'):
+            with self.subTest(scenario=scenario):
+                self.run_js(f"const scenario = {scenario!r};\n" + TIMED_POLL_SETUP + r'''
+run(core.slice(core.indexOf('const _pollGen ='), core.indexOf('const PAUSE_BUTTON_FOR_TASK =')));
+run(core.slice(core.indexOf('async function cancelTask('), core.indexOf('const scriptCancellationRequests')));
+run(core.slice(core.indexOf('window.cancelRender ='), core.indexOf("document.getElementById('btn-merge').addEventListener")));
+for (const id of ['btn-batch-fast','btn-regen-all','btn-cancel-render']) { el(id); }
+context.ensureEditorRenderSnapshot = async () => context.cachedChunks;
+context.getActionErrorMessage = (...args) => args.join(' ');
+line.status = 'pending';
+let failRead = false;
+context.fetch = async url => {
+    if (url === '/api/generate_batch_fast') { return reply({total_chunks:1}); }
+    if (url === '/api/cancel_audio') { return scenario === 'refused' ? reply({detail:'Busy'}, 409) : reply({status:'cancelling'}); }
+    if (url === '/api/status/audio') { return new Promise(() => {}); }
+    if (failRead && url.startsWith('/api/chunks/status')) { failRead = false; return reply({detail:'Failed'}, 500); }
+    return reply(await context.API.get(url));
+};
+await context.loadChunks();
+await tick();
+assert(await context.renderBatchFast());
+line.status = 'generating';
+failRead = scenario === 'failed read';
+await context.cancelRender();
+await tick();
+assert.equal(failRead, false);
+const next = [...timers].find(([, delay]) => delay === 2000);
+assert(next, 'the worker still owns a line, so the Editor must read it again');
+delta = {revision:'e'.repeat(64), changed_ids:[0], chunks:[{...line, status:'done', audio_path:'take.wav'}]};
+timers.delete(next[0]);
+await next[0]();
+await tick();
+assert.equal(context.cachedChunks[0].status, 'done');
+assert(![...timers.values()].includes(2000), 'a finished batch must not poll again');
 ''')
 
     def test_batch_generation_polls_refresh_the_inspector_on_completion(self):

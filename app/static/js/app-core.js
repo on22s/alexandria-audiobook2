@@ -12134,6 +12134,8 @@
             document.getElementById('btn-regen-all').style.display = 'inline-block';
             document.getElementById('btn-cancel-render').style.display = 'none';
             if (!skipApi) {
+                // The batch poll has ended, but its worker may still be running.
+                scheduleGenerationChunkPoll(currentBookFilename, window._bookSelectionEpoch);
                 await cancelTask('/api/cancel_audio', { onSuccess: async () => {
                     const byId = new Map(cachedChunks.map(chunk => [String(chunk.id), chunk]));
                     document.querySelectorAll('#chunks-table-body tr.table-info').forEach(row => {
