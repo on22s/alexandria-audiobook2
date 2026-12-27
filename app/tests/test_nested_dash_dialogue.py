@@ -769,7 +769,10 @@ class ReplyRangeTests(unittest.TestCase):
                 self.assertFalse(_passes_step_one(source, wrong))
                 self.assert_router_accepts_saved_rows(source, truth, wrong)
         for lead, quote, tag in (("제목 e-mail:", "Hello.", "he said."),
-                                 ("表紙 back cover:", "Hello.", "he said.")):
+                                 ("表紙 back cover:", "Hello.", "he said."),
+                                 ("제목 e-mail:", "Hello.", "he left."),
+                                 ("제목 e-mail:", "Hello.", "it works."),
+                                 ("제목 e-mail:", "Hello.", "she smiled.")):
             with self.subTest(lead=lead, tag=tag):
                 source = f"— {lead} “{quote}” {tag}"
                 truth = _rows(("N", f"— {lead}"), ("S", quote), ("N", tag))
@@ -811,6 +814,70 @@ class ReplyRangeTests(unittest.TestCase):
         source = "——“Let’s go”——said Tom。"
         old = _rows(("N", "——"), ("S", "Let’s go"), ("N", "——said Tom。"))
         swapped = _rows(("N", "——"), ("N", "Let’s go"), ("S", "——said Tom。"))
+        self.assert_router_accepts_saved_rows(source, old, swapped)
+
+    @given(st.sampled_from(("——", "––")), st.sampled_from((("“", "”"), ("«", "»"), ('"', '"'))),
+           st.sampled_from(("indent", "narration", "second_turn")))
+    @example("——", ("“", "”"), "narration")
+    def test_earlier_doubled_dash_rows_resume_with_neighbouring_text(self, dash, pair, layout):
+        opener, closer = pair
+        source = f"{dash}{opener}Wait here{closer}{dash}said Tom。"
+        old = _rows(("N", dash), ("S", "Wait here"), ("N", f"{dash}said Tom。"))
+        if layout == "indent":
+            source = "  " + source
+        elif layout == "narration":
+            source += "\nThe lamp fell."
+            old[-1]["text"] += "\nThe lamp fell."
+        else:
+            source += f"\n{dash}{opener}Look out{closer}{dash}said May。"
+            old[-1]["text"] += f"\n{dash}"
+            old.extend(_rows(("S", "Look out"), ("N", f"{dash}said May。")))
+        swapped = [dict(row, type="NARRATOR") if index == 1 else row for index, row in enumerate(old)]
+        self.assert_router_accepts_saved_rows(source, old, swapped)
+
+    @given(st.sampled_from(["——", "–—", "––", "———"]), st.sampled_from(["", " "]),
+           st.sampled_from(["“Let’s go”", "“Go!”", "«Va !»"]),
+           st.sampled_from(["", "——", " —— "]), st.sampled_from(["said Tom.", "Tom said.", "dit Paul."]),
+           st.sampled_from(["\nIt was dark.", "\n\nIt was dark. Nobody spoke."]))
+    @example("——", "", "“Let’s go”", "——", "said Tom.", "\nIt was dark.")
+    @example("——", "", "“Let’s go”", "", "said Tom.", "\nIt was dark.")
+    def test_a_doubled_dash_turn_in_a_longer_chunk_keeps_its_saved_rows(self, dash, gap, quote, join, tag, below):
+        """The earlier reader put both dashes in narrator rows. Those rows give every word the right role."""
+        source = f"{dash}{gap}{quote}{join or ' '}{tag}{below}"
+        old = _rows(("N", dash), ("S", quote[1:-1].strip()),
+                    ("N", f"{join.strip()}{' ' if join == ' —— ' else ''}{tag}{below}"))
+        swapped = _rows(("N", dash), ("N", quote[1:-1].strip()), ("S", old[2]["text"]))
+        self.assert_router_accepts_saved_rows(source, old, swapped)
+
+    def test_earlier_doubled_dash_rows_resume_before_another_chunk_without_counts(self):
+        from fastapi import HTTPException
+        from routers import script
+
+        params = _auto_params()
+        records = [{"text": "——“Wait here”——said Tom。"}, {"text": "The lamp fell."}]
+        spec = dict(chunk_digests=tp.get_segment_chunk_digests(records), params=vars(params),
+                    **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+        old = _rows(("N", "——"), ("S", "Wait here"), ("N", "——said Tom。"), ("N", "The lamp fell."))
+        for label in ("quote_presegmented", "clean"):
+            with self.subTest(label=label):
+                checkpoint = dict(stage="segment", chunks_done=2, segmented=old, resolutions=[label, "clean"])
+                self.assertIsNone(script._get_verified_checkpoint_cut(checkpoint, records, spec))
+                checkpoint["segmented"] = [old[0], dict(old[1], type="NARRATOR"), *old[2:]]
+                with self.assertRaises(HTTPException) as error:
+                    script._get_verified_checkpoint_cut(checkpoint, records, spec)
+                self.assertEqual(409, error.exception.status_code)
+
+    def test_earlier_doubled_dash_rows_resume_beside_a_title_the_reply_decides(self):
+        title = 'She read “The Blue Lantern” aloud.'
+        source = f"——“Wait here”——said Tom。\n\n{title}"
+        old = _rows(("N", "——"), ("S", "Wait here"), ("N", f"——said Tom。\n\n{title}"))
+        swapped = [old[0], dict(old[1], type="NARRATOR"), old[2]]
+        params = _auto_params()
+        self.assertEqual([None], tp.get_step1_quote_resolutions([source], params))
+        labels = []
+        self.assertEqual(old, tp.segment_chunk_adaptively(
+            _stub_client([old]), "stub", source, params, resolution_sink=labels))
+        self.assertEqual(["clean"], labels)
         self.assert_router_accepts_saved_rows(source, old, swapped)
 
     def check(self, source, truth, *wrong, certified=False, modes=("auto", "lexical", "llm")):
@@ -1910,6 +1977,70 @@ class InterruptedGuillemetTests(unittest.TestCase):
                     continue
                 self.assertEqual(_rows(("S", speech[2:])), pq.analyze_outer_quote_regions(speech)["regions"])
                 self.assertFalse(_passes_step_one(speech, _rows(("N", speech))))
+
+    def assert_credit_is_left_to_the_reply(self, credit, below="It was cold."):
+        source = f"Nobody spoke.\n{credit}\n{below}"
+        with self.subTest(credit=credit, below=below):
+            self.assertEqual((None, None), tp.quote_regions_decision(
+                "auto", source, pq.analyze_outer_quote_regions(source)))
+            rows = _rows(("N", "Nobody spoke."), ("N", credit), ("N", below))
+            self.assertTrue(_passes_step_one(source, rows))
+            self.assertTrue(_resumes(source, rows, _auto_params(), "clean"))
+
+    @given(st.sampled_from(["Эпиграф к «Чайке»,", "Конец «Грозы»,", "Motto zu „Undine“,", "Nota a «Myricae»,",
+                            "Wstęp do „Bajek”,", "Motto for “Howards End,”", "Prefácio ao “Guarani”,"]),
+           st.sampled_from("АИЕAEIOY"), st.sampled_from(["", " П.", " M.", " T. A."]),
+           st.sampled_from(["Чехов", "Forster", "De Amicis"]))
+    @example("Эпиграф к «Чайке»,", "А", " П.", "Чехов")
+    @example("Motto for “Howards End,”", "E", " M.", "Forster")
+    def test_an_initial_after_the_title_is_not_a_conjunction(self, lead, first, more, name):
+        self.assert_credit_is_left_to_the_reply(f"— {lead} {first}.{more} {name}.")
+
+    def test_a_short_form_or_a_numeral_does_not_make_a_credit_speech(self):
+        for credit in ("— See Chap. II of “Emma,” Austen.", "— Introd. to “Bleak House,” Dickens.",
+                       "— Sir Thos. Browne, “Religio Medici,” first part.",
+                       "— Rev. Chas. Kingsley, “Westward Ho,” chapter the first.",
+                       "— Queen Elizabeth I in “The Golden Speech,” 1601.",
+                       "— Charles I in “The Trial,” last act.",
+                       "— Sonnet I from “Astrophil and Stella,” Sidney.",
+                       "— Pope, “An Essay on Man,” Epistle I to Lord Bolingbroke.",
+                       "— Lee, “The Recess,” chapter the first.",
+                       "— Lee, “The Gate,” first published in 1815.",
+                       "— Li, “The Gate,” first published in 1815.",
+                       "— Read, “The Gate,” first published in 1815.",
+                       "— Lis, „Brama”, wydane w 1890.",
+                       "— Say, “The Gate,” first published in 1815.",
+                       "— Он же, «Полтава», песнь первая.",
+                       "— Old carol, “’Tis the Season,” first verse.",
+                       "— Opening lines of “Emma” in the first edition.",
+                       "— From “Emma” as first printed.",
+                       "— Tennyson, “Ulysses” in the 1842 text.",
+                       "— Premier chapitre de «Germinal», en 1885.",
+                       "— Premier chapitre de «Germinal», en français.",
+                       "— Premier chapitre de «Germinal», et notes de Zola.",
+                       "— Primer capítulo de «Don Quijote», en 1605.",
+                       "— Prólogo a «Don Quijote», y notas de Cervantes.",
+                       "— Prefazione a «Pinocchio», e note di Collodi.",
+                       "— Primeiro capítulo de “Dom Casmurro”, e notas.",
+                       "— Das erste Kapitel von „Faust“, und Anmerkungen.",
+                       "— Pierwszy rozdział „Lalki”, i przypisy.",
+                       "— Первая глава «Войны и мира», и примечания.",
+                       "— Primer capítulo de «Don Quijote», y anónimo.",
+                       "— The final scene of “Hamlet” III. i.",
+                       "— Das erste Kapitel von „Faust“, I.",
+                       "— Первая глава «Войны и мира», I."):
+            self.assert_credit_is_left_to_the_reply(credit)
+        self.assert_credit_is_left_to_the_reply("— Shakespeare, “Hamlet,” III. i.", "van Helsing opened the door.")
+        self.assert_credit_is_left_to_the_reply("— From “The Raven,” a poem by Edgar Allan Poe.",
+                                                "van Helsing opened the door.")
+        for speech in ("— Yesterday I read “The Gate,” Tom.", "— Она читала «Чайку», а я спал.",
+                       "— I went to “The Crown” in town.", "— Read “The Gate” in bed."):
+            with self.subTest(speech=speech):
+                self.assertEqual(_rows(("S", speech[2:])), pq.analyze_outer_quote_regions(speech)["regions"])
+        self.assertEqual(
+            _rows(("S", "Wait here. “The Gate”"), ("N", "Ann stood up.")),
+            pq.analyze_outer_quote_regions("— Wait here. “The Gate”\nAnn stood up.")["regions"],
+        )
 
     def test_a_list_item_above_a_new_sentence_is_left_to_the_reply(self):
         for source in ("— a copy of “The Times”\nAnn closed the door.",

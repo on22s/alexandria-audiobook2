@@ -4359,7 +4359,8 @@ def get_dash_line_reading(text, start, end):
         if plain != parts:
             tail = start + min(rows[0][2] for rows in (plain, parts))
             return [("SPOKEN", start, end)], True, (start, tail), [(tail, end)], None
-    if not masked[:spans[0][0]].strip(HORIZONTAL_SPACE):
+    # `start` is behind one dash, so a doubled dash leaves another one before the quotation (`——“Go!” Tom said.`).
+    if not _DASH_MARK_RE.sub("", masked[:spans[0][0]]).strip(HORIZONTAL_SPACE):
         a, b = spans[0]
         stopped = get_inner_stop(line, a, b) in tuple(".,!?…")
         settled = _get_quote_first_reading(masked, b, stopped, parts, later_quotes=spans[1:])

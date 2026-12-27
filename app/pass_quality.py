@@ -2291,7 +2291,8 @@ _CREDIT_LEAD = re.compile(
 _CREDIT_AUTHOR_LEAD = re.compile(
     r"^(?:(?:(?:translated |edited )?(?:from the [^\W\d_]+ )?by|(?:trans|tr|ed|trad|übers)\.|von|van|par|por|di|de) |d’)",
     re.I)
-_CREDIT_LOCATOR = re.compile(r"(?:[#§] ?|\d{1,2}\.? )?(?:[^\W\d_]+\.? )?[\d:.–-]+")  # `1869`, `Scene 1`, `19 November 1863`
+_CREDIT_LOCATOR = re.compile(
+    r"(?:[#§] ?|\d{1,2}\.? )?(?:[^\W\d_]+\.? )?(?:[\d:.–-]+|[IVXLCDM]+(?:\. ?[ivxlcdm\d]+)?\.?)")  # `1869`, `Scene 1`, `III. i`
 # A part of a work by its name, in either case (`act III`, `scene i`, `chapter four`, `erster Teil`, `том первый`).
 _CREDIT_PLACE = re.compile(
     r"\b(?:acts?|scenes?|cantos?|books?|chapters?|parts?|vols?|volumes?|sections?|stanzas?|verses?|lines?|pages?|pp?|"
@@ -2322,20 +2323,26 @@ _CREDIT_CLAUSE_WORDS = (
     r"come(?= (?:and|here|back|with|to|see)(?![^\W_]))|"
     r"je|tu|il(?= (?:a|avait|est|était|ne|n[’']|m[’']|l[’']|lit|dit|va|peut|veut|doit|faut|fait|fut)(?![^\W_]))|"
     r"elle|nous|vous|ils|elles|est|sont|était|ich|wir|ist|sind|yo|tú|él|ella|está|"
-    r"io|lui|lei|noi|è|sono|ho|eu|você|ele|ela|é|ja|jest|są|я|ты|он|она|мы|вы|они|это|был|была|было")
+    r"io|lui|lei|noi|è|sono|ho|eu|você|ele|ela|é|ja|jest|są|я|ты|он(?! же(?![^\W_]))|она|мы|вы|они|это|был|была|было")
 _CREDIT_CLAUSE_WORD = re.compile(
-    rf"^\W*(?i:{_CREDIT_CLAUSE_WORDS}|come|read|say|leí|lee|li|lis|lisez|lies|leggo|czytam|czytałem|czytałam|"
-    rf"przeczytałem|przeczytałam|читал|читала|прочти)(?![^\W_])"
-    rf"|(?<![^\W_])(?:I(?=[’'] ?\w| [^\W\d_]*[a-zà-ÿ]{{2}})|"
+    rf"^\W*(?i:(?:{_CREDIT_CLAUSE_WORDS}|come)(?![^\W_])|"
+    rf"(?:read|say|leí|lee|li|lis|lisez|lies|leggo|czytam|czytałem|czytałam|"
+    rf"przeczytałem|przeczytałam|читал|читала|прочти)(?![^\W_]|,))"  # but `Lee, “The Recess,”` is an author
+    rf"|(?<![^\W_])(?:I(?=[’'] ?\w| (?!(?:of|in|from|to|at|on|by|for|with|as)(?![^\W_]))[^\W\d_]*[a-zà-ÿ]{{2}})|"
     rf"{_CREDIT_CLAUSE_WORDS}|me|him|us|them|will|would|can|could|should|must|мне|тебе)(?![^\W_])")
 _CREDIT_ABBREVIATION = re.compile(r"[^\W\d_]{1,4}\.")
 _CREDIT_CONJUNCTION = re.compile(
-    r"\W*(?:and|but|or|so|then|et|mais|und|aber|y|pero|e|ma|mas|i|ale|en|maar|и|а|но)(?![^\W_])", re.I)
+    r"\W*(?:and|but|or|so|then|mais|aber|pero|ma|mas|ale|maar|а|но"
+    r"|en(?![^\W_]* (?:\d|[a-zà-ÿ]+\.?$))"  # `en 1885`, `en français.`
+    r"|(?:et|und|y|e|i|и)(?! (?:notes?|notas|anmerkungen|przypisy|примечания|an[oóô]nim\w*|anonym\w*)(?![^\W_]))"
+    r")(?![^\W_]|\.)", re.I)  # not `А. П. Чехов`
 # `“The Raven,” as it was first printed`, `„Die Lorelei“, was jeder kennt`: the verb belongs to the words about the title.
 _CREDIT_RELATIVE = re.compile(r"\W*(?:as|where|which|who|when|was|wie|où|que|donde|dove|onde|gdzie|где|как) ")
 _CREDIT_MAX_LEAD_WORDS = 9
-# An opening word of up to five letters with a stop can be a short title or place (`Prof. Huxley`, `Chap. II of`, `Rozdz.`).
-_CREDIT_SHORT_OPENING = re.compile(r"\W*[^\W\d_]{4,5}\. ")
+# The words that join a source to the title after it. Such a lead needs no comma after the title (`Opening of “Emma” in 1815.`).
+_CREDIT_LINK = r"(?:of|from|in|to|von|aus|zu|de|du|di|da|do|van|uit|из|к|z)"
+_CREDIT_LINKED_LEAD = re.compile(rf"(?:.* )?{_CREDIT_LINK}", re.I)
+_CREDIT_LINKED_TAIL = re.compile(r"(?:in|from|as|im|aus|nach|dans|en|em|nel|da|w|z|в|из|по|uit) ")
 _POSSESSIVE_CONTRACTION_STEMS = frozenset((
     "he", "she", "it", "that", "what", "who", "there", "here", "let",
     "where", "when", "how", "why", "everyone", "someone", "nobody",
@@ -2404,13 +2411,15 @@ def _is_credit_line(text, start, end, nested, *, allow_open_end=False):
     Speech ends with a stop. A credit has none, or it ends with a title after a comma.
     """
     (first, _), (last, close) = nested[0], nested[-1]
-    short_opening = _CREDIT_SHORT_OPENING.match(text, start, first)
-    if re.search(r"[!?…]|[^\W\d_]{4}\.", text[short_opening.end() if short_opening else start:first]):
+    if re.search(r"[!?…]", text[start:first]):
         return False  # More than one sentence.
+    # So can a stop show, but it can also end a short form (`See Chap. II of`, `Sir Thos. Browne`, `Introd. to`).
+    stopped = re.search(r"[^\W\d_]{4}\.", text[start:first]) is not None
     tail = text[close:end].lstrip(_HORIZONTAL_SPACE + "\r—–.")
     if tail.rstrip(_HORIZONTAL_SPACE + "\r—–").endswith(("?", "!")):
         return False
-    if not re.search(r"\w", text[close:end]) and text[start:last].rstrip(_HORIZONTAL_SPACE).endswith(","):
+    if (not stopped and not re.search(r"\w", text[close:end])
+            and text[start:last].rstrip(_HORIZONTAL_SPACE).endswith(",")):
         return True
     name = text[start:first].strip(_HORIZONTAL_SPACE + ",:(")
     # What follows the title must be shaped like a credit: an author, a year or a place in the work. A sentence
@@ -2422,15 +2431,15 @@ def _is_credit_line(text, start, end, nested, *, allow_open_end=False):
     delimited = (not parts or author_lead or tail.startswith((",", ";", "("))
                  or text[close:end].lstrip(_HORIZONTAL_SPACE)[:1] in ("—", "–")
                  or _get_inner_stop(text, last, close) in (",", ";"))
-    title = text[first + 1:close].lstrip(_HORIZONTAL_SPACE)
+    title = text[first + 1:close].lstrip(_HORIZONTAL_SPACE + "’'‘¡¿(")
     named_title = title[:1].isalnum() and not title[0].islower()
     joined = all(_CREDIT_TITLE_JOIN.fullmatch(text[end_at:start_at])
                  for (_, end_at), (start_at, _) in zip(nested, nested[1:], strict=False))
     # A full name, a comma and then the title is a credit whatever place in the work follows. No word list has them all.
-    if (joined and (delimited or _CREDIT_COLLECTION.match(tail)) and " " in name and _is_credit_name(name)
+    if (not stopped and joined and (delimited or _CREDIT_COLLECTION.match(tail)) and " " in name and _is_credit_name(name)
             and text[start:first].rstrip(_HORIZONTAL_SPACE).endswith((",", ":"))):
         return True  # `— William Shakespeare, “Hamlet,” act III, scene i.`
-    if all(_is_credit_part(_CREDIT_AUTHOR_LEAD.sub("", part)) for part in parts):
+    if not stopped and all(_is_credit_part(_CREDIT_AUTHOR_LEAD.sub("", part)) for part in parts):
         author_name = _CREDIT_TITLE_LEAD.sub("", name)
         author_delimited = delimited or text[start:first].rstrip(_HORIZONTAL_SPACE).endswith((",", ":"))
         if (joined and author_delimited and (" " in author_name or author_name != name)
@@ -2464,12 +2473,21 @@ def _is_credit_line(text, start, end, nested, *, allow_open_end=False):
                 return True
     stop = text.find("\n", end + 1)
     below = text[end + 1:stop if stop >= 0 else len(text)].strip(_HORIZONTAL_SPACE + "\r")
-    if below and below[0].islower():
+    if below and below[0].islower() and text[start:end].rstrip(_HORIZONTAL_SPACE + "\r")[-1:] != ".":
         return False  # The sentence goes on below.
-    if (joined and delimited and named_title and len(name.split()) <= _CREDIT_MAX_LEAD_WORDS
+    # A name right after the title can be the person spoken to (`— The opening of “The Gate” Aunt May.`),
+    # and a verb after it is a spoken sentence (`— Aus „Berlin“ kam niemand.`, `— Из «Москвы» приехал брат.`).
+    linked = _CREDIT_LINKED_TAIL.match(tail) is not None and (
+        _CREDIT_LINKED_LEAD.fullmatch(name) is not None
+        or text[start:first].rstrip(_HORIZONTAL_SPACE).endswith(","))
+    # Preserve a trailing comma after a one-word surname (`Lee,`, `Li,`, `Read,`, `Lis,`, `Say,`).
+    clause_lead = f"{name}," if text[start:first].rstrip(_HORIZONTAL_SPACE).endswith(",") else name
+    if (joined and (delimited or linked) and named_title and len(name.split()) <= _CREDIT_MAX_LEAD_WORDS
             and _is_credit_lead(name, text[start:first], bool(parts), _CREDIT_CONJUNCTION.match(tail) is not None)
-            and not _has_clause_word(name if _CREDIT_RELATIVE.match(tail) else f"{name} {tail}")):
+            and not _has_clause_word(clause_lead if _CREDIT_RELATIVE.match(tail) else f"{clause_lead} {tail}")):
         return True  # `— Shakespeare, “Hamlet,” III. i.`, `— From “The Raven,” a poem by Edgar Allan Poe.`
+    if stopped:
+        return False
     if end == len(text) and (allow_open_end or start <= 1):
         # A standalone one-line turn or an open chunk end may continue unless
         # preceding lines already establish a list (`He carried:\n— a\n— b`).
@@ -2509,6 +2527,24 @@ def _is_quote_first_speech(text, start, end):
         return False
     closer = _get_nested_quote_matcher(text[at:end], secondary=True)(0)
     return bool(closer and closer > 0) and _get_inner_stop(text, at, at + closer + 1) in tuple(".,!?…")
+
+
+def _get_older_double_dash_parts(text, start, end, parts, nested):
+    """The older quote reader kept both doubled dashes with the narrator."""
+    if not nested or len(nested) != 1 or len(parts) != 2 or not text.startswith(("——", "––"), start):
+        return None
+    (speech, speech_start, speech_end), (tag, tag_start, tag_end) = parts
+    opener, closer = nested[0]
+    dash = text[start:start + 2]
+    closing = text[closer:end].strip()
+    body = text[opener + 1:closer - 1].strip()
+    if (speech != "SPOKEN" or tag != "NARRATOR" or not body
+            or not speech_start <= opener + 1 or opener >= closer or closer > speech_end + 1
+            or text[start:opener].rstrip(_HORIZONTAL_SPACE) != dash or not closing.startswith(dash)
+            or closing[2:].lstrip(_HORIZONTAL_SPACE) != text[tag_start:tag_end].strip()):
+        return None
+    return ([{"type": "NARRATOR", "text": dash}, {"type": "SPOKEN", "text": body},
+             {"type": "NARRATOR", "text": closing}], (opener, closer - 1, "SPOKEN"))
 
 
 def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_spans=()):
@@ -2694,6 +2730,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     dash_lines = {}
     dash_quote_marks = []
     dash_speeches = []
+    older_double_dash_parts = []
+    older_double_dash_spans = {}
     dash_title_hint = False
     broken_dash_quote = False
     unverified_quote_ranges = []
@@ -3271,6 +3309,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                         wrapped_dash = True
             if ambiguous and nested is not None:
                 unverified_dash = True
+            if older := _get_older_double_dash_parts(text, index, line_end, parts, nested):
+                older_parts, older_span = older
+                older_double_dash_parts.append((len(regions), older_parts))
+                older_double_dash_spans[len(dash_speeches)] = older_span
             # The model may label any part SYSTEM. Its exact text excludes
             # the dialogue separators, but keeps literal punctuation.
             gap_start = index
@@ -3949,6 +3991,18 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             *(span for span in _all_single_spans if span[0] not in known),
             *((start, start + 1, end, end) for start, end, _ in single_speeches)], can_pair and balanced, context,
                                          enclosing_speech or single_turns)
+    if older_double_dash_parts and result["regions"] is regions:
+        older_regions = []
+        start = 0
+        for at, older_parts in older_double_dash_parts:
+            older_regions.extend(regions[start:at])
+            older_regions.extend(older_parts)
+            start = at + 2
+        older_regions.extend(regions[start:])
+        result["older_double_dash_regions"] = older_regions
+        if "dash_speeches" in result:
+            result["older_double_dash_speeches"] = [older_double_dash_spans.get(index, span)
+                                                    for index, span in enumerate(dash_speeches)]
     return result
 
 
@@ -5265,11 +5319,12 @@ def _is_quotation_framed_by_cjk(line_body, chunk_is_cjk, has_western_line=False)
     if chunk_is_cjk and all(inside):
         return True  # `— 제목 e-mail: “안녕.”`
     lead = line_body[:spans[0][0]].strip(_HORIZONTAL_SPACE + "\u3000—–")
-    # A CJK label with a borrowed word or phrase can lead into a quote in any script (with an optional tag after it).
+    # A CJK label with a borrowed word or phrase can lead into a quote in any script (with an optional continuation).
     after_quote = line_body[spans[0][1]:]
     if (len(spans) == 1 and (label := _CJK_MIXED_LABEL.fullmatch(lead))
             and (not label["latin"] or not _has_clause_word(label["latin"]))
             and (not any(map(str.isalpha, after_quote))
+                 or _get_inner_stop(line_body, *spans[0]) in tuple(".!?…。！？")
                  or _is_quote_reporting_tag(after_quote.lstrip()))):
         return True
     if ((chunk_is_cjk or all(inside) and not has_western_line) and lead.endswith((":", "："))
@@ -10456,10 +10511,16 @@ def validate_segment_for_controls(
                 return next((report for report in reports if not report["passed"]), reports[0])
         gate_entries = get_bracket_gate_rows(source_text, entries, get_bracket_paragraphs(
             source_text, quote_analysis, bracket_roles))
-    quality = validate_segment_quality(
-        source_text, gate_entries, quote_analysis=quote_analysis, auto_quote_roles=auto_quote_roles,
-        model_system=model_system, quoted_must_be_spoken=quoted_must_be_spoken,
-        unquoted_must_be_narrator=unquoted_must_be_narrator, source_cut=source_cut)
+    options = dict(auto_quote_roles=auto_quote_roles, model_system=model_system,
+                   quoted_must_be_spoken=quoted_must_be_spoken,
+                   unquoted_must_be_narrator=unquoted_must_be_narrator, source_cut=source_cut)
+    quality = validate_segment_quality(source_text, gate_entries, quote_analysis=quote_analysis, **options)
+    if (not quality["passed"] and not model_system and quote_analysis
+            and (older_speeches := quote_analysis.get("older_double_dash_speeches"))):
+        older = dict(quote_analysis, dash_speeches=older_speeches)
+        older_quality = validate_segment_quality(source_text, gate_entries, quote_analysis=older, **options)
+        if older_quality["passed"]:
+            quality = older_quality
     if not quality["passed"] and bracket_roles and model_system and isinstance(entries, list):
         # A rewritten or dropped divider before a SYSTEM row shifts token
         # positions seen by get_system_quote_analysis above (#3271).
@@ -11385,6 +11446,10 @@ def _get_region_checkpoint_match(rows, cursor, regions):
 
 def _get_exact_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=False, model_system=False,
                          segmentation=None):
+    if segmentation and (older_regions := analysis.get("older_double_dash_regions")):
+        end, matches = _get_region_checkpoint_match(rows, cursor, older_regions)
+        if matches and end is not None and _get_source_label_mismatch(rows[cursor:end], older_regions)[0] is None:
+            return end
     regions = None
     region_matched = False
     if segmentation and not analysis.get("auto_quote_spans"):
@@ -11718,31 +11783,30 @@ def get_segment_chunk_quality(source_text, entries, quote_analysis, controls, *,
         source_cut=source_cut)
 
 
-def _matches_older_double_dash_quote(rows, chunk, analysis):
-    """Match the earlier spelling of a standalone doubled-dash quote and reporting tag."""
-    if (not analysis.get("dash_quote_marks") or "\n" in chunk
-            or not chunk.startswith(("——", "––")) or rows[0].get("text") != chunk[:2]):
+_DOUBLED_DASH_LINE = re.compile(rf"^[{_HORIZONTAL_SPACE}]*[—–]{{2}}", re.M)
+
+
+def _matches_older_double_dash_rows(rows, chunk, analysis):
+    """Do rows saved before #3067 give each word of a chunk with a doubled-dash turn the role that it has now?
+
+    The earlier reader kept `——` in the narrator's rows. Now a dash can stand in the spoken row, so no role is read
+    from one. The rows must still hold every character of the source in order, apart from spaces and quote marks.
+    """
+    if not analysis.get("dash_quote_marks") or not _DOUBLED_DASH_LINE.search(chunk):
         return False
-    regions = analysis["regions"]
-    if [region["type"] for region in regions] != ["SPOKEN", "NARRATOR"]:
+
+    def read(parts):
+        return [(char, part["type"]) for part in parts for char in part["text"]
+                if not char.isspace() and not _CHECKPOINT_QUOTE_MARK.match(char)]
+
+    if any(not isinstance(row, dict) or not isinstance(row.get("text"), str) or not isinstance(row.get("type"), str)
+           or row["type"] != "NARRATOR" and not any(map(str.isalnum, row["text"])) for row in rows):
         return False
-    _, nested = _get_masked_inner_quotes(chunk)
-    if not nested or len(nested) != 1:
+    saved = read(rows)
+    if [char for char, _ in saved] != [char for char, _ in read([{"type": None, "text": chunk}])]:
         return False
-    start, close = nested[0]
-    opening = chunk[:start].strip(_HORIZONTAL_SPACE)
-    closing = chunk[close:].lstrip(_HORIZONTAL_SPACE)
-    if (opening != chunk[:2] or not closing.startswith(opening) or chunk[start:close] not in regions[0]["text"]
-            or closing[2:].lstrip(_HORIZONTAL_SPACE) != regions[1]["text"]):
-        return False
-    # The old quote reader put the opening dashes in a narrator row and the closing dashes beside the tag.
-    previous_regions = [
-        {"type": "NARRATOR", "text": opening},
-        {"type": "SPOKEN", "text": chunk[start + 1:close - 1].strip()},
-        {"type": "NARRATOR", "text": closing},
-    ]
-    end, matches = _get_region_checkpoint_match(rows, 0, previous_regions)
-    return matches and end == len(rows)
+    return ([part for part in saved if part[0].isalnum()]
+            == [part for part in read(analysis["regions"]) if part[0].isalnum()])
 
 
 def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settled,
@@ -11759,7 +11823,7 @@ def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settle
     if not chunk_rows:
         return False
     if quote_settled:
-        return _matches_older_double_dash_quote(chunk_rows, chunk, analysis) or _get_exact_chunk_end(
+        return _matches_older_double_dash_rows(chunk_rows, chunk, analysis) or _get_exact_chunk_end(
             chunk_rows, 0, chunk, analysis,
             auto_quote_roles=auto_quote_roles, model_system=model_system, segmentation=segmentation) == len(chunk_rows)
     controls = {
@@ -11916,7 +11980,7 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
                 for resolution, value, now in zip(resolutions, expected, analyses, strict=True)]
     # A clean save can have the earlier spelling of a doubled-dash turn. Still require an exact reading.
     older_doubled = [resolution == "clean" and value is not None and now.get("dash_quote_marks")
-                     and chunk.startswith(("——", "––"))
+                     and (bool(now.get("older_double_dash_regions")) or _DOUBLED_DASH_LINE.search(chunk) is not None)
                      for resolution, value, now, chunk in zip(
                          resolutions, expected, analyses, admitted_chunks[:chunks_done], strict=True)]
     settled = [(value and not again) or older for value, again, older in zip(settled, reopened, older_doubled, strict=True)]
