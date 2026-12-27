@@ -14,6 +14,8 @@ from generate_script import LLMGenParams
 from routers import script
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads, _prompt_batch
 from tests.test_support import HANG_SECONDS
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 MODIFIER = 'The “weatherproof” crate leaked from every seam.'
 FIRST = '“Keep the spare dry,” Tavi said.'
@@ -894,8 +896,8 @@ class AutoQuoteRoleTests(unittest.TestCase):
             threads.append(thread)
             return thread
 
-        with patch.object(core, "start_claimed_task_thread", side_effect=start_thread), patch.object(
-                script, "run_process", side_effect=lambda cmd, task: harness.worker(cmd, factory)):
+        with patch.object(core, "start_claimed_task_thread", side_effect=start_thread), patch_family(
+                SCRIPT_ROUTER_FAMILY, "run_process", side_effect=lambda cmd, task: harness.worker(cmd, factory)):
             self.assertEqual(200, harness.api("post", api, {"start_over": True}).status_code)
             self.assertEqual(1, len(threads))
             threads[0].join(HANG_SECONDS)

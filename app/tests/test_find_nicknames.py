@@ -131,7 +131,7 @@ class ConcurrentAliasPublicationTests(unittest.TestCase):
 
             app = FastAPI()
             app.include_router(script.router)
-            with patch.object(script, "CHARACTER_ALIASES_PATH", str(path)), \
+            with patch_family(SCRIPT_ROUTER_FAMILY, "CHARACTER_ALIASES_PATH", str(path)), \
                  patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                  patch.object(core, "process_state", {}), patch.object(core, "_task_claims", {}), \
                  patch.object(core, "_gpu_leases", {}), \

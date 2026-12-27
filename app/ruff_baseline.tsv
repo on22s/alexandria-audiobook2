@@ -480,14 +480,15 @@ app/routers/lora.py	BLE001	4c12f35b2130f7df	_get_promotion_serving_identity - Lo
 app/routers/lora.py	BLE001	f827a6526d6ec2bf	on_training_complete - Boundary reports failure or records an unavailable result.
 app/routers/preparer.py	B008	0b6cf3e2ffa9758b ca21fe10151829bd 1689d3f742f49de5	Preserve definition-time initialization.
 app/routers/pronunciation_panel.py	B904	9ade6848eccf99d8	Preserve exception chains and existing error reporting.
-app/routers/script.py	B008	50a04a020b3da538	Preserve definition-time initialization.
-app/routers/script.py	B904	4f12727656a3683b 4f12727656a3683b 6340f2d3470cbb38 4f12727656a3683b 4f12727656a3683b 413b801839b1a1a9 f5c21f334e1f11e0 413b801839b1a1a9 8a60151f25bc1128 09062e1e56e6f259	Preserve exception chains and existing error reporting.
-app/routers/script.py	BLE001	c926af48e052764d	_calibre_upload_through_authority - Best-effort cleanup preserves the primary outcome.
-app/routers/script.py	BLE001	6453617ae0fe48b6	run - Boundary reports failure or records an unavailable result.
-app/routers/script.py	BLE001	7d6c07d1a987d864	upload_file - Best-effort cleanup preserves the primary outcome.
-app/routers/script.py	BLE001	5e7e9d5dfdf968e7	upload_file - Boundary reports failure or records an unavailable result.
-app/routers/script.py	S110	3ddc2915fd210c09	_calibre_upload_through_authority - Best-effort cleanup preserves the primary outcome.
-app/routers/script.py	S110	f43f41e116da20c3	upload_file - Best-effort cleanup preserves the primary outcome.
+app/routers/ruijerd_script_calibre.py	BLE001	c926af48e052764d	_calibre_upload_through_authority - Best-effort cleanup preserves the primary outcome.
+app/routers/ruijerd_script_calibre.py	S110	3ddc2915fd210c09	_calibre_upload_through_authority - Best-effort cleanup preserves the primary outcome.
+app/routers/ruijerd_script_generation.py	B904	8a60151f25bc1128 09062e1e56e6f259	Preserve exception chains and existing error reporting.
+app/routers/ruijerd_script_generation.py	BLE001	6453617ae0fe48b6	run - Boundary reports failure or records an unavailable result.
+app/routers/ruijerd_script_uploads.py	B008	50a04a020b3da538	Preserve definition-time initialization.
+app/routers/ruijerd_script_uploads.py	B904	4f12727656a3683b 4f12727656a3683b 6340f2d3470cbb38 4f12727656a3683b 4f12727656a3683b 413b801839b1a1a9 f5c21f334e1f11e0 413b801839b1a1a9	Preserve exception chains and existing error reporting.
+app/routers/ruijerd_script_uploads.py	BLE001	7d6c07d1a987d864	upload_file - Best-effort cleanup preserves the primary outcome.
+app/routers/ruijerd_script_uploads.py	BLE001	5e7e9d5dfdf968e7	upload_file - Boundary reports failure or records an unavailable result.
+app/routers/ruijerd_script_uploads.py	S110	f43f41e116da20c3	upload_file - Best-effort cleanup preserves the primary outcome.
 app/routers/sound_design.py	B008	74e45a17890707b2	Preserve definition-time initialization.
 app/routers/speaker_review.py	BLE001	7befa14203c31386 475301b8f83dd222	_run_review - Boundary reports failure or records an unavailable result.
 app/routers/system.py	B008	8fff378c48c48ab4	Preserve definition-time initialization.

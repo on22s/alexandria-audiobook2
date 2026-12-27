@@ -32,11 +32,11 @@ class ScriptDispatchResponsivenessTests(unittest.TestCase):
             stack.enter_context(patch.object(core,'acquire_gpu_lock',return_value=None))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'get_active_reasoning_effort',return_value=None))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value={}))
-            stack.enter_context(patch.object(script,'run_process',return_value=None))
-            stack.enter_context(patch.object(script,'_init_task_log',return_value=str(root/'task.log')))
-            stack.enter_context(patch.object(script,'ensure_ideal_settings',return_value=(True,{},'CPU stand-in')))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'run_process',return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'_init_task_log',return_value=str(root/'task.log')))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'ensure_ideal_settings',return_value=(True,{},'CPU stand-in')))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'_get_batch_script_workers',return_value=(1,10,32768)))
-            stack.enter_context(patch.object(script,'_stream_subprocess_to_logs',return_value=(1,[])))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'_stream_subprocess_to_logs',return_value=(1,[])))
             app=FastAPI();app.add_middleware(core.TaskClaimMiddleware);app.include_router(script.router)
             @app.get('/ping')
             async def ping():return {'ok':True}
@@ -150,5 +150,5 @@ class ScriptDispatchResponsivenessTests(unittest.TestCase):
                         self.assertEqual({},core._task_claims)
                 with patch_family(SCRIPT_ROUTER_FAMILY,'three_pass_refusal',side_effect=slow), \
                      patch.object(core,'reserve_background_task',side_effect=observed), \
-                     patch.object(script,'reserve_background_task',side_effect=observed):
+                     patch_family(SCRIPT_ROUTER_FAMILY,'reserve_background_task',side_effect=observed):
                     asyncio.run(run())

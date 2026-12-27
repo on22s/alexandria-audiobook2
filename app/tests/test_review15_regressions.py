@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 from tests import test_review14_regressions as gap
 from tests.test_support import capture_script_worker_starts
 from utils import atomic_json_write
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class Review15Regressions(unittest.TestCase):
@@ -24,7 +26,7 @@ class Review15Regressions(unittest.TestCase):
         api = FastAPI()
         api.add_middleware(gap.core.TaskClaimMiddleware)
         api.include_router(gap.script.router)
-        stack.enter_context(patch.object(gap.script, 'register_claimed_background_task',
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'register_claimed_background_task',
                                          side_effect=gap.core.register_claimed_background_task))
         self.dispatched = stack.enter_context(capture_script_worker_starts())
         self.client = stack.enter_context(TestClient(api))

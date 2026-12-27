@@ -38,14 +38,14 @@ class ReviewStartOverTests(unittest.TestCase):
         self.token = 'a' * 64
         self.stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', str(self.root)))
         self.stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(self.path)))
-        self.stack.enter_context(patch.object(script, '_require_published_script'))
+        self.stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_require_published_script'))
         self.stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value={}))
         self.stack.enter_context(patch('book_state_transaction.get_book_operation_token', return_value=self.token))
-        self.admission = self.stack.enter_context(patch.object(script, 'check_global_gpu_lock'))
-        self.reserve = self.stack.enter_context(patch.object(script, 'reserve_background_task', return_value='claim'))
-        self.register = self.stack.enter_context(patch.object(script, 'register_claimed_background_task'))
-        self.release = self.stack.enter_context(patch.object(script, 'release_gpu_task_claim'))
-        self.stack.enter_context(patch.object(script, '_get_review_startup_path', return_value=str(self.root / 'startup.log')))
+        self.admission = self.stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'check_global_gpu_lock'))
+        self.reserve = self.stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'reserve_background_task', return_value='claim'))
+        self.register = self.stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'register_claimed_background_task'))
+        self.release = self.stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'release_gpu_task_claim'))
+        self.stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_get_review_startup_path', return_value=str(self.root / 'startup.log')))
         app = FastAPI()
         app.add_exception_handler(core.AppError, core.handle_app_error)
         app.include_router(script.router)
@@ -96,7 +96,7 @@ class ReviewStartOverTests(unittest.TestCase):
         self.register.assert_not_called()
 
     def test_failed_discard_releases_claim_and_does_not_start(self):
-        with patch.object(script, 'remove_generation_shard_checkpoint', side_effect=PermissionError('private path')):
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'remove_generation_shard_checkpoint', side_effect=PermissionError('private path')):
             response = self.post()
         self.assertEqual(409, response.status_code, response.text)
         self.assertNotIn('private path', response.text)
@@ -170,7 +170,7 @@ class ReviewStartOverTests(unittest.TestCase):
         def remove_header_then_fail(*args, **kwargs):
             self.checkpoint.unlink()
             raise PermissionError('private shard path')
-        with patch.object(script, 'remove_generation_shard_checkpoint', side_effect=remove_header_then_fail):
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'remove_generation_shard_checkpoint', side_effect=remove_header_then_fail):
             response = self.post()
         self.assertEqual(409, response.status_code, response.text)
         self.assertIn('some progress may already have been discarded', response.json()['detail'])
@@ -249,7 +249,7 @@ class ReviewStartOverTests(unittest.TestCase):
             self.assertTrue(entered.wait(2))
             with patch.object(core, 'process_state', {'review': {'running': True}}), \
                  patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \
-                 patch.object(script, '_require_published_script', side_effect=REQUIRE_PUBLISHED_SCRIPT):
+                 patch_family(SCRIPT_ROUTER_FAMILY, '_require_published_script', side_effect=REQUIRE_PUBLISHED_SCRIPT):
                 for endpoint in ('/api/review_script', '/api/review_script_contextual'):
                     for start_over in (False, True):
                         with self.subTest(endpoint=endpoint, start_over=start_over):
@@ -291,7 +291,7 @@ class ReviewStartOverTests(unittest.TestCase):
         with patch.object(core, 'DATA_DIR', str(self.root)), \
              patch.object(core, 'process_state', states), patch.object(core, '_task_claims', {}), \
              patch.object(core, '_gpu_leases', {}), patch.object(core, 'llm_is_on_this_gpu', return_value=False), \
-             patch.object(script, '_require_published_script', side_effect=refuse):
+             patch_family(SCRIPT_ROUTER_FAMILY, '_require_published_script', side_effect=refuse):
             for endpoint in ('/api/review_script', '/api/review_script_contextual'):
                 response = self.post(endpoint)
                 self.assertEqual(409, response.status_code, response.text)
@@ -314,7 +314,7 @@ class ReviewStartOverTests(unittest.TestCase):
         self.assert_preserved()
 
     def test_restart_reuses_held_book_guard_for_real_publication_recheck(self):
-        with patch.object(script, '_require_published_script', side_effect=REQUIRE_PUBLISHED_SCRIPT):
+        with patch_family(SCRIPT_ROUTER_FAMILY, '_require_published_script', side_effect=REQUIRE_PUBLISHED_SCRIPT):
             response = self.post()
         self.assertEqual(200, response.status_code, response.text)
         self.assertFalse(self.checkpoint.exists())
@@ -352,10 +352,10 @@ class ReviewStartOverTests(unittest.TestCase):
             for name, value in {'SCRIPTS_DIR': str(scripts), 'REPORTS_DIR': str(self.root / 'reports'),
                     'ROOT_DIR': str(self.root), 'process_state': states}.items():
                 stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value))
-            stack.enter_context(patch.object(script, '_init_task_log', return_value=str(self.root / 'batch.log')))
-            stack.enter_context(patch.object(script, '_stream_subprocess_to_logs', side_effect=stream))
-            stack.enter_context(patch.object(script, '_insert_llm_summary', side_effect=lambda lines, *args, **kwargs: lines))
-            stack.enter_context(patch.object(script, '_run_claimed_background_task', side_effect=lambda name, work: work()))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_init_task_log', return_value=str(self.root / 'batch.log')))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs', side_effect=stream))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_insert_llm_summary', side_effect=lambda lines, *args, **kwargs: lines))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_run_claimed_background_task', side_effect=lambda name, work: work()))
             response = self.post('/api/review_script/batch/start', script_names=['saved'], find_nicknames=False)
         self.assertEqual(200, response.status_code, response.text)
         self.assertEqual(1, len(calls))

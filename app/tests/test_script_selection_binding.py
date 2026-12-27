@@ -381,7 +381,7 @@ class ScriptSelectionBindingTests(unittest.TestCase):
             with patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
                  patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
                  patch_family(SCRIPT_ROUTER_FAMILY, 'process_state', {'review':{}}), \
-                 patch.object(routes, 'run_process') as worker:
+                 patch_family(SCRIPT_ROUTER_FAMILY, 'run_process') as worker:
                 with self.assertRaises(HTTPException) as preflight:
                     routes._with_published_script(lambda: None)
                 self.assertEqual(1, routes._run_published_script_process(['fixture'], 'review'))

@@ -758,7 +758,7 @@ class DeliveryReviewApiTests(unittest.TestCase):
                     patch.object(core, "RUN_HISTORY_DIR", str(root / "runs")), \
                     patch.object(core, "DATA_DIR", tmp), patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                     patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
-                    patch.object(script, "ensure_ideal_settings", return_value=(None, {"context_length": 32768}, "CPU fixture")), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "ensure_ideal_settings", return_value=(None, {"context_length": 32768}, "CPU fixture")), \
                     patch("llm_provider.make_run_client", return_value=client), \
                     patch.object(tp, "segment_chunk_adaptively", side_effect=AssertionError("pass1 called")), \
                     patch.object(tp, "attribute_batch", side_effect=AssertionError("pass2 called")):
@@ -827,7 +827,7 @@ class DeliveryReviewApiTests(unittest.TestCase):
                     patch.object(core, "RUN_HISTORY_DIR", str(root / "runs")), \
                     patch.object(core, "DATA_DIR", tmp), patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                     patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
-                    patch.object(script, "ensure_ideal_settings", return_value=(None, {"context_length": 32768}, "CPU fixture")), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "ensure_ideal_settings", return_value=(None, {"context_length": 32768}, "CPU fixture")), \
                     patch("llm_provider.make_run_client", return_value=client), \
                     patch.object(tp, "segment_chunk_adaptively", side_effect=AssertionError("pass1 called")), \
                     patch.object(tp, "attribute_batch", side_effect=AssertionError("pass2 called")):
@@ -899,7 +899,7 @@ class DeliveryReviewApiTests(unittest.TestCase):
                     patch.object(core, "RUN_HISTORY_DIR", str(root / "runs")), \
                     patch.object(core, "DATA_DIR", tmp), patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                     patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(root / "config.json")), \
-                    patch.object(script, "ensure_ideal_settings", return_value=(None, {"context_length": 32768}, "CPU fixture")), \
+                    patch_family(SCRIPT_ROUTER_FAMILY, "ensure_ideal_settings", return_value=(None, {"context_length": 32768}, "CPU fixture")), \
                     patch("llm_provider.make_run_client", return_value=native_client):
                 review = script.ensure_delivery_review_response()
                 tasks = BackgroundTasks()

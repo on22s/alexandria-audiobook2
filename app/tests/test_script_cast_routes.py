@@ -53,13 +53,13 @@ class CastRoutesTest(unittest.TestCase):
         self.patches = [
             patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", self.dir),
             patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", os.path.join(self.dir, "annotated_script.json")),
-            patch.object(script_module, "check_global_gpu_lock"),
+            patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"),
             patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None),
             patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None),
             patch.object(core, "_task_claims", {}),
             patch.dict(core.process_state, {"script": {"running": False, "logs": []}}),
-            patch.object(script_module, "reserve_background_task", side_effect=reserve),
-            patch.object(script_module, "register_claimed_background_task",
+            patch_family(SCRIPT_ROUTER_FAMILY, "reserve_background_task", side_effect=reserve),
+            patch_family(SCRIPT_ROUTER_FAMILY, "register_claimed_background_task",
                          side_effect=lambda _tasks, name, _claim, _run, command, *_: self.scheduled.append(command)),
         ]
         for p in self.patches:
@@ -175,7 +175,7 @@ class CastRoutesTest(unittest.TestCase):
                "dispatch_context": 32768, "build_cast_list": True, "cast_list_settings": settings}
         state = {"workers": 1, "tasks": [{}], "logs": [], "cancel": False}
         with patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={}), \
-                patch.object(script_module, "_stream_subprocess_to_logs", side_effect=stream) as child:
+                patch_family(SCRIPT_ROUTER_FAMILY, "_stream_subprocess_to_logs", side_effect=stream) as child:
             script_module._run_claimed_batch_script_job(job, state, None, 1)
         self.assertEqual(1, child.call_count)
         self.assertEqual("done" if rebuild else "failed", state["tasks"][0]["status"])
@@ -272,7 +272,7 @@ class BatchCastTest(unittest.TestCase):
                "dispatch_context": 32768, "strip_front_matter": True, "build_cast_list": build}
         with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", self.dir), \
                 patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None), \
-                patch.object(script_module, "_stream_subprocess_to_logs", side_effect=stream):
+                patch_family(SCRIPT_ROUTER_FAMILY, "_stream_subprocess_to_logs", side_effect=stream):
             script_module._run_claimed_batch_script_job(job, self.state, None, 1)
 
     def test_asked_to_build_builds_then_generates_with_it(self):

@@ -840,7 +840,7 @@ class ManualPendingOwnershipTests(unittest.TestCase):
 
             with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                  patch_family(SCRIPT_ROUTER_FAMILY, "file_lock", side_effect=replace_before_admission) as admission, \
-                 patch.object(script, "is_manual_request_owner_alive", return_value=True):
+                 patch_family(SCRIPT_ROUTER_FAMILY, "is_manual_request_owner_alive", return_value=True):
                 with self.assertRaises(script.HTTPException) as raised:
                     asyncio.run(script.manual_llm_response(
                         script.ManualReply(id="old-casting", content="Stale answer")))
@@ -1019,7 +1019,7 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                 self.assertFalse(os.path.exists(client.response_path))
 
                 with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", directory), \
-                     patch.object(script, "is_manual_request_owner_alive", return_value=True), \
+                     patch_family(SCRIPT_ROUTER_FAMILY, "is_manual_request_owner_alive", return_value=True), \
                      TestClient(api) as http_client:
                     for method, route, extra in (
                         ("GET", "/api/manual_llm/pending", {}),

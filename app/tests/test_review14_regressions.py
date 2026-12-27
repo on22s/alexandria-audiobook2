@@ -12,6 +12,8 @@ from tests.test_review7_regressions import MULTI_SOURCE
 from tests.test_review13_regressions import _ASSERT_PANEL, _PANEL_HARNESS, fixtures, prior, script
 from utils import atomic_json_write
 from tests.frontend_source import build_frontend_js_dir
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 _WORKER = """
@@ -70,9 +72,9 @@ class Review14Regressions(unittest.TestCase):
         self.h = h
         self.addCleanup(h.close)
         for patcher in (patch.object(core, 'DATA_DIR', str(h.root)),
-                        patch.object(script, 'reserve_background_task', side_effect=core.reserve_background_task)):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+                        patch_family(SCRIPT_ROUTER_FAMILY, 'reserve_background_task', side_effect=core.reserve_background_task)):
+            patcher.__enter__()
+            self.addCleanup(patcher.__exit__, None, None, None)
         return h
 
     def _launch(self, route=''):

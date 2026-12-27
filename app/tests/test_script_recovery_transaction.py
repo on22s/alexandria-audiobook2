@@ -272,8 +272,8 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
             core._task_claims['script']={'id':'a'*32,'phase':'started'}
             library=root/'scripts'
             with patch_family(SCRIPT_ROUTER_FAMILY,'SCRIPTS_DIR',str(library)),\
-                 patch.object(script,'VOICE_CONFIG_PATH',str(root/'missing-voices.json')),\
-                 patch.object(script,'_saved_book_meta_path',side_effect=lambda name:str(library/(name+'.meta.json'))):
+                 patch_family(SCRIPT_ROUTER_FAMILY,'VOICE_CONFIG_PATH',str(root/'missing-voices.json')),\
+                 patch_family(SCRIPT_ROUTER_FAMILY,'_saved_book_meta_path',side_effect=lambda name:str(library/(name+'.meta.json'))):
                 source.write_text('A different source.')
                 with self.assertRaises(HTTPException) as wrong:
                     asyncio.run(script.snapshot_script(script.SnapshotRequest(name='wrong')))
@@ -369,7 +369,7 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
                     return fenced,result
                 payload={'chunk':1}
                 if route=='inject':payload['entries']=self.entries()
-                with TestClient(app) as client,patch.object(script,'get_recovery_admission',side_effect=changed_after_read):
+                with TestClient(app) as client,patch_family(SCRIPT_ROUTER_FAMILY,'get_recovery_admission',side_effect=changed_after_read):
                     response=client.post('/api/generate_script/'+route,json=payload)
                 self.assertEqual(409,response.status_code);self.assertIn('changed',response.json()['detail'])
                 checkpoint=json.loads(Path(script.three_pass_checkpoint_path(path)).read_text())
@@ -479,8 +479,8 @@ print(json.dumps(asyncio.run(script.generate_script_recovery())))
             observed=[]
             def worker(*args,**kwargs):observed.append(self.pair(path))
             with TestClient(app) as client,patch.object(core,'acquire_gpu_lock',return_value=None), \
-                 patch.object(script,'build_generate_script_command',return_value=['CPU provider stand-in']), \
-                 patch.object(script,'run_process',side_effect=worker):
+                 patch_family(SCRIPT_ROUTER_FAMILY,'build_generate_script_command',return_value=['CPU provider stand-in']), \
+                 patch_family(SCRIPT_ROUTER_FAMILY,'run_process',side_effect=worker):
                 response=client.post('/api/generate_script/retry')
             self.assertEqual(200,response.status_code,response.text);self.assertEqual([before],observed)
             self.assertEqual(before,self.pair(path));self.assertFalse((root/books.JOURNAL).exists())
@@ -572,7 +572,7 @@ class StartOverAdmissionTests(unittest.TestCase):
             def admit_then_compete(task):
                 original_check(task); core.claim_gpu_task('audio')
             tasks = BackgroundTasks()
-            with patch.object(script, 'check_global_gpu_lock', side_effect=admit_then_compete):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'check_global_gpu_lock', side_effect=admit_then_compete):
                 with self.assertRaises(HTTPException) as refused:
                     script.start_script_generation(tasks, str(source), script.GenerateScriptRequest(start_over=True))
             self.assertEqual(400, refused.exception.status_code)
@@ -632,7 +632,7 @@ class StartOverAdmissionTests(unittest.TestCase):
         for successor in (False, True):
             with self.subTest(successor_after_last_status_read=successor), self.fixture() as (
                 _, source, checkpoint, manifest, state_path
-            ), TestClient(app) as client, patch.object(script, 'run_process', return_value=0) as worker:
+            ), TestClient(app) as client, patch_family(SCRIPT_ROUTER_FAMILY, 'run_process', return_value=0) as worker:
                 original_progress = {checkpoint: checkpoint.read_bytes(), manifest: manifest.read_bytes()}
                 first = self.stage_previous_script_claim(source)
                 original_claim = first['task_claim_id']
@@ -690,7 +690,7 @@ class StartOverAdmissionTests(unittest.TestCase):
         for edit in ('before cancel', 'after cancel', 'during admission'):
             with self.subTest(edit=edit), self.fixture() as (
                 _, source, checkpoint, manifest, state_path
-            ), TestClient(app) as client, patch.object(script, 'run_process', return_value=0) as worker:
+            ), TestClient(app) as client, patch_family(SCRIPT_ROUTER_FAMILY, 'run_process', return_value=0) as worker:
                 before = {path: path.read_bytes() for path in (checkpoint, manifest)}
                 original = self.stage_previous_script_claim(source)
                 claim = original['task_claim_id']
@@ -713,7 +713,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                         source.write_text('New synthetic source after the first admission check.')
                     return reserved
 
-                with patch.object(script, 'reserve_background_task', side_effect=reserve_then_edit):
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'reserve_background_task', side_effect=reserve_then_edit):
                     response = self.post_generation(client, route, json={'start_over': True, 'expected_restart_claim_id': claim})
                 self.assertEqual(409, response.status_code, {
                     'response': response.json(), 'checkpoint': checkpoint.exists(),
@@ -1014,7 +1014,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                         raise OSError(ENOSPC, 'Synthetic legacy state write failed')
                     return legacy_write(*args, **kwargs)
 
-                with patch.object(script, 'run_process', return_value=0) as worker:
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'run_process', return_value=0) as worker:
                     with patch.object(books, '_save_journal', side_effect=fail_journal), \
                             patch.object(books, '_finish_transaction', side_effect=fail_cleanup), \
                             patch_family(SCRIPT_ROUTER_FAMILY, 'atomic_json_write', side_effect=fail_legacy_write):
@@ -1093,7 +1093,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                         return 0
                     return None
 
-                with patch.object(script, 'run_process', side_effect=dispatch) as worker:
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'run_process', side_effect=dispatch) as worker:
                     request = pool.submit(self.post_generation, client, route, json={'start_over': True})
                     try:
                         self.assertTrue(entered.wait(10))
@@ -1196,7 +1196,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                         return 0
 
                     with patch.object(books, '_save_journal', side_effect=save), \
-                            patch.object(script, 'run_process', side_effect=worker) as dispatched:
+                            patch_family(SCRIPT_ROUTER_FAMILY, 'run_process', side_effect=worker) as dispatched:
                         response = self.post_generation(client, route, json={'start_over': True, 'expected_restart_claim_id': original})
                     self.assertEqual(200, response.status_code, response.text)
                     dispatched.assert_called_once()
@@ -1209,7 +1209,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                     files = [path for path in (journal, receipt, proof, state, *workspace.rglob('*')) if path.is_file()]
                     expected = {path: (path.stat().st_ino, path.read_bytes()) for path in files}
                     self.assertTrue(originals <= {path.read_bytes() for path in workspace.rglob('*') if path.is_file()})
-                    with patch.object(script, 'run_process') as retry_worker:
+                    with patch_family(SCRIPT_ROUTER_FAMILY, 'run_process') as retry_worker:
                         for method, suffix in ((client.get, '/recovery'), (client.get, '/recovery'), (client.post, '/retry')):
                             refused = method(route + suffix)
                             self.assertEqual(409, refused.status_code, refused.text)
@@ -1265,7 +1265,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                 worker.assert_called_once()
                 self.assertTrue(client.get(route + '/recovery').json()['recoverable'])
                 self.assertEqual(before, {path: path.read_bytes() for path in before})
-                with patch.object(script, 'run_process', return_value=0) as retry:
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'run_process', return_value=0) as retry:
                     self.assertEqual(200, client.post(route + '/retry').status_code)
                     retry.assert_called_once()
 
@@ -1333,7 +1333,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                     paths = [root / name for name in (books.JOURNAL, books.DISPATCH_INTENT, books.DISPATCH_PROOF)]
                     paths.extend(path for path in workspace.rglob('*') if path.is_file())
                     evidence = {path: (path.stat().st_ino, path.read_bytes()) for path in paths}
-                    with patch.object(script, 'run_process') as worker:
+                    with patch_family(SCRIPT_ROUTER_FAMILY, 'run_process') as worker:
                         self.assertEqual(409, self.post_generation(client, route, json={
                             'start_over': True, 'expected_restart_claim_id': claim,
                         }).status_code)
@@ -1362,7 +1362,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                     'start_over': scenario != 'invalid-action',
                     'expected_restart_claim_id': older_claim if scenario == 'older-claim' else claim,
                 }
-                with patch.object(script, 'run_process', return_value=0) as worker:
+                with patch_family(SCRIPT_ROUTER_FAMILY, 'run_process', return_value=0) as worker:
                     successor = self.post_generation(client, route, json=request)
                     if scenario in ('matching', 'same-book-update'):
                         self.assertEqual(200, successor.status_code, successor.text)
@@ -1445,7 +1445,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                     command = [str(root / 'missing-interpreter')] if failure == 'exec-rejected' else worker(17)
                     start_worker = lose_launch_ack if failure == 'lost-ack' else start_owned_worker
                     cancel_setup = cancel_before_launch if failure == 'cancel-before-launch' else None
-                    with patch.object(script, 'build_generate_script_command', return_value=command), \
+                    with patch_family(SCRIPT_ROUTER_FAMILY, 'build_generate_script_command', return_value=command), \
                             patch.object(core, '_init_task_log', side_effect=cancel_setup, return_value=None), \
                             patch.object(core, 'start_owned_subprocess', side_effect=start_worker) as launch:
                         first = self.post_generation(client, route, json=request)
@@ -1467,7 +1467,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                         self.assertEqual(200, client.get(route + '/recovery').status_code)
                         self.assertEqual(before, {path: path.read_bytes() for path in before})
 
-                    with patch.object(script, 'build_generate_script_command', return_value=worker(0)):
+                    with patch_family(SCRIPT_ROUTER_FAMILY, 'build_generate_script_command', return_value=worker(0)):
                         duplicate = self.post_generation(client, route, json=request)
                         if failure == 'exec-rejected':
                             self.assertEqual(200, duplicate.status_code, duplicate.text)

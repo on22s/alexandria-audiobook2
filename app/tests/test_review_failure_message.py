@@ -237,8 +237,8 @@ class ReviewFailureStatusTests(unittest.TestCase):
         stack.enter_context(patch.object(core, 'DATA_DIR', tmp))
         stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp))
         stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(scripts_dir)))
-        stack.enter_context(patch.object(script, 'CHARACTER_ALIASES_PATH', str(Path(tmp) / 'aliases.json')))
-        stack.enter_context(patch.object(script, '_init_task_log', return_value=None))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'CHARACTER_ALIASES_PATH', str(Path(tmp) / 'aliases.json')))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_init_task_log', return_value=None))
         return stack.enter_context(TestClient(api))
 
 

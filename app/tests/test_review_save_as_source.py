@@ -60,7 +60,7 @@ class ReviewSaveAsSourceTests(unittest.TestCase):
             stack.enter_context(patch.object(core, name, {}))
         stack.enter_context(patch.object(core, 'llm_is_on_this_gpu', return_value=False))
         stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_task_log_path', return_value=str(data / 'task.log')))
-        stack.enter_context(patch.object(routes, '_init_task_log', return_value=str(data / 'task.log')))
+        stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_init_task_log', return_value=str(data / 'task.log')))
         stack.enter_context(patch('review_startup.get_failure_log_path', return_value=data / 'diagnostics.jsonl'))
         stack.enter_context(patch('review_startup.emit_diagnostic_log'))
         app = FastAPI()
@@ -103,12 +103,12 @@ class ReviewSaveAsSourceTests(unittest.TestCase):
             run_cli(['python', '-u', 'review_script.py', '--input', str(output),
                      '--context-window', '18'])
         elif mode == 'loaded':
-            with patch.object(routes, 'run_process', side_effect=lambda command, _task: run_cli(command)):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'run_process', side_effect=lambda command, _task: run_cli(command)):
                 response = api.post('/api/review_script_contextual', json={
                     'window_size': 18, 'dedupe_speakers': False})
             self.assertEqual(200, response.status_code, response.text)
         else:
-            with patch.object(routes, '_stream_subprocess_to_logs', side_effect=stream):
+            with patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs', side_effect=stream):
                 response = api.post('/api/review_script/batch/start', json={
                     'script_names': [name], 'context_window': 18, 'dedupe_speakers': False})
             self.assertEqual(200, response.status_code, response.text)

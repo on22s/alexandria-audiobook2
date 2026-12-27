@@ -43,7 +43,7 @@ class UploadHeldRouteTests(unittest.IsolatedAsyncioTestCase):
         from routers import script
         payload = b'Complete synthetic source.\n' * 10
         async with self.environment() as (root, uploads, client):
-            with patch.object(script, 'publish_completed_upload', side_effect=_held_error()):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'publish_completed_upload', side_effect=_held_error()):
                 response = await self._upload(client, 'book.txt', payload)
             self.assertEqual(503, response.status_code, response.text)
             detail = response.json()['detail']
@@ -83,7 +83,7 @@ class UploadHeldRouteTests(unittest.IsolatedAsyncioTestCase):
         from routers import script
         raw = await self._epub_bytes()
         async with self.environment() as (root, uploads, client):
-            with patch.object(script, 'publish_retained_epub_upload', side_effect=_held_error()):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'publish_retained_epub_upload', side_effect=_held_error()):
                 response = await client.post(
                     '/api/upload', params={'select_active': 'false'},
                     files={'file': ('book.epub', raw, 'application/epub+zip')})
@@ -98,7 +98,7 @@ class UploadHeldRouteTests(unittest.IsolatedAsyncioTestCase):
         from routers import script
         raw = await self._epub_bytes()
         async with self.environment() as (root, uploads, client):
-            with patch.object(script, 'publish_completed_upload', side_effect=_held_error()):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'publish_completed_upload', side_effect=_held_error()):
                 response = await client.post(
                     '/api/upload', params={'select_active': 'false'},
                     files={'file': ('book.epub', raw, 'application/epub+zip')})

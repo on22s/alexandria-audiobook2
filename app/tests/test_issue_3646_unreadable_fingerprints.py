@@ -302,7 +302,7 @@ class UnreadableFingerprintTests(SavedRunTestCase):
             core._task_claims.clear()
             with patch.object(core, "start_claimed_task_thread",
                               side_effect=lambda *args: threads.append(start(*args)) or threads[-1]), \
-                    patch.object(script, "run_process",
+                    patch_family(SCRIPT_ROUTER_FAMILY, "run_process",
                                  side_effect=lambda command, _task: launched.append(command) or 0), \
                     contextlib.redirect_stdout(io.StringIO()):
                 response = harness.api("post", "/api/generate_script", {"start_over": True})

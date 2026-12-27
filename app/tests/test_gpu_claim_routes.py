@@ -213,7 +213,7 @@ class NicknameReservedSubprocessTests(_IsolatedDataDirTestCase):
                  patch.object(core,'_init_task_log',return_value=str(log)), \
                  patch.object(core,'_stream_subprocess_to_logs',side_effect=cpu_child), \
                  patch_family(SCRIPT_ROUTER_FAMILY,'SCRIPT_PATH',str(source)), \
-                 patch.object(script,'CHARACTER_ALIASES_PATH',str(aliases)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY,'CHARACTER_ALIASES_PATH',str(aliases)), \
                  TestClient(api) as client:
                 state['audio']['running']=True
                 denied=client.post('/api/find_nicknames')
@@ -394,7 +394,7 @@ class SingleChunkTaskReportingTests(_IsolatedDataDirTestCase):
                  patch.object(core,'llm_is_on_this_gpu',return_value=True), \
                  patch.object(core,'acquire_gpu_lock',return_value=None), \
                  patch.object(core,'_gpu_leases',{}), \
-                 patch.object(script,'read_manual_pending',return_value=None), \
+                 patch_family(SCRIPT_ROUTER_FAMILY,'read_manual_pending',return_value=None), \
                  patch.object(editor,'project_manager',manager), \
                  patch.object(manager,'_export_chunk_audio',side_effect=export), \
                  TestClient(api) as client:

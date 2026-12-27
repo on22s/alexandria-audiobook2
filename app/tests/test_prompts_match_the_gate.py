@@ -344,7 +344,7 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
                 core._task_claims.pop("script", None)
                 states["script"]["running"] = True
                 core._task_claims["script"] = {"id": claim_id, "phase": "started"}
-                with patch.object(script, "_cancel_task", return_value={"status": "cancelled"}):
+                with patch_family(SCRIPT_ROUTER_FAMILY, "_cancel_task", return_value={"status": "cancelled"}):
                     cancelled = client.post("/api/generate_script/cancel", json={})
                 self.assertEqual(200, cancelled.status_code, cancelled.text)
                 states["script"]["running"] = False

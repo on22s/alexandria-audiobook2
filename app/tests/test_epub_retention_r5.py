@@ -339,7 +339,7 @@ class R5UploadTests(unittest.IsolatedAsyncioTestCase):
             raw = epub(cover=b'x' * 4096)
             # MAX covers retained alone but not retained+companion+TXT.
             # No existing file, so this is the new-upload path (canonical None).
-            with patch.object(script, 'MAX_UPLOAD_STORAGE_BYTES', len(raw) + len(TEXT) + 10):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'MAX_UPLOAD_STORAGE_BYTES', len(raw) + len(TEXT) + 10):
                 response = await self.upload(client, raw)
             self.assertEqual(413, response.status_code, response.text)
             self.assertEqual({}, _snapshot(uploads))
@@ -354,7 +354,7 @@ class R5UploadTests(unittest.IsolatedAsyncioTestCase):
             (uploads / 'book.source.epub').unlink()
             before = _snapshot(uploads)
             storage_now = script.get_upload_storage_bytes()
-            with patch.object(script, 'MAX_UPLOAD_STORAGE_BYTES', storage_now + 4):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'MAX_UPLOAD_STORAGE_BYTES', storage_now + 4):
                 response = await self.upload(client, raw, 'book.epub')
             self.assertEqual(413, response.status_code, response.text)
             self.assertEqual(before, _snapshot(uploads))
@@ -364,7 +364,7 @@ class R5UploadTests(unittest.IsolatedAsyncioTestCase):
         """Definitive pre-TXT failure keeps the confirmed retained file and says so."""
         async with self.environment() as (root, uploads, client):
             raw = epub()
-            with patch.object(script, 'publish_completed_upload',
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'publish_completed_upload',
                               side_effect=ValueError('controlled definitive TXT failure')):
                 response = await self.upload(client, raw)
             self.assertEqual(409, response.status_code, response.text)
@@ -388,7 +388,7 @@ class R5UploadTests(unittest.IsolatedAsyncioTestCase):
                 # Real publish commits, then the outcome is unknown.
                 result = real_publish(*args, **kwargs)
                 raise OSError('unknown commit outcome')
-            with patch.object(script, 'publish_completed_upload', side_effect=unknown_after_commit):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'publish_completed_upload', side_effect=unknown_after_commit):
                 response = await self.upload(client, raw)
             # Unknown OSError stays unknown: HTTP 500 (direct callers see
             # OSError) and every published member remains for recovery.
@@ -420,7 +420,7 @@ class R5UploadTests(unittest.IsolatedAsyncioTestCase):
             upload = UploadFile(filename='cancelled.epub', file=io.BytesIO(epub()))
             # Same-bytes duplicate: applying a no-op update under cancellation
             # must not free or delete the existing retained group.
-            with patch.object(script, 'apply_publication_source_update', side_effect=paused):
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'apply_publication_source_update', side_effect=paused):
                 task = asyncio.create_task(script.upload_file(upload, select_active=False))
                 try:
                     self.assertTrue(await asyncio.to_thread(entered.wait, 2))

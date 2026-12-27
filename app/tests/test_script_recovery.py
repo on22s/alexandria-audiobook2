@@ -369,9 +369,9 @@ class RecoveryTests(unittest.TestCase):
                  patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
                  patch.object(core, "DATA_DIR", tmp), \
                  patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None), \
-                 patch.object(script_module, "check_global_gpu_lock"), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"), \
                  patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None), \
-                 patch.object(script_module, "build_generate_script_command", return_value=["run"]), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "build_generate_script_command", return_value=["run"]), \
                  patch_family(SCRIPT_ROUTER_FAMILY, "file_lock", side_effect=tracking_lock), \
                  patch.object(core, "claim_gpu_task", side_effect=claim) as claimed,                  patch.object(core, "process_state", state),                  patch_family(SCRIPT_ROUTER_FAMILY, "process_state", state),                  patch.object(core, "_task_claims", {}),                  patch.object(core, "_gpu_leases", {}),                  patch.object(core, "acquire_gpu_lock", return_value=None):
                 try:
@@ -1871,7 +1871,7 @@ class GenerateScriptStateTests(unittest.TestCase):
                  b'7', b'"book.txt"', b'{}', b'{"input_file_path": ""}')
         with tempfile.TemporaryDirectory() as tmp, \
              patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
-             patch.object(script_module, 'start_script_generation') as dispatch, \
+             patch_family(SCRIPT_ROUTER_FAMILY, 'start_script_generation') as dispatch, \
              TestClient(api, raise_server_exceptions=False) as client:
             state = Path(tmp)/'state.json'
             for payload in cases:
@@ -1891,7 +1891,7 @@ class GenerateScriptStateTests(unittest.TestCase):
         api.include_router(script_module.router)
         with tempfile.TemporaryDirectory() as tmp, \
              patch_family(SCRIPT_ROUTER_FAMILY, 'DATA_DIR', tmp), \
-             patch.object(script_module, 'start_script_generation',
+             patch_family(SCRIPT_ROUTER_FAMILY, 'start_script_generation',
                           return_value={'status': 'started', 'task_claim_id': 'a' * 32}) as dispatch, \
              TestClient(api) as client:
             state = Path(tmp)/'state.json'
@@ -1917,7 +1917,7 @@ class GenerateScriptStateTests(unittest.TestCase):
 
 class BatchReportPublicationTests(unittest.TestCase):
     def _write_report(self, directory):
-        with patch.object(script_module, 'REPORTS_DIR', directory), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'REPORTS_DIR', directory), \
              patch.object(script_module.time, 'strftime', return_value='fixed'):
             return script_module._write_batch_review_report(
                 {'tasks': [], 'totals_fwd': {'total_changes': 0}}, ['book'], False, False)

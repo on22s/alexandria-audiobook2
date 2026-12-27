@@ -136,7 +136,7 @@ class PlainSkipTests(depth._FailedSegment, unittest.TestCase):
                 SCRIPT_ROUTER_FAMILY, "ensure_book_state", partial(books.ensure_book_state, timeout=0.1)):
             for stage in ("read", "recovery"):
                 # For the second lock, capture a successful admission before inducing the fault.
-                admission = (patch.object(script, "_require_failed_unit", return_value=script._require_failed_unit(chunk))
+                admission = (patch_family(SCRIPT_ROUTER_FAMILY, "_require_failed_unit", return_value=script._require_failed_unit(chunk))
                              if stage == "recovery" else contextlib.nullcontext())
                 with admission:
                     with self.subTest(stage=stage, fault="busy"), books.book_operator_locked(harness.root):

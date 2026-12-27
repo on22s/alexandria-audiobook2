@@ -67,10 +67,10 @@ class BatchScriptWorkerFailureTests(unittest.TestCase):
                                              return_value=None))
             stack.enter_context(patch_family(
                 SCRIPT_ROUTER_FAMILY, "_get_batch_script_workers", return_value=(2, 100, 4096)))
-            stack.enter_context(patch.object(
-                script, "ensure_ideal_settings", return_value=(True, {}, "CPU test provider")))
+            stack.enter_context(patch_family(
+                SCRIPT_ROUTER_FAMILY, "ensure_ideal_settings", return_value=(True, {}, "CPU test provider")))
             streamed = stack.enter_context(
-                patch.object(script, "_stream_subprocess_to_logs", side_effect=stream))
+                patch_family(SCRIPT_ROUTER_FAMILY, "_stream_subprocess_to_logs", side_effect=stream))
             app = FastAPI()
             app.include_router(scripts_library.router)
             stack.enter_context(TestClient(app))

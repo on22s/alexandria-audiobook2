@@ -14,6 +14,8 @@ from tests import test_review15_regressions as prior
 from tests._review_worker_helper import make_fast_review15_case, run_worker
 from utils import atomic_json_write
 from tests.test_support import HANG_SECONDS
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 gap = prior.gap
 
@@ -52,7 +54,7 @@ class Review18Regressions(unittest.TestCase):
 
         with patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(case.h.root),
                                      'PYTHONPATH': str(gap.prior.APP_DIR)}), \
-                patch.object(gap.script, 'run_process', side_effect=dispatch), \
+                patch_family(SCRIPT_ROUTER_FAMILY, 'run_process', side_effect=dispatch), \
                 ThreadPoolExecutor(max_workers=1) as executor:
             reply = executor.submit(case._post, '')
             deadline = time.monotonic() + HANG_SECONDS

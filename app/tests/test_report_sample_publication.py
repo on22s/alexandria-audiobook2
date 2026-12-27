@@ -207,7 +207,7 @@ class BoundedBatchHighlightsTests(unittest.TestCase):
                     ('_insert_llm_summary',lambda lines,*args,**kwargs:lines)):
                     stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,attr,value))
                 prepare_report_task_ownership(stack,state,root)
-                check=stack.enter_context(patch.object(script,'check_global_gpu_lock'))
+                check=stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'check_global_gpu_lock'))
                 claim=stack.enter_context(patch.object(script,'claim_gpu_task'))
                 app=FastAPI(); app.include_router(script.router)
                 with TestClient(app) as client:

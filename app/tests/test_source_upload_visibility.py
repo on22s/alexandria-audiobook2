@@ -203,7 +203,7 @@ class SourceUploadVisibilityTests(unittest.IsolatedAsyncioTestCase):
                             raise TimeoutError('publication worker was not released')
                         return result
                     upload = UploadFile(filename=name, file=io.BytesIO(data))
-                    with patch.object(script, 'publish_completed_upload', side_effect=paused):
+                    with patch_family(SCRIPT_ROUTER_FAMILY, 'publish_completed_upload', side_effect=paused):
                         task = asyncio.create_task(script.upload_file(upload, select_active=False))
                         try:
                             self.assertTrue(await asyncio.to_thread(entered.wait, 3))

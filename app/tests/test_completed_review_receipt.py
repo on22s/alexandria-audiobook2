@@ -79,7 +79,7 @@ class CompletedReviewReceiptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'book.json'; path.write_text('[{"text":"Hello."}]')
             app = FastAPI(); app.include_router(script.router)
-            with patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(path)), patch.object(script, 'check_global_gpu_lock'), patch.object(script, 'reserve_background_task', return_value='claim'), patch.object(script, 'register_claimed_background_task') as schedule, patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value={}), TestClient(app) as client:
+            with patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPT_PATH', str(path)), patch_family(SCRIPT_ROUTER_FAMILY, 'check_global_gpu_lock'), patch_family(SCRIPT_ROUTER_FAMILY, 'reserve_background_task', return_value='claim'), patch_family(SCRIPT_ROUTER_FAMILY, 'register_claimed_background_task') as schedule, patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value={}), TestClient(app) as client:
                 for endpoint in ('/api/review_script', '/api/review_script_contextual'):
                     for force in (False, True):
                         response = client.post(endpoint, json={'force_review': force, 'dedupe_speakers': False})

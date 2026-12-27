@@ -202,7 +202,7 @@ class ScriptCorruptPayloadPropertyTests(unittest.TestCase):
                 stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp))
                 stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(script_path)))
                 stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "CONFIG_PATH", str(config_path)))
-                stack.enter_context(patch.object(script_router, "_schedule_review_start", side_effect=fake_schedule))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "_schedule_review_start", side_effect=fake_schedule))
                 client = stack.enter_context(TestClient(app, raise_server_exceptions=False))
                 resp = client.post("/api/review_script_contextual", json={"window_size": 4, "dedupe_speakers": False})
             self.assertEqual(200, resp.status_code, resp.text)

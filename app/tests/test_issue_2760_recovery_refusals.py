@@ -148,7 +148,7 @@ class RecoveryCase(unittest.TestCase):
         """The real cancel route, with the already-stopped worker standing in for the process."""
         self.states['script']['running'] = True
         core._task_claims['script'] = {'id': CLAIM, 'phase': 'started'}
-        with patch.object(script, '_cancel_task', return_value={'status': 'cancelled'}):
+        with patch_family(SCRIPT_ROUTER_FAMILY, '_cancel_task', return_value={'status': 'cancelled'}):
             response = self.client.post('/api/generate_script/cancel', json={})
         self.assertEqual(200, response.status_code, response.text)
         self.states['script']['running'] = False

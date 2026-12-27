@@ -13,6 +13,8 @@ from tests import test_review18_regressions as lifecycle
 from tests._review_worker_helper import make_fast_review15_case, run_worker
 from utils import atomic_json_write
 from tests.test_support import HANG_SECONDS
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 gap = prior.gap
 
@@ -134,7 +136,7 @@ class Review19Regressions(unittest.TestCase):
         before = case.native._snapshot()
         process = copy.deepcopy(gap.core.process_state)
         starts = case.dispatched.call_count
-        with patch.object(gap.script, 'get_current_generation_checkpoint', return_value=None):
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'get_current_generation_checkpoint', return_value=None):
             response = case._post('retry')
         self.assertEqual(409, response.status_code, response.text)
         self.assertEqual({

@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 from routers import script, voicelab as v
 from tests.test_voicelab_health import _write_run, _empty_manifest, _adapter_with_recovery, _iso
 from tests import test_voicelab_run_state_js as run_state
+from tests.refactor_patch_helpers import patch_family
+from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class VoicelabStatusSnapshotTests(unittest.TestCase):
@@ -41,10 +43,10 @@ class VoicelabStatusSnapshotTests(unittest.TestCase):
                                        (v, 'RUN_HISTORY_DIR', str(history)),
                                        (v, 'LORA_MODELS_DIR', str(models)),
                                        (v, 'LORA_MODELS_MANIFEST', manifest)):
-                stack.enter_context(patch.object(owner, name, value))
-            stack.enter_context(patch.object(script, 'read_manual_pending', return_value=None))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if owner is script else patch.object(owner, name, value))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, 'read_manual_pending', return_value=None))
             eta = {'eta_seconds': 12, 'progress': '1/4'}
-            estimator = stack.enter_context(patch.object(script, '_compute_eta', return_value=eta))
+            estimator = stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, '_compute_eta', return_value=eta))
             stack.enter_context(patch.object(v, '_compute_eta', side_effect=AssertionError('ETA recomputed')))
             stack.enter_context(patch.object(v, '_build_voicelab_health', side_effect=build))
             app = FastAPI(); app.include_router(script.router)
@@ -89,7 +91,7 @@ class VoicelabStatusSnapshotTests(unittest.TestCase):
                                        (v, 'RUN_HISTORY_DIR', str(history)),
                                        (v, 'LORA_MODELS_DIR', str(models)),
                                        (v, 'LORA_MODELS_MANIFEST', manifest)):
-                stack.enter_context(patch.object(owner, name, value))
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value) if owner is script else patch.object(owner, name, value))
             app = FastAPI(); app.include_router(script.router)
             with TestClient(app) as client:
                 bundled = client.get('/api/status/voicelab?include_health=true')

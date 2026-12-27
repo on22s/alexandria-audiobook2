@@ -25,8 +25,8 @@ class ScriptRecoveryResponseTests(unittest.TestCase):
             api = FastAPI(); api.add_middleware(core.TaskClaimMiddleware); api.include_router(script.router)
             calls = []
             with TestClient(api) as client, patch.object(core, 'acquire_gpu_lock', return_value=None), \
-                    patch.object(script, 'build_generate_script_command', return_value=['stand-in']) as build, \
-                    patch.object(script, 'run_process', side_effect=lambda *args: calls.append(args)):
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'build_generate_script_command', return_value=['stand-in']) as build, \
+                    patch_family(SCRIPT_ROUTER_FAMILY, 'run_process', side_effect=lambda *args: calls.append(args)):
                 tokens = client.get('/api/generate_script/recovery').json()['legacy_confirmation']
                 self.assertEqual(409, client.post('/api/generate_script/retry', json={}).status_code)
                 checkpoint = Path(script.three_pass_checkpoint_path(path))

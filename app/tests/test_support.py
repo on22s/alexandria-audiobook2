@@ -114,6 +114,8 @@ def capture_script_worker_starts(callback=None):
     """Run real owner adoption and join each thread before fixture teardown."""
     import core
     from routers import script
+    from tests.refactor_patch_helpers import patch_family
+    from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
     start = core.start_claimed_task_thread
     workers = []
@@ -124,7 +126,7 @@ def capture_script_worker_starts(callback=None):
         return thread
 
     with patch.object(core, 'start_claimed_task_thread', side_effect=capture), \
-            patch.object(script, 'run_process', side_effect=callback) as run:
+            patch_family(SCRIPT_ROUTER_FAMILY, 'run_process', side_effect=callback) as run:
         try:
             yield run
         finally:

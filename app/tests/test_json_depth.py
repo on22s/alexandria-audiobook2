@@ -336,7 +336,7 @@ class SavedDepthTests(unittest.TestCase):
                     response = client.get("/api/annotated_script")
                     self.assertEqual(409, response.status_code, response.text)
                 active.write_bytes(b'[{"text":"Hello."}]')
-                with patch.object(script, "MAX_SCRIPT_BYTES", 4):
+                with patch_family(SCRIPT_ROUTER_FAMILY, "MAX_SCRIPT_BYTES", 4):
                     self.assertEqual(409, client.get("/api/annotated_script").status_code)
                 self.assertEqual(200, client.get("/api/annotated_script").status_code)
 
