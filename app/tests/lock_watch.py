@@ -20,6 +20,7 @@ import math
 import os
 import sys
 import tempfile
+import threading
 import traceback
 import unittest
 from time import monotonic   # a test that replaces time.monotonic must not count these calls
@@ -205,3 +206,41 @@ def install():
     with _open(_record, 'ab') as record:
         _read_to = record.tell()
     _watch_tests()
+
+
+class LockOrder(threading.local):
+    """Opt in by wrapping the real context managers at their lookup sites.
+
+    Check before __enter__ can block. A zero-timeout try cannot wait on a
+    holder. Keep successful tries on the held stack for later blocking waits.
+    Each thread has its own held locks.
+    """
+
+    def __init__(self, *outer_to_inner):
+        self.order = outer_to_inner
+        self.acquisitions = []
+        self._held = []
+
+    @contextlib.contextmanager
+    def watch(self, name, lock, *, timeout=None):
+        held = [entry for entry, _ in self._held]
+        rank = self.order.index(name)
+        blocking = timeout != 0
+        if blocking and any(other is lock or self.order.index(entry) >= rank for entry, other in self._held):
+            raise AssertionError(f'Blocking lock order: {" -> ".join([*held, name])}')
+        acquired = False
+        try:
+            with lock as result:
+                # App admission can return False instead of raising on a failed try.
+                if result is False:
+                    yield result
+                    return
+                if blocking:
+                    self.acquisitions.append((*held, name))
+                self._held.append((name, lock))
+                acquired = True
+                yield result
+        finally:
+            # Cleanup can acquire another lock before releasing this one.
+            if acquired:
+                self._held.pop()

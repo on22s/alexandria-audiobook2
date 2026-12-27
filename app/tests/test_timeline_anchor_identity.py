@@ -1328,6 +1328,7 @@ console.log(JSON.stringify(calls.find(call=>call[0]==='POST')));
             self.assertEqual(200, deleted.status_code, deleted.text)
             self.assertEqual([saved], json.loads(path.read_bytes())["A"]["style_timeline"])
             chunks = Path(manager.chunks_path)
+            before = None
             for attempt in range(2):
                 response = client.delete(target + "/2")
                 self.assertEqual(200, response.status_code, response.text)

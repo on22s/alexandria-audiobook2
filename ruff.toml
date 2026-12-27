@@ -3,5 +3,7 @@
 target-version = "py312"
 
 [lint]
-# The existing Pyflakes gate owns undefined names and other F findings.
-select = ["B", "BLE001", "S110", "S112"]
+# Keep F821 alongside Pyflakes. On Python 3.14 deferred annotations (PEP 649)
+# can hide forward references from Pyflakes that fail at import on 3.10-3.13.
+# Ruff checks them against py312. Pyflakes owns the other F findings.
+select = ["B", "BLE001", "F821", "S110", "S112"]
