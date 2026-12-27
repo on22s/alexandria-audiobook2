@@ -8,6 +8,8 @@ import sys
 from types import ModuleType
 from unittest.mock import DEFAULT, patch
 
+from tests.refactor_bindings import BindingVisitor
+
 
 @contextmanager
 def patch_family(family, name, new=DEFAULT, **options):
@@ -64,92 +66,26 @@ def _get_argument(call, position, name):
     return next((value for key, value in _get_keywords(call) if key == name), None)
 
 
-class _PatchFinder(ast.NodeVisitor):
+class _PatchFinder(BindingVisitor):
     """Resolve literal patches in each test's own import scope."""
 
     def __init__(self, module):
         self.module = module.removeprefix('app.')
-        self.aliases = {}
+        # Snippets can omit the conventional imports. Explicit bindings still
+        # take precedence over these two spellings.
+        super().__init__({'patch': 'unittest.mock.patch', 'mock': 'unittest.mock'})
         self.sites = []
-        self.deferred = []
-
-    def visit_Module(self, node):
-        self._visit_scope(node.body)
-
-    def _visit_scope(self, body, args=None):
-        outer, pending = self.aliases, self.deferred
-        self.aliases, self.deferred = outer.copy(), []
-        if args:
-            for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg):
-                if arg:
-                    self.aliases.pop(arg.arg, None)
-        for item in body:
-            self.visit(item)
-        for function in self.deferred:
-            self._visit_scope(function.body, function.args)
-        self.aliases, self.deferred = outer, pending
-
-    def visit_FunctionDef(self, node):
-        # Decorators and defaults use the current bindings. Later test calls
-        # resolve global names after the module has finished importing.
-        for item in node.decorator_list:
-            self.visit(item)
-        self.visit(node.args)
-        if node.returns:
-            self.visit(node.returns)
-        self.deferred.append(node)
-
-    visit_AsyncFunctionDef = visit_FunctionDef
-
-    def visit_ClassDef(self, node):
-        for item in [*node.decorator_list, *node.bases, *node.keywords]:
-            self.visit(item)
-        # Methods close over the enclosing function or module, not the class.
-        outer = self.aliases
-        self.aliases = outer.copy()
-        for item in node.body:
-            self.visit(item)
-        self.aliases = outer
-
-    def visit_Import(self, node):
-        for item in node.names:
-            root = item.name.partition('.')[0]
-            self.aliases[item.asname or root] = item.name if item.asname else root
-
-    def visit_ImportFrom(self, node):
-        for item in node.names:
-            self.aliases[item.asname or item.name] = f'{node.module}.{item.name}'
-
-    def visit_Assign(self, node):
-        self.generic_visit(node)
-        if node.value is None:
-            return
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        for target in targets:
-            if isinstance(target, ast.Name):
-                self.aliases[target.id] = self.get_dotted(node.value)
-
-    visit_AnnAssign = visit_NamedExpr = visit_Assign
-
-    def get_dotted(self, node):
-        if isinstance(node, ast.Name):
-            return self.aliases.get(node.id, node.id)
-        if isinstance(node, ast.Attribute):
-            return f'{self.get_dotted(node.value)}.{node.attr}'
-        return ''
 
     def visit_Call(self, node):
         self.generic_visit(node)
-        method = self.get_dotted(node.func).split('.')
-        if method[-1] != 'patch' and method[-2:] not in (['patch', 'object'], ['patch', 'multiple']):
-            return
+        method = self.get_dotted(node.func)
         argument = _get_argument(node, 0, 'target')
         target = (_get_literal(argument) or self.get_dotted(argument)).removeprefix('app.')
-        if method[-1] == 'patch' and target.rpartition('.')[0] == self.module:
+        if method == 'unittest.mock.patch' and target.rpartition('.')[0] == self.module:
             names = [target.rpartition('.')[2]]
-        elif target == self.module and method[-2:] == ['patch', 'object']:
+        elif target == self.module and method == 'unittest.mock.patch.object':
             names = [_get_literal(_get_argument(node, 1, 'attribute'))]
-        elif target == self.module and method[-2:] == ['patch', 'multiple']:
+        elif target == self.module and method == 'unittest.mock.patch.multiple':
             options = {'target', 'spec', 'create', 'spec_set', 'autospec', 'new_callable'}
             names = [key for key, _ in _get_keywords(node) if key not in options]
         else:

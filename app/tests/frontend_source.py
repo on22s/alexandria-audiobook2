@@ -2,6 +2,7 @@
 
 import atexit
 from html.parser import HTMLParser
+from inspect import signature
 import json
 from pathlib import Path
 import posixpath
@@ -14,13 +15,20 @@ STATIC = Path(__file__).resolve().parent.parent / 'static'
 HELPER = Path(__file__).with_suffix('.cjs')
 BEFORE = 'app-script-recovery.js'
 AFTER = 'app-ui-followups.js'
+SUPPORTS_SCRIPTING = 'scripting' in signature(HTMLParser).parameters
 
 
 class _Scripts(HTMLParser):
     """Read the page's active script elements, retaining their original spelling."""
 
+    TEXT_ELEMENTS = ('textarea', 'title', 'noscript', 'iframe', 'noembed', 'noframes', 'xmp', 'plaintext')
+
     def __init__(self, html):
-        super().__init__()
+        # Some Python maintenance releases backported the scripting flag.
+        options = {'scripting': True} if SUPPORTS_SCRIPTING else {}
+        super().__init__(**options)
+        if not SUPPORTS_SCRIPTING:
+            self.CDATA_CONTENT_ELEMENTS = (*HTMLParser.CDATA_CONTENT_ELEMENTS, *self.TEXT_ELEMENTS)
         self.html = html
         self.offsets = [0]
         self.offsets.extend(i + 1 for i, char in enumerate(html) if char == '\n')
@@ -36,15 +44,27 @@ class _Scripts(HTMLParser):
         return self.offsets[line - 1] + column
 
     def handle_comment(self, data):
+        if self.text_element or self.templates:
+            return
         # Older HTMLParser versions can consume a real script after <!-->
         # as part of a longer comment. Refuse ambiguous comment boundaries.
         if (data.startswith(('>', '->')) or '<!--' in data or '--!>' in data
                 or not self.html.startswith('<!--' + data + '-->', self.get_offset())):
             raise ValueError('Malformed HTML comment')
 
+    def handle_decl(self, decl):
+        if decl.lower().split() != ['doctype', 'html']:
+            self.unknown_decl(decl)
+
+    def unknown_decl(self, data):
+        if not (self.foreign or self.templates or self.text_element):
+            raise ValueError('Unexpected HTML declaration')
+
+    handle_pi = unknown_decl
+
     def handle_endtag(self, tag):
         if self.text_element:
-            if tag == self.text_element:
+            if tag == self.text_element and tag != 'plaintext':
                 self.text_element = None
         elif self.foreign and tag == self.foreign[-1]:
             self.foreign.pop()
@@ -52,15 +72,17 @@ class _Scripts(HTMLParser):
             self.templates -= 1
 
     def handle_startendtag(self, tag, attrs):
-        if tag in {'script', 'template', 'noscript', 'textarea', 'title'}:
+        if tag in {'script', 'template', 'noscript', 'textarea', 'title', 'plaintext', 'frameset'}:
             raise ValueError('Invalid core script context')
         super().handle_startendtag(tag, attrs)
 
     def handle_starttag(self, tag, attrs):
         if self.text_element:
             return
-        if tag in {'textarea', 'title', 'noscript', 'iframe', 'noembed', 'noframes', 'xmp', 'plaintext'}:
+        if tag in self.TEXT_ELEMENTS:
             self.text_element = tag
+        elif tag == 'frameset' and not self.templates:
+            raise ValueError('Unexpected frameset for core scripts')
         elif tag == 'template':
             self.templates += 1
         elif tag in {'svg', 'math'}:

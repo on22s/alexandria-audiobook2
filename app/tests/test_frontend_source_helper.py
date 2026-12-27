@@ -6,7 +6,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from tests import frontend_source
 from tests.frontend_source import HELPER, STATIC, build_frontend_js_dir, extract_section, read_core_source
 
 
@@ -154,6 +156,8 @@ class FrontendSourceTests(unittest.TestCase):
             ('<base href="/elsewhere/">' + page, 'Unexpected base'),
             (page + '<!-->' + core + '<!-- tail -->', 'comment'),
             (page + '<!-- text --!>' + core + '<!-- tail -->', 'comment'),
+            (page + '<![CDATA[>' + core + ']]>', 'HTML declaration'),
+            ('<!doctype html><html><head></head><frameset>' + page + '</frameset></html>', 'frameset'),
         ):
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
                 (self.static / 'index.html').write_text(html, encoding='utf-8')
@@ -196,9 +200,45 @@ class FrontendSourceTests(unittest.TestCase):
         inert = '<!--' + core + '--><template>' + core + '</template>'
         inert += '<script data-src="/static/js/app-core.js" title="src=/static/js/app-core.js"></script>'
         inert += '<svg><svg/><path d="M0 0"/></svg>'
+        inert += '<noscript><plaintext>fallback</noscript>'
         (self.static / 'index.html').write_text(inert + page, encoding='utf-8')
         self.assertEqual('let x = 1;', read_core_source(self.static))
         self.run_node("assert.equal(readCoreSource(dir), 'let x = 1;');")
+
+    def test_raw_text_with_native_scripting_and_legacy_parser(self):
+        self.write_page(tag('app-core'))
+        page = (self.static / 'index.html').read_text(encoding='utf-8')
+        (self.js / 'app-core.js').write_bytes(b'let x;')
+        for native in {False, frontend_source.SUPPORTS_SCRIPTING}:
+            with self.subTest(native=native), patch.object(frontend_source, 'SUPPORTS_SCRIPTING', native):
+                for source in (
+                    '<!DOCTYPE html><noscript><plaintext>fallback</noscript>' + page,
+                    '<noscript>' + page + '</noscript>' + page,
+                    '<noscript><frameset><![CDATA[></noscript>' + page,
+                    '<template><frameset></frameset></template>' + page,
+                    page + '<plaintext>fallback</plaintext>' + page,
+                ):
+                    self.assertEqual(3, len(frontend_source._Scripts(source).scripts))
+                    (self.static / 'index.html').write_text(source, encoding='utf-8')
+                    self.assertEqual('let x;', read_core_source(self.static))
+                for source, reason in (
+                    ('<plaintext></plaintext>' + page, 'boundaries'),
+                    (page + '<![CDATA[>', 'declaration'),
+                    ('<!DOCTYPE other>' + page, 'declaration'),
+                    ('<?xml version="1.0"?>' + page, 'declaration'),
+                    ('<frameset>' + page + '</frameset>', 'frameset'),
+                ):
+                    with self.subTest(source=source), self.assertRaisesRegex(ValueError, reason):
+                        (self.static / 'index.html').write_text(source, encoding='utf-8')
+                        read_core_source(self.static)
+        self.run_node("assert.throws(() => readCoreSource(dir), /frameset/);")
+
+        # Older parsers can resume callbacks after a literal </plaintext>.
+        # In HTML the remaining bytes are still plain text.
+        parser = frontend_source._Scripts('<plaintext>')
+        parser.handle_endtag('plaintext')
+        parser.handle_starttag('script', [('src', '/static/js/app-core.js')])
+        self.assertEqual([], parser.scripts)
 
     def test_missing_or_reversed_markers_are_never_offsets(self):
         source = 'a:b a:c'

@@ -1,14 +1,17 @@
 """Guard saved audio identity and the script router's request depth checks."""
 
 import ast
+from functools import lru_cache
+from itertools import combinations_with_replacement
 import unittest
 
 from fastapi import APIRouter, FastAPI
 from fastapi.routing import APIRoute
+from starlette.convertors import PathConvertor
 from starlette.routing import Mount, compile_path
 
 from api_routes import get_app_routes
-from tests.test_refactor_concurrency_guards import get_binding, get_name, walk_module_scope
+from tests.refactor_bindings import NamespaceWrites, get_binding, walk_module_scope
 from tests.test_take_code_identity import get_app_source, get_covered_modules
 
 
@@ -29,98 +32,64 @@ timeline_anchors tts tts_capabilities tts_diagnostics utils voice_manifest
 def check_module_attributes(module, source):
     tree = ast.parse(source, filename=module)
     hook = '__getattr__'
-    aliases = {item.asname: item.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
-               for item in node.names if item.asname}
-    current = set()
-    namespaces = set()
-
-    def resolve(node):
-        name = get_name(node)
-        return aliases.get(name, name)
-
-    def current_module(node):
-        return ((isinstance(node, ast.Name) and node.id in current)
-                or (isinstance(node, ast.Subscript) and resolve(node.value) == 'modules'
-                    and isinstance(node.slice, ast.Name) and node.slice.id == '__name__'))
-
-    def namespace(node):
-        if isinstance(node, ast.Name):
-            return node.id in namespaces
-        if isinstance(node, ast.Call):
-            return (resolve(node.func) == 'globals'
-                    or resolve(node.func) == 'vars' and len(node.args) == 1 and current_module(node.args[0]))
-        return isinstance(node, ast.Attribute) and node.attr == '__dict__' and current_module(node.value)
-
     # A class can implement its own hook. A global declaration or explicit
     # module write inside a class or a function still changes the module.
     for node in walk_module_scope(tree):
         if get_binding(node) == hook:
             raise AssertionError(f'{module}:{node.lineno} defines module {hook}')
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for target in targets:
-                if isinstance(target, ast.Name):
-                    if current_module(node.value):
-                        current.add(target.id)
-                    elif namespace(node.value):
-                        namespaces.add(target.id)
-                    elif isinstance(node.value, (ast.Attribute, ast.Name)):
-                        aliases[target.id] = resolve(node.value)
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Global):
-            writes = hook in node.names
-        elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
-            writes = node.attr == hook and current_module(node.value)
-        elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store):
-            writes = isinstance(node.slice, ast.Constant) and node.slice.value == hook and namespace(node.value)
-        elif isinstance(node, ast.Call) and resolve(node.func) == 'setattr' and len(node.args) == 3:
-            writes = current_module(node.args[0]) and isinstance(node.args[1], ast.Constant) and node.args[1].value == hook
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and namespace(node.func.value):
-            writes = any(kw.arg == hook for kw in node.keywords) or any(
-                isinstance(item, ast.Constant) and item.value == hook for arg in node.args for item in ast.walk(arg))
-        else:
-            continue
-        if writes:
-            raise AssertionError(f'{module}:{node.lineno} writes module {hook}')
+    NamespaceWrites({hook}, module, module_only=True).visit(tree)
 
 
 def get_operation(row):
     return row['path'], tuple(row['methods'])
 
 
-def walk_registrations(rows):
+def walk_registrations(rows, *, prefix='', mounts=()):
     # FastAPI expands include_router in get_app_routes. Starlette Mount
     # keeps a separate application whose routes can reuse script endpoints.
     for row in rows:
+        row = dict(row, path=prefix + row['path'], mounts=mounts)
         yield row
         route = row['route']
         if isinstance(route, Mount) and hasattr(route.app, 'routes'):
-            for child in walk_registrations(get_app_routes(route.app)):
-                yield dict(child, path=row['path'].rstrip('/') + child['path'])
+            yield from walk_registrations(get_app_routes(route.app), prefix=row['path'].rstrip('/'),
+                                          mounts=(*mounts, id(row)))
 
 
+@lru_cache(maxsize=2048)
 def overlaps_script_path(path, earlier, pattern):
-    """Each current script parameter matches one arbitrary path segment."""
+    """Script variables match one nonempty segment. A path converter may cross slashes."""
     if pattern.fullmatch(path):
         return True
     if '{' not in path:
         return False
-    # A single sample misses crossed patterns such as /api/{section}/special
-    # and /api/status/{task_name}. Compare the fixed segments instead.
     parts = path.split('/')
-    prior = earlier.split('/')
-    if len(parts) != len(prior):
-        return False
-    for segment, other in zip(parts, prior, strict=True):
-        if segment.startswith('{') and segment.endswith('}') and ':' not in segment:
-            continue
-        if '{' in segment:
+    for segment in parts:
+        if '{' in segment and not (segment.startswith('{') and segment.endswith('}') and ':' not in segment):
             raise AssertionError(f'Review new script parameter pattern {path}')
-        if not compile_path(other)[0].fullmatch(segment):
-            return False
-    return True
+
+    # Literal slashes always have to match, even around an empty capture.
+    # Distribute just the extra slashes across the earlier path converters.
+    # Keeping the original converter on each side preserves embedded literals
+    # such as the x in /{a:path}x, and permits empty pieces on either side.
+    extra = path.count('/') - earlier.count('/')
+    if extra < 0:
+        return False
+    converters = compile_path(earlier)[2]
+    tokens = ['{' + name + ':path}' for name, value in converters.items() if isinstance(value, PathConvertor)]
+    for layout in combinations_with_replacement(tokens, extra):
+        expanded = earlier
+        for token in set(layout):
+            expanded = expanded.replace(token, '/'.join([token] * (layout.count(token) + 1)))
+        for part, other in zip(parts, expanded.split('/'), strict=True):
+            if part.startswith('{'):
+                if not other:
+                    break
+            elif not compile_path('/' + other)[0].fullmatch('/' + part):
+                break
+        else:
+            return True
+    return False
 
 
 def check_priority(registered, included):
@@ -140,6 +109,8 @@ def check_priority(registered, included):
         if id(row) in guarded:
             method, = row['methods']
             for earlier, previous_path, regex, is_mount in previous:
+                if id(earlier) in row['mounts']:
+                    continue
                 if not is_mount and method not in earlier['methods']:
                     continue
                 if not overlaps_script_path(route_path, previous_path, regex):
@@ -200,6 +171,9 @@ class RefactorSafetyTests(unittest.TestCase):
             check_module_attributes(module, get_app_source(module))
         check_module_attributes('ok', 'class Proxy:\n    def __getattr__(self, key): pass')
         check_module_attributes('ok', 'setattr(Proxy, "__getattr__", load)')
+        check_module_attributes('ok', 'current_hook = globals().get("__getattr__")')
+        check_module_attributes('ok', 'import sys\ncurrent = sys.modules[__name__]\n'
+                                'def install(current):\n    current.__getattr__ = load')
         for source in ('def __getattr__(key): pass', 'if lazy:\n    __getattr__ = load',
                        'globals()["__getattr__"] = load', 'async def __getattr__(key): pass',
                        'match hooks:\n    case {"get": __getattr__}: pass',
@@ -210,11 +184,45 @@ class RefactorSafetyTests(unittest.TestCase):
                        'from builtins import setattr as put\nimport sys\nput(sys.modules[__name__], "__getattr__", load)',
                        'import sys\nsys.modules[__name__].__dict__["__getattr__"] = load',
                        'import sys\nns = vars(sys.modules[__name__])\nns["__getattr__"] = load',
+                       'import sys\ncurrent = sys.modules[__name__]\n'
+                       'current.__getattr__ = load\ncurrent = Proxy',
+                       'globals().update(**{"__getattr__": load})',
                        'try:\n    __getattr__: object = load\nexcept Exception: pass',
                        'import sys\nsys.modules[__name__].__getattr__ = load',
                        'import sys as system\nsetattr(system.modules[__name__], "__getattr__", load)'):
             with self.subTest(source=source), self.assertRaisesRegex(AssertionError, '__getattr__'):
                 check_module_attributes('split', source)
+
+    def test_module_namespace_mutations_and_reads_obey_scope(self):
+        preamble = 'import sys\ncurrent = sys.modules[__name__]\nns = vars(current)\n'
+        for source in (
+            'ns.get("__getattr__")', 'ns["__getattr__"]', 'ns.update(other="__getattr__")',
+            'name = "__getattr__"\ndef read(name): ns.pop(name)',
+            'name = "__getattr__"\nns.get(name)',
+            'def f(ns, /): ns.pop("__getattr__")',
+            'def f():\n    current = proxy\n    current.__getattr__ = func',
+            'def f():\n    vars().update(__getattr__=func)',
+            'def f(*, current):\n    def inner(): current.__getattr__ = func',
+            'def f():\n    for current in proxies: current.__getattr__ = func',
+            'lambda current: setattr(current, "__getattr__", func)',
+            'class Proxy:\n    ns = {}\n    ns.update(__getattr__=func)',
+        ):
+            with self.subTest(source=source):
+                check_module_attributes('reader', preamble + source)
+        for source in (
+            'ns.pop("__getattr__")', 'ns.setdefault("__getattr__", func)',
+            'name = "__getattr__"\nkey = name\nns[key] = func',
+            'name = "__getattr__"\nns.update([(name, func)])',
+            'ns.__setitem__("__getattr__", func)', 'ns.__delitem__("__getattr__")',
+            'del ns["__getattr__"]', 'ns |= {"__getattr__": func}',
+            'ns.update(dict(__getattr__=func))', 'ns.update({**{"__getattr__": func}})',
+            'ns.update([("__getattr__", func)])', 'write = ns.update\nwrite(__getattr__=func)',
+            'vars().update(__getattr__=func)', 'locals()["__getattr__"] = func',
+            'class Proxy:\n    current = other\n    def run(self): current.__getattr__ = func',
+            'def f():\n    def inner(): current.__getattr__ = func',
+        ):
+            with self.subTest(source=source), self.assertRaisesRegex(AssertionError, '__getattr__'):
+                check_module_attributes('writer', preamble + source)
 
     def test_script_json_route_survives_registration(self):
         import app
@@ -258,6 +266,33 @@ class RefactorSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'shadowed.*uploads/select'):
             check_script_routes(direct, [catch_all, *registered])
 
+    def test_path_converter_overlap_agrees_with_starlette(self):
+        # For each positive pair the witness is accepted by both regexes.
+        # Negative pairs have incompatible literals or slash counts.
+        for script, earlier, witness, expected in (
+            ('/special', '/{prefix:path}/special', '/special', False),
+            ('//special', '/{prefix:path}/special', '//special', True),
+            ('/api/', '/api/{rest:path}', '/api/', True),
+            ('/api', '/api/{rest:path}', '/api', False),
+            ('/{id}', '/{prefix:path}/special', '/special', False),
+            ('/api/{id}', '/api//{rest:path}', '/api/a', False),
+            ('/api/{id}', '/api/', '/api/a', False),
+            ('/api/status/{id}', '/{prefix:path}/special', '/api/status/special', True),
+            ('/api/status/{id}', '/{a:path}x', '/api/status/x', True),
+            ('/api/status/{id}', '/a{a:path}x', '/api/status/box', True),
+            ('/api/status/{id}', '/b{a:path}x', '/api/status/box', False),
+            ('/api/{id}/end', '/{a:path}x', '/api/a/end', False),
+            ('/api/{id}/end', '/{a:path}d', '/api/a/end', True),
+            ('/api/{id}/end', '/api/x{a:path}/end', '/api/x/end', True),
+            ('/api/status/{id}/end', '/{a:path}/{b:path}x/end', '/api/status/x/end', True),
+            ('/api/status/{id}/end', '/{a:path}t{b:path}x/end', '/api/status/x/end', True),
+        ):
+            with self.subTest(script=script, earlier=earlier):
+                pattern = compile_path(earlier)[0]
+                self.assertIsNotNone(compile_path(script)[0].fullmatch(witness))
+                self.assertEqual(expected, bool(pattern.fullmatch(witness)))
+                self.assertEqual(expected, overlaps_script_path(script, earlier, pattern))
+
     def test_nested_routers_mounts_and_narrower_paths(self):
         from routers import script
 
@@ -285,6 +320,14 @@ class RefactorSafetyTests(unittest.TestCase):
             plain.add_api_route(path, lambda: None, methods=['GET'])
             with self.subTest(path=path), self.assertRaisesRegex(AssertionError, 'shadowed.*status'):
                 check_script_routes(direct, [*get_app_routes(plain), *registered])
+        plain = APIRouter()
+        plain.add_api_route('/{prefix:path}/special', lambda: None, methods=['GET'])
+        with self.assertRaisesRegex(AssertionError, 'shadowed'):
+            check_script_routes(direct, [*get_app_routes(plain), *registered])
+        for path in ('/other/{prefix:path}/special', '/{prefix:int}/status/special'):
+            plain = APIRouter()
+            plain.add_api_route(path, lambda: None, methods=['GET'])
+            check_script_routes(direct, [*get_app_routes(plain), *registered])
         parent = FastAPI()
         parent.mount('/api/uploads', FastAPI())
         with self.assertRaisesRegex(AssertionError, 'shadowed.*uploads'):
@@ -294,6 +337,24 @@ class RefactorSafetyTests(unittest.TestCase):
         application.mount('/elsewhere', other)
         with self.assertRaisesRegex(AssertionError, 'app .*lost ScriptJSONRoute'):
             check_script_routes(direct, get_app_routes(application))
+        mounted = FastAPI()
+        child = FastAPI()
+        child.include_router(nested)
+        mounted.mount('/', child)
+        check_script_routes(direct, get_app_routes(mounted))
+        outer = FastAPI()
+        outer.mount('/', mounted)
+        check_script_routes(direct, get_app_routes(outer))
+        # An unrelated earlier mount still intercepts the request.
+        sibling = FastAPI()
+        sibling.mount('/api/status', FastAPI())
+        sibling.mount('/', mounted)
+        with self.assertRaisesRegex(AssertionError, 'shadowed.*status'):
+            check_script_routes(direct, get_app_routes(sibling))
+        embedded = APIRouter()
+        embedded.add_api_route('/{a:path}x', lambda: None, methods=['GET'])
+        with self.assertRaisesRegex(AssertionError, 'shadowed'):
+            check_script_routes(direct, [*get_app_routes(embedded), *registered])
 
     def test_route_subclasses_must_preserve_the_depth_check(self):
         from core import ScriptJSONRoute

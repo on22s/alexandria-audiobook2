@@ -10687,6 +10687,7 @@
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_inert_duplicates_do_not_count_as_scripts"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_missing_or_reversed_markers_are_never_offsets"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_only_canonical_classic_tags_can_make_up_the_block"
+    , "tests.test_frontend_source_helper.FrontendSourceTests.test_raw_text_with_native_scripting_and_legacy_parser"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_split_preserves_bytes_scope_and_order"
   ]
   , "test_full_sequence_scoring": [
@@ -20472,6 +20473,7 @@
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_inverse_wait_does_not_touch_the_lock_or_leak_to_another_thread"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_reject_extra_state_bindings_and_imports"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_same_lock_cannot_wait_again_even_under_an_alias"
+    , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_shared_table_borrows_and_local_shadows"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_state_owners_and_switch_calls"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_switch_requires_explicit_false"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_tries_remain_held_through_cleanup_and_unwind_on_failure"
@@ -20479,15 +20481,19 @@
   , "test_refactor_patch_helpers": [
     "tests.test_refactor_patch_helpers.PatchFamilyTests.test_closures_and_methods_resolve_late_aliases_but_decorators_run_earlier"
     , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_explicit_modules_and_absent_target"
+    , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_inner_bindings_keep_the_outer_patch_visible"
     , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_keyword_and_mixed_calls_respect_local_aliases"
     , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_module_alias_and_class_method_reader"
     , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_one_mock_reaches_all_loaded_readers_and_restores_on_error"
     , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_reexport_does_not_keep_a_patch_alive"
+    , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_shadowed_names_do_not_create_dead_facade_patches"
   ]
   , "test_refactor_safety_guards": [
     "tests.test_refactor_safety_guards.RefactorSafetyTests.test_exact_take_modules"
+    , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_module_namespace_mutations_and_reads_obey_scope"
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_nested_routers_mounts_and_narrower_paths"
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_no_dynamic_module_attributes_in_the_take_walk"
+    , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_path_converter_overlap_agrees_with_starlette"
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_route_subclasses_must_preserve_the_depth_check"
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_script_json_route_survives_registration"
   ]

@@ -117,3 +117,56 @@ class PatchFamilyTests(unittest.TestCase):
                  'p.multiple(root, **{"helper": DEFAULT, "create": True})\n')
         self.assertEqual([(5, 'helper'), (7, 'helper'), (10, 'helper'), (18, 'helper')],
                          find_dead_patches('routers.script', source, tests))
+        preamble = 'from unittest.mock import patch\nimport routers.script as root\n'
+        for shadow in (
+            'def f():\n    with other() as root:\n        patch.object(root, "helper")',
+            'def f():\n    for root in others:\n        patch.object(root, "helper")',
+            'def f(): return [patch.object(root, "helper") for root in others]',
+            'def f(patch):\n    patch.object(root, "helper")',
+            'def root(): pass\ndef f(): patch.object(root, "helper")',
+        ):
+            with self.subTest(shadow=shadow):
+                self.assertEqual([], find_dead_patches('routers.script', source, preamble + shadow))
+
+    def test_shadowed_names_do_not_create_dead_facade_patches(self):
+        source = 'from worker import helper'
+        preamble = 'import routers.script as root\nfrom unittest.mock import patch\n'
+        for shadow in (
+            'async def f():\n    async with other() as root: patch.object(root, "helper")',
+            'async def f():\n    async for root in rows: patch.object(root, "helper")',
+            'async def root(): pass\npatch.object(root, "helper")',
+            'class root: pass\npatch.object(root, "helper")',
+            'def f(*, patch): patch.object(root, "helper")',
+            'def f(root, /): patch.object(root, "helper")',
+            'try: work()\nexcept Exception as root: patch.object(root, "helper")',
+            'try: work()\nexcept Exception as patch: patch.object(root, "helper")',
+            'a, root = other()\npatch.object(root, "helper")',
+            'a, root = first, second\npatch.object(root, "helper")',
+            'import unrelated as lib\nlib.patch.object(root, "helper")',
+            'with other() as (a, root): patch.object(root, "helper")',
+            'for _, root in rows: patch.object(root, "helper")',
+            'def f():\n    import unrelated as patch\n    patch.object(root, "helper")',
+            'lambda patch: patch.object(root, "helper")',
+            'lambda root: patch.object(root, "helper")',
+            '{patch.object(root, "helper") for root in rows}',
+            '{x: patch.object(root, "helper") for x, root in rows}',
+            '(patch.object(root, "helper") for root in rows)',
+            '[x for x in rows for root in x if patch.object(root, "helper")]',
+        ):
+            with self.subTest(shadow=shadow):
+                self.assertEqual([], find_dead_patches('routers.script', source, preamble + shadow))
+
+    def test_inner_bindings_keep_the_outer_patch_visible(self):
+        source = 'from worker import helper'
+        tests = ('import routers.script as root\n'
+                 'from unittest.mock import patch\n'
+                 '[patch.object(root, "helper") for root in patch.object(root, "helper")]\n'
+                 'lambda root: patch.object(root, "helper")\n'
+                 'patch.object(root, "helper")\n'
+                 'a, other = root, sample\n'
+                 'patch.object(**{"target": a, "attribute": "helper"})\n'
+                 '@patch.object(root, "helper")\n'
+                 'def root(): pass\n'
+                 'patch.object(root, "helper")\n')
+        self.assertEqual([(3, 'helper'), (5, 'helper'), (7, 'helper'), (8, 'helper')],
+                         find_dead_patches('routers.script', source, tests))
