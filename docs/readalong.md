@@ -354,8 +354,8 @@ Sentence boundaries use text heuristics rather than semantic sentence
 recognition. Terminal-acronym policy (#1872): a capital dotted acronym of
 two or more letters (`U.S.`, `U.K.`) ends its sentence only when the next
 word is on a short, closed list of sentence starters (pronouns, articles,
-`This`/`There`, `But`/`And`/`So`/`Then`/`When`, ... — `_SENTENCE_STARTERS`
-in `app/qwen_align.py`), so `He lives in the U.S. He works there.` gives
+`This`/`There`, `But`/`And`/`So`/`Then`/`When`, and the rest of `_SENTENCE_STARTERS`
+in `app/linia_sentence_boundaries.py`), so `He lives in the U.S. He works there.` gives
 two spans while `The U.S. Army marched.` stays one. Single initials
 (`J. Smith`), lowercase forms (`e.g.`) and listed abbreviations (`Dr.`)
 never end a sentence this way. The list is conservative: an acronym
