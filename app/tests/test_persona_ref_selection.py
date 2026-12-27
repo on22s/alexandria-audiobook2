@@ -127,7 +127,7 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
 
     def test_basic_generation_needs_a_whole_reference_unless_recovering(self):
         with tempfile.TemporaryDirectory() as tmp:
-            script = [{"speaker": "ALICE", "text": "12.5"}]
+            script = [{"speaker": "ALICE", "text": word} for word in ("12.5", "hello", "1234567890")]
             saved = {"ALICE": {"description": "Calm voice.", "ref_text": "Saved line."}}
             book, voices = Path(tmp, "annotated_script.json"), Path(tmp, "voice_config.json")
             book.write_text(json.dumps(script))
@@ -556,7 +556,7 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
     def test_no_space_fallback_does_not_keep_a_partial_number_or_name(self):
         prefix = "灯" * 124 + "，"
-        for token in ("12.5", "Mr.Smith"):
+        for token in ("12.5", "Mr.Smith", "1234567890", "hello", "Привет", "κόσμος"):
             with self.subTest(token=token):
                 self.assertEqual([prefix], validation.get_ref_choice_candidates([prefix + token]))
                 self.assertEqual("Wait", validation.get_bounded_sample("Wait\t" + token, 8))
@@ -567,10 +567,12 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
     def test_spoken_cut_keeps_only_the_prefix_before_a_partial_dotted_token(self):
         prefix = "灯" * 124
         self.assertEqual(496, validation.get_spoken_length(prefix))
-        for suffix in ("12.59公里。", "Mr.Smith到了。", "U.S.A.到了。"):
+        for suffix in ("12.59公里。", "Mr.Smith到了。", "U.S.A.到了。", "hello到了。", "1234567890到了。"):
             with self.subTest(suffix=suffix):
-                line = prefix + suffix + "x" * 300
-                self.assertEqual([prefix], validation.get_ref_choice_candidates([line]))
+                for tail in ("", "x" * 300):
+                    self.assertEqual([prefix], validation.get_ref_choice_candidates([prefix + suffix + tail]))
+        complete = prefix + "cafe\u0301"
+        self.assertEqual([complete], validation.get_ref_choice_candidates([complete + "到了。"]))
 
     def test_abbreviations_and_continuing_ellipses_do_not_end_a_sentence(self):
         for partial, following in (("Raise the U.S.A.", "flag."), ("Ask Mr.", "Smith for it."),
@@ -624,6 +626,8 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
     def test_cut_next_to_an_ellipsis_keeps_all_or_none_of_the_dots(self):
         self.assertEqual("I think", validation.get_bounded_sample("I think...we should leave.", len("I think...w")))
+        self.assertEqual("I think", validation.get_bounded_sample("I think...”) Then go.", len("I think...”")))
+        self.assertEqual("Wait...", validation.get_bounded_sample("Wait...12345", len("Wait...1")))
         for prefix in ("灯" * 7, "Wait"):
             for offset in range(5):
                 with self.subTest(prefix=prefix, offset=offset):
@@ -633,7 +637,8 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
     def test_numbered_preview_and_saved_reference_stop_before_the_dotted_token(self):
         prefix = "灯" * 124
-        for token in ("12.59", "１２.５９", "１２．５９", "-12.59", "+12.59", "1,234.56",
+        for token in ("hello", "Привет", "κόσμος", "1234567890", "１２３４５６７８９０",
+                      "12.59", "１２.５９", "１２．５９", "-12.59", "+12.59", "1,234.56",
                       "Dr.O’Neil", "$12.59", "€1,234.56", "well-known",
                       "€1\u00a0234.56", "€1\u2009234,56", "€1\u202f234,56"):
             with self.subTest(token=token), tempfile.TemporaryDirectory() as tmp:
@@ -905,9 +910,16 @@ class PersonaRefCandidateRules(unittest.TestCase):
     @example("...", " " * 300)
     @example("…", " " * 300)
     @example(" ...", " ")
+    @example("...”)", " " * 300)
+    @example("…”)", " " * 300)
     def test_word_fallback_does_not_restore_a_continuing_ellipsis(self, ending, gap):
         partial = "I think" + ending
         line = partial + gap + "we should leave."
+        end_of_ellipsis = len(partial.rstrip('"”)'))
+        for limit in range(end_of_ellipsis, len(partial)):
+            self.assertEqual(["I think"], validation.get_design_text_candidates([line], 1, limit))
+            self.assertEqual(["I think"], validation.get_design_text_candidates(
+                [partial + gap + "Then she left."], 1, limit))
         for limit in (len(partial), len(partial) + 2, len(partial + gap) + 1):
             self.assertEqual(["I think"], validation.get_design_text_candidates([line], 1, limit))
             self.assertEqual([partial], validation.get_design_text_candidates(
@@ -919,10 +931,19 @@ class PersonaRefCandidateRules(unittest.TestCase):
     @given(st.one_of(
         st.lists(st.text(alphabet="aBéñ0123456789", min_size=1, max_size=10),
                  min_size=2, max_size=4).map(".".join),
+        st.text(alphabet="0123456789０１２３４５６７８９aBéñΔωЖяＸＹ", min_size=2, max_size=12),
         st.from_regex(r"[-+−＋－]?[$€£¥]?[0-9０-９]{1,3}"
                       r"([,，\u00a0\u2007\u2009\u202f][0-9０-９]{3}){0,2}[.．][0-9０-９]{2}",
                       fullmatch=True)))
     @example("12.59")
+    @example("1234567890")
+    @example("１２３４５６７８９０")
+    @example("hello")
+    @example("Привет")
+    @example("κόσμος")
+    @example("cafe\u0301teria")
+    @example("ab123xy")
+    @example("ＡＢＣＤＥＦ")
     @example("Mr.Smith")
     @example(".59")
     @example("U.S.A.")
@@ -959,7 +980,7 @@ class PersonaRefCandidateRules(unittest.TestCase):
     @example("Ｄｒ．Ｏ＇Ｎｅｉｌ")
     @example("x" * 300 + ".net")
     def test_fallback_avoids_every_internal_cut_in_a_dotted_token(self, token):
-        for prefix in ("", "灯" * 5, "Wait\t"):
+        for prefix in ("", "灯" * 5, "灯ʼ", "カナ", "ｶﾅ", "한글", "Wait\t"):
             text = prefix + token + "到了。"
             for offset in range(1, len(token)):
                 self.assertEqual(prefix.rstrip(), validation.get_bounded_sample(text, len(prefix) + offset), offset)
@@ -975,6 +996,7 @@ class PersonaRefCandidateRules(unittest.TestCase):
 
     @given(st.sampled_from(["灯", "か", "カ", "한"]), st.integers(1, 499))
     @example("灯", 216)
+    @example("한", 216)
     def test_dense_prefix_before_punctuation_fills_but_never_exceeds_the_budget(self, letter, count):
         line = letter * count + "。" * (500 - count)
         # Each letter costs four units. Only the remaining units can hold punctuation.
@@ -992,6 +1014,7 @@ class PersonaRefCandidateRules(unittest.TestCase):
         st.integers(60, 500),
     )
     @example(["Hi.", "No."], 12, 500)
+    @example(["x" * 700], 12, 500)
     @example(["Sentence forty characters long right now."] * 15, 12, 500)
     @example([f"Lantern {chr(65 + index)} is lit, so keep the gate shut." for index in range(26)],
              12, 500)
@@ -1007,9 +1030,11 @@ class PersonaRefCandidateRules(unittest.TestCase):
             self.assertLessEqual({text for text in clean if is_target(text)}, set(candidates))
         self.assertLessEqual(len(candidates), validation.REF_CANDIDATES_MAX)
         self.assertEqual(len(candidates), len(set(candidates)))
-        self.assertEqual(bool(candidates), any(line.strip() for line in lines))
-        pieces = [validation._get_bounded_passage(line.strip(), low, high)
-                  for line in lines if line.strip()]
+        # All nonblank fixtures have a complete prefix except an oversized single word.
+        usable = [line.strip() for line in lines if line.strip()
+                  and not (line.isascii() and line.isalnum() and len(line) > high)]
+        self.assertEqual(bool(candidates), bool(usable))
+        pieces = [validation._get_bounded_passage(line, low, high) for line in usable]
         for number, text in enumerate(candidates, 1):
             self.assertLessEqual(len(text), high)
             self.assertLessEqual(validation.get_spoken_length(text), max(500, 4 * low))

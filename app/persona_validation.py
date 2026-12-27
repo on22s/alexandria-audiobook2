@@ -104,10 +104,12 @@ _REFERENCE_LOOKAHEAD = 256
 
 
 def _is_reference_token_char(char):
-    # Fullwidth letters and digits can belong to a word beside unspaced Han text.
     # The modifier letter apostrophe (U+02BC) acts as a joiner here.
-    return (char != "ʼ" and (char.isalnum() or unicodedata.category(char).startswith("M"))
-            and (not is_unspaced_char(char) or unicodedata.east_asian_width(char) == "F"))
+    if char == "ʼ" or (is_unspaced_char(char) and unicodedata.east_asian_width(char) != "F"):
+        return False
+    # Han, kana and Hangul can fill the budget character by character.
+    # Other letters and digits, including fullwidth forms, count as one unit.
+    return _count_speech_units(char) == 1 or unicodedata.category(char).startswith("M")
 
 
 def _is_reference_joiner(text, index):
@@ -130,30 +132,24 @@ def _is_number_prefix(char):
 
 
 def _get_reference_word_cut(text, limit):
-    """Keep a compound word or a formatted number whole at any internal cut."""
+    """Back up to the start of a word or number that crosses the cut."""
     prefix = text[:limit]
     if prefix.endswith(".") and text[limit] == ".":
         return prefix.rstrip(".").rstrip()
 
     start = limit
-    joined = False
-    if (_is_reference_token_char(text[limit]) or text[limit] in _TOKEN_POINTS
-            or _is_reference_joiner(text, limit)):
+    # The next character can continue the token directly or through a joiner.
+    # A final period can also belong to an abbreviation such as U.S.A.
+    continues = _is_reference_token_char(text[limit]) or _is_reference_joiner(text, limit)
+    if continues or text[limit] in _TOKEN_POINTS:
         while start:
             if prefix.endswith("..", 0, start):
                 return prefix[:start]
             if _is_reference_joiner(text, start - 1):
-                joined = True
+                continues = True
             elif not _is_reference_token_char(text[start - 1]):
                 break
             start -= 1
-
-        # A cut in the first segment can precede the first joiner.
-        if not joined:
-            right = limit
-            while right < len(text) and _is_reference_token_char(text[right]):
-                right += 1
-            joined = _is_reference_joiner(text, right)
 
     # A cut can also separate the sign from the currency symbol or first digit.
     if start and _is_number_prefix(text[start - 1]):
@@ -165,9 +161,9 @@ def _get_reference_word_cut(text, limit):
         if number < len(text) and text[number].isdecimal():
             while start and _is_number_prefix(text[start - 1]):
                 start -= 1
-            joined = True
+            continues = True
     # A grouping space between words is an ordinary word break.
-    if joined or (start and text[start - 1].isspace()):
+    if (continues and start < limit) or (start and text[start - 1].isspace()):
         return prefix[:start].rstrip()
     return prefix.rsplit(" ", 1)[0].rstrip()
 
@@ -185,14 +181,15 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     window = text[:max_chars + _REFERENCE_LOOKAHEAD]
     sentence_ends = None
     boundary = None
-    continuing_ellipsis = None
+    rejected_ellipsis = None
     for match in _REFERENCE_END.finditer(prefix):
         end = match.end()
         if match["stop"]:
             if match["stop"].endswith(("..", "…")):
                 following = _NEXT_NONSPACE.search(text, end)
-                if following and following[0].islower():
-                    continuing_ellipsis = (match.start("stop"), end)
+                # A closer outside the cut means the punctuation does not fit.
+                if text[end] in CLOSERS or (following and following[0].islower()):
+                    rejected_ellipsis = (match.start("stop"), end)
                     continue
             if not text[end].isspace():
                 continue
@@ -206,8 +203,8 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
     if boundary is not None:
         return prefix[:boundary]
     sample = _get_reference_word_cut(text, max_chars)
-    if continuing_ellipsis is not None:
-        start, end = continuing_ellipsis
+    if rejected_ellipsis is not None:
+        start, end = rejected_ellipsis
         # At the mark itself a space-based cut can also lose the word before it.
         if len(sample) <= end:
             return prefix[:start].rstrip()
