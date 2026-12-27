@@ -62,16 +62,8 @@ _APOSTROPHE_GROUPED_AMOUNT = re.compile(_APOSTROPHE_GROUPED_DIGITS)
 _MINOR_CURRENCY_UNITS = {'cent': 'cent', 'cents': 'cent', 'penny': 'penny', 'pence': 'penny'}
 _CURRENCY_SIGNS = ('$', '£', '€')
 _NEGATIVE_AMOUNT_SIGNS = '-−－﹣'
-_POSITIVE_AMOUNT_SIGNS = '+＋﹢'
-_AMOUNT_SIGNS = _NEGATIVE_AMOUNT_SIGNS + _POSITIVE_AMOUNT_SIGNS
+_AMOUNT_SIGNS = _NEGATIVE_AMOUNT_SIGNS + '+＋﹢'
 _INEXACT_AMOUNT_SIGNS = '±∓~≈≃≅≤≥<>'
-_INEXACT_QUALIFIER_SIGNS = _INEXACT_AMOUNT_SIGNS + '+'
-_APPROXIMATE_AMOUNT_WORDS = frozenset(
-    ('about', 'approx', 'approximately', 'around', 'roughly', 'circa', 'nearly', 'almost', 'over', 'under'))
-_AMOUNT_BOUND = re.compile(
-    rf'(?<!\w)(?ai:(?:no{_AMOUNT_SPACE}+)?(?:more|less|greater){_AMOUNT_SPACE}+than'
-    rf'|up{_AMOUNT_SPACE}+to|at{_AMOUNT_SPACE}+(?:least|most))\Z')
-_AMOUNT_CLAUSE_BREAK = re.compile(r'[;!?；！？。\r\n\u2028\u2029]|[:：]\s')
 # Keep even a long run of attached initials together. Across spaces, only
 # scan the two or three initials that can spell a known currency code.
 _DOLLAR_PREFIX = re.compile(rf'(?<![\w.])((?:(?:[^\W_]\.)+|(?:[^\W_]\.{_AMOUNT_SPACE}*){{1,2}})'
@@ -558,94 +550,28 @@ def _is_currency_conflict(expected, observed):
     return not ('$' in (expected, observed) and expected.endswith('$') and observed.endswith('$'))
 
 
-def _has_amount_clause_break(gap):
-    gap = gap.lstrip(_AMOUNT_SIGNS + _INEXACT_AMOUNT_SIGNS)
-    return bool(_AMOUNT_CLAUSE_BREAK.search(gap) or (len(gap) > 1 and gap[0] in '.,' and gap[1].isspace()))
-
-
-def _get_amount_qualifier(side, index):
-    """Keep signs on either side of the currency symbol or a country code."""
-    first = side.prefixes.get(index, (index, None))[0]
-    prior = _get_boundary_before_cues(side, first) - 1
-    end = side.rows[prior][2] if prior >= 0 else 0
-    prefix = side.text[end:side.rows[index][1]].rstrip(_AMOUNT_SPACES)
-    inexact = next((char for char in prefix if char in _INEXACT_AMOUNT_SIGNS), '')
-    after = side.text[side.rows[index][2]:side.rows[index][2] + 1]
-    if after and after in _INEXACT_AMOUNT_SIGNS:
-        return after
-    if inexact:
-        return inexact
-    sign_word = side.rows[prior][0] if prior >= 0 else ''
-    has_spoken_sign = sign_word in ('minus', 'negative', 'plus', 'positive')
-    qualifier_end = _get_boundary_before_cues(side, prior) - 1 if has_spoken_sign else prior
-    qualifier = ''
-    if qualifier_end >= 0:
-        word = side.rows[qualifier_end][0]
-        if word in _APPROXIMATE_AMOUNT_WORDS:
-            qualifier = word + ' '
-        else:
-            first_word = qualifier_end
-            for _ in range(2):
-                first_word = max(0, _get_boundary_before_cues(side, first_word) - 1)
-            start = side.rows[first_word][1]
-            stop = side.rows[qualifier_end][2]
-            bound = _AMOUNT_BOUND.search(side.text[start:stop])
-            if bound:
-                qualifier = ' '.join(bound[0].lower().split()) + ' '
-    # A hyphen between amounts is a range separator. Conflicting signs
-    # around the same code, as in "-CAD +$5", cannot establish a swap.
-    if prior >= 0 and side.rows[prior][0].isnumeric():
-        prefix = prefix.lstrip(_AMOUNT_SPACES).removeprefix('-')
-    signs = {char in _NEGATIVE_AMOUNT_SIGNS for char in prefix if char in _AMOUNT_SIGNS}
-    if has_spoken_sign:
-        signs.add(sign_word in ('minus', 'negative'))
-    if after and after in _AMOUNT_SIGNS:
-        # In "5-CAD $6" the dash joins two amounts.
-        following = index + 1
-        while following < len(side.rows) and (side.notes[following] or following in side.code_indices):
-            following += 1
-        if (following == len(side.rows) or not _is_amount_start(side.rows, following)
-                or _has_amount_clause_break(side.text[side.rows[index][2] + 1:side.rows[following][1]])):
-            if after in _POSITIVE_AMOUNT_SIGNS:
-                # A postfix plus can mean a lower bound.
-                return '+'
-            signs.add(after in _NEGATIVE_AMOUNT_SIGNS)
-    if len(signs) > 1:
-        return '±'
-    return qualifier + ('-' if True in signs else '')
-
-
-def _get_adjacent_amount_parts(side, index, step):
-    """Keep the numeric continuation and its minor unit, if any."""
-    parts = []
-    unit = None
-    pos = index + step
-    while 0 <= pos < len(side.rows):
-        word = side.rows[pos][0]
-        if (pos in side.code_indices or side.notes[pos] or word in _APPROXIMATE_AMOUNT_WORDS
-                or word in ('to', 'through', 'thru', 'and', 'a', 'plus', 'minus', 'negative', 'positive')):
-            pos += step
+def _get_observed_minor_unit(side, index):
+    """Keep an explicit denomination such as cents or pence with its symbol."""
+    first, after, _ = side.suffixes.get(index, (index, index + 1, None))
+    end = side.rows[after - 1][2]
+    if after - first > 1 and side.text.startswith('.', end):
+        end += 1  # Final period of a dotted code such as C.A.D.
+    for pos in range(after, len(side.rows)):
+        if side.notes[pos]:
             continue
-        first, last = sorted((index, pos))
-        end, start = side.rows[first][2], side.rows[last][1]
+        word, start, stop = side.rows[pos]
         gap = side.text[end:start]
-        if _has_amount_clause_break(gap):
+        if gap.strip(_AMOUNT_SPACES) and not (len(gap) == 1 and gap in _AMOUNT_SEPARATORS):
             break
-        if not _is_amount_start(side.rows, pos):
-            if parts and step == 1:
-                unit = _MINOR_CURRENCY_UNITS.get(word)
-            break
-        signs = _get_signed_range_signs(side.text[end - 1:start + 1])
-        qualifier = _get_amount_qualifier(side, pos)
-        separator = gap if len(gap) == 1 and gap in _AMOUNT_SEPARATORS else ''
-        parts.append((word, separator, signs, qualifier))
-        index = pos
-        pos += step
-    return parts, unit
+        if word not in ('and', 'plus') and not _is_amount_start(side.rows, pos):
+            return _MINOR_CURRENCY_UNITS.get(word)
+        end = stop
+    return None
 
 
 def _get_currency_symbol_conflicts(expected, heard, left, right, start):
-    # Inspect the signs attached to amounts the word alignment already matched.
+    # The aligned token anchors the position. Only the currency identifies
+    # the swap, regardless of how either recognizer qualifies the amount.
     for i in range(left, right):
         j = start + i - left
         if not _is_amount_start(expected.rows, i) or not _is_amount_start(heard.rows, j):
@@ -653,7 +579,7 @@ def _get_currency_symbol_conflicts(expected, heard, left, right, start):
         expected_sign = _get_currency_symbol(expected, i)
         heard_sign = _get_currency_symbol(heard, j)
         if _is_currency_conflict(expected_sign, heard_sign):
-            yield i, j, _get_amount_qualifier(expected, i) + expected_sign, _get_amount_qualifier(heard, j) + heard_sign
+            yield i, j, expected_sign, heard_sign
 
 
 def _get_spoken_currency_symbol(unit, name):
@@ -674,12 +600,15 @@ def _get_reading_opcodes(wanted, observed, expected, heard):
         wanted = _get_reading_keys(wanted, expected)
         observed = _get_reading_keys(observed, heard)
     for kind, left, right, start, end in get_speech_token_opcodes(wanted, observed):
-        # A silent cue opposite extra words is not a spoken replacement.
+        # A silent cue opposite extra words is not a spoken replacement. One or two
+        # words, or a repeated sound, can be the cue itself: "(laughs)" as "ha ha ha".
         if kind == 'replace':
             source_cue = all(expected.notes[left:right])
             heard_cue = all(heard.notes[start:end])
-            if (source_cue and not heard_cue
-                    or heard_cue and _CURRENCY_UNITS.intersection(wanted[left:right])):
+            written = {wanted[i] for i in range(left, right) if not expected.notes[i]}
+            spoken = {observed[i] for i in range(start, end) if not heard.notes[i]}
+            if (source_cue and (len(spoken) >= _REPEATED_PHRASE_MIN_WORDS or _CURRENCY_UNITS & spoken)
+                    or heard_cue and _CURRENCY_UNITS & written and written <= _CURRENCY_UNIT_WORDS):
                 yield 'delete', left, right, start, start, source_cue
                 yield 'insert', right, right, start, end, heard_cue
                 continue
@@ -786,9 +715,15 @@ def _get_currency_reading(words, symbol_side, index, unit_side, first, last,
             named_dollar = prefixes.get(amount, (None, None))[1]
             if named_dollar and (not name or named_dollar == name):
                 return reading, None
+            # A name outside the table, or the code read out, cannot prove another
+            # currency: "J$5" is read "5 Jamaican dollars" or "J 5 dollars".
+            code = [rows[i][0] for i in range(prefixes.get(amount, (amount,))[0], amount) if not symbol_notes[i]]
+            spoken_code = [row[0] for row in unit_rows[max(0, begin - len(code)):begin]]
+            if not split and (name not in _DOLLAR_NAMES if name else code and code == spoken_code):
+                return 'unknown_currency_prefix', None
             return 'unverified_dollar_qualifier', None
         # Only ASR may omit the qualifier when writing a bare dollar sign.
-        elif not name or (not from_transcript and name in _DOLLAR_NAMES):
+        elif not name or (not from_transcript and (name in _DOLLAR_NAMES or name == 'american')):
             return reading, None
     if symbol in ('£', '€') and symbol == spoken_sign:
         return reading, None
@@ -1167,15 +1102,6 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
                 ensure_block_capacity()
                 written_amount, heard_amount = written + wanted[i], spoken_sign + observed[j]
                 reasons = []
-                wanted_parts, wanted_unit = _get_adjacent_amount_parts(authored, i, 1)
-                heard_parts, heard_unit = _get_adjacent_amount_parts(heard, j, 1)
-                # A full currency swap can change the minor unit. Compare the
-                # units from the two recognizers when confirming that swap.
-                if (written[0] in _INEXACT_QUALIFIER_SIGNS or spoken_sign[0] in _INEXACT_QUALIFIER_SIGNS
-                        or wanted_parts != heard_parts or bool(wanted_unit) != bool(heard_unit)
-                        or _get_adjacent_amount_parts(authored, i, -1)
-                        != _get_adjacent_amount_parts(heard, j, -1)):
-                    reasons.append('numeric_normalization')
                 stop = i + 1
                 while stop < len(wanted) and (authored.notes[stop] or _is_amount_start(authored.rows, stop)):
                     stop += 1
@@ -1186,6 +1112,7 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
                     observed=heard_amount[:MAX_SNIPPET], expected_tokens=[written_amount],
                     observed_tokens=[heard_amount], transcript_repetition=False,
                     ambiguity=reasons, internal_defect='currency_symbol_mismatch')
+                heard_unit = _get_observed_minor_unit(heard, j)
                 if heard_unit:
                     block['observed_currency_minor_unit'] = heard_unit
                 blocks.append(block)
@@ -1341,8 +1268,12 @@ def get_corroborated_regions(primary, confirmation):
     for region in get_material_regions(primary):
         if region in other:
             first = region['expected_from']
-            if region['kind'] != 'replace' or primary_units.get(first) == confirmation_units.get(first):
-                corroborated.append(region)
+            # A missing minor unit says nothing about currency identity.
+            # Two explicit but different denominations contradict each other.
+            if (region['kind'] == 'replace' and first in primary_units and first in confirmation_units
+                    and primary_units[first] != confirmation_units[first]):
+                continue
+            corroborated.append(region)
             continue
         if region['kind'] != 'insert':
             continue

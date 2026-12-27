@@ -193,24 +193,26 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
                     self.assertEqual('review', report['status'])
                     self.assertFalse(report.get('corroborated_regions'))
 
-    def test_confirmation_keeps_ambiguous_symbol_pairs_at_review(self):
+    def test_confirmation_uses_currency_and_position_independently_of_amount_bounds(self):
         if not is_close_owned_cpu_asr_supported():
             return
         line = 'The broker earned {} at the market that afternoon.'
-        for amount, first, second in (
-            ('£5', 'CAD +$5', 'AUD +$5'),
-            ('£5', 'CLP $5', 'ARS $5'),
-            ('£5', '$5 CAD', '$5 USD'),
-            ('£5', '€5 and 25 cents', '€5 and 50 cents'),
-            ('£5', '±€5', '€5'),
-            ('£5', 'approximately €5', '€5'),
-            ('£5 to £6', '€5 to €-6', '€5 to €+6'),
+        for amount, first, second, count in (
+            ('£5', 'CAD +$5', 'AUD +$5', 0),
+            ('£5', 'CLP $5', 'ARS $5', 0),
+            ('£5', '$5 CAD', '$5 USD', 0),
+            ('£5', '€5 and 25 cents', '€5 and 50 cents', 1),
+            ('£5', '±€5', '€5', 1),
+            ('£5', 'approximately €5', '€5', 1),
+            ('£5', 'not more than €5', 'more than €5', 1),
+            ('£5 to £6', '€5 to €-6', '€5 to €+6', 2),
+            ('£5 to £6', '€5 to CAD $6', '€5 to AUD $6', 1),
         ):
             for primary, confirmation in ((first, second), (second, first)):
                 with self.subTest(amount=amount, primary=primary, confirmation=confirmation):
                     report = self.run_case(line.format(primary), line.format(confirmation), text=line.format(amount))
-                    self.assertEqual('review', report['status'])
-                    self.assertFalse(report.get('corroborated_regions'))
+                    self.assertEqual('corroborated_content_difference' if count else 'review', report['status'])
+                    self.assertEqual(count, len(report.get('corroborated_regions', ())))
 
     def test_confirmation_checks_both_explicit_currency_range_endpoints(self):
         if not is_close_owned_cpu_asr_supported():
