@@ -5265,17 +5265,6 @@
             const cb = document.getElementById('review-dedupe-speakers');
             return cb ? cb.checked : true;
         }
-        window.syncBatchReviewOptions = (changed) => {
-            if (!document.getElementById('review-batch-mode')?.checked) { return; }
-            const merge = document.getElementById('review-dedupe-speakers');
-            const discover = document.getElementById('review-batch-find-nicknames');
-            const twoPass = document.getElementById('review-batch-bidirectional');
-            if (!merge || !discover || !twoPass) { return; }
-            if (changed === twoPass && twoPass.checked) { discover.checked = true; }
-            if ((changed === discover || changed === twoPass) && discover.checked) { merge.checked = true; }
-            if (!merge.checked) { discover.checked = false; }
-            if (!discover.checked) { twoPass.checked = false; }
-        };
         function _isReviewForceChecked() {
             const cb = document.getElementById('review-force-rerun');
             return cb ? cb.checked : false;
@@ -5292,13 +5281,13 @@
         let reviewRestartRequest = 0;
 
         function getReviewRestartNames() {
-            return document.getElementById('review-batch-mode').checked
+            return document.getElementById('review-batch-mode')?.checked
                 ? Array.from(document.querySelectorAll('.review-batch-check:checked')).map(field => field.dataset.name)
                 : ['(active script)'];
         }
 
         function syncReviewRestartButtons() {
-            const batch = document.getElementById('review-batch-mode').checked;
+            const batch = !!document.getElementById('review-batch-mode')?.checked;
             const names = getReviewRestartNames();
             const available = (reviewRestartSnapshot?.checkpoints || []).some(row => names.includes(row.book));
             for (const [id, batchButton, startId] of [
@@ -5307,7 +5296,9 @@
                 ['btn-review-batch-fresh', true, 'btn-review-batch-start']
             ]) {
                 const button = document.getElementById(id);
-                button.disabled = document.getElementById(startId).disabled;
+                const startButton = document.getElementById(startId);
+                if (!button || !startButton) { continue; }
+                button.disabled = startButton.disabled;
                 button.style.display = available && batch === batchButton && !button.disabled ? '' : 'none';
             }
         }
@@ -5331,10 +5322,10 @@
 
         async function confirmReviewRestart() {
             const book = currentBookFilename;
-            const batch = document.getElementById('review-batch-mode').checked;
+            const batch = document.getElementById('review-batch-mode')?.checked;
             const names = JSON.stringify(getReviewRestartNames());
             const isCurrent = () => book === currentBookFilename
-                && batch === document.getElementById('review-batch-mode').checked
+                && batch === document.getElementById('review-batch-mode')?.checked
                 && names === JSON.stringify(getReviewRestartNames());
             await refreshReviewRestart();
             if (!isCurrent()) { throw new Error(t('script.review.restart-changed', 'The book or selection changed. Review it before starting over.')); }
@@ -5534,10 +5525,15 @@
         let reviewBatchScripts = [];   // current saved-script list, kept so we can re-sort without refetching
 
         window.toggleReviewBatchMode = () => {
-            const isBatch = document.getElementById('review-batch-mode').checked;
-            document.getElementById('review-single-area').style.display = isBatch ? 'none' : 'block';
-            document.getElementById('review-batch-area').style.display = isBatch ? 'block' : 'none';
-            document.getElementById('btn-review-batch-start').style.display = isBatch ? 'inline-block' : 'none';
+            const mode = document.getElementById('review-batch-mode');
+            const singleArea = document.getElementById('review-single-area');
+            const batchArea = document.getElementById('review-batch-area');
+            const batchStart = document.getElementById('btn-review-batch-start');
+            if (!mode || !singleArea || !batchArea || !batchStart) { return; }
+            const isBatch = mode.checked;
+            singleArea.style.display = isBatch ? 'none' : 'block';
+            batchArea.style.display = isBatch ? 'block' : 'none';
+            batchStart.style.display = isBatch ? 'inline-block' : 'none';
             if (isBatch) { syncBatchReviewOptions(); loadReviewBatchScripts(); }
             refreshReviewRestart();
         };
@@ -5545,20 +5541,73 @@
         {
             const key = 'alexandria.review-checkboxes';
             const boxes = Array.from(document.querySelectorAll('[data-review-option]'));
-            let saved;
-            try { saved = JSON.parse(getLocalStorageValue(key)); } catch (error) { /* corrupt preference */ }
+            const batchModeId = 'review-batch-mode';
+            const batchMode = document.getElementById(batchModeId);
+            const merge = document.getElementById('review-dedupe-speakers');
+            const discover = document.getElementById('review-batch-find-nicknames');
+            const twoPass = document.getElementById('review-batch-bidirectional');
+            const batchOptions = [merge, discover, twoPass];
+            const hasBatchOptions = batchOptions.every(Boolean);
 
-            // Inline change handlers settle the batch dependencies before this listener runs.
-            const save = () => {
-                const values = Object.fromEntries(boxes.map(box => [box.id, box.checked]));
-                setLocalStorageValue(key, JSON.stringify(values));
+            // Enabling a dependent option enables its prerequisites. Otherwise
+            // an unchecked prerequisite wins, including on entry to batch mode.
+            const getBatchOptions = (values, edits = new Set()) => {
+                const checked = box => values?.[box.id] ?? box.checked;
+                const bothWays = checked(twoPass);
+                const enableBoth = edits.has(twoPass) && bothWays;
+                const find = checked(discover) || enableBoth;
+                const dedupe = checked(merge) || enableBoth || (edits.has(discover) && find);
+                return [dedupe, dedupe && find, dedupe && find && bothWays];
+            };
+            window.syncBatchReviewOptions = changed => {
+                if (!batchMode?.checked || !hasBatchOptions) { return; }
+                [merge.checked, discover.checked, twoPass.checked] = getBatchOptions(null, new Set([changed]));
+            };
+
+            const getSavedOptions = () => {
+                let raw;
+                try { raw = localStorage.getItem(key); } catch (error) { return null; }
+                let saved;
+                try { saved = JSON.parse(raw); } catch (error) { /* corrupt preference */ }
+                const values = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+                for (const box of boxes) {
+                    if (typeof values[box.id] !== 'boolean') { values[box.id] = box.defaultChecked; }
+                }
+                // Start edits from the same consistent state a reload displays.
+                if (hasBatchOptions && values[batchModeId] === true) {
+                    [values[merge.id], values[discover.id], values[twoPass.id]] = getBatchOptions(values);
+                }
+                return values;
+            };
+
+            const saved = getSavedOptions();
+            for (const box of boxes) {
+                box.checked = saved?.[box.id] ?? box.defaultChecked;
+            }
+            if (batchMode?.checked) { toggleReviewBatchMode(); }
+
+            // Keep explicit changes until the browser accepts a write.
+            const pending = new Set();
+            const save = ({currentTarget}) => {
+                // Merge explicit edits into the latest choices. The inline handler
+                // may have adjusted hidden options using an older tab's state.
+                pending.add(currentTarget);
+                const values = getSavedOptions();
+                if (!values) { return; }
+                for (const box of pending) { values[box.id] = box.checked; }
+                const editBatch = batchMode?.checked && (pending.has(batchMode) || batchOptions.some(box => pending.has(box)));
+                if (hasBatchOptions && (editBatch || values[batchModeId] === true)) {
+                    const flags = getBatchOptions(values, pending);
+                    batchOptions.forEach((box, index) => {
+                        values[box.id] = flags[index];
+                        if (editBatch) { box.checked = flags[index]; }
+                    });
+                }
+                if (setLocalStorageValue(key, JSON.stringify(values))) { pending.clear(); }
             };
             for (const box of boxes) {
-                const checked = saved?.[box.id];
-                box.checked = typeof checked === 'boolean' ? checked : box.defaultChecked;
                 box.addEventListener('change', save);
             }
-            if (document.getElementById('review-batch-mode').checked) { toggleReviewBatchMode(); }
         }
 
         // --- Shared helpers for saved-script checkbox pickers (Batch Review,
@@ -5647,6 +5696,7 @@
         }
 
         async function loadReviewBatchScripts() {
+            if (!document.getElementById('review-batch-list')) { return; }
             await _loadScriptList('review-batch-list', (scripts) => {
                 reviewBatchScripts = scripts;
                 renderReviewBatchList();

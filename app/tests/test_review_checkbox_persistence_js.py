@@ -31,9 +31,10 @@ const code = [
     section('async function buildCastList()', 'window.cancelCastList ='),
 ].join('\n');
 
-async function reload(failure, stale = false) {
+async function reload(failure, stale = false, missing = []) {
     const fields = {}, selected = [], gets = [], posts = {};
     function el(id) {
+        if (missing.includes(id)) { return null; }
         return fields[id] ??= {id, style:{}, value:'', classList:{add(){}, remove(){}},
             setAttribute(){}, addEventListener(event, fn){this[event] = fn;}};
     }
@@ -69,14 +70,20 @@ async function reload(failure, stale = false) {
     if (failure !== 'missing') {
         Object.defineProperty(ctx, 'localStorage', {get(){
             if (failure === 'blocked') { throw new DOMException('blocked', 'SecurityError'); }
-            return {getItem:k=>store.get(k) ?? null, setItem(k, value) {
-                if (failure === 'full') { throw new DOMException('full', 'QuotaExceededError'); }
+            return {getItem(k) {
+                if (failure?.read) { throw new DOMException('blocked read', failure.read); }
+                return store.get(k) ?? null;
+            }, setItem(k, value) {
+                if (failure === 'full' || failure?.write) {
+                    throw new DOMException('blocked write', failure.write ?? 'QuotaExceededError');
+                }
                 store.set(k, value);
             }};
         }});
     }
     vm.createContext(ctx);
     for (const id of ids) {
+        if (missing.includes(id)) { continue; }
         const tag = html.match(new RegExp('<input[^>]*id="' + id + '"[^>]*>'))[0];
         const box = el(id), listeners = [];
         box.defaultChecked = /\bchecked\b/.test(tag);
@@ -90,7 +97,7 @@ async function reload(failure, stale = false) {
             if (options === true || options?.capture) { listeners.unshift(fn); }
             else { listeners.push(fn); }
         };
-        box.change = () => listeners.forEach(fn => fn.call(box));
+        box.change = () => listeners.forEach(fn => fn.call(box, {currentTarget: box}));
         if (tag.includes('data-review-option')) {
             assert.match(tag, /autocomplete="off"/);
             options.push(box);
@@ -99,7 +106,7 @@ async function reload(failure, stale = false) {
     el('review-batch-context-window').value = '0';
     vm.runInContext(code, ctx);
     await new Promise(resolve => setImmediate(resolve));
-    const state = () => Object.fromEntries(ids.map(id => [id, el(id).checked]));
+    const state = () => Object.fromEntries(ids.filter(id => el(id)).map(id => [id, el(id).checked]));
     function toggle(id) {
         const box = el(id);
         box.checked = !box.checked;
@@ -229,7 +236,139 @@ for (const raw of ['{', 'null', 'false', '42', '"abc"', '[true]', '{}']) {
 store.set(key, JSON.stringify({[merge]:false, [strip]:'false', [literal]:1, [force]:true, other:true}));
 assert.deepEqual((await reload()).state(), {...defaults, [merge]:false, [force]:true});
 store.set(key, JSON.stringify({[mode]:true, [merge]:false, [discover]:true, [twoPass]:true}));
-assert.deepEqual((await reload()).state(), {...defaults, [mode]:true, [merge]:false, [discover]:false});
+const batch = await reload();
+assert.deepEqual(batch.state(), {...defaults, [mode]:true, [merge]:false, [discover]:false});
+batch.toggle(merge);
+assert.deepEqual(batch.state(), {...defaults, [mode]:true, [discover]:false});
+assert.deepEqual((await reload()).state(), batch.state());
 store.set(key, JSON.stringify({[mode]:true, [discover]:false, [twoPass]:true}));
 assert.deepEqual((await reload()).state(), {...defaults, [mode]:true, [discover]:false});
+""")
+
+    def test_open_tabs_keep_unrelated_changes(self):
+        self.run_js(r"""
+const first = await reload();
+const second = await reload();
+first.toggle(strip);
+second.toggle(force);
+let page = await reload();
+assert.equal(page.state()[strip], false, 'the older tab reverted the saved front-matter choice');
+assert.equal(page.state()[force], true);
+
+const firstBatch = await reload();
+firstBatch.toggle(mode);
+const secondBatch = await reload();
+firstBatch.toggle(merge);
+secondBatch.toggle(twoPass);
+page = await reload();
+assert.equal(page.state()[mode], true);
+assert.equal(page.state()[merge], true);
+assert.equal(page.state()[discover], true);
+assert.equal(page.state()[twoPass], true);
+
+const leavingBatch = await reload();
+const changingBatch = await reload();
+changingBatch.toggle(discover);
+leavingBatch.toggle(mode);
+page = await reload();
+assert.equal(page.state()[mode], false);
+assert.equal(page.state()[discover], false);
+assert.equal(page.state()[twoPass], false);
+""")
+
+    def test_batch_changes_use_the_latest_dependencies_across_tabs(self):
+        self.run_js(r"""
+const saved = () => JSON.parse(store.get(key));
+const single = await reload(), other = await reload();
+single.toggle(merge);
+other.toggle(mode);
+const off = {...single.state(), [mode]:true, [discover]:false};
+assert.deepEqual(other.state(), off);
+assert.deepEqual(saved(), off);
+other.selected.push({dataset:{name:'One'}});
+await other.ctx.startBatchReview();
+assert.deepEqual(other.posts['/api/review_script/batch/start'], {
+    script_names:['One'], context_window:0, dedupe_speakers:false, force_review:false,
+    find_nicknames:false, bidirectional:false,
+});
+
+// Enabling two-pass in the other tab must survive a stale tab entering batch.
+other.toggle(twoPass);
+single.toggle(mode);
+assert.deepEqual(single.state(), other.state());
+assert.deepEqual(saved(), other.state());
+single.toggle(merge);
+assert.deepEqual(single.state(), off);
+assert.deepEqual(saved(), off);
+other.toggle(twoPass);
+assert.deepEqual(saved(), off, 'turning off two-pass must not revive merging');
+assert.deepEqual(other.state(), off);
+
+// The single tab can still change Merge while the stored mode is batch.
+store.clear();
+const book = await reload(), series = await reload();
+series.toggle(mode);
+series.toggle(twoPass);
+book.toggle(merge);
+assert.equal(book.state()[discover], true, 'single mode keeps its hidden choices');
+assert.deepEqual(saved(), off);
+assert.deepEqual((await reload()).state(), off);
+""")
+
+    def test_restore_tolerates_incomplete_batch_markup(self):
+        self.run_js(r"""
+store.set(key, JSON.stringify({[mode]:true, [force]:true}));
+for (const id of [mode, merge, discover, twoPass, 'review-single-area', 'review-batch-area', 'btn-review-batch-start',
+    'review-batch-list', 'btn-review-batch-fresh']) {
+    const page = await reload(undefined, false, [id]);
+    await page.ctx.refreshReviewRestart();
+    assert.equal(await page.ctx.confirmReviewRestart(), null, 'no checkpoint token');
+    assert.equal(page.state()[force], true, id);
+    page.toggle(strip);
+    assert.equal(JSON.parse(store.get(key))[strip], false, id);
+    assert.equal(JSON.parse(store.get(key))[mode], true, id);
+    store.set(key, JSON.stringify({[mode]:true, [force]:true}));
+}
+""")
+
+    def test_storage_errors_keep_existing_choices(self):
+        self.run_js(r"""
+const stored = JSON.stringify({[strip]:false, [force]:false});
+for (const error of ['SecurityError', 'QuotaExceededError']) {
+    for (const failure of [{read:error}, {write:error}]) {
+        store.set(key, stored);
+        const page = await reload(failure);
+        assert.equal(page.state()[strip], !!failure.read);
+        page.toggle(force);
+        assert.equal(page.state()[force], true);
+        assert.equal(store.get(key), stored);
+    }
+}
+// A transient read failure must not turn fallback defaults into saved choices.
+const failure = {read:'SecurityError'};
+store.set(key, JSON.stringify({[merge]:false, [strip]:false, [force]:true}));
+const page = await reload(failure);
+page.toggle(mode);
+delete failure.read;
+page.toggle(literal);
+const next = await reload();
+assert.equal(next.state()[merge], false);
+assert.equal(next.state()[strip], false);
+assert.equal(next.state()[force], true);
+assert.equal(next.state()[literal], true);
+assert.equal(next.state()[mode], true);
+assert.equal(next.state()[discover], false);
+
+// When a failed save succeeds later, two-pass still enables both prerequisites.
+failure.write = 'QuotaExceededError';
+const batch = await reload(failure);
+batch.toggle(twoPass);
+assert.equal(batch.state()[twoPass], true);
+const expected = {...batch.state(), [force]:false};
+assert.equal(JSON.parse(store.get(key))[twoPass], false);
+delete failure.write;
+batch.toggle(force);
+assert.deepEqual(batch.state(), expected);
+assert.deepEqual(JSON.parse(store.get(key)), expected);
+assert.deepEqual((await reload()).state(), expected);
 """)

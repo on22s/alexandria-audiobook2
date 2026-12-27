@@ -21591,10 +21591,14 @@
     , "tests.test_review_change_accounting.ReviewAccountingTests.test_unreadable_accepted_counts_stop_before_benchmark_and_preserve_all_artifacts"
   ]
   , "test_review_checkbox_persistence_js": [
-    "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_batch_dependencies_picker_and_restart_buttons"
+    "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_batch_changes_use_the_latest_dependencies_across_tabs"
+    , "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_batch_dependencies_picker_and_restart_buttons"
     , "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_defaults_storage_failures_and_partial_preferences"
     , "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_every_change_survives_reload"
+    , "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_open_tabs_keep_unrelated_changes"
+    , "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_restore_tolerates_incomplete_batch_markup"
     , "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_restored_review_and_generation_requests"
+    , "tests.test_review_checkbox_persistence_js.ReviewCheckboxPersistenceTests.test_storage_errors_keep_existing_choices"
   ]
   , "test_review_checkpoint_deltas": [
     "tests.test_review_checkpoint_deltas.ReviewCheckpointDeltaTests.test_actual_full_review_cli_uses_one_delta_writer_and_retires_its_scope"
