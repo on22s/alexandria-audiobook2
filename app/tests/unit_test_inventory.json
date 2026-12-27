@@ -13559,13 +13559,17 @@
   ]
   , "test_json_depth": [
     "tests.test_json_depth.AudioFingerprintDepthTests.test_candidate_select_refuses_only_archives_over_the_saved_depth_limit"
+    , "tests.test_json_depth.AudioFingerprintDepthTests.test_delivery_phrase_refuses_lone_surrogates_before_preview_or_freeze"
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_project_readers_refuse_deep_script_state_and_chunks"
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_pronunciation_lexicon_and_voice_manifest_bound_depth"
+    , "tests.test_json_depth.AudioFingerprintDepthTests.test_suggestion_text_rejects_surrogates_beside_valid_unicode"
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_utils_safe_load_json_and_extract_object_bound_depth"
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_utils_safe_load_json_depth_contract"
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_voice_config_rejects_invalid_leaves_at_any_allowed_depth"
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_voice_configs_refuse_invalid_json_values_before_locking"
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_voice_routes_map_deep_chunks_to_409_and_deep_bodies_to_422"
+    , "tests.test_json_depth.AudioFingerprintDepthTests.test_voice_suggestion_apply_refuses_archives_over_the_saved_depth_limit"
+    , "tests.test_json_depth.AudioFingerprintDepthTests.test_voice_suggestion_apply_refuses_lone_surrogates_before_locking"
     , "tests.test_json_depth.JsonDepthTests.test_decoder_hooks_streams_and_byte_limits"
     , "tests.test_json_depth.JsonDepthTests.test_extreme_depth_never_reaches_decoder"
     , "tests.test_json_depth.JsonDepthTests.test_free_form_paste_checks_each_candidate_from_its_own_opening_brace"

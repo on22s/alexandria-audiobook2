@@ -875,3 +875,96 @@ class AudioFingerprintDepthTests(unittest.TestCase):
                         selected = hero["versions"][version_id] if version_id else hero
                         self.assertEqual("Serena", selected["voice"])
                         self.assertEqual(extra, selected["candidates"][-1]["extra"])
+
+    def test_voice_suggestion_apply_refuses_lone_surrogates_before_locking(self):
+        from tests.test_voices_apply_and_personas import STRING_SUGGESTION_FIELDS
+
+        stack, root, client, chunks, config = self._voice_route_fixture()
+        library = root / "voice_library.json"
+        headers = {"Content-Type": "application/json"}
+        base = {"book_id": "active-book", "adapter_id": "warm_alto"}
+        with stack, patch.object(voices, "run_claimed_task_worker", return_value={}) as dispatch:
+            before = config.read_bytes(), chunks.read_bytes(), library.read_bytes()
+            for field in (*STRING_SUGGESTION_FIELDS, "cast", "character"):
+                bad = "x\ud800y"
+                cast = {"cast": bad} if field == "cast" else {}
+                name = bad if field == "character" else "Hero"
+                suggestion = {**base, field: bad} if field in STRING_SUGGESTION_FIELDS else base
+                bodies = [
+                    ("/apply", {"character": name, "suggestion": suggestion, **cast}),
+                    ("/apply_bulk", {"suggestions": {"NARRATOR": base, name: suggestion}, **cast}),
+                ]
+                if field in {"cast", "character"}:
+                    bodies.append(("", {"characters": [name], **cast}))
+                for suffix, body in bodies:
+                    with self.subTest(route=suffix, field=field), \
+                            patch.object(voices, "ensure_book_state", wraps=voices.ensure_book_state) as admission, \
+                            patch.object(voices, "_lock_voice_library", wraps=voices._lock_voice_library) as lock:
+                        dispatch.reset_mock()
+                        response = client.post("/api/suggest_voices" + suffix,
+                                               content=json.dumps(body).encode(), headers=headers)
+                        self.assertEqual(422, response.status_code, response.text)
+                        self.assertEqual(before, (config.read_bytes(), chunks.read_bytes(), library.read_bytes()))
+                        admission.assert_not_called()
+                        lock.assert_not_called()
+                        dispatch.assert_not_called()
+
+            cast_name = "Series \U0001f600"
+            library.write_text(json.dumps({"shared": {}, "favorites": [], "casts": {cast_name: {"members": {}}}}))
+            valid = {**base, "character_style": "Warm \U0001f600", "reason": "Match \U0001f600"}
+            body = {"character": "Hero", "cast": cast_name, "suggestion": valid}
+            response = client.post("/api/suggest_voices/apply", content=json.dumps(body).encode(), headers=headers)
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual(cast_name, response.json()["cast"])
+            self.assertEqual(valid["character_style"], read_voice_config(config)["Hero"]["character_style"])
+
+    @given(code=st.integers(min_value=0xD800, max_value=0xDFFF), prefix=st.text(max_size=20))
+    @example(code=0xD800, prefix="")
+    @example(code=0xDFFF, prefix="\U0001f600")
+    def test_suggestion_text_rejects_surrogates_beside_valid_unicode(self, code, prefix):
+        bad = prefix + chr(code)
+        with self.assertRaises(ValueError):
+            voices.VoiceSuggestionApplyRequest(character="Hero", suggestion={"reason": bad})
+        with self.assertRaises(ValueError):
+            voices.VoiceSuggestionApplyBulkRequest(cast=bad, suggestions={})
+        self.assertEqual(prefix, voices.SuggestVoicesRequest(cast=prefix).cast)
+
+    def test_delivery_phrase_refuses_lone_surrogates_before_preview_or_freeze(self):
+        stack, root, client, chunks, config = self._voice_route_fixture()
+        with stack, patch.object(voices, "ensure_book_state", wraps=voices.ensure_book_state) as admission:
+            token = books.get_book_snapshot_token(
+                books.get_book_snapshot(str(root), allow_missing_script=True, include_voices=False))
+            before = config.read_bytes(), chunks.read_bytes()
+            for action, extra in (("preview", {}), ("freeze", {"preview_file": "test.wav"})):
+                body = {"book_token": token, "phrase": "quiet\udfff", **extra}
+                with self.subTest(action=action):
+                    response = client.post(f"/api/voices/Hero/delivery_clips/whisper/{action}",
+                                           content=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+                    self.assertEqual(422, response.status_code, response.text)
+                    admission.assert_not_called()
+                    self.assertEqual(["body", "phrase"], response.json()["detail"][0]["loc"])
+                    self.assertEqual(before, (config.read_bytes(), chunks.read_bytes()))
+
+    def test_voice_suggestion_apply_refuses_archives_over_the_saved_depth_limit(self):
+        suggestion = {"book_id": "active-book", "adapter_id": "warm_alto", "character_style": "Warm", "reason": "Match"}
+        for depth in (100, 101, 102):
+            extra = json.loads(_nested(depth - 4))
+            card = {"type": "custom", "voice": "Ryan", "description": "Warm", "extra": extra}
+            for url, body in (
+                ("/api/suggest_voices/apply", {"character": "Hero", "suggestion": suggestion}),
+                ("/api/suggest_voices/apply_bulk", {"suggestions": {"NARRATOR": suggestion, "Hero": suggestion}}),
+            ):
+                stack, root, client, chunks, config = self._voice_route_fixture(extra_voice=card)
+                with stack, self.subTest(url=url, depth=depth):
+                    before = config.read_bytes(), chunks.read_bytes()
+                    response = client.post(url, json=body)
+                    if depth > 100:
+                        self.assertEqual(409, response.status_code, response.text)
+                        self.assertEqual("error.book.chunk_snapshot_unreadable", response.json()["message_key"])
+                        self.assertNotIn(str(root), response.text)
+                        self.assertEqual(before, (config.read_bytes(), chunks.read_bytes()))
+                    else:
+                        self.assertEqual(200, response.status_code, response.text)
+                        saved = read_voice_config(config)["Hero"]
+                        self.assertEqual("warm_alto", saved["adapter_id"])
+                        self.assertEqual(extra, saved["candidates"][-1]["extra"])
