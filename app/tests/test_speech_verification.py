@@ -102,6 +102,60 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
                                    {'text': source, 'transformations': []})
                     self._assert_render_verdict(source, preparation, heard, status)
 
+    def test_currency_confirmation_compares_spoken_words_across_sound_notes(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        from speech_text import get_speech_normalization
+
+        expected = 'The auction ended at £five. Were all she carried home.'
+        first = 'The auction ended at five, [music.] British pounds were all she carried home.'
+        second = 'The auction ended at five, British pounds [pause] were all she carried home.'
+        wrapped = 'The auction ended at five, (British pounds) were all she carried home.'
+        for source in (expected, expected.replace('five.', 'five·')):
+            preparation = get_speech_normalization(source)
+            for primary, confirmation in ((first, second), (wrapped, first)):
+                with self.subTest(source=source, primary=primary, confirmation=confirmation):
+                    self.transcribe.side_effect = [{'transcription': [{'text': line}]}
+                                                   for line in (primary, confirmation)]
+                    report = verify_finished_speech(self.audio, preparation['text'], 'English', {}, {},
+                        source_text=source, transformations=preparation['transformations'])
+                    self.assertEqual('corroborated_content_difference', report['status'])
+                    self.assertEqual(['british', 'pounds'], report['corroborated_regions'][0]['observed_tokens'])
+
+    def test_render_handles_partial_initialism_and_distinct_currency_symbols(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        self._prepare_render_verification()
+        line = 'The broker earned {} at the market that afternoon.'
+        for source, heard, status in (
+                ('US$5 million', '5 million U.S dollars', 'review'),
+                ('5 million U.S dollars', 'US$5 million', 'review'),
+                ('US$5 million', '5 million. U.S dollars', 'corroborated_content_difference'),
+                ('£5 million', '$5 million', 'corroborated_content_difference'),
+                ('€5 million', '£5 million', 'corroborated_content_difference'),
+                ('CAD$5', 'US$5', 'corroborated_content_difference'),
+                ('US$5', '£5', 'corroborated_content_difference'),
+                ('-$5', '-£5', 'corroborated_content_difference'),
+                ('£5 million', '£5 million', 'no_content_candidate')):
+            with self.subTest(source=source, heard=heard):
+                text = line.format(source)
+                self._assert_render_verdict(text, {'text': text, 'transformations': []}, line.format(heard), status)
+
+    def test_confirmation_must_agree_on_the_new_currency(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        line = 'The broker earned {} at the market that afternoon.'
+        for first, second, agreed in (('$5', '€5', False), ('$5', '$5', True),
+                                      ('US$5', 'CAD$5', False), ('CAD$5', 'CA$5', True)):
+            with self.subTest(first=first, second=second):
+                self.transcribe.reset_mock()
+                self.transcribe.side_effect = [{'transcription': [{'text': line.format(value)}]}
+                                               for value in (first, second)]
+                report = verify_finished_speech(self.audio, line.format('£5'), 'English', {}, {})
+                self.assertEqual(2, self.transcribe.call_count)
+                self.assertEqual('corroborated_content_difference' if agreed else 'review', report['status'])
+                self.assertEqual(int(agreed), len(report['corroborated_regions']))
+
     def test_render_keeps_dropped_clause_breaks_through_both_verifier_passes(self):
         if not is_close_owned_cpu_asr_supported(): return
         from pronunciation import get_pronunciation_result

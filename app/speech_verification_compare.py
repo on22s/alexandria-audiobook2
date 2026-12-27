@@ -33,16 +33,20 @@ _RANGE_DASH = re.compile(r'(?<=\d)\s*([-‐‑‒–])\s*(?=\d)')
 _READING_COMMAS = ',，،、'
 _READING_JOINERS = "\t'’ʼ#" + _READING_COMMAS
 _UNIT_FRACTIONS = frozenset(('half', 'quarter'))
-_CURRENCY_UNITS = frozenset((
-    'dollar', 'dollars', 'cent', 'cents', 'pound', 'pounds', 'pence',
-    'euro', 'euros', 'percent', 'degree', 'degrees',
-))
-_DOLLAR_NAMES = frozenset(name.casefold() for name in _SPOKEN_CURRENCIES.values())
+_DENOMINATIONS = frozenset(('dollar', 'dollars', 'cent', 'cents', 'pound', 'pounds', 'pence', 'euro', 'euros'))
+_WRAPPED_DENOMINATIONS = _DENOMINATIONS | {'british pound', 'british pounds'}
+_CURRENCY_UNITS = _DENOMINATIONS | {'percent', 'degree', 'degrees'}
+# Use the longest known code per denomination so CA$, C$ and CAD$ agree.
+_DOLLAR_CODES = {_SPOKEN_CURRENCIES[code].casefold(): code for code in sorted(_SPOKEN_CURRENCIES, key=len)}
+_DOLLAR_NAMES = frozenset(_DOLLAR_CODES)
 _DOLLAR_QUALIFIERS = {spelling: name.casefold()
                       for code, name in _SPOKEN_CURRENCIES.items() if len(code) > 1
-                      for spelling in (code.casefold(), '.'.join(code.casefold()) + '.')}
+                      for dotted in ('.'.join(code.casefold()),)
+                      for spelling in (code.casefold(), dotted, dotted + '.')}
 _DOLLAR_QUALIFIERS['united states'] = _SPOKEN_CURRENCIES['US'].casefold()
-_DOLLAR_PREFIX = re.compile(r'(?<![\w.])((?:[A-Za-z]\.[ \t\u00a0\u202f]*){2,3}|[A-Za-z]{1,3})\$')
+_DOLLAR_PREFIX = re.compile(r'(?<![\w.])((?:[A-Za-z]\.[ \t\u00a0\u202f]*){1,2}'
+                            r'[A-Za-z]\.?[ \t\u00a0\u202f]*|[A-Za-z]{1,3})\$')
+_CURRENCY_SIGNS = ('$', '£', '€')
 _CURRENCY_MODIFIERS = frozenset(word for name in _DOLLAR_NAMES for word in name.split()) | {'british'}
 _CURRENCY_UNIT_WORDS = _CURRENCY_UNITS | _CURRENCY_MODIFIERS
 _KNOWN_WORD_BOUNDARY_VARIANTS = frozenset((
@@ -316,7 +320,10 @@ def _get_reading_side(text, rows, notes):
     """Keep comparison offsets while excluding punctuation inside silent cues."""
     def mask_note(match):
         # A transcript can wrap the entire denomination, as in "(U.S. dollars)".
-        parts = match[0][1:-1].casefold().rsplit(None, 1)
+        content = ' '.join(match[0][1:-1].casefold().split())
+        if content in _WRAPPED_DENOMINATIONS:
+            return match[0]
+        parts = content.rsplit(None, 1)
         if (len(parts) == 2 and parts[1] in ('dollar', 'dollars')
                 and (parts[0] in _DOLLAR_QUALIFIERS or parts[0] in _DOLLAR_NAMES)):
             return match[0]
@@ -325,6 +332,12 @@ def _get_reading_side(text, rows, notes):
     masked = notes.sub(mask_note, text)
     flags = [masked[start] == ' ' for _, start, _ in rows]
     return _ReadingSide(masked, rows, flags, _get_dollar_prefixes(masked, rows))
+
+
+def _is_amount_start(rows, index):
+    word = rows[index][0]
+    return (word.isnumeric() or word in _AMOUNT_WORDS or
+            (word == 'a' and index + 1 < len(rows) and rows[index + 1][0] in _AMOUNT_SCALES | _UNIT_FRACTIONS))
 
 
 def _get_dollar_prefixes(text, rows):
@@ -338,10 +351,10 @@ def _get_dollar_prefixes(text, rows):
             continue
         first = starts[match.start()]
         code = match[1].rstrip()
-        end = first + (code.count('.') or 1)
-        if end >= len(rows) or not (rows[end][0].isnumeric() or rows[end][0] in _AMOUNT_WORDS or rows[end][0] == 'a'):
+        end = first + len(code.rstrip('.').split('.'))
+        if end >= len(rows) or not _is_amount_start(rows, end):
             continue
-        if code.endswith('.'):
+        if '.' in code:
             prefixes[end] = first, _DOLLAR_QUALIFIERS.get(code.casefold())
         else:
             name = _SPOKEN_CURRENCIES.get(code.upper())
@@ -365,21 +378,61 @@ def _get_reading_keys(words, prefixes):
     return keys
 
 
+def _get_amount_prefix(text, rows, index):
+    previous_end = rows[index - 1][2] if index else 0
+    gap = text[previous_end:rows[index][1]]
+    if gap.endswith(('-', '−')):
+        gap = gap[:-1]
+    return gap, gap.rstrip()
+
+
+def _get_currency_symbol(side, index):
+    _, prefix = _get_amount_prefix(side.text, side.rows, index)
+    symbol = prefix[-1:]
+    if symbol == '$' and index in side.prefixes:
+        name = side.prefixes[index][1]
+        if name:
+            return _DOLLAR_CODES[name] + '$'
+    return symbol if symbol in _CURRENCY_SIGNS else None
+
+
+def _get_currency_symbol_conflicts(expected, heard, left, right, start):
+    # Inspect the signs attached to amounts the word alignment already matched.
+    for i in range(left, right):
+        j = start + i - left
+        if not _is_amount_start(expected.rows, i) or not _is_amount_start(heard.rows, j):
+            continue
+        expected_sign = _get_currency_symbol(expected, i)
+        heard_sign = _get_currency_symbol(heard, j)
+        if not expected_sign or not heard_sign or expected_sign == heard_sign:
+            continue
+        # A bare dollar sign leaves the country unspecified.
+        if '$' in (expected_sign, heard_sign) and expected_sign.endswith('$') and heard_sign.endswith('$'):
+            continue
+        yield i, j, expected_sign, heard_sign
+
+
 def _get_reading_opcodes(wanted, observed, expected, heard):
     if (expected.prefixes or heard.prefixes) and wanted != observed:
         wanted = _get_reading_keys(wanted, expected.prefixes)
         observed = _get_reading_keys(observed, heard.prefixes)
     for kind, left, right, start, end in get_speech_token_opcodes(wanted, observed):
-        # A silent cue opposite a denomination is not a spoken replacement.
+        # A silent cue opposite extra words is not a spoken replacement.
         if kind == 'replace':
             source_cue = all(expected.notes[left:right])
             heard_cue = all(heard.notes[start:end])
-            if (source_cue and _CURRENCY_UNITS.intersection(observed[start:end])
+            if (source_cue and not heard_cue
                     or heard_cue and _CURRENCY_UNITS.intersection(wanted[left:right])):
                 yield 'delete', left, right, start, start, source_cue
                 yield 'insert', right, right, start, end, heard_cue
                 continue
         yield kind, left, right, start, end, False
+
+
+def _get_boundary_before_cues(side, index):
+    while index and side.notes[index - 1]:
+        index -= 1
+    return index
 
 
 def _get_currency_reading(words, symbol_side, index, unit_side, first, last,
@@ -390,18 +443,13 @@ def _get_currency_reading(words, symbol_side, index, unit_side, first, last,
     text, rows, symbol_notes, prefixes = symbol_side
     unit_text, unit_rows, unit_notes, _ = unit_side
     following = index
-    while index and symbol_notes[index - 1]:
-        index -= 1
+    index = _get_boundary_before_cues(symbol_side, index)
     while following < len(rows) and symbol_notes[following]:
         following += 1
     amount = _get_currency_amount_start(text, rows, index, reading_break_positions if from_transcript else ())
     if amount is None:
         return None
-    end = rows[amount - 1][2] if amount else 0
-    gap = text[end:rows[amount][1]]
-    if gap.endswith(('-', '−')):
-        gap = gap[:-1]
-    prefix = gap.rstrip()
+    gap, prefix = _get_amount_prefix(text, rows, amount)
     symbol = prefix[-1:]
     # Walk back over just the aligned amount, skipping transcript notes.
     begin = first
@@ -820,16 +868,37 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
                    not 0 <= region[0] < region[1] <= len(wanted) for region in ambiguous_expected_regions)):
         raise SpeechComparisonUnavailable('invalid_pronunciation_regions')
     blocks, matched = [], 0
+
+    def ensure_block_capacity():
+        if len(blocks) == MAX_BLOCKS:
+            raise SpeechComparisonUnavailable('diagnostic_block_limit')
+
+    def is_pronunciation_projection(first, last):
+        return (not ambiguity.isdisjoint(wanted[first:last]) or
+                any(first < stop and begin < last for begin, stop in ambiguous_expected_regions))
+
     function_words = _get_function_words(language)
     authored = _get_reading_side(wanted_text, wanted_rows, _STAGE_CUE)
     heard = _get_reading_side(observed_text, observed_rows, _SOUND_NOTE)
     expected_counts, observed_counts = Counter(wanted), Counter(observed)
-    for kind, left, right, start, end, currency_cue in _get_reading_opcodes(wanted, observed, authored, heard):
+    check_symbols = all(any(sign in side.text for sign in _CURRENCY_SIGNS) for side in (authored, heard))
+    for kind, left, right, start, end, silent_cue in _get_reading_opcodes(wanted, observed, authored, heard):
         if kind == 'equal':
             matched += right - left
+            if not check_symbols:
+                continue
+            for i, j, written, spoken_sign in _get_currency_symbol_conflicts(authored, heard, left, right, start):
+                ensure_block_capacity()
+                written_amount, heard_amount = written + wanted[i], spoken_sign + observed[j]
+                blocks.append(dict(kind='replace', expected_from=i, expected_to=i + 1,
+                    observed_from=j, observed_to=j + 1, expected=written_amount[:MAX_SNIPPET],
+                    observed=heard_amount[:MAX_SNIPPET], expected_tokens=[written_amount],
+                    observed_tokens=[heard_amount], transcript_repetition=False,
+                    ambiguity=['pronunciation_projection'] if is_pronunciation_projection(i, i + 1) else [],
+                    internal_defect='currency_symbol_mismatch'))
+                matched -= 1
             continue
-        if len(blocks) == MAX_BLOCKS:
-            raise SpeechComparisonUnavailable('diagnostic_block_limit')
+        ensure_block_capacity()
         reference, hypothesis = wanted[left:right], observed[start:end]
         reasons = []
         # An aligned amount can leave its unit as a separate insertion or deletion.
@@ -857,12 +926,11 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
                     reading_break_positions=reading_break_positions, from_transcript=False)
             if _is_dollar_prefix(authored, left, right):
                 reading = 'numeric_normalization'
-        currency = currency_cue or reading == 'numeric_normalization'
+        currency = reading == 'numeric_normalization'
         # A digit in a sound note cannot turn an unrelated spoken unit into a number.
         if currency or (reading is None and _is_numeric(reference + hypothesis)):
             reasons.append('numeric_normalization')
-        if (ambiguity.intersection(reference) or
-                any(left < stop and begin < right for begin, stop in ambiguous_expected_regions)):
+        if is_pronunciation_projection(left, right):
             reasons.append('pronunciation_projection')
         if any(expected_counts[word] > 1 for word in reference):
             reasons.append('repeated_occurrence_anchor')
@@ -877,18 +945,24 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
             ambiguity=reasons, transcript_repetition=bool(repeated))
         blocks.append(block)
         if kind == 'insert':
+            if silent_cue:
+                block['material_observed_tokens'] = []
+                continue
             if currency or reading == 'word_boundary_normalization':
                 continue
             # A nearby digit must not hide words from a different sentence.
             if reading in ('unverified_dollar_qualifier', 'reading_break'):
-                block['internal_defect'] = 'junk_insertion'
-                continue
-            defect = _get_internal_insert_defect(spoken, left, wanted,
-                start, end, observed, expected_counts, function_words)
+                defect = 'junk_insertion'
+            else:
+                defect = _get_internal_insert_defect(spoken, left, wanted,
+                    start, end, observed, expected_counts, function_words)
             if defect:
                 block['internal_defect'] = defect
+                # Keep raw evidence. The same words can fall on either side of a silent cue.
+                block['material_observed_tokens'] = spoken
+                block['material_expected_from'] = _get_boundary_before_cues(authored, left)
         if kind == 'delete':
-            if currency:
+            if currency or silent_cue:
                 block['unambiguous_deletions'] = []
                 continue
             # Keep the full opcode above, while isolating only protected tokens
@@ -941,16 +1015,18 @@ def get_material_regions(comparison):
             continue
         # Shared ASR respelling of names can produce long replacement blocks.
         # Retain them as review evidence, without promoting them to content loss.
-        if block['kind'] == 'replace':
+        if block['kind'] == 'replace' and block.get('internal_defect') != 'currency_symbol_mismatch':
             continue
         if set(block['ambiguity']) - {'repeated_occurrence_anchor'}:
             continue
-        missing, extra = len(block['expected_tokens']), len(block['observed_tokens'])
+        observed = block.get('material_observed_tokens', block['observed_tokens'])
+        missing, extra = len(block['expected_tokens']), len(observed)
         if ((max(missing, extra) >= 3 and max(missing, extra) / comparison['expected_words'] >= .3)
                 or block.get('internal_defect')):
-            result.append(dict(kind=block['kind'], expected_from=block['expected_from'],
-                expected_to=block['expected_to'], expected_tokens=list(block['expected_tokens']),
-                observed_tokens=list(block['observed_tokens'])))
+            first = block.get('material_expected_from', block['expected_from'])
+            last = first if block['kind'] == 'insert' else block['expected_to']
+            result.append(dict(kind=block['kind'], expected_from=first, expected_to=last,
+                expected_tokens=list(block['expected_tokens']), observed_tokens=list(observed)))
     return result
 
 
