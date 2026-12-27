@@ -24,6 +24,7 @@ import review_startup
 import three_pass_generate as tp
 from tests.test_support import HANG_SECONDS
 from tests.refactor_patch_helpers import patch_family
+from tests.review_startup_family import REVIEW_STARTUP_FAMILY
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 from tests.frontend_source import build_frontend_js_dir
 
@@ -471,7 +472,7 @@ class AppVersionTests(unittest.TestCase):
                     return real_popen([sys.executable, '-c', get_code(argv)], **kwargs)
                 # time.sleep is patched as the review worker's tests patch it.
                 with self.subTest(name), patch('subprocess.Popen', side_effect=fake_git), \
-                     patch.object(review_startup, 'GIT_TIMEOUT_SECONDS', 0.5), \
+                     patch_family(REVIEW_STARTUP_FAMILY, 'GIT_TIMEOUT_SECONDS', 0.5), \
                      patch('time.sleep') as sleep:
                     started = time.monotonic()
                     self.assertEqual(unknown, review_startup.get_app_version(tmp))
