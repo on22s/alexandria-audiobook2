@@ -11,6 +11,7 @@ import zipfile
 from hypothesis import example, given, strategies as st
 
 import alexandria_alignment
+import nanahoshi_epub_navigation_text
 import epub_package
 from epub_package import (EpubNavigationEvidence, EpubResourceResolver,
                           _TITLE_PRESENT_RATIO, _normalize_toc_label,
@@ -123,7 +124,7 @@ class EpubPackagePropertyTests(unittest.TestCase):
             with zipfile.ZipFile(data, 'w') as archive:
                 archive.writestr('nav.xhtml', page)
             with zipfile.ZipFile(data) as archive, patch.object(
-                    alexandria_alignment, '_MAX_NAVIGATION_TEXT_WORK', 5 + len(title)):
+                    nanahoshi_epub_navigation_text, '_MAX_NAVIGATION_TEXT_WORK', 5 + len(title)):
                 entries, _ = epub_package._get_epub3_toc_entries(
                     archive, {'nav': {'path': 'nav.xhtml', 'properties': 'nav'}})
             self.assertEqual(None if inside else [('c.xhtml', None, title)], entries)

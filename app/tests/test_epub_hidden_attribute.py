@@ -25,6 +25,11 @@ from unittest import mock
 
 import utils  # noqa: F401  # inserts repo root on sys.path for alexandria_alignment
 import alexandria_alignment as alignment
+import nanahoshi_alignment_text_match
+import nanahoshi_epub_html_flow
+import nanahoshi_epub_markup_cleanup
+import nanahoshi_epub_text_decode
+from tests.refactor_patch_helpers import patch_family
 from epub_readaloud import (
     _get_optional_titles,
     _inline_events,
@@ -2503,8 +2508,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # With no shared UTF-16 reading, a BOM-less UTF-32 stride is UTF-32.
         doc = ('<html xmlns="http://www.w3.org/1999/xhtml"><body>'
                '<p>Caf\u00e9.</p></body></html>').encode('utf-32-le')
-        self.assertTrue(alignment._is_utf32_markup(
-            doc, reading=alignment._UNSET))
+        self.assertTrue(nanahoshi_epub_text_decode._is_utf32_markup(
+            doc, reading=nanahoshi_epub_text_decode._UNSET))
 
     def test_whitespace_heavy_utf16_markup_is_not_mistaken_for_utf32(self):
         # L3 rev1: UTF-16 puts a NUL in every second byte, so 16 bytes of
@@ -2565,7 +2570,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             leading_space, 'OEBPS/ch1.xhtml'))
         self.assertIn('<p>ab</p>', script.get_epub_xhtml_text(leading_space))
         # The text rule itself accepts a form feed inside the document.
-        self.assertTrue(alignment._is_utf16_text_character('\x0c'))
+        self.assertTrue(nanahoshi_epub_text_decode._is_utf16_text_character('\x0c'))
 
     def test_whitespace_led_bomless_utf16_is_refused_for_its_content_not_utf32(self):
         # #2655: eight tabs (or four CRLFs) of BOM-less UTF-16 make the four
@@ -2840,7 +2845,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             with self.subTest(case=name, site='decision'):
                 self.assertIsNone(alignment.get_epub_markup_refusal(
                     doc, 'OEBPS/ch1.xhtml'))
-                self.assertNotIn('\x00', alignment._read_epub_markup(doc)[0])
+                self.assertNotIn('\x00', nanahoshi_epub_markup_cleanup._read_epub_markup(doc)[0])
             with self.subTest(case=name, site='extraction'):
                 raw = make_epub('', raw_document=doc, toc_links=[])
                 self.assertIn('Caf\u00e9.', extract_epub_text(
@@ -2893,8 +2898,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         for label, doc, expected in documents:
             with self.subTest(case=label):
                 with mock.patch.object(
-                        alignment, '_decode_utf16_text',
-                        wraps=alignment._decode_utf16_text) as decode:
+                        nanahoshi_epub_text_decode, '_decode_utf16_text',
+                        wraps=nanahoshi_epub_text_decode._decode_utf16_text) as decode:
                     try:
                         alignment._decode_epub_markup_checked(doc, 'OEBPS/ch1')
                     except alignment.EpubMarkupRefusal:
@@ -2917,8 +2922,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         for doc in legal:
             with self.subTest(doc=doc[:24]):
                 self.assertIsNone(
-                    alignment._decode_bomless_utf16_markup_text(doc))
-                reading = alignment._read_utf16_markup(doc)
+                    nanahoshi_epub_text_decode._decode_bomless_utf16_markup_text(doc))
+                reading = nanahoshi_epub_text_decode._read_utf16_markup(doc)
                 self.assertTrue(reading is None or reading[3] is not None)
 
     def test_load_epub_uses_one_checked_decode_for_well_encoded_chapters(self):
@@ -2935,9 +2940,10 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         for name, chapter in members:
             with self.subTest(case=name):
                 document = make_epub('', raw_document=chapter, toc_links=[])
-                with mock.patch.object(
-                        alignment, '_decode_epub_markup_text',
-                        wraps=alignment._decode_epub_markup_text) as decode:
+                with patch_family(
+                        (nanahoshi_epub_text_decode, nanahoshi_epub_markup_cleanup, alignment),
+                        '_decode_epub_markup_text',
+                        wraps=nanahoshi_epub_text_decode._decode_epub_markup_text) as decode:
                     text = _load_bytes(document)
                 self.assertIn('Caf\u00e9.', text)
                 # Navigation now uses the same checked XML parser. Each
@@ -3450,7 +3456,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 with self.subTest(stray=stray, text=text):
                     self.assertRegex(str(alignment.get_epub_markup_refusal(
                         doc, 'OEBPS/ch1.xhtml')), 'is not valid shift_jis: ')
-        self.assertIsNone(alignment._find_alexandria_codec('x-unknown'))
+        self.assertIsNone(nanahoshi_epub_text_decode._find_alexandria_codec('x-unknown'))
 
     @staticmethod
     def _every_reader_refusal(doc, media_type):
@@ -3552,7 +3558,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # Every 1- and 2-byte input reads as Python's cp932 does, except that
         # each unit cp932 reads as a private-use character or U+0080 is a
         # decode error, handed to the caller's error handler.
-        codec, damage = alignment._CP932_TEXT_CODEC, alignment._CP932_DAMAGE_RE
+        codec, damage = nanahoshi_epub_text_decode._CP932_TEXT_CODEC, nanahoshi_epub_text_decode._CP932_DAMAGE_RE
         self.assertEqual('cp932', codecs.lookup(codec).name)
         for first in range(256):
             for data in [bytes([first])] + [bytes([first, second])
@@ -3571,21 +3577,21 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             b'ab\xf0\x40c'.decode(codec)
         self.assertEqual((2, 4), (caught.exception.start, caught.exception.end))
         self.assertEqual('a﷐b', codecs.getincrementaldecoder(codec)(
-            alignment._DECODE_DAMAGE_ERRORS).decode(b'a\xf0\x40b', final=True))
+            nanahoshi_epub_html_flow._DECODE_DAMAGE_ERRORS).decode(b'a\xf0\x40b', final=True))
         # cp932's own error before a private-use unit keeps the caller's
         # handler: 0x85 0x40 is unassigned, so 0x85 is the first error.
         with self.assertRaises(UnicodeDecodeError) as caught:
             b'\x85\x40\xf0\x40'.decode(codec)
         self.assertEqual((0, 1), (caught.exception.start, caught.exception.end))
         self.assertEqual('﷐@﷐', codecs.getincrementaldecoder(codec)(
-            alignment._DECODE_DAMAGE_ERRORS).decode(b'\x85\x40\xf0\x40', final=True))
+            nanahoshi_epub_html_flow._DECODE_DAMAGE_ERRORS).decode(b'\x85\x40\xf0\x40', final=True))
 
     def test_only_cp932_yields_a_private_use_character_among_japanese_codecs(self):
         # The cp932 text codec is the only guard because no other Japanese
         # codec Python ships yields one of these characters for any 1- or
         # 2-byte input, or any EUC 3-byte input. cp932 is the positive
         # control: the scan must find its characters (Rule 21).
-        damage = alignment._CP932_DAMAGE_RE
+        damage = nanahoshi_epub_text_decode._CP932_DAMAGE_RE
 
         def yields(codec):
             inputs = [bytes([first]) for first in range(256)]
@@ -3607,7 +3613,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # added a second search function. Registration is skipped when the
         # module's codec already resolves.
         with mock.patch.object(alignment.codecs, 'register') as register:
-            alignment._ensure_codec_search_registered()
+            nanahoshi_epub_text_decode._ensure_codec_search_registered()
         register.assert_not_called()
 
         def unknown(name):
@@ -3615,8 +3621,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
 
         with mock.patch.object(alignment.codecs, 'register') as register, \
                 mock.patch.object(alignment.codecs, 'lookup', unknown):
-            alignment._ensure_codec_search_registered()
-        register.assert_called_once_with(alignment._find_alexandria_codec)
+            nanahoshi_epub_text_decode._ensure_codec_search_registered()
+        register.assert_called_once_with(nanahoshi_epub_text_decode._find_alexandria_codec)
 
     # Eight multi-byte UTF-8 sequences, alignment._UTF8_CONTRADICTION_MIN_SEQUENCES.
     _LATIN_8 = 'Café señor, crème brûlée, Noël, ça, olé.'
@@ -3648,8 +3654,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # text. The message gives repair steps for either possible encoding.
         page, latin = self._page, self._LATIN_8
         self.assertEqual(8, sum(character > '\x7f' for character in latin))
-        self.assertEqual(8, alignment._UTF8_CONTRADICTION_MIN_SEQUENCES)
-        self.assertEqual(1, alignment._UTF8_CONTRADICTION_MIN_SEQUENCES_SINGLE_BYTE)
+        self.assertEqual(8, nanahoshi_epub_text_decode._UTF8_CONTRADICTION_MIN_SEQUENCES)
+        self.assertEqual(1, nanahoshi_epub_text_decode._UTF8_CONTRADICTION_MIN_SEQUENCES_SINGLE_BYTE)
         for label in ('windows-1251', 'Shift_JIS', 'EUC-JP', 'GBK',
                       'Big5', 'EUC-KR'):
             doc = page(latin, declaration=(
@@ -3940,7 +3946,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             raw = doc.encode('utf-8' if body.startswith('é') else 'cp1252').replace(b'BAD', b'\x92')
             if body in ('Gruß… Fuß…', 'Allé » et voilà » puis café » : fin !'):
                 # Neither the mixed exception nor strict Latin recovery applies.
-                self.assertFalse(alignment._is_repeated_windows_punctuation(raw, raw.decode()))
+                self.assertFalse(nanahoshi_epub_markup_cleanup._is_repeated_windows_punctuation(raw, raw.decode()))
                 self.assertIn('valid UTF-8', str(alignment.get_epub_markup_refusal(raw)))
             else:
                 self.assertIsNotNone(alignment.get_epub_markup_refusal(raw), body)
@@ -4456,7 +4462,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         parser.feed('A<!-- a')
         self.assertEqual([('data', 'A')], parser.events)
         self.assertTrue(issubclass(script._HTMLTextExtractor, alignment.Html5CommentMixin))
-        self.assertTrue(issubclass(alignment._ExtractionDamageScan,
+        self.assertTrue(issubclass(nanahoshi_epub_html_flow._ExtractionDamageScan,
                                    alignment.Html5CommentMixin))
         # The readers, text/html items (XHTML is read by Expat and lxml).
         rows = (('Alpha <!-- a --!> b --> Omega.', 'Alpha b --> Omega.',
@@ -4925,16 +4931,17 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                       script._HTMLTextExtractor.RCDATA_TAGS)
         self.assertIs(alignment.HTML_SKIP_OPEN_RE, script.HTML_SKIP_OPEN_RE)
         self.assertIs(alignment.XHTML_HEAD_OPEN_RE, script.XHTML_HEAD_OPEN_RE)
-        with mock.patch.object(alignment, "is_extraction_doctype_hazard",
-                               wraps=alignment.is_extraction_doctype_hazard) as hazard:
+        with patch_family((nanahoshi_epub_html_flow, nanahoshi_epub_markup_cleanup, alignment),
+                          "is_extraction_doctype_hazard",
+                          wraps=alignment.is_extraction_doctype_hazard) as hazard:
             _omit_xml_ignored_subtrees('<!DOCTYPE html [<!ENTITY e "x">]><p>One.</p>')
             hazard.assert_called_once()
         import ruby_text
         self.assertEqual(
             (ruby_text.RUBY_TAG, ruby_text.RUBY_READING_TAG,
              ruby_text.RUBY_FALLBACK_TAG),
-            (alignment._RUBY_TAG, alignment._RUBY_READING_TAG,
-             alignment._RUBY_FALLBACK_TAG))
+            (nanahoshi_epub_html_flow._RUBY_TAG, nanahoshi_epub_html_flow._RUBY_READING_TAG,
+             nanahoshi_epub_html_flow._RUBY_FALLBACK_TAG))
 
     def test_the_stdlib_tokenizer_is_one_these_tests_were_measured_on(self):
         # #2449 round 5 (score 3 N3), round 6 (score 4 N2): the decision and
@@ -5084,7 +5091,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'a reference to U+FDD0 beside a damaged comment': (self._narrated_doc(
                 comment=' 表紙 ', body='<p>A &#xFDD0; b.</p>'), False),
         }
-        with mock.patch.object(alignment, 'EPUB_AVAILABLE', False):
+        with patch_family((nanahoshi_alignment_text_match, nanahoshi_epub_markup_cleanup, alignment), 'EPUB_AVAILABLE', False):
             for label, (doc, refused) in rows.items():
                 payload = ('<?xml version="1.0" encoding="ascii"?>' + doc).encode(
                     'utf-8')
@@ -5664,7 +5671,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             seen.append(content)
             return real(content)
 
-        with mock.patch.object(alignment, 'strip_hidden_xml', side_effect=spy):
+        with patch_family((nanahoshi_epub_markup_cleanup, alignment), 'strip_hidden_xml', side_effect=spy):
             loaded = _load_bytes(raw)
         self.assertEqual(_normalised(_load_bytes(twin)), _normalised(loaded))
         self.assertEqual('Hello there. After.', _normalised(loaded))
@@ -5673,7 +5680,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # is scanned too; only the chapter's calls are counted, and not the
         # decode decision's own scan of its marked text, round 5).
         seen = [content for content in seen if 'Hello there.' in content
-                and alignment._DECODE_DAMAGE_MARK not in content]
+                and nanahoshi_epub_html_flow._DECODE_DAMAGE_MARK not in content]
         self.assertEqual(2, len(seen))
         self.assertIn('\ufffd', seen[0])
         self.assertIn('<title>表紙 Café</title>', seen[1])

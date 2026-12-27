@@ -200,6 +200,11 @@ class QwenReadalongWorkflowTests(unittest.TestCase):
 
         required_files = [
             "alexandria_alignment.py",
+            "nanahoshi_alignment_text_match.py",
+            "nanahoshi_epub_html_flow.py",
+            "nanahoshi_epub_text_decode.py",
+            "nanahoshi_epub_markup_cleanup.py",
+            "nanahoshi_epub_navigation_text.py",
             "epub_html5.py",
             "epub_html5_helper.py",
             "app/epub_readaloud.py",
