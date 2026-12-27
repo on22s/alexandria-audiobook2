@@ -13229,7 +13229,9 @@ _AUTO_IMAGINED_DELIVERY = re.compile(
     r"\s*(?:(?:and|but)\s+)?(?:(?:it|that)\s+(?:is|was)\s+)?"
     rf"(?:only\s+(?:to\s+(?:herself|himself|myself|ourselves|themselves|yourself|yourselves)\s*,\s*)?"
     rf"(?:in|inside)\s+{_AUTO_IMAGINED_PLACE}\b"
-    rf"(?!\s+that\b)|(?:which|that)\s+never\s+(?:left|leaves)\s+{_AUTO_IMAGINED_PLACE}\b)", re.I)
+    rf"(?!\s+that\b)|(?:which|that)\s+never\s+(?:left|leaves)\s+{_AUTO_IMAGINED_PLACE}\b|"
+    rf"(?:it|the\s+words)\s+(?:never\s+left|did\s+not\s+leave)\s+{_POSSESSIVE}\s+(?:lips|mouth)\b)",
+    re.I)
 _AUTO_SPOKEN_PARTICIPLE = (
     r"adding|barking|calling|crying|declaring|hissing|murmuring|saying(?!\s+(?:not|nothing)\b)|shouting|speaking|warning|whispering|yelling"
 )
@@ -13237,14 +13239,18 @@ _AUTO_EXCLUSIVE_METHOD = re.compile(r"\s*(?:(?:,|--|[—–…])\s*)?(?:(?:and|b
 _AUTO_SPOKEN_CHANNEL_PATTERN = "|".join(sorted(_AUTO_SPOKEN_CHANNEL))
 _AUTO_SPOKEN_METHOD = re.compile(
     rf"(?:{_AUTO_SPOKEN_PARTICIPLE}|(?:the\s+)?(?:{_AUTO_SPOKEN_CHANNEL_PATTERN}))\b", re.I)
+_AUTO_ASIDE_START = r"\s*(?:,|--|[—–…])\s*"
+_AUTO_ASIDE_ADVERBS = re.compile(
+    rf"{_AUTO_ASIDE_START}(?!only\b)(?:{_AUTO_DELIVERY_ADVERB})\b"
+    rf"(?:\s+(?:(?:and|but)\s+)?(?:{_AUTO_DELIVERY_ADVERB}|[a-z]+ly)\b)*", re.I)
+_AUTO_ASIDE_METHOD = re.compile(
+    rf"\s+(?:(?P<spoken>{_AUTO_SPOKEN_PARTICIPLE})\b|(?P<by>by)\s+|(?:an?|with|[\w’'-]+ing)\b)", re.I)
 # "Gave the order" does not say that anybody spoke. After a comma or dash, a new clause or a voice keeps it spoken.
 # "With a curt nod", "by lamp", and "signed and sealed" do not.
 _AUTO_SPOKEN_ASIDE = re.compile(
-    r"\s*(?:,|--|[—–…])\s*(?:(?![\w\s])|(?!only\b)"
+    rf"{_AUTO_ASIDE_START}(?:(?![\w\s])|(?!only\b)"
     r"(?:and|as|because|but|for|however|loud|so|then|until|when|which|while|who|"
-    # "Quickly raising a fist" and "just by lamp" name no voice.
-    rf"(?:{_AUTO_DELIVERY_ADVERB})(?!\s+(?:an?|by|with|(?!calling|declaring|shouting|warning)[\w’'-]+ing)\b)|"
-    rf"(?:(?:{_AUTO_DELIVERY_ADVERB})\s+)?(?:{_AUTO_SPOKEN_PARTICIPLE})|"
+    rf"(?:{_AUTO_SPOKEN_PARTICIPLE})|"
     r"not\s+(?:he|her|him|i|me|she|them|they|us|we|you)|saying\s+nothing\s+(?:else|more)|without\s+a\s+(?:sound|word)\s+(?:from|of)|"
     rf"(?:by|over|through)\s+(?:the\s+)?(?:{_AUTO_SPOKEN_CHANNEL_PATTERN})|"
     r"(?:[\w’'-]+\s+){0,2}(?:his|her|my|our|their|your)\s+voices?|(?:in|with)\s+(?:an?|his|her)\s+(?:[\w’'-]+\s+){0,2}(?:roar|shout|tone|voice|whisper))\b|"
@@ -13360,7 +13366,15 @@ def _is_auto_open_delivery(tail, *, named=True, audible=False):
                 if step["head"].casefold() in _AUTO_OPEN_PLACE_WORD:
                     pos = step.end()
                     continue
-            return audible or not re.match(r"\s*(?:,|--|[—–…])", tail[pos:]) or bool(_AUTO_SPOKEN_ASIDE.match(tail, pos))
+            if audible or not re.match(_AUTO_ASIDE_START, tail[pos:]) or _AUTO_SPOKEN_ASIDE.match(tail, pos):
+                return True
+            if adverbs := _AUTO_ASIDE_ADVERBS.match(tail, pos):
+                # The adverbs can describe the gesture rather than the voice.
+                method = _AUTO_ASIDE_METHOD.match(tail, adverbs.end())
+                if method and method["by"]:
+                    return bool(_AUTO_SPOKEN_METHOD.match(tail, method.end()))
+                return method is None or bool(method["spoken"])
+            return False
         step = _AUTO_PLACE_STEP.match(tail, pos)
         if not step:
             return False

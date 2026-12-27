@@ -1200,3 +1200,27 @@ class QuotedExclamationTests(unittest.TestCase):
             ):
                 with self.subTest(marks=marks, tail=tail):
                     self.assert_step1("Nora gave the", "Get back!", tail, marks, spoken=spoken)
+
+    def test_the_following_clause_can_explicitly_deny_the_words_were_spoken(self):
+        for marks in MARKS:
+            for tail, spoken in (
+                ("warning, but the words never left her lips.", False),
+                ("warning, but it never left her mouth.", False),
+                ("warning, but her voice never rose above a whisper.", True),
+                ("warning, but the words never reached the guard.", True),
+            ):
+                with self.subTest(marks=marks, tail=tail):
+                    self.assert_step1("Nora whispered the", "Keep still!", tail, marks, spoken=spoken)
+
+    @given(marks=st.sampled_from(MARKS), join=st.sampled_from((" ", " and ", " but ")))
+    @example(marks='""', join=" and ")
+    def test_adverbs_describe_the_method_that_follows_them(self, marks, join):
+        for method, spoken in (
+            ("tracing the words on my palm.", False),
+            ("whispering the words in my ear.", True),
+            ("by pressing a finger to her lips.", False),
+            ("by radio.", True),
+            ("enough for me to hear.", True),
+        ):
+            tail = f"order, quietly{join}carefully {method}"
+            self.assert_step1("Nora gave the", "Keep still!", tail, marks, spoken=spoken)
