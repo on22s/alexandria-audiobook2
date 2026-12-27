@@ -258,6 +258,10 @@ class RefactorSafetyTests(unittest.TestCase):
         for source in (
             'ns.update(**changes)', 'ns |= changes', 'ns.update({} | changes)',
             'ns.update(changes.copy())', 'alias = changes\nns.update({**alias})',
+            'ns.update(changes.items())', 'view = changes.items()\nns.update(view)',
+            'snapshot = list(changes.items())\nchanges.clear()\nns.update(snapshot)',
+            'ns.update(tuple(changes.items()))',
+            'ns.update(changes if enabled else {})', 'ns.update({} if enabled else changes)',
             'other = changes.copy()\nchanges.clear()\nns.update(other)',
             'def clear(): changes.clear()\ndef install(): ns.update(changes)',
             'empty = {}\nalias = empty\nalias["__getattr__"] = func\nns.update(empty)',
@@ -272,6 +276,49 @@ class RefactorSafetyTests(unittest.TestCase):
             'changes = dict(other=func)\nns.update(**changes)',
             'def run(changes): ns.update(changes)',
             'ns.update(other=changes)',
+            'view = changes.items()\nchanges.clear()\nns.update(view)',
+            'ns.update(changes if False else {})',
+        ):
+            with self.subTest(source=source):
+                check_module_attributes('reader', preamble + source)
+
+    def test_item_views_stay_live_and_snapshots_keep_their_keys(self):
+        preamble = 'changes = {"__getattr__": load}\nview = changes.items()\n'
+        for source in (
+            'pairs = tuple(view)\nchanges.clear()\nglobals().update(pairs)',
+            'changes.clear()\nchanges["__getattr__"] = load\nglobals().update(view)',
+            'changes = {}\nglobals().update(view)',
+            'pairs = view if enabled else ()\nglobals().update(pairs)',
+            'globals().update(tuple(view if enabled else ()))',
+            'globals().update((changes if enabled else {}).items())',
+            'globals().update((changes or {}).items())',
+        ):
+            with self.subTest(source=source), self.assertRaisesRegex(AssertionError, '__getattr__'):
+                check_module_attributes('writer', preamble + source)
+        for source in (
+            'changes.clear()\nglobals().update(tuple(view))',
+            'changes.clear()\npairs = list(view)\nchanges["__getattr__"] = load\nglobals().update(pairs)',
+            'pairs = view if enabled else ()\nchanges.clear()\nglobals().update(pairs)',
+            'changes.pop("__getattr__")\nglobals().update(view)',
+        ):
+            with self.subTest(source=source):
+                check_module_attributes('reader', preamble + source)
+
+    def test_short_circuit_mapping_updates(self):
+        preamble = 'ns = globals()\nchanges = {"__getattr__": load}\n'
+        for source in (
+            'ns.update(changes or {})', 'ns.update({} or changes)',
+            'ns.update(enabled and changes or {})', 'ns.update({} or (enabled and changes) or {})',
+            'ns.update(**(changes or {}))', 'ns |= ({} or changes)',
+            'ns.update(changes if not False else {})', 'ns.update((changes or {}).copy())',
+        ):
+            with self.subTest(source=source), self.assertRaisesRegex(AssertionError, '__getattr__'):
+                check_module_attributes('writer', preamble + source)
+        for source in (
+            'ns.update(changes and {})', 'ns.update(False and changes or {})',
+            'ns.update({"safe": 1} or changes)', 'ns.update({} if not False else changes)',
+            'False and ns.update(changes)', 'True or ns.update(changes)',
+            'ns.update(changes) if False else None',
         ):
             with self.subTest(source=source):
                 check_module_attributes('reader', preamble + source)

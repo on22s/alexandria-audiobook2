@@ -205,6 +205,26 @@ class FrontendSourceTests(unittest.TestCase):
         self.assertEqual('let x = 1;', read_core_source(self.static))
         self.run_node("assert.equal(readCoreSource(dir), 'let x = 1;');")
 
+    def test_base_target_keeps_script_urls_and_href_requires_review(self):
+        self.write_page(tag('app-core'))
+        (self.js / 'app-core.js').write_bytes(b'let x;')
+        index = self.static / 'index.html'
+        page = '<!DOCTYPE html><html><head>{}</head><body>' + index.read_text(encoding='utf-8') + '</body></html>'
+        for base in ('<base target="_blank">', '<BASE TARGET="_self">', '<template><base href="/"></template>'):
+            with self.subTest(base=base):
+                index.write_text(page.format(base), encoding='utf-8')
+                try:
+                    self.assertEqual('let x;', read_core_source(self.static))
+                except ValueError as exc:
+                    self.fail(f'{base} leaves the script URLs unchanged but the reader rejected it: {exc}')
+                self.run_node("assert.equal(readCoreSource(dir), 'let x;');")
+        for base in ('<base href="https://example.org/">', '<base target="_blank" HREF="">', '<base href>'):
+            with self.subTest(base=base):
+                index.write_text(page.format(base), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'base URL'):
+                    read_core_source(self.static)
+                self.run_node("assert.throws(() => readCoreSource(dir), /base URL/);")
+
     def test_raw_text_with_native_scripting_and_legacy_parser(self):
         self.write_page(tag('app-core'))
         core = tag('app-core')

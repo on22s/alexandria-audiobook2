@@ -10680,6 +10680,7 @@
   , "test_frontend_source_helper": [
     "tests.test_frontend_source_helper.FrontendSourceTests.test_ambiguous_markers_fail_in_both_readers"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_bad_tags_and_empty_parts_fail"
+    , "tests.test_frontend_source_helper.FrontendSourceTests.test_base_target_keeps_script_urls_and_href_requires_review"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_classic_scripts_restore_voice_review_visibility_at_startup"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_current_page_is_byte_identical"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_duplicate_outside_the_block_uses_parsed_attributes"
@@ -20476,12 +20477,14 @@
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_reject_extra_state_bindings_and_imports"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_same_lock_cannot_wait_again_even_under_an_alias"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_shared_table_borrows_and_local_shadows"
+    , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_shared_values_from_get_and_iteration"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_state_owners_and_switch_calls"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_switch_requires_explicit_false"
     , "tests.test_refactor_concurrency_guards.RefactorConcurrencyTests.test_tries_remain_held_through_cleanup_and_unwind_on_failure"
   ]
   , "test_refactor_patch_helpers": [
     "tests.test_refactor_patch_helpers.PatchFamilyTests.test_closures_and_methods_resolve_late_aliases_but_decorators_run_earlier"
+    , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_conditional_aliases_merge_only_reachable_paths"
     , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_explicit_modules_and_absent_target"
     , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_inner_bindings_keep_the_outer_patch_visible"
     , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_keyword_and_mixed_calls_respect_local_aliases"
@@ -20493,6 +20496,7 @@
   ]
   , "test_refactor_safety_guards": [
     "tests.test_refactor_safety_guards.RefactorSafetyTests.test_exact_take_modules"
+    , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_item_views_stay_live_and_snapshots_keep_their_keys"
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_module_namespace_mutations_and_reads_obey_scope"
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_module_updates_track_mapping_aliases_and_copies"
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_mount_parameters_do_not_collide_with_the_remainder"
@@ -20501,6 +20505,7 @@
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_path_converter_overlap_agrees_with_starlette"
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_route_subclasses_must_preserve_the_depth_check"
     , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_script_json_route_survives_registration"
+    , "tests.test_refactor_safety_guards.RefactorSafetyTests.test_short_circuit_mapping_updates"
   ]
   , "test_reference_audio_boundary": [
     "tests.test_reference_audio_boundary.ReferenceAudioBoundaryTests.test_missing_and_directory_entries_preserve_original_indices_and_internal_links"

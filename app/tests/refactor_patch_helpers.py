@@ -8,7 +8,7 @@ import sys
 from types import ModuleType
 from unittest.mock import DEFAULT, patch
 
-from tests.refactor_bindings import BindingVisitor
+from tests.refactor_bindings import BindingVisitor, get_operands
 
 
 @contextmanager
@@ -76,40 +76,77 @@ class _PatchFinder(BindingVisitor):
         super().__init__({'patch': 'unittest.mock.patch', 'mock': 'unittest.mock'})
         self.sites = []
 
+    @staticmethod
+    def _get_paths(bindings, name):
+        value = bindings.get(name, name)
+        return frozenset((value,)) if isinstance(value, str) else value
+
+    def get_dotted(self, node):
+        if isinstance(node, ast.Name):
+            return self._get_paths(self.aliases, node.id)
+        if isinstance(node, ast.Attribute):
+            return frozenset(f'{owner}.{node.attr}' for owner in self.get_dotted(node.value))
+        if isinstance(node, ast.NamedExpr):
+            return self.get_dotted(node.value)
+        if isinstance(node, (ast.IfExp, ast.BoolOp)):
+            return frozenset(path for value in get_operands(node) for path in self.get_dotted(value))
+        return frozenset(('',))
+
     def visit_If(self, node):
         test = node.test
         negated = isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not)
         condition = test.operand if negated else test
-        if isinstance(condition, ast.Constant) or self.get_dotted(condition) in {
+        paths = self.get_dotted(condition)
+        if isinstance(condition, ast.Constant) or paths <= {
                 'typing.TYPE_CHECKING', 'typing_extensions.TYPE_CHECKING'}:
             value = bool(condition.value) if isinstance(condition, ast.Constant) else False
             for item in node.body if value != negated else node.orelse:
                 self.visit(item)
-        else:
-            self.generic_visit(node)
+            return
+
+        self.visit(test)
+        incoming = self.aliases
+        branches = []
+        for body in (node.body, node.orelse):
+            self.aliases = incoming.copy()
+            for item in body:
+                self.visit(item)
+            branches.append(self.aliases)
+        self.aliases = incoming
+        body, orelse = branches
+        for name in body.keys() | orelse.keys():
+            incoming[name] = self._get_paths(body, name) | self._get_paths(orelse, name)
 
     def visit_Call(self, node):
         self.generic_visit(node)
-        method = self.get_dotted(node.func)
+        methods = self.get_dotted(node.func)
         argument = _get_argument(node, 0, 'target')
-        target = (_get_literal(argument) or self.get_dotted(argument)).removeprefix('app.')
-        if method == 'unittest.mock.patch' and target.rpartition('.')[0] == self.module:
-            names = [target.rpartition('.')[2]]
-        elif target == self.module and method == 'unittest.mock.patch.object':
-            names = [_get_literal(_get_argument(node, 1, 'attribute'))]
-        elif target == self.module and method == 'unittest.mock.patch.multiple':
-            options = {'target', 'spec', 'create', 'spec_set', 'autospec', 'new_callable'}
-            names = [key for key, _ in _get_keywords(node) if key not in options]
-        else:
+        literal = _get_literal(argument)
+        targets = {literal} if literal else self.get_dotted(argument)
+        targets = {target.removeprefix('app.') for target in targets}
+        # Without a fixed callee or target, the apparent pair may only exist
+        # across mutually exclusive branches.
+        if len(methods) > 1 and len(targets) > 1:
             return
+        names = set()
+        if 'unittest.mock.patch' in methods:
+            names.update(target.rpartition('.')[2] for target in targets
+                         if target.rpartition('.')[0] == self.module)
+        if self.module in targets:
+            if 'unittest.mock.patch.object' in methods:
+                names.add(_get_literal(_get_argument(node, 1, 'attribute')))
+            if 'unittest.mock.patch.multiple' in methods:
+                options = {'target', 'spec', 'create', 'spec_set', 'autospec', 'new_callable'}
+                names.update(key for key, _ in _get_keywords(node) if key not in options)
         self.sites.extend((node.lineno, name) for name in names if name)
 
 
 def find_dead_patches(module, source, test_source):
     """Return (line, name) for literal patches with no runtime reader here.
 
-    This is a review aid for a split. It cannot infer dynamic targets, or
-    calls that import an attribute from the facade inside another module.
+    This is a review aid for a split. Check a call manually if both its
+    patch method and its target vary across branches. Dynamic targets and
+    imports inside other modules also need review.
     """
     reads = set(_get_global_reads(symtable.symtable(source, module, 'exec')))
     finder = _PatchFinder(module)

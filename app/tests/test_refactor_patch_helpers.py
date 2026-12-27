@@ -157,6 +157,9 @@ class PatchFamilyTests(unittest.TestCase):
             'class C:\n    root = other\n    site = lambda root: patch.object(root, "helper")',
             'class C:\n    root = other\n    sites = [patch.object(root, "helper") for root in rows]',
             'if False: patch.object(root, "helper")',
+            'if flag: import unrelated as root\nelse: patch.object(other, "helper")',
+            'if flag: import unrelated as root\nelse: import other as root\npatch.object(root, "helper")',
+            'if flag: import unrelated as patch\nelse: import unrelated as root\npatch.object(root, "helper")',
             'from typing import TYPE_CHECKING\nif TYPE_CHECKING: patch.object(root, "helper")',
             'from typing import TYPE_CHECKING\nif not TYPE_CHECKING: import unrelated as root\n'
             'patch.object(root, "helper")',
@@ -195,6 +198,9 @@ class PatchFamilyTests(unittest.TestCase):
              'if TYPE_CHECKING: import unrelated as root\npatch.object(root, "helper")', 5),
             ('if not False:\n    patch.object(root, "helper")', 4),
             ('if flag: patch.object(root, "helper")', 3),
+            ('if flag: import unrelated as root\ndef f(): patch.object(root, "helper")', 4),
+            ('if flag: import unrelated as root\nelse: patch.object(root, "helper")', 4),
+            ('if flag: import unrelated as patch\npatch.object(root, "helper")', 4),
             ('class C:\n    root = other\n    sites = [patch.object(root, "helper") for _ in rows]', 5),
             ('class C:\n    root = other\n    site = lambda: patch.object(root, "helper")', 5),
             ('class C:\n    root = other\n    sites = [i for x in rows for i in patch.object(root, "helper")]', 5),
@@ -204,3 +210,38 @@ class PatchFamilyTests(unittest.TestCase):
         ):
             with self.subTest(snippet=snippet):
                 self.assertEqual([(line, 'helper')], find_dead_patches('routers.script', source, preamble + snippet))
+
+    def test_conditional_aliases_merge_only_reachable_paths(self):
+        preamble = 'import routers.script as root\nfrom unittest.mock import patch\n'
+        source = 'from worker import helper, live\ndef run(): return live()'
+        for snippet, line in (
+            ('if sys.platform == "win32": import unrelated as root\n'
+             'def test(): patch.object(root, "helper")', 4),
+            ('if flag: import unrelated as root\nelse: target = root\npatch.object(target, "helper")', 5),
+            ('if flag: import unrelated as patch\npatch("routers.script.helper")', 4),
+            ('if flag: import unrelated as root\nalias = root\npatch.multiple(alias, helper=1, live=2)', 5),
+            ('if flag: import unrelated as root\nelif other: import another as root\n'
+             'patch.object(root, "helper")', 5),
+            ('if flag: import unrelated as root\nelse: import app.routers.script as root\n'
+             'patch.object(root, "helper")', 5),
+            ('import unrelated as root\nif flag: import routers.script as root\n'
+             'patch.object(root, "helper")', 5),
+            ('from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n'
+             '    import unrelated as root\nelse:\n    patch.object(root, "helper")', 7),
+            ('if flag: import app.routers.script as root\npatch.object(root, "helper")', 4),
+            ('target = root if flag else other\npatch.object(target, "helper")', 4),
+            ('patch.object(root if flag else other, "helper")', 3),
+            ('if flag: import unrelated as root\npatch.object((alias := root), "helper")', 4),
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertEqual([(line, 'helper')], find_dead_patches('routers.script', source, preamble + snippet))
+        for snippet in (
+            'if True: import unrelated as root\npatch.object(root, "helper")',
+            'from typing import TYPE_CHECKING\nif TYPE_CHECKING: patch.object(root, "helper")',
+            'if flag: import unrelated as root\nroot = other\npatch.object(root, "helper")',
+            'if flag: import unrelated as root\npatch.object(root, "live")',
+            'patch.object(root if False else other, "helper")',
+            'if flag: import unrelated as patch\nelse: import unrelated as root\npatch.object(root, "helper")',
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertEqual([], find_dead_patches('routers.script', source, preamble + snippet))

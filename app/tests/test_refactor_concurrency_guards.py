@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 
 from tests.lock_watch import HANG_SECONDS, LockOrder
 from tests.refactor_bindings import (
-    FUNCTIONS, BindingVisitor, NamespaceWrites, get_assigned_values, get_binding, walk_module_scope,
+    FUNCTIONS, BindingVisitor, NamespaceWrites, get_assigned_values, get_binding, get_operands, walk_module_scope,
 )
 
 APP = Path(__file__).resolve().parent.parent
@@ -151,8 +151,30 @@ class TableWrites(BindingVisitor):
     def get_dotted(self, node):
         if isinstance(node, ast.Attribute) and node.attr == 'UNITS':
             return '<table>'
-        if isinstance(node, ast.Subscript) and self.get_dotted(node.value) == '<table>':
-            return '<table>'
+        if isinstance(node, (ast.IfExp, ast.BoolOp)):
+            for value in get_operands(node):
+                origin = self.get_dotted(value)
+                if origin.startswith('<table>') or origin in self.bound_mutators:
+                    return origin
+        if isinstance(node, ast.Subscript):
+            owner = self.get_dotted(node.value)
+            if owner in {'<table>', '<table>.values()'}:
+                return '<table>'
+            if owner == '<table>.items()':
+                return '<pair>'
+            if owner == '<pair>' and isinstance(node.slice, ast.Constant) and node.slice.value == 1:
+                return '<table>'
+        if isinstance(node, ast.Call):
+            func = self.get_dotted(node.func)
+            if func == '<table>.get':
+                return '<table>'
+            if func in {'<table>.values', '<table>.items'}:
+                return func + '()'
+            if func in {'list', 'tuple'} and len(node.args) == 1:
+                # The list is local, but it still contains the original values.
+                origin = self.get_dotted(node.args[0])
+                if origin in {'<table>.items()', '<table>.values()'}:
+                    return origin
         return super().get_dotted(node)
 
     def visit_Assign(self, node):
@@ -167,7 +189,17 @@ class TableWrites(BindingVisitor):
 
     def _bind_iteration(self, target, iterable):
         bindings = {}
-        if isinstance(iterable, (ast.Tuple, ast.List)):
+        origin = self.get_dotted(iterable)
+        if origin == '<table>.values()' and isinstance(target, ast.Name):
+            bindings[target.id] = '<table>'
+        elif origin == '<table>.items()':
+            if isinstance(target, ast.Name):
+                bindings[target.id] = '<pair>'
+            elif isinstance(target, (ast.Tuple, ast.List)) and len(target.elts) == 2:
+                value = target.elts[1]
+                if isinstance(value, ast.Name):
+                    bindings[value.id] = '<table>'
+        elif isinstance(iterable, (ast.Tuple, ast.List)):
             for item in iterable.elts:
                 for name, value in get_assigned_values(target, item):
                     origin = self.get_dotted(value)
@@ -399,6 +431,13 @@ class RefactorConcurrencyTests(unittest.TestCase):
             ('from app import core as owner\nsetattr(owner, "_gpu_lock", other)', 'owners'),
             ('import core\nns = vars(core)\nns.update(**{"_gpu_lock": other})', 'owners'),
             ('import core\nchanges = {"_gpu_lock": other}\nvars(core).update(changes)', 'owners'),
+            ('import core\nchanges = {"_gpu_lock": other}\nvars(core).update(changes.items())', 'owners'),
+            ('changes = {"_gpu_lock": other}\nvars(core).update(changes if enabled else {})', 'owners'),
+            ('changes = {"_gpu_lock": other}\nvars(core).update(changes or {})', 'owners'),
+            ('changes = {"_gpu_lock": other}\nvars(core).update({} or changes)', 'owners'),
+            ('changes = {"_gpu_lock": other}\nvars(core).update([*changes.items()])', 'owners'),
+            ('changes = {"_gpu_lock": other}\nview = changes.items()\nchanges = {}\nvars(core).update(view)',
+             'owners'),
             ('changes = dict(_gpu_lock=other)\nvars(core).update(**changes)', 'owners'),
             ('ns = vars(core)\nchanges = {"_gpu_lock": other}\nns |= changes', 'owners'),
             ('changes = {}\nchanges["_gpu_lock"] = other\nvars(core).update(changes)', 'owners'),
@@ -434,6 +473,10 @@ class RefactorConcurrencyTests(unittest.TestCase):
             reader = ast.parse('changes = {"_gpu_lock": other}\n' + source + '\nvars(core).update(changes)')
             check_owners([*trees, ('reader.py', reader)])
         check_owners([*trees, ('reader.py', ast.parse('name = "_gpu_lock"\nname = "other"\nvars(core)[name] = value'))])
+        for expr in ('changes if False else {}', 'changes and {}', '{} and changes', '{"safe": 1} or changes'):
+            reader = ast.parse('changes = {"_gpu_lock": other}\nvars(core).update(' + expr + ')')
+            with self.subTest(expr=expr):
+                check_owners([*trees, ('reader.py', reader)])
         positional = ast.parse(project.replace('__init__(self)', '__init__(self, /)'))
         check_owners([(path, positional if path == 'project.py' else tree) for path, tree in trees])
 
@@ -524,6 +567,8 @@ class RefactorConcurrencyTests(unittest.TestCase):
                 'def inner(reset=TABLE.clear): reset()',
                 'alias, (reset, tag) = 1, (TABLE.clear, 2)\nreset()',
                 'rows = TABLE["rows"]\nrows.append(1)',
+                'rows = TABLE.get("rows")\nrows.append(1)',
+                'TABLE.get("rows", []).append(1)',
                 '(alias := TABLE).clear()',
                 'for item in [TABLE]: item.clear()',
                 'for reset in [TABLE.clear]: reset()',
@@ -538,9 +583,42 @@ class RefactorConcurrencyTests(unittest.TestCase):
                 'reset = TABLE.clear\ndef inner(reset): reset()',
                 '[TABLE.clear() for TABLE in (other,)]',
                 'rows = TABLE.copy()\nrows.clear()',
+                'rows = TABLE.get("rows")\nreturn bool(rows)',
+                'TABLE = {"rows": []}\nTABLE.get("rows").append(1)',
             ):
                 with self.subTest(path=path, body=body):
                     check(path, body)
+
+    def test_shared_values_from_get_and_iteration(self):
+        for path, tables in TABLES.items():
+            for body in (
+                'get = TABLE.get\nget("required").append(1)',
+                'rows = TABLE.get("required") or []\nrows.append(1)',
+                'rows = TABLE.get("required") if enabled else []\nrows.append(1)',
+                'for rows in TABLE.values(): rows.append(1)',
+                'for key, rows in TABLE.items(): rows.clear()',
+                'for pair in TABLE.items(): pair[1].append(1)',
+                'values = list(TABLE.values())\nfor rows in values: rows.append(1)',
+                'pairs = tuple(TABLE.items())\npairs[0][1].append(1)',
+                '[rows.append(1) for rows in TABLE.values()]',
+                '[rows.append(1) for key, rows in TABLE.items()]',
+            ):
+                source = 'def run():\n    ' + body.replace('\n', '\n    ')
+                with self.subTest(path=path, body=body), self.assertRaisesRegex(AssertionError, 'mutation'):
+                    check_entry_script(path, ast.parse(source.replace('TABLE', min(tables))))
+                local = 'def run():\n    TABLE = {"required": []}\n    ' + body.replace('\n', '\n    ')
+                with self.subTest(path=path, local=body):
+                    check_entry_script(path, ast.parse(local.replace('TABLE', min(tables))))
+            for body in (
+                'for rows in TABLE.values(): print(len(rows))',
+                'for key, rows in TABLE.items(): print(rows)',
+                'rows = TABLE.get("required").copy()\nrows.clear()',
+                'rows = [] if True else TABLE.get("required")\nrows.append(1)',
+                'values = list(TABLE.values())\nvalues.clear()',
+            ):
+                source = 'def run():\n    ' + body.replace('\n', '\n    ')
+                with self.subTest(path=path, body=body):
+                    check_entry_script(path, ast.parse(source.replace('TABLE', min(tables))))
 
     def test_switch_requires_explicit_false(self):
         for source in ('core.ensure_book_switch_allowed()', 'ensure_book_switch_allowed(hold_task_mutex=True)',

@@ -108,7 +108,7 @@ class _Scripts(HTMLParser):
             self.templates += 1
         elif tag in {'svg', 'math'} or self.is_html_integration_point(tag, attrs):
             self.foreign.append(tag)
-        elif tag == 'base' and not self.templates:
+        elif tag == 'base' and not self.templates and any(key == 'href' for key, _ in attrs):
             raise ValueError('Unexpected base URL for script tags')
         elif tag == 'script':
             self.script_body = True

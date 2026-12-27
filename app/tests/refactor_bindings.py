@@ -49,6 +49,41 @@ def get_assigned_values(target, value):
             yield from get_assigned_values(item, part)
 
 
+def get_literal_truth(node):
+    """Return None when the result depends on a runtime binding."""
+    if isinstance(node, ast.Constant):
+        return bool(node.value)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        truth = get_literal_truth(node.operand)
+        return None if truth is None else not truth
+    if isinstance(node, ast.Dict):
+        if not node.keys or any(key is not None for key in node.keys):
+            return bool(node.keys)
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        if not node.elts or any(not isinstance(item, ast.Starred) for item in node.elts):
+            return bool(node.elts)
+    return None
+
+
+def get_operands(node, *, nonempty=False):
+    """Yield reachable operands, optionally only those that can supply keys."""
+    if isinstance(node, ast.IfExp):
+        truth = get_literal_truth(node.test)
+        if truth is not False:
+            yield node.body
+        if truth is not True:
+            yield node.orelse
+        return
+    stop_when = isinstance(node.op, ast.Or)
+    for value in node.values[:-1]:
+        # An early result of 'and' is false, so it cannot supply any keys.
+        if not nonempty or stop_when:
+            yield value
+        if get_literal_truth(value) is stop_when:
+            return
+    yield node.values[-1]
+
+
 class BindingVisitor(ast.NodeVisitor):
     """Track aliases at definition time, then visit bodies with their enclosing bindings."""
 
@@ -59,6 +94,14 @@ class BindingVisitor(ast.NodeVisitor):
 
     def visit_Module(self, node):
         self._visit_scope(node.body)
+
+    def visit_IfExp(self, node):
+        self.visit(node.test)
+        self.visit_BoolOp(node)
+
+    def visit_BoolOp(self, node):
+        for operand in get_operands(node):
+            self.visit(operand)
 
     def _visit_scope(self, body, args=None):
         outer, pending = self.aliases, self.deferred
@@ -222,6 +265,7 @@ class NamespaceWrites(BindingVisitor):
         self.label = label
         self.module_only = module_only
         self.mappings = {}
+        self.choices = {}
 
     def _visit_scope(self, body, args=None):
         # A function under inspection does not execute while its siblings
@@ -240,6 +284,15 @@ class NamespaceWrites(BindingVisitor):
     def get_dotted(self, node):
         if isinstance(node, ast.Constant) and node.value in self.names:
             return '<key>' + node.value
+        if isinstance(node, (ast.IfExp, ast.BoolOp)):
+            # Keep references to live sources. Taking the union of their
+            # keys here would freeze a view before a later clear or update.
+            sources = {self.get_dotted(value) for value in get_operands(node, nonempty=True)}
+            if len(sources) == 1:
+                return sources.pop()
+            token = f'<choice>{id(node)}'
+            self.choices[token] = sources
+            return token
         if isinstance(node, ast.Subscript) and self.get_dotted(node.value) == 'sys.modules':
             if self.get_dotted(node.slice) == '<module name>':
                 return '<module>'
@@ -250,12 +303,17 @@ class NamespaceWrites(BindingVisitor):
             if func == 'vars' and len(node.args) == 1 and (
                     not self.module_only or self.get_dotted(node.args[0]) == '<module>'):
                 return '<namespace>'
+            owner, _, method = func.rpartition('.')
+            if method == 'items' and (owner in self.mappings or owner in self.choices) and not (
+                    node.args or node.keywords):
+                # An items view sees later changes to the original mapping.
+                return '<items>' + owner
         if isinstance(node, ast.Attribute) and node.attr == '__dict__':
             if not self.module_only or self.get_dotted(node.value) == '<module>':
                 return '<namespace>'
         if (isinstance(node, (ast.Dict, ast.List, ast.Tuple))
                 or isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr)
-                or func == 'dict' or func.endswith('.copy')):
+                or func in {'dict', 'list', 'tuple'} or func.endswith('.copy')):
             # Aliases share a mapping. Two equal literals and a copy of
             # the original must each have their own set of protected keys.
             token = f'<mapping>{id(node)}'
@@ -271,9 +329,19 @@ class NamespaceWrites(BindingVisitor):
             return value.removeprefix('<key>')
         return None
 
+    def _get_source_keys(self, source, *, pairs_only=False):
+        if source.startswith('<items>'):
+            source = source.removeprefix('<items>')
+            pairs_only = False
+        if source in self.choices:
+            for candidate in self.choices[source]:
+                yield from self._get_source_keys(candidate, pairs_only=pairs_only)
+        elif not pairs_only:
+            yield from self.mappings.get(source, ())
+
     def _get_mapping_keys(self, value):
-        if isinstance(value, ast.Name):
-            yield from self.mappings.get(self.get_dotted(value), ())
+        if isinstance(value, (ast.Name, ast.IfExp, ast.BoolOp, ast.NamedExpr)):
+            yield from self._get_source_keys(self.get_dotted(value))
         elif isinstance(value, ast.BinOp) and isinstance(value.op, ast.BitOr):
             yield from self._get_mapping_keys(value.left)
             yield from self._get_mapping_keys(value.right)
@@ -285,12 +353,20 @@ class NamespaceWrites(BindingVisitor):
                     yield self._get_key(key)
         elif isinstance(value, (ast.List, ast.Tuple)):
             for pair in value.elts:
-                if isinstance(pair, (ast.List, ast.Tuple)) and len(pair.elts) == 2:
+                if isinstance(pair, ast.Starred):
+                    yield from self._get_source_keys(self.get_dotted(pair.value), pairs_only=True)
+                elif isinstance(pair, (ast.List, ast.Tuple)) and len(pair.elts) == 2:
                     yield self._get_key(pair.elts[0])
-        elif isinstance(value, ast.Call) and self.get_dotted(value.func) == 'dict':
-            yield from self._get_mutation_keys(value, 'update')
-        elif isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == 'copy':
-            yield from self._get_mapping_keys(value.func.value)
+        elif isinstance(value, ast.Call):
+            func = self.get_dotted(value.func)
+            if func == 'dict':
+                yield from self._get_mutation_keys(value, 'update')
+            elif func.endswith('.items'):
+                yield from self._get_source_keys(self.get_dotted(value))
+            elif func in {'list', 'tuple'} and len(value.args) == 1 and not value.keywords:
+                yield from self._get_source_keys(self.get_dotted(value.args[0]), pairs_only=True)
+            elif isinstance(value.func, ast.Attribute) and value.func.attr == 'copy':
+                yield from self._get_mapping_keys(value.func.value)
 
     def _get_mutation_keys(self, call, method):
         if method in {'update', '__ior__'}:
