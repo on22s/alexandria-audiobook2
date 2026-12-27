@@ -123,9 +123,12 @@ _REFERENCE_QUOTE_CLOSERS = frozenset("".join(_REFERENCE_QUOTES.values()))
 _REFERENCE_CLOSERS = _REFERENCE_QUOTE_CLOSERS.union(_REFERENCE_BRACKETS.values())
 _REFERENCE_RUSSIAN_TITLES = ("проф", "доц", "акад")
 _REFERENCE_ABBREVIATIONS = (*_REFERENCE_RUSSIAN_TITLES, "κ", "κα")
-_REFERENCE_RUSSIAN_TITLE = re.compile(rf"\b(?:{'|'.join(_REFERENCE_RUSSIAN_TITLES)})\Z", re.IGNORECASE)
+_REFERENCE_RUSSIAN_PREDICATE = re.compile(
+    rf"(?:\b(?:уже|теперь|он[аи]?|стал[аи]?|был[аи]?)\s+|—\s*)(?:{'|'.join(_REFERENCE_RUSSIAN_TITLES)})\Z",
+    re.IGNORECASE)
 _REFERENCE_RUSSIAN_START = re.compile(
-    r"(?:Потом|Затем|После|Теперь|Сейчас|Тогда|Однако|Он|Она|Они|Мы|Вы|Это|Там|Здесь|Скоро)(?=[\s,!?])")
+    r"(?:Потом|Затем|После|Теперь|Сейчас|Сегодня|Тогда|Однако|Он|Она|Они|Мы|Вы|Это|Там|Здесь|Скоро|Почему)"
+    r"(?=[\s,!?])|[А-ЯЁ][а-яё]+\s+тоже\s+[а-яё]")
 _TOKEN_POINTS = ".．․﹒"
 _URL_DELIMITERS = '，、。！？；：｡「」『』【】（）《》〈〉“”‘’«»<>)[]{}"＂＇'
 _URL_START = re.compile(r"(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*://|www\.)", re.IGNORECASE | re.ASCII)
@@ -136,7 +139,7 @@ _URL_PART_END = _URL_VALUE_END + "/?!#"
 _URL_PART_CHAR = rf"[^\s{re.escape(_URL_PART_END)}]"
 _URL_QUERY_START = (
     rf"(?:[^\W\d]|~|%[0-9a-fA-F]{{2}}|\d{_URL_PART_CHAR}*?="
-    rf"|\d+(?=$|[#&')\s{re.escape(_URL_VALUE_END)}]))")
+    rf"|\d+(?:[./-]\d+)*(?=$|[#&')\s{re.escape(_URL_VALUE_END)}]|\?(?=[^\W\d][\w-]*=)))")
 # A simple value can run to the end of the URL. At a slash, query or
 # fragment, check that what follows continues the URL. A/B! can be prose.
 _URL_COMPACT_TAIL = re.compile(
@@ -528,7 +531,13 @@ def _get_closed_reference_pairs(window, mapped_prefix, start):
             index = quotes[-1] if quote and quotes else len(openings) - 1
             opening = openings[index]
             opener = window[opening]
-            if char in _REFERENCE_PAIRS[opener] and not _is_reference_joiner(window, pos):
+            # A high mark after a gap or opener can start a nested quotation.
+            # A matching right quote in this clause also allows padding inside.
+            opens_quote = (opener in "„‚" and char in "“‘"
+                           and (window[pos - 1].isspace() or mapped_prefix[pos - 1] == "(")
+                           and (window[pos + 1:pos + 2].isalnum()
+                                or window.find(_REFERENCE_QUOTES[char], pos + 2, len(mapped_prefix)) >= 0))
+            if char in _REFERENCE_PAIRS[opener] and not opens_quote and not _is_reference_joiner(window, pos):
                 if _is_reference_possessive(window, opener, pos, len(mapped_prefix)):
                     continue
                 if quote:
@@ -617,10 +626,14 @@ def _get_reference_sentence_window(text, window_end):
               (unicodedata.category(char) in {"Pe", "Pf"} or char in "＂＇" or _is_reference_extend(char))):
             char = ")"
         chars.append(char)
-        # A high quote after a stop can close a low quote or open the next sentence.
-        if (char == "(" and window[i] in "“‘" and previous in CLOSERS + _REFERENCE_STOPS + _STOP_EXTEND
-                and i in _get_closed_reference_pairs(window, chars, max(0, i - _REFERENCE_LOOKAHEAD))):
-            chars[i] = ")"
+        # Keep a paired closer and any space before it with the stop.
+        if window[i] in _REFERENCE_CLOSERS and (char == "(" or previous.isspace()):
+            gap = i
+            while gap and chars[gap - 1].isspace():
+                gap -= 1
+            if (gap and chars[gap - 1] in CLOSERS + _REFERENCE_STOPS + _STOP_EXTEND
+                    and i in _get_closed_reference_pairs(window, chars, max(0, i - _REFERENCE_LOOKAHEAD))):
+                chars[gap:] = ")" * (i - gap + 1)
     return "".join(chars)
 
 
@@ -701,6 +714,8 @@ def _is_terminal_reference_stop(text, match, window, stop):
             left = dot - 1
             if stop.endswith(("!", "?")):
                 while left >= 0 and text[left] in _REFERENCE_CLOSERS:
+                    while left and text[left - 1].isspace():
+                        left -= 1
                     left = _get_reference_base_end(text, left) - 1
             return left >= 0 and text[left].isalnum() and (
                 _has_compact_reference_neighbor(text, left, -1)
@@ -722,8 +737,8 @@ def _is_terminal_reference_stop(text, match, window, stop):
             break
         start += 1
     terminal_suffix = _REFERENCE_SUFFIX.search(text, max(0, dot - 3), dot) is not None
-    if (_REFERENCE_RUSSIAN_START.match(text, start)
-            and _REFERENCE_RUSSIAN_TITLE.search(text, max(0, dot - _REFERENCE_LOOKAHEAD), dot)):
+    if (_REFERENCE_RUSSIAN_START.match(text, start, start + _REFERENCE_LOOKAHEAD)
+            and _REFERENCE_RUSSIAN_PREDICATE.search(text, max(0, dot - _REFERENCE_LOOKAHEAD), dot)):
         return True
     if terminal_suffix and start < len(text) and (
             text[start] in _INVERTED_STOPS or (text[end].isspace() and text[start].isdecimal())):
