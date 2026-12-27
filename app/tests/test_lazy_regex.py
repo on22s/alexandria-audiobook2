@@ -1,4 +1,4 @@
-"""Tests for app/lazy_regex.py and deferred regexes in linia_* and luke_group_labels."""
+"""Tests for app/lazy_regex.py and deferred regexes in core analysis modules."""
 
 from concurrent.futures import ThreadPoolExecutor
 import copy
@@ -17,10 +17,12 @@ from unittest.mock import patch
 
 from hypothesis import given, strategies as st
 
+import dialogue_spans
 import lazy_regex
 import linia_sentence_boundaries
 import linia_token_windows
 import luke_group_labels
+import pass_quality
 from tests import hypothesis_profile  # noqa: F401  (registers the profile)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -205,9 +207,11 @@ class LazyRegexTests(unittest.TestCase):
 
     def test_g1_compile_all_verifies_deferred_modules_and_metadata(self):
         for mod, expected_min in (
+            (dialogue_spans, 65),
             (linia_sentence_boundaries, 60),
             (linia_token_windows, 1),
             (luke_group_labels, 35),
+            (pass_quality, 600),
         ):
             with self.subTest(module=mod.__name__):
                 patterns = _collect_lazy_patterns(mod)
@@ -221,12 +225,116 @@ class LazyRegexTests(unittest.TestCase):
                     self.assertEqual(eager.groups, pat.groups)
                     self.assertEqual(dict(eager.groupindex), dict(pat.groupindex))
 
+        # Keep _TITLE_FRAME_STARTS flags in sync with its four source frames.
+        frames = (
+            pass_quality._EXPLICIT_NAME,
+            pass_quality._PRINTED_LABEL,
+            pass_quality._PRINTED_POST,
+            pass_quality._QUOTED_ASSIGNMENT,
+        )
+        self.assertEqual(len(frames), len(pass_quality._TITLE_FRAME_STARTS))
+        for frame, start_pat in zip(frames, pass_quality._TITLE_FRAME_STARTS, strict=True):
+            self.assertEqual(frame.flags, start_pat.flags)
+            self.assertEqual(frame.pattern.removesuffix("$"), start_pat.pattern)
+
+    def test_printed_label_contrast_recognizes_lazy_pattern_match(self):
+        # _contrasts_same_inscription checks that a Match came from _PRINTED_LABEL;
+        # identity against the LazyPattern wrapper fails because Match.re is the
+        # underlying compiled re.Pattern (#4261).
+        plaque = (
+            "The copper plaque read “Rev. Vale.” Only in her dream could she "
+            "read those letters on the copper plaque, and in reality it was blank. "
+        )
+        self.assertFalse(
+            pass_quality.is_attested_destination_cut(plaque + "He dashed past the Rev.", "Vale.")
+        )
+        self.assertTrue(
+            pass_quality.is_attested_destination_cut(
+                plaque
+                + "The letters she remembered had worn away in the winter storms. "
+                + "He dashed past the Rev.",
+                "Vale.",
+            )
+        )
+        explicit = pass_quality._EXPLICIT_NAME.search("Her full name was ")
+        self.assertIsNotNone(explicit)
+        self.assertFalse(
+            pass_quality._contrasts_same_inscription(
+                "In reality it was blank, and only in her dream could she read those letters on it.",
+                explicit,
+                "Rev. Vale",
+            )
+        )
+
+    def test_g3_fresh_app_import_keeps_deferred_modules_lazy(self):
+        env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        env.pop("PYTHONPATH", None)
+        env.pop("PYTHONOPTIMIZE", None)
+        probe = """
+import json, types
+import app, dialogue_spans, lazy_regex, linia_sentence_boundaries, linia_token_windows, luke_group_labels, pass_quality
+
+def find_lazy(mod):
+    found, seen, stack = [], set(), [mod]
+    while stack:
+        cur = stack.pop()
+        cid = id(cur)
+        if cid in seen:
+            continue
+        if isinstance(cur, lazy_regex.LazyPattern):
+            seen.add(cid)
+            found.append(cur)
+        elif isinstance(cur, types.ModuleType):
+            seen.add(cid)
+            for v in vars(cur).values():
+                if not isinstance(v, types.ModuleType):
+                    stack.append(v)
+        elif isinstance(cur, dict):
+            seen.add(cid)
+            stack.extend(cur.values())
+        elif isinstance(cur, (list, tuple, set, frozenset)):
+            seen.add(cid)
+            stack.extend(cur)
+    return found
+
+stats = {}
+for mod in (dialogue_spans, linia_sentence_boundaries, linia_token_windows, luke_group_labels, pass_quality):
+    pats = find_lazy(mod)
+    stats[mod.__name__] = {
+        'total': len(pats),
+        'compiled': sum('search' in p.__dict__ for p in pats),
+    }
+print(json.dumps(stats))
+"""
+        done = subprocess.run(
+            [sys.executable, "-c", probe],
+            cwd=APP,
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+        self.assertEqual(0, done.returncode, done.stderr)
+        import json
+
+        stats = json.loads(done.stdout.strip().splitlines()[-1])
+        for name, expected_min in (
+            ("dialogue_spans", 65),
+            ("linia_sentence_boundaries", 60),
+            ("linia_token_windows", 1),
+            ("luke_group_labels", 35),
+            ("pass_quality", 600),
+        ):
+            with self.subTest(module=name):
+                self.assertGreaterEqual(stats[name]["total"], expected_min)
+                self.assertEqual(0, stats[name]["compiled"])
+
     def test_fresh_no_site_import_stays_lazy_and_reloads_cleanly(self):
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
         env.pop("PYTHONPATH", None)
         env.pop("PYTHONOPTIMIZE", None)
         probe = """
-import importlib, json, types
+import dialogue_spans, importlib, json, types
 import lazy_regex, linia_sentence_boundaries, linia_token_windows, luke_group_labels, qwen_align, speaker_identity
 
 def find_lazy(mod):
@@ -253,7 +361,7 @@ def find_lazy(mod):
     return found
 
 stats = {}
-for mod in (linia_sentence_boundaries, linia_token_windows, luke_group_labels):
+for mod in (dialogue_spans, linia_sentence_boundaries, linia_token_windows, luke_group_labels):
     pats = find_lazy(mod)
     stats[mod.__name__] = {
         'total': len(pats),
@@ -262,6 +370,7 @@ for mod in (linia_sentence_boundaries, linia_token_windows, luke_group_labels):
 
 reloaded = importlib.reload(lazy_regex)
 assert reloaded is lazy_regex
+assert importlib.reload(dialogue_spans) is dialogue_spans
 assert importlib.reload(linia_sentence_boundaries) is linia_sentence_boundaries
 assert importlib.reload(linia_token_windows) is linia_token_windows
 assert importlib.reload(qwen_align) is qwen_align
@@ -281,6 +390,8 @@ print(json.dumps(stats))
         import json
 
         stats = json.loads(done.stdout.strip())
+        self.assertGreaterEqual(stats["dialogue_spans"]["total"], 65)
+        self.assertEqual(0, stats["dialogue_spans"]["compiled"])
         self.assertGreaterEqual(stats["linia_sentence_boundaries"]["total"], 60)
         self.assertEqual(0, stats["linia_sentence_boundaries"]["compiled"])
         self.assertGreaterEqual(stats["linia_token_windows"]["total"], 1)
