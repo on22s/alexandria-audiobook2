@@ -36,16 +36,10 @@ mismatched pair; recovery is a fresh rebuild. Rollback covers ordinary
 exceptions (second-target failure, stale admission, cancellation) where
 the process survives to restore prior bytes.
 """
-import os
-
-from export_publication import ExportSourceSnapshot
-from readalong_sidecar import get_audio_file_sha256
 from talhand_bounded_io import (
     MAX_EPUB_AUDIO_BYTES,
     MAX_RETAINED_EPUB_BYTES,
     MAX_SETTINGS_CONFIG_BYTES,
-    _READ_CHUNK_BYTES,
-    _open_retained_epub,
     get_current_settings_digest,
     get_epub_output_path,
     get_epub_receipt_output_path,
@@ -59,30 +53,12 @@ from talhand_bounded_io import (
     require_timing_preference_unchanged,
     save_readaloud_timing_preference,
 )
-from talhand_export_assembly import (
-    _assemble_with_store,
-    _get_word_cache_for_row,
-    _live_index_map,
-    _publish_pair_transaction,
-    _resolve_word_runtime,
-    _write_row_slice_wav,
-    collect_aligned_rows,
-)
+from talhand_export_assembly import collect_aligned_rows
 from talhand_export_builders import (
     build_epub_export,
     build_sidecar_export,
 )
 from talhand_retained_source import (
-    _MAX_JSON_DOCUMENT_DEPTH,
-    _READALOUD_STATE_RESTORE_ADVICE,
-    _dedupe_retained_scan_dirs,
-    _locate_retained_epub,
-    _read_bounded_json_document,
-    _retained_epub_missing_message,
-    _retained_scan_key,
-    _saved_book_origin_state,
-    _saved_book_reattachment_state,
-    _source_folder_is_uploads,
     get_recorded_source_normalizations,
     get_refreshed_saved_script_metadata,
     get_retained_epub_candidate_path,
@@ -92,7 +68,6 @@ from talhand_retained_source import (
     get_verified_retained_epub,
     logger,
 )
-from tts import ensure_audio_export_active, get_trim_bounds_ms
 
 __all__ = (
     "MAX_EPUB_AUDIO_BYTES",

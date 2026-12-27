@@ -155,7 +155,7 @@ class ReadalongDefectsTests(unittest.TestCase):
             (Path(tmp) / "chunks.json").write_text(json.dumps(edited), encoding="utf-8")
             manager.load_chunks = lambda: edited
             manager._load_chunks_with_audio = lambda **kwargs: ([(row, clip()) for row in edited], 0)
-            with patch("readalong_export._locate_retained_epub", return_value=(source, str(Path(tmp) / "book.txt"))):
+            with patch("talhand_export_builders._locate_retained_epub", return_value=(source, str(Path(tmp) / "book.txt"))):
                 ok, msg = build_epub_export(manager, lambda: False, chunks=edited, audio_path=str(mp3_path))
             self.assertTrue(ok, msg)
             from readalong_export import get_epub_output_path
@@ -456,8 +456,8 @@ console.log('player-gate-ok');
         from contextlib import nullcontext
         from unittest.mock import patch
         from project import ProjectManager
-        import readalong_export
-        from readalong_export import _locate_retained_epub
+        import talhand_retained_source
+        from talhand_retained_source import _locate_retained_epub
         from tests.test_readalong_r4 import _setup_epub_book
         # Two retained files with identical hashes: directory-order guessing must
         # surface ambiguity instead of silently picking the first.
@@ -476,7 +476,7 @@ console.log('player-gate-ok');
             self.assertEqual(2, len(entries))
             for reverse in (False, True):
                 with self.subTest(reverse=reverse), patch.object(
-                        readalong_export.os, "scandir",
+                        talhand_retained_source.os, "scandir",
                         side_effect=lambda _path: nullcontext(iter(sorted(
                             entries, key=lambda entry: entry.name, reverse=reverse)))):
                     with self.assertRaisesRegex(ValueError, "Multiple retained EPUB"):

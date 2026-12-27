@@ -344,7 +344,7 @@ class R4FrameTruthTests(unittest.TestCase):
 
 class R4PublicationTests(unittest.TestCase):
     def test_directory_first_target_preserves_directory_and_stage(self):
-        import readalong_export
+        import talhand_export_assembly
         from export_publication import ExportSourceSnapshot
         from export_quality import get_export_file_identity
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp:
@@ -363,7 +363,7 @@ class R4PublicationTests(unittest.TestCase):
             sentinel.write_bytes(b"user-owned sentinel")
             retain = [False]
             with self.assertRaisesRegex(ValueError, "regular|alias"):
-                readalong_export._publish_pair_transaction(
+                talhand_export_assembly._publish_pair_transaction(
                     snapshot, [(str(source), str(target), get_export_file_identity(source))],
                     lambda: False, stage, retain)
             self.assertTrue(target.is_dir())
@@ -373,7 +373,7 @@ class R4PublicationTests(unittest.TestCase):
             self.assertFalse(retain[0])
 
     def test_directory_later_target_rolls_back_earlier_regular_file(self):
-        import readalong_export
+        import talhand_export_assembly
         from export_publication import ExportSourceSnapshot
         from export_quality import get_export_file_identity
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp:
@@ -398,7 +398,7 @@ class R4PublicationTests(unittest.TestCase):
                      (str(source), str(target), get_export_file_identity(source))]
             retain = [False]
             with self.assertRaisesRegex(ValueError, "regular|alias"):
-                readalong_export._publish_pair_transaction(
+                talhand_export_assembly._publish_pair_transaction(
                     snapshot, pairs, lambda: False, stage, retain)
             self.assertEqual(b"prior published audio", first_target.read_bytes())
             self.assertTrue(target.is_dir())
@@ -409,7 +409,7 @@ class R4PublicationTests(unittest.TestCase):
 
     def test_shared_alias_refusal_precedes_target_replacement(self):
         import direct_path_admission
-        import readalong_export
+        import talhand_export_assembly
         from export_publication import ExportSourceSnapshot
         from export_quality import get_export_file_identity
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp:
@@ -432,7 +432,7 @@ class R4PublicationTests(unittest.TestCase):
 
             with patch("direct_path_admission.is_plain_path", side_effect=refuse_target), \
                     self.assertRaisesRegex(ValueError, "alias"):
-                readalong_export._publish_pair_transaction(
+                talhand_export_assembly._publish_pair_transaction(
                     snapshot, [(str(source), str(target), report)],
                     lambda: False, stage, [False])
             self.assertEqual(b"prior published EPUB", target.read_bytes())
@@ -441,7 +441,7 @@ class R4PublicationTests(unittest.TestCase):
 
     def test_regular_hardlink_target_preserves_other_link(self):
         import os
-        import readalong_export
+        import talhand_export_assembly
         from export_publication import ExportSourceSnapshot
         from export_quality import get_export_file_identity
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp:
@@ -458,7 +458,7 @@ class R4PublicationTests(unittest.TestCase):
             other.write_bytes(b"prior linked EPUB")
             target = root / "readaloud.epub"
             os.link(other, target)
-            readalong_export._publish_pair_transaction(
+            talhand_export_assembly._publish_pair_transaction(
                 snapshot, [(str(source), str(target), get_export_file_identity(source))],
                 lambda: False, stage, [False])
             self.assertEqual(b"new staged EPUB", target.read_bytes())
@@ -478,8 +478,8 @@ class R4PublicationTests(unittest.TestCase):
         return flaky
 
     def test_fault_injector_forwards_descriptor_relative_staging_renames(self):
-        import readalong_export
-        with patch.object(readalong_export.os, "replace") as replace:
+        import talhand_export_assembly
+        with patch.object(talhand_export_assembly.os, "replace") as replace:
             inject = self._fail_once_on_target("readalong.sidecar.json", replace)
             inject("receipt.pending", "allocation.json", src_dir_fd=11, dst_dir_fd=11)
             replace.assert_called_once_with(
@@ -570,8 +570,12 @@ class R4PublicationTests(unittest.TestCase):
             chunks = json.loads((Path(tmp) / "chunks.json").read_text(encoding="utf-8"))
             chunks[0]["pause_after"] = 500
             (Path(tmp) / "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
-            import readalong_export
-            orig_ensure = readalong_export.ensure_audio_export_active
+            import talhand_bounded_io
+            import talhand_export_assembly
+            import talhand_export_builders
+            import talhand_retained_source
+            from tests.refactor_patch_helpers import patch_family
+            orig_ensure = talhand_export_assembly.ensure_audio_export_active
             move = book_state_transaction._move
             published = []
 
@@ -588,7 +592,9 @@ class R4PublicationTests(unittest.TestCase):
                 return orig_ensure(check)
 
             with patch.object(book_state_transaction, "_move", side_effect=flaky_replace), \
-                    patch.object(readalong_export, "ensure_audio_export_active",
+                    patch_family((talhand_bounded_io, talhand_export_assembly,
+                                  talhand_retained_source, talhand_export_builders),
+                                 "ensure_audio_export_active",
                                  side_effect=cancel_after_publish):
                 ok, msg = build_sidecar_export(manager, lambda: False)
             self.assertFalse(ok)
@@ -606,8 +612,12 @@ class R4PublicationTests(unittest.TestCase):
             chunks[0]["pause_after"] = 500
             (Path(tmp) / "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
             import project_scope_exports
-            import readalong_export
-            orig_ensure = readalong_export.ensure_audio_export_active
+            import talhand_bounded_io
+            import talhand_export_assembly
+            import talhand_export_builders
+            import talhand_retained_source
+            from tests.refactor_patch_helpers import patch_family
+            orig_ensure = talhand_export_assembly.ensure_audio_export_active
             move = book_state_transaction._move
             published = []
 
@@ -624,7 +634,9 @@ class R4PublicationTests(unittest.TestCase):
                 return orig_ensure(check)
 
             with patch.object(book_state_transaction, "_move", side_effect=flaky_replace), \
-                    patch.object(readalong_export, "ensure_audio_export_active",
+                    patch_family((talhand_bounded_io, talhand_export_assembly,
+                                  talhand_retained_source, talhand_export_builders),
+                                 "ensure_audio_export_active",
                                  side_effect=cancel_after_publish), \
                     patch.object(project_scope_exports, "recover_failed_export_set",
                                  return_value=False):

@@ -16,6 +16,7 @@ import book_state_transaction as books
 import compact_pass1
 import project_scope_exports as exports
 import readalong_export
+import talhand_export_builders
 import review_script
 import three_pass_generate as three_pass
 from generate_script import LLMGenParams
@@ -137,14 +138,14 @@ class ReadAlongTests(_FixtureMixin, unittest.TestCase):
     def test_every_line_of_the_sidecar_needs_a_time_range(self):
         folder = self._mkdtmp()
         _editor, manager = self._fixture(folder)
-        assemble = readalong_export._assemble_with_store
+        assemble = talhand_export_builders._assemble_with_store
 
         def lose_a_range(*args):
             data, fresh = assemble(*args)
             self.assertGreater(len(data['timeline']), 1)
             return {**data, 'bounds': data['bounds'][:-1]}, fresh
 
-        with patch.object(readalong_export, '_assemble_with_store', side_effect=lose_a_range):
+        with patch.object(talhand_export_builders, '_assemble_with_store', side_effect=lose_a_range):
             done, message = readalong_export.build_sidecar_export(manager, lambda: False)
         self.assertFalse(done)
         self.assertRegex(message, UNEQUAL)

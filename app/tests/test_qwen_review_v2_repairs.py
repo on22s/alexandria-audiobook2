@@ -253,7 +253,7 @@ class DeepMetadataTests(unittest.TestCase):
 class RetainedReadResourceTests(_FixtureMixin):
     def test_readonly_retained_backup_links_preserve_bytes_and_take_policy(self):
         from audio_take_history import _open_regular
-        from readalong_export import _locate_retained_epub
+        from talhand_retained_source import _locate_retained_epub
         tmp = self._mkdtmp()
         _editor, manager = self._fixture(tmp)
         expected, _source = _locate_retained_epub(manager, lambda: False, uploads_dir=tmp)
@@ -302,13 +302,16 @@ class RetainedReadResourceTests(_FixtureMixin):
 
     def test_canonical_source_obeys_retained_read_bound(self):
         import readalong_export as rexp
+        import talhand_bounded_io
+        import talhand_retained_source
+        from tests.refactor_patch_helpers import patch_family
         tmp = self._mkdtmp()
         _editor, manager = self._fixture(tmp)
-        original, _source = rexp._locate_retained_epub(manager, lambda: False, uploads_dir=tmp)
+        original, _source = talhand_retained_source._locate_retained_epub(manager, lambda: False, uploads_dir=tmp)
         self.assertGreater(len(original), 64)
-        with patch.object(rexp, "MAX_RETAINED_EPUB_BYTES", 64, create=True):
+        with patch_family((rexp, talhand_bounded_io, talhand_retained_source), "MAX_RETAINED_EPUB_BYTES", 64):
             with self.assertRaisesRegex(ValueError, "Retained EPUB.*bound"):
-                rexp._locate_retained_epub(manager, lambda: False, uploads_dir=tmp)
+                talhand_retained_source._locate_retained_epub(manager, lambda: False, uploads_dir=tmp)
             with self.assertRaisesRegex(ValueError, "Retained EPUB.*bound"):
                 rexp.get_retained_epub_sha256(Path(tmp) / 'book.source.epub')
 
@@ -561,6 +564,8 @@ class DownloadCurrencyTests(_FixtureMixin):
         from routers.editor import ReadaloudEpubRequest
         import publication_source
         import readalong_export
+        import talhand_retained_source
+        from tests.refactor_patch_helpers import patch_family
         editor, _manager = self._fixture(self._mkdtmp())
         tasks = _CaptureTasks()
         editor._start_readaloud_epub(tasks, ReadaloudEpubRequest(timing_mode="chunk"))
@@ -589,7 +594,7 @@ class DownloadCurrencyTests(_FixtureMixin):
             value = capture(*a, **k)
             return {"changed_publication": value} if changed else value
         with patch.object(editor, "ensure_book_state", observed_lock), \
-                patch.object(readalong_export, "get_retained_epub_candidate_path", observed_lookup), \
+                patch_family((readalong_export, talhand_retained_source), "get_retained_epub_candidate_path", observed_lookup), \
                 patch.object(publication_source, "get_publication_source_capture", changed_capture):
             with self.assertRaises(HTTPException) as caught:
                 editor._validated_epub_bytes()
@@ -622,6 +627,8 @@ class DownloadCurrencyTests(_FixtureMixin):
         from fastapi import HTTPException
         import qwen_runtime as qr
         import readalong_export
+        import talhand_retained_source
+        from tests.refactor_patch_helpers import patch_family
         from tests.test_qwen_final_epub_repairs import _corrupt_lzma_metadata_member
         from tests.test_epub_readaloud_sentences import _source_epub
         tmp = self._mkdtmp()
@@ -646,7 +653,7 @@ class DownloadCurrencyTests(_FixtureMixin):
         with patch.object(qr, "get_qwen_capability", lambda _r, **k: dict(cap)), \
                 patch.object(qr, "get_qwen_model_candidates",
                              return_value=[cap["model_dir"]]), \
-                patch.object(readalong_export, "get_retained_epub_candidate_path",
+                patch_family((readalong_export, talhand_retained_source), "get_retained_epub_candidate_path",
                              return_value=retained):
             with self.assertRaises(HTTPException) as caught:
                 editor._require_readaloud_timing_current(receipt)
@@ -2084,6 +2091,7 @@ class PubPhaseTests(_FixtureMixin):
         from tests.test_readalong_qwen import QwenBuildTests
         import qwen_runtime as qr
         import readalong_export as rexp
+        import talhand_export_assembly
         fixture = QwenBuildTests()
         self.addCleanup(fixture.doCleanups)
         tmp, upstream = fixture._mkdtmp(), fixture._mkdtmp()
@@ -2092,7 +2100,7 @@ class PubPhaseTests(_FixtureMixin):
         timing = dict(timing_mode='qwen', device='cpu', language='English',
             provider_digest=cap['provider_digest'], capability=cap,
             qwen_asr_version='0.0.6', torch_version='2.10.0+cpu', dtype='float32')
-        original = rexp._write_row_slice_wav
+        original = talhand_export_assembly._write_row_slice_wav
         staged, launched = [], []
         def stage(*args, **kwargs):
             result = original(*args, **kwargs)
@@ -2102,7 +2110,7 @@ class PubPhaseTests(_FixtureMixin):
         def command(_python):
             launched.append(True)
             return [sys.executable, str(FAKE)]
-        with patch.object(rexp, '_write_row_slice_wav', side_effect=stage), \
+        with patch.object(talhand_export_assembly, '_write_row_slice_wav', side_effect=stage), \
                 patch.object(qr, 'get_qwen_worker_command', side_effect=command):
             success, message = rexp.build_epub_export(manager, lambda: False, timing=timing)
         self.assertTrue(staged)
@@ -2157,19 +2165,20 @@ class PubPhaseTests(_FixtureMixin):
 class RetainedSourceResolutionTests(_FixtureMixin):
     def test_unreadable_fallback_does_not_claim_missing_or_unique(self):
         import readalong_export as rexp
+        import talhand_retained_source
         tmp = self._mkdtmp()
         self._fixture(tmp)
         retained = Path(tmp) / 'book.source.epub'
         origin = hashlib.sha256(retained.read_bytes()).hexdigest()
         retained.rename(Path(tmp) / 'renamed.source.epub')
-        with patch.object(rexp, 'get_audio_file_sha256', side_effect=OSError('controlled unreadable file')):
+        with patch.object(talhand_retained_source, 'get_audio_file_sha256', side_effect=OSError('controlled unreadable file')):
             with self.assertRaisesRegex(ValueError, 'could not inspect'):
                 rexp.get_retained_epub_candidate_path(
                     str(Path(tmp) / 'book.txt'), origin_hashes={origin},
                     uploads_dir=tmp)
 
     def test_source_text_currency_hash_does_not_materialize_text(self):
-        import readalong_export as rexp
+        import talhand_retained_source
         tmp = self._mkdtmp()
         _editor, manager = self._fixture(tmp)
         source = Path(tmp) / 'book.txt'
@@ -2179,7 +2188,7 @@ class RetainedSourceResolutionTests(_FixtureMixin):
                 raise AssertionError('source TXT must use bounded streaming capture')
             return original(path)
         with patch.object(Path, 'read_bytes', read_bytes):
-            retained, selected = rexp._locate_retained_epub(
+            retained, selected = talhand_retained_source._locate_retained_epub(
                 manager, lambda: False, source_txt=str(source), uploads_dir=tmp)
         self.assertTrue(retained)
         self.assertEqual(str(source), selected)
@@ -2187,6 +2196,7 @@ class RetainedSourceResolutionTests(_FixtureMixin):
     def test_fallback_budgets_and_cancellation_do_not_return_partial_matches(self):
         import archive_utils
         import readalong_export as rexp
+        import talhand_retained_source
         from tts import ExportCancelled
         tmp = self._mkdtmp()
         self._fixture(tmp)
@@ -2202,7 +2212,7 @@ class RetainedSourceResolutionTests(_FixtureMixin):
             with self.assertRaisesRegex(ValueError, "byte budget"):
                 rexp.get_retained_epub_candidate_path(
                     source, origin_hashes={origin}, uploads_dir=tmp)
-        real = rexp.get_audio_file_sha256
+        real = talhand_retained_source.get_audio_file_sha256
         inside = False
         polls = 0
         def cancel():
@@ -2218,7 +2228,7 @@ class RetainedSourceResolutionTests(_FixtureMixin):
                 return real(*args, **kwargs)
             finally:
                 inside = False
-        with patch.object(rexp, "get_audio_file_sha256", side_effect=hashing):
+        with patch.object(talhand_retained_source, "get_audio_file_sha256", side_effect=hashing):
             with self.assertRaises(ExportCancelled):
                 rexp.get_retained_epub_candidate_path(
                     source, cancel_check=cancel, origin_hashes={origin},
@@ -2228,7 +2238,8 @@ class RetainedSourceResolutionTests(_FixtureMixin):
             real(str(Path(tmp) / "absent"), limit=-1)
 
     def test_renamed_fallback_matches_builder_and_ambiguous_refuses(self):
-        from readalong_export import get_retained_epub_candidate_path, _locate_retained_epub
+        from readalong_export import get_retained_epub_candidate_path
+        from talhand_retained_source import _locate_retained_epub
         tmp = self._mkdtmp()
         _editor, manager = self._fixture(tmp)
         source = str(Path(tmp) / "book.txt")

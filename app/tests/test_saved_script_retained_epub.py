@@ -27,6 +27,9 @@ from pydub import AudioSegment
 import core
 import epub_readaloud
 import readalong_export
+import talhand_export_builders
+import talhand_retained_source
+from tests.refactor_patch_helpers import patch_family
 from project import ProjectManager
 from routers import editor
 from routers import script as script_router
@@ -159,9 +162,10 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             from script_selection_binding import BINDING_NAME
             with patch.object(project_scope_files, "capture_scope_file",
                               wraps=project_scope_files.capture_scope_file) as capture, \
-                    patch("readalong_export.get_retained_epub_candidate_path",
-                          side_effect=AssertionError(
-                              "a verified binding hit must not scan uploads")):
+                    patch_family((readalong_export, talhand_retained_source),
+                                 "get_retained_epub_candidate_path",
+                                 side_effect=AssertionError(
+                                     "a verified binding hit must not scan uploads")):
                 ok, message = readalong_export.build_epub_export(
                     ProjectManager(str(root)), lambda: False)
             self.assertTrue(ok, message)
@@ -199,7 +203,7 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             self.bind_saved_script(root)
             saved = Path(json.loads((root / "state.json").read_text())["input_file_path"])
             self.refresh_saved_companions(root, saved)
-            state, missing = readalong_export._saved_book_reattachment_state(
+            state, missing = talhand_retained_source._saved_book_reattachment_state(
                 str(root), str(saved))
             self.assertEqual(("active_changed_source", False), (state, missing))
             uploads = Path(core.UPLOADS_DIR)
@@ -218,7 +222,8 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                               wraps=selection._read_active_selection_binding) as active_read, \
                     patch("script_selection_binding.resolve_saved_book_reattachment",
                           side_effect=counted), \
-                    patch.object(readalong_export, "get_retained_epub_candidate_path",
+                    patch_family((readalong_export, talhand_retained_source),
+                                 "get_retained_epub_candidate_path",
                                  side_effect=AssertionError(
                                      "a verified saved chain must not scan uploads")):
                 ok, message = readalong_export.build_epub_export(
@@ -282,11 +287,11 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             self.bind_saved_script(root)
             saved = Path(json.loads((root / "state.json").read_text())["input_file_path"])
             self.refresh_saved_companions(root, saved)
-            origin, state, missing = readalong_export._saved_book_origin_state(
+            origin, state, missing = talhand_retained_source._saved_book_origin_state(
                 str(root), str(saved))
             self.assertIsNotNone(origin)
             self.assertEqual(("active_changed_source", False), (state, missing))
-            message = readalong_export._retained_epub_missing_message(
+            message = talhand_retained_source._retained_epub_missing_message(
                 str(saved), str(core.UPLOADS_DIR), state, source_file_missing=missing)
             self.assertIn("The active book was loaded from an earlier copy of the "
                           "saved script", message)
@@ -341,10 +346,10 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             retained = self.only_retained_upload(root)
             kept = retained.read_bytes()
             retained.unlink()
-            state, missing = readalong_export._saved_book_reattachment_state(
+            state, missing = talhand_retained_source._saved_book_reattachment_state(
                 str(root), before["input_file_path"])
             self.assertEqual(("verified", False), (state, missing))
-            message = readalong_export._retained_epub_missing_message(
+            message = talhand_retained_source._retained_epub_missing_message(
                 str(before["input_file_path"]), str(core.UPLOADS_DIR), state,
                 source_file_missing=missing)
             self.assertIn("re-upload the byte-identical EPUB", message)
@@ -396,12 +401,12 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
 
             with patch("script_selection_binding.resolve_saved_book_reattachment",
                        side_effect=counted):
-                origin, state, missing = readalong_export._saved_book_origin_state(
+                origin, state, missing = talhand_retained_source._saved_book_origin_state(
                     str(root), str(saved))
             self.assertIsNotNone(origin)
             self.assertEqual(("active_changed_script", False), (state, missing))
             self.assertEqual(1, len(walks), "the shared chain walk must run once")
-            message = readalong_export._retained_epub_missing_message(
+            message = talhand_retained_source._retained_epub_missing_message(
                 str(saved), str(core.UPLOADS_DIR), state, source_file_missing=missing)
             self.assertIn("script has unpublished changes", message)
             self.assertNotIn("re-upload the byte-identical EPUB", message)
@@ -439,11 +444,11 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                 self.only_retained_upload(root).unlink()
                 drifted[field] = value
                 (root / "state.json").write_text(json.dumps(drifted))
-                origin, state, missing = readalong_export._saved_book_origin_state(
+                origin, state, missing = talhand_retained_source._saved_book_origin_state(
                     str(root), saved)
                 self.assertIsNotNone(origin)
                 self.assertEqual((refusal, False), (state, missing))
-                message = readalong_export._retained_epub_missing_message(
+                message = talhand_retained_source._retained_epub_missing_message(
                     saved, str(core.UPLOADS_DIR), state, source_file_missing=missing)
                 self.assertIn(reason, message)
                 self.assertNotIn("re-upload the byte-identical EPUB", message)
@@ -472,11 +477,11 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                 retained_bytes = retained.read_bytes()
                 retained.unlink()
 
-                origin, state, missing = readalong_export._saved_book_origin_state(
+                origin, state, missing = talhand_retained_source._saved_book_origin_state(
                     str(root), saved)
                 self.assertIsNotNone(origin)
                 self.assertEqual(("active_unverifiable_state", False), (state, missing))
-                message = readalong_export._retained_epub_missing_message(
+                message = talhand_retained_source._retained_epub_missing_message(
                     saved, str(core.UPLOADS_DIR), state, source_file_missing=missing)
                 self.assertIn("selection state cannot be verified", message)
                 self.assertIn("Restore the active book's 'state.json' "
@@ -551,7 +556,7 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
 
                 self.assertEqual(
                     ("active_changed_script", False),
-                    readalong_export._saved_book_reattachment_state(str(root), saved))
+                    talhand_retained_source._saved_book_reattachment_state(str(root), saved))
                 response = self.post_upload(api, "Synthetic.epub", epub_bytes,
                                             select_active=True)
                 self.assertEqual(200, response.status_code, response.text)
@@ -576,10 +581,10 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                 else:
                     script.write_bytes(raw)
                 self.only_retained_upload(root).unlink()
-                state, missing = readalong_export._saved_book_reattachment_state(
+                state, missing = talhand_retained_source._saved_book_reattachment_state(
                     str(root), saved)
                 self.assertEqual((refusal, False), (state, missing))
-                message = readalong_export._retained_epub_missing_message(
+                message = talhand_retained_source._retained_epub_missing_message(
                     saved, str(core.UPLOADS_DIR), state, source_file_missing=missing)
                 self.assertIn(reason, message)
                 self.assertNotIn("re-upload the byte-identical EPUB", message)
@@ -609,7 +614,7 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             saved = json.loads(before)["input_file_path"]
             with patch.object(project_scope_files, "capture_scope_file", new=capture):
                 self.assertEqual(("active_damaged_script", False),
-                                 readalong_export._saved_book_reattachment_state(str(root), saved))
+                                 talhand_retained_source._saved_book_reattachment_state(str(root), saved))
                 response = self.post_upload(api, "Synthetic.epub", epub_bytes,
                                             select_active=True)
                 self.assertEqual(500, response.status_code, response.text)
@@ -638,12 +643,12 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             with self.assertRaisesRegex(SavedSourceResolutionError, "different saved script"):
                 get_active_reattachment_digest(root, str(other))
             with self.assertLogs("script_selection_binding", level="DEBUG") as logs:
-                origin, state, missing = readalong_export._saved_book_origin_state(
+                origin, state, missing = talhand_retained_source._saved_book_origin_state(
                     str(root), str(other))
             self.assertTrue(any("different saved script" in line for line in logs.output))
             self.assertIsNotNone(origin)
             self.assertEqual(("active_damaged_binding", False), (state, missing))
-            message = readalong_export._retained_epub_missing_message(
+            message = talhand_retained_source._retained_epub_missing_message(
                 str(other), str(core.UPLOADS_DIR), state, source_file_missing=missing)
             self.assertIn("The active book's source binding is damaged", message)
             self.assertNotIn("re-upload the byte-identical EPUB", message)
@@ -679,10 +684,10 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             with self.assertRaisesRegex(SavedSourceResolutionError, "different saved script"):
                 get_active_saved_script_digest(root, str(other))
             self.assertEqual((None, "missing_binding", False),
-                             readalong_export._saved_book_origin_state(str(root), str(other)))
+                             talhand_retained_source._saved_book_origin_state(str(root), str(other)))
             other.with_suffix(".selection_binding.json").write_bytes(b"{")
             self.assertEqual((None, "damaged_binding", False),
-                             readalong_export._saved_book_origin_state(str(root), str(other)))
+                             talhand_retained_source._saved_book_origin_state(str(root), str(other)))
 
     def test_active_selection_reads_poll_cancellation(self):
         """Cancellation during either active read aborts before any fallback."""
@@ -710,7 +715,7 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
 
                     with patch.object(project_scope_files, "capture_scope_file", new=capture):
                         with self.assertRaises(AudioGenerationCancelled):
-                            readalong_export._saved_book_origin_state(
+                            talhand_retained_source._saved_book_origin_state(
                                 str(root), saved, cancel_check=cancel)
                     self.assertEqual(target, reads[-1])
                     self.assertEqual([target, target], target_polls)
@@ -743,11 +748,11 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             with patch("script_selection_binding.resolve_saved_book_reattachment",
                        side_effect=OSError("simulated EIO")):
                 with self.assertLogs("readalong_export", level="DEBUG") as logs:
-                    state, missing = readalong_export._saved_book_reattachment_state(
+                    state, missing = talhand_retained_source._saved_book_reattachment_state(
                         str(root), str(saved))
             self.assertEqual(("unverifiable", False), (state, missing))
             self.assertIn("OSError", "\n".join(logs.output))
-            message = readalong_export._retained_epub_missing_message(
+            message = talhand_retained_source._retained_epub_missing_message(
                 str(saved), str(uploads), state, source_file_missing=missing)
             self.assertIn("cannot be verified", message)
             self.assertNotIn("re-upload the byte-identical", message)
@@ -782,9 +787,9 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             self.upload_and_load(api, root, epub_bytes)
             self.bind_saved_script(root)
             saved = Path(json.loads((root / "state.json").read_text())["input_file_path"])
-            as_text = readalong_export._saved_book_reattachment_state(
+            as_text = talhand_retained_source._saved_book_reattachment_state(
                 str(root), str(saved))
-            as_path = readalong_export._saved_book_reattachment_state(
+            as_path = talhand_retained_source._saved_book_reattachment_state(
                 str(root), saved)
             self.assertEqual(("verified", False), as_text)
             self.assertEqual(as_text, as_path)
@@ -803,11 +808,11 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             self.bind_saved_script(root)
             saved = Path(json.loads((root / "state.json").read_text())["input_file_path"])
             (root / BINDING_NAME).unlink()
-            origin, state, missing = readalong_export._saved_book_origin_state(
+            origin, state, missing = talhand_retained_source._saved_book_origin_state(
                 str(root), str(saved))
             self.assertIsNotNone(origin)
             self.assertEqual(("active_missing_binding", False), (state, missing))
-            message = readalong_export._retained_epub_missing_message(
+            message = talhand_retained_source._retained_epub_missing_message(
                 str(saved), str(core.UPLOADS_DIR), state, source_file_missing=missing)
             self.assertIn("The active book has no original-source binding", message)
             self.assertNotIn("The saved book has no original-source binding", message)
@@ -827,11 +832,11 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             self.bind_saved_script(root)
             saved = Path(json.loads((root / "state.json").read_text())["input_file_path"])
             (root / BINDING_NAME).write_bytes(b"{not a valid binding")
-            origin, state, missing = readalong_export._saved_book_origin_state(
+            origin, state, missing = talhand_retained_source._saved_book_origin_state(
                 str(root), str(saved))
             self.assertIsNotNone(origin)
             self.assertEqual(("active_damaged_binding", False), (state, missing))
-            message = readalong_export._retained_epub_missing_message(
+            message = talhand_retained_source._retained_epub_missing_message(
                 str(saved), str(core.UPLOADS_DIR), state, source_file_missing=missing)
             self.assertIn("The active book's source binding is damaged", message)
             self.assertNotIn("The saved book's source binding is damaged", message)
@@ -858,11 +863,11 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             self.bind_saved_script(root)
             saved = Path(json.loads((root / "state.json").read_text())["input_file_path"])
             with patch.object(project_scope_files, "capture_scope_file", new=capture):
-                origin, state, missing = readalong_export._saved_book_origin_state(
+                origin, state, missing = talhand_retained_source._saved_book_origin_state(
                     str(root), str(saved))
             self.assertIsNotNone(origin)
             self.assertEqual(("active_damaged_binding", False), (state, missing))
-            message = readalong_export._retained_epub_missing_message(
+            message = talhand_retained_source._retained_epub_missing_message(
                 str(saved), str(core.UPLOADS_DIR), state, source_file_missing=missing)
             self.assertIn("The active book's source binding is damaged", message)
             self.assertNotIn("The saved book's source binding is damaged", message)
@@ -894,13 +899,13 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                     else:
                         saved_binding.write_bytes(b"{not a valid binding")
                     try:
-                        origin, state, missing = readalong_export._saved_book_origin_state(
+                        origin, state, missing = talhand_retained_source._saved_book_origin_state(
                             str(root), str(saved))
                     finally:
                         saved_binding.write_bytes(kept)
                     self.assertIsNone(origin)
                     self.assertEqual((expected, False), (state, missing))
-                    message = readalong_export._retained_epub_missing_message(
+                    message = talhand_retained_source._retained_epub_missing_message(
                         str(saved), str(core.UPLOADS_DIR), state,
                         source_file_missing=missing)
                     self.assertIn(wording, message)
@@ -980,7 +985,7 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                 pass
             else:
                 extras += [str(alias), str(alias) + os.sep]
-            directories = readalong_export._dedupe_retained_scan_dirs(
+            directories = talhand_retained_source._dedupe_retained_scan_dirs(
                 str(primary) + os.sep, extras)
             self.assertEqual([str(primary) + os.sep], directories)
 
@@ -989,17 +994,17 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             root = Path(tmp)
             upper = root / "Uploads"
             upper.mkdir()
-            self.assertEqual(readalong_export._retained_scan_key(str(upper)),
-                             readalong_export._retained_scan_key(str(upper) + os.sep))
+            self.assertEqual(talhand_retained_source._retained_scan_key(str(upper)),
+                             talhand_retained_source._retained_scan_key(str(upper) + os.sep))
             with patch.object(os.path, "normcase", side_effect=str.lower):
                 self.assertEqual(os.path.realpath(str(upper)).lower(),
-                                 readalong_export._retained_scan_key(str(upper)))
+                                 talhand_retained_source._retained_scan_key(str(upper)))
             # The dedupe honors the folding key, so a case variant is one scan.
             lower = root / "uploads"
             lower.mkdir()
-            with patch.object(readalong_export, "_retained_scan_key",
+            with patch.object(talhand_retained_source, "_retained_scan_key",
                               side_effect=str.lower):
-                directories = readalong_export._dedupe_retained_scan_dirs(
+                directories = talhand_retained_source._dedupe_retained_scan_dirs(
                     str(upper), [str(lower)])
             self.assertEqual([str(upper)], directories)
 
@@ -1009,7 +1014,7 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             self.upload_and_load(api, root, epub_bytes)
             saved = json.loads((root / "state.json").read_text())["input_file_path"]
             with self.assertLogs("readalong_export", level="DEBUG") as logs:
-                origin, state, source_file_missing = readalong_export._saved_book_origin_state(
+                origin, state, source_file_missing = talhand_retained_source._saved_book_origin_state(
                     str(root), saved)
                 self.assertIsNone(origin)
                 self.assertEqual("missing_binding", state)
@@ -1126,9 +1131,9 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                 self.assertIn("re-upload the byte-identical EPUB",
                               str(caught.exception))
                 self.assertNotIn("imports a new book", str(caught.exception))
-                self.assertTrue(readalong_export._source_folder_is_uploads(
+                self.assertTrue(talhand_retained_source._source_folder_is_uploads(
                     str(txt), uploads_dir=str(uploads)))
-                self.assertFalse(readalong_export._source_folder_is_uploads(
+                self.assertFalse(talhand_retained_source._source_folder_is_uploads(
                     str(txt), uploads_dir=str(other)))
 
     def test_uploads_dir_is_required_at_every_entry_point(self):
@@ -1139,14 +1144,14 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             source.write_bytes(b"synthetic source text")
             digest = hashlib.sha256(b"retained bytes").hexdigest()
             with self.assertRaises(TypeError):
-                readalong_export._source_folder_is_uploads(str(source), None)
+                talhand_retained_source._source_folder_is_uploads(str(source), None)
             with self.assertRaises(TypeError):
                 readalong_export.get_verified_retained_epub(str(source), digest)
             with self.assertRaises(TypeError):
                 readalong_export.get_retained_epub_candidate_path(
                     str(source), origin_hashes={digest})
             with self.assertRaises(TypeError):
-                readalong_export._locate_retained_epub(
+                talhand_retained_source._locate_retained_epub(
                     None, lambda: False, source_txt=str(source))
 
     def test_saved_source_resolver_reads_poll_cancellation(self):
@@ -1176,7 +1181,7 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
 
             with patch.object(project_scope_files, "capture_scope_file", new=capture):
                 with self.assertRaises(AudioGenerationCancelled):
-                    readalong_export._saved_book_origin_state(
+                    talhand_retained_source._saved_book_origin_state(
                         str(root), saved, cancel_check=cancel)
             self.assertEqual(["state.json", BINDING_NAME], reads,
                              "cancellation must stop reads in the active binding")
@@ -1244,7 +1249,8 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             duplicate = uploads / "one.source.epub"
             duplicate.write_bytes(epub_bytes)
             with self.editor_data_dir(root), \
-                    patch.object(readalong_export, "get_retained_epub_candidate_path",
+                    patch_family((readalong_export, talhand_retained_source),
+                                 "get_retained_epub_candidate_path",
                                  side_effect=AssertionError(
                                      "a verified binding hit must not scan uploads")):
                 checked, raw = editor._validated_epub_bytes()
@@ -1338,7 +1344,7 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                     patch("epub_readaloud.get_epub_language_from_path",
                           side_effect=record):
                 (uploads / "one.source.epub").write_bytes(epub_bytes)
-                with patch.object(readalong_export,
+                with patch_family((readalong_export, talhand_retained_source),
                                   "get_retained_epub_candidate_path",
                                   side_effect=AssertionError(
                                       "a verified binding hit must not scan uploads")):
@@ -1415,7 +1421,8 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                                   return_value=policy), \
                             patch("qwen_runtime.get_qwen_model_candidates",
                                   return_value=[]), \
-                            patch.object(readalong_export, "get_verified_retained_epub",
+                            patch_family((readalong_export, talhand_retained_source, talhand_export_builders),
+                                         "get_verified_retained_epub",
                                          side_effect=verify_then_swap):
                         with self.assertRaises(HTTPException) as caught:
                             editor._require_readaloud_timing_current(receipt)
