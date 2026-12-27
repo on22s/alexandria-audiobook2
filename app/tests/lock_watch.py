@@ -223,24 +223,24 @@ class LockOrder(threading.local):
 
     @contextlib.contextmanager
     def watch(self, name, lock, *, timeout=None):
-        held = self._held
+        held = [entry for entry, _ in self._held]
         rank = self.order.index(name)
         blocking = timeout != 0
-        if blocking and any(self.order.index(entry) >= rank for entry in held):
+        if blocking and any(other is lock or self.order.index(entry) >= rank for entry, other in self._held):
             raise AssertionError(f'Blocking lock order: {" -> ".join([*held, name])}')
         acquired = False
         try:
             with lock as result:
                 # App admission can return False instead of raising on a failed try.
-                if not blocking and result is False:
+                if result is False:
                     yield result
                     return
                 if blocking:
                     self.acquisitions.append((*held, name))
-                held.append(name)
+                self._held.append((name, lock))
                 acquired = True
                 yield result
         finally:
             # Cleanup can acquire another lock before releasing this one.
             if acquired:
-                held.pop()
+                self._held.pop()

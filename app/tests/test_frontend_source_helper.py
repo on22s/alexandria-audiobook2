@@ -1,7 +1,9 @@
 """The page sets the order. A joined view cannot simulate script execution."""
 
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -32,6 +34,7 @@ class FrontendSourceTests(unittest.TestCase):
             const dir = process.argv[2];
         """ + body
         result = subprocess.run(['node', '-e', script, str(HELPER), str(self.static)],
+                                env={**os.environ, 'PYTHON': sys.executable},
                                 capture_output=True, encoding='utf-8', timeout=30)
         self.assertEqual(0, result.returncode, result.stderr)
 
@@ -145,6 +148,12 @@ class FrontendSourceTests(unittest.TestCase):
             ('<noscript>' + page + '</noscript>', 'boundaries'),
             ('<div title=\'' + page + '\'></div>', 'boundaries'),
             ('<!--' + page + '-->', 'boundaries'),
+            ('<svg>' + page + '</svg>', 'foreign'),
+            ('<math>' + page + '</math>', 'foreign'),
+            ('<template/>' + page, 'Invalid core'),
+            ('<base href="/elsewhere/">' + page, 'Unexpected base'),
+            (page + '<!-->' + core + '<!-- tail -->', 'comment'),
+            (page + '<!-- text --!>' + core + '<!-- tail -->', 'comment'),
         ):
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
                 (self.static / 'index.html').write_text(html, encoding='utf-8')
@@ -155,6 +164,30 @@ class FrontendSourceTests(unittest.TestCase):
             read_core_source(self.static)
         self.run_node("assert.throws(() => readCoreSource(dir), /Empty core script/);")
 
+    def test_only_canonical_classic_tags_can_make_up_the_block(self):
+        core = tag('app-core')
+        (self.js / 'app-core.js').write_bytes(b'let x;')
+        for altered in (core.replace('"', "'"), core.replace(' src=', '   src = '),
+                        core.replace(' src=', ' crossorigin src='), core.replace('></', ' defer></'),
+                        core.replace('></', '>alert(1)</'), core.replace('></', '><!-- --> </'),
+                        core.replace('v=', 'bad='), core.replace('src=', 'src="other.js" src='),
+                        core.replace('core', 'c&#111;re')):
+            self.write_page(altered)
+            with self.subTest(altered=altered), self.assertRaisesRegex(ValueError, 'Invalid core'):
+                read_core_source(self.static)
+        self.run_node("assert.throws(() => readCoreSource(dir), /Invalid core/);")
+
+    def test_duplicate_outside_the_block_uses_parsed_attributes(self):
+        self.write_page(tag('app-core'))
+        (self.js / 'app-core.js').write_bytes(b'let x;')
+        page = (self.static / 'index.html').read_text(encoding='utf-8')
+        for copy in ("<SCRIPT async data-x='>' SRC = '/static/js/app-c&#111;re.js?old'></SCRIPT>",
+                     '<script title="src=x" src=/static/js/app-core.js>ignored</script>'):
+            (self.static / 'index.html').write_text(page + copy, encoding='utf-8')
+            with self.subTest(copy=copy), self.assertRaisesRegex(ValueError, 'Repeated core'):
+                read_core_source(self.static)
+        self.run_node("assert.throws(() => readCoreSource(dir), /Repeated core/);")
+
     def test_inert_duplicates_do_not_count_as_scripts(self):
         (self.js / 'app-core.js').write_text('let x = 1;', encoding='utf-8')
         core = tag('app-core')
@@ -162,6 +195,7 @@ class FrontendSourceTests(unittest.TestCase):
         page = (self.static / 'index.html').read_text(encoding='utf-8')
         inert = '<!--' + core + '--><template>' + core + '</template>'
         inert += '<script data-src="/static/js/app-core.js" title="src=/static/js/app-core.js"></script>'
+        inert += '<svg><svg/><path d="M0 0"/></svg>'
         (self.static / 'index.html').write_text(inert + page, encoding='utf-8')
         self.assertEqual('let x = 1;', read_core_source(self.static))
         self.run_node("assert.equal(readCoreSource(dir), 'let x = 1;');")

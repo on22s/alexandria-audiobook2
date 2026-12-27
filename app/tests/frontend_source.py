@@ -1,25 +1,111 @@
 """Read classic scripts in page order. Use joined text only for source checks."""
 
 import atexit
-from functools import lru_cache
+from html.parser import HTMLParser
 import json
 from pathlib import Path
+import posixpath
 import shutil
-import subprocess
+import sys
 import tempfile
+from urllib.parse import unquote, urlsplit
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 HELPER = Path(__file__).with_suffix('.cjs')
+BEFORE = 'app-script-recovery.js'
+AFTER = 'app-ui-followups.js'
 
 
-@lru_cache(maxsize=4)
+class _Scripts(HTMLParser):
+    """Read the page's active script elements, retaining their original spelling."""
+
+    def __init__(self, html):
+        super().__init__()
+        self.html = html
+        self.offsets = [0]
+        self.offsets.extend(i + 1 for i, char in enumerate(html) if char == '\n')
+        self.scripts = []
+        self.templates = 0
+        self.foreign = []
+        self.text_element = None
+        self.feed(html)
+        self.close()
+
+    def get_offset(self):
+        line, column = self.getpos()
+        return self.offsets[line - 1] + column
+
+    def handle_comment(self, data):
+        # Older HTMLParser versions can consume a real script after <!-->
+        # as part of a longer comment. Refuse ambiguous comment boundaries.
+        if (data.startswith(('>', '->')) or '<!--' in data or '--!>' in data
+                or not self.html.startswith('<!--' + data + '-->', self.get_offset())):
+            raise ValueError('Malformed HTML comment')
+
+    def handle_endtag(self, tag):
+        if self.text_element:
+            if tag == self.text_element:
+                self.text_element = None
+        elif self.foreign and tag == self.foreign[-1]:
+            self.foreign.pop()
+        elif tag == 'template' and self.templates:
+            self.templates -= 1
+
+    def handle_startendtag(self, tag, attrs):
+        if tag in {'script', 'template', 'noscript', 'textarea', 'title'}:
+            raise ValueError('Invalid core script context')
+        super().handle_startendtag(tag, attrs)
+
+    def handle_starttag(self, tag, attrs):
+        if self.text_element:
+            return
+        if tag in {'textarea', 'title', 'noscript', 'iframe', 'noembed', 'noframes', 'xmp', 'plaintext'}:
+            self.text_element = tag
+        elif tag == 'template':
+            self.templates += 1
+        elif tag in {'svg', 'math'}:
+            self.foreign.append(tag)
+        elif tag == 'base' and not self.templates:
+            raise ValueError('Unexpected base URL for script tags')
+        elif tag == 'script' and not self.templates:
+            if self.foreign:
+                raise ValueError('Unexpected script in foreign content')
+            sources = [value for key, value in attrs if key == 'src']
+            if len(sources) > 1:
+                raise ValueError('Invalid core script with duplicate src')
+            src = (sources[0] or '') if sources else ''
+            path = unquote(urlsplit(src.replace('\\', '/').strip()).path)
+            path = posixpath.normpath('/' + path.lstrip('/'))
+            self.scripts.append((self.get_offset(), path))
+
+
 def _get_part_names(html, expected_order):
-    # Cache the parse by content so a test can mutate a page in place.
-    result = subprocess.run(['node', str(HELPER), json.dumps(expected_order)], input=html, encoding='utf-8',
-                            capture_output=True, timeout=30)
-    if result.returncode:
-        raise ValueError(result.stderr)
-    return tuple(json.loads(result.stdout))
+    """Check the exact classic tags between the two unchanged neighbours."""
+    scripts = _Scripts(html).scripts
+    before = [i for i, (_, path) in enumerate(scripts) if path == '/static/js/' + BEFORE]
+    after = [i for i, (_, path) in enumerate(scripts) if path == '/static/js/' + AFTER]
+    if len(before) != 1 or len(after) != 1 or before[0] >= after[0]:
+        raise ValueError('Missing, repeated or reversed core script boundaries')
+    cursor = scripts[before[0]][0]
+    names = []
+    for offset, path in scripts[before[0]:after[0] + 1]:
+        name = posixpath.basename(path)
+        tag = f'<script src="/static/js/{name}?v=__APP_BUILD__"></script>'
+        if (not name.endswith('.js') or not name[:-3].replace('-', '_').isidentifier()
+                or not html.startswith(tag, offset) or html[cursor:offset].strip()):
+            raise ValueError('Invalid core script tag')
+        cursor = offset + len(tag)
+        names.append(name)
+    parts = tuple(names[1:-1])
+    if not parts or parts[0] != 'app-core.js' or len(set(parts)) != len(parts):
+        raise ValueError('Invalid core script tags or order')
+    if expected_order is not None and parts != tuple(expected_order):
+        raise ValueError(f'Unexpected core script order: {parts}')
+    paths = {'/static/js/' + name for name in parts}
+    for _, path in scripts[:before[0]] + scripts[after[0] + 1:]:
+        if path in paths:
+            raise ValueError(f'Repeated core script outside its block: {path}')
+    return parts
 
 
 def read_core_source(static=STATIC, *, expected_order=None):
@@ -56,3 +142,8 @@ def extract_section(source, start, end, offset=0):
     if source.find(start, first + 1) >= 0 or source.find(end, last + 1) >= 0:
         raise ValueError('Ambiguous section markers')
     return source[first:last]
+
+
+if __name__ == '__main__':
+    # The Node VM uses the same parser and order checks as the Python tests.
+    print(json.dumps(_get_part_names(sys.stdin.buffer.read().decode('utf-8'), json.loads(sys.argv[1]))))

@@ -48,10 +48,20 @@ def _get_literal(node):
     return None
 
 
+def _get_keywords(call):
+    for kw in call.keywords:
+        if kw.arg:
+            yield kw.arg, kw.value
+        elif isinstance(kw.value, ast.Dict):
+            for key, value in zip(kw.value.keys, kw.value.values, strict=True):
+                if _get_literal(key):
+                    yield key.value, value
+
+
 def _get_argument(call, position, name):
     if len(call.args) > position:
         return call.args[position]
-    return next((kw.value for kw in call.keywords if kw.arg == name), None)
+    return next((value for key, value in _get_keywords(call) if key == name), None)
 
 
 class _PatchFinder(ast.NodeVisitor):
@@ -61,14 +71,45 @@ class _PatchFinder(ast.NodeVisitor):
         self.module = module.removeprefix('app.')
         self.aliases = {}
         self.sites = []
+        self.deferred = []
+
+    def visit_Module(self, node):
+        self._visit_scope(node.body)
+
+    def _visit_scope(self, body, args=None):
+        outer, pending = self.aliases, self.deferred
+        self.aliases, self.deferred = outer.copy(), []
+        if args:
+            for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg):
+                if arg:
+                    self.aliases.pop(arg.arg, None)
+        for item in body:
+            self.visit(item)
+        for function in self.deferred:
+            self._visit_scope(function.body, function.args)
+        self.aliases, self.deferred = outer, pending
 
     def visit_FunctionDef(self, node):
+        # Decorators and defaults use the current bindings. Later test calls
+        # resolve global names after the module has finished importing.
+        for item in node.decorator_list:
+            self.visit(item)
+        self.visit(node.args)
+        if node.returns:
+            self.visit(node.returns)
+        self.deferred.append(node)
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_ClassDef(self, node):
+        for item in [*node.decorator_list, *node.bases, *node.keywords]:
+            self.visit(item)
+        # Methods close over the enclosing function or module, not the class.
         outer = self.aliases
         self.aliases = outer.copy()
-        self.generic_visit(node)
+        for item in node.body:
+            self.visit(item)
         self.aliases = outer
-
-    visit_AsyncFunctionDef = visit_ClassDef = visit_FunctionDef
 
     def visit_Import(self, node):
         for item in node.names:
@@ -81,10 +122,14 @@ class _PatchFinder(ast.NodeVisitor):
 
     def visit_Assign(self, node):
         self.generic_visit(node)
-        if isinstance(node.value, (ast.Name, ast.Attribute)):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    self.aliases[target.id] = self.get_dotted(node.value)
+        if node.value is None:
+            return
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for target in targets:
+            if isinstance(target, ast.Name):
+                self.aliases[target.id] = self.get_dotted(node.value)
+
+    visit_AnnAssign = visit_NamedExpr = visit_Assign
 
     def get_dotted(self, node):
         if isinstance(node, ast.Name):
@@ -106,7 +151,7 @@ class _PatchFinder(ast.NodeVisitor):
             names = [_get_literal(_get_argument(node, 1, 'attribute'))]
         elif target == self.module and method[-2:] == ['patch', 'multiple']:
             options = {'target', 'spec', 'create', 'spec_set', 'autospec', 'new_callable'}
-            names = [kw.arg for kw in node.keywords if kw.arg not in options]
+            names = [key for key, _ in _get_keywords(node) if key not in options]
         else:
             return
         self.sites.extend((node.lineno, name) for name in names if name)

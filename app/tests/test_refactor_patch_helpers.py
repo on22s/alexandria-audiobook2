@@ -86,3 +86,34 @@ class PatchFamilyTests(unittest.TestCase):
                  '    mock.patch.object(target=root, attribute="live")\n')
         self.assertEqual([(4, 'helper'), (8, 'helper'), (9, 'helper'), (10, 'helper')],
                          find_dead_patches('routers.script', source, tests))
+        tests = ('from unittest.mock import patch\n'
+                 'import unrelated as root\n'
+                 '@patch.object(root, "helper")\n'
+                 'def test_starts_later():\n'
+                 '    with patch.object(root, "helper"):\n'
+                 '        pass\n'
+                 'import routers.script as root\n')
+        self.assertEqual([(5, 'helper')], find_dead_patches('routers.script', source, tests))
+
+    def test_closures_and_methods_resolve_late_aliases_but_decorators_run_earlier(self):
+        source = 'from worker import helper'
+        tests = ('from unittest.mock import patch as p\n'
+                 'import routers.script as original\n'
+                 'class Tests:\n'
+                 '    import unrelated as root\n'
+                 '    @p.object(original, "helper")\n'
+                 '    async def test_method(self):\n'
+                 '        p.object(root, "helper")\n'
+                 'def test_nested():\n'
+                 '    def later():\n'
+                 '        change(**{"target": local, "attribute": "helper"})\n'
+                 '    local: object = root\n'
+                 '    change: object = p.object\n'
+                 '    later()\n'
+                 'def test_shadow(root):\n'
+                 '    p.object(root, "helper")\n'
+                 'import unrelated as original\n'
+                 'from routers import script as root\n'
+                 'p.multiple(root, **{"helper": DEFAULT, "create": True})\n')
+        self.assertEqual([(5, 'helper'), (7, 'helper'), (10, 'helper'), (18, 'helper')],
+                         find_dead_patches('routers.script', source, tests))
