@@ -117,7 +117,7 @@ function fire(){const [key,fn]=timers.entries().next().value;timers.delete(key);
 (async()=>{context.dsbSaveRows();fire();assert.strictEqual(writes.length,1);vm.runInContext('dsbRows=[{text:"newer",emotion:"calm",seed:0}];dsbSaveRows();',context);fire();assert.strictEqual(writes.length,1,'a newer row POST must wait for the in-flight older write');releases.shift()();await new Promise(resolve=>setImmediate(resolve));assert.strictEqual(writes.length,2);releases.shift()();await new Promise(resolve=>setImmediate(resolve));const saved=JSON.parse(fs.readFileSync(artifact));assert.strictEqual(saved.rows[0].text,'newer');assert.strictEqual(saved.rows[0].seed,0);assert.strictEqual(maxActive,1);assert.strictEqual(errors.length,0);finished=true;})().catch(error=>{console.error(error);while(releases.length){releases.shift()();}process.exitCode=1;});
 '''
         with tempfile.TemporaryDirectory() as tmp:
-            result=subprocess.run(['node','-e',code,str((build_frontend_js_dir() / 'app-core.js')),str(STATIC/'app-workbench.js'),str(Path(tmp)/'state.json')],capture_output=True,text=True,timeout=15)
+            result=subprocess.run(['node','-e',code,str((build_frontend_js_dir() / 'app-core.js')),str(STATIC/'app-kishirika-dataset.js'),str(Path(tmp)/'state.json')],capture_output=True,text=True,timeout=15)
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
 
 

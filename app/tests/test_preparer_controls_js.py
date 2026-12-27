@@ -11,8 +11,8 @@ run(core.slice(escapeStart,escapeEnd));
 // The preparer bar is the shared #2042 textured component.
 run(core.slice(core.indexOf('// --- Textured progress bars (#2042) ---'),core.indexOf('// --- End textured progress bars ---')));
 run(core.slice(core.indexOf('function getTaskLabel('),core.indexOf('function taskStatusLabel(')));
-const prepStart=source.indexOf('let prepBatchQueue ='),prepEnd=source.indexOf('// List/download the dataset ZIPs',prepStart);
-run(source.slice(prepStart,prepEnd));
+const prepStart=preparerSource.indexOf('let prepBatchQueue ='),prepEnd=preparerSource.indexOf('// List/download the dataset ZIPs',prepStart);
+run(preparerSource.slice(prepStart,prepEnd));
 const {File}=require('buffer');context.FormData=FormData;
 context.getNumFieldValue=(_id,fallback)=>fallback;
 context.document.createElement=()=>({innerHTML:'',textContent:'',firstElementChild:{appendChild(){}}});

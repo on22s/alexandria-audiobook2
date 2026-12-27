@@ -17,7 +17,7 @@ class StatusPollingPauseJsTests(unittest.TestCase):
         self.assertEqual(0,result.returncode,result.stderr)
 
     def test_pending_poll_bounds_independence_release_and_rendering(self):
-        self.run_js(r'''const source=fs.readFileSync(process.argv[1]+'/app-workbench.js','utf8');
+        self.run_js(r'''const source=fs.readFileSync(process.argv[1]+'/app-kishirika-system-stats.js','utf8');
 const elements={},calls=[];for(const id of ['sys-gpu-val','sys-build-val','sys-build','sys-gpu','sys-disk-val','sys-disk','sys-eta','sys-eta-val','stale-build-banner']){elements[id]={style:{},textContent:'',title:'',classList:classes()};}
 const context={t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),document:{getElementById:id=>elements[id],querySelector:()=>({content:'old123'})},API:{get:url=>{const d=deferred();calls.push({url,...d});return d.promise;}},console:{error(){}}};
 vm.createContext(context);vm.runInContext(source.slice(source.indexOf('function showActionError('),source.indexOf('function showConfirm(')),context);vm.runInContext(source.slice(source.indexOf('const PAGE_BUILD ='),source.indexOf('async function refreshLmStudioStatus()')),context);
@@ -46,7 +46,7 @@ const stats={runtime:{short_revision:'new456',revision:'new456full',branch:'main
 })().catch(error=>{finished=true;console.error(error);process.exitCode=1;});''')
 
     def test_system_readings_announce_changes_keep_last_reading_and_clear_stale_warnings(self):
-        self.run_js(r'''const source=fs.readFileSync(process.argv[1]+'/app-workbench.js','utf8');
+        self.run_js(r'''const source=fs.readFileSync(process.argv[1]+'/app-kishirika-system-stats.js','utf8');
 let writes=0,fail=false;const elements={};const el=id=>elements[id]||(elements[id]=(()=>{let value='';return{style:{},title:'',classList:classes(),get textContent(){return value;},set textContent(v){writes++;value=v;}};})());
 let stats={runtime:{short_revision:'abc'},gpu:{reserved_gb:2,total_gb:8,allocated_percent:95},disk:{free_gb:1,low_space:true}};
 const c={t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),document:{getElementById:el},checkStaleBuild(){},API:{get:async()=>{if(fail)throw Error('offline');return stats;}},console:{error(){}}};vm.createContext(c);vm.runInContext(source.slice(source.indexOf('function showActionError('),source.indexOf('function showConfirm(')),c);

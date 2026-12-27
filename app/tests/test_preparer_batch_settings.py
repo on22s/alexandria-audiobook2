@@ -1,6 +1,6 @@
 """A batch from the Preparer page runs every book with the settings of a single start (#3963).
 
-The page is the real index.html and app-workbench.js, the server is the real route. Only the Preparer is a stand-in.
+The page is the real index.html and app-kishirika-preparer.js, the server is the real route. Only the Preparer is a stand-in.
 """
 from contextlib import ExitStack
 from html.parser import HTMLParser
@@ -826,7 +826,7 @@ class PageControls(HTMLParser):
 PAGE = r'''
 const fs=require('fs'),path=require('path'),vm=require('vm');
 const folder=process.argv[1],controls=JSON.parse(process.argv[2]);
-const source=fs.readFileSync(path.join(folder,'app-workbench.js'),'utf8'),core=fs.readFileSync(path.join(folder,'app-core.js'),'utf8');
+const source=fs.readFileSync(path.join(folder,'app-kishirika-preparer.js'),'utf8'),core=fs.readFileSync(path.join(folder,'app-core.js'),'utf8');
 const elements={},hidden=[{style:{}},{style:{}}];
 const element=(id,extra={})=>({id,style:{},value:'',checked:false,files:[],setAttribute(){},removeAttribute(){},appendChild(){},...extra});
 for(const [id,control] of Object.entries(controls)){elements[id]=element(id,{value:control.value||control.options[0]||'',checked:control.checked});}
@@ -927,7 +927,7 @@ return states;''')
                           "prep-source-start", "prep-source-start-text", "prep-no-auto-anchor", "prep-output"}, one_book)
 
     def test_the_refusal_is_the_same_text_on_the_page_and_the_server(self):
-        source = (STATIC / "js/app-workbench.js").read_text(encoding="utf-8")
+        source = (STATIC / "js/app-kishirika-preparer.js").read_text(encoding="utf-8")
         self.assertEqual([NO_MODEL], re.findall(r"'error\.preparer\.missing_model', '([^']+)'", source))
         for language in ("en", "zh-CN", "ja", "es-419"):
             catalog = json.loads((STATIC / f"i18n/ui.{language}.json").read_text(encoding="utf-8"))

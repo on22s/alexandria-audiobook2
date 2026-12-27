@@ -115,7 +115,7 @@ const coreSource = require(''' + js(str(STATIC.parent / 'tests' / 'frontend_sour
 vm.runInContext(coreSource.slice(coreSource.indexOf('let _lastDeleted ='),coreSource.indexOf('let _undoToastSequence =')),context);
 const settingsSource = fs.readFileSync(''' + js(str(STATIC / 'js' / 'app-settings.js')) + r''','utf8');
 vm.runInContext(settingsSource.slice(0,settingsSource.indexOf('// Setup discovery reads labels')),context);
-const systemSource = fs.readFileSync(''' + js(str(STATIC / 'js' / 'app-workbench.js')) + r''','utf8');
+const systemSource = fs.readFileSync(''' + js(str(STATIC / 'js' / 'app-kishirika-system-stats.js')) + r''','utf8');
 const statusStart = systemSource.indexOf('function applySystemStatusText(');
 assert(statusStart >= 0);
 vm.runInContext(systemSource.slice(statusStart,systemSource.indexOf('let _systemStatsPending',statusStart)),context);

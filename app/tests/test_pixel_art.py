@@ -597,7 +597,7 @@ def render_preferences():
     page = page.replace('</head>', '<script>const beforeBody = document.documentElement.classList.contains("pa-off");</script></head>')
     # Run the real Setup script without the unrelated locale selector's network preload.
     scripts = ["document.getElementById('setup-ui-locale').remove();"]
-    for file, name in [('core', 'setLocalStorageValue'), ('core', 'openConfigField'), ('workbench', 'applySystemStatusText')]:
+    for file, name in [('core', 'setLocalStorageValue'), ('core', 'openConfigField'), ('kishirika-system-stats', 'applySystemStatusText')]:
         if file == 'core':
             from tests.frontend_source import read_core_source
             source = read_core_source(STATIC)
