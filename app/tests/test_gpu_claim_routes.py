@@ -14,6 +14,7 @@ import julie_config_secrets
 import julie_config_validation
 import julie_gpu_stats
 from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests.test_support import use_private_cpu_fixture_lock
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
@@ -261,8 +262,8 @@ class PersonaStartPreflightTests(_IsolatedDataDirTestCase):
                 before = copy.deepcopy(state)
                 app = FastAPI()
                 app.include_router(voices.router)
-                with patch.object(voices,'SCRIPT_PATH',str(path)), \
-                     patch.object(voices,'project_manager',manager), \
+                with patch_family(VOICE_ROUTE_MODULES,'SCRIPT_PATH',str(path)), \
+                     patch_family(VOICE_ROUTE_MODULES,'project_manager',manager), \
                      patch.object(voices,'process_state',state), \
                      patch.object(voices,'check_global_gpu_lock') as check, \
                      patch.object(core,'claim_gpu_task',wraps=core.claim_gpu_task) as claim, \
@@ -299,8 +300,8 @@ class PersonaStartPreflightTests(_IsolatedDataDirTestCase):
                 state = {'persona':{'running':False,'cancel':True,'logs':['previous run']}}
                 app = FastAPI()
                 app.include_router(voices.router)
-                with patch.object(voices,'SCRIPT_PATH',str(path)), \
-                     patch.object(voices,'project_manager',manager), \
+                with patch_family(VOICE_ROUTE_MODULES,'SCRIPT_PATH',str(path)), \
+                     patch_family(VOICE_ROUTE_MODULES,'project_manager',manager), \
                      patch.object(voices,'process_state',state), \
                      patch.object(voices,'check_global_gpu_lock') as check, \
                      patch.object(core,'claim_gpu_task',wraps=core.claim_gpu_task) as claim, \

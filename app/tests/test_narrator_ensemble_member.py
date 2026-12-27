@@ -53,8 +53,12 @@ class NarratorEnsembleMemberTests(unittest.TestCase):
             config['READER'] = {'alias_of': 'NARRATOR'}
         voice_path = Path(manager.voice_config_path)
         voice_path.write_text(json.dumps(config))
-        with patch.multiple(routes, SCRIPT_PATH=str(script), VOICE_CONFIG_PATH=str(voice_path),
-                            CHUNKS_PATH=manager.chunks_path, project_manager=manager):
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
+        with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), \
+                patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(voice_path)), \
+                patch_family(VOICE_ROUTE_MODULES, 'CHUNKS_PATH', manager.chunks_path), \
+                patch_family(VOICE_ROUTE_MODULES, 'project_manager', manager):
             self.request('/api/voices/NARRATOR/versions', version_id='A',
                          config=dict(type='custom', voice='Aiden', gender='female', seed=7))
             self.request('/api/voices/NARRATOR/versions', version_id='B', config={})
@@ -141,9 +145,16 @@ class NarratorEnsembleMemberTests(unittest.TestCase):
                          points=[dict(from_index=0, version_id=version)])
 
     def routed(self, root, manager, voice_path):
-        return patch.multiple(routes, SCRIPT_PATH=str(root / 'annotated_script.json'),
-                              VOICE_CONFIG_PATH=str(voice_path),
-                              CHUNKS_PATH=manager.chunks_path, project_manager=manager)
+        from contextlib import ExitStack
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
+        stack = ExitStack()
+        for name, value in (('SCRIPT_PATH', str(root / 'annotated_script.json')),
+                            ('VOICE_CONFIG_PATH', str(voice_path)),
+                            ('CHUNKS_PATH', manager.chunks_path),
+                            ('project_manager', manager)):
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, name, value))
+        return stack
 
     def test_alias_member_uses_active_version_and_ignores_inactive_change(self):
         expected = [('Ryan', 'neutral', 42), ('Serena', 'neutral', 7)]

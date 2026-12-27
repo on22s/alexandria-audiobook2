@@ -757,8 +757,8 @@ class ReviewTests(unittest.TestCase):
         'Sets the pronunciations of a preview or a restore check. Neither saves a take': (
             'pronunciation.ensure_pronunciation_audition: _audition_matcher',),
         'Points its own copy of the project manager at another book': (
-            'voices._get_book_voice_manager: manager.chunks_path',
-            'voices._get_book_voice_manager: manager.voice_config_path'),
+            'rudeus_voice_common._get_book_voice_manager: manager.chunks_path',
+            'rudeus_voice_common._get_book_voice_manager: manager.voice_config_path'),
         'Remembers which book, script or staged file belongs to the render': (
             'project.ProjectManager._get_status_journal_locked: self._status_journal',
             'project.ProjectManager._read_chunks: self._uids_backfilled',

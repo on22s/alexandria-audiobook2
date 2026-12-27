@@ -180,10 +180,21 @@ class DamagedMemberTests(LibraryCase):
         def fail(**_kwargs):
             raise ConnectionError("no model in this test")
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fail)))
-        with patch.multiple(voice_routes, VOICE_LIBRARY_PATH=str(self.library), get_active_book_id=lambda: "open", load_app_config=dict,
-                            _build_lora_candidates=lambda: [dict(item) for item in catalog], get_active_llm_config=lambda *_: {},
-                            _make_llm_client=lambda *_args, **_kwargs: (client, "model"), get_current_status=lambda *_: {},
-                            _script_line_counts=lambda: {"ANNA": 1, "BEN": 1, "CLEO": 1}):
+        from contextlib import ExitStack
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
+        with ExitStack() as stack:
+            for name, value in (
+                ("VOICE_LIBRARY_PATH", str(self.library)),
+                ("get_active_book_id", lambda: "open"),
+                ("load_app_config", dict),
+                ("_build_lora_candidates", lambda: [dict(item) for item in catalog]),
+                ("get_active_llm_config", lambda *_: {}),
+                ("_make_llm_client", lambda *_args, **_kwargs: (client, "model")),
+                ("get_current_status", lambda *_: {}),
+                ("_script_line_counts", lambda: {"ANNA": 1, "BEN": 1, "CLEO": 1}),
+            ):
+                stack.enter_context(patch_family(VOICE_ROUTE_MODULES, name, value))
             for label, (member, _name) in DAMAGED.items():
                 for pools in (({"anna": member, "ben": HEALTHY}, {}), ({"ben": HEALTHY}, {"anna": member})):
                     with self.subTest(label):

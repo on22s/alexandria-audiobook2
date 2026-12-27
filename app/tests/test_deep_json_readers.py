@@ -19,7 +19,7 @@ REVIEWED_READERS = {
         routers/ruijerd_script_generation.py:generate_script ruijerd_script_recovery_admission.py:ensure_script_recovery_response
         ruijerd_script_recovery_admission.py:_read_failure_admission routers/ruijerd_script_generation.py:_read_script_retry_state
         routers/ruijerd_script_generation.py:_cancel_admitted_script routers/ruijerd_script_review.py:get_current_cast_list_target
-        routers/ruijerd_script_generation.py:start_book_preflight routers/voices.py:get_validated_voice_changes
+        routers/ruijerd_script_generation.py:start_book_preflight rudeus_voice_mutations.py:get_validated_voice_changes
         script_recovery_facts.py:is_checkpoint_from_different_source
         script_recovery_facts.py:has_selected_source_checkpoint script_recovery_guard.py:_get_prepared_text_sha256
         sound_design_delivery.py:ensure_sound_delivery_stage sylphiette_three_pass_checkpoint.py:_load_three_pass_checkpoint

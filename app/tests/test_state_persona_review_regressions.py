@@ -16,6 +16,8 @@ import elinalise_advanced_personas
 import elinalise_persona_llm
 from tests.refactor_patch_helpers import patch_family
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from speaker_traits import get_persona_state_targets, get_state_version_identity
 from tests import test_state_personas as state_persona_tests
 from tests.frontend_source import build_frontend_js_dir
@@ -134,7 +136,7 @@ class StatePersonaReviewRegressions(unittest.TestCase):
             token = client.get('/api/voice_config/snapshot').json()['book_token']
             result = client.delete('/api/voices/ARTHUR/versions/' + targets[3]['version_id'] + '?book_token=' + token)
             self.assertEqual(result.status_code, 200, result.text)
-            stack.enter_context(patch.object(voices, '_build_lora_candidates', return_value=[]))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, '_build_lora_candidates', return_value=[]))
             timeline = client.get('/api/voices/ARTHUR/state_timeline').json()
             self.assertEqual([v['version_id'] for v in timeline['states'][0]['sources']['versions']], [targets[0]['version_id']])
             self.assertEqual(timeline['states'][3]['sources']['versions'], [])

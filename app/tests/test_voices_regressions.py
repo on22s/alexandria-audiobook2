@@ -16,6 +16,8 @@ import core as core_module
 import tts as tts_module
 from routers import voice_library as voice_library_module
 from routers import voices as voices_module
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 
 
 class VoicesTests(unittest.TestCase):
@@ -53,8 +55,8 @@ class VoicesTests(unittest.TestCase):
             Path(config_path).write_text(json.dumps({"Hero": {"type": "custom", "voice": "Ryan"}}), encoding="utf-8")
             request = voices_module.PersonaRecoveryRequest(
                 speaker="Hero", persona_json=json.dumps({"description": "steady", "ref_text": "I am ready."}))
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", config_path):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", config_path):
                 result = asyncio.run(voices_module.recover_persona(voices_module.BackgroundTasks(), request))
             saved = json.loads(Path(config_path).read_text(encoding="utf-8"))
             self.assertEqual({"status": "saved", "speaker": "Hero"}, result)
@@ -66,7 +68,7 @@ class VoicesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             script_path = os.path.join(tmp, "script.json")
             Path(script_path).write_text(json.dumps([{"speaker": "Hero"}]), encoding="utf-8")
-            with patch.object(voices_module, "SCRIPT_PATH", script_path):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path):
                 with self.assertRaises(voices_module.HTTPException) as error:
                     asyncio.run(voices_module.recover_persona(voices_module.BackgroundTasks(), voices_module.PersonaRecoveryRequest(
                         speaker="Typo", persona_json='{"description":"steady", "ref_text":"I am ready."}')))
@@ -79,8 +81,8 @@ class VoicesTests(unittest.TestCase):
             Path(script_path).write_text(json.dumps([{"speaker": "Hero"}]), encoding="utf-8")
             tasks = voices_module.BackgroundTasks()
             try:
-                with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                     patch.object(voices_module, "VOICE_CONFIG_PATH", config_path), \
+                with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                     patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", config_path), \
                      patch.object(voices_module, "check_global_gpu_lock"), \
                      patch.object(core_module, "DATA_DIR", tmp), \
                      patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
@@ -144,8 +146,8 @@ class VoicesTests(unittest.TestCase):
                            "version_timeline": [{"from_index": 1}], "style_timeline": [],
                            "candidates": [{"voice": "Ryan"}], "active_version": "old", "active_candidate": "c"}
                 Path(voice_path).write_text(json.dumps({"Hero": current}))
-                with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                     patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path):
+                with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                     patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", voice_path):
                     result = asyncio.run(voices_module.save_voice_version(
                         "Hero", voices_module.VoiceVersionRequest(version_id="teen", age_group="teen")))
                 self.assertEqual({**base, "age_group": "teen"}, result["versions"]["teen"])
@@ -191,8 +193,8 @@ class VoicesTests(unittest.TestCase):
                     "BEN": {"type": "custom", "voice": "Eric", **link},
                     "ANNA": anna,
                 }))
-                with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                     patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path):
+                with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                     patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", voice_path):
                     result = asyncio.run(voices_module.save_voice_version(
                         "BEN", voices_module.VoiceVersionRequest(version_id="v1", age_group="adult")))
                 self.assertNotIn("alias_of", result["versions"]["v1"])
@@ -241,8 +243,8 @@ class VoicesTests(unittest.TestCase):
             voice_path = os.path.join(tmp, "voices.json")
             Path(script_path).write_text(json.dumps([{"speaker": "Hero"}, {"speaker": "NARRATOR"}]), encoding="utf-8")
             Path(voice_path).write_text("{}", encoding="utf-8")
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", voice_path):
                 asyncio.run(voices_module.save_voice_version(
                     "Hero", voices_module.VoiceVersionRequest(
                         version_id="teen", age_group="teen",
@@ -264,8 +266,8 @@ class VoicesTests(unittest.TestCase):
             voice_path = os.path.join(tmp, "voices.json")
             Path(script_path).write_text(json.dumps([{"speaker": "NARRATOR"}]), encoding="utf-8")
             Path(voice_path).write_text("{}", encoding="utf-8")
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", voice_path):
                 result = asyncio.run(voices_module.save_narrator_strategy(
                     voices_module.NarratorStrategyRequest(strategy="chapter")))
                 self.assertEqual("chapter", result["strategy"])
@@ -275,8 +277,8 @@ class VoicesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             script_path = os.path.join(tmp, "script.json")
             Path(script_path).write_text(json.dumps([{"speaker": "Hero"}]), encoding="utf-8")
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", os.path.join(tmp, "voices.json")), \
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", os.path.join(tmp, "voices.json")), \
                  self.assertRaises(voices_module.HTTPException) as caught:
                 asyncio.run(voices_module.save_voice_version(
                     "Missing", voices_module.VoiceVersionRequest(version_id="v1")))
@@ -289,8 +291,8 @@ class VoicesTests(unittest.TestCase):
             Path(script_path).write_text(json.dumps([{"speaker": "Hero"}]), encoding="utf-8")
             Path(voice_path).write_text(json.dumps({"Hero": {"candidates": [
                 {"candidate_id": "alt", "type": "lora"}], "active_candidate": "alt"}}), encoding="utf-8")
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", voice_path):
                 result = asyncio.run(voices_module.delete_voice_candidate("Hero", "alt"))
             self.assertEqual("deleted", result["status"])
             saved = json.loads(Path(voice_path).read_text(encoding="utf-8"))["Hero"]
@@ -303,12 +305,12 @@ class VoicesTests(unittest.TestCase):
             Path(script_path).write_text(json.dumps([{"speaker": "Hero"}]), encoding="utf-8")
             tasks = voices_module.BackgroundTasks()
             try:
-                with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                     patch.object(voices_module, "VOICE_CONFIG_PATH", os.path.join(tmp, "voices.json")), \
+                with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                     patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", os.path.join(tmp, "voices.json")), \
                      patch.object(voices_module, "check_global_gpu_lock"), \
                      patch.object(core_module, "DATA_DIR", tmp), \
                      patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
-                     patch.object(voices_module, "project_manager", SimpleNamespace(engine=None)), \
+                     patch_family(VOICE_ROUTE_MODULES, "project_manager", SimpleNamespace(engine=None)), \
                      patch.object(voices_module, "run_process"):
                     result = asyncio.run(voices_module.generate_personas(
                         tasks, voices_module.GeneratePersonasRequest(speaker="Hero", age_group="teen")))
@@ -343,8 +345,8 @@ class VoicesTests(unittest.TestCase):
             voice_path.write_text(json.dumps({"Hero": {"type": "lora", "adapter_id": "a"},
                                                     "Bare": {"type": "custom", "voice": "Aiden", "seed": "-1"}}), encoding="utf-8")
             before = {p: p.read_bytes() for p in (script_path, voice_path)}
-            with patch.object(voices_module, "SCRIPT_PATH", str(script_path)), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", str(voice_path)):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(script_path)), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(voice_path)):
                 rows = {r["name"]: r["persona_pending"] for r in asyncio.run(voices_module.get_voices())}
             self.assertEqual(before, {p: p.read_bytes() for p in (script_path, voice_path)})
         self.assertEqual({"Hero": False, "Bare": True, "New": True}, rows)
@@ -358,12 +360,12 @@ class VoicesTests(unittest.TestCase):
             commands = []
             for new_only in (True, False):
                 tasks = voices_module.BackgroundTasks()
-                with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                     patch.object(voices_module, "VOICE_CONFIG_PATH", os.path.join(tmp, "voices.json")), \
+                with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                     patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", os.path.join(tmp, "voices.json")), \
                      patch.object(voices_module, "check_global_gpu_lock"), \
                      patch.object(core_module, "DATA_DIR", tmp), \
                      patch.object(core_module, "claim_gpu_task", wraps=core_module.claim_gpu_task), \
-                     patch.object(voices_module, "project_manager", SimpleNamespace(engine=None)), \
+                     patch_family(VOICE_ROUTE_MODULES, "project_manager", SimpleNamespace(engine=None)), \
                      patch.object(voices_module, "run_process"):
                     asyncio.run(voices_module.generate_personas(
                         tasks, voices_module.GeneratePersonasRequest(new_only=new_only)))
@@ -381,8 +383,8 @@ class VoicesTests(unittest.TestCase):
             voice_path = os.path.join(tmp, "voices.json")
             Path(script_path).write_text(json.dumps([{"speaker": "Hero"}]), encoding="utf-8")
             Path(voice_path).write_text(json.dumps({"Hero": {"candidates": [{"candidate_id": "alt"}]}}), encoding="utf-8")
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", voice_path):
                 result = asyncio.run(voices_module.favorite_voice_candidate(
                     "Hero", "alt", voices_module.VoiceCandidateFavoriteRequest(favorite=True)))
             self.assertTrue(result["favorite"])
@@ -395,8 +397,8 @@ class VoicesTests(unittest.TestCase):
             Path(script_path).write_text(json.dumps([{"speaker": "NARRATOR"}]), encoding="utf-8")
             Path(voice_path).write_text(json.dumps({"NARRATOR": {
                 "voice": "Ryan", "versions": {"dramatic": {"type": "custom", "voice": "Dylan"}}}}), encoding="utf-8")
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", voice_path):
                 result = asyncio.run(voices_module.preview_narrator(
                     voices_module.NarratorPreviewRequest(strategy="chapter", narrator_version="dramatic")))
             self.assertEqual("Dylan", result["selected"]["voice"])
@@ -482,13 +484,13 @@ class VoicesTests(unittest.TestCase):
             with open(script_path, "w", encoding="utf-8") as f:
                 json.dump([{"speaker": "Hero", "text": f"distinct line {i}"}
                            for i in range(12)], f)
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", os.path.join(tmp, "missing.json")), \
-                 patch.object(voices_module, "_build_lora_candidates", return_value=[{
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", os.path.join(tmp, "missing.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=[{
                      "adapter_id": "voice", "name": "Voice", "gender": "unknown",
                      "description": "neutral", "type": "lora",
                  }]), \
-                 patch.object(voices_module, "_make_llm_client", return_value=(client, "model")):
+                 patch_family(VOICE_ROUTE_MODULES, "_make_llm_client", return_value=(client, "model")):
                 voices_module._suggest_voices_impl(voices_module.SuggestVoicesRequest(max_lines=12))
         for i in range(12):
             self.assertIn(f"distinct line {i}", captured["prompt"])
@@ -534,12 +536,12 @@ class VoicesTests(unittest.TestCase):
             script_path = os.path.join(tmp, "script.json")
             with open(script_path, "w", encoding="utf-8") as f:
                 json.dump(script, f)
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", os.path.join(tmp, "missing.json")), \
-                 patch.object(voices_module, "get_active_book_id", return_value="book-01"), \
-                 patch.object(voices_module, "_load_voice_library", return_value={"shared": {}, "casts": {"series": {"members": {}}}}), \
-                 patch.object(voices_module, "_build_lora_candidates", return_value=candidates), \
-                 patch.object(voices_module, "_make_llm_client", return_value=(client, "model")):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", os.path.join(tmp, "missing.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "get_active_book_id", return_value="book-01"), \
+                 patch_family(VOICE_ROUTE_MODULES, "_load_voice_library", return_value={"shared": {}, "casts": {"series": {"members": {}}}}), \
+                 patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=candidates), \
+                 patch_family(VOICE_ROUTE_MODULES, "_make_llm_client", return_value=(client, "model")):
                 result = voices_module._suggest_voices_impl(
                     voices_module.SuggestVoicesRequest(cast="series", max_lines=4))
         self.assertEqual(result["suggestions"]["Major A"]["adapter_id"], "v1")
@@ -569,13 +571,13 @@ class VoicesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             script_path = os.path.join(tmp, "script.json")
             Path(script_path).write_text(json.dumps(script), encoding="utf-8")
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", os.path.join(tmp, "missing.json")), \
-                 patch.object(voices_module, "get_active_book_id", return_value="b1"), \
-                 patch.object(voices_module, "_load_voice_library", return_value={"shared": {}, "casts": {}}), \
-                 patch.object(voices_module, "_build_lora_candidates", return_value=candidates), \
-                 patch.object(voices_module, "_make_llm_client", return_value=(client, "model")), \
-                 patch.object(voices_module, "get_current_status", return_value={"context_length": None}):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", os.path.join(tmp, "missing.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "get_active_book_id", return_value="b1"), \
+                 patch_family(VOICE_ROUTE_MODULES, "_load_voice_library", return_value={"shared": {}, "casts": {}}), \
+                 patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=candidates), \
+                 patch_family(VOICE_ROUTE_MODULES, "_make_llm_client", return_value=(client, "model")), \
+                 patch_family(VOICE_ROUTE_MODULES, "get_current_status", return_value={"context_length": None}):
                 result = voices_module._suggest_voices_impl(voices_module.SuggestVoicesRequest(max_lines=4))
         suggestion = result["suggestions"]["Old Man"]
         self.assertEqual(suggestion["adapter_id"], "male_old")
@@ -646,13 +648,13 @@ class VoicesTests(unittest.TestCase):
                     {"speaker": "HERO",
                      "text": "She was an old woman who entered quietly."}
                 ]), encoding="utf-8")
-                with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                     patch.object(voices_module, "VOICE_CONFIG_PATH", os.path.join(tmp, "missing.json")), \
-                     patch.object(voices_module, "get_active_book_id", return_value="b1"), \
-                     patch.object(voices_module, "_load_voice_library", return_value={"shared": {}, "casts": {}}), \
-                     patch.object(voices_module, "_build_lora_candidates", return_value=candidates), \
-                     patch.object(voices_module, "_make_llm_client", return_value=(client, "model")), \
-                     patch.object(voices_module, "get_current_status", return_value={"context_length": None}):
+                with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                     patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", os.path.join(tmp, "missing.json")), \
+                     patch_family(VOICE_ROUTE_MODULES, "get_active_book_id", return_value="b1"), \
+                     patch_family(VOICE_ROUTE_MODULES, "_load_voice_library", return_value={"shared": {}, "casts": {}}), \
+                     patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=candidates), \
+                     patch_family(VOICE_ROUTE_MODULES, "_make_llm_client", return_value=(client, "model")), \
+                     patch_family(VOICE_ROUTE_MODULES, "get_current_status", return_value={"context_length": None}):
                     return voices_module._suggest_voices_impl(
                         voices_module.SuggestVoicesRequest(max_lines=4)
                     )["suggestions"]["HERO"]
@@ -689,13 +691,13 @@ class VoicesTests(unittest.TestCase):
             Path(script_path).write_text(json.dumps([
                 {"speaker": "King", "text": "The crown is mine."}
             ]), encoding="utf-8")
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", os.path.join(tmp, "missing.json")), \
-                 patch.object(voices_module, "get_active_book_id", return_value="b1"), \
-                 patch.object(voices_module, "_load_voice_library", return_value={"shared": {}, "casts": {}}), \
-                 patch.object(voices_module, "_build_lora_candidates", return_value=candidates), \
-                 patch.object(voices_module, "_make_llm_client", return_value=(client, "model")), \
-                 patch.object(voices_module, "get_current_status", return_value={"context_length": None}):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", os.path.join(tmp, "missing.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "get_active_book_id", return_value="b1"), \
+                 patch_family(VOICE_ROUTE_MODULES, "_load_voice_library", return_value={"shared": {}, "casts": {}}), \
+                 patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=candidates), \
+                 patch_family(VOICE_ROUTE_MODULES, "_make_llm_client", return_value=(client, "model")), \
+                 patch_family(VOICE_ROUTE_MODULES, "get_current_status", return_value={"context_length": None}):
                 suggestion = voices_module._suggest_voices_impl(
                     voices_module.SuggestVoicesRequest(max_lines=4))["suggestions"]["King"]
         self.assertEqual(suggestion["character_gender"], "male")
@@ -809,12 +811,12 @@ class VoicesTests(unittest.TestCase):
             library_path = os.path.join(tmp, "voice_library.json")
             with open(library_path, "w", encoding="utf-8") as f:
                 json.dump({"shared": {}, "casts": {"series": {"members": {}}}}, f)
-            with patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path), \
-                 patch.object(voices_module, "VOICE_LIBRARY_PATH", library_path), \
+            with patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", voice_path), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_LIBRARY_PATH", library_path), \
                  patch.object(core_module, "VOICE_LIBRARY_PATH", library_path), \
-                 patch.object(voices_module, "get_active_book_id", return_value="book-05"), \
-                 patch.object(voices_module, "_script_line_counts", return_value={"Man": 4}), \
-                 patch.object(voices_module, "_build_lora_candidates", return_value=[candidate]):
+                 patch_family(VOICE_ROUTE_MODULES, "get_active_book_id", return_value="book-05"), \
+                 patch_family(VOICE_ROUTE_MODULES, "_script_line_counts", return_value={"Man": 4}), \
+                 patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=[candidate]):
                 result = voices_module._apply_voice_suggestions({"Man": suggestion}, "series")
             voice = json.loads(Path(voice_path).read_text(encoding="utf-8"))
             library = json.loads(Path(library_path).read_text(encoding="utf-8"))
@@ -1005,9 +1007,9 @@ class VoicesTests(unittest.TestCase):
         self.assertLess(voice_library_module._name_similarity("Kılıç", "Kalıç"), 0.999)
 
     def test_stale_suggestion_is_rejected(self):
-        with patch.object(voices_module, "_build_lora_candidates", return_value=[]), \
-             patch.object(voices_module, "_script_line_counts", return_value={"Narrator": 2}), \
-             patch.object(voices_module, "get_active_book_id", return_value="book-b"):
+        with patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=[]), \
+             patch_family(VOICE_ROUTE_MODULES, "_script_line_counts", return_value={"Narrator": 2}), \
+             patch_family(VOICE_ROUTE_MODULES, "get_active_book_id", return_value="book-b"):
             with self.assertRaisesRegex(Exception, "different book"):
                 voices_module._apply_voice_suggestions(
                     {"Narrator": {"adapter_id": "v1", "book_id": "book-a"}}, None)
@@ -1022,12 +1024,12 @@ class VoicesTests(unittest.TestCase):
             library_path = os.path.join(tmp, "library.json")
             Path(library_path).write_text(
                 json.dumps({"shared": {}, "casts": {"series": {"members": {}}}}), encoding="utf-8")
-            with patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path), \
-                 patch.object(voices_module, "VOICE_LIBRARY_PATH", library_path), \
+            with patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", voice_path), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_LIBRARY_PATH", library_path), \
                  patch.object(core_module, "VOICE_LIBRARY_PATH", library_path), \
-                 patch.object(voices_module, "get_active_book_id", return_value="b1"), \
-                 patch.object(voices_module, "_script_line_counts", return_value={"Narrator": 100}), \
-                 patch.object(voices_module, "_build_lora_candidates", return_value=[candidate]):
+                 patch_family(VOICE_ROUTE_MODULES, "get_active_book_id", return_value="b1"), \
+                 patch_family(VOICE_ROUTE_MODULES, "_script_line_counts", return_value={"Narrator": 100}), \
+                 patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=[candidate]):
                 voices_module._apply_voice_suggestions({"Narrator": suggestion}, "series")
             library = json.loads(Path(library_path).read_text(encoding="utf-8"))
         self.assertEqual(library["shared"]["narrator"]["config"]["adapter_id"], "v1")
@@ -1041,8 +1043,8 @@ class VoicesTests(unittest.TestCase):
             Path(voice_path).write_text(json.dumps({"Man": {
                 "persona_voice_audit": {"voice_adapter_id": "old", "persona_ref": "p1"}}}), encoding="utf-8")
             request = voices_module.PersonaVoiceAuditRequest(suggestion_reason="corrected")
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                    patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                    patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", voice_path):
                 result = asyncio.run(voices_module.update_persona_voice_audit("Man", request))
             self.assertEqual("corrected", result["persona_voice_audit"]["suggestion_reason"])
             self.assertEqual("old", result["persona_voice_audit"]["voice_adapter_id"])
@@ -1130,9 +1132,9 @@ class VoiceMetadataIdentityTests(unittest.TestCase):
             'Unrelated': {'voice': 'Dylan'}}), encoding='utf-8')
         self.script_bytes = self.script.read_bytes()
         for field, path in (('SCRIPT_PATH', self.script), ('VOICE_CONFIG_PATH', self.config)):
-            patcher = patch.object(voices_module, field, str(path))
-            patcher.start()
-            self.addCleanup(patcher.stop)
+            patcher = patch_family(VOICE_ROUTE_MODULES, field, str(path))
+            patcher.__enter__()
+            self.addCleanup(patcher.__exit__, None, None, None)
         api = FastAPI()
         api.include_router(voices_module.router)
         self.client = TestClient(api)
@@ -1215,8 +1217,8 @@ class VoiceListShapeTests(unittest.TestCase):
             (root / 'state.json').write_text('{"active_book_id": "book", "book_generation": "one"}')
             config.write_text('{"Hero": {"type": "lora", "adapter_id": "a"}}')
             original_config = config.read_bytes()
-            with patch.object(voices_module, 'SCRIPT_PATH', str(script)), \
-                 patch.object(voices_module, 'VOICE_CONFIG_PATH', str(config)):
+            with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), \
+                 patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)):
                 # Missing script: ordinary empty roster, no writes.
                 script.unlink(missing_ok=True)
                 response = client.get('/api/voices')
@@ -1248,8 +1250,8 @@ class VoiceListShapeTests(unittest.TestCase):
             voice = {'type': 'lora', 'adapter_id': 'a', 'extra': {'preserve': 1}}
             config.write_text(json.dumps({'Hero': voice}))
             original_config = config.read_bytes()
-            with patch.object(voices_module, 'SCRIPT_PATH', str(script)), \
-                 patch.object(voices_module, 'VOICE_CONFIG_PATH', str(config)):
+            with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), \
+                 patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)):
                 response = client.get('/api/voices')
             self.assertEqual(200, response.status_code)
             # Narrator first, then most lines (owner 2026-10-09); these rows have no text, so 0 lines.
@@ -1273,8 +1275,8 @@ class VoiceListShapeTests(unittest.TestCase):
             (root / 'state.json').write_text('{"active_book_id": "book", "book_generation": "one"}')
             script.write_text('[{"speaker":"Hero"}]')
             original_script = script.read_bytes()
-            with patch.object(voices_module, 'SCRIPT_PATH', str(script)), \
-                 patch.object(voices_module, 'VOICE_CONFIG_PATH', str(config)):
+            with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), \
+                 patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)):
                 # Missing config file: ordinary unconfigured roster.
                 config.unlink(missing_ok=True)
                 response = client.get('/api/voices')
@@ -1309,8 +1311,8 @@ class MalformedFieldShapeTests(unittest.TestCase):
         (root / 'state.json').write_text('{"active_book_id": "book", "book_generation": "one"}')
         api = FastAPI()
         api.include_router(voices_module.router)
-        stack.enter_context(patch.object(voices_module, 'SCRIPT_PATH', str(script)))
-        stack.enter_context(patch.object(voices_module, 'VOICE_CONFIG_PATH', str(config)))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)))
         return stack.enter_context(TestClient(api)), script, config
 
     def test_malformed_active_description_and_trait_shapes_refuse_400(self):
@@ -1388,7 +1390,7 @@ class MalformedFieldShapeTests(unittest.TestCase):
             snapshot = client.get('/api/voice_config/snapshot')
             self.assertEqual(200, snapshot.status_code, snapshot.text)
             snap = snapshot.json()
-            with patch.object(voices_module, 'build_single_voice_proposal',
+            with patch_family(VOICE_ROUTE_MODULES, 'build_single_voice_proposal',
                              side_effect=RecursionError('injected programmer recursion')):
                 with self.assertRaises(RecursionError):
                     client.post('/api/voice_config/single-voice-preview', json={
@@ -1786,7 +1788,7 @@ class MalformedFieldShapeTests(unittest.TestCase):
         self.assertIn(long_name, proposal['voices'])
 
     def test_genuine_programmer_error_still_propagates(self):
-        with patch.object(voices_module, 'get_speaker_trait_summary',
+        with patch_family(VOICE_ROUTE_MODULES, 'get_speaker_trait_summary',
                           side_effect=AttributeError('injected programmer error')):
             with self.assertRaisesRegex(AttributeError, 'injected programmer error'):
                 voices_module.get_voice_rows([{"speaker": "Hero"}], {"Hero": {}})
@@ -1852,12 +1854,12 @@ class SuggestionSelectionMetadataTests(unittest.TestCase):
                 other = {'type': 'custom', 'voice': 'Ryan'}
                 config.write_text(json.dumps({'Hero': old_voice, 'Other': other}))
                 library_path.write_text(json.dumps({'shared': {}, 'casts': {'series': {'members': {}}}}))
-                with patch.object(voices_module, 'VOICE_CONFIG_PATH', str(config)), \
-                     patch.object(voices_module, 'VOICE_LIBRARY_PATH', str(library_path)), \
+                with patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)), \
+                     patch_family(VOICE_ROUTE_MODULES, 'VOICE_LIBRARY_PATH', str(library_path)), \
                      patch.object(core_module, 'VOICE_LIBRARY_PATH', str(library_path)), \
-                     patch.object(voices_module, '_script_line_counts', return_value={'Hero': 1}), \
-                     patch.object(voices_module, 'get_active_book_id', return_value='book'), \
-                     patch.object(voices_module, '_build_lora_candidates', return_value=[candidate]):
+                     patch_family(VOICE_ROUTE_MODULES, '_script_line_counts', return_value={'Hero': 1}), \
+                     patch_family(VOICE_ROUTE_MODULES, 'get_active_book_id', return_value='book'), \
+                     patch_family(VOICE_ROUTE_MODULES, '_build_lora_candidates', return_value=[candidate]):
                     result = voices_module._apply_voice_suggestions({'Hero': suggestion}, cast)
                 self.assertEqual(['Hero'], result['applied'])
                 saved = json.loads(config.read_bytes())
@@ -1917,15 +1919,15 @@ class DialogueCollectionWorkTests(unittest.TestCase):
                         'gender_confidence': 'unknown', 'age_confidence': 'unknown'}
 
                 CountedText.comparisons = 0
-                with patch.object(voices_module, 'SCRIPT_PATH', str(script)), \
-                     patch.object(voices_module, 'VOICE_CONFIG_PATH', str(Path(tmp) / 'missing.json')), \
-                     patch.object(voices_module, 'load_bounded', return_value=rows), \
-                     patch.object(voices_module, '_build_lora_candidates', return_value=[{'adapter_id': 'a'}]), \
-                     patch.object(voices_module, '_load_voice_library', return_value={'shared': {}, 'casts': {}}), \
-                     patch.object(voices_module, '_script_line_counts', return_value={}), \
-                     patch.object(voices_module, 'get_active_book_id', return_value='book'), \
-                     patch.object(voices_module, '_infer_character_traits', side_effect=capture), \
-                     patch.object(voices_module, '_make_llm_client') as client:
+                with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), \
+                     patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(Path(tmp) / 'missing.json')), \
+                     patch_family(VOICE_ROUTE_MODULES, 'load_bounded', return_value=rows), \
+                     patch_family(VOICE_ROUTE_MODULES, '_build_lora_candidates', return_value=[{'adapter_id': 'a'}]), \
+                     patch_family(VOICE_ROUTE_MODULES, '_load_voice_library', return_value={'shared': {}, 'casts': {}}), \
+                     patch_family(VOICE_ROUTE_MODULES, '_script_line_counts', return_value={}), \
+                     patch_family(VOICE_ROUTE_MODULES, 'get_active_book_id', return_value='book'), \
+                     patch_family(VOICE_ROUTE_MODULES, '_infer_character_traits', side_effect=capture), \
+                     patch_family(VOICE_ROUTE_MODULES, '_make_llm_client') as client:
                     with self.assertRaises(StopBeforeInference):
                         voices_module._suggest_voices_impl(voices_module.SuggestVoicesRequest())
                 self.assertEqual([str(line) for line in lines], collected['Hero'])
@@ -2246,12 +2248,12 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
                 library_path.write_text(json.dumps({"shared": {}, "casts": {"series": {"members": members}}}),
                                         encoding="utf-8")
                 before = library_path.read_bytes()
-                with patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path), \
-                     patch.object(voices_module, "VOICE_LIBRARY_PATH", str(library_path)), \
+                with patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", voice_path), \
+                     patch_family(VOICE_ROUTE_MODULES, "VOICE_LIBRARY_PATH", str(library_path)), \
                      patch.object(core_module, "VOICE_LIBRARY_PATH", str(library_path)), \
-                     patch.object(voices_module, "get_active_book_id", return_value="book2"), \
-                     patch.object(voices_module, "_script_line_counts", return_value={character: 4}), \
-                     patch.object(voices_module, "_build_lora_candidates", return_value=[candidate]):
+                     patch_family(VOICE_ROUTE_MODULES, "get_active_book_id", return_value="book2"), \
+                     patch_family(VOICE_ROUTE_MODULES, "_script_line_counts", return_value={character: 4}), \
+                     patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=[candidate]):
                     try:
                         voices_module._apply_voice_suggestions(
                             {character: {"adapter_id": "v1", "book_id": "book2"}}, "series")
@@ -2417,8 +2419,8 @@ class VoiceWriteMissingScriptTokenTests(unittest.TestCase):
             root = Path(tmp)
             voice_path = root / "voice_config.json"
             script_path = root / "annotated_script.json"
-            with patch.object(vr, "VOICE_CONFIG_PATH", str(voice_path)), \
-                 patch.object(vr, "SCRIPT_PATH", str(script_path)):
+            with patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(voice_path)), \
+                 patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(script_path)):
                 client = TestClient(app_mod.app, raise_server_exceptions=False)
                 for method, url, body in routes:
                     with self.subTest(method=method, path=url.split("?")[0]):

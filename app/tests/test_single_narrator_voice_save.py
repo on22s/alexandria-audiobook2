@@ -15,6 +15,8 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from book_state_transaction import ensure_book_state, get_book_snapshot, get_book_snapshot_token
 from voice_config_store import get_voice_config_revision
 import tts
@@ -81,8 +83,8 @@ class SingleVoicePreviewSaveTests(unittest.TestCase):
                            "legacy_notes": "preserve-me"},
         }))
         (root / 'state.json').write_text('{"active_book_id":"book","book_generation":"one"}')
-        stack.enter_context(patch.object(voices, 'VOICE_CONFIG_PATH', str(path)))
-        stack.enter_context(patch.object(voices, 'SCRIPT_PATH', str(script)))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(path)))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)))
         app = FastAPI()
         app.include_router(voices.router)
         return stack.enter_context(TestClient(app)), path, script, original
@@ -715,7 +717,7 @@ class MalformedAndApprovalTests(unittest.TestCase):
                       for p in root.rglob('*') if p.is_file() and not p.name.endswith('.lock')}
             for failure in (ValueError("adapter publication recovery is required: run x"),
                             OSError("manifest unreadable")):
-                with patch.object(voices, 'get_resolved_adapter_id_mapping',
+                with patch_family(VOICE_ROUTE_MODULES, 'get_resolved_adapter_id_mapping',
                                   side_effect=failure):
                     response = client.post('/api/voice_config/save', json={
                         **guards, "voices": {"BOB": {"type": "lora", "adapter_id": "voice-b"}}})
@@ -739,7 +741,7 @@ class MalformedAndApprovalTests(unittest.TestCase):
                              "adapter_generation_sha256": "f" * 64}
             path.write_text(json.dumps(config))
             guards = _canonical_guards(Path(tmp))
-            with patch.object(voices, 'get_resolved_adapter_id_mapping',
+            with patch_family(VOICE_ROUTE_MODULES, 'get_resolved_adapter_id_mapping',
                               side_effect=RuntimeError("programmer boom")):
                 with self.assertRaises(RuntimeError):
                     client.post('/api/voice_config/save', json={
@@ -759,7 +761,7 @@ class MalformedAndApprovalTests(unittest.TestCase):
             # Successfully resolved alias (both spellings -> current):
             # same asset, pin kept, save succeeds.
             guards = _canonical_guards(Path(tmp))
-            with patch.object(voices, 'get_resolved_adapter_id_mapping',
+            with patch_family(VOICE_ROUTE_MODULES, 'get_resolved_adapter_id_mapping',
                               return_value={"voice-a": "current", "voice-b": "current"}):
                 response = client.post('/api/voice_config/save', json={
                     **guards, "voices": {"BOB": {"type": "lora", "adapter_id": "voice-b"}}})
@@ -768,7 +770,7 @@ class MalformedAndApprovalTests(unittest.TestCase):
             self.assertEqual(pin, saved["BOB"]["adapter_generation_sha256"])
             # Successfully resolved DIFFERENT identity: pin cleared.
             guards = _canonical_guards(Path(tmp))
-            with patch.object(voices, 'get_resolved_adapter_id_mapping',
+            with patch_family(VOICE_ROUTE_MODULES, 'get_resolved_adapter_id_mapping',
                               return_value={"voice-b": "voice-b", "voice-c": "voice-c"}):
                 response = client.post('/api/voice_config/save', json={
                     **guards, "voices": {"BOB": {"type": "lora", "adapter_id": "voice-c"}}})
@@ -792,7 +794,7 @@ class MalformedAndApprovalTests(unittest.TestCase):
             path.write_text(json.dumps(config))
             guards = _canonical_guards(Path(tmp))
             before = path.read_bytes()
-            with patch.object(voices, 'get_resolved_adapter_id_mapping',
+            with patch_family(VOICE_ROUTE_MODULES, 'get_resolved_adapter_id_mapping',
                               side_effect=ValueError("adapter publication recovery is required")):
                 response = client.post('/api/voices/BOB/versions/v1/select',
                                        json={"book_token": guards["book_token"]})
@@ -829,7 +831,7 @@ class MalformedAndApprovalTests(unittest.TestCase):
                              "adapter_generation_sha256": pin}
             path.write_text(json.dumps(config))
             guards = _canonical_guards(Path(tmp))
-            with patch.object(voices, 'get_resolved_adapter_id_mapping',
+            with patch_family(VOICE_ROUTE_MODULES, 'get_resolved_adapter_id_mapping',
                               return_value={"voice-a": "voice-a"}):
                 response = client.post('/api/voice_config/save', json={
                     **guards, "voices": {"BOB": {"type": "lora", "adapter_id": "voice-a"}}})
@@ -849,7 +851,7 @@ class MalformedAndApprovalTests(unittest.TestCase):
                              "adapter_generation_sha256": pin}
             path.write_text(json.dumps(config))
             guards = _canonical_guards(Path(tmp))
-            with patch.object(voices, 'get_resolved_adapter_id_mapping',
+            with patch_family(VOICE_ROUTE_MODULES, 'get_resolved_adapter_id_mapping',
                               return_value={"voice-a": "voice-a", "voice-b": "voice-b"}):
                 response = client.post('/api/voice_config/save', json={
                     **guards, "voices": {"BOB": {"type": "lora", "adapter_id": "voice-b"}}})
@@ -866,7 +868,7 @@ class MalformedAndApprovalTests(unittest.TestCase):
             path.write_text(json.dumps(config))
             guards = _canonical_guards(Path(tmp))
             before_pin_case = path.read_bytes()
-            with patch.object(voices, 'get_resolved_adapter_id_mapping',
+            with patch_family(VOICE_ROUTE_MODULES, 'get_resolved_adapter_id_mapping',
                               side_effect=ValueError("adapter publication recovery is required")):
                 response = client.post('/api/voice_config/save', json={
                     **guards, "voices": {"BOB": {"type": "lora", "adapter_id": "voice-b"}}})

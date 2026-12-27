@@ -1,6 +1,6 @@
 """Route-built narrator versions and numbered takes share one settled identity."""
 import asyncio
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import asdict
 import json
 from pathlib import Path
@@ -23,6 +23,8 @@ from take_publication import KEY
 from take_restoration import capture_restore_target, restore_editor_take
 from tests import test_tts_batch_contracts as route_contracts
 from tests import test_take_restoration as restoration_cases
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 
 
 def serving_identity(engine, request):
@@ -31,6 +33,18 @@ def serving_identity(engine, request):
 
 
 class SettledIdentityTests(unittest.TestCase):
+    @contextmanager
+    def patch_voice_routes(self, script, voice_config, chunks, manager):
+        with ExitStack() as stack:
+            for name, value in (
+                ('SCRIPT_PATH', str(script)),
+                ('VOICE_CONFIG_PATH', str(voice_config)),
+                ('CHUNKS_PATH', chunks),
+                ('project_manager', manager),
+            ):
+                stack.enter_context(patch_family(VOICE_ROUTE_MODULES, name, value))
+            yield
+
     def install_cyclic_voice_book(self, root, manager, reader, healthy):
         manager.save_chunks([reader, healthy])
         script = root / 'annotated_script.json'
@@ -89,8 +103,7 @@ class SettledIdentityTests(unittest.TestCase):
             app = FastAPI()
             app.include_router(routes.router)
             app.add_exception_handler(AppError, handle_app_error)
-            with patch.multiple(routes, SCRIPT_PATH=str(script), VOICE_CONFIG_PATH=str(voice_path),
-                                CHUNKS_PATH=manager.chunks_path, project_manager=manager), \
+            with self.patch_voice_routes(script, voice_path, manager.chunks_path, manager), \
                     TestClient(app, raise_server_exceptions=False) as client:
                 response = client.post('/api/narrator/strategy', json={'strategy': 'global'})
                 self.assertEqual(200, response.status_code, response.text)
@@ -128,8 +141,7 @@ class SettledIdentityTests(unittest.TestCase):
         routes = route_contracts.voices
         app = FastAPI()
         app.include_router(routes.router)
-        with patch.multiple(routes, SCRIPT_PATH=str(script), VOICE_CONFIG_PATH=str(voice_path),
-                            CHUNKS_PATH=manager.chunks_path, project_manager=manager), TestClient(app) as client:
+        with self.patch_voice_routes(script, voice_path, manager.chunks_path, manager), TestClient(app) as client:
             def post(path, **payload):
                 response = client.post(path, json=payload)
                 self.assertEqual(response.status_code, 200, response.text)
@@ -186,12 +198,9 @@ class SettledIdentityTests(unittest.TestCase):
                 if mode == 'route_alias':
                     voices['READER'] = {'alias_of': 'NARRATOR'}
                 Path(manager.voice_config_path).write_text(json.dumps(voices))
-                with patch.object(route_contracts.voices, 'SCRIPT_PATH',
-                                  str(root / 'annotated_script.json')), \
-                        patch.object(route_contracts.voices, 'VOICE_CONFIG_PATH',
-                                     manager.voice_config_path), \
-                        patch.object(route_contracts.voices, 'CHUNKS_PATH', manager.chunks_path), \
-                        patch.object(route_contracts.voices, 'project_manager', manager):
+                with self.patch_voice_routes(
+                        root / 'annotated_script.json', manager.voice_config_path,
+                        manager.chunks_path, manager):
                     route_contracts.save_version('NARRATOR', 'A', dict(base))
                     route_contracts.save_version('NARRATOR', 'B', {})
                     route_contracts.select_at('NARRATOR', 'B', index=0)
@@ -393,9 +402,8 @@ class SettledIdentityTests(unittest.TestCase):
                     'NARRATOR': base, 'X': {**solo, 'voice': 'Ryan'},
                     'Y': {**solo, 'voice': 'Serena'}, 'READER': {'alias_of': 'NARRATOR'}}))
                 routes = route_contracts.voices
-                with patch.multiple(routes, SCRIPT_PATH=str(script),
-                                    VOICE_CONFIG_PATH=manager.voice_config_path,
-                                    CHUNKS_PATH=manager.chunks_path, project_manager=manager):
+                with self.patch_voice_routes(script, manager.voice_config_path,
+                                             manager.chunks_path, manager):
                     route_contracts.save_version('NARRATOR', 'A', {**solo, 'voice': 'Aiden'})
                     route_contracts.save_version('NARRATOR', 'B', {})
                     route_contracts.select_at('NARRATOR', 'B', index=0)

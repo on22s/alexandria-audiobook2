@@ -40,6 +40,8 @@ from routers import lora as lora_routes
 from routers import voice_design
 from routers import voices as voice_routes
 import pursena_lora_catalog
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from speaker_traits import CHILD_AGE_GROUPS, UNANCHORED_AGES
 from tests.test_delivery_clips import delivery_book
 from tests.test_support import can_symlink, create_test_symlink_or_skip
@@ -125,9 +127,9 @@ class DesignBook:
                 (pursena_lora_catalog, "SCRIPTS_DIR", str(self.root / "scripts")),
                 (pursena_lora_catalog, "VOICE_LIBRARY_PATH", str(self.root / "voice_library.json")),
                 (voice_design, "DESIGNED_VOICES_DIR", str(self.designed)),
-                (voice_design, "DESIGNED_VOICES_MANIFEST", str(self.manifest)),
-                (voice_routes, "DESIGNED_VOICES_DIR", str(self.designed))):
+                (voice_design, "DESIGNED_VOICES_MANIFEST", str(self.manifest))):
             stack.enter_context(patch.object(target, name, value))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "DESIGNED_VOICES_DIR", str(self.designed)))
         self.engine = RecordingEngine(self.designed / "previews")
         stack.enter_context(patch.object(voice_design.project_manager, "get_engine",
                                          side_effect=lambda: self.engine))
@@ -494,7 +496,7 @@ class VoiceStorageTests(unittest.TestCase):
         import book_state_transaction as books
         fault = SimpleNamespace(status_code=409, detail="Synthetic retry.", key="error.synthetic.retry", values={})
         with design_book() as book, patch.object(books, "get_book_fault_response", return_value=fault), \
-                patch.object(voice_routes, "ensure_book_state", side_effect=TimeoutError("private path")):
+                patch_family(VOICE_ROUTE_MODULES, "ensure_book_state", side_effect=TimeoutError("private path")):
             response = book.preview()
             self.assertEqual(409, response.status_code)
             self.assertEqual({"detail": fault.detail, "message_key": fault.key}, response.json())
@@ -522,10 +524,13 @@ class VoiceStorageTests(unittest.TestCase):
                         (voice_config_store, "atomic_json_write", OSError(errno.ENOSPC, "private path"),
                          507, "error.voice.disk_full")):
                     with self.subTest(url=url, method=method), ExitStack() as stack:
-                        stack.enter_context(patch.object(voice_routes, "_build_lora_candidates",
+                        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates",
                                                          return_value=[{"adapter_id": "synthetic", "type": "lora"}]))
-                        stack.enter_context(patch.object(voice_routes, "_script_line_counts", return_value={"ALICE": 4}))
-                        failed = stack.enter_context(patch.object(module, method, side_effect=error))
+                        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "_script_line_counts", return_value={"ALICE": 4}))
+                        failed = stack.enter_context(
+                            patch_family(VOICE_ROUTE_MODULES, method, side_effect=error)
+                            if module is voice_routes else patch.object(module, method, side_effect=error)
+                        )
                         response = book.client.post(url, json=body, params=params)
                         self.assertTrue(failed.called, response.text)
                         self.assertEqual(status, response.status_code, response.text)
@@ -550,7 +555,7 @@ class VoiceStorageTests(unittest.TestCase):
                                      response.json())
 
     def test_state_design_and_suggestion_admission_report_busy(self):
-        with design_book() as book, patch.object(voice_routes, "ensure_book_state",
+        with design_book() as book, patch_family(VOICE_ROUTE_MODULES, "ensure_book_state",
                                                  side_effect=TimeoutError("private path")):
             for response in (book.client.get("/api/voices/ALICE/design_lines",
                                               params={"version_id": "state", "book_token": book.token}),
@@ -565,7 +570,7 @@ class VoiceStorageTests(unittest.TestCase):
         with design_book() as book:
             preview = book.preview_file()
             original = book.config.read_bytes(), book.manifest.read_bytes(), listing(book.root)
-            with patch.object(voice_routes, "ensure_book_state", side_effect=TimeoutError("private path")):
+            with patch_family(VOICE_ROUTE_MODULES, "ensure_book_state", side_effect=TimeoutError("private path")):
                 for action in (book.preview, lambda: book.freeze(preview), book.delete,
                                lambda: book.client.post("/api/voices/ALICE/delivery_clips/whisper", json={
                                    "book_token": book.token, "ref_audio": NEUTRAL, "ref_text": SAMPLE})):
@@ -589,7 +594,7 @@ class VoiceStorageTests(unittest.TestCase):
                     (delivery_clips, "get_voice_asset_sha256", TimeoutError(), 409, "error.voice.design.busy"),
                     (voice_routes, "_save_manifest", OSError(errno.ENOSPC, "private path"), 507, "error.voice.disk_full"),
                     (voice_routes.shutil, "copy2", OSError(errno.ENOSPC, "private path"), 507, "error.voice.disk_full")):
-                with self.subTest(method=method), patch.object(target, method, side_effect=error):
+                with self.subTest(method=method), patch_family(VOICE_ROUTE_MODULES, method, side_effect=error) if target is voice_routes and method in {"file_lock", "_save_manifest"} else patch.object(target, method, side_effect=error):
                     response = book.freeze(preview)
                     self.assertEqual(status, response.status_code, response.text)
                     self.assertEqual(key, response.json()["message_key"])
@@ -696,7 +701,7 @@ class FreezeTests(unittest.TestCase):
             (book.designed / f"ada_1__whisper__{sha[:12]}.wav").write_bytes(b"other bytes")
             return preview, {}
         def manifest_save_fails(book):
-            return book.preview_file(), {"patch": patch.object(voice_routes, "_save_manifest",
+            return book.preview_file(), {"patch": patch_family(VOICE_ROUTE_MODULES, "_save_manifest",
                                                                side_effect=OSError("synthetic write failure"))}
         cases = (
             (no_receipt, 400, "error.voice.design.seed_unverified"),
@@ -775,7 +780,7 @@ class FreezeTests(unittest.TestCase):
                         audio.write(b"x")
                 before = book.config.read_bytes(), book.manifest.read_bytes(), listing(book.root)
                 with patch("voice_manifest.MAX_VOICE_ASSET_BYTES", size), \
-                        patch.object(voice_routes, "_publish_delivery_clip", wraps=voice_routes._publish_delivery_clip) as publish:
+                        patch_family(VOICE_ROUTE_MODULES, "_publish_delivery_clip", wraps=voice_routes._publish_delivery_clip) as publish:
                     response = book.freeze(preview)
                 self.assertEqual(422, response.status_code, response.text)
                 self.assertEqual("error.voice.delivery_clip_reference_unreadable", response.json()["message_key"])
@@ -918,7 +923,7 @@ class FreezeTests(unittest.TestCase):
                     done.wait(timeout=2)  # B blocks on the manifest lock; A fails either way
                     raise OSError("synthetic write failure")
                 return real_save(*args)
-            with patch.object(voice_routes, "_save_manifest", side_effect=save):
+            with patch_family(VOICE_ROUTE_MODULES, "_save_manifest", side_effect=save):
                 first = book.freeze(preview)
                 other["thread"].join(timeout=60)
             self.assertEqual(500, first.status_code, first.text)
@@ -940,7 +945,7 @@ class FreezeTests(unittest.TestCase):
             response = book.client.post("/api/voices/BOB/delivery_clips/whisper", json={
                 "book_token": book.token, "ref_audio": "designed_voices/" + reused.name, "ref_text": SAMPLE})
             self.assertEqual(200, response.status_code, response.text)
-            with patch.object(voice_routes, "_save_manifest", side_effect=OSError("synthetic write failure")):
+            with patch_family(VOICE_ROUTE_MODULES, "_save_manifest", side_effect=OSError("synthetic write failure")):
                 self.assertEqual(500, book.freeze(first).status_code)
             self.assertTrue(reused.is_file())  # this freeze reused it, so it is not this freeze's to remove
             self.assertEqual({}, get_delivery_clip_problems(book.voices(), book.manager.load_chunks()))
@@ -954,7 +959,7 @@ class FreezeTests(unittest.TestCase):
         for failure in (saved_then_failed, unreadable_then_failed):
             with self.subTest(failure.__name__), design_book() as book:
                 preview = book.preview_file()
-                with patch.object(voice_routes, "_save_manifest", side_effect=failure):
+                with patch_family(VOICE_ROUTE_MODULES, "_save_manifest", side_effect=failure):
                     self.assertEqual(500, book.freeze(preview).status_code)
                 clips = [name for name in listing(book.root) if "__whisper__" in name]
                 self.assertEqual(1, len(clips))  # created here, but a row may name it: kept
@@ -1184,9 +1189,9 @@ class FreezeTests(unittest.TestCase):
                     b_moved.wait(timeout=10)
                     raise OSError("synthetic write failure")
                 return real_save(*args)
-            with patch.object(voice_routes, "file_lock", lock), \
-                    patch.object(voice_routes, "_publish_delivery_clip", side_effect=publish), \
-                    patch.object(voice_routes, "_save_manifest", side_effect=save):
+            with patch_family(VOICE_ROUTE_MODULES, "file_lock", lock), \
+                    patch_family(VOICE_ROUTE_MODULES, "_publish_delivery_clip", side_effect=publish), \
+                    patch_family(VOICE_ROUTE_MODULES, "_save_manifest", side_effect=save):
                 first = book.freeze(preview)
                 a_done.set()
                 other["thread"].join(timeout=60)
@@ -1257,7 +1262,7 @@ class FreezeTests(unittest.TestCase):
                 calls.append(1)
                 return real_token(snapshot) if len(calls) == 1 else "f" * 64
             voices = book.config.read_bytes()
-            with patch.object(voice_routes, "get_book_snapshot_token", side_effect=token):
+            with patch_family(VOICE_ROUTE_MODULES, "get_book_snapshot_token", side_effect=token):
                 response = book.freeze(preview)
             self.assertEqual(409, response.status_code, response.text)
             self.assertEqual("safety.voice.book_changed_before_save", response.json()["message_key"])
@@ -1271,7 +1276,7 @@ class FreezeTests(unittest.TestCase):
                 saved = real(*args)
                 book.config.write_text(json.dumps({"ALICE": designed_voice(ref_audio="clone_voices/other.wav")}))
                 return saved
-            with patch.object(voice_routes, "_save_delivery_clip_catalogue", side_effect=catalogue):
+            with patch_family(VOICE_ROUTE_MODULES, "_save_delivery_clip_catalogue", side_effect=catalogue):
                 response = book.freeze(preview)
             self.assertEqual(409, response.status_code, response.text)
             self.assertEqual("error.voice.delivery_clip_design_changed", response.json()["message_key"])
@@ -1634,7 +1639,7 @@ class DesignerLifecycleTests(unittest.TestCase):
                     self.assertTrue(at_lock.wait(timeout=10))
                     registrar.join(timeout=1)  # without the book locks, the register completes here
                 return real_replace(path, *args, **kwargs)
-            with patch.object(voice_routes, "ensure_book_state", ensure), \
+            with patch_family(VOICE_ROUTE_MODULES, "ensure_book_state", ensure), \
                     patch.object(os, "replace", side_effect=replace):
                 response = book.client.delete(f"/api/voice_design/{ROW_ID}")
                 registrar.join(timeout=30)
@@ -1975,7 +1980,7 @@ class LockOrderTests(unittest.TestCase):
                 f_in_book.wait(15)
                 results["D"] = book.client.delete("/api/voice_design/ada_1")
 
-            with patch.object(voice_routes, "_require_script_speaker", side_effect=require), \
+            with patch_family(VOICE_ROUTE_MODULES, "_require_script_speaker", side_effect=require), \
                     patch.object(pursena_lora_catalog, "ensure_book_state", ensure), \
                     self.assertNoLogs("AlexandriaUI", logging.WARNING):
                 threads = [threading.Thread(target=lambda: results.setdefault("F", book.freeze(preview, "shout"))),
@@ -2010,7 +2015,7 @@ class LockOrderTests(unittest.TestCase):
             return real_lock(path, *a, **k)
 
         with design_book() as book, patch.object(voice_design, "file_lock", side_effect=spy), \
-                patch.object(voice_routes, "file_lock", side_effect=spy):
+                patch_family(VOICE_ROUTE_MODULES, "file_lock", side_effect=spy):
             self.assertEqual(200, book.freeze(book.preview_file()).status_code)
             self.assertEqual(200, book.client.delete("/api/voice_design/ada_1").status_code)
         self.assertTrue(held)
@@ -2043,7 +2048,7 @@ class CrashLeftoverBoundaryTests(unittest.TestCase):
             (book.designed / name).write_bytes(b"")
             def failing(path, manifest):
                 raise OSError(errno.ENOSPC, "synthetic: disk full")
-            with patch.object(voice_routes, "_save_manifest", side_effect=failing):
+            with patch_family(VOICE_ROUTE_MODULES, "_save_manifest", side_effect=failing):
                 response = book.freeze(preview)
             self.assertEqual(507, response.status_code)
             self.assertEqual("error.voice.disk_full", response.json()["message_key"])

@@ -10,6 +10,8 @@ from unittest.mock import patch
 import numpy as np
 import soundfile as sf
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests import test_voice_followups_733 as fixtures
 from tests import test_state_voices_js as ui
 from tts import voice_config_for_chunk, _resolve_asset_path
@@ -41,7 +43,7 @@ class DesignedStateVoiceTests(unittest.TestCase):
             rows.append(dict(rows[0],id='unlabelled',filename='unlabelled.wav',gender=None,age_group=None,
                              description='A feminine-sounding young man'))
             (directory/'manifest.json').write_text(json.dumps(rows))
-            with patch.object(voices,'DESIGNED_VOICES_DIR',str(directory)),patch.object(voices,'_build_lora_candidates',return_value=[]):
+            with patch_family(VOICE_ROUTE_MODULES,'DESIGNED_VOICES_DIR',str(directory)),patch_family(VOICE_ROUTE_MODULES,'_build_lora_candidates',return_value=[]):
                 candidates=voices.get_state_voice_candidates()
                 self.assertEqual(5,len(candidates))
                 unlabelled=next(c for c in candidates if c['adapter_id']=='designed:unlabelled')
@@ -67,8 +69,8 @@ class DesignedStateVoiceTests(unittest.TestCase):
             helper=fixtures.VoiceTimelineAudioTests()
             root,manager,client,path,_,_=helper.fixture(temp,stack)
             directory,_=self.catalog(root)
-            stack.enter_context(patch.object(voices,'DESIGNED_VOICES_DIR',str(directory)))
-            stack.enter_context(patch.object(voices,'_build_lora_candidates',return_value=[]))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'DESIGNED_VOICES_DIR',str(directory)))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'_build_lora_candidates',return_value=[]))
             candidates=voices.get_state_voice_candidates()
             for gender in ('male','female'):
                 candidate=next(c for c in candidates if c['adapter_id']=='designed:'+gender+'_young_child')
@@ -87,8 +89,8 @@ class DesignedStateVoiceTests(unittest.TestCase):
             with self.subTest(legacy_path=legacy_path), tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
                 root,manager,client,path,_,_=fixtures.VoiceTimelineAudioTests().fixture(temp,stack)
                 directory,_=self.catalog(root)
-                stack.enter_context(patch.object(voices,'DESIGNED_VOICES_DIR',str(directory)))
-                stack.enter_context(patch.object(voices,'_build_lora_candidates',return_value=[]))
+                stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'DESIGNED_VOICES_DIR',str(directory)))
+                stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'_build_lora_candidates',return_value=[]))
                 script=[{'speaker':'A','text':f'Line {i}','speaker_gender':'male','speaker_age_group':age}
                     for i,age in enumerate(['toddler']*12+['adult']*12+['infant']*12)]
                 (root/'annotated_script.json').write_text(json.dumps(script))
@@ -125,7 +127,7 @@ await context.applyVoiceStates({closest:()=>card});console.log(JSON.stringify(ca
             root=Path(temp);directory,_=self.catalog(root)
             adult={'adapter_id':'adult_unknown','type':'lora','name':'Adult','gender':'unknown','age_group':'adult','description':''}
             state={'gender':'male','age_group':'adult'}
-            with patch.object(voices,'DESIGNED_VOICES_DIR',str(directory)),patch.object(voices,'_build_lora_candidates',side_effect=lambda **kwargs: [dict(adult)]):
+            with patch_family(VOICE_ROUTE_MODULES,'DESIGNED_VOICES_DIR',str(directory)),patch_family(VOICE_ROUTE_MODULES,'_build_lora_candidates',side_effect=lambda **kwargs: [dict(adult)]):
                 candidates=voices.get_state_voice_candidates()
                 sources=voices.get_state_voice_sources(state,'A',{},candidates,{})
                 self.assertEqual(['adult_unknown'],[c['adapter_id'] for c in sources['library_unused']])
@@ -139,7 +141,7 @@ await context.applyVoiceStates({closest:()=>card});console.log(JSON.stringify(ca
     def test_reuse_counts_main_versions_and_relative_or_absolute_references(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);directory,_=self.catalog(root)
-            with patch.object(voices,'DESIGNED_VOICES_DIR',str(directory)),patch.object(voices,'_build_lora_candidates',return_value=[]):
+            with patch_family(VOICE_ROUTE_MODULES,'DESIGNED_VOICES_DIR',str(directory)),patch_family(VOICE_ROUTE_MODULES,'_build_lora_candidates',return_value=[]):
                 candidates=voices.get_state_voice_candidates()
                 first=candidates[0]
                 config={'B':{'type':'clone','ref_audio':str(directory/'male_young_child.wav')},
@@ -159,8 +161,8 @@ await context.applyVoiceStates({closest:()=>card});console.log(JSON.stringify(ca
             helper=fixtures.VoiceTimelineAudioTests()
             root,manager,client,path,_,_=helper.fixture(temp,stack)
             directory,_=self.catalog(root)
-            stack.enter_context(patch.object(voices,'DESIGNED_VOICES_DIR',str(directory)))
-            stack.enter_context(patch.object(voices,'_build_lora_candidates',return_value=[]))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'DESIGNED_VOICES_DIR',str(directory)))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'_build_lora_candidates',return_value=[]))
             script=[{'speaker':'A','text':f'Line {i}','speaker_gender':'male','speaker_age_group':('young_child' if i<12 else 'teen')} for i in range(24)]
             (root/'annotated_script.json').write_text(json.dumps(script))
             manager.save_chunks([{**entry,'id':i,'uid':f'line{i}','status':'pending'} for i,entry in enumerate(script)])
@@ -227,7 +229,7 @@ await context.applyVoiceStates({closest:()=>card});console.log(JSON.stringify(ca
                         if changed in ("audio","description","transcript"):self.assertNotIn(key,saved)
                         else:self.assertEqual(row[key],saved[key])
                     self.assertEqual(preview.read_bytes(),(directory/row['filename']).read_bytes())
-                    with patch.object(voices,'DESIGNED_VOICES_DIR',str(directory)),patch.object(voices,'_build_lora_candidates',return_value=[]):
+                    with patch_family(VOICE_ROUTE_MODULES,'DESIGNED_VOICES_DIR',str(directory)),patch_family(VOICE_ROUTE_MODULES,'_build_lora_candidates',return_value=[]):
                         candidate=next(c for c in voices.get_state_voice_candidates() if c['adapter_id']=='designed:'+row['id'])
                     if changed in ('audio','description','transcript'):
                         self.assertEqual(('unknown','unknown'),(candidate['gender'],candidate['age_group']))

@@ -164,6 +164,8 @@ class AdapterIdAliasTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         import core
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         from adapter_naming_transaction import lock_adapter_naming
         from tests.test_adapter_naming_transaction import NamingTransactionTests,subject
         from voice_manifest import get_resolved_adapter_path
@@ -177,12 +179,12 @@ class AdapterIdAliasTests(unittest.TestCase):
             library=root/'library.json'
             other={'name':'Other','config':{'type':'lora','adapter_id':'raw_a'},'line_count':2}
             library.write_text(json.dumps({'shared':{},'casts':{'series':{'members':{'other':other}}}}))
-            for module in (core,voices):
+            for module in (core, *VOICE_ROUTE_MODULES):
                 for name,value in (('LORA_MODELS_DIR',str(models)),('LORA_MODELS_MANIFEST',str(models/'manifest.json')),('VOICE_CONFIG_PATH',str(config)),('VOICE_LIBRARY_PATH',str(library))):
-                    stack.enter_context(patch.object(module,name,value))
-            stack.enter_context(patch.object(voices,'_load_builtin_lora_manifest',return_value=[]))
-            stack.enter_context(patch.object(voices,'get_active_book_id',return_value='book'))
-            stack.enter_context(patch.object(voices,'_script_line_counts',return_value={'Hero':5}))
+                    if name in vars(module): stack.enter_context(patch.object(module,name,value))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'_load_builtin_lora_manifest',return_value=[]))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'get_active_book_id',return_value='book'))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'_script_line_counts',return_value={'Hero':5}))
             suggestion={'adapter_id':'raw_a','book_id':'book','character_style':'calm','reason':'original cached choice'}
             before=copy.deepcopy(suggestion)
             app=FastAPI();app.include_router(voices.router)
@@ -207,6 +209,8 @@ class AdapterIdAliasTests(unittest.TestCase):
         from unittest.mock import patch
         from types import SimpleNamespace
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         from adapter_naming_transaction import lock_adapter_naming
         from tests.test_adapter_naming_transaction import NamingTransactionTests,subject
         from voice_manifest import get_resolved_adapter_path
@@ -221,12 +225,12 @@ class AdapterIdAliasTests(unittest.TestCase):
             lib={'shared':{},'favorites':['raw_a'],'casts':{'series':{'members':{'hero':{'name':'Hero','config':{'adapter_id':'raw_a'},'line_count':3}}}}}
             before=copy.deepcopy(lib)
             for name,value in (('LORA_MODELS_DIR',str(models)),('LORA_MODELS_MANIFEST',str(models/'manifest.json')),('SCRIPT_PATH',str(script)),('VOICE_CONFIG_PATH',str(config))):
-                stack.enter_context(patch.object(voices,name,value))
-            stack.enter_context(patch.object(voices,'_load_builtin_lora_manifest',return_value=[]))
-            stack.enter_context(patch.object(voices,'_load_voice_library',return_value=lib))
-            stack.enter_context(patch.object(voices,'get_active_book_id',return_value='book'))
-            stack.enter_context(patch.object(voices,'_script_line_counts',return_value={'Hero':1,'Fixed':1}))
-            stack.enter_context(patch.object(voices,'_make_llm_client',side_effect=RuntimeError('CPU fixture uses heuristic fallback')))
+                stack.enter_context(patch_family(VOICE_ROUTE_MODULES,name,value))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'_load_builtin_lora_manifest',return_value=[]))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'_load_voice_library',return_value=lib))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'get_active_book_id',return_value='book'))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'_script_line_counts',return_value={'Hero':1,'Fixed':1}))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'_make_llm_client',side_effect=RuntimeError('CPU fixture uses heuristic fallback')))
             import voice_manifest
             identity_reads=stack.enter_context(patch('voice_manifest.get_resolved_adapter_id_mapping',wraps=voice_manifest.get_resolved_adapter_id_mapping))
             result=voices._suggest_voices_impl(voices.SuggestVoicesRequest(cast='series',only_unset=True))
@@ -1066,6 +1070,8 @@ class AdapterIdAliasTests(unittest.TestCase):
         import soundfile as sf
         import tts
         from routers import lora,voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         from adapter_naming_transaction import lock_adapter_naming
         from tests.test_adapter_naming_transaction import NamingTransactionTests,subject
         from tests.test_lora_generation_cache import _write,LoraGenerationCacheTests
@@ -1082,14 +1088,17 @@ class AdapterIdAliasTests(unittest.TestCase):
                 normalized=get_resolved_adapter_manifest_rows_locked(str(models),rows)
             self.assertEqual(before,rows);self.assertEqual(current,normalized[0]['id'])
             self.assertEqual(original,default.read_bytes());self.assertNotEqual('raw_a',current)
-            for module in (lora,voices):
+            for module in (lora,*VOICE_ROUTE_MODULES):
                 if module is lora:
                     for fam_name,fam_val in (('LORA_MODELS_DIR',str(models)),('LORA_MODELS_MANIFEST',str(default)),('_load_builtin_lora_manifest',lambda: [])):
                         stack.enter_context(patch_family((lora,pursena_lora_catalog,pursena_lora_promotion,pursena_lora_review,pursena_lora_serving),fam_name,fam_val))
                 else:
-                    stack.enter_context(patch.object(module,'LORA_MODELS_DIR',str(models)))
-                    stack.enter_context(patch.object(module,'LORA_MODELS_MANIFEST',str(default)))
-                    stack.enter_context(patch.object(module,'_load_builtin_lora_manifest',return_value=[]))
+                    for name,value in (('LORA_MODELS_DIR',str(models)),('LORA_MODELS_MANIFEST',str(default)),('_load_builtin_lora_manifest',[])):
+                        if name in vars(module):
+                            if name == '_load_builtin_lora_manifest':
+                                stack.enter_context(patch.object(module,name,return_value=value))
+                            else:
+                                stack.enter_context(patch.object(module,name,value))
             stack.enter_context(patch_family((lora, pursena_lora_review),'EVALUATION_REVIEWS_DIR',str(root/'reviews')))
             stack.enter_context(patch.object(pursena_lora_serving,'_load_voice_library',return_value={}))
             engine=tts.TTSEngine({'tts':{'mode':'local'}});loads=[];prompts=[]
@@ -1182,6 +1191,8 @@ class SuggestionCastMemberFoldTests(unittest.TestCase):
         from unittest.mock import patch
         from types import SimpleNamespace
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         from adapter_naming_transaction import lock_adapter_naming
         from tests.test_adapter_naming_transaction import NamingTransactionTests, subject
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
@@ -1199,12 +1210,12 @@ class SuggestionCastMemberFoldTests(unittest.TestCase):
             lib = {'shared': {}, 'favorites': [], 'casts': {'series': {'members': members}}}
             for name, value in (('LORA_MODELS_DIR', str(models)), ('LORA_MODELS_MANIFEST', str(models / 'manifest.json')),
                                 ('SCRIPT_PATH', str(script)), ('VOICE_CONFIG_PATH', str(config))):
-                stack.enter_context(patch.object(voices, name, value))
-            stack.enter_context(patch.object(voices, '_load_builtin_lora_manifest', return_value=[]))
-            stack.enter_context(patch.object(voices, '_load_voice_library', return_value=lib))
-            stack.enter_context(patch.object(voices, 'get_active_book_id', return_value='book'))
-            stack.enter_context(patch.object(voices, '_script_line_counts', return_value={'Hero': 1, 'STRAUSS': 1}))
-            stack.enter_context(patch.object(voices, '_make_llm_client',
+                stack.enter_context(patch_family(VOICE_ROUTE_MODULES, name, value))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, '_load_builtin_lora_manifest', return_value=[]))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, '_load_voice_library', return_value=lib))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'get_active_book_id', return_value='book'))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, '_script_line_counts', return_value={'Hero': 1, 'STRAUSS': 1}))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, '_make_llm_client',
                                              side_effect=RuntimeError('CPU fixture uses heuristic fallback')))
             return voices._suggest_voices_impl(voices.SuggestVoicesRequest(cast='series', only_unset=only_unset))
 
@@ -1224,6 +1235,8 @@ class SuggestionCastMemberFoldTests(unittest.TestCase):
 
     def test_members_saved_apart_refuse_suggestions(self):
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         members = {'strauß': {'name': 'Strauß', 'config': {'adapter_id': 'raw_a'}},
                    'strauss': {'name': 'STRAUSS', 'config': {'adapter_id': 'raw_a'}}}
         with self.assertRaises(voices.HTTPException) as refused:

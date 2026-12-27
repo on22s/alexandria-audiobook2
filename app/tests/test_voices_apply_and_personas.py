@@ -21,6 +21,8 @@ import app as app_module
 import core
 from project import ProjectManager
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from utils import atomic_json_write
 
 
@@ -117,20 +119,18 @@ def _suggestion_fixture():
             ("VOICE_LIBRARY_PATH", str(library)),
         ):
             stack.enter_context(patch.object(core, key, value))
-            stack.enter_context(patch.object(voices, key, value))
-        stack.enter_context(patch.object(voices, "CHUNKS_PATH", str(chunks)))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, key, value))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "CHUNKS_PATH", str(chunks)))
         stack.enter_context(patch.object(core, "DATA_DIR", str(root)))
 
         manager = ProjectManager(str(root))
         manager.voice_config_path = str(config)
         manager.chunks_path = str(chunks)
-        stack.enter_context(patch.object(voices, "project_manager", manager))
-        stack.enter_context(patch.object(
-            voices, "_script_line_counts",
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "project_manager", manager))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "_script_line_counts",
             side_effect=lambda path=None: {"Hero": 4, "Companion": 2},
         ))
-        stack.enter_context(patch.object(
-            voices, "_build_lora_candidates",
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates",
             return_value=[{"adapter_id": "warm_alto", "name": "Warm Alto", "type": "lora"}],
         ))
         app = FastAPI()
@@ -370,12 +370,12 @@ class GeneratePersonasGpuClaimOrderTests(unittest.TestCase):
             )
 
             stack.enter_context(patch.object(core, "DATA_DIR", str(root)))
-            stack.enter_context(patch.object(voices, "SCRIPT_PATH", str(script)))
-            stack.enter_context(patch.object(voices, "VOICE_CONFIG_PATH", str(config)))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(script)))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(config)))
             stack.enter_context(patch.object(core, "process_state", state))
             stack.enter_context(patch.object(voices, "process_state", state))
             stack.enter_context(patch.object(core, "project_manager", manager))
-            stack.enter_context(patch.object(voices, "project_manager", manager))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "project_manager", manager))
             stack.enter_context(patch.object(core, "_task_claims", {}))
             stack.enter_context(patch.object(core, "_gpu_leases", {}))
             stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))

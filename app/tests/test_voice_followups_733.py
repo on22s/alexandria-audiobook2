@@ -21,6 +21,8 @@ class VoiceTimelineAudioTests(unittest.TestCase):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         root = Path(directory)
         manager = ProjectManager(directory)
         script = [{'speaker': 'A', 'text': 'Before.'}, {'speaker': 'B', 'text': 'Other.'},
@@ -42,7 +44,7 @@ class VoiceTimelineAudioTests(unittest.TestCase):
         for name, value in [('SCRIPT_PATH', str(root / 'annotated_script.json')),
                             ('VOICE_CONFIG_PATH', str(path)), ('CHUNKS_PATH', manager.chunks_path),
                             ('project_manager', manager)]:
-            stack.enter_context(patch.object(voices, name, value))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, name, value))
         app = FastAPI(); app.include_router(voices.router)
         client = stack.enter_context(TestClient(app))
         return root, manager, client, path, config, rows
@@ -258,6 +260,8 @@ class VoiceTimelineAudioTests(unittest.TestCase):
 
     def test_failed_voice_publication_is_conservative_and_keeps_old_audio(self):
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             root, manager, client, path, _, rows = self.fixture(directory, stack)
             old_config = path.read_bytes(); audio = (root / rows[2]['audio_path']).read_bytes()
@@ -343,6 +347,8 @@ console.log(JSON.stringify({calls,disabled:button.disabled}));""", {})
 
     def test_real_state_endpoint_reports_reveal_without_rewriting_script(self):
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             client, _, _ = fixtures.StateVoiceApiTests().fixture(directory, stack)
             script = fixtures.state_script()[:22]
@@ -351,7 +357,7 @@ console.log(JSON.stringify({calls,disabled:button.disabled}));""", {})
                     row['speaker_age_group'] = 'child'
                     row['speaker_gender'] = 'male' if row['text'].startswith('teen') else 'female'
             path = Path(directory, 'annotated_script.json'); path.write_text(json.dumps(script)); before = path.read_bytes()
-            stack.enter_context(patch.object(voices, '_build_lora_candidates', return_value=[]))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, '_build_lora_candidates', return_value=[]))
             result = client.get('/api/voices/ARTHUR/state_timeline')
             self.assertEqual(result.status_code, 200, result.text)
             self.assertEqual([state['possible_gender_reveal'] for state in result.json()['states']], [False, True])

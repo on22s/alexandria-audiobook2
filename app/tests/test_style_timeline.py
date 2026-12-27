@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 import tts
 from routers import voices as voices_module
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 
 
 class ActiveStyleTests(unittest.TestCase):
@@ -81,8 +83,8 @@ class StyleTimelineEndpointTests(unittest.TestCase):
             voice_path = os.path.join(tmp, "voices.json")
             Path(script_path).write_text(json.dumps([{"speaker": "Hero"}]), encoding="utf-8")
             Path(voice_path).write_text(json.dumps({"Hero": {"type": "custom", "character_style": "young"}}), encoding="utf-8")
-            with patch.object(voices_module, "SCRIPT_PATH", script_path), \
-                 patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", script_path), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", voice_path):
                 asyncio.run(voices_module.add_style_point("Hero", voices_module.StylePointRequest(from_index=300, character_style="thirty")))
                 asyncio.run(voices_module.add_style_point("Hero", voices_module.StylePointRequest(from_index=100, character_style="twenty")))
                 res = asyncio.run(voices_module.add_style_point("Hero", voices_module.StylePointRequest(from_index=300, character_style="thirty, lower")))

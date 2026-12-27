@@ -8,6 +8,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import voices
 from tests.frontend_source import build_frontend_js_dir
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 
 SOURCE = (build_frontend_js_dir() / 'app-core.js')
 
@@ -19,7 +21,7 @@ class VoiceAutosaveMetadataTests(unittest.TestCase):
             original={'ALICE':{'type':'custom','voice':'Ryan','persona_voice_audit':{'identity':True,'notes':'human checked'},'persona_ref':'persona_refs/book/generation/alice.json','future_metadata':{'value':17}},'BOB':{'preserve':True}}
             path.write_text(json.dumps(original))
             app=FastAPI();app.include_router(voices.router)
-            with patch.object(voices,'VOICE_CONFIG_PATH',str(path)),TestClient(app) as client:
+            with patch_family(VOICE_ROUTE_MODULES,'VOICE_CONFIG_PATH',str(path)),TestClient(app) as client:
                 snapshot=client.get('/api/voice_config/snapshot').json()
                 response=client.post('/api/save_voice_config',params={k:snapshot[k] for k in ('revision','book_token')},json={'ALICE':{'type':'custom','voice':'Aiden','alias_of':None}})
                 self.assertEqual(200,response.status_code,response.text)
@@ -31,7 +33,7 @@ class VoiceAutosaveMetadataTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);script=root/'annotated_script.json';script.write_text('[{"speaker":"ALICE","text":"Hello."}]');path=root/'voice_config.json'
             app=FastAPI();app.include_router(voices.router)
-            with patch.object(voices,'VOICE_CONFIG_PATH',str(path)),patch.object(voices,'SCRIPT_PATH',str(script)),TestClient(app) as client:
+            with patch_family(VOICE_ROUTE_MODULES,'VOICE_CONFIG_PATH',str(path)),patch_family(VOICE_ROUTE_MODULES,'SCRIPT_PATH',str(script)),TestClient(app) as client:
                 before=client.get('/api/voices').json();self.assertTrue(before[0]['persona_pending'])
                 snapshot=client.get('/api/voice_config/snapshot').json()
                 result=client.post('/api/save_voice_config',params={k:snapshot[k] for k in ('revision','book_token')},json={'ALICE':{'type':'custom','voice':'Ryan','seed':'0','character_style':''}});self.assertEqual(200,result.status_code,result.text)
@@ -74,7 +76,7 @@ const payload=c.collectVoiceConfig();assert.strictEqual(payload.Alice.descriptio
             original = {'Alice': card, 'Other': {'type': 'custom', 'voice': 'Ryan'}}
             path.write_text(json.dumps(original)); source.write_text('[{"speaker":"Alice","text":"Synthetic line"}]')
             app = FastAPI(); app.include_router(voices.router)
-            with patch.object(voices, 'VOICE_CONFIG_PATH', str(path)), patch.object(voices, 'SCRIPT_PATH', str(source)), TestClient(app) as client:
+            with patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(path)), patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(source)), TestClient(app) as client:
                 snapshot = client.get('/api/voice_config/snapshot').json()
                 response = client.post('/api/voice_config/save', json={'voices': payload, 'book_token': snapshot['book_token'], 'revision': snapshot['revision']})
                 self.assertEqual(response.status_code, 200, response.text)

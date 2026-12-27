@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 from fastapi import BackgroundTasks, HTTPException
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests import test_voice_suggestion_provenance as provenance
 
 
@@ -27,21 +29,21 @@ class VoiceScriptSpeakerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             script = Path(root, 'script.json')
             script.write_text(json.dumps(ROWS))
-            with patch.object(voices, 'SCRIPT_PATH', str(script)):
+            with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)):
                 for name in names:
                     voices._require_script_speaker(name)
                 with self.assertRaises(HTTPException) as error:
                     voices._require_script_speaker('Ignored')
                 self.assertEqual(404, error.exception.status_code)
-        with patch.object(voices, 'get_script_speaker', return_value='Shared'):
+        with patch_family(VOICE_ROUTE_MODULES, 'get_script_speaker', return_value='Shared'):
             self.assertEqual(['Shared'], [row['name'] for row in voices.get_voice_rows(ROWS, {})])
 
     def test_recovery_accepts_legacy_speaker_and_preserves_contextual_error(self):
         with tempfile.TemporaryDirectory() as root:
             script, config = Path(root, 'script.json'), Path(root, 'voices.json')
             script.write_text(json.dumps(ROWS)); config.write_text('{}')
-            with patch.object(voices, 'SCRIPT_PATH', str(script)), \
-                 patch.object(voices, 'VOICE_CONFIG_PATH', str(config)):
+            with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), \
+                 patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)):
                 def request(name):
                     return voices.PersonaRecoveryRequest(speaker=name, resume=False,
                         persona_json='{"description":"warm and measured","ref_text":"Hello there."}')

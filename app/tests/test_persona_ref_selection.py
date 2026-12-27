@@ -102,9 +102,14 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
                 self.assertEqual(advanced, "--advanced" in command)
                 tasks.add_task(run_main, tmp, command[3:], engine=engine, reply=request, config=config)
 
-            with patch.multiple(voices, SCRIPT_PATH=str(book), VOICE_CONFIG_PATH=str(saved),
-                                schedule_claimed_background_task=schedule, check_global_gpu_lock=Mock(),
-                                process_state={"persona": {}}, project_manager=Mock(engine=None)), \
+            from tests.refactor_patch_helpers import patch_family
+            from tests.voice_route_family import VOICE_ROUTE_MODULES
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(book)), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(saved)), \
+                 patch.object(voices, "schedule_claimed_background_task", schedule), \
+                 patch.object(voices, "check_global_gpu_lock", Mock()), \
+                 patch.object(voices, "process_state", {"persona": {}}), \
+                 patch_family(VOICE_ROUTE_MODULES, "project_manager", Mock(engine=None)), \
                  patch.object(elinalise_advanced_personas, "_discover_batch_characters", return_value=[]):
                 response = client.post("/api/generate_personas", json={"speaker": speaker, "advanced": advanced})
             self.assertEqual(200, response.status_code, response.text)

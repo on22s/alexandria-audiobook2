@@ -8,6 +8,8 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 
 
 class LegacyVoiceSaveIdentityTests(unittest.TestCase):
@@ -17,7 +19,7 @@ class LegacyVoiceSaveIdentityTests(unittest.TestCase):
             config = Path(tmp, 'voice_config.json')
             app = FastAPI()
             app.include_router(voices.router)
-            with patch.object(voices, 'VOICE_CONFIG_PATH', str(config)), TestClient(app) as client, \
+            with patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)), TestClient(app) as client, \
                  patch.object(test_api, 'get', client.get), patch.object(test_api, 'post', client.post):
                 test_api.test_save_voice_config()
             saved = json.loads(config.read_text())[f'{test_api.TEST_PREFIX}voice']
@@ -39,8 +41,8 @@ class LegacyVoiceSaveIdentityTests(unittest.TestCase):
                 audio.write_bytes(b'synthetic audio sentinel')
                 app = FastAPI()
                 app.include_router(voices.router)
-                with patch.object(voices, 'SCRIPT_PATH', str(script)), \
-                     patch.object(voices, 'VOICE_CONFIG_PATH', str(config)), TestClient(app) as client:
+                with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), \
+                     patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)), TestClient(app) as client:
                     snapshot = client.get('/api/voice_config/snapshot').json()
                     params = {key: snapshot[key] for key in ('revision', 'book_token')}
                     if scenario.startswith('delayed'):

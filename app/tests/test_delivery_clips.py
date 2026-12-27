@@ -346,10 +346,12 @@ def delivery_book(voices, speakers, *, done=False):
         manager.save_chunks(book)
         (root / "voice_config.json").write_text(json.dumps(voices))
         from routers import voices as voice_routes
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         stack.enter_context(patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": tmp}))
         stack.enter_context(patch.object(core, "DATA_DIR", tmp))
-        stack.enter_context(patch.object(voice_routes, "VOICE_CONFIG_PATH", str(root / "voice_config.json")))
-        stack.enter_context(patch.object(voice_routes, "SCRIPT_PATH", str(root / "annotated_script.json")))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(root / "voice_config.json")))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(root / "annotated_script.json")))
         yield root, manager
 
 
@@ -624,6 +626,8 @@ class OrphanedAssignmentTests(unittest.TestCase):
 
 def voice_client(stack):
     from routers import voices as voice_routes
+    from tests.refactor_patch_helpers import patch_family
+    from tests.voice_route_family import VOICE_ROUTE_MODULES
     app = FastAPI(); app.include_router(voice_routes.router)
     app.add_exception_handler(AppError, handle_app_error)
     return stack.enter_context(TestClient(app)), voice_routes._ensure_voice_snapshot()["book_token"]
@@ -971,6 +975,8 @@ class VoiceRouteTests(unittest.TestCase):
             config.write_text(json.dumps({"ALICE": stored}))
             client, _token = self.client(stack)
             from routers import voices as voice_routes
+            from tests.refactor_patch_helpers import patch_family
+            from tests.voice_route_family import VOICE_ROUTE_MODULES
             snapshot = voice_routes._ensure_voice_snapshot()
             response = client.post("/api/voice_config/save", json={
                 "revision": snapshot["revision"], "book_token": snapshot["book_token"],
@@ -994,6 +1000,8 @@ class VoiceRouteTests(unittest.TestCase):
             self.assertEqual(422, response.status_code, response.text)
             self.assertEqual("error.voice.delivery_version_reserved", response.json()["message_key"])
             from routers import voices as voice_routes
+            from tests.refactor_patch_helpers import patch_family
+            from tests.voice_route_family import VOICE_ROUTE_MODULES
             snapshot = voice_routes._ensure_voice_snapshot()
             response = client.post("/api/voice_config/save", json={
                 "revision": snapshot["revision"], "book_token": snapshot["book_token"],

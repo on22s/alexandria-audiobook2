@@ -131,6 +131,8 @@ class NormalizationTest(unittest.TestCase):
         from unittest.mock import patch
         from types import SimpleNamespace
         from routers import voices as voices_module
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         import core
         queued = []
         def add_task(fn, task_name, claim_id, callback):
@@ -142,11 +144,11 @@ class NormalizationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp, "script.json")
             script.write_text(json.dumps([{ "speaker": "Hero", "text": "Hello." }]))
-            with patch.object(voices_module, "SCRIPT_PATH", str(script)), \
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(script)), \
                  patch.object(core, "DATA_DIR", tmp), \
                  patch.dict(core.process_state, {name: {**state, "running": False}
                             for name, state in core.process_state.items()}), \
-                 patch.object(voices_module, "project_manager", SimpleNamespace(engine=None)):
+                 patch_family(VOICE_ROUTE_MODULES, "project_manager", SimpleNamespace(engine=None)):
                 asyncio.run(voices_module.generate_personas(
                     tasks, voices_module.GeneratePersonasRequest(context_lines=50)))
         self.assertIn("--context-lines", queued[0])

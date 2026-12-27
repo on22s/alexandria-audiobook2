@@ -7,6 +7,8 @@ from unittest.mock import patch
 from fastapi import FastAPI
 import httpx
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 
 
 class NarratorStrategyOwnershipTests(unittest.IsolatedAsyncioTestCase):
@@ -17,7 +19,7 @@ class NarratorStrategyOwnershipTests(unittest.IsolatedAsyncioTestCase):
             script.write_text(json.dumps([{'speaker': 'NARRATOR', 'text': 'First book'}]))
             config.write_text(json.dumps({'NARRATOR': {'voice': 'Ryan'}, 'Other': {'voice': 'Serena'}}))
             app = FastAPI(); app.include_router(voices.router)
-            with patch.object(voices, 'SCRIPT_PATH', str(script)), patch.object(voices, 'VOICE_CONFIG_PATH', str(config)):
+            with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)):
                 token = voices._ensure_voice_snapshot()['book_token']
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
                     response = await client.post('/api/narrator/strategy', json={'strategy': 'focus', 'book_token': token})

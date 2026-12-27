@@ -7,6 +7,8 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tts import active_character_style
 
 
@@ -22,8 +24,8 @@ class VoiceConfigShapeTests(unittest.TestCase):
             script.write_text('[{"speaker":"Hero","text":"Hello"}]')
             config.write_text('{"Hero":{"voice":"Ryan"}}')
             app = FastAPI(); app.include_router(voices.router)
-            with patch.object(voices, 'SCRIPT_PATH', str(script)), \
-                 patch.object(voices, 'VOICE_CONFIG_PATH', str(config)), TestClient(app) as client:
+            with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), \
+                 patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)), TestClient(app) as client:
                 snapshot = client.get('/api/voice_config/snapshot').json()
                 before = config.read_bytes()
                 for fields in malformed:
@@ -44,8 +46,8 @@ class VoiceConfigShapeTests(unittest.TestCase):
             script.write_text('[{"speaker":"Hero","text":"Hello"}]')
             config.write_text('{"Hero":{"server_metadata":{"keep":true}}}')
             app = FastAPI(); app.include_router(voices.router)
-            with patch.object(voices, 'SCRIPT_PATH', str(script)), \
-                 patch.object(voices, 'VOICE_CONFIG_PATH', str(config)), TestClient(app) as client:
+            with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), \
+                 patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)), TestClient(app) as client:
                 payload = {'Hero': {'character_style': 'base', 'narrator_strategy': 'global',
                     'style_timeline': [{'character_style': 'first', 'note': 'preserved'},
                                        {'from_index': '2', 'character_style': None},
