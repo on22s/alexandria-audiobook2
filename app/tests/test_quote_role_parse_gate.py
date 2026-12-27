@@ -1972,17 +1972,20 @@ class ParseGatePolicyTests(unittest.TestCase):
             return records, len(calls)
 
         # The second layout moves a cut after "Rev." whose first piece does not
-        # fit a 2800-token context, so each proposed piece is analysed.
-        relocated = (f"{PARSED}{CARD} {QUOTE} {HEARD} " + "Mira saw the dog sleeping by the old gate. " * 40
-                     + "Mira hurried past the Rev.")
+        # fit a 2880-token context, so each proposed piece is analysed. The Auto
+        # prompt is longer than the gates-off prompt, so each sentence is longer
+        # than that difference. Otherwise the prompt text alone moves the cut.
+        sentence = ("Mira saw the dog sleeping by the old gate, and the lamp above the old gate, and the path "
+                    "beside the old gate, and the river below the old gate, and the hills beyond the old gate. ")
+        relocated = f"{PARSED}{CARD} {QUOTE} {HEARD} " + sentence * 9 + "Mira hurried past the Rev."
         with self.assertRaisesRegex(worker.TokenBudgetError, "Pass-1"):
             chunk(relocated + " Alder. Mira went home.", len(relocated), 1600)
         for label, text, size, context in (
                 ("bounded", source, 40000, 4096),
-                ("relocated_cut", relocated + " Alder. Mira went home.", len(relocated), 2800),
+                ("relocated_cut", relocated + " Alder. Mira went home.", len(relocated), 2880),
                 # A chunk before the moved cut is read only for its quote depth.
                 ("later_relocated_cut", f"{PARSED}{CARD} {QUOTE} {HEARD}\n\n{relocated} Alder. Mira went home.",
-                 len(relocated), 2800)):
+                 len(relocated), 2880)):
             auto_records, auto_calls = chunk(text, size, context)
             self.assertGreater(len(auto_records), 1)
             self.assertGreater(auto_calls, 0)

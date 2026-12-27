@@ -124,6 +124,89 @@ class Pass1PromptMatchesItsGate(unittest.TestCase):
                 self.assertEqual("system", messages[0]["role"])
                 self.assertIn(expected_rule, messages[0]["content"])
 
+    def test_line4_does_not_contradict_rule7_on_quoted_thought(self):
+        # #4256: line 4 listed bare "thought" under NARRATOR, contradicting rule 7.
+        type_line = next(
+            (line for line in self.prompt.splitlines() if line.startswith('- "type":')),
+            None,
+        )
+        self.assertIsNotNone(type_line)
+        self.assertIn("(description, action, unquoted thought, scene-setting)", type_line)
+        self.assertNotIn("(description, action, thought, scene-setting)", self.prompt)
+        expected_rule = (
+            "7. Thought and mimicry inside quote marks are speech: words a character thinks, "
+            "or repeats in imitation of someone else, are that character's SPOKEN entry, "
+            "exactly like quoted dialogue."
+        )
+        self.assertIn(expected_rule, self.prompt.splitlines())
+
+    def test_auto_segment_prompt_keeps_quoted_thoughts_and_mimicry_spoken(self):
+        # #4256: the Auto override must preserve quoted modifiers/labels/inscriptions
+        # in NARRATOR while explicitly keeping quoted thoughts and mimicry SPOKEN.
+        import three_pass_generate as tp
+        from generate_script import LLMGenParams
+
+        expected_rule = (
+            "7. Thought and mimicry inside quote marks are speech: words a character thinks, "
+            "or repeats in imitation of someone else, are that character's SPOKEN entry, "
+            "exactly like quoted dialogue."
+        )
+        source = 'He took the "quiet" road. "Wait here," Mara thought. "Wait here," Tom mimicked.'
+        params = LLMGenParams(segmentation="auto", auto_quote_roles=True)
+        auto_direct = tp.get_auto_segment_prompt(self.prompt)
+        auto_req, _ = tp.get_segment_request_prompts(
+            params, chunk=source, quote_analysis={"auto_quote_spans": [(12, 19)]}
+        )
+        for label, prompt in (("direct", auto_direct), ("request", auto_req)):
+            with self.subTest(path=label):
+                self.assertIn("(description, action, unquoted thought, scene-setting)", prompt)
+                self.assertNotIn("(description, action, thought, scene-setting)", prompt)
+                self.assertIn(expected_rule, prompt)
+                self.assertIn("override the mechanical quote rule", prompt)
+                self.assertIn(
+                    "Keep quoted modifiers, names used as labels and inscriptions in NARRATOR.",
+                    prompt,
+                )
+                self.assertIn(
+                    "Spoken lines, quoted thoughts, and mimicked speech in either single or double quotes remain SPOKEN.",
+                    prompt,
+                )
+                self.assertIn(
+                    "Preserve every source word in order, including the reporting clause.",
+                    prompt,
+                )
+
+    def test_default_prompts_sha256_changes_with_line4_fix(self):
+        # #4256: fixing line 4 intentionally changes default_prompts_sha256 and
+        # settings_sha256 so pre-fix checkpoints do not resume silently.
+        import tempfile
+        from unittest.mock import patch
+
+        import default_prompts
+        import three_pass_generate as tp
+        from generate_script import LLMGenParams
+
+        sys_prompt, usr_prompt = default_prompts.load_segment_prompts()
+        old_sys_prompt = sys_prompt.replace(
+            "(description, action, unquoted thought, scene-setting)",
+            "(description, action, thought, scene-setting)",
+            1,
+        )
+        self.assertNotEqual(sys_prompt, old_sys_prompt)
+
+        source = 'She sat down. "I should leave now," Mara thought.'
+        params = LLMGenParams(segmentation="llm")
+        new_fp = tp.three_pass_fingerprint(source, "test-model", 1000, params)
+        with patch.object(tp, "load_segment_prompts", return_value=(old_sys_prompt, usr_prompt)):
+            old_fp = tp.three_pass_fingerprint(source, "test-model", 1000, params)
+        self.assertNotEqual(old_fp["settings_sha256"], new_fp["settings_sha256"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = os.path.join(tmp, "script.json")
+            tp._save_three_pass_checkpoint(out_path, old_fp, "segment", [], 0, [], [])
+            self.assertIsNotNone(tp._load_three_pass_checkpoint(out_path, old_fp, chunk_count=1))
+            self.assertIsNone(tp._load_three_pass_checkpoint(out_path, new_fp, chunk_count=1))
+
     def test_pre_rule7_checkpoint_does_not_resume_silently_under_new_prompt(self):
         import contextlib
         import json
