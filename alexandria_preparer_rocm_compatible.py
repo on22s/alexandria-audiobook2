@@ -157,7 +157,7 @@ import numpy as np
 import traceback
 from collections import deque, Counter
 from itertools import chain
-from typing import List, Dict, Optional
+from typing import Any, List, Dict, Optional, TYPE_CHECKING
 from datetime import datetime
 
 # Deferred imports to avoid HIP/CUDA context contamination between phases
@@ -255,7 +255,9 @@ def log_torch_info():
 
 # Check available ASR options
 WHISPERX_AVAILABLE = False
-TRANSFORMERS_WHISPER_AVAILABLE = False
+if TYPE_CHECKING:
+    TRANSFORMERS_WHISPER_AVAILABLE: bool
+    pipeline: Any
 _MODEL_REVISIONS = json.loads(
     (Path(script_dir) / "app" / "model_revisions.json").read_text(encoding="utf-8")
 )
@@ -300,12 +302,34 @@ except ImportError as e:
     INTERVALTREE_AVAILABLE = False
     logger.debug(f"intervaltree not available: {e}")
 
-try:
-    from transformers import pipeline
-    TRANSFORMERS_WHISPER_AVAILABLE = True
-    logger.info("✓ Transformers available")
-except ImportError as e:
-    logger.debug(f"Transformers not available: {e}")
+def _load_transformers_probe():
+    """Import the real Transformers probe on first availability check."""
+    # AFTER-PY310: use lazy import (3.15)
+    import _preparer_transformers_probe
+    return _preparer_transformers_probe
+
+
+def _is_transformers_whisper_available() -> bool:
+    """Return Transformers availability, honoring overrides in this module's globals."""
+    if "TRANSFORMERS_WHISPER_AVAILABLE" in globals():
+        return bool(globals()["TRANSFORMERS_WHISPER_AVAILABLE"])
+    return bool(_load_transformers_probe().TRANSFORMERS_WHISPER_AVAILABLE)
+
+
+def __getattr__(name: str):
+    if name == "TRANSFORMERS_WHISPER_AVAILABLE":
+        return bool(_load_transformers_probe().TRANSFORMERS_WHISPER_AVAILABLE)
+    if name == "pipeline":
+        probe = _load_transformers_probe()
+        if probe.HAS_PIPELINE:
+            return probe.pipeline
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted({*globals(), "TRANSFORMERS_WHISPER_AVAILABLE", "pipeline"})
+
 
 if LLAMA_CPP_AVAILABLE:
     logger.info("✓ llama-cpp-python available")
@@ -983,7 +1007,7 @@ def get_missing_speech_model_message(language):
     install = ('stop Alexandria and click Reinstall in Pinokio. Without Pinokio, follow "Other languages" in '
                'docs/guides/PREPARER_GUIDE.md.')
     if is_english_language(language):
-        if TRANSFORMERS_WHISPER_AVAILABLE or WHISPER_CPP_AVAILABLE:
+        if _is_transformers_whisper_available() or WHISPER_CPP_AVAILABLE:
             return None
         return f"No speech model is installed, so nothing can transcribe the audio.\nTo install one, {install}"
     code = language.lower().split("-", 1)[0]
@@ -1054,7 +1078,7 @@ def transcribe_with_wav2vec2(audio_16k: np.ndarray, language: str = "en", limit:
         raise ValueError(
             "Wav2Vec2 large-960h only supports English; "
             "falling back instead of silently using the wrong model")
-    if not TRANSFORMERS_WHISPER_AVAILABLE:
+    if not _is_transformers_whisper_available():
         raise ImportError("Transformers not available")
 
     logger.info("▶ Initializing Wav2Vec2 ASR (CTC-aligned word timestamps)...")
@@ -1798,12 +1822,13 @@ def choose_and_transcribe(audio_16k: np.ndarray, device: str, language: str, lim
     logger.info(f"Device: {device}")
     logger.info(f"Language: {language}")
     logger.info(f"Available ASR methods:")
-    logger.info(f"  - Wav2Vec2 (GPU continuous): {TRANSFORMERS_WHISPER_AVAILABLE}")
+    transformers_whisper_available = _is_transformers_whisper_available()
+    logger.info(f"  - Wav2Vec2 (GPU continuous): {transformers_whisper_available}")
     logger.info(f"  - whisper.cpp: {whisper_name or 'no model for this language'}")
     logger.info(f"  - WhisperX (CPU mode): {WHISPERX_AVAILABLE}")
 
     # Try Wav2Vec2 first (continuous context-aware)
-    if TRANSFORMERS_WHISPER_AVAILABLE:
+    if transformers_whisper_available:
         logger.info("-" * 70)
         logger.info("▶ Method 1: Wav2Vec2 (Continuous context-aware) [GPU accelerated, 30s chunks with overlap]")
         logger.info("-" * 70)
