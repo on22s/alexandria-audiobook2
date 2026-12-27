@@ -8,7 +8,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import review_checkpoint
 import review_script as rev
+import review_source_order
+from tests.refactor_patch_helpers import patch_family
 from completed_review_receipt import get_review_progress_paths
 from tests import test_review_round4_independent as h
 from utils import atomic_json_write, file_lock
@@ -44,7 +47,7 @@ class SnapshotWindow(unittest.TestCase):
                 fired.append(True)
             return snapshot
 
-        with patch.object(rev, 'get_coherent_output_snapshot', side_effect=edit_then_return):
+        with patch_family((rev, review_checkpoint), 'get_coherent_output_snapshot', side_effect=edit_then_return):
             count, error, success = self.invoke([], 'window')
         self.assertEqual([True], fired)
         return count, error, success, edited[0]
@@ -221,7 +224,7 @@ def counted_normalize(real):
 def counted_hash_and_equals(output, source):
     _CountedToken.hashes = 0
     _CountedToken.equals = 0
-    with patch.object(rev, 'normalize_text', counted_normalize(rev.normalize_text)):
+    with patch_family((rev, review_source_order), 'normalize_text', counted_normalize(rev.normalize_text)):
         templates = rev.get_review_source_order_templates(output, source)
     return _CountedToken.hashes, _CountedToken.equals, templates
 

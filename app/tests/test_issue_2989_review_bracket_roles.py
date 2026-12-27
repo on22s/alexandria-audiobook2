@@ -15,7 +15,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import bracket_roles as br
+import review_checkpoint
 import review_script as rs
+import speaker_dedupe
+from tests.refactor_patch_helpers import patch_family
 import three_pass_generate as tp
 from generate_script import LLMGenParams
 
@@ -152,7 +155,7 @@ class ReviewBracketRolePreservationTests(unittest.TestCase):
             seen_prompts.append(user_prompt)
             return {"SYSTEM": "MARA"}
 
-        with patch.object(rs, "call_llm_for_object", side_effect=fake_dedupe):
+        with patch.object(speaker_dedupe, "call_llm_for_object", side_effect=fake_dedupe):
             mapping, renamed, changes = rs.dedupe_speakers(None, "fake", copy.deepcopy(book))
         self.assertEqual({}, mapping)
         self.assertEqual(0, renamed)
@@ -169,7 +172,7 @@ class ReviewBracketRolePreservationTests(unittest.TestCase):
             seen_prompts.append(user_prompt)
             return {"SYSTEM": "THE SYSTEM"}
 
-        with patch.object(rs, "call_llm_for_object", side_effect=fake_dedupe):
+        with patch.object(speaker_dedupe, "call_llm_for_object", side_effect=fake_dedupe):
             mapping, renamed, changes = rs.dedupe_speakers(None, "fake", copy.deepcopy(book))
         self.assertEqual({"SYSTEM": "THE SYSTEM"}, mapping)
         self.assertEqual(1, renamed)
@@ -376,7 +379,7 @@ class ReviewBracketRolePreservationTests(unittest.TestCase):
             captured_identities.append(copy.deepcopy(identity))
             return orig_identity(identity)
 
-        with patch.object(rs, "get_run_fingerprint_identity", side_effect=spy_identity):
+        with patch.object(review_checkpoint, "get_run_fingerprint_identity", side_effect=spy_identity):
             fp_default = rs.get_completed_review_fingerprint(
                 cfg, cfg["llm_local"], params, args, None, "fake-model", entries=())
             fp_plain = rs.get_completed_review_fingerprint(
@@ -416,7 +419,7 @@ class ReviewBracketRolePreservationTests(unittest.TestCase):
         self.assertEqual(legacy_bracket, legacy_system_only)
 
         # Changing REVIEW_BRACKET_ROLE_RULE changes bracket digests (current and legacy) but not plain digests.
-        with patch.object(rs, "REVIEW_BRACKET_ROLE_RULE", "altered bracket rule"):
+        with patch_family((rs, review_checkpoint), "REVIEW_BRACKET_ROLE_RULE", "altered bracket rule"):
             self.assertEqual(
                 fp_plain,
                 rs.get_completed_review_fingerprint(

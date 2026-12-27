@@ -19,7 +19,9 @@ import generate_personas
 import generate_script
 import llm_provider
 import review_script
+import speaker_dedupe
 import three_pass_generate
+from tests.refactor_patch_helpers import patch_family
 from config_settings import LLMConfig, get_llm_retry_delay_settings
 from routers import script as script_routes
 from tests.test_support import app_python_files
@@ -321,7 +323,10 @@ def _get_main_params(module, config):
         stack.enter_context(patch.object(module, "ensure_ideal_settings",
                                          return_value=(False, {}, "fixture")))
         stack.enter_context(patch.object(module, "make_run_client", return_value=None))
-        stack.enter_context(patch.object(module, "LLMGenParams", RecordedParams))
+        if module is review_script:
+            stack.enter_context(patch_family((module, speaker_dedupe), "LLMGenParams", RecordedParams))
+        else:
+            stack.enter_context(patch.object(module, "LLMGenParams", RecordedParams))
         if module is find_nicknames:
             stack.enter_context(patch.object(module, "ensure_cached_or_benchmarked_concurrency",
                                              return_value=1))

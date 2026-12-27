@@ -22,7 +22,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import generate_script
+import review_checkpoint
 import review_script as review
+import review_source_order
+import speaker_dedupe
+from tests.refactor_patch_helpers import patch_family
 import three_pass_generate as tp
 from review_startup import get_path_free_traceback, get_safe_error, get_safe_file_name, get_safe_load_error
 from validation_reporting import format_validation_findings, get_text_fingerprint
@@ -305,10 +309,10 @@ class ReviewLineTests(unittest.TestCase):
             denied = PermissionError(errno.EACCES, 'fixture denied', review._checkpoint_path(output))
             exdev = OSError(errno.EXDEV, 'fixture cross-device', review._checkpoint_path(output))
             out = io.StringIO()
-            with patch.object(review, 'atomic_json_write', side_effect=denied), redirect_stdout(out):
+            with patch_family((review_source_order, review_checkpoint, speaker_dedupe), 'atomic_json_write', side_effect=denied), redirect_stdout(out):
                 review.save_checkpoint(output, 1, 2, 10, 5, [{'text': 'x'}], {}, None, [1], [], 'source-hash')
-            with patch.object(review, 'atomic_json_write', side_effect=exdev), \
-                    patch.object(review, 'record_failure'), self.assertRaises(OSError) as caught:
+            with patch_family((review_source_order, review_checkpoint, speaker_dedupe), 'atomic_json_write', side_effect=exdev), \
+                    patch_family((review, review_source_order, review_checkpoint, speaker_dedupe), 'record_failure'), self.assertRaises(OSError) as caught:
                 review.save_checkpoint(output, 1, 2, 10, 5, [{'text': 'x'}], {}, None, [1], [], 'source-hash')
         self.assertIn('WARNING: Failed to save checkpoint: PermissionError (fixture denied).', out.getvalue())
         self.assertIn(f'could not be written atomically at {name} (errno', str(caught.exception))
@@ -322,7 +326,7 @@ class ReviewLineTests(unittest.TestCase):
             Path(review._checkpoint_path(output)).write_text('{}', encoding='utf-8')
             error = PermissionError(errno.EACCES, 'fixture denied', review._checkpoint_path(output))
             out = io.StringIO()
-            with patch.object(review, 'remove_generation_shard_checkpoint', side_effect=error), \
+            with patch.object(review_checkpoint, 'remove_generation_shard_checkpoint', side_effect=error), \
                     redirect_stdout(out):
                 review.clear_checkpoint(output)
         self.assertIn(f'WARNING: Failed to clear checkpoint {Path(review._checkpoint_path(output)).name}: '
@@ -387,9 +391,11 @@ class ReviewLineTests(unittest.TestCase):
                         config.unlink(missing_ok=True)
                     else:
                         config.write_text(content, encoding='utf-8')
-                    stack.enter_context(patch.object(review, 'record_failure'))
+                    stack.enter_context(patch_family((review, review_source_order, review_checkpoint, speaker_dedupe), 'record_failure'))
                     if failure:
-                        stack.enter_context(patch.object(review, failure[0], side_effect=failure[1]))
+                        stack.enter_context(patch_family(
+                            (review_source_order, review_checkpoint, speaker_dedupe),
+                            failure[0], side_effect=failure[1]))
                     text = remap(**options)
                     self.assertIn(expected, text)
                     assert_private_free(self, text, root)

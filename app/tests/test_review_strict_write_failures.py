@@ -18,7 +18,11 @@ from pathlib import Path
 from unittest.mock import ANY, patch
 
 import generation_checkpoint_deltas
+import review_checkpoint
 import review_script
+import review_source_order
+import speaker_dedupe
+from tests.refactor_patch_helpers import patch_family
 
 
 CHECKPOINT_STAGE = 'review_checkpoint_write_exdev'
@@ -55,9 +59,10 @@ class ReviewStrictCheckpointWriteTests(unittest.TestCase):
             prior = b'{"prior":"checkpoint"}'
             path.write_bytes(prior)
             with ExitStack() as stack:
-                write = stack.enter_context(patch.object(
-                    review_script, 'atomic_json_write', side_effect=_exdev()))
-                record = stack.enter_context(patch.object(review_script, 'record_failure'))
+                write = stack.enter_context(patch_family(
+                    (review_source_order, review_checkpoint, speaker_dedupe), 'atomic_json_write', side_effect=_exdev()))
+                record = stack.enter_context(patch_family(
+                    (review_script, review_source_order, review_checkpoint, speaker_dedupe), 'record_failure'))
                 with self.assertRaisesRegex(
                         OSError,
                         r'Review stopped: the checkpoint could not be written atomically at '
@@ -77,7 +82,7 @@ class ReviewStrictCheckpointWriteTests(unittest.TestCase):
             prior = b'{"prior":"checkpoint"}'
             path.write_bytes(prior)
             writer = _FailingCheckpointWriter(_exdev())
-            with patch.object(review_script, 'record_failure') as record:
+            with patch_family((review_script, review_source_order, review_checkpoint, speaker_dedupe), 'record_failure') as record:
                 with self.assertRaisesRegex(
                         OSError,
                         r'Review stopped: the checkpoint could not be written atomically at '
@@ -99,10 +104,11 @@ class ReviewStrictCheckpointWriteTests(unittest.TestCase):
             prior = b'{"prior":"checkpoint"}'
             path.write_bytes(prior)
             with ExitStack() as stack:
-                stack.enter_context(patch.object(
-                    review_script, 'atomic_json_write',
+                stack.enter_context(patch_family(
+                    (review_source_order, review_checkpoint, speaker_dedupe), 'atomic_json_write',
                     side_effect=PermissionError(errno.EACCES, 'fixture denied', str(path))))
-                record = stack.enter_context(patch.object(review_script, 'record_failure'))
+                record = stack.enter_context(patch_family(
+                    (review_script, review_source_order, review_checkpoint, speaker_dedupe), 'record_failure'))
                 with redirect_stdout(io.StringIO()) as output_stream:
                     self._save(output)
             text = output_stream.getvalue()
@@ -125,9 +131,10 @@ class ReviewStrictVoiceConfigRemapTests(unittest.TestCase):
             prior = b'{\n  "ALICE": {"description": "before"}\n}'
             config.write_bytes(prior)
             with ExitStack() as stack:
-                write = stack.enter_context(patch.object(
-                    review_script, 'atomic_json_write', side_effect=_exdev()))
-                record = stack.enter_context(patch.object(review_script, 'record_failure'))
+                write = stack.enter_context(patch_family(
+                    (review_source_order, review_checkpoint, speaker_dedupe), 'atomic_json_write', side_effect=_exdev()))
+                record = stack.enter_context(patch_family(
+                    (review_script, review_source_order, review_checkpoint, speaker_dedupe), 'record_failure'))
                 with self.assertRaisesRegex(
                         OSError,
                         r'Review stopped: the voice config could not be written atomically at '
@@ -146,10 +153,11 @@ class ReviewStrictVoiceConfigRemapTests(unittest.TestCase):
             prior = b'{\n  "ALICE": {"description": "before"}\n}'
             config.write_bytes(prior)
             with ExitStack() as stack:
-                stack.enter_context(patch.object(
-                    review_script, 'atomic_json_write',
+                stack.enter_context(patch_family(
+                    (review_source_order, review_checkpoint, speaker_dedupe), 'atomic_json_write',
                     side_effect=PermissionError('fixture denied')))
-                record = stack.enter_context(patch.object(review_script, 'record_failure'))
+                record = stack.enter_context(patch_family(
+                    (review_script, review_source_order, review_checkpoint, speaker_dedupe), 'record_failure'))
                 with redirect_stdout(io.StringIO()) as output_stream:
                     moved = self._remap(config)
             self.assertEqual(0, moved)
@@ -210,7 +218,8 @@ class ReviewStrictWriteMainStopTests(unittest.TestCase):
                 stack.enter_context(patch.object(
                     generation_checkpoint_deltas, 'atomic_json_write',
                     side_effect=_exdev()))
-                record = stack.enter_context(patch.object(review_script, 'record_failure'))
+                record = stack.enter_context(patch_family(
+                    (review_script, review_source_order, review_checkpoint, speaker_dedupe), 'record_failure'))
                 with patch.object(review_script.sys, 'argv', [
                         'review_script.py', '--input', str(source),
                         '--output', str(output), '--force-review']):

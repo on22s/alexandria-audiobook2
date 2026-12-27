@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, patch
 import core
 import generate_script
 import review_script
+import speaker_dedupe
 from routers import script
 
 
@@ -59,7 +60,7 @@ class DedupeStageLoggingTests(unittest.TestCase):
     def _run_raising(self, error):
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed), \
-             patch.object(review_script, "call_llm_for_object", side_effect=error):
+             patch.object(speaker_dedupe, "call_llm_for_object", side_effect=error):
             print("\nReviewing batch 5/5 (3 entries)...")
             result = review_script.dedupe_speakers(_client("{}"), "model",
                                                   _entries("ALICE", "BETTY"))
@@ -154,7 +155,7 @@ class DedupeStageLoggingTests(unittest.TestCase):
             return {}
 
         with contextlib.redirect_stdout(io.StringIO()), \
-                patch.object(review_script, "call_llm_for_object",
+                patch.object(speaker_dedupe, "call_llm_for_object",
                              side_effect=fake_call):
             review_script.dedupe_speakers(
                 None, "model", _entries("AL", "JOSÉ", "JOSE", "BOB"),
@@ -176,7 +177,7 @@ class DedupeStageLoggingTests(unittest.TestCase):
             return {}
 
         with contextlib.redirect_stdout(io.StringIO()), \
-                patch.object(review_script, "call_llm_for_object",
+                patch.object(speaker_dedupe, "call_llm_for_object",
                              side_effect=fake_call):
             review_script.dedupe_speakers(
                 None, "model", _entries("JOSE", "JOSÉ", "BOB"),

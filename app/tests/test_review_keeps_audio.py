@@ -28,6 +28,8 @@ from project import ProjectManager, group_into_chunks
 from pronunciation import get_occurrence_pronunciation_candidates
 import publication_chunks
 import review_script
+import speaker_dedupe
+from tests.refactor_patch_helpers import patch_family
 from timeline_anchors import resolve_timeline_anchors
 from routers.editor import _refuse_unusable_voices
 from routers import script as script_routes
@@ -1041,7 +1043,7 @@ class LinkedVoiceTests(ReviewKeepsAudioCase):
                 after = [{**row, "speaker": root if row["speaker"] == "Al" else row["speaker"]} for row in before]
                 book = self.seed_book(before, {"Carol": CLONE, root: {}, "Bob": PRESET, "Al": SERENA})
                 remap = partial(review_script._remapped_voice_config, remaining_speakers={"carol", "Bob", root})
-                with patch.object(review_script, "_remapped_voice_config", remap):
+                with patch_family((review_script, speaker_dedupe), "_remapped_voice_config", remap):
                     rows = self.publish_review(book, after, {"Al": root})
                 saved = json.loads(book.voices_path.read_bytes())
                 _refuse_unusable_voices(rows, [0, 1, 2], voices=saved)

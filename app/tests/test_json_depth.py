@@ -26,6 +26,7 @@ from json_depth import (CHECKPOINT_MAX_JSON_DEPTH, CONFIG_MAX_JSON_DEPTH, SCRIPT
 from json_metadata import extract_bounded_json_object, safe_load_json
 from project_scope_exports import read_book_state_bounded
 import review_script
+import review_source_order
 from routers import (casting, editor, preparer, pronunciation_panel, script, scripts_library, system,
                      voice_library, voices)
 from script_selection_binding import MalformedSelectionState, _output_proof_values, _read_selection_state
@@ -346,7 +347,7 @@ class SavedDepthTests(unittest.TestCase):
             for rows in ([], [row], [row, row]):
                 writer.save_checkpoint({"all_corrected": rows, "batch": len(rows)})
             with self.subTest(depth=depth):
-                self.assertEqual([row, row], review_script._load_bounded_checkpoint_document(str(path))["all_corrected"])
+                self.assertEqual([row, row], review_source_order._load_bounded_checkpoint_document(str(path))["all_corrected"])
 
     def test_a_deep_book_file_answers_409_and_keeps_non_depth_damage_separate(self):
         import app as app_module

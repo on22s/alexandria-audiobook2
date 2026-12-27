@@ -19,7 +19,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import core
+import review_checkpoint
 import review_script
+import review_source_order
+import speaker_dedupe
+from tests.refactor_patch_helpers import patch_family
 from routers import script
 
 APP = Path(__file__).resolve().parent.parent
@@ -166,10 +170,11 @@ class ReviewFailureStatusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             output = str(Path(tmp) / 'book.json')
             with ExitStack() as stack:
-                stack.enter_context(patch.object(
-                    review_script, 'atomic_json_write',
+                stack.enter_context(patch_family(
+                    (review_source_order, review_checkpoint, speaker_dedupe), 'atomic_json_write',
                     side_effect=OSError(errno.EXDEV, 'cross-device staged JSON publish')))
-                stack.enter_context(patch.object(review_script, 'record_failure'))
+                stack.enter_context(patch_family(
+                    (review_script, review_source_order, review_checkpoint, speaker_dedupe), 'record_failure'))
                 with self.assertRaises(OSError) as refused:
                     review_script.save_checkpoint(
                         output, 1, 2, 10, 5, [{'text': 'synthetic progress'}],
