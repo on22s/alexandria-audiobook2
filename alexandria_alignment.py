@@ -4,7 +4,7 @@ Alexandria alignment primitives — shared by alexandria_compare.py (post-hoc
 review/correction) and alexandria_preparer_rocm_compatible.py (source-guided
 chunk preparation).
 
-This module owns:
+This module and the five nanahoshi_* modules it imports own:
   • source loaders (EPUB / TXT) plus OCR/diacritic cleanups applied at load
   • the per-book proper-noun lexicon used to relax boundary thresholds for
     character names and recurring story-specific terms
