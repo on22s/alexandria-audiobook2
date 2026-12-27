@@ -5,12 +5,13 @@ import unittest
 
 from hypothesis import example, given, strategies as st
 
+import linia_sentence_boundaries as lsb
 import qwen_align as qa
 from tests import hypothesis_profile
 
 
-_REF_RANK_FINITE_PAST = re.compile(rf"(?:[a-z]*[aeiouy][a-z]*ed|{qa._RANK_IRREGULAR_PAST})\b")
-_REF_RANK_FINITE_PAST_I = re.compile(rf"(?:[a-z]*[aeiouy][a-z]*ed|{qa._RANK_IRREGULAR_PAST})\b", re.I)
+_REF_RANK_FINITE_PAST = re.compile(rf"(?:[a-z]*[aeiouy][a-z]*ed|{lsb._RANK_IRREGULAR_PAST})\b")
+_REF_RANK_FINITE_PAST_I = re.compile(rf"(?:[a-z]*[aeiouy][a-z]*ed|{lsb._RANK_IRREGULAR_PAST})\b", re.I)
 
 
 def _ref_split_sentences(text, *, accept_ambiguous_starts=False,
@@ -46,10 +47,10 @@ def _ref_split_sentences(text, *, accept_ambiguous_starts=False,
         while end < length and text[end] in qa.CLOSERS:
             end += 1
         if (char == "."
-                and qa._is_abbreviation(text, index, additional_abbreviations, rank_boundary_policy)
-                and not qa._is_terminal_acronym(text, index, end)
+                and lsb._is_abbreviation(text, index, additional_abbreviations, rank_boundary_policy)
+                and not lsb._is_terminal_acronym(text, index, end)
                 and not (accept_ambiguous_starts
-                         and qa._is_confident_tts_sentence_start(
+                         and lsb._is_confident_tts_sentence_start(
                              text, index, end, accept_terminal_abbreviations, explicit_stop))):
             index = end
             continue
@@ -163,8 +164,8 @@ class QwenAlignParityPropertyTests(unittest.TestCase):
     @example(word="\u017faed")
     @example(word="\u0130ed")
     def test_rank_finite_past_matches_reference_regex(self, word):
-        new_rx = re.compile(qa._RANK_FINITE_PAST)
-        new_rx_i = re.compile(qa._RANK_FINITE_PAST, re.I)
+        new_rx = re.compile(lsb._RANK_FINITE_PAST)
+        new_rx_i = re.compile(lsb._RANK_FINITE_PAST, re.I)
         old_m = _REF_RANK_FINITE_PAST.match(word)
         new_m = new_rx.match(word)
         self.assertEqual(

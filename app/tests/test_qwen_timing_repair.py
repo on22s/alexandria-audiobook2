@@ -431,11 +431,17 @@ class CancellationAndIdentityTests(unittest.TestCase):
         import hashlib
         digest = qr.get_qwen_code_digest()
         self.assertEqual(64, len(digest))
-        worker = Path(qr.__file__).resolve().parent / "qwen_align_worker.py"
-        decoder = Path(qr.__file__).resolve().parent / "qwen_score_decoder.py"
-        core = Path(qr.__file__).resolve().parent / "qwen_align.py"
+        here = Path(qr.__file__).resolve().parent
+        paths = (
+            here / "qwen_align_worker.py",
+            here / "qwen_score_decoder.py",
+            here / "qwen_align.py",
+            here / "linia_align_core.py",
+            here / "linia_sentence_boundaries.py",
+            here / "linia_token_windows.py",
+        )
         expected = hashlib.sha256()
-        for path in (worker, decoder, core):
+        for path in paths:
             expected.update(path.name.encode("utf-8"))
             expected.update(b"\x00")
             expected.update(path.read_bytes())

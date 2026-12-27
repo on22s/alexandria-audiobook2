@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import linia_token_windows
 import qwen_align as qa
 import qwen_runtime as qr
 from tests.test_readalong_qwen import _CaptureTasks, _FixtureMixin
@@ -604,7 +605,7 @@ class FinalPunctuationPlannerTests(unittest.TestCase):
 
         # A C-level list copy at each lookup costs no extra Python comparisons.
         import bisect
-        with patch.object(qa, 'enumerate', enumerate_indexes, create=True), \
+        with patch.object(linia_token_windows, 'enumerate', enumerate_indexes, create=True), \
                 patch.object(bisect, 'bisect_left', wraps=bisect.bisect_left) as lookup:
             windows = qa.get_aligner_windows(60.0, sentences, text=text)
         self.assertGreater(lookup.call_count, 1)
@@ -637,7 +638,7 @@ class FinalPunctuationPlannerTests(unittest.TestCase):
                 return local
 
             def tracer(frame, event, arg):
-                if frame.f_code.co_filename != qa.__file__:
+                if frame.f_code.co_filename != linia_token_windows.__file__:
                     return None
                 frame.f_trace_opcodes = True
                 return local
