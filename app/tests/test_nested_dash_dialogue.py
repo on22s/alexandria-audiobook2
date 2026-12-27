@@ -300,7 +300,9 @@ class DashTurnEvidenceTests(unittest.TestCase):
         for lead, quoted, tail in (("It is written 東京 ", "とうきょう.", ""),
                                    ("You write it 東京 (", "とうきょう", ")."),
                                    ("My name is 山田 ", "山", " 太郎."),
-                                   ("I copied 제목 e-mail: ", "안녕.", "")):
+                                   ("I copied 제목 e-mail: ", "안녕.", ""),
+                                   ("We copied 제목 app store: ", "안녕.", ""),
+                                   ("I copied 제목: ", "안녕.", "")):
             line = f"{lead}“{quoted}”{tail}"
             source = f"— {line}"
             with self.subTest(source=source):
@@ -793,8 +795,12 @@ class ReplyRangeTests(unittest.TestCase):
         for speech in ("“The Gate,” act fast.", "“The Gate,” book a room.", "“The Gate,” line up now."):
             with self.subTest(not_credit=speech):
                 line = f"— {speech}"
-                nested = [(line.index("“"), line.index("”"))]
+                nested = [(line.index("“"), line.index("”") + 1)]
                 self.assertFalse(pq._is_credit_line(line, 1, len(line), nested))
+        source = "Nobody spoke.\n— “Emma,” 1815.\nIt was cold."
+        start = source.index("—") + 1
+        end = source.index("\n", start)
+        self.assertTrue(pq._is_credit_line(source, start, end, [(source.index("“"), source.index("”") + 1)]))
 
     @given(st.sampled_from(("Jane Austen", "Mary Ann Evans", "Л. Н. Толстой", "Miguel de Cervantes",
                             "Gabriele d’Annunzio")),
@@ -846,6 +852,116 @@ class ReplyRangeTests(unittest.TestCase):
         self.assert_certified("밤이 왔다.\n— 제목 e-mail note: “Hello.”\n아무도 없었다.",
                               _rows(("N", "밤이 왔다.\n— 제목 e-mail note:"), ("S", "Hello."), ("N", "아무도 없었다.")),
                               _rows(("N", "밤이 왔다."), ("S", "제목 e-mail note: “Hello.”"), ("N", "아무도 없었다.")))
+
+    def test_a_credit_with_any_other_tail_is_left_to_the_reply(self):
+        for credit in ("— Shakespeare, “Hamlet,” III. i.", "— From “The Raven,” a poem by Edgar Allan Poe.",
+                       "— From “Leaves of Grass,” first published in 1855.",
+                       "— Yeats, “The Second Coming,” written in 1919.",
+                       "— Homer, “The Odyssey,” in the translation of Alexander Pope.",
+                       "— Hamlet, in “Hamlet,” Act III.",
+                       "— Homer, “The Iliad,” the end of book I in prose.",
+                       "— Shakespeare, “Hamlet,” act I scene i.",
+                       "— Preface to the second edition of “Lyrical Ballads,” William Wordsworth.",
+                       "— Chapter 3 of “War and Peace” by Leo Tolstoy.", "— Old song, “Greensleeves,” Verse Two.",
+                       "— from the last chapter of “Emma.”", "— Jane Austen, author of “Emma.”",
+                       "— the poem “Ozymandias,” by Percy Bysshe Shelley.",
+                       "— Пушкин, «Евгений Онегин», гл. I.", "— Из поэмы А. С. Пушкина «Медный всадник».",
+                       "— Cervantes, «Don Quijote», cap. I.", "— Aus „Faust“, einer Tragödie von Goethe.",
+                       "— The opening of “Emma,” 1815.", "— From a letter in “The Times,” 1905.",
+                       "— The first chapter of “Genesis,” 1:3.",
+                       "— The first chapter of “Beowulf” (anonymous).",
+                       "— From a letter in “Beowulf” (anonymous)."):
+            with self.subTest(credit=credit):
+                source = f"Nobody spoke.\n{credit}\nIt was cold."
+                truth = _rows(("N", "Nobody spoke."), ("N", credit), ("N", "It was cold."))
+                self.assertIsNone(tp.quote_regions_decision(
+                    "auto", source, tp.get_segment_analysis(source, _auto_params()))[0])
+                self.assertTrue(_passes_step_one(source, truth))
+                self.assertTrue(_resumes(source, truth, _auto_params(), "clean"))
+        for speech in ("Paul, “The Gate,” is it yours?", "Mary, “The Gate,” come and see.", "Paul, “The Gate,” I think.",
+                       "He said, “Go,” and left.", "de Gaulle said “Go.”", "Dear Paul said “Go.”"):
+            with self.subTest(speech=speech):
+                self.assertEqual(_rows(("S", speech)), pq.analyze_outer_quote_regions(f"— {speech}")["regions"])
+
+    @given(st.sampled_from(("Homer", "Old song", "Л. Н. Толстой", "Mark Twain (Samuel Clemens)")),
+           st.lists(st.sampled_from(("III", "i", "first", "published", "in", "1855", "гл", "cap", "the", "lines", "by")),
+                    min_size=1, max_size=5).map(" ".join))
+    @example("Shakespeare", "III. i")
+    @example("Old song", "Verse Two")
+    def test_a_name_and_a_title_without_a_clause_never_become_speech_without_a_reply(self, author, tail):
+        source = f"Nobody spoke.\n— {author}, “Emma,” {tail}.\nIt was cold."
+        truth = _rows(*(("N", line) for line in source.split("\n")))
+        self.assertIsNone(tp.quote_regions_decision("auto", source, tp.get_segment_analysis(source, _auto_params()))[0])
+        self.assertTrue(_passes_step_one(source, truth))
+        self.assertTrue(_resumes(source, truth, _auto_params(), "clean"))
+
+    @given(st.lists(st.sampled_from((
+        "엄마가 '빨리 와'라고 했어.", "'미안해'라고 전해 줘.", "답: '모른다'가 맞아.", "rock 'n' roll 좋아해.", "'Let it be' 틀어 줘.",
+        "妈妈说‘快来’。", "你说'好'就行。", "母が'早く来て'と言った。", "비가 온다.", "그럼 가자.")), min_size=2, max_size=4),
+        st.booleans())
+    @example(["rock 'n' roll 좋아해.", "엄마가 '빨리 와'라고 했어."], True)
+    @example(["妈妈说‘快来’。", "그럼 가자."], True)
+    @example(["비가 온다.", "'미안해'라고 전해 줘."], False)
+    def test_words_quoted_in_single_marks_never_turn_dash_dialogue_into_narration(self, turns, asks):
+        turns = ["안녕, 잘 지냈어?", *turns] if asks else turns
+        source = "\n".join(f"— {turn}" for turn in turns)
+        truth = _rows(*(("S", turn) for turn in turns))
+        rows = tp.quote_regions_decision("auto", source, tp.get_segment_analysis(source, _auto_params()))[0]
+        self.assertIn(rows, (truth, None))
+        self.assertTrue(_passes_step_one(source, truth))
+        for label in ("quote_presegmented", "clean"):
+            self.assertTrue(_resumes(source, truth, _auto_params(), label))
+
+    def test_a_question_without_marks_shows_that_dashes_open_speech(self):
+        lines = ["안녕, 잘 지냈어?", "엄마가 '빨리 와'라고 했어.", "그럼 가자."]
+        source = "\n".join(f"— {line}" for line in lines)
+        self.assert_certified(source, _rows(*(("S", line) for line in lines)), _rows(("N", source)))
+        lines = ["안녕, 잘 지냈어?", "'미안해'라고 전해 줘.", "그럼 가자."]
+        source = "\n".join(f"— {line}" for line in lines)
+        self.assert_certified(source, _rows(*(("S", line) for line in lines)), _rows(("N", source)))
+
+    def test_latin_words_before_a_word_of_saying_or_a_label_keep_the_pause_dash(self):
+        for lead, quote in (("——de Gaulle 说", "走吧。"), ("——Tom and Jerry 说:", "走吧。"),
+                            ("— e-mail 제목:", "Hello."), ("——tom：", "走吧。")):
+            source = f"{lead} “{quote}”"
+            self.assert_certified(source, _rows(("N", lead), ("S", quote)), _rows(("S", source.lstrip("— "))))
+        self.assertTrue(_passes_step_one("— eBay seller 김씨가 “가자.”", _rows(("N", "— eBay seller 김씨가"), ("S", "가자."))))
+
+    @given(st.sampled_from(("제목 e-mail note", "표지 back cover", "标题 help desk", "表紙 app store",
+                            "안내 Wi-Fi password", "e-mail 제목")),
+           st.sampled_from((":", "：")), st.sampled_from(("Hello.", "Привет.", "안녕.")))
+    @example("제목 e-mail note", ":", "Hello.")
+    @example("e-mail 제목", ":", "Hello.")
+    @example("안내 Wi-Fi password", ":", "Hello.")
+    def test_standalone_cjk_label_can_end_in_a_borrowed_phrase(self, label, colon, quotation):
+        source = f"— {label}{colon} “{quotation}”"
+        truth = _rows(("N", f"— {label}{colon}"), ("S", quotation))
+        inverted = _rows(("S", source[2:]))
+        self.assert_certified(source, truth, inverted)
+        for resolution in ("clean", "quote_presegmented"):
+            self.assertTrue(_resumes(source, truth, _auto_params(), resolution))
+            self.assertFalse(_resumes(source, inverted, _auto_params(), resolution))
+
+    @given(st.sampled_from((("‘", "’"), ("'", "'"))),
+           st.sampled_from((("Please wait", "라고 그녀가 말했다."), ("잠깐", "이라며 손을 흔들었다."),
+                            ("走吧", "他低声说。"), ("行こう", "と言った。"))))
+    @example(("‘", "’"), ("Please wait", "라고 그녀가 말했다."))
+    def test_single_quote_before_a_glued_cjk_tag_keeps_saved_speech(self, marks, speech):
+        quoted, tag = speech
+        before, after = "밤이 왔다.", "아무도 움직이지 않았다."
+        line = f"{marks[0]}{quoted}{marks[1]}{tag}"
+        source = f"{before}\n— {line}\n{after}"
+        saved = _rows(("N", before), ("S", line), ("N", after))
+        split = _rows(("N", f"{before}\n—"), ("S", quoted), ("N", f"{tag}\n{after}"))
+        narrated = _rows(("N", source))
+        analysis = tp.get_segment_analysis(source, _auto_params())
+        self.assertEqual((None, None), tp.quote_regions_decision("auto", source, analysis))
+        self.assertTrue(any(entry[2] for entry in analysis["reply_ranges"]))
+        self.assertTrue(_passes_step_one(source, split))
+        self.assertFalse(_passes_step_one(source, narrated))
+        for resolution in ("clean", "quote_presegmented"):
+            self.assertTrue(_resumes(source, saved, _auto_params(), resolution))
+            self.assertFalse(_resumes(source, narrated, _auto_params(), resolution))
 
     def test_an_apostrophe_does_not_turn_cjk_dash_dialogue_into_narration(self):
         for source, truth in (
