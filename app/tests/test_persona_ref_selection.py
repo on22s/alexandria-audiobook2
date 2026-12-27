@@ -81,31 +81,133 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
                 validation.validate_compiled_persona_payload(
                     {"description": "Calm voice.", "ref_text": fabricated}, [candidates[1]])
 
+    def assert_preview(self, script, expected, reply, *, speaker="ALICE", advanced=False, config=None):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from routers import voices
+
+        app = FastAPI()
+        app.include_router(voices.router)
+        with tempfile.TemporaryDirectory() as tmp, TestClient(app) as client:
+            book, saved = Path(tmp, "annotated_script.json"), Path(tmp, "voice_config.json")
+            book.write_text(json.dumps(script))
+            saved.write_text("{}")
+            engine = FakeEngine(tmp)
+            request = Mock(return_value={"description": "Bright voice.", **reply})
+
+            def schedule(tasks, task, runner, command, job):
+                self.assertEqual(advanced, "--advanced" in command)
+                tasks.add_task(run_main, tmp, command[3:], engine=engine, reply=request, config=config)
+
+            with patch.multiple(voices, SCRIPT_PATH=str(book), VOICE_CONFIG_PATH=str(saved),
+                                schedule_claimed_background_task=schedule, check_global_gpu_lock=Mock(),
+                                process_state={"persona": {}}, project_manager=Mock(engine=None)), \
+                 patch.object(personas, "_discover_batch_characters", return_value=[]):
+                response = client.post("/api/generate_personas", json={"speaker": speaker, "advanced": advanced})
+            self.assertEqual(200, response.status_code, response.text)
+            voice = json.loads(saved.read_text())[speaker]
+            self.assertEqual(([expected], expected), (engine.texts, voice["ref_text"]))
+            preview = Path(tmp, voice["ref_audio"])
+            self.assertEqual(b"RIFF", preview.read_bytes())
+            self.assertEqual(expected, json.loads(preview.with_name("meta.json").read_text())["ref_text"])
+            build_prompt, evidence = request.call_args.args[3:5]
+            return build_prompt(evidence)
+
     def test_basic_generation_uses_numbered_ref_choice_without_copying_text(self):
+        first, second = "Bring the second lantern before the wind rises.", "Keep the gate shut until I return."
         script = [{"speaker": "NARRATOR", "text": "The quiet hall waited for the morning."},
-                  {"speaker": "ALICE", "text": "Bring the second lantern before the wind rises."},
-                  {"speaker": "ALICE", "text": "Keep the gate shut until I return."}]
-        seen = {}
-        for given in ({"description": "Bright voice.", "ref_choice": 2},
-                      {"description": "Bright voice.", "ref_choice": "2", "ref_text": "Drifted words."}):
-            with self.subTest(given=given), tempfile.TemporaryDirectory() as tmp:
-                Path(tmp, "annotated_script.json").write_text(json.dumps(script))
-                Path(tmp, "voice_config.json").write_text("{}")
-                engine = FakeEngine(tmp)
+                  {"speaker": "ALICE", "text": first}, {"speaker": "ALICE", "text": second}]
+        for reply in ({"ref_choice": 2}, {"ref_choice": "2", "ref_text": "Drifted words."}):
+            prompt = self.assert_preview(script, second, reply)
+            self.assertIn("1. " + first, prompt)
+            self.assertIn("2. " + second, prompt)
 
-                def reply(client, model, system, build_prompt, evidence, params, label,
-                          _given=given):
-                    prompt = build_prompt(evidence)
-                    seen["prompt"] = prompt
-                    return _given
+    def test_second_passage_cut_between_spaces_survives_preview_and_save(self):
+        selected = "Bring the  other lantern"
+        lines = ["Keep the gate shut.", selected + "  afterwards"]
+        config = {"tts": {"design_text_max_chars": len(selected) + 2}}
+        script = [{"speaker": "ALICE", "text": line} for line in lines]
+        for advanced in (False, True):
+            for reply in ({"ref_choice": 2}, {"ref_text": selected}):
+                with self.subTest(advanced=advanced, reply=reply):
+                    self.assert_preview(script, selected, reply, advanced=advanced, config=config)
 
-                run_main(tmp, ["--speaker", "ALICE"], engine=engine, reply=reply)
-                selected = "Keep the gate shut until I return."
-                self.assertEqual(engine.texts, [selected])
-                self.assertIn("1. Bring the second lantern before the wind rises.", seen["prompt"])
-                self.assertIn("2. Keep the gate shut until I return.", seen["prompt"])
-                saved = json.loads(Path(tmp, "voice_config.json").read_text())["ALICE"]
-                self.assertEqual(saved["ref_text"], selected)
+    def test_copied_passages_obey_the_spoken_limit_in_both_modes(self):
+        wide = "灯" * 216
+        self.assertEqual([wide], validation.get_selectable_design_texts([wide]))
+        for advanced in (False, True):
+            self.assert_preview([{"speaker": "ALICE", "text": wide}], wide[:125], {"ref_text": wide}, advanced=advanced)
+
+    def test_numbered_preview_keeps_the_passage_with_reordered_combining_marks(self):
+        passage = "Hi " + "灯" * 124 + "l\u0304\u0323"
+        script = [{"speaker": "ALICE", "text": passage + " carry the lantern home."}]
+        config = {"tts": {"design_text_max_chars": len(passage) + 2}}
+        for advanced in (False, True):
+            with self.subTest(advanced=advanced):
+                self.assert_preview(script, passage, {"ref_choice": 1}, advanced=advanced, config=config)
+
+    def test_preview_keeps_sentence_context_when_a_cut_backs_up_over_a_mark(self):
+        name = "Please wait. Follow Mr.E\u0301mile"
+        for line, cap, expected in ((name, 24, "Please wait."),
+                                    (name, 23, "Please wait. Follow Mr."),
+                                    ("Stay close. Take route 3.1\u0301 until the bend.", 26, "Stay close.")):
+            script = [{"speaker": "ALICE", "text": line}]
+            config = {"tts": {"design_text_max_chars": cap}}
+            for advanced in (False, True):
+                with self.subTest(cap=cap, advanced=advanced):
+                    self.assert_preview(script, expected, {"ref_choice": 1}, advanced=advanced, config=config)
+
+    def test_numbered_preview_keeps_sentence_before_closing_quote_at_cap(self):
+        for advanced in (False, True):
+            for opener, closer in (('"', '"'), ("“", "”"), ("'", "'")):
+                with self.subTest(advanced=advanced, closer=closer):
+                    passage = f"Wait. The keeper told me, {opener}Bring both lanterns to the back gate!"
+                    script = [{"speaker": "ALICE", "text": passage + closer + " Then she hurried home."}]
+                    config = {"tts": {"design_text_max_chars": len(passage)}}
+                    self.assert_preview(script, passage, {"ref_choice": 1}, advanced=advanced, config=config)
+
+    def test_empty_cut_preserves_saved_voice_and_allows_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = {"ALICE": {"description": "Calm voice.", "ref_text": "Saved line."}}
+            Path(tmp, "annotated_script.json").write_text(json.dumps([{"speaker": "ALICE", "text": "a\u0304\u0323"}]))
+            voices = Path(tmp, "voice_config.json")
+            voices.write_text(json.dumps(saved))
+            engine, reply = FakeEngine(tmp), Mock(return_value={"description": "Bright.", "ref_text": "Invented."})
+            config = {"tts": {"design_text_max_chars": 2}}
+            with patch.object(personas, "print", create=True) as log, self.assertRaisesRegex(RuntimeError, "ALICE"):
+                run_main(tmp, ["--speaker", "ALICE"], engine=engine, config=config, reply=reply)
+            log.assert_any_call("No usable reference passage for ALICE within the design limits.")
+            self.assertNotIn("Unhandled error", str(log.call_args_list))
+            reply.assert_not_called()
+            self.assertEqual([], engine.texts)
+            self.assertEqual(saved, json.loads(voices.read_text()))
+            run_main(tmp, ["--speaker", "ALICE", "--recovered-speaker", "ALICE"], engine=engine, config=config)
+            self.assertEqual(["Saved line."], engine.texts)
+
+    def test_preview_keeps_the_sentence_when_the_cap_splits_terminal_punctuation(self):
+        cases = (
+            ("Wait. The keeper asked, “Did you bring both lanterns to the gate?", "!” She looked outside."),
+            ("等一下。你刚才说要把两盏灯都带到门口?", "……我没听清。"),
+            ("等一下。你刚才说要把两盏灯都带到门口!", "我没听清。"),
+            ("等一下。Please wait.", "我马上回来。"),
+        )
+        for passage, following in cases:
+            script = [{"speaker": "ALICE", "text": passage + following}]
+            config = {"tts": {"design_text_max_chars": len(passage)}}
+            for advanced in (False, True):
+                with self.subTest(passage=passage, advanced=advanced):
+                    self.assert_preview(script, passage, {"ref_choice": 1}, advanced=advanced, config=config)
+
+    def test_preview_keeps_a_latin_title_with_its_name_at_a_script_boundary(self):
+        for passage, tail, cap in (
+            ("等一下。", "请找Mr.李帮忙。", 11),
+            ("Wait.", " Ask Mr.Ｓｍｉｔｈ for help.", 14),
+        ):
+            script = [{"speaker": "ALICE", "text": passage + tail}]
+            config = {"tts": {"design_text_max_chars": cap}}
+            for advanced in (False, True):
+                with self.subTest(tail=tail, advanced=advanced):
+                    self.assert_preview(script, passage, {"ref_choice": 1}, advanced=advanced, config=config)
 
     def test_request_persona_with_evidence_resolves_build_prompt_ref_candidates(self):
         def build_prompt(parts):
@@ -129,16 +231,9 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
                   {"speaker": "BOB", "text": "Keep the gate shut until I return. " * 4}]
         config = {"tts": {"design_text_min_chars": 5, "design_text_max_chars": 60}}
         for speaker, expected in (("ALICE", narration), ("BOB", "Keep the gate shut until I return.")):
-            for advanced in ([], ["--advanced"]):
-                with self.subTest(speaker=speaker, advanced=advanced), tempfile.TemporaryDirectory() as tmp:
-                    Path(tmp, "annotated_script.json").write_text(json.dumps(script))
-                    Path(tmp, "voice_config.json").write_text("{}")
-                    engine = FakeEngine(tmp)
-                    with patch.object(personas, "_discover_batch_characters", return_value=[]):
-                        run_main(tmp, ["--speaker", speaker, *advanced], engine=engine, config=config,
-                                 reply=lambda *args, **kwargs: (
-                                     {"description": "Bright voice.", "ref_choice": 1}))
-                    self.assertEqual(engine.texts, [expected])
+            for advanced in (False, True):
+                self.assert_preview(script, expected, {"ref_choice": 1},
+                                    speaker=speaker, advanced=advanced, config=config)
 
     def ask_basic(self, lines, context_length, payload, template=None):
         """Run the real basic request; only the LLM transport is faked. -> (result, prompts)"""
@@ -323,34 +418,14 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
         script = [{"speaker": "ALICE", "text": "Okay"},
                   {"speaker": "ALICE", "text": "Bring the second lantern before the wind rises."}]
         joined = "Okay Bring the second lantern before the wind rises."
-        with tempfile.TemporaryDirectory() as tmp:
-            Path(tmp, "annotated_script.json").write_text(json.dumps(script))
-            Path(tmp, "voice_config.json").write_text("{}")
-            engine = FakeEngine(tmp)
-            run_main(tmp, ["--speaker", "ALICE"], engine=engine,
-                     reply=lambda *args, **kwargs: {"description": "Bright voice.", "ref_text": joined})
-            self.assertEqual(engine.texts, [joined])
-            saved = json.loads(Path(tmp, "voice_config.json").read_text())["ALICE"]
-            self.assertEqual(saved["ref_text"], joined)
+        self.assert_preview(script, joined, {"ref_text": joined})
 
     def test_basic_generation_uses_clean_narration_when_dialogue_is_too_short(self):
         narration = "The quiet road curved through the valley before sunrise."
-        script = [{"speaker": "NARRATOR", "text": narration},
-                  {"speaker": "ALICE", "text": "Hi."}]
-        seen = {}
-
-        def reply(client, model, system, build_prompt, evidence, params, label):
-            seen["prompt"] = build_prompt(evidence)
-            return {"description": "Bright voice.", "ref_choice": 1}
-
-        with tempfile.TemporaryDirectory() as tmp:
-            Path(tmp, "annotated_script.json").write_text(json.dumps(script))
-            Path(tmp, "voice_config.json").write_text("{}")
-            engine = FakeEngine(tmp)
-            run_main(tmp, ["--speaker", "ALICE"], engine=engine, reply=reply)
-            self.assertIn("1. " + narration, seen["prompt"])
-            self.assertIn("Character lines:\nHi.\n", seen["prompt"])
-            self.assertEqual(engine.texts, [narration])
+        script = [{"speaker": "NARRATOR", "text": narration}, {"speaker": "ALICE", "text": "Hi."}]
+        prompt = self.assert_preview(script, narration, {"ref_choice": 1})
+        self.assertIn("1. " + narration, prompt)
+        self.assertIn("Character lines:\nHi.\n", prompt)
 
     def compile(self, sample_lines, reply, narration_lines=None, context_length=None):
         seen = {}
@@ -472,10 +547,9 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
                     self.assertLessEqual(validation.get_spoken_length(text), validation.REF_TEXT_MAX_CHARS)
                     self.assertLessEqual(len(text), 110)
         speech = "灯笼在门边亮着。" * 40
-        for text in validation.get_ref_choice_candidates([speech]):
-            self.assertLessEqual(validation.get_spoken_length(text), validation.DESIGN_TEXT_MAX_CHARS)
-            self.assertLess(len(text), 140)
-            self.assertTrue(speech.startswith(text) and text.endswith("。"))
+        self.assertEqual(["灯笼在门边亮着。" * 17], validation.get_ref_choice_candidates([speech]))
+        latin = "The lantern burns by the gate. "
+        self.assertEqual([(latin * 16).rstrip()], validation.get_ref_choice_candidates([latin * 40]))
         # Two 60-character lines would speak past the target, so they stay apart.
         apart = ["灯笼在门边亮着呀，" * 6 + "快来看看。", "今晚别出门好不好，" * 6 + "听话好吗。"]
         self.assertCountEqual(apart, validation.get_ref_choice_candidates(apart))
@@ -483,7 +557,87 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
         long_range = validation.get_ref_choice_candidates(books["Chinese"], 120, 500)
         self.assertEqual(12, len(long_range))
         self.assertTrue(all(120 <= len(text) <= 140 for text in long_range), [len(text) for text in long_range])
-        self.assertGreaterEqual(len(validation.get_ref_choice_candidates([speech], 200, 500)[0]), 192)
+        self.assertEqual([speech[:len("灯笼在门边亮着。") * 17]],
+                         validation.get_ref_choice_candidates([speech], 200, 500))
+
+    def test_character_minimum_does_not_override_the_spoken_budget(self):
+        self.assertEqual(["灯" * 125], validation.get_ref_choice_candidates(["灯" * 200], 126, 500))
+        self.assertEqual(["灯" * 75], validation.get_ref_choice_candidates(["灯" * 75, "光" * 75], 120, 500))
+
+    def test_spoken_cut_does_not_turn_a_decimal_point_into_a_sentence_end(self):
+        first = "Please wait."
+        prefix = first + " " + "灯" * 121 + "x3."
+        decimal = prefix + "14" + "灯" * 500
+        self.assertEqual(500, validation.get_spoken_length(prefix))
+        self.assertEqual([first], validation.get_ref_choice_candidates([decimal]))
+        self.assertEqual([prefix], validation.get_ref_choice_candidates([prefix + " " + "灯" * 500]))
+        self.assertEqual([prefix], validation.get_ref_choice_candidates([decimal], max_chars=len(prefix)))
+
+    def test_spoken_budget_uses_original_offsets_and_the_last_fitting_prefix(self):
+        self.assertEqual(500, validation.DESIGN_TEXT_MAX_CHARS)
+        kana = unicodedata.normalize("NFD", "ガ")
+        stem = "灯" * 124 + "abc"
+        marked = stem + "l\u0304\u0323"
+        jamo = "\u1100\u1161\u11a8"
+        for line, high, expected in (("灯" * 216 + "。" * 284, 500, "灯" * 125), ("灯" * 150, 80, "灯" * 80),
+                                     ("灯" * 126, 125, "灯" * 125),
+                                     ("灯" * 124 + "a\u0301bcdxx", 500, "灯" * 124 + "a\u0301bcd"),
+                                     ("灯" * 150, 140, "灯" * 125), (kana * 150, 500, kana * 125),
+                                     (marked, 128, stem), (marked, 129, stem), (marked + "x", 131, marked),
+                                     ("灯" * 124 + jamo + "x", 500, "灯" * 124 + jamo),
+                                     ("灯" + "\u0304" * 499, 500, ""),
+                                     ("Hi. " + "灯" * 124 + " ", 500, "Hi. " + "灯" * 124),
+                                     ("The " + "한" * 124 + "  next", 500, "The " + "한" * 124)):
+            self.assertEqual(expected, validation._get_bounded_passage(line, high))
+        self.assertEqual("", validation._get_bounded_passage("", 500))
+
+    def test_hard_cuts_keep_whole_letters_and_trim_trailing_whitespace(self):
+        cut = validation.get_bounded_sample
+        self.assertEqual("Go", cut("Go  ", 4))
+        self.assertEqual("Go now", cut("Go now  faster", 8))
+        self.assertEqual("Go now", cut("Go now  faster", 11))
+        self.assertEqual("", cut("abc", -1))
+        self.assertEqual("Wait.", cut("Wait. Go! Next", 9))
+        self.assertEqual("Bring both lamps!", cut('Bring both lamps!"', 17))
+        self.assertEqual("Wait.", cut("Wait. Go! Next", 8, latest_boundary=True))
+        self.assertEqual("Wait.", cut("Wait. Go!”again", 11, latest_boundary=True))
+        self.assertEqual("Wait.", cut("Wait. Go!'again", 11, latest_boundary=True))
+        self.assertEqual("先看。", cut("先看。然后", 3))
+        self.assertEqual("先看。", cut("先看。「再来！」然后", 7))
+        self.assertEqual("先看。「再来！", cut("先看。「再来！」然后", 7, latest_boundary=True))
+        self.assertEqual("先看。「再来！」", cut("先看。「再来！」然后", 8, latest_boundary=True))
+        self.assertEqual("Wait. Go!", cut("Wait. Go! Next", 9, latest_boundary=True))
+        for mark in ("\u0301", "\u093e", "\u20dd"):
+            for cap in (3, 4):
+                self.assertEqual("ab", cut("abc" + mark + mark + "d", cap))
+        self.assertEqual([], validation.get_reference_samples({"sample_lines": ["a\u0301"]}, 1))
+        self.assertEqual([], validation.get_design_text_candidates(["a\u0301"], 1, 1))
+
+    def test_sentence_closers_at_the_character_limit(self):
+        # The original prefix matcher kept a terminator at the cap for every closer.
+        cut = validation.get_bounded_sample
+        closers = [chr(i) for i in range(0x110000) if unicodedata.category(chr(i)) in {"Pe", "Pf", "Pi", "Ps"}]
+        closers.extend("\"'＂＇>﹥＞′″\x60⸀⸁⸆⸇⸈⸋")
+        # Quote ornaments and the Unicode 14 brackets missing from Python 3.10's data.
+        for first, last in ((0x275B, 0x2760), (0x1F676, 0x1F678), (0x2E55, 0x2E5C)):
+            closers.extend(map(chr, range(first, last + 1)))
+        for terminal in ".!?。！？":
+            passage = "Wait. Bring both lamps" + terminal
+            for closer in closers:
+                self.assertEqual(passage, cut(passage + closer + " Next.", len(passage), True), repr(closer))
+        self.assertEqual("先看。”", cut("先看。”“再来！”", 5))
+
+    def test_target_and_short_groups_fill_in_book_order(self):
+        target, short = "灯" * 65, "灯" * 64 + "。。。"
+        self.assertEqual([target, short], validation.get_ref_choice_candidates([short, target]))
+        clean, brief = [c * 270 for c in "ZCA"], [c * 180 for c in "ZCA"]
+        hard, codes = [s + "7" for s in clean], [s + "7" for s in brief]
+        self.assertEqual(clean + brief + hard + codes,
+                         validation.get_ref_choice_candidates(codes + hard + brief + clean))
+        for tag in ("", "7"):
+            first, second, last = "Z" * 130 + tag, "A" * 129 + tag, "B" * 270 + tag
+            self.assertEqual([first + " " + second, last],
+                             validation.get_ref_choice_candidates([first, second, last], max_candidates=2))
 
     def test_spoken_length_uses_the_weights_of_the_audio_duration_checks(self):
         for text, length in (("Hello there.", 12), ("Мы выходим.", 11), ("世界", 8), ("かな", 8),
@@ -677,6 +831,39 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
 
 
 class PersonaRefCandidateRules(unittest.TestCase):
+    @given(st.sampled_from(("?!", "!?", "...")), st.integers(0, 2))
+    @example("?!", 0)
+    @example("...", 1)
+    def test_cap_inside_a_sentence_ending_preserves_the_fitting_prefix(self, ending, offset):
+        stem = "Wait. Bring both lanterns to the gate"
+        cap = len(stem) + 1 + offset % len(ending)
+        passage = stem + ending
+        self.assertEqual(passage[:cap], validation.get_bounded_sample(
+            passage + " The keeper left.", cap, latest_boundary=True))
+
+    @given(st.sampled_from(('"', "’", "”")), st.sampled_from(".!?"),
+           st.sampled_from(("", "  The keeper left.", "\tThe keeper left.")), st.booleans())
+    @example("”", "!", "  The keeper left.", False)
+    @example('"', ".", "", False)
+    def test_closing_quote_at_cap_preserves_the_sentence(self, closer, terminal, tail, include_closer):
+        passage = f"Wait. The keeper told me to carry the lantern to the gate{terminal}"
+        source = passage + closer + tail
+        expected = passage + closer if include_closer else passage
+        self.assertEqual(expected, validation.get_bounded_sample(source, len(expected), latest_boundary=True))
+
+    @given(st.sampled_from("lLrR"), st.sampled_from(("\u0304\u0323", "\u0323\u0304", "\u0304\u0323\u0301")),
+           st.sampled_from((" ", "  ", "\t", "\u00a0")), st.integers(0, 12))
+    @example("l", "\u0304\u0323", " ", 0)
+    @example("l", "\u0304\u0323", " ", 2)
+    @example("l", "\u0323\u0304", "\t", 2)
+    def test_spoken_budget_keeps_the_whole_combining_sequence(self, letter, marks, gap, extra):
+        intro = "H " if len(marks) == 3 else "Hi "
+        passage = intro + "灯" * 124 + letter + marks
+        line = passage + gap + "carry the lantern home."
+        limit = len(passage) + extra
+        self.assertEqual(500, validation.get_spoken_length(passage))
+        self.assertEqual(passage, validation._get_bounded_passage(line, limit))
+
     @given(
         st.lists(st.sampled_from([
             "Hi.", "No.", "Room 42 is upstairs.", "Keep the gate shut until I return.",
@@ -704,11 +891,11 @@ class PersonaRefCandidateRules(unittest.TestCase):
         self.assertLessEqual(len(candidates), validation.REF_CANDIDATES_MAX)
         self.assertEqual(len(candidates), len(set(candidates)))
         self.assertEqual(bool(candidates), any(line.strip() for line in lines))
-        pieces = [validation._get_bounded_passage(line.strip(), low, high)
+        pieces = [validation._get_bounded_passage(line.strip(), high)
                   for line in lines if line.strip()]
         for number, text in enumerate(candidates, 1):
             self.assertLessEqual(len(text), high)
-            self.assertLessEqual(validation.get_spoken_length(text), max(500, 4 * low))
+            self.assertLessEqual(validation.get_spoken_length(text), 500)
             chosen = validation.validate_persona_payload(
                 {"description": "Calm voice.", "ref_choice": number}, ref_candidates=candidates)
             self.assertEqual(chosen["ref_text"], text.strip())

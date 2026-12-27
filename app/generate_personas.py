@@ -17,7 +17,9 @@ import shutil
 import tempfile
 import hashlib
 from contextlib import nullcontext, suppress
+from decimal import Decimal
 from functools import partial
+from math import isfinite
 from book_state_transaction import (ensure_book_state, get_book_snapshot,
                                     require_book_snapshot_current, get_book_snapshot_token)
 from config_settings import load_app_config, get_llm_retry_delay_settings
@@ -1398,6 +1400,8 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
         try:
             best_path, ref_check, _reports = persona_ref_check.trim_and_select_best_reference_take(
                 candidate_paths, ref_text, root, language=getattr(engine, "_language", None))
+            if ref_check["status"] == "review" and not isfinite(ref_check["score"]):
+                ref_check = {"version": 1, "status": "unavailable", "reason": "Non-finite match score"}
         except (OSError, ValueError, TypeError, KeyError, RuntimeError, ImportError) as error:
             best_path = candidate_paths[0]
             ref_check = {"version": 1, "status": "unavailable",
@@ -1432,7 +1436,8 @@ def _save_generated_preview(root, engine, voice_config, speaker, description, re
 
     print(f"Persona generated and preview saved for {speaker}: {get_safe_file_name(dest_path)}")
     if ref_check["status"] == "review":
-        percent = int(ref_check["score"] * 100)
+        score = Decimal(str(ref_check["score"]))
+        percent = int(min(1, max(0, score)) * 100)
         print(f"Check the voice preview for {speaker}: speech recognition matched only "
               f"{percent}% of its text. Listen to it, and generate the voice "
               "again if words are wrong or missing.")
@@ -1664,7 +1669,8 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
         # Only lines inside the Voice Design length range may become ref_text (#1232).
         min_chars = design_text_range[0]
         source_reference_lines = get_reference_samples(selected, max_chars=sys.maxsize)
-        reference_samples = get_design_text_candidates(source_reference_lines, *design_text_range)
+        reference_samples = get_design_text_candidates(
+            source_reference_lines, *design_text_range, spoken_limit=True)
         ref_choice_candidates = get_ref_choice_candidates(
             source_reference_lines, *design_text_range, narration_lines=narration_lines)
         if not ref_choice_candidates or (not source_samples and not narration_lines):
@@ -2839,6 +2845,8 @@ def main():
             ref_candidates = get_ref_choice_candidates(
                 lines, *args.design_text_range,
                 narration_lines=_collect_ref_narration(script, speaker))
+            candidates = get_design_text_candidates(lines, *args.design_text_range, spoken_limit=True)
+            allowed_ref_texts = set(candidates) | set(ref_candidates)
 
             user_prompt = persona_user.format(
                 speaker=speaker,
@@ -2857,6 +2865,10 @@ def main():
                 parsed = get_recovered_persona(voice_config[speaker], args.age_group)
                 voice_config[speaker] = parsed
                 print(f"Using recovered persona for {speaker}; skipping the LLM request.")
+            elif not allowed_ref_texts:
+                print(f"No usable reference passage for {speaker} within the design limits.")
+                failures.append(speaker)
+                continue
             else:
                 params = _persona_params(messages[0]["content"], lm_status.get("context_length"),
                                          llm_cfg, 400, 0.3)
@@ -2886,9 +2898,7 @@ def main():
             # The design text must be one of the character's own lines inside
             # the Voice Design length range (#1232), or one of the numbered
             # candidate passages. A recovered persona keeps the user's text.
-            candidates = get_design_text_candidates(lines, *args.design_text_range)
-            allowed_ref_texts = set(candidates) | set(ref_candidates)
-            if not recovered and allowed_ref_texts and ref_text not in allowed_ref_texts:
+            if not recovered and ref_text not in allowed_ref_texts:
                 ref_text = ref_candidates[0] if ref_candidates else candidates[0]
             if not ref_text:
                 ref_text = pick_ref_text(lines, args.design_text_range)
