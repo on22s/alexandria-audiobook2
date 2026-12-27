@@ -1,4 +1,5 @@
 """Step 1 keeps quoted words inside a dash turn and defers interrupted guillemets."""
+import itertools
 import re
 import time
 import unittest
@@ -998,7 +999,7 @@ class ReplyRangeTests(unittest.TestCase):
                 else _rows(("S", speech), ("N", f"{tag}{gap}The lantern fell.")))
         params = _llm_params() if mode == "llm" else _auto_params()
         if mode == "lexical":
-            params.three_pass_segmentation = "lexical"
+            params.segmentation = "lexical"
         labels = []
         if mode == "llm":
             self.assertEqual(rows, tp.segment_chunk_adaptively(
@@ -1017,11 +1018,95 @@ class ReplyRangeTests(unittest.TestCase):
         else:
             analysis = tp.get_segment_analysis(source, params)
             self.assertTrue(pq.get_segment_chunk_quality(source, rows, analysis, params)["passed"], (mode, source, rows))
-            # Auto/Lexical base saves keep the leading dash row (`keep=True`); `keep=False` drops it (LLM-only).
+            # The marks settle these turns, so an Auto or Lexical save has their rows, with the leading dash.
             if keep:
                 self.assertTrue(pq.is_completed_prefix_matching(
                     rows, [source], 1, auto_quote_roles=tp.get_segment_auto_quote_policy(params),
                     segment_controls=params, quote_resolutions=["clean"]))
+
+    def _check_saves(self, chunks, rows, params, label, admitted):
+        """The router's verdict on one completed chunk, with and without the saved row counts."""
+        from fastapi import HTTPException
+        from routers import script
+
+        records = [{"text": chunk} for chunk in chunks]
+        done = len(rows)
+        spec = dict(chunk_digests=tp.get_segment_chunk_digests(records), params=vars(params),
+                    **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+        checkpoint = dict(stage="segment", chunks_done=done, segmented=[row for part in rows for row in part],
+                          resolutions=[label, *["clean"] * (done - 1)])
+        for counts in ({}, {"segment_chunk_counts": [len(part) for part in rows]}):
+            with self.subTest(chunk=chunks[0], rows=rows[0], label=label, counts=counts):
+                if admitted:
+                    self.assertIsNone(script._get_verified_checkpoint_cut({**checkpoint, **counts}, records, spec))
+                    continue
+                with self.assertRaises(HTTPException) as error:
+                    script._get_verified_checkpoint_cut({**checkpoint, **counts}, records, spec)
+                self.assertEqual(409, error.exception.status_code)
+
+    @given(st.sampled_from(("—", "–", "——", "———", "––", "– —")), st.sampled_from(("{d}", " {d} ", " {d}")),
+           st.sampled_from((("«Иди»", ",", "сказал он."), ("«Vete»", "", "dijo Ana."), ("“Go”", "", "said Tom."),
+                            ("„Geh“", ",", "sagte Paul."))),
+           st.sampled_from(("", "\nThe lantern fell.")), st.sampled_from(("clean", "compact", "adaptive_split")))
+    @example("—", " {d} ", ("«Иди»", ",", "сказал он."), "", "clean")
+    @example("—", " {d}", ("«Vete»", "", "dijo Ana."), "\nThe lantern fell.", "clean")
+    def test_a_model_save_resumes_where_the_marks_now_settle_the_turn(self, dash, join, turn, below, label):
+        """The marks left `— «Иди», — сказал он.` to the model before #3069. The model drops the dashes and the marks."""
+        quote, comma, tag = turn
+        source = f"{dash} {quote}{comma}{join.format(d=dash)}{tag}{below}"
+        params = _auto_params()
+        chunks = [source, "Nobody moved.", "The door opened."]
+        self.assertEqual("quote_presegmented", tp.get_step1_quote_resolutions(chunks, params)[0])
+        speech = quote.strip("“”«»„")
+        narration = [("N", below.strip())] if below else []
+        after = _rows(("N", "Nobody moved."))
+        for rows, admitted in (([("S", speech), ("N", tag), *narration], True),
+                               ([("S", speech), ("N", f"{tag}{below}")], True),
+                               ([("N", speech), ("S", tag), *narration], False),
+                               ([("S", f"{speech}{comma} {tag}"), *narration], False),
+                               ([("N", f"{speech}{comma} {tag}"), *narration], False)):
+            for more in ([], [after]):
+                self._check_saves(chunks, [_rows(*rows), *more], params, label, admitted)
+
+    @given(st.sampled_from(("—", "–", "——", "———", "––", "– —")), st.sampled_from(("{d}", " {d} ", " {d}")),
+           st.sampled_from((",", ".")), st.sampled_from(("auto", "lexical")))
+    @example("—", " {d} ", ",", "auto")
+    @example("—", " {d} ", ",", "lexical")
+    def test_an_interrupted_turn_that_the_marks_settled_before_can_resume(self, dash, join, stop, mode):
+        """The earlier rows keep the dashes and the comma behind the quotation with the narrator."""
+        params = _auto_params()
+        params.segmentation = mode
+        join = join.format(d=dash)
+        source = f"{dash} «Пора домой»,{join}сказал он{stop} {dash} «Пора домой»."
+        rows = [("N", dash), ("S", "Пора домой"), ("N", f",{join}сказал он{stop} {dash}"), ("S", "Пора домой"), ("N", ".")]
+        chunks = [source, "Nobody moved.", "The door opened."]
+        # The reply decides an interrupted turn behind `– —`, and the gate lets it choose the later quotation.
+        settled = tp.get_step1_quote_resolutions(chunks, params)[0] == "quote_presegmented"
+        self.assertEqual(dash != "– —", settled)
+        for role, at, admitted in (("N", 2, True), ("S", 2, False), ("N", 1, False), *([("N", 3, False)] if settled else [])):
+            part = [(role, text) if index == at else (kind, text) for index, (kind, text) in enumerate(rows)]
+            for more in ([], [_rows(("N", "Nobody moved."))]):
+                self._check_saves(chunks, [_rows(*part), *more], params, "quote_presegmented", admitted)
+
+    def test_a_reply_is_still_refused_where_no_dash_turn_changed(self):
+        """The marks settled `“Go,” said Tom.` before too, so a run cannot have saved a reply without its comma."""
+        chunks = ["“Go,” said Tom.", "Nobody moved.", "The door opened."]
+        for mode in ("auto", "lexical"):
+            params = _auto_params()
+            params.segmentation = mode
+            for speech in ("Go,", "Go"):
+                self._check_saves(chunks, [_rows(("S", speech), ("N", "said Tom."))], params, "clean", speech == "Go,")
+
+    def test_the_comma_behind_a_quotation_does_not_make_the_tag_speech(self):
+        for dash, join, mode in itertools.product(("—", "——", "– —"), ("{d}", " {d} ", " {d}"), ("auto", "lexical")):
+            join = join.format(d=dash)
+            params = _auto_params()
+            params.segmentation = mode
+            chunks = [f"{dash} «Иди»,{join}сказал он.", "Nobody moved.", "The door opened."]
+            for role in ("N", "S"):
+                rows = _rows(("N", dash), ("S", "Иди"), (role, f",{join}сказал он."))
+                for more in ([], [_rows(("N", "Nobody moved."))]):
+                    self._check_saves(chunks, [rows, *more], params, "quote_presegmented", role == "N")
 
     def test_earlier_doubled_dash_rows_resume_beside_a_title_the_reply_decides(self):
         title = 'She read “The Blue Lantern” aloud.'
@@ -2383,3 +2468,108 @@ class InterruptedGuillemetTests(unittest.TestCase):
                        "— Vi el cartel. «¡Peligro!» Nadie lo leyó."):
             with self.subTest(spoken=spoken):
                 self.assertEqual(_rows(("S", spoken[2:])), pq.analyze_outer_quote_regions(spoken)["regions"])
+
+
+class ContextualDashResumeTests(unittest.TestCase):
+    def check_worker_and_resume(self, mode, source, truth, wrong, *, keep_reply=False):
+        from fastapi import HTTPException
+        from routers import script
+
+        params = _auto_params() if mode == "auto" else _llm_params()
+        params.segmentation = mode
+        params.quotation_style = ""
+        follow = "The lantern was still burning."
+        chunks = [source, follow, "Someone had opened the door."]
+        analysis = next(pq.iter_chunk_quote_analyses(
+            chunks, auto_quote_roles=tp.get_segment_auto_quote_policy(params), style=""))
+        labels = []
+        saved = tp.segment_chunk_adaptively(
+            _stub_client([truth]), "stub", source, params, quote_analysis=analysis, resolution_sink=labels)
+        self.assertTrue(saved, (source, mode))
+        if keep_reply:
+            self.assertEqual(truth, saved)
+        # Exercise the earlier completed chunk in a checkpoint both with and
+        # without row counts, while a third chunk remains to be processed.
+        records = [{"text": chunk} for chunk in chunks]
+        spec = dict(chunk_digests=tp.get_segment_chunk_digests(records), params=vars(params),
+                    **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+        following = _rows(("N", follow))
+        for counts in (True, False):
+            checkpoint = dict(stage="segment", chunks_done=2,
+                              segmented=saved + following, resolutions=labels + ["clean"])
+            if counts:
+                checkpoint["segment_chunk_counts"] = [len(saved), 1]
+            self.assertIsNone(script._get_verified_checkpoint_cut(checkpoint, records, spec))
+            checkpoint["segmented"] = truth + following
+            checkpoint["resolutions"][0] = "clean"
+            if counts:
+                checkpoint["segment_chunk_counts"][0] = len(truth)
+            self.assertIsNone(script._get_verified_checkpoint_cut(checkpoint, records, spec))
+            checkpoint["segmented"] = wrong + following
+            if counts:
+                checkpoint["segment_chunk_counts"][0] = len(wrong)
+            with self.assertRaises(HTTPException) as error:
+                script._get_verified_checkpoint_cut(checkpoint, records, spec)
+            self.assertEqual(409, error.exception.status_code)
+        wrong_labels = []
+        corrected = tp.segment_chunk_adaptively(
+            _stub_client([wrong]), "stub", source, params, quote_analysis=analysis, resolution_sink=wrong_labels)
+        self.assertIn(corrected, ([], saved))
+
+    def test_a_padded_quote_and_its_reporting_clause_survive_a_partial_checkpoint(self):
+        for dash in ("—", "–", "——", "———", "––", "– —"):
+            for mode in ("auto", "lexical", "llm"):
+                with self.subTest(dash=dash, mode=mode):
+                    source = f"{dash}« Va ! » Tom said.\nThe blue lantern fell."
+                    truth = _rows(("N", dash), ("S", "Va !"), ("N", "Tom said.\nThe blue lantern fell."))
+                    wrong = [*truth[:2], dict(truth[2], type="SPOKEN")]
+                    self.check_worker_and_resume(mode, source, truth, wrong)
+
+    def test_a_tight_mixed_dash_separator_does_not_make_the_tag_speech(self):
+        source = "– —“Come now,” – — said Jo.\nThe blue lantern fell."
+        truth = _rows(("N", "– —"), ("S", "Come now,"), ("N", "– — said Jo.\nThe blue lantern fell."))
+        wrong = [*truth[:2], dict(truth[2], type="SPOKEN")]
+        for mode in ("auto", "lexical", "llm"):
+            with self.subTest(mode=mode):
+                self.check_worker_and_resume(mode, source, truth, wrong)
+
+    def test_a_year_or_exclamation_before_a_quotation_ends_the_first_sentence(self):
+        for lead in ("It was 1815.", "Wait here!", "Wait here…"):
+            for mode in ("auto", "lexical"):
+                with self.subTest(lead=lead, mode=mode):
+                    source = f"— {lead} “Go,” Paul said."
+                    truth = _rows(("N", f"— {lead}"), ("S", "Go,"), ("N", "Paul said."))
+                    wrong = _rows(("S", f"— {lead}"), ("N", "Go,"), ("S", "Paul said."))
+                    self.check_worker_and_resume(mode, source, truth, wrong, keep_reply=True)
+
+    def test_deferral_does_not_leave_an_explicit_reporting_clause_spoken(self):
+        for source, truth, wrong in (
+                ("— The sign read No. “Go,” Paul said.",
+                 _rows(("S", "The sign read No. “Go,”"), ("N", "Paul said.")),
+                 _rows(("N", "The sign read No."), ("S", "Go,"), ("S", "Paul said."))),
+                ("— Wait here. “Go,” Paul said.\n— Did you read “North Steps” yet? asked Ann.",
+                 _rows(("S", "Wait here. “Go,”"), ("N", "Paul said."),
+                       ("S", "Did you read “North Steps” yet?"), ("N", "asked Ann.")),
+                 _rows(("N", "Wait here."), ("S", "Go,"), ("S", "Paul said."),
+                       ("S", "Did you read “North Steps” yet?"), ("N", "asked Ann.")))):
+            for mode in ("auto", "lexical", "llm"):
+                with self.subTest(source=source, mode=mode):
+                    self.check_worker_and_resume(mode, source, truth, wrong)
+
+    def test_explicit_russian_credits_preserve_narration_and_the_quoted_names(self):
+        for source in (
+                "— Финч, «Ворота», издательство «Маяк».",
+                "–– Финч, «Ворота», издательский дом «Маяк».",
+                "— Стихи под псевдонимом «ночь», она же «тень».",
+                "– — Стихи под псевдонимом «Полночь», он же «Тень»."):
+            for mode in ("auto", "lexical", "llm"):
+                with self.subTest(source=source, mode=mode):
+                    self.check_worker_and_resume(
+                        mode, source, _rows(("N", source)), _rows(("S", source)), keep_reply=True)
+        for speech in (
+                "— Пишу под псевдонимом «Ночь», она же «Тень».",
+                "— Купил «Ворота», издательство «Маяк».",
+                "— Прочитал «Ворота», издательство «Маяк»."):
+            with self.subTest(speech=speech):
+                self.assertEqual(_rows(("S", speech[2:])),
+                                 pq.analyze_outer_quote_regions(speech, auto_quote_roles=True)["regions"])

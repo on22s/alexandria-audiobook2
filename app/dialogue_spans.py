@@ -1543,7 +1543,8 @@ def _count_guillemet_shapes(text, opener, closer):
     opened = re.findall(
         rf"(?m)(?:^[{HORIZONTAL_SPACE}]*{opener}|(?<!\S){opener}(?=\S))"
         rf"(?![{HORIZONTAL_SPACE}]*{opening_block})"
-        rf"|(?<!\S){opener}(?=[{HORIZONTAL_SPACE}]+(?:"
+        rf"|(?:(?<!\S)|^[{HORIZONTAL_SPACE}]*(?:[—–][{HORIZONTAL_SPACE}]*)+)"
+        rf"{opener}(?=[{HORIZONTAL_SPACE}]+(?:"
         rf"(?:(?:…|\.\.\.)[{HORIZONTAL_SPACE}]*)?(?:[^\s{opener}{closer}.,;:!?…]|[!?]+(?=[{HORIZONTAL_SPACE}]+{closer}))"
         rf"|(?:…|\.\.\.)(?=[{HORIZONTAL_SPACE}]+{closer}))"
         rf"[^{opener}{closer}\r\n]*[{HORIZONTAL_SPACE}]{closer}(?:{_CLOSE_FOLLOW}|$))",
@@ -4374,12 +4375,19 @@ def get_dash_line_reading(text, start, end):
         a, b = spans[0]
         stopped = get_inner_stop(line, a, b) in tuple(".,!?…")
         settled = _get_quote_first_reading(masked, b, stopped, parts, later_quotes=spans[1:])
-        if settled is None and not stopped and len(spans) == 1:
+        if len(spans) == 1:
             gap = _QUOTE_TURN_GAP.match(line, b)
-            limit = len(line.rstrip(HORIZONTAL_SPACE + "\r"))
-            if (gap.end() < limit and not _DASH_MARK_RE.search(line, gap.end(), limit)
-                    and is_quote_reporting_tag(line[gap.end():limit])):
-                settled = [("SPOKEN", a, gap.end(1)), ("NARRATOR", gap.end(), limit)]
+            tag = gap.end()
+            if gap.group(2) in ("—", "–"):
+                while tag < len(line) and line[tag] in HORIZONTAL_SPACE + "—–":
+                    tag += 1
+            padded_stop = (line[a] in "«»" and line[b - 2] in HORIZONTAL_SPACE
+                           and get_inner_stop(line, a, b) in ("!", "?"))
+            if (tag > gap.end() or settled is None and (not stopped or padded_stop)):
+                limit = len(line.rstrip(HORIZONTAL_SPACE + "\r"))
+                if (tag < limit and not _DASH_MARK_RE.search(line, tag, limit)
+                        and is_quote_reporting_tag(line[tag:limit])):
+                    settled = [("SPOKEN", a, gap.end(1)), ("NARRATOR", tag, limit)]
         if settled is None:
             return [(role, start + a, start + b) for role, a, b in parts], True, None, [(start, end)], None
         parts = settled

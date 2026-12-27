@@ -1937,18 +1937,24 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
         adopted = [*((start, end) for _, start, end, _ in reading.get("adopted_single_quote_spans", ())),
                    *((start, end) for start, end, *_ in (*reading.get("single_speeches", ()),
                                                          *reading.get("open_single_ranges", ())))]
-        cursor = 0
+        credits = reading.get("dash_credit_ranges", ())
+        cursor = credit_index = 0
         quote_split = []
         for number, entry in enumerate(repaired["entries"], 1):
             text = str(entry.get("text") or "").strip()
             # Locate the row in source order. The same quoted words can
             # occur both inside a single-quoted turn and as a separate turn.
-            nested = False
-            if adopted:
+            nested = in_credit = False
+            if adopted or credits:
                 at = chunk.find(text, cursor)
                 if at >= 0:
                     cursor = at + len(text)
                     nested = any(start <= at and cursor <= end for start, end in adopted)
+                    while credit_index < len(credits) and credits[credit_index][1] <= at:
+                        credit_index += 1
+                    if credit_index < len(credits):
+                        start, end = credits[credit_index]
+                        in_credit = start <= at and cursor <= end
             if is_model_system_row(entry, is_model_system_allowed(params)):
                 quote_split.append(entry)
                 continue
@@ -1956,7 +1962,7 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                 if any(char in text for char in (*QUOTE_MARKS, '”')):
                     # A source-attested displayed object belongs to this exact
                     # narrator row (merged or split at a legitimate boundary).
-                    if is_displayed_object_narrator_row(chunk, text):
+                    if in_credit or is_displayed_object_narrator_row(chunk, text):
                         quote_split.append(entry)
                         continue
                     parts, current, quoted, opener = [], [], False, None
