@@ -652,3 +652,49 @@ class RefactorSafetyTests(unittest.TestCase):
                 continue
             with self.subTest(cls=cls), self.assertRaisesRegex(AssertionError, 'lost ScriptJSONRoute'):
                 check_script_routes(direct, changed)
+
+    def test_finally_and_match_keep_possible_namespace_writes(self):
+        for key, destination in (('__getattr__', 'globals()'), ('_gpu_lock', 'vars(owner)')):
+            for body, should_refuse in (
+                ("try:\n    run()\n    edits.clear()\nfinally:\n    DEST.update(edits)", True),
+                ("try:\n    edits.clear()\n    run()\nfinally:\n    DEST.update(edits)", False),
+                ("try:\n    run()\n    edits.clear()\nfinally:\n    pass\nDEST.update(edits)", False),
+                ("try:\n    run()\n    edits.clear()\nexcept Error:\n    edits.clear()\n"
+                 "finally:\n    DEST.update(edits)", True),
+                ("try:\n    run()\n    edits.clear()\nexcept:\n    edits.clear()\n"
+                 "finally:\n    DEST.update(edits)", False),
+                ("try:\n    run()\nexcept Error:\n    edits.clear()\nelse:\n    run()\n    edits.clear()\n"
+                 "finally:\n    DEST.update(edits)", True),
+                ("with suppress(Error):\n    run()\n    edits.clear()\nDEST.update(edits)", True),
+                ("with suppress(Error):\n    edits.clear()\n    run()\nDEST.update(edits)", False),
+                ("with suppress(Error):\n    try:\n        run()\n    finally:\n        edits.clear()\n"
+                 "DEST.update(edits)", False),
+                ("async def f():\n    async with manager:\n        await run()\n        edits.clear()\n"
+                 "    DEST.update(edits)", True),
+                ("edits.clear()\nwith manager:\n    if active:\n        edits.update({KEY: replacement})\n"
+                 "        run()\n        edits.clear()\nDEST.update(edits)", True),
+                ("match enabled:\n    case True:\n        edits.clear()\n"
+                 "    case False:\n        DEST.update(edits)", True),
+                ("match enabled:\n    case True:\n        edits.clear()\nDEST.update(edits)", True),
+                ("match enabled:\n    case True:\n        edits.clear()\n"
+                 "    case _:\n        edits.clear()\nDEST.update(edits)", False),
+                ("match n:\n    case 1 | _:\n        edits.clear()\nDEST.update(edits)", False),
+                ("match n:\n    case (1 | _) as choice:\n        edits.clear()\nDEST.update(edits)", False),
+                ("match n:\n    case 1 | _ if active:\n        edits.clear()\nDEST.update(edits)", True),
+                ("match n:\n    case 1 | 2:\n        edits.clear()\nDEST.update(edits)", True),
+                ("match n:\n    case _ if False:\n        DEST.update(edits)", False),
+                ("match edits:\n    case alias:\n        DEST.update(alias)", True),
+            ):
+                body = body.replace('KEY', repr(key))
+                text = f'edits = {{{key!r}: replacement}}\n' + body.replace('DEST', destination)
+                with self.subTest(key=key, body=body):
+                    guard = NamespaceWrites({key}, 'writer', module_only=key == '__getattr__')
+                    if should_refuse:
+                        with self.assertRaisesRegex(AssertionError, 'namespace write'):
+                            guard.visit(ast.parse(text))
+                    else:
+                        guard.visit(ast.parse(text))
+                if hasattr(ast, 'TryStar') and 'except Error:' in text:
+                    with self.subTest(grouped=text), self.assertRaisesRegex(AssertionError, 'namespace write'):
+                        guard = NamespaceWrites({key}, 'writer', module_only=key == '__getattr__')
+                        guard.visit(ast.parse(text.replace('except Error:', 'except* Error:')))

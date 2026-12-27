@@ -245,3 +245,43 @@ class PatchFamilyTests(unittest.TestCase):
         ):
             with self.subTest(snippet=snippet):
                 self.assertEqual([], find_dead_patches('routers.script', source, preamble + snippet))
+
+    def test_mock_target_tracks_optional_rebinding(self):
+        initial = ('from unittest.mock import patch\nimport facade\nimport worker\n'
+                   'target = facade\n')
+        source = 'from worker import helper\n'
+        for binding, expected in (
+            ('for item in candidates:\n    target = worker', True),
+            ('for item in []:\n    target = worker', True),
+            ('for item in [0]:\n    target = worker', False),
+            ('try:\n    run()\n    target = worker\nexcept Error:\n    pass', True),
+            ('try:\n    run()\n    target = worker\nfinally:\n    pass', False),
+            ('with suppress(Error):\n    run()\n    target = worker', True),
+            ('with suppress(Error):\n    target = worker\n    run()', False),
+            ('match item:\n    case 1 | _ if active:\n        target = worker', True),
+            ('match item:\n    case (1 | _) as result:\n        target = worker', False),
+            ('match item:\n    case 1:\n        target = worker\n    case _:\n        pass', True),
+            ('match facade:\n    case target:\n        pass', True),
+            ('match worker:\n    case target:\n        pass', False),
+        ):
+            tests = initial + binding + '\nwith patch.object(target, "helper"):\n    pass'
+            with self.subTest(binding=binding):
+                sites = find_dead_patches('facade', source, tests)
+                line = len((initial + binding).splitlines()) + 1
+                self.assertEqual([(line, 'helper')] if expected else [], sites)
+        for body in (
+            'try:\n    run()\n    target = worker\nfinally:\n    patch.object(target, "helper")',
+            'try:\n    run()\nfinally:\n    patch.object(target, "helper")',
+            'async def f():\n    target = facade\n    async with manager:\n'
+            '        await run()\n        target = worker\n    patch.object(target, "helper")',
+        ):
+            with self.subTest(body=body):
+                tests = initial + body
+                self.assertEqual([(len(tests.splitlines()), 'helper')], find_dead_patches('facade', source, tests))
+        # A scanner that always picks one of the two imports loses a site
+        # when the other module is the one under review.
+        tests = initial + 'with manager:\n    run()\n    target = worker\npatch.object(target, "helper")'
+        for module in ('worker', 'facade'):
+            with self.subTest(module=module):
+                sites = find_dead_patches(module, 'from moved import helper', tests)
+                self.assertEqual([(len(tests.splitlines()), 'helper')], sites)

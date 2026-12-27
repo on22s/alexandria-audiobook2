@@ -56,20 +56,29 @@ class _Scripts(HTMLParser):
         if decl.lower().split() != ['doctype', 'html']:
             self.unknown_decl(decl)
 
+    def in_foreign_content(self):
+        return bool(self.foreign) and self.foreign[-1] in {'svg', 'math'}
+
     def unknown_decl(self, data):
-        if not (self.foreign and self.foreign[-1] in {'svg', 'math'} and data.startswith('CDATA[')):
+        if not (self.in_foreign_content() and data.startswith('CDATA[')):
             raise ValueError('Unexpected HTML declaration')
 
     handle_pi = unknown_decl
+
+    def set_cdata_mode(self, elem, *args, **kwargs):
+        # HTML plaintext consumes the rest of the page. In foreign content
+        # its closing tag still matters, so keep receiving tag callbacks.
+        if elem != 'plaintext' or not self.in_foreign_content():
+            super().set_cdata_mode(elem, *args, **kwargs)
 
     def handle_data(self, data):
         # HTMLParser treats script bodies as raw text and can end a
         # double-escaped script early. The page uses ordinary classic tags.
         if self.script_body and '<!--' in data and '<script' in data.lower():
             raise ValueError('Unexpected escaped script body')
-        # An HTML textarea inside a MathML text integration point is raw
-        # text. An SVG title itself can contain active HTML script tags.
-        if self.foreign and self.foreign[-1] in {'svg', 'math'} and self.text_element and '<' in data:
+        # In foreign content, the HTML tokenizer can treat markup as tags
+        # where HTMLParser consumes it as text, for example inside SVG style.
+        if self.in_foreign_content() and self.text_element and '<' in data:
             raise ValueError('Unexpected markup in foreign text element')
 
     def is_html_integration_point(self, tag, attrs):
@@ -83,7 +92,7 @@ class _Scripts(HTMLParser):
 
     def handle_endtag(self, tag):
         if self.text_element:
-            if tag == self.text_element and tag != 'plaintext':
+            if tag == self.text_element and (tag != 'plaintext' or self.in_foreign_content()):
                 self.text_element = None
         elif self.foreign and tag == self.foreign[-1]:
             self.foreign.pop()
@@ -99,13 +108,15 @@ class _Scripts(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         if self.text_element:
+            if self.in_foreign_content():
+                raise ValueError('Unexpected markup in foreign text element')
             return
-        if tag in self.TEXT_ELEMENTS:
+        if tag in self.TEXT_ELEMENTS or tag == 'style':
             self.text_element = tag
         elif tag == 'frameset' and not self.templates:
             raise ValueError('Unexpected frameset for core scripts')
         elif tag == 'template':
-            if self.foreign and self.foreign[-1] in {'svg', 'math'}:
+            if self.in_foreign_content():
                 # A foreign template can be left by an HTML breakout tag.
                 # Treating its contents as inert can hide a script or base.
                 raise ValueError('Unexpected template in foreign content')
@@ -115,10 +126,13 @@ class _Scripts(HTMLParser):
         elif tag == 'base' and not self.templates and any(key == 'href' for key, _ in attrs):
             raise ValueError('Unexpected base URL for script tags')
         elif tag == 'script':
+            if self.in_foreign_content() and not attrs:
+                self.text_element = tag
+                return
             self.script_body = True
             if self.templates:
                 return
-            if self.foreign:
+            if self.foreign and attrs:
                 raise ValueError('Unexpected script in foreign content')
             sources = [value for key, value in attrs if key == 'src']
             if len(sources) > 1:

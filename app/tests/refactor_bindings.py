@@ -123,14 +123,6 @@ class BindingVisitor(ast.NodeVisitor):
     def visit_Module(self, node):
         self._visit_scope(node.body)
 
-    def visit_IfExp(self, node):
-        self.visit(node.test)
-        self.visit_BoolOp(node)
-
-    def visit_BoolOp(self, node):
-        for operand in get_operands(node):
-            self.visit(operand)
-
     def _visit_scope(self, body, args=None):
         outer, pending = self.aliases, self.deferred
         self.aliases, self.deferred = outer.copy(), []
@@ -177,26 +169,8 @@ class BindingVisitor(ast.NodeVisitor):
         self.aliases, self.class_parent = outer, parent
         self.aliases[node.name] = ''
 
-    def visit_With(self, node):
-        for item in node.items:
-            self.visit(item.context_expr)
-            if item.optional_vars is not None:
-                self._shadow_target(item.optional_vars)
-        for item in node.body:
-            self.visit(item)
-
-    visit_AsyncWith = visit_With
-
     def _bind_iteration(self, target, iterable):
         self._shadow_target(target)
-
-    def visit_For(self, node):
-        self.visit(node.iter)
-        self._bind_iteration(node.target, node.iter)
-        for item in (*node.body, *node.orelse):
-            self.visit(item)
-
-    visit_AsyncFor = visit_For
 
     def visit_Lambda(self, node):
         self.visit(node.args)
@@ -281,13 +255,15 @@ class BindingVisitor(ast.NodeVisitor):
 
 
 class WriteVisitor(BindingVisitor):
-    """Track aliases and possible keys across branches in both write guards."""
+    """Track aliases and possible keys across control-flow paths."""
 
     def __init__(self, initial):
         super().__init__(initial)
         self.mappings = {}
         self.breaks = []
         self.continues = []
+        self.interrupted = None
+        self.match_subject = None
 
     def _get_choice(self, sources):
         if len(sources) == 1:
@@ -334,6 +310,52 @@ class WriteVisitor(BindingVisitor):
                 self.visit(stmt)
             return
         self._visit_paths(node.body, node.orelse)
+
+    def visit_IfExp(self, node):
+        self.visit(node.test)
+        self._visit_paths(*((arm,) for arm in get_operands(node)))
+
+    def visit_BoolOp(self, node):
+        # Each unknown operand can short circuit before a later overwrite.
+        exits = []
+        for value in get_operands(node):
+            self.visit(value)
+            if value is not node.values[-1] and get_literal_truth(value) is None:
+                exits.append(self._snapshot())
+        if exits:
+            self._join_paths([*exits, self._snapshot()])
+
+    def visit_Match(self, node):
+        def irrefutable(pattern):
+            if isinstance(pattern, ast.MatchAs):
+                return pattern.pattern is None or irrefutable(pattern.pattern)
+            return isinstance(pattern, ast.MatchOr) and any(irrefutable(p) for p in pattern.patterns)
+
+        self.visit(node.subject)
+        outer = self.match_subject
+        self.match_subject = self.get_dotted(node.subject)
+        paths = []
+        for case in node.cases:
+            paths.append((case,))
+            if case.guard is None and irrefutable(case.pattern):
+                break
+        else:
+            paths.append(())
+        self._visit_paths(*paths)
+        self.match_subject = outer
+
+    def visit_match_case(self, node):
+        self.visit(node.pattern)
+        for pattern in ast.walk(node.pattern):
+            if name := get_binding(pattern):
+                capture = pattern is node.pattern and isinstance(pattern, ast.MatchAs)
+                self.aliases[name] = self.match_subject if capture else ''
+        if node.guard:
+            self.visit(node.guard)
+            if get_literal_truth(node.guard) is False:
+                return
+        for stmt in node.body:
+            self.visit(stmt)
 
     def _bind_iteration(self, target, iterable):
         bindings = {}
@@ -391,22 +413,79 @@ class WriteVisitor(BindingVisitor):
         else:
             self._join_paths(breaks)
 
+    def _may_interrupt(self, stmt):
+        if isinstance(stmt, ast.If):
+            return not isinstance(stmt.test, (ast.Name, ast.Constant))
+        if isinstance(stmt, ast.Match) and isinstance(stmt.subject, (ast.Name, ast.Constant)):
+            complex_patterns = (ast.MatchClass, ast.MatchMapping, ast.MatchSequence, ast.Attribute)
+            return any(case.guard or any(isinstance(p, complex_patterns) for p in ast.walk(case.pattern))
+                       for case in stmt.cases)
+        if isinstance(stmt, ast.Assign) and all(isinstance(t, ast.Name) for t in stmt.targets):
+            value = stmt.value
+            if isinstance(value, ast.Name) and value.id in self.aliases:
+                return False
+            if isinstance(value, ast.Constant) or get_literal_truth(value) is False:
+                return False
+        return not isinstance(stmt, (ast.Pass, ast.Try, getattr(ast, 'TryStar', ast.Try)))
+
+    def visit(self, node):
+        # Include prefixes inside a branch, even when the branch clears a
+        # borrowed value again before it joins the other paths.
+        if self.interrupted is not None and isinstance(node, ast.stmt) and self._may_interrupt(node):
+            self.interrupted.append(self._snapshot())
+        return super().visit(node)
+
+    def visit_With(self, node):
+        # The first __enter__ has to succeed. After that an earlier manager
+        # can suppress a failure entering a later one or running the body.
+        outer = self.interrupted
+        self.interrupted = []
+        for index, item in enumerate(node.items):
+            if index:
+                self.interrupted.append(self._snapshot())
+            self.visit(item.context_expr)
+            if item.optional_vars is not None:
+                self._shadow_target(item.optional_vars)
+        for stmt in node.body:
+            self.visit(stmt)
+        if self.interrupted:
+            self._join_paths([*self.interrupted, self._snapshot()])
+        self.interrupted = outer
+        if outer is not None:
+            outer.append(self._snapshot())
+
+    visit_AsyncWith = visit_With
+
     def visit_Try(self, node):
         # A handler can observe any completed prefix of the try block. Only
         # normal completion reaches else. All exits pass through finally.
-        interrupted = []
+        outer = self.interrupted
+        self.interrupted = []
         for stmt in node.body:
-            if node.handlers:
-                interrupted.append(self._snapshot())
             self.visit(stmt)
         if node.handlers:
-            interrupted.append(self._snapshot())
+            prefixes = self.interrupted
+            # Typed handlers can leave an exception (or part of a group)
+            # unhandled. The handlers and else block can also raise.
+            self.interrupted = prefixes.copy() if node.handlers[-1].type else []
             for stmt in node.orelse:
                 self.visit(stmt)
             success = self._snapshot()
+            if prefixes:
+                self._join_paths(prefixes)
+                self._visit_paths(*((handler,) for handler in node.handlers))
+                self._join_paths((success, (self.aliases, self.mappings)))
+        interrupted, self.interrupted = self.interrupted, outer
+        if interrupted and (node.finalbody or outer is not None):
+            # An unhandled failure runs finally and propagates out. It
+            # cannot reach the statement following the try on its own.
+            normal = self._snapshot()
             self._join_paths(interrupted)
-            self._visit_paths(*((handler,) for handler in node.handlers))
-            self._join_paths((success, (self.aliases, self.mappings)))
+            for stmt in node.finalbody:
+                self.visit(stmt)
+            if outer is not None:
+                outer.append(self._snapshot())
+            self.aliases, self.mappings = normal
         for stmt in node.finalbody:
             self.visit(stmt)
 
@@ -425,25 +504,12 @@ class NamespaceWrites(WriteVisitor):
         self.names = names
         self.label = label
         self.module_only = module_only
-        self.conditional = False
 
     def visit_Module(self, node):
         # vars() and locals() without an argument expose the current scope.
         self.module_calls = {item for item in walk_module_scope(node, enter_comprehensions=False)
                              if isinstance(item, ast.Call)}
         super().visit_Module(node)
-
-    def visit_BoolOp(self, node):
-        # BindingVisitor also uses this for the arms of a conditional
-        # expression. A skipped call cannot remove a known key.
-        outer = self.conditional
-        if isinstance(node, ast.IfExp) and get_literal_truth(node.test) is None:
-            self.conditional = True
-        for operand in get_operands(node):
-            self.visit(operand)
-            if get_literal_truth(operand) is None:
-                self.conditional = True
-        self.conditional = outer
 
     def get_dotted(self, node):
         if isinstance(node, ast.Constant) and node.value in self.names:
@@ -498,6 +564,17 @@ class NamespaceWrites(WriteVisitor):
 
     def _is_target(self, node):
         return not self.module_only or '<module>' in self._get_sources(self.get_dotted(node))
+
+    def _may_interrupt(self, stmt):
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+            call = stmt.value
+            method = call.func
+            if (isinstance(method, ast.Attribute) and method.attr == 'clear'
+                    and isinstance(method.value, ast.Name) and not (call.args or call.keywords)):
+                owners = self._get_sources(self.get_dotted(method.value))
+                if owners <= self.mappings.keys():
+                    return False
+        return super()._may_interrupt(stmt)
 
     def _get_keys(self, node):
         # Keep a string assigned to a local distinct from a variable of the
@@ -585,7 +662,7 @@ class NamespaceWrites(WriteVisitor):
             current = self.mappings[owner]
             if method in {'clear', 'pop', '__delitem__'}:
                 # A different destination or key can leave the entry intact.
-                if len(owners) == 1 and not (conditional or self.conditional):
+                if len(owners) == 1 and not conditional:
                     if method == 'clear':
                         self.mappings[owner] = set()
                     elif len(keys) == 1:

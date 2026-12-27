@@ -8,7 +8,7 @@ import sys
 from types import ModuleType
 from unittest.mock import DEFAULT, patch
 
-from tests.refactor_bindings import BindingVisitor, get_operands
+from tests.refactor_bindings import WriteVisitor, get_operands
 
 
 @contextmanager
@@ -66,7 +66,7 @@ def _get_argument(call, position, name):
     return next((value for key, value in _get_keywords(call) if key == name), None)
 
 
-class _PatchFinder(BindingVisitor):
+class _PatchFinder(WriteVisitor):
     """Resolve literal patches in each test's own import scope."""
 
     def __init__(self, module):
@@ -74,7 +74,12 @@ class _PatchFinder(BindingVisitor):
         # Snippets can omit the conventional imports. Explicit bindings still
         # take precedence over these two spellings.
         super().__init__({'patch': 'unittest.mock.patch', 'mock': 'unittest.mock'})
-        self.sites = []
+        self.sites = set()
+
+    @staticmethod
+    def _get_choice(sources):
+        return frozenset().union(*(frozenset((source,)) if isinstance(source, str) else source
+                                   for source in sources))
 
     @staticmethod
     def _get_paths(bindings, name):
@@ -104,18 +109,7 @@ class _PatchFinder(BindingVisitor):
                 self.visit(item)
             return
 
-        self.visit(test)
-        incoming = self.aliases
-        branches = []
-        for body in (node.body, node.orelse):
-            self.aliases = incoming.copy()
-            for item in body:
-                self.visit(item)
-            branches.append(self.aliases)
-        self.aliases = incoming
-        body, orelse = branches
-        for name in body.keys() | orelse.keys():
-            incoming[name] = self._get_paths(body, name) | self._get_paths(orelse, name)
+        super().visit_If(node)
 
     def visit_Call(self, node):
         self.generic_visit(node)
@@ -138,7 +132,7 @@ class _PatchFinder(BindingVisitor):
             if 'unittest.mock.patch.multiple' in methods:
                 options = {'target', 'spec', 'create', 'spec_set', 'autospec', 'new_callable'}
                 names.update(key for key, _ in _get_keywords(node) if key not in options)
-        self.sites.extend((node.lineno, name) for name in names if name)
+        self.sites.update((node.lineno, name) for name in names if name)
 
 
 def find_dead_patches(module, source, test_source):

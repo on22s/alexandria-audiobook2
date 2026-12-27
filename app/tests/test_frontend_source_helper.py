@@ -352,3 +352,37 @@ class FrontendSourceTests(unittest.TestCase):
                 assert.throws(() => extractSection(source, 'start', 'end'), /Ambiguous/);
             }
         """)
+
+    def test_foreign_text_cannot_hide_active_markup(self):
+        core = tag('app-core')
+        self.write_page(core)
+        (self.js / 'app-core.js').write_bytes(b'let x;')
+        index = self.static / 'index.html'
+        page = index.read_text(encoding='utf-8')
+        for root in ('svg', 'math'):
+            for element in ('style', 'title', 'textarea', 'xmp', 'iframe', 'noembed',
+                            'noframes', 'noscript', 'plaintext', 'script'):
+                for hidden in (core, '<base href="https://example.test/">'):
+                    with self.subTest(root=root, element=element, hidden=hidden):
+                        suffix = f'<{root}><{element}><p>{hidden}</p></{element}></{root}>'
+                        index.write_text(page + suffix, encoding='utf-8')
+                        for native in {False, frontend_source.SUPPORTS_SCRIPTING}:
+                            with patch.object(frontend_source, 'SUPPORTS_SCRIPTING', native):
+                                with self.assertRaisesRegex(ValueError, 'foreign'):
+                                    read_core_source(self.static)
+                        self.run_node("assert.throws(() => readCoreSource(dir), /foreign/);")
+        for suffix in (
+            f'<style><p>{core}</p></style>',
+            f'<svg><foreignObject><style><p>{core}</p></style></foreignObject></svg>',
+            '<svg><style>circle { fill: red }</style></svg>',
+            '<math><plaintext>text</plaintext></math>',
+            '<svg><script>let n = 1;</script></svg>',
+            f'<svg><foreignObject><script><p>{core}</p></script></foreignObject></svg>',
+        ):
+            with self.subTest(suffix=suffix):
+                index.write_text(page + suffix, encoding='utf-8')
+                try:
+                    self.assertEqual('let x;', read_core_source(self.static))
+                except ValueError as exc:
+                    self.fail(f'Harmless text in {suffix} was rejected: {exc}')
+                self.run_node("assert.equal(readCoreSource(dir), 'let x;');")
