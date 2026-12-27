@@ -419,6 +419,19 @@ class AutoDetectorTests(unittest.TestCase):
         self._assert_auto_variants("pt", "Na sala da casa juntaram-se os amigos de Peña e Miller para falar da festa.")
         self._assert_auto_variants("pt", "Na sala da casa de Peña, os amigos de Miller falavam da festa.")
 
+    def test_galician_nouns_support_spelling_evidence_without_an_enclitic(self):
+        for text in (
+            "Os barcos da vila agardan na entrada do porto. A tripulación mira as luces da montaña.",
+            "A comisión da festa reservou a sala do centro. Os carteis das illas quedaron na parede.",
+            "Na sala da asociación cultural, William abriu a caixa. Os mapas do porto quedaron na mesa.",
+            "Os músicos da aldea preparan a festa do verán. A banda toca na torre.",
+        ):
+            self._assert_auto_variants("off", text)
+        self._assert_auto_variants(
+            "pt", "Os retratos de Iván Bellini e Julián Castillo estavam na sala da casa dos avós. "
+            "A luz do sol batia na parede.",
+        )
+
     def test_portuguese_names_can_share_galician_spellings(self):
         for text in (
             "Na sala da casa dos avós, Iván Bellini deixou os sapatos ao lado da porta.",
@@ -721,6 +734,15 @@ class AutoDetectorTests(unittest.TestCase):
         self._assert_auto_variants("es", "El tren va a arribar a la estación del centro justo en la hora del té.")
         self._assert_auto_variants("es", "El niño con el cartel pide que pare el tren a la hora del té.")
 
+    def test_catalan_place_names_with_son_do_not_supply_a_spanish_verb(self):
+        self._assert_auto_variants(
+            "off", "El camí de Son Valls passa entre els camps de Son Ferrer. "
+            "Al pont de Son Valls gira i arriba a Son Ferrer.",
+        )
+        self._assert_auto_variants(
+            "es", "Los caminos de Son Valls y Son Ferrer son muy largos. El primero pasa por el pueblo.",
+        )
+
     def test_portuguese_loans_and_hausa_names_need_context(self):
         for text in (
             "O sushi da cidade fica na mesa, mas o sashimi da casa sai quente.",
@@ -853,6 +875,29 @@ class AutoDetectorTests(unittest.TestCase):
         ):
             self._assert_auto_variants("ru", text)
         self._assert_auto_variants("off", "Вчера около дома си той каза, че е тихо.")
+
+    def test_russian_dialogue_can_contain_one_shared_dialect_word(self):
+        for text in (
+            "— Што ты ищешь под мостом? — окликнул я старика. Старик поднял голову.",
+            "«Погоди!» — окликнул я деда. — Што ты ищешь под мостом?",
+            "— Нешто ты забыл дорогу? — удивился я. Старик кивнул.",
+        ):
+            self._assert_auto_variants("ru", text)
+        # A quote or a place name alone cannot turn Bulgarian narration into Russian.
+        for text in (
+            "«Ты слышишь?» — попита Мария.",
+            "Днес в музея има карта на Рыбинск. Как изглежда реката?",
+            "Вчера в музея имаше карта на Рыбинск. Днес е на витрината.",
+            "Вчера в музея имаше карта на Нарын. Днес липсва.",
+        ):
+            self._assert_auto_variants("off", text)
+
+    def test_bulgarian_dialogue_can_use_two_shared_prepositions(self):
+        self._assert_auto_variants(
+            "off", "— От гарата ли идваш? — Не, от пазара. — Между двата моста ли мина? — Точно оттам.",
+        )
+        self._assert_auto_variants("ru", "Между домами в саду погас фонарь. Затихли шаги.")
+        self._assert_auto_variants("ru", "После обеда от пристани отчалил катер. Над рекой раздался гудок.")
 
     def test_bulgarian_signs_need_enough_independent_russian_context(self):
         ticket = "Велико Търново. Два билета по три лева."

@@ -843,7 +843,7 @@ _CATALAN = frozenset(
     "lliure lliurement durant dins segons nivell tant serà estat seu mai pare mare van i".split()
 )
 _CATALAN_SHARED = {
-    "es": frozenset("el un una del al en es sobre ella van les pare aquella".split()),
+    "es": frozenset("el un una del al en es son sobre ella van les pare aquella".split()),
     "fr": frozenset("les des que qui elles pas dit demanda est cap mare mai article avis durant tant".split()),
     "it": frozenset("una per era lo i però mare pare ben del mai altra".split()),
 }
@@ -1114,6 +1114,14 @@ def _has_russian_evidence(sample: str, *, including_quotes: str = "") -> bool:
         rivals -= {"е", "се", "си", "че", "било"} | _BG_SHARED
     # Bulgarian spellings carry more weight than shared vocabulary. Require
     # extra Russian vocabulary as well, so a short mixed clause stays off.
+    # Dialogue can contain a dialect word shared with another language.
+    # Discount one such word only with independent Russian evidence.
+    if (
+        len(rivals) == 1 and stops and "и" in sample
+        and not _SHORT_QUOTE_RE.search(sample)
+        and any(_RU_SPELLING_RE.search(w) for w in marked)
+    ):
+        rivals.clear()
     rival_hits = len(rivals) + 2 * len(bulgarian_forms)
     min_stops = 5 if bulgarian_forms else 3
     if rival_hits and (
@@ -1126,8 +1134,8 @@ def _has_russian_evidence(sample: str, *, including_quotes: str = "") -> bool:
         return True
     if len(shared) >= 2:
         return True
-    # Serbian shares pronouns but uses different prepositions.
-    if shared and russian_prepositions:
+    # Bulgarian also uses the two prepositions между and от together.
+    if shared and russian_prepositions and (shared - {"между"} or russian_prepositions - {"от"}):
         return True
     if third_person and (len(particles) >= 2 or particles & {"при", "для", "него"}):
         return True
@@ -1168,16 +1176,15 @@ def _has_latin_competitor(sample: str, words: list[str], winner: str, score: flo
         foreign.update(w for w in vocab if re.search(r"[ɓɗƙƴỹ]|[a-z]q(?!u)", w))
         if len(foreign) >= 2 and len(foreign) > len(support):
             return True
-        rivals = vocab & _GALICIAN
-        rivals.update(w for w in vocab if re.search(r"(?:ións?|aban|ían|án|cementos?)$", w))
-        enclitics = {w for w in vocab if re.search(r"[áéí]ronse$", w)}
-        if enclitics:
-            # Both a name ending in -án and one with ñ or ll can occur in Portuguese prose.
-            rivals.update(enclitics)
-            rivals.update(w for w in vocab if "ñ" in w or "ll" in w)
+        inflected = {w for w in vocab if re.search(r"(?:ións?|aban|ían|cementos?|[áéí]ronse)$", w)}
+        palatals = {w for w in vocab if "ñ" in w or "ll" in w}
+        rivals = (vocab & _GALICIAN) | inflected | {w for w in vocab if w.endswith("án")}
+        # A surname ending in -án cannot corroborate another foreign name.
+        if inflected:
+            rivals.update(palatals)
         if rivals:
             rivals.update(vocab & _GL_AMBIGUOUS)
-        support.update(w for w in vocab if re.search(r"[ãõç]|lh|(?:[aei]ram|[ai]am)$", w))
+        support.update(w for w in vocab - palatals if re.search(r"[ãõç]|lh|(?:[aei]ram|[ai]am)$", w))
     else:
         shared = _CATALAN_SHARED[winner]
         rivals = vocab & (_CATALAN - shared)
