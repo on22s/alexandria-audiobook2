@@ -12766,10 +12766,12 @@
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_split_requires_complete_rows_and_backed_labels"
   ]
   , "test_issue_3261_quoted_exclamations": [
-    "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_line_break_reads_like_a_space"
+    "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_doubtful_stop_does_not_give_the_words_to_an_earlier_person"
+    , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_line_break_reads_like_a_space"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_medium_that_holds_or_carries_the_words_keeps_them_written"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_participle_beside_a_text_belongs_to_the_text"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_person_pictured_in_a_text_does_not_speak"
+    , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_reading_adjunct_keeps_the_reading_object"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_relative_pronoun_points_to_the_sign_and_not_to_the_person"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_second_noun_heads_the_compound_even_when_plural"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_sentence_capital_is_no_evidence_of_a_name"
