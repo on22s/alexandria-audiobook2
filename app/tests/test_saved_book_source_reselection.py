@@ -35,6 +35,7 @@ from fastapi.testclient import TestClient
 
 import core
 import readalong_export
+import talhand_retained_source
 from book_state_transaction import apply_book_input_selection, get_book_operation_token
 from project import ProjectManager
 from routers import editor, script, scripts_library
@@ -811,7 +812,7 @@ class ReporterFlowTests(SelectionFixture):
             # (this fixture's synthetic publication text legitimately does not
             # match the EPUB, so the full package build is not the assertion
             # here).
-            located_bytes, located_source = readalong_export._locate_retained_epub(
+            located_bytes, located_source = talhand_retained_source._locate_retained_epub(
                 ProjectManager(str(self.root)), lambda: False,
                 source_txt=state['input_file_path'], uploads_dir=str(self.uploads))
             self.assertEqual(retained_bytes, located_bytes)
@@ -883,7 +884,7 @@ class ReporterFlowTests(SelectionFixture):
         self.assertEqual(uids, [row['uid'] for row in status['chunks']])
         self.assertTrue(all(row['status'] == 'done' for row in status['chunks']))
         self.assertEqual([], self.stale_chunks())
-        located_bytes, _located_source = readalong_export._locate_retained_epub(
+        located_bytes, _located_source = talhand_retained_source._locate_retained_epub(
             ProjectManager(str(self.root)), lambda: False,
             source_txt=state['input_file_path'], uploads_dir=str(self.uploads))
         self.assertEqual(retained_bytes, located_bytes)

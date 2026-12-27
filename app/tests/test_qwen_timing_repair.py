@@ -919,7 +919,7 @@ class PcmWidthStagingTests(unittest.TestCase):
 
     def _stage(self, tmp, *, channels, width, frames, start=0, end=None,
                rate=16000, fragmented=False):
-        from readalong_export import _write_row_slice_wav
+        from talhand_export_assembly import _write_row_slice_wav
         end = frames if end is None else end
         frame_bytes = channels * width
         pcm = Path(tmp) / "assembled.pcm"
@@ -964,7 +964,7 @@ class PcmWidthStagingTests(unittest.TestCase):
                 self.assertEqual(expected, produced)
 
     def test_all_256_signed8_values_mapped(self):
-        from readalong_export import _write_row_slice_wav
+        from talhand_export_assembly import _write_row_slice_wav
         with tempfile.TemporaryDirectory() as tmp:
             pcm = Path(tmp) / "assembled.pcm"
             raw = bytes(range(256))  # all unsigned byte values = all signed8
@@ -998,7 +998,7 @@ class PcmWidthStagingTests(unittest.TestCase):
             self.assertEqual(raw, produced)
 
     def test_cancellation(self):
-        from readalong_export import _write_row_slice_wav
+        from talhand_export_assembly import _write_row_slice_wav
         from tts import ExportCancelled
         with tempfile.TemporaryDirectory() as tmp:
             pcm = Path(tmp) / "assembled.pcm"
@@ -1010,7 +1010,7 @@ class PcmWidthStagingTests(unittest.TestCase):
                                          cancel_check=lambda: True)
 
     def test_malformed_widths_refused(self):
-        from readalong_export import _write_row_slice_wav
+        from talhand_export_assembly import _write_row_slice_wav
         with tempfile.TemporaryDirectory() as tmp:
             pcm = Path(tmp) / "assembled.pcm"
             pcm.write_bytes(b"\x00" * 10000)

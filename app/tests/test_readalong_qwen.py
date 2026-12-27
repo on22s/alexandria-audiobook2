@@ -331,22 +331,24 @@ class ExportOwnerTests(_FixtureMixin):
 class ReadaloudOwnerTests(_FixtureMixin):
     def test_source_capture_preserves_cleanup_error_without_selected_source(self):
         import readalong_export as export
+        import talhand_export_builders
+        import talhand_retained_source
         from unittest.mock import Mock
         from windows_subprocess_owner import WindowsOwnerCleanupError
 
         tmp = self._mkdtmp()
         _editor, manager = self._fixture(tmp)
         (Path(tmp) / "state.json").write_text("{}", encoding="utf-8")
-        with patch.object(export, "ExportSourceSnapshot", side_effect=OSError("capture failed")):
+        with patch.object(talhand_export_builders, "ExportSourceSnapshot", side_effect=OSError("capture failed")):
             ok, message = export.build_epub_export(manager, lambda: False)
         self.assertFalse(ok)
         self.assertIn("capture failed", message)
-        self.assertIn(export._READALOUD_STATE_RESTORE_ADVICE, message)
+        self.assertIn(talhand_retained_source._READALOUD_STATE_RESTORE_ADVICE, message)
 
         owner = Mock()
         owner.job.get_process_ids.return_value = [42]
         failure = WindowsOwnerCleanupError(owner, OSError(5, "denied"))
-        with patch.object(export, "ExportSourceSnapshot", side_effect=failure), \
+        with patch.object(talhand_export_builders, "ExportSourceSnapshot", side_effect=failure), \
                 self.assertRaises(WindowsOwnerCleanupError) as raised:
             export.build_epub_export(manager, lambda: False)
         self.assertIs(failure, raised.exception)
@@ -526,7 +528,8 @@ class QwenBuildTests(_FixtureMixin):
             provider_digest=capability['provider_digest'], capability=capability,
             qwen_asr_version='0.0.6', torch_version='2.10.0+cpu', dtype='float32')
         import readalong_export as rexp
-        with patch.object(rexp, '_assemble_with_store', side_effect=AssertionError('must refuse before assembly')) as assembly:
+        import talhand_export_builders
+        with patch.object(talhand_export_builders, '_assemble_with_store', side_effect=AssertionError('must refuse before assembly')) as assembly:
             success, message = rexp.build_epub_export(manager, lambda: False, timing=timing)
         self.assertFalse(success)
         self.assertIn('selected Qwen model', message)

@@ -218,7 +218,7 @@ class PublicationCrashTests(unittest.TestCase):
     def test_ledger_install_crash_preserves_raw_state_and_refuses_foreign_inode(self):
         from contextlib import contextmanager, nullcontext
         from export_quality import get_export_file_identity
-        from readalong_export import _publish_pair_transaction
+        from talhand_export_assembly import _publish_pair_transaction
 
         for is_set in (False, True):
             for prior in ('absent', 'formatted', 'current', 'foreign'):
@@ -365,7 +365,7 @@ class PublicationCrashTests(unittest.TestCase):
     def test_readalong_set_preserves_independent_second_target_and_rolls_back_audio(self):
         from contextlib import contextmanager, nullcontext
         from export_quality import get_export_file_identity
-        from readalong_export import _publish_pair_transaction
+        from talhand_export_assembly import _publish_pair_transaction
 
         class Snapshot:
             root = self.root

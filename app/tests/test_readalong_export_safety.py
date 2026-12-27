@@ -26,10 +26,15 @@ from hypothesis import example, given, strategies as st
 import book_state_transaction
 import project_scope_exports
 import readalong_export as rexp
+import talhand_bounded_io
+import talhand_export_assembly
+import talhand_export_builders
+import talhand_retained_source
 from audio_generation_owner import AudioGenerationCancelled
 from project import ProjectManager
 from project_scope_exports import ExportCommitUncertain, ExportRecoveryPending
 from tests.hypothesis_profile import ACTIVE_SETTINGS, given_test_settings
+from tests.refactor_patch_helpers import patch_family
 from tests.test_readalong_r2 import _FixtureMixin as _R2FixtureMixin
 from tests.test_readalong_r4 import _setup_book, _setup_epub_book
 from tests.test_support import can_symlink
@@ -249,7 +254,7 @@ class SettingsDigestSafetyTests(_R2FixtureMixin, unittest.TestCase):
             cfg.write_bytes(b"a" * 65)
             mgr = types.SimpleNamespace(config_path=str(cfg))
 
-            with patch.object(rexp, "MAX_SETTINGS_CONFIG_BYTES", 64), \
+            with patch_family((rexp, talhand_bounded_io), "MAX_SETTINGS_CONFIG_BYTES", 64), \
                     patch.object(os, "open", side_effect=AssertionError("must not open oversized file")):
                 with self.assertRaises(OSError):
                     rexp.get_current_settings_digest(mgr, (0, 0))
@@ -267,8 +272,8 @@ class SettingsDigestSafetyTests(_R2FixtureMixin, unittest.TestCase):
                         writer.write(b"b" * 64)
                 return chunk
 
-            with patch.object(rexp, "MAX_SETTINGS_CONFIG_BYTES", 64), \
-                    patch.object(rexp, "_READ_CHUNK_BYTES", 16), \
+            with patch_family((rexp, talhand_bounded_io), "MAX_SETTINGS_CONFIG_BYTES", 64), \
+                    patch.object(talhand_bounded_io, "_READ_CHUNK_BYTES", 16), \
                     patch.object(os, "read", side_effect=grow_on_read):
                 with self.assertRaises(OSError) as caught:
                     rexp.get_current_settings_digest(mgr, (0, 0))
@@ -372,7 +377,7 @@ class FreshAudioAndSiblingReadSafetyTests(unittest.TestCase):
             ]
             _setup_epub_book(tmp, texts)
             manager = ProjectManager(tmp)
-            real_assemble = rexp._assemble_with_store
+            real_assemble = talhand_export_builders._assemble_with_store
 
             def swap_fresh_with_symlink(mgr, snap, cancel_check, staging_path, sources):
                 data, fresh = real_assemble(mgr, snap, cancel_check, staging_path, sources)
@@ -384,7 +389,7 @@ class FreshAudioAndSiblingReadSafetyTests(unittest.TestCase):
                 return data, fresh
 
             if can_symlink():
-                with patch.object(rexp, "_assemble_with_store", side_effect=swap_fresh_with_symlink):
+                with patch.object(talhand_export_builders, "_assemble_with_store", side_effect=swap_fresh_with_symlink):
                     ok, msg = rexp.build_epub_export(manager, lambda: False)
                 self.assertFalse(ok)
                 self.assertIn("regular file", msg.lower())
@@ -404,7 +409,7 @@ class FreshAudioAndSiblingReadSafetyTests(unittest.TestCase):
                 self.assertFalse((Path(tmp) / "readaloud.epub").exists())
 
             # Oversized fresh MP3 must be refused cleanly via MAX_EPUB_AUDIO_BYTES.
-            with patch.object(rexp, "MAX_EPUB_AUDIO_BYTES", 16):
+            with patch_family((rexp, talhand_bounded_io, talhand_export_builders), "MAX_EPUB_AUDIO_BYTES", 16):
                 ok, msg = rexp.build_epub_export(manager, lambda: False)
             self.assertFalse(ok)
             self.assertIn("regular file", msg.lower())
@@ -418,7 +423,7 @@ class FreshAudioAndSiblingReadSafetyTests(unittest.TestCase):
                 Path(fresh["path"]).write_bytes(bytes(raw))
                 return data, fresh
 
-            with patch.object(rexp, "_assemble_with_store", side_effect=tamper_fresh_bytes):
+            with patch.object(talhand_export_builders, "_assemble_with_store", side_effect=tamper_fresh_bytes):
                 ok, msg = rexp.build_epub_export(manager, lambda: False)
             self.assertFalse(ok)
             self.assertIn("changed during read", msg.lower())
@@ -435,7 +440,7 @@ class FreshAudioAndSiblingReadSafetyTests(unittest.TestCase):
             ]
             _setup_epub_book(tmp, texts)
             manager = ProjectManager(tmp)
-            real_assemble = rexp._assemble_with_store
+            real_assemble = talhand_export_builders._assemble_with_store
 
             def swap_fresh_with_fifo(mgr, snap, cancel_check, staging_path, sources):
                 data, fresh = real_assemble(mgr, snap, cancel_check, staging_path, sources)
@@ -477,7 +482,7 @@ class FreshAudioAndSiblingReadSafetyTests(unittest.TestCase):
 
                 timers = []
                 try:
-                    with patch.object(rexp, "_assemble_with_store", side_effect=swap_with_watchdog):
+                    with patch.object(talhand_export_builders, "_assemble_with_store", side_effect=swap_with_watchdog):
                         ok, msg = rexp.build_epub_export(manager, lambda: False)
                 finally:
                     for timer in timers:
@@ -567,12 +572,12 @@ class FreshAudioAndSiblingReadSafetyTests(unittest.TestCase):
             if can_symlink():
                 state.symlink_to(outside)
                 with self.assertRaisesRegex(ValueError, "Book state"):
-                    rexp._locate_retained_epub(manager, lambda: False, source_txt=None, uploads_dir=str(base))
+                    talhand_retained_source._locate_retained_epub(manager, lambda: False, source_txt=None, uploads_dir=str(base))
             else:
                 state.write_text("{}", encoding="utf-8")
-                with patch.object(rexp, "_read_bounded_json_document", return_value=(None, "cannot be read (ValueError)")):
+                with patch.object(talhand_retained_source, "_read_bounded_json_document", return_value=(None, "cannot be read (ValueError)")):
                     with self.assertRaisesRegex(ValueError, "Book state"):
-                        rexp._locate_retained_epub(manager, lambda: False, source_txt=None, uploads_dir=str(base))
+                        talhand_retained_source._locate_retained_epub(manager, lambda: False, source_txt=None, uploads_dir=str(base))
 
 
 class CancellationAndRecoveryHandlingTests(unittest.TestCase):
@@ -585,9 +590,9 @@ class CancellationAndRecoveryHandlingTests(unittest.TestCase):
                 "spans": [{"from": 0, "to": 5, "start": 0.0, "end": 0.1}],
             }
 
-            with patch.object(rexp, "_resolve_word_runtime", return_value=("a" * 64, {"available": True})), \
-                    patch.object(rexp, "_get_word_cache_for_row", return_value=(fake_cached, False)), \
-                    patch.object(rexp, "get_trim_bounds_ms", side_effect=ExportCancelled("Export cancelled")):
+            with patch.object(talhand_export_builders, "_resolve_word_runtime", return_value=("a" * 64, {"available": True})), \
+                    patch.object(talhand_export_builders, "_get_word_cache_for_row", return_value=(fake_cached, False)), \
+                    patch.object(talhand_export_builders, "get_trim_bounds_ms", side_effect=ExportCancelled("Export cancelled")):
                 ok, msg = rexp.build_sidecar_export(manager, lambda: False)
 
             self.assertFalse(ok)
@@ -599,15 +604,15 @@ class CancellationAndRecoveryHandlingTests(unittest.TestCase):
         manager = types.SimpleNamespace(root_dir="/nonexistent", script_path="/nonexistent/script.json")
         with patch("book_state_transaction.get_book_operation_identity", side_effect=ExportCancelled("Export cancelled")):
             with self.assertRaises(ExportCancelled):
-                rexp._resolve_word_runtime(manager)
+                talhand_export_assembly._resolve_word_runtime(manager)
 
         with patch("editor_word_timing.get_timing_inputs", side_effect=ExportCancelled("Export cancelled")):
             with self.assertRaises(ExportCancelled):
-                rexp._get_word_cache_for_row(manager, 0, {"uid": "u0", "audio_revision": "r0"}, "a" * 64, {}, lambda: False)
+                talhand_export_assembly._get_word_cache_for_row(manager, 0, {"uid": "u0", "audio_revision": "r0"}, "a" * 64, {}, lambda: False)
 
         failing_mgr = types.SimpleNamespace(load_chunks=lambda: (_ for _ in ()).throw(ExportCancelled("Export cancelled")))
         with self.assertRaises(ExportCancelled):
-            rexp._live_index_map(failing_mgr)
+            talhand_export_assembly._live_index_map(failing_mgr)
 
     def test_build_sidecar_export_handles_recovery_pending_and_commit_uncertain_distinctly(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -620,7 +625,7 @@ class CancellationAndRecoveryHandlingTests(unittest.TestCase):
             chunks = json.loads((Path(tmp) / "chunks.json").read_text(encoding="utf-8"))
             chunks[0]["pause_after"] = 500
             (Path(tmp) / "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
-            orig_ensure = rexp.ensure_audio_export_active
+            orig_ensure = talhand_export_assembly.ensure_audio_export_active
             move = ghislaine_book_exchange._move
             published = []
 
@@ -636,7 +641,7 @@ class CancellationAndRecoveryHandlingTests(unittest.TestCase):
                 return orig_ensure(check)
 
             with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move', side_effect=flaky_replace), \
-                    patch.object(rexp, "ensure_audio_export_active", side_effect=cancel_after_publish), \
+                    patch_family((talhand_bounded_io, talhand_export_assembly, talhand_retained_source, talhand_export_builders), "ensure_audio_export_active", side_effect=cancel_after_publish), \
                     patch.object(project_scope_exports, "recover_failed_export_set", return_value=False):
                 ok, msg = rexp.build_sidecar_export(manager, lambda: False)
             self.assertFalse(ok)
@@ -701,7 +706,7 @@ class CancellationAndRecoveryHandlingTests(unittest.TestCase):
             chunks = json.loads((Path(tmp) / "chunks.json").read_text(encoding="utf-8"))
             chunks[0]["pause_after"] = 500
             (Path(tmp) / "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
-            orig_ensure = rexp.ensure_audio_export_active
+            orig_ensure = talhand_export_assembly.ensure_audio_export_active
             move = ghislaine_book_exchange._move
             published = []
 
@@ -717,7 +722,7 @@ class CancellationAndRecoveryHandlingTests(unittest.TestCase):
                 return orig_ensure(check)
 
             with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move', side_effect=flaky_replace), \
-                    patch.object(rexp, "ensure_audio_export_active", side_effect=cancel_after_publish), \
+                    patch_family((talhand_bounded_io, talhand_export_assembly, talhand_retained_source, talhand_export_builders), "ensure_audio_export_active", side_effect=cancel_after_publish), \
                     patch.object(project_scope_exports, "recover_failed_export_set", return_value=False):
                 ok, msg = rexp.build_epub_export(manager, lambda: False)
             self.assertFalse(ok)
@@ -760,7 +765,7 @@ class CancellationAndRecoveryHandlingTests(unittest.TestCase):
                 cancelled[0] = True
                 raise AudioGenerationCancelled("cancelled")
 
-            with patch.object(rexp, "_publish_pair_transaction", side_effect=cancel_on_publish):
+            with patch.object(talhand_export_builders, "_publish_pair_transaction", side_effect=cancel_on_publish):
                 ok, msg = rexp.build_sidecar_export(manager, lambda: cancelled[0])
             self.assertFalse(ok)
             self.assertEqual("Export cancelled", msg)
@@ -791,7 +796,7 @@ class ReadalongExportSafetyPropertyTests(unittest.TestCase):
             cfg.write_bytes(payload)
             mgr = types.SimpleNamespace(config_path=str(cfg))
             expected = get_snapshot_digest([[pause_a, pause_b], hashlib.sha256(payload).hexdigest()])
-            with patch.object(rexp, "_READ_CHUNK_BYTES", 257):
+            with patch.object(talhand_bounded_io, "_READ_CHUNK_BYTES", 257):
                 if zero_ino:
                     real_lstat, real_fstat = os.lstat, os.fstat
                     with patch.object(os, "lstat", side_effect=lambda p, *a, **k: _zero_ino_stat(real_lstat(p, *a, **k))), \
@@ -812,7 +817,7 @@ class ReadalongExportSafetyPropertyTests(unittest.TestCase):
             cfg = Path(tmp) / "config.json"
             cfg.write_bytes(b"x" * (limit + extra))
             mgr = types.SimpleNamespace(config_path=str(cfg))
-            with patch.object(rexp, "MAX_SETTINGS_CONFIG_BYTES", limit):
+            with patch_family((rexp, talhand_bounded_io), "MAX_SETTINGS_CONFIG_BYTES", limit):
                 with self.assertRaises(OSError):
                     rexp.get_current_settings_digest(mgr, (0, 0))
 

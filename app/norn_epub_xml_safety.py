@@ -882,7 +882,7 @@ def get_epub_language_from_path(retained_path):
                       _zlib.error, *_EXTRA_CORRUPT_ZIP_ERRORS)
     if isinstance(retained_path, (str, bytes, os.PathLike)):
         # Lazy import keeps the in-memory builder API free of an import cycle.
-        from readalong_export import _open_retained_epub
+        from talhand_bounded_io import _open_retained_epub
         path_str = os.fsdecode(retained_path)
         source_context = _open_retained_epub(path_str)
     else:

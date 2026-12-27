@@ -15,6 +15,8 @@ import epub_readaloud as er
 import norn_epub_xml_safety
 import norn_readaloud_navigation
 import readalong_export
+import talhand_bounded_io
+import talhand_retained_source
 from tests.refactor_patch_helpers import patch_family
 from tests.test_epub_readaloud_sentences import _source_epub
 
@@ -329,7 +331,7 @@ class FinalEpubAdmissionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp:
             source = Path(tmp) / "book.source.epub"
             source.write_bytes(raw)
-            with patch.object(readalong_export, "MAX_RETAINED_EPUB_BYTES", len(raw) - 1):
+            with patch_family((readalong_export, talhand_bounded_io, talhand_retained_source), "MAX_RETAINED_EPUB_BYTES", len(raw) - 1):
                 with self.assertRaises(ValueError):
                     er.get_epub_language_from_path(source)
 

@@ -376,7 +376,7 @@ class PreferenceAndRouteTests(unittest.TestCase):
         self.assertEqual(set(range(12)), seen)
 
     def test_write_slice_is_cancelable(self):
-        from readalong_export import _write_row_slice_wav
+        from talhand_export_assembly import _write_row_slice_wav
         from tts import ExportCancelled
         with tempfile.TemporaryDirectory() as tmp:
             pcm = Path(tmp) / "a.pcm"

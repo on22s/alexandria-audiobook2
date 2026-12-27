@@ -346,7 +346,7 @@ class ScopeAndSelectionReaderTests(ExportReaderFixture, unittest.TestCase):
         from contextlib import nullcontext
         from export_quality import get_export_file_identity
         from project_scope_exports import is_scope_export_historical, read_publication_receipts
-        from readalong_export import _publish_pair_transaction
+        from talhand_export_assembly import _publish_pair_transaction
         self._apply_legacy_shape(BASE_EXPORTS)
         self._remove_scope_undo()
         staging = self.root / 'readalong-stage'

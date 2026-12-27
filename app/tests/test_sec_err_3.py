@@ -624,9 +624,10 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
                 return real_open(path, flags, *args, **kwargs)
 
             with self.subTest(case="wrapper_oserror_and_valueerror"):
+                import talhand_bounded_io
                 with patch.object(audio_take_history.os, "open", side_effect=deny_retained):
                     with self.assertRaises(ValueError) as raised:
-                        with readalong_export._open_retained_epub(str(retained)):
+                        with talhand_bounded_io._open_retained_epub(str(retained)):
                             pass
                 self.assertEqual(
                     "Retained EPUB is unavailable or outside its regular-file bound.",
@@ -637,7 +638,7 @@ class SecErr3Tests(_FixtureMixin, unittest.TestCase):
                 empty = root / "empty.source.epub"
                 empty.write_bytes(b"")
                 with self.assertRaises(ValueError) as raised_val:
-                    with readalong_export._open_retained_epub(str(empty)):
+                    with talhand_bounded_io._open_retained_epub(str(empty)):
                         pass
                 self.assertIn(
                     "Retained EPUB is unavailable or outside its regular-file bound: ",
