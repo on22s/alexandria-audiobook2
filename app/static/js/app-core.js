@@ -1077,19 +1077,21 @@
             const name = getUrlTabName() || 'setup';
             if (name !== currentTabName) { activateTab(name, false); }
         }
-        document.querySelectorAll('.nav-link').forEach(link => {
-            link.addEventListener('click', (e) => {
-                e.preventDefault();
-                // A nav-link without a data-tab belongs to something else — the
-                // Advanced dropdown toggle. getTabLink(undefined) would happily
-                // match it, so it must never reach the navigation logic.
-                const tab = e.currentTarget.dataset.tab;
-                if (!tab) { return; }
-                activateTab(tab);
+        function bindTabNavigationListeners() {
+            document.querySelectorAll('.nav-link').forEach(link => {
+                link.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    // A nav-link without a data-tab belongs to something else — the
+                    // Advanced dropdown toggle. getTabLink(undefined) would happily
+                    // match it, so it must never reach the navigation logic.
+                    const tab = e.currentTarget.dataset.tab;
+                    if (!tab) { return; }
+                    activateTab(tab);
+                });
             });
-        });
-        window.addEventListener('popstate', onTabHistoryChange);
-        window.addEventListener('hashchange', onTabHistoryChange);
+            window.addEventListener('popstate', onTabHistoryChange);
+            window.addEventListener('hashchange', onTabHistoryChange);
+        }
         document.getElementById('skip-main-link')?.addEventListener('click', event => {
             const main = document.getElementById('app-main');
             if (!main) { return; }
@@ -1138,10 +1140,12 @@
                 if (isCurrent()) { hint.textContent = t('setup.llm.models.error', 'Could not list models: {error}', {error: e.message}); }
             }
         }
-        document.getElementById('llm-model-refresh').addEventListener('click', refreshLlmModels);
-        document.getElementById('llm-model').addEventListener('focus', () => {
-            if (!document.getElementById('llm-model-options').children.length) { refreshLlmModels(); }
-        });
+        function bindLlmModelPickerListeners() {
+            document.getElementById('llm-model-refresh').addEventListener('click', refreshLlmModels);
+            document.getElementById('llm-model').addEventListener('focus', () => {
+                if (!document.getElementById('llm-model-options').children.length) { refreshLlmModels(); }
+            });
+        }
         function toggleLlmKeyVisibility() {
             const input = document.getElementById('llm-key');
             const button = document.getElementById('llm-key-toggle');
@@ -1255,7 +1259,6 @@
                     });
                 }
             } catch (e) { /* matchMedia unsupported: the initial resolution still stands */ }
-            restoreVoiceReviewVisibility();
         }
         initTheme();
 
@@ -10069,6 +10072,8 @@
             saveVoicesDebounced();
         });
 
+        restoreVoiceReviewVisibility();
+
         // --- Editor Tab: text integrity (issue #522 s7.4/7.5) ---
         let editorIntegrityView = 0;
         let editorIntegrityPending = null;
@@ -13366,6 +13371,20 @@
                 state: status.paused ? 'paused' : null,
             });
         }
+
+        // Defer early navigation and model-picker listeners until classic
+        // scripts finish loading so slow networks cannot trigger activateTab()
+        // or refreshLlmModels() before later core or sibling bindings exist.
+        function _runWhenScriptsReady(fn) {
+            if (typeof document !== 'undefined' && document.readyState === 'loading'
+                    && typeof document.addEventListener === 'function') {
+                document.addEventListener('DOMContentLoaded', fn, { once: true });
+                return;
+            }
+            fn();
+        }
+        _runWhenScriptsReady(bindTabNavigationListeners);
+        _runWhenScriptsReady(bindLlmModelPickerListeners);
 
         // Pause decorative pixel-art and indeterminate bar animations while the tab is hidden (#3998, #4000).
         function syncPageHiddenAnimationClass() {

@@ -2477,6 +2477,19 @@ console.log('ok');
 })().catch(error=>{console.error(error);process.exit(1);});
 ''')
 
+    def test_get_abs_book_token_ignores_undeclared_current_book_token(self):
+        self._run(_HARNESS + r'''
+const h=makeContext();
+assert.strictEqual(h.ctx.getAbsBookToken(),'a'.repeat(64));
+h.ctx.chunkSnapshotBookToken='';
+h.ctx.currentBookToken='legacy-should-be-ignored';
+assert.strictEqual(h.ctx.getAbsBookToken(),'');
+delete h.ctx.chunkSnapshotBookToken;
+assert.strictEqual(h.ctx.getAbsBookToken(),'');
+assert(!fs.readFileSync(process.argv[1],'utf8').includes('currentBookToken'));
+console.log('ok');
+''')
+
 
 if __name__ == '__main__':
     unittest.main()

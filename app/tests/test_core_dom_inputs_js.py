@@ -34,7 +34,7 @@ function client(stored='',hash=''){
  const window={location:{hash},history:{pushState(_s,_t,h){pushes.push(h);window.location.hash=h;},replaceState(_s,_t,h){replaces.push(h);window.location.hash=h;}},addEventListener:(event,fn)=>events[event]=fn};
  const ctx={window,localStorage:{getItem:()=>{if(blocked){throw Error('private storage');}return stored;},setItem:(_k,v)=>{if(blocked){throw Error('private storage');}stored=v;}},document:{
  querySelector(){throw Error('tab data must not become a CSS selector');},querySelectorAll:selector=>selector==='.nav-link'?links:Object.values(tabs),getElementById:id=>id==='navbarNav'?{classList:{contains:()=>false}}:tabs[id]},pollLmStudioStatus:()=>loads.push('setup'),loadChunks:()=>loads.push('editor'),loadVoices:reuse=>{assert.strictEqual(reuse,false);loads.push('voices');}};
- vm.createContext(ctx);ctx.t=ctx.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english)));vm.runInContext(source.slice(source.indexOf('const TAB_STORAGE_KEY ='),source.indexOf('// --- LLM model picker')),ctx);
+ vm.createContext(ctx);ctx.t=ctx.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english)));vm.runInContext(source.slice(source.indexOf('const TAB_STORAGE_KEY ='),source.indexOf('// --- LLM model picker')),ctx);ctx.bindTabNavigationListeners();
  return {ctx,window,links,loads,pushes,replaces,tabs,events,block:()=>blocked=true};
 }
 for(const name of ['', 'setup', 'unknown', '"x][data-tab="voices', 'voices"] , .nav-link', '日本語']){
@@ -62,7 +62,7 @@ for(const tabName of ['editor','voices','setup']){
   const skip={addEventListener:(event,handler)=>skipHandlers[event]=handler};
   const document={activeElement:skip,querySelectorAll:selector=>selector==='.nav-link'?links:Object.values(tabs),getElementById:id=>id==='skip-main-link'?skip:id==='app-main'?main:id==='navbarNav'?{classList:{contains:()=>false}}:tabs[id]};
   const context={window,document,localStorage:{getItem:()=>null,setItem(){}},loadChunks:()=>loads.push('editor'),loadVoices:()=>loads.push('voices'),pollLmStudioStatus:()=>loads.push('setup')};
-  vm.createContext(context);context.t=context.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english)));vm.runInContext(source.slice(source.indexOf('const TAB_STORAGE_KEY ='),source.indexOf('// --- LLM model picker')),context);
+  vm.createContext(context);context.t=context.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english)));vm.runInContext(source.slice(source.indexOf('const TAB_STORAGE_KEY ='),source.indexOf('// --- LLM model picker')),context);context.bindTabNavigationListeners();
   context.restoreTab();const initialLoads=loads.length;
   for(const activation of ['pointer','Enter-generated click']){
    document.activeElement=skip;let prevented=false;

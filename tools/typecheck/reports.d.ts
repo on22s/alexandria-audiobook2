@@ -45,4 +45,5 @@ declare function showActionError(label:string,error:unknown,help:string,type?:st
 declare function confirmIfRemote(label:string):Promise<boolean>;
 declare function showToast(text:string,kind:'warning'|'success'):void;
 declare function restoreTab():void;
+declare function taskStatusLabel(status:string):string;
 declare function _startPolling<T>(key:string, fetchFn:()=>Promise<T>,options:{intervalMs?:number;immediate?:boolean;pauseWhenHidden?:boolean;displayLabel?:string|null;doneCheck:(data:T)=>boolean;onTick?:(data:T)=>unknown;onDone?:(data:T)=>unknown}):()=>void;

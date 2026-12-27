@@ -1,6 +1,7 @@
 from json_depth import CONFIG_MAX_JSON_DEPTH, load_bounded, loads_bounded
 import asyncio
 import copy
+import hashlib
 import json
 import logging
 import math
@@ -1070,9 +1071,58 @@ async def llm_test(profile: Optional[LLMConfig] = None):
 # Endpoints
 
 # Cache the stamped index.html so we don't re-read + re-string-replace the
-# ~300 KB file on every page load. Keyed by (file mtime, build revision) so an
-# edited file or a new build recomputes automatically.
+# ~300 KB file on every page load. Keyed by (file mtime, build revision, asset
+# version) so an edited file, a new build, or a changed static asset recomputes
+# automatically.
 _INDEX_HTML_CACHE = {"key": None, "html": None}
+_ASSET_VERSION_CACHE = {"key": None, "version": None}
+
+
+def _collect_asset_version_paths(static_dir):
+    paths = [("index.html", os.path.join(static_dir, "index.html"))]
+    for subdir, suffix in (("css", ".css"), ("js", ".js")):
+        folder = os.path.join(static_dir, subdir)
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for name in names:
+            if name.endswith(suffix):
+                full_path = os.path.join(folder, name)
+                if os.path.isfile(full_path):
+                    paths.append((f"{subdir}/{name}", full_path))
+    return paths
+
+
+def _get_static_asset_version(static_dir):
+    paths = _collect_asset_version_paths(static_dir)
+    signature = []
+    for rel_path, full_path in paths:
+        try:
+            st = os.stat(full_path)
+        except OSError:
+            continue
+        signature.append((rel_path, st.st_mtime_ns, st.st_size))
+    cache_key = (os.path.abspath(static_dir), tuple(signature))
+    if _ASSET_VERSION_CACHE["key"] == cache_key and _ASSET_VERSION_CACHE["version"]:
+        return _ASSET_VERSION_CACHE["version"]
+    digest = hashlib.sha256()
+    for rel_path, full_path in paths:
+        try:
+            with open(full_path, "rb") as handle:
+                raw = handle.read()
+        except OSError:
+            continue
+        digest.update(rel_path.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(str(len(raw)).encode("ascii"))
+        digest.update(b"\0")
+        digest.update(raw)
+        digest.update(b"\0")
+    version = digest.hexdigest()[:12]
+    _ASSET_VERSION_CACHE["key"] = cache_key
+    _ASSET_VERSION_CACHE["version"] = version
+    return version
 
 
 @router.get("/")
@@ -1082,11 +1132,16 @@ async def read_index():
     # Same runtime build source the backend reports at /api/system/stats.
     index_path = os.path.join(STATIC_DIR, "index.html")
     build = get_runtime_info(ROOT_DIR).get("short_revision") or ""
+    # Keep the stale-tab meta tag empty when git metadata is unavailable so the
+    # frontend never false-positives a mismatch, but still stamp a deterministic
+    # content hash on "?v=" so browsers never mix stale cached scripts with
+    # newly split files.
+    asset_version = build or _get_static_asset_version(STATIC_DIR)
     try:
         mtime = os.path.getmtime(index_path)
     except OSError:
         mtime = None
-    key = (mtime, build)
+    key = (mtime, build, asset_version)
     if _INDEX_HTML_CACHE["key"] != key:
         with open(index_path, encoding="utf-8") as handle:
             html = handle.read()
@@ -1098,7 +1153,7 @@ async def read_index():
         # the "?v=__APP_BUILD__" query placeholder is replaced, so a browser
         # that cached an old app-*.js after a deploy fetches the new one once
         # the served index.html carries the new build's query string.
-        html = html.replace("?v=__APP_BUILD__", f"?v={build}")
+        html = html.replace("?v=__APP_BUILD__", f"?v={asset_version}")
         _INDEX_HTML_CACHE["key"] = key
         _INDEX_HTML_CACHE["html"] = html
     return HTMLResponse(

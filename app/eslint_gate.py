@@ -211,7 +211,7 @@ def get_eslint(tools):
     if not isinstance(manifest, dict):
         raise _RootManifestError(f"{manifest_path} must contain a JSON object")
     dependencies = manifest.get("dependencies")
-    for name in ("eslint", "parse5", "entities"):
+    for name in ("eslint", "parse5", "entities", "acorn"):
         if not isinstance(dependencies, dict) or not isinstance(dependencies.get(name), str) or not dependencies[name]:
             raise _RootManifestError(f"{manifest_path} must pin {name} in dependencies")
     for name, pin in dependencies.items():
