@@ -125,11 +125,12 @@ class QuotedExclamationTests(unittest.TestCase):
     def test_explicit_aloud_reading_is_open_and_unvoiced_reading_narrates(self):
         for marks in MARKS:
             for tail in (
-                "cry was too faint to read aloud.",
+                "cry was easy to read aloud.",
                 "cry was hard to read out loud.",
                 "cry was hard to read out tonight.",
                 "cry was hard to read out to the crew.",
-                "cry was too faint for her to read out to Nora.",
+                "cry was hard for her to read out to Nora.",
+                "cry was read aloud to Nora.",
             ):
                 with self.subTest(marks=marks, tail=tail, role=None):
                     self.assert_reading("The", "Stay close!", tail, marks, None)
@@ -237,6 +238,120 @@ class QuotedExclamationTests(unittest.TestCase):
         heard_analysis = next(pq.iter_chunk_quote_analyses([heard_text], auto_quote_roles=self.params.auto_quote_roles))
         self.assertEqual("NARRATOR", heard_analysis.get("auto_quote_spans")[-1][2])
 
+    def test_a_reading_that_did_not_happen_narrates(self):
+        for marks in MARKS:
+            for tail in (
+                "order was too faint to read aloud.",
+                "order was too faint to read out loud.",
+                "order was too smudged for her to read out to Nora.",
+                "warning was too long to read aloud.",
+                "warning was nearly impossible to read out loud.",
+                "warning she failed to read aloud.",
+            ):
+                with self.subTest(marks=marks, tail=tail):
+                    self.assert_reading("The", "Stay close!", tail, marks, "NARRATOR")
+            with self.subTest(marks=marks, lead="On the wall"):
+                self.assert_reading("Painted on the wall, the", "Stay close!", "order was hard to read aloud.", marks,
+                                    "NARRATOR")
+
+    def test_a_quoted_word_that_is_not_speech_narrates(self):
+        for marks in MARKS:
+            for lead, body, tail in (
+                ("He gave the", "right", "answer."),
+                ("She gave the", "polite", "reply."),
+                ("The captain gave the", "final", "order."),
+                ("She let out the", "silent", "scream."),
+                ("She heard the", "official", "answer."),
+                ("The", "romantic", "whisper came from the hall."),
+            ):
+                with self.subTest(marks=marks, lead=lead, body=body):
+                    self.assert_reading(lead, body, tail, marks, "NARRATOR")
+            for body in ("Yes", "yes!", "Halt"):
+                with self.subTest(marks=marks, body=body):
+                    self.assert_reading("She gave the", body, "answer.", marks, None)
+
+    def test_only_an_open_place_or_a_listener_may_follow_the_noun(self):
+        for marks in MARKS:
+            for lead, tail in (
+                ("The captain gave the", "order in the picture."),
+                ("The captain gave the", "order in the photograph, and the film ended."),
+                ("The captain gave the", "order in the third panel."),
+                ("The captain gave the", "order in the transcript."),
+                ("The captain gave the", "order in the margin."),
+                ("The captain gave the", "order in the epilogue."),
+                ("The witness gave the", "answer in the deposition."),
+                ("She heard the", "order in the last reel."),
+                ("She heard the", "cry that echoed in her nightmares."),
+                ("She heard the", "cry that burst from the photograph."),
+                ("The", "order came out."),
+                ("The", "order came out of the printer."),
+                ("The", "order came out of the machine."),
+                ("The", "order came out in March."),
+                ("The", "order came out last week."),
+                ("The", "order came down from the window."),
+            ):
+                with self.subTest(marks=marks, lead=lead, tail=tail):
+                    self.assert_reading(lead, "Stay close!", tail, marks, "NARRATOR")
+            for lead, tail in (
+                ("The captain gave the", "order from the tower."),
+                ("The captain gave the", "order at the gate."),
+                ("The captain gave the", "order in the dark, and the men ran."),
+                ("The captain gave the", "order from the tower to the men."),
+                ("My aunt gave the", "call from the kitchen."),
+                ("She heard the", "cry from the window."),
+                ("She heard the", "cry from Nora."),
+                ("The", "cry came out of the alley."),
+                ("The", "cry echoed through the tunnel."),
+            ):
+                with self.subTest(marks=marks, lead=lead, tail=tail, role=None):
+                    self.assert_reading(lead, "Stay close!", tail, marks, None)
+
+    def test_plans_and_programs_are_not_speakers(self):
+        for marks in MARKS:
+            for lead in ("Plan B", "Plan Alpha", "Group B", "Option C", "General Orders", "Standing Orders", "Proverbs", "Chrome", "Reuters", "Lights"):
+                with self.subTest(marks=marks, lead=lead):
+                    self.assert_reading(f"{lead} gave the", "Stay close!", "order.", marks, "NARRATOR")
+            with self.subTest(marks=marks, lead="Mr. K"):
+                self.assert_reading("Mr. K gave the", "Stay close!", "order.", marks, None)
+
+    def test_step1_requires_affirmative_evidence_of_aloud_reading(self):
+        for marks in MARKS:
+            for tail, spoken in (
+                ("warning was read aloud at roll call.", True),
+                ("warning was read out loud at roll call.", True),
+                ("warning she managed to read aloud.", True),
+                ("warning was hard to read out loud.", True),
+                ("warning was too faint to read out loud.", False),
+                ("warning was too faint for her to read out to Nora.", False),
+                ("warning was too dark to read aloud.", False),
+                ("warning she was unable to read aloud.", False),
+                ("warning she failed to read aloud.", False),
+                ("warning she tried to read aloud.", False),
+                ("warning was easy to read aloud, but she stayed silent.", False),
+            ):
+                with self.subTest(marks=marks, tail=tail):
+                    self.assert_step1("The", "Stay close!", tail, marks, spoken=spoken)
+
+    def test_step1_distinguishes_audible_predicates_from_titles_and_depictions(self):
+        for marks in MARKS:
+            for lead, body, tail, spoken in (
+                ('The sign read "Old exit." Captain Vane gave the', "Halt!", "order.", True),
+                ('The sign read "Old exit." She heard the', "Help!", "cry from the hall.", True),
+                ('The sign read "Old exit." The', "Wait!", "cry rang out.", True),
+                ('The sign read "Old exit." The', "Wait!", "thought flashed through her mind.", True),
+                ('The sign read "Old exit." It gave the', "Stay close!", "order.", False),
+                ("The", "Wait!", "cry rang out from the tower.", True),
+                ("The", "Wait!", "cry rang out from behind her.", True),
+                ("The", "Stay close!", "cry rang out from the sculpture.", False),
+                ("She never heard the", "Stay close!", "warning.", False),
+                ("She heard the", "Stay close!", "cry in her imagination.", False),
+                ("Her imaginary commander gave the", "Stay close!", "order.", False),
+                ("Nora gave the", "A Walk in Winter!", "order.", False),
+                ("Captain Vane gave the", "Halt, Nora!", "order.", True),
+            ):
+                with self.subTest(marks=marks, lead=lead, tail=tail):
+                    self.assert_step1(lead, body, tail, marks, spoken=spoken)
+
     def test_step1_accepts_core_speech_and_retries_written_or_complex_prose(self):
         for marks in MARKS:
             for lead, body, tail, spoken in (
@@ -252,6 +367,10 @@ class QuotedExclamationTests(unittest.TestCase):
                  "order was shouted by the guard who appeared in the illustration.", False),
                 ("The", "Stay close!", "order echoed from Nora.", False),
                 ("The", "Help!", "cry was too faint to read.", False),
+                ("The", "Help!", "cry was too faint to read out loud.", False),
+                ("He gave the", "right", "answer.", False),
+                ("The captain gave the", "Halt!", "order in the photograph.", False),
+                ("The", "Halt!", "order came out of the printer.", False),
             ):
                 with self.subTest(marks=marks, lead=lead, tail=tail):
                     self.assert_step1(lead, body, tail, marks, spoken=spoken)

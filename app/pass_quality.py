@@ -3533,8 +3533,8 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
 # Keep the original offsets: two occurrences of a word can have different roles.
 _AUTO_ARTICLE = re.compile(r"\b(?:the|an?|this|that|these|those)\s+$", re.I)
 _AUTO_LABEL_RELATION = re.compile(r"\b(?:marked|labelled|labeled|(?:the|a|an) (?:label|inscription|motto))\s+$", re.I)
-_AUTO_WRITTEN_PARTICIPLE = r"(?:printed|painted|engraved|inscribed|written)"
-_AUTO_WRITTEN_SUFFIX = re.compile(rf"^\s+(?:was|is|had been)\s+{_AUTO_WRITTEN_PARTICIPLE}\b", re.I)
+_AUTO_WRITTEN_SUFFIX = re.compile(
+    r"^\s+(?:was|is|had been)\s+(?:printed|painted|engraved|inscribed|written)\b", re.I)
 _AUTO_REFERENCE_LEAD = re.compile(r"\b(?:about|under|beside|beneath|on)\s+$", re.I)
 _AUTO_WORDS = re.compile(r"\w+(?:['’-]\w+)*|[^\w\s]")
 _SYSTEM_WORDS = re.compile(r"\.{3}|" + _AUTO_WORDS.pattern)
@@ -3934,8 +3934,8 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
                 return "NARRATOR"
         if not attached or _AUTO_MODIFIED_NOUN[policy].match(suffix):
             return "NARRATOR"
-        # A label can modify a whole object phrase, including a relative
-        # clause ("the 'stop' button that lit up").
+        # In "she pressed the 'Urgent!' lever", the article already belongs
+        # to an object and the noun after the quoted modifier ends its phrase.
         if (prefix[:article.start()].rstrip()[-1:].isalpha()
                 and _AUTO_OBJECT_END.match(suffix) and not _AUTO_FINITE_PREDICATE.match(suffix)):
             return "NARRATOR"
@@ -5467,14 +5467,15 @@ def _get_outer_quote_intervals(paired, single_spans, *, skip_crossings=False):
     return outer
 
 
-def _get_auto_quoted_lead(text, spans):
-    """-> the text before the last span, with each earlier quotation cut to its closing punctuation.
+def _get_auto_quoted_lead(text, spans, index):
+    """Return the lead to a quote, with each earlier quote cut to its closing punctuation.
 
     `The sign said "Danger" in red, but he ignored the` names the sign. The words of the earlier quotation do not.
     """
-    pos, parts = spans[-1][0], []
+    pos, parts = spans[index][0], []
     floor = pos - _AUTO_LEAD_WINDOW
-    for start, end in reversed(spans[:-1]):
+    for previous in range(index - 1, -1, -1):
+        start, end = spans[previous]
         if end < floor:
             break
         parts.append(text[end + 1:pos])
@@ -5546,7 +5547,8 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                 role = _get_grounded_auto_quote_role(
                     prefix, body, suffix, has_next, auto_quote_roles, suffix_truncated=suffix_truncated,
                     earlier_reading=earlier_reading,
-                    quoted_lead=_get_auto_quoted_lead(text, outer[:i + 1]) if i and auto_quote_roles is True else None)
+                    quoted_lead=_get_auto_quoted_lead(text, outer, i)
+                    if i and auto_quote_roles is True and not earlier_reading else None)
             except AutoQuoteRoleAbstention as abstention:
                 # The rules and the parse chose different report verbs, or
                 # there is no parse to check. Auto does not decide this quote.
@@ -12945,7 +12947,12 @@ _AUTO_WRITTEN_MEDIA_WORDS = (
     r"requirements?|rulebooks?|rules?|schedules?|scoreboards?|screens?|scripts?|scrolls?|sections?|sheets?|signs?|"
     r"signboards?|sketches?|slates?|slides?|slogans?|stamps?|stanzas?|stickers?|stones?|stor(?:y|ies)|tables?|"
     r"tablets?|tags?|tapestr(?:y|ies)|telegrams?|texts?|tickets?|titles?|tombstones?|gravestones?|headstones?|"
-    r"verses?|volumes?|walls?|webpages?|websites?|whiteboards?"
+    r"verses?|volumes?|walls?|webpages?|websites?|whiteboards?|"
+    r"ballads?|blogs?|braille|broadsheets?|bylaws?|charters?|constitutions?|contracts?|cursive|decrees?|edicts?|"
+    r"epilogues?|exams?|fax|films?|gazettes?|hymns?|librettos?|longhand|margins?|memorand(?:um|a)|morse|movies?|"
+    r"photo(?:graph)?s?|pictures?|portraits?|postscripts?|prefaces?|printers?|prologues?|questionnaires?|quiz(?:zes)?|"
+    r"screenplays?|sculptures?|semaphore|shorthand|sonnets?|statues?|statutes?|subtitles?|surveys?|teleprinters?|"
+    r"teletypes?|telex|transcripts?|treat(?:y|ies)|tweets?|typewriters?|typescripts?|videos?"
 )
 _AUTO_TEXT_PART_WORDS = (
     r"acts?|lessons?|lines?|parts?|phases?|scenes?|stages?|steps?"
@@ -12973,7 +12980,7 @@ _AUTO_WRITTEN_VETO = re.compile(
     re.I,
 )
 _AUTO_FIGURATIVE_VETO = re.compile(
-    r"\b(?:ages|centuries|dreams?|ears?|generations?|heads?|hearts?|imaginations?|memor(?:y|ies)|minds?|"
+    r"\b(?:ages|centuries|dreams?|ears?|fictional|generations?|heads?|hearts?|imaginary|imaginations?|memor(?:y|ies)|minds?|"
     r"nightmares?|skulls?|souls?|thoughts?|years|childhood|the\s+past)\b",
     re.I,
 )
@@ -12994,7 +13001,9 @@ _AUTO_NON_NAME_WORDS = _SENTENCE_OPENING_WORDS | _AUTO_CLAUSE_INTRODUCER | froze
     "christmas easter genesis exodus hamlet macbeth othello iliad odyssey bible "
     "windows facebook twitter google instagram reddit wikipedia youtube "
     "leviticus deuteronomy numbers chronicles ecclesiastes corinthians galatians ephesians philippians "
-    "colossians thessalonians hebrews revelation".split())
+    "colossians thessalonians hebrews revelation proverbs romans lamentations "
+    "amendment badges lights option panel plan standing "
+    "android chrome excel firefox linux outlook safari slack reuters variety vogue punch".split())
 _AUTO_WRITTEN_WORD_RE = re.compile(
     rf"(?:{_AUTO_WRITTEN_MEDIA_WORDS}|{_AUTO_TEXT_PART_WORDS}|{_AUTO_WRITTEN_VERB_WORDS}|"
     r"wood|wooden|stone|paper|metal|brass|plastic|glass|will)",
@@ -13014,7 +13023,8 @@ _AUTO_TITLE_DOT = re.compile(r"(?<![\w’'-])(?P<word>[^\W\d_]{1,6})\.(?=\s+(?P<
 _AUTO_SENTENCE_SPLIT = re.compile(r"[.!?…][\"”’')\]]*\s+(?=\W*[^\Wa-z\d_]|$)|\n[^\S\n]*\n")
 
 _AUTO_HEARD_LEAD = re.compile(
-    r"\b(?:hears?|heard|hearing|overhears?|overheard)(?:\s+(?:barely|faintly|suddenly|clearly|just|only))?\s+$",
+    r"^(?P<subject>.+?)\s+(?:(?:barely|faintly|suddenly|clearly|just|only)\s+)?"
+    r"(?:hears?|heard|overhears?|overheard)(?:\s+(?:barely|faintly|suddenly|clearly|just|only))?\s+$",
     re.I,
 )
 _AUTO_ISSUING_VERB = re.compile(
@@ -13031,14 +13041,30 @@ _AUTO_OPEN_PLACE_WORD = frozenset(
     "entrance entry field fog forest garden gate hall hallway hill hills indoors kitchen mist outside porch "
     "road roof room shadows ship square stair stairs stairway street tent tower tunnel upstairs downstairs "
     "valley well woods yard".split())
+# "Heard ... from the window" is a voice. "The 'Sold out!' order came from the window" can be a card in it.
+_AUTO_HEARD_PLACE_WORD = frozenset(
+    "barn beach bridge cabin castle cliff crossroads dark dock door farm fort harbor harbour house island jungle "
+    "lake lane market night pew pier platform quay river rocks shed shore sky station trees trench village wharf "
+    "window".split())
 _AUTO_SPOKEN_CHANNEL = frozenset({"intercom", "loudspeaker", "megaphone", "mic", "microphone", "pa", "phone", "radio", "speaker", "telephone"})
-_AUTO_HEARD_TAIL = re.compile(
-    r"^\s*(?:[,.;:!?]|$|"
-    r"(?:from|in|inside|outside|behind|across|down|up|near|over|through|into|at|by|to|of)\s+|"
-    r"(?:that|which)\s+(?:burst|came|drifted|echoed|rang|rose|sounded|floated|carried|boomed|pierced|cut|"
-    r"shattered|followed|woke|startled|made|stopped|reached|hit|struck)\b)",
+_AUTO_HEARD_RELATIVE = re.compile(
+    r"\s+(?:that|which)\s+(?:burst|came|drifted|echoed|rang|rose|sounded|floated|carried|boomed|pierced|cut|"
+    r"shattered|followed|woke|startled|made|stopped|reached|hit|struck)\b",
     re.I,
 )
+# What may follow the noun is closed: the clause ends, or each phrase up to its
+# end names an open place, a channel, a speaker, or a listener. "At the gate"
+# is open; "in the third panel" and "at the foot of the decree" are not.
+_AUTO_PLACE_PREP = (
+    r"(?:across|around|at|behind|down|from|in|inside|into|near|off|out\s+of|outside|over|through|to|towards?|up)")
+_AUTO_PHRASE_STOP = r"\s*(?:[,.;:!?…]|--|[—–]|$)|\s+(?:and|as|before|but|until|when|while)\b"
+_AUTO_PLACE_STEP = re.compile(
+    rf"\s+(?P<prep>{_AUTO_PLACE_PREP})\s+(?:(?:behind|beyond|inside|near|outside)\s+)?"
+    rf"(?:(?:the|an?|his|her|my|our|their|your)\s+)?(?:[a-z][\w’'-]*\s+){{0,2}}?(?P<head>[^\W\d_][\w’'-]*)"
+    rf"(?=\s+{_AUTO_PLACE_PREP}\s|{_AUTO_PHRASE_STOP})",
+    re.I,
+)
+_AUTO_PHRASE_END = re.compile(_AUTO_PHRASE_STOP, re.I)
 _AUTO_SUBJECT_AUDIBLE_TAIL = re.compile(
     r"^\s+(?:"
     r"burst(?:s|ed|ing)?\s+(?:forth|from|in|into|out|through)\b|"
@@ -13055,13 +13081,9 @@ _AUTO_SUBJECT_AUDIBLE_TAIL = re.compile(
     r")",
     re.I,
 )
-_AUTO_FROM_TAIL = re.compile(
-    r"^\s+(?:came|echo(?:es|ed|ing)?)\s+(?P<prep>across|around|down|from|in|off|out|over|through|up)"
-    r"(?:\s+(?:the|an?|his|her|their|behind|outside|inside))?(?:\s+(?:[a-z][\w’'-]*\s+){0,2})?(?P<head>[^\W\d_][\w’'-]*)?",
-    re.I,
-)
-_AUTO_DELIVERY_TAIL = re.compile(
-    r"^\s*(?:[,.;:!?]|$|(?:to|at|from|toward|towards|into|over|through|in|across|behind|outside|inside)\s+)",
+_AUTO_MOVED_VERB = re.compile(
+    rf"\s+(?:came|echo(?:es|ed|ing)?)(?:\s+(?:back|down|out|up)(?=\s+from\b))?"
+    rf"(?P<out>\s+out(?={_AUTO_PHRASE_STOP}))?(?!\s+(?:at|to|towards?|into)\b)",
     re.I,
 )
 _AUTO_THOUGHT_TAIL = re.compile(
@@ -13079,32 +13101,32 @@ _AUTO_THOUGHT_TAIL = re.compile(
     r")",
     re.I,
 )
+# "Too faint to read aloud" and "impossible to read aloud" say that nobody read it.
 _AUTO_ALOUD_TAIL = re.compile(
-    r"^\s+(?:(?:is|was|were|are|proved|remained|seemed|looked)\s+)?"
-    r"(?:(?:too|so|very|quite|almost|nearly|fairly|rather|hardly|barely)\s+){0,2}"
-    r"(?:hard|harder|easy|easier|difficult|impossible|tough|tougher|faint|small|dim|blurry|smudged|faded|blurred|"
-    r"distant|far|sad|painful|awful|terrible|horrible|strange|funny|odd|weird|long|short|weak|dark|tiny|pale)?\s*"
-    r"(?:(?:for\s+(?:me|him|her|us|them|[\w’'-]+(?:\s+[\w’'-]+){0,3})\s+)?to\s+read|"
-    r"(?:he|she|they|we|i|you|[A-Z][\w’'-]*)\s+(?:could(?:n[’']t)?|(?:struggled|managed|tried|failed|had)\s+to)\s+"
-    r"read(?:\s+(?:it|them))?)\s+"
+    r"^\s+(?:"
+    r"(?:is|was|were|are)\s+read|"
+    r"(?:he|she|they|we|i|you|(?-i:[A-Z])[\w’'-]*)\s+(?:managed|had)\s+to\s+read(?:\s+(?:it|them))?|"
+    r"(?:(?:is|was|were|are|proved|remained|seemed|looked)\s+)?(?:(?:so|very|quite|fairly|rather)\s+){0,2}"
+    r"(?:hard|harder|easy|easier|difficult|tough|tougher)\s+"
+    r"(?:for\s+[\w’'-]+(?:\s+[\w’'-]+){0,3}\s+)?to\s+read"
+    r")\s+"
     r"(?:out\s+loud|aloud|"
     r"out\s+(?:tonight|today|tomorrow|yesterday|again|later|now|quietly|softly|slowly|clearly|twice|once|"
     r"in\s+public|to\s+(?:me|him|her|us|them|the\s+(?:boys|children|class|council|court|crew|crowd|girls|group|"
     r"guards?|hall|jury|men|others|room|troops)|(?-i:[A-Z])[\w’'-]*)))\b",
     re.I,
 )
+_AUTO_ALOUD_CONTRAST = re.compile(r"^[^.!?]*\bbut\b", re.I)
 _AUTO_TITLE_CASE_MINOR_WORDS = _AUTO_TITLE_MINOR_WORDS | frozenset({
     "as", "into", "over", "per", "so", "up", "upon", "via", "yet",
 })
 
 
-def _is_title_case_phrase(body, *, allow_final_punct=False):
-    """True for titles such as 'I, Robot' and 'Mamma Mia!', but not for \"It's Tom\"."""
+def _is_title_case_phrase(body):
+    """Recognize phrases such as 'I, Robot' and 'A Walk in Winter!'."""
     words = re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)*", body)
-    min_words = 2 if "," in body else 3
+    min_words = 2 if "," in body and body.rstrip()[-1:].isalnum() else 3
     if len(words) < min_words or body.isupper():
-        return False
-    if not allow_final_punct and not body.rstrip()[-1:].isalnum():
         return False
     return (words[0][0].isupper() and words[-1][0].isupper()
             and all(word[0].isupper() or word in _AUTO_TITLE_CASE_MINOR_WORDS for word in words[1:-1]))
@@ -13160,14 +13182,34 @@ def _is_auto_plain_speaker_subject(raw_subject):
     rest = words[1:] if len(words) >= 2 and (first_cf.rstrip(".") in _AUTO_HONORIFICS or first_cf in _AUTO_PLAIN_NAME_ADJS) else words
     if not 1 <= len(rest) <= 2:
         return False
+    # "Plan B" and "General Orders" are not people. An initial needs a title: "Mr. K".
     return all(
         w[0].isupper()
+        and (len(w) > 1 or len(rest) < len(words))
+        and not _singular_auto_noun(w)
         and bool(re.fullmatch(r"[^\W\d_]+(?:[’'-][^\W\d_]+)*", w))
         and not _AUTO_ROMAN_NUMERAL_RE.fullmatch(w)
         and w.casefold() not in _AUTO_NON_NAME_WORDS
         and not _AUTO_WRITTEN_WORD_RE.fullmatch(w)
         for w in rest
     )
+
+
+def _is_auto_open_delivery(tail, *, named=True):
+    """True when the clause ends after the noun, or names only open places, channels, speakers, and listeners."""
+    pos = 0
+    while not _AUTO_PHRASE_END.match(tail, pos):
+        step = _AUTO_PLACE_STEP.match(tail, pos)
+        if not step:
+            return False
+        head = step["head"].casefold()
+        if not (head in _AUTO_OPEN_PLACE_WORD or head in _AUTO_SPOKEN_CHANNEL or _is_auto_speaker_word(head)
+                or named and head in _AUTO_HEARD_PLACE_WORD
+                or named and step["prep"].casefold() in {"at", "from", "to", "toward", "towards"}
+                and (head in {"her", "him", "me", "them", "us", "you"} or _is_auto_plain_speaker_subject(step["head"]))):
+            return False
+        pos = step.end()
+    return True
 
 
 def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lead=None):
@@ -13179,35 +13221,46 @@ def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lea
     if not noun:
         return False
     tail = suffix[noun_match.end():]
-    if _is_title_case_phrase(body, allow_final_punct=noun in _AUTO_MENTAL_NOUNS | _AUTO_VOCAL_NOUNS):
+    if _is_title_case_phrase(body):
+        return False
+    # 'The "right" answer' quotes a word. Speech has a capital or clause punctuation.
+    first = re.search(r"\w", body)
+    if not (first and first[0].isupper() or _AUTO_CLAUSE_SHAPED_BODY.search(body)):
+        return False
+    article_width = len(prefix) - article_start
+    named_lead = quoted_lead[:-article_width] if quoted_lead is not None else prefix[:article_start]
+    sentence = _get_auto_lead_sentence(named_lead)
+    if _AUTO_WRITTEN_VETO.search(sentence):
         return False
     if noun in _AUTO_VOCAL_NOUNS | _AUTO_DUAL_USE_NOUNS:
         aloud = _AUTO_ALOUD_TAIL.match(tail)
-        if aloud and not _AUTO_WRITTEN_VETO.search(tail[aloud.end():]):
-            return True
-    named_lead = quoted_lead if quoted_lead is not None else prefix[:article_start]
-    sentence = _get_auto_lead_sentence(named_lead)
-    if _AUTO_WRITTEN_VETO.search(sentence) or _AUTO_WRITTEN_VETO.search(tail):
+        if aloud:
+            remainder = tail[aloud.end():]
+            if not _AUTO_WRITTEN_VETO.search(remainder) and not _AUTO_ALOUD_CONTRAST.match(remainder):
+                return True
+    if _AUTO_WRITTEN_VETO.search(tail) or _AUTO_FIGURATIVE_VETO.search(sentence):
         return False
     if noun in _AUTO_MENTAL_NOUNS:
         return not sentence.strip() and bool(_AUTO_THOUGHT_TAIL.match(tail))
     if noun == "voice" and not _AUTO_CLAUSE_SHAPED_BODY.search(body):
         return False
     # Rule 1a: heard lead with a clean audible tail.
-    if _AUTO_HEARD_LEAD.search(sentence) and _AUTO_HEARD_TAIL.match(tail):
+    heard = _AUTO_HEARD_LEAD.match(sentence)
+    if (heard and _is_auto_plain_speaker_subject(heard["subject"])
+            and not _AUTO_FIGURATIVE_VETO.search(tail)
+            and (_AUTO_HEARD_RELATIVE.match(tail) or _is_auto_open_delivery(tail))):
         return True
     # Rule 1b: subject-position utterance noun with an unmistakable audible predicate.
     if not sentence.strip() and not _AUTO_FIGURATIVE_VETO.search(tail):
         if _AUTO_SUBJECT_AUDIBLE_TAIL.match(tail):
             return True
-        moved = _AUTO_FROM_TAIL.match(tail)
+        moved = _AUTO_MOVED_VERB.match(tail)
         if moved:
-            head = (moved["head"] or "").casefold()
-            if moved["prep"].casefold() == "out":
-                return True
-            return bool(head) and (head in _AUTO_OPEN_PLACE_WORD or head in _AUTO_SPOKEN_CHANNEL or _is_auto_speaker_word(head))
+            # A cry comes out of a mouth. An order also comes out in print.
+            return (noun in _AUTO_VOCAL_NOUNS if moved["out"]
+                    else bool(_AUTO_PLACE_STEP.match(tail, moved.end())) and _is_auto_open_delivery(tail[moved.end():], named=False))
     # Rule 2: plain immediate animate/human subject + vocal/issuing verb.
-    if noun in _AUTO_VOCAL_NOUNS | _AUTO_DUAL_USE_NOUNS and _AUTO_DELIVERY_TAIL.match(tail):
+    if noun in _AUTO_VOCAL_NOUNS | _AUTO_DUAL_USE_NOUNS and _is_auto_open_delivery(tail):
         issuing = _AUTO_ISSUING_VERB.match(sentence)
         if issuing and _is_auto_plain_speaker_subject(issuing["subject"]):
             return True
