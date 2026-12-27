@@ -15,6 +15,10 @@ from pydantic import ValidationError
 
 import core
 import generate_personas as personas
+import elinalise_advanced_personas
+import elinalise_persona_llm
+import time
+from tests.refactor_patch_helpers import patch_family
 from config_settings import TTSConfig
 from persona_validation import (get_bounded_sample, get_design_text_candidates,
                                 get_design_text_range, get_selectable_design_texts)
@@ -124,10 +128,10 @@ class AdvancedCompileTests(unittest.TestCase):
         preview = Mock(return_value=True)
         with tempfile.TemporaryDirectory() as tmp:
             refs = Path(tmp) / "refs"; refs.mkdir()
-            Path(personas._character_ref_path(str(refs), "ALICE")).write_text(json.dumps(
+            Path(elinalise_advanced_personas._character_ref_path(str(refs), "ALICE")).write_text(json.dumps(
                 {"name": "ALICE", "voice_clues": ["low"], "sample_lines": sample_lines}))
-            with patch.object(personas, "call_llm_for_object", side_effect=reply):
-                self.assertTrue(personas._compile_persona(object(), "fixture", object(), {}, tmp, str(refs),
+            with patch_family((elinalise_persona_llm, elinalise_advanced_personas), "call_llm_for_object", side_effect=reply):
+                self.assertTrue(elinalise_advanced_personas._compile_persona(object(), "fixture", object(), {}, tmp, str(refs),
                     "ALICE", {}, None, None, preview_saver=preview, design_text_range=design_text_range))
         return seen["reference_sample"], preview.call_args.args[5]
 
@@ -158,8 +162,8 @@ def run_main(tmp, arguments, *, reply=None, engine=None, config=None):
          patch.object(personas, "make_run_client", return_value=object()), \
          patch.object(personas, "llm_timeout_seconds", return_value=30), \
          patch.object(personas, "TTSEngine", return_value=engine or Mock()), \
-         patch.object(personas, "request_persona_with_evidence", side_effect=reply or AssertionError("LLM was called")), \
-         patch.object(personas.time, "sleep"), \
+         patch_family((elinalise_persona_llm, elinalise_advanced_personas), "request_persona_with_evidence", side_effect=reply or AssertionError("LLM was called")), \
+         patch.object(time, "sleep"), \
          contextlib.redirect_stdout(io.StringIO()):
         personas.main()
     return heal

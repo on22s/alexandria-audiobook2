@@ -9,6 +9,7 @@ import diagnostics
 import epub_readaloud as reader
 import literal_fidelity
 import script_preflight
+import zenith_text_normalization
 from hypothesis import example, given, settings, strategies as st
 from alexandria_alignment import HtmlFlowParser, load_epub
 from nanahoshi_epub_html_flow import _parse_html_soup
@@ -334,8 +335,8 @@ class LinearTextScansTests(unittest.TestCase):
         self.assertEqual(expected, diagnostics._redact_url_credentials(sample))
 
     def test_script_preflight_source_occurrences_avoids_quadratic_calls(self):
-        src = script_preflight._normalize_words('alpha beta gamma delta epsilon ' * 40)
-        txt = script_preflight._normalize_words('one two ' * 160)
+        src = zenith_text_normalization._normalize_words('alpha beta gamma delta epsilon ' * 40)
+        txt = zenith_text_normalization._normalize_words('one two ' * 160)
         base_counter = script_preflight.get_source_phrase_counter(src)
         calls = 0
 

@@ -32,10 +32,18 @@ from hypothesis import strategies as st
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from generate_personas import (_resolve_to_canonical, _token_jaccard,
-                               get_exact_alias_match,
+from elinalise_speaker_aliases import _resolve_to_canonical, _token_jaccard
+from generate_personas import (get_exact_alias_match,
                                honorifics_are_distinguishing,
                                normalize_speaker_name, pick_ref_text)
+import elinalise_speaker_aliases
+import shutil
+import elinalise_advanced_personas
+import elinalise_persona_llm
+import elinalise_voice_config
+import generate_personas
+from tests.refactor_patch_helpers import patch_family
+import time
 
 
 class NormalizationTest(unittest.TestCase):
@@ -77,10 +85,10 @@ class NormalizationTest(unittest.TestCase):
         import utils
         for malformed in ([], "not a reference", 9, None):
             with self.subTest(value=malformed), tempfile.TemporaryDirectory() as root:
-                path = Path(personas._character_ref_path(root, "ALICE"))
+                path = Path(elinalise_advanced_personas._character_ref_path(root, "ALICE"))
                 path.write_text(json.dumps(malformed))
                 with self.assertLogs(utils.logger, level="WARNING") as messages:
-                    ref = personas._append_character_ref(root, "ALICE", 1, {
+                    ref = elinalise_advanced_personas._append_character_ref(root, "ALICE", 1, {
                         "features": ["a low voice"], "sample_lines": ["Hello."]})
                 self.assertTrue(any("Unexpected JSON shape" in message for message in messages.output))
                 self.assertEqual("ALICE", ref["name"])
@@ -336,9 +344,9 @@ class PersonaInternationalInputTests(unittest.TestCase):
             with self.subTest(raw=raw), tempfile.TemporaryDirectory() as tmp:
                 roster = ['CARLOS', 'БОРИС', '小红', 'किरण', canonical]
                 self.assertEqual(canonical, personas.get_exact_alias_match(raw, roster))
-                self.assertEqual(canonical, personas._resolve_to_canonical(raw, roster))
-                personas._write_batch_character_refs(tmp, [{'name': raw, 'features': ['Warm voice']}], roster, 1)
-                artifact = Path(personas._character_ref_path(tmp, canonical))
+                self.assertEqual(canonical, elinalise_speaker_aliases._resolve_to_canonical(raw, roster))
+                elinalise_advanced_personas._write_batch_character_refs(tmp, [{'name': raw, 'features': ['Warm voice']}], roster, 1)
+                artifact = Path(elinalise_advanced_personas._character_ref_path(tmp, canonical))
                 self.assertEqual(canonical, json.loads(artifact.read_text())['name'])
                 self.assertEqual(['Warm voice'], json.loads(artifact.read_text())['features'])
                 self.assertNotEqual(personas.normalize_speaker_name(canonical), '')
@@ -352,17 +360,17 @@ class PersonaInternationalInputTests(unittest.TestCase):
             mixed = [None, {'wrong': 'value'}, ['nested'], 7, True, '  Annie  ', '']
             data = {k: list(mixed) for k in ('aliases', 'features', 'personality', 'voice_clues', 'relationships', 'sample_lines')}
             before = json.loads(json.dumps(data))
-            result = personas._append_character_ref(tmp, 'ANNA', 1, data)
-            saved = json.loads(Path(personas._character_ref_path(tmp, 'ANNA')).read_text())
+            result = elinalise_advanced_personas._append_character_ref(tmp, 'ANNA', 1, data)
+            saved = json.loads(Path(elinalise_advanced_personas._character_ref_path(tmp, 'ANNA')).read_text())
             self.assertEqual(result, saved)
             for field in data:
                 self.assertEqual(['Annie'], saved[field])
                 if field != 'aliases':
                     self.assertEqual(['Annie'], saved['observations'][0][field])
             self.assertEqual(before, data)
-            self.assertEqual(['Annie'], personas._as_list(' Annie '))
+            self.assertEqual(['Annie'], elinalise_persona_llm._as_list(' Annie '))
             for invalid in (None, 7, True, {}):
-                self.assertEqual([], personas._as_list(invalid))
+                self.assertEqual([], elinalise_persona_llm._as_list(invalid))
 
 
 class PersonaWindowsReferenceTests(unittest.TestCase):
@@ -388,12 +396,12 @@ class PersonaWindowsReferenceTests(unittest.TestCase):
             ref_dir.mkdir()
             payload = {'description': 'Warm natural voice.', 'ref_text': 'Hello there, my friend.'}
             with patch.object(personas.os.path, 'relpath', side_effect=ntpath.relpath), \
-                 patch.object(personas, 'call_llm_for_object', return_value=payload), \
-                 patch.object(personas.time, 'sleep'):
-                personas._compile_persona(object(), 'mock', engine, config, tmp, str(ref_dir), 'ANNA',
+                 patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', return_value=payload), \
+                 patch.object(time, 'sleep'):
+                elinalise_advanced_personas._compile_persona(object(), 'mock', engine, config, tmp, str(ref_dir), 'ANNA',
                                           {'ANNA': ['Hello there, my friend.']}, '', '')
             with self.subTest(stage='compiled'):
-                expected = 'refs/' + Path(personas._character_ref_path(str(ref_dir), 'ANNA')).name
+                expected = 'refs/' + Path(elinalise_advanced_personas._character_ref_path(str(ref_dir), 'ANNA')).name
                 self.assertEqual(expected, config['ANNA']['persona_ref'])
             self.assertTrue((Path(tmp) / config['ANNA']['persona_ref'].replace('\\', '/')).is_file())
             self.assertNotIn('\\', config['ANNA']['ref_audio'])
@@ -472,11 +480,11 @@ class PersonaFoldFallbackTests(unittest.TestCase):
                  patch.object(personas, "make_run_client", return_value=object()), \
                  patch.object(personas, "llm_timeout_seconds", return_value=30), \
                  patch.object(personas, "TTSEngine"), \
-                 patch.object(personas, "request_persona_with_evidence",
+                 patch_family((elinalise_persona_llm, elinalise_advanced_personas), "request_persona_with_evidence",
                               return_value={"description": "A warm, steady voice.",
                                             "ref_text": "Yes, I know."}), \
-                 patch.object(personas, "_save_generated_preview", side_effect=preview), \
-                 patch.object(personas, "time", "sleep"), \
+                 patch_family((generate_personas, elinalise_advanced_personas), "_save_generated_preview", side_effect=preview), \
+                 patch.object(time, "sleep"), \
                  patch.object(sys, "argv", argv or ["generate_personas.py"]), \
                  contextlib.redirect_stdout(io.StringIO()):
                 personas.main()
@@ -651,10 +659,15 @@ class PersonaPersistenceExitTests(unittest.TestCase):
         worker = r"""
 import sys
 from unittest.mock import patch
+import elinalise_advanced_personas
+import elinalise_persona_llm
+import elinalise_voice_config
 import generate_personas as personas
+import time
+from tests.refactor_patch_helpers import patch_family
 root, advanced, fail = sys.argv[1:]
 sys.argv = ['generate_personas.py'] + (['--advanced'] if advanced == 'yes' else [])
-original_write = personas._atomic_json_write
+original_write = elinalise_voice_config._atomic_json_write
 
 def write(data, path, **kwargs):
     assert personas.os.path.normpath(path) == personas.os.path.join(root, 'voice_config.json')
@@ -678,11 +691,11 @@ with patch.object(personas, 'get_runtime_data_dir', return_value=root), \
      patch.object(personas, 'make_run_client', return_value=object()), \
      patch.object(personas, 'llm_timeout_seconds', return_value=30), \
      patch.object(personas, 'TTSEngine'), \
-     patch.object(personas, 'call_llm_for_object', return_value={'description':'Warm natural voice.','ref_text':'Hello there, my friend.'}), \
-     patch.object(personas, '_save_generated_preview', side_effect=preview), \
+     patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', return_value={'description':'Warm natural voice.','ref_text':'Hello there, my friend.'}), \
+     patch_family((personas, elinalise_advanced_personas), '_save_generated_preview', side_effect=preview), \
      patch.object(personas, 'run_advanced_persona_generation', side_effect=advanced_run), \
-     patch.object(personas.time, 'sleep'), \
-     patch.object(personas, '_atomic_json_write', side_effect=write):
+     patch.object(time, 'sleep'), \
+     patch_family((elinalise_voice_config, elinalise_advanced_personas), '_atomic_json_write', side_effect=write):
     personas.main()
 """
         for advanced in ('no', 'yes'):
@@ -756,7 +769,7 @@ class PersonaPreviewPublicationTests(unittest.TestCase):
                 config = {"ALICE": {"type": "clone", "ref_audio": "designed_voices/old_preview.wav",
                                      "ref_text": "Prior line.", "keep": "voice option"}}
                 output = io.StringIO()
-                with patch.object(personas, "_atomic_json_write", side_effect=publish), redirect_stdout(output):
+                with patch_family((elinalise_voice_config, elinalise_advanced_personas), "_atomic_json_write", side_effect=publish), redirect_stdout(output):
                     self.assertTrue(personas._save_generated_preview(tmp, engine, config, "ALICE", "Warm voice.", "Current line."))
                 self.assertEqual([], writes)
                 new_audio = root / config["ALICE"]["ref_audio"]
@@ -793,22 +806,22 @@ class PersonaProtectedGroupTests(unittest.TestCase):
     def test_character_reference_publication_preserves_group_and_individual_evidence(self):
         import generate_personas as personas
         with tempfile.TemporaryDirectory() as tmp:
-            alice = personas._append_character_ref(tmp, 'ALICE', 1,
+            alice = elinalise_advanced_personas._append_character_ref(tmp, 'ALICE', 1,
                     {'sample_lines':['Alice alone.'], 'features':['individual']})
-            alice_path = Path(personas._character_ref_path(tmp, 'ALICE'))
+            alice_path = Path(elinalise_advanced_personas._character_ref_path(tmp, 'ALICE'))
             original = alice_path.read_bytes()
             # Without an established group label, group evidence must not be
             # silently written into the individual reference.
-            personas._write_batch_character_refs(tmp,
+            elinalise_advanced_personas._write_batch_character_refs(tmp,
                     [{'name':'ALICE AND BETTY', 'sample_lines':['Together!'],
                       'features':['two voices']}], ['ALICE'], 2)
             self.assertEqual(original, alice_path.read_bytes())
             self.assertEqual([alice_path], list(Path(tmp).glob('*.json')))
             # The same group's case and whitespace spelling is accepted.
-            personas._write_batch_character_refs(tmp,
+            elinalise_advanced_personas._write_batch_character_refs(tmp,
                     [{'name':'alice   and betty', 'sample_lines':['Together!'],
                       'features':['two voices']}], ['ALICE','ALICE AND BETTY'], 3)
-            group_path = Path(personas._character_ref_path(tmp, 'ALICE AND BETTY'))
+            group_path = Path(elinalise_advanced_personas._character_ref_path(tmp, 'ALICE AND BETTY'))
             group = json.loads(group_path.read_text())
             self.assertEqual('ALICE AND BETTY', group['name'])
             self.assertEqual(['Together!'], group['sample_lines'])
@@ -837,7 +850,11 @@ class PersonaAliasGraphCliTests(unittest.TestCase):
 import copy,json,pathlib,sys
 from unittest.mock import patch
 import numpy as np,soundfile as sf
+import elinalise_advanced_personas
+import elinalise_persona_llm
 import generate_personas as personas
+import time
+from tests.refactor_patch_helpers import patch_family
 from utils import file_lock,atomic_json_write
 root=pathlib.Path(sys.argv[1]);case=json.loads((root/'case.json').read_text())
 sys.argv=['generate_personas.py']+(['--advanced'] if case.get('advanced') else ['--alias-check'])
@@ -854,7 +871,7 @@ def advanced_run(**kwargs):
  for speaker in kwargs['selected_speakers']:
   preview(str(root),None,kwargs['voice_config'],speaker,'Warm natural voice.','Hello there, my friend.')
  return [], kwargs['voice_config']
-with patch.object(personas,'run_advanced_persona_generation',side_effect=advanced_run),patch.object(personas,'get_runtime_data_dir',return_value=str(root)),patch.object(personas,'load_app_config',return_value={}),patch.object(personas,'get_active_llm_config',return_value={'model_name':'fixture','base_url':'http://unused.invalid'}),patch.object(personas,'ensure_ideal_settings',return_value=(False,{'context_length':4096},'fixture')),patch.object(personas,'make_run_client',return_value=object()),patch.object(personas,'llm_timeout_seconds',return_value=30),patch.object(personas,'TTSEngine'),patch.object(personas,'_resolve_aliases_batch',side_effect=aliases),patch.object(personas,'call_llm_for_object',return_value={'description':'Warm natural voice.','ref_text':'Hello there, my friend.'}),patch.object(personas,'_save_generated_preview',side_effect=preview),patch.object(personas.time,'sleep'):
+with patch.object(personas,'run_advanced_persona_generation',side_effect=advanced_run),patch.object(personas,'get_runtime_data_dir',return_value=str(root)),patch.object(personas,'load_app_config',return_value={}),patch.object(personas,'get_active_llm_config',return_value={'model_name':'fixture','base_url':'http://unused.invalid'}),patch.object(personas,'ensure_ideal_settings',return_value=(False,{'context_length':4096},'fixture')),patch.object(personas,'make_run_client',return_value=object()),patch.object(personas,'llm_timeout_seconds',return_value=30),patch.object(personas,'TTSEngine'),patch.object(personas,'_resolve_aliases_batch',side_effect=aliases),patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object',return_value={'description':'Warm natural voice.','ref_text':'Hello there, my friend.'}),patch_family((personas, elinalise_advanced_personas), '_save_generated_preview',side_effect=preview),patch.object(time,'sleep'):
  personas.main()
 """
         common={'ROOT':{'voice':'Ryan','seed':0},'OTHER':{'keep':17}}
@@ -926,13 +943,13 @@ class PersonaCastMergeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp,'voice_config.json');raw=b'{ "A" : {"seed":0} }';path.write_bytes(raw)
             initial=json.loads(raw)
-            with patch.object(personas,'_atomic_json_write',side_effect=AssertionError('no-op must not write')):
+            with patch_family((elinalise_voice_config, elinalise_advanced_personas), '_atomic_json_write',side_effect=AssertionError('no-op must not write')):
                 personas.save_generated_voice_config(str(path),initial,initial,['A'],{})
             self.assertEqual(raw,path.read_bytes())
             def failed_write(value,target,**kwargs):
                 self.assertTrue(Path(str(path)+'.lock').exists())
                 raise PermissionError('fixture write failure')
-            with patch.object(personas,'_atomic_json_write',side_effect=failed_write):
+            with patch_family((elinalise_voice_config, elinalise_advanced_personas), '_atomic_json_write',side_effect=failed_write):
                 with self.assertRaises(PermissionError):
                     personas.save_generated_voice_config(str(path),{'A':{'seed':0,'description':'new'}},initial,['A'],{})
             self.assertEqual(raw,path.read_bytes());assert_file_lock_released(str(path))
@@ -977,7 +994,7 @@ class EmptyPersonaSelectionTests(unittest.TestCase):
                      patch.object(personas, "ensure_ideal_settings", heal), \
                      patch.object(personas, "make_run_client", client), \
                      patch.object(personas, "TTSEngine", engine), \
-                     patch.object(personas, "save_generated_voice_config", save), \
+                     patch_family((generate_personas, elinalise_voice_config), "save_generated_voice_config", save), \
                      contextlib.redirect_stdout(output):
                     self.assertIsNone(personas.main())
                 self.assertIn(message, output.getvalue())
@@ -1000,11 +1017,11 @@ class PersonaFallbackSourceIndexTests(unittest.TestCase):
         voice_config = {}
         with tempfile.TemporaryDirectory() as root:
             (Path(root) / "state.json").write_text(json.dumps({"active_book_id": "index_fixture"}))
-            with patch.object(personas, "call_llm_for_object", side_effect=[{}, RuntimeError("API fixture"), {}]), \
-                 patch.object(personas, "_compile_persona") as compile_voice:
+            with patch_family((elinalise_persona_llm, elinalise_advanced_personas), "call_llm_for_object", side_effect=[{}, RuntimeError("API fixture"), {}]), \
+                 patch.object(elinalise_advanced_personas, "_compile_persona") as compile_voice:
                 personas.run_advanced_persona_generation(script, ["ALICE"], {}, voice_config,
                     None, "fixture", Mock(), root, SimpleNamespace(batch_size=200))
-            ref = json.loads(Path(personas._character_ref_path(
+            ref = json.loads(Path(elinalise_advanced_personas._character_ref_path(
                 compile_voice.call_args.args[5], "ALICE")).read_text())
             expected = [[0, 1, 2], [200, 201, 202], [400, 401, 402]]
             observations = ref["observations"]
@@ -1024,8 +1041,8 @@ class PersonaFallbackSourceIndexTests(unittest.TestCase):
         entries = [{"speaker": "ALICE", "text": "日本語 café " + str(index) + "x" * 400}
                    for index in range(5)]
         before = copy.deepcopy(entries)
-        with patch.object(personas, "call_llm_for_object", return_value={}):
-            characters = personas._discover_batch_characters(None, "fixture", "source", entries, 1)
+        with patch_family((elinalise_persona_llm, elinalise_advanced_personas), "call_llm_for_object", return_value={}):
+            characters = elinalise_advanced_personas._discover_batch_characters(None, "fixture", "source", entries, 1)
         self.assertEqual([0, 1, 2], [e["entry_index"] for e in characters[0]["evidence"]])
         self.assertEqual(3, len(characters[0]["sample_lines"]))
         for item in characters[0]["evidence"]:
@@ -1043,12 +1060,12 @@ class PersonaFallbackSourceIndexTests(unittest.TestCase):
         before = copy.deepcopy(fixture)
         captured = []
         def compile_fixture(client, model, engine, config, root, refs, speaker, samples, *args, **kwargs):
-            reference = personas._load_character_ref(refs, speaker)
+            reference = elinalise_advanced_personas._load_character_ref(refs, speaker)
             captured.extend(reference["observations"])
             # Exercise the benchmark's real preview capture callback; no synthesis.
             kwargs["preview_saver"](root, engine, config, speaker, "fixture voice", "fixture sample")
-        with patch.object(personas, "call_llm_for_object", side_effect=[{}, RuntimeError("API fixture"), {}]), \
-             patch.object(personas, "_compile_persona", side_effect=compile_fixture):
+        with patch_family((elinalise_persona_llm, elinalise_advanced_personas), "call_llm_for_object", side_effect=[{}, RuntimeError("API fixture"), {}]), \
+             patch.object(elinalise_advanced_personas, "_compile_persona", side_effect=compile_fixture):
             result = benchmarks._run_persona_case(fixture, None, "fixture", None)
         self.assertEqual([[0, 1], [2, 3], [4]], [[e["entry_index"] for e in obs["evidence"]] for obs in captured])
         for observation in captured:
@@ -1141,9 +1158,9 @@ class PersonaPreviewIsolationTests(unittest.TestCase):
                     if phase == "metadata":
                         raise OSError("fixture metadata disk full")
                     atomic_json_write(data, path)
-                with patch.object(personas, "_atomic_json_write", side_effect=write):
+                with patch_family((elinalise_voice_config, elinalise_advanced_personas), "_atomic_json_write", side_effect=write):
                     if phase == "copy":
-                        with patch.object(personas.shutil, "copy2", side_effect=OSError("fixture copy disk full")):
+                        with patch.object(shutil, "copy2", side_effect=OSError("fixture copy disk full")):
                             result = personas._save_generated_preview(tmp, engine, config, "ALICE", "voice", "sample")
                     else:
                         result = personas._save_generated_preview(tmp, engine, config, "ALICE", "voice", "sample")
@@ -1179,10 +1196,10 @@ class PersonaPreviewRuntimeRootTests(unittest.TestCase):
                     ("get_active_llm_config", {"model_name":"fixture", "base_url":"http://unused.invalid"}),
                     ("ensure_ideal_settings", (False, {"context_length":4096}, "fixture")),
                     ("make_run_client", object()), ("llm_timeout_seconds", 30),
-                    ("TTSEngine", engine), ("call_llm_for_object", {
-                        "description":"Warm natural voice.", "ref_text":"Hello there, my friend."})):
+                    ("TTSEngine", engine)):
                     stack.enter_context(patch.object(personas, name, return_value=value))
-                stack.enter_context(patch.object(personas.time, "sleep"))
+                stack.enter_context(patch_family((elinalise_persona_llm, elinalise_advanced_personas), "call_llm_for_object", return_value={"description":"Warm natural voice.", "ref_text":"Hello there, my friend."}))
+                stack.enter_context(patch.object(time, "sleep"))
                 stack.enter_context(patch.object(sys, "argv", ["generate_personas.py"]))
                 personas.main()
             saved = json.loads((root / "voice_config.json").read_text())
@@ -1204,7 +1221,7 @@ class PersonaReferenceGenerationOwnershipTests(unittest.TestCase):
             saved.parent.mkdir(parents=True)
             saved.write_text('{"name":"ALICE","sample_lines":["saved evidence"]}')
             before = saved.read_bytes()
-            with patch.object(personas, "_discover_batch_characters", side_effect=OSError("fixture stopped discovery")):
+            with patch.object(elinalise_advanced_personas, "_discover_batch_characters", side_effect=OSError("fixture stopped discovery")):
                 with self.assertRaisesRegex(OSError, "stopped discovery"):
                     personas.run_advanced_persona_generation(
                         [{"speaker":"ALICE","text":"new evidence"}], ["ALICE"], {}, {},
@@ -1233,7 +1250,7 @@ class PersonaReferenceGenerationOwnershipTests(unittest.TestCase):
                 audio.writeframes(array.array('h', [1000] * 1200).tobytes())
             engine = SimpleNamespace(generate_voice_design=lambda **kwargs: (str(source), None))
             barrier = threading.Barrier(2)
-            discover = personas._discover_batch_characters
+            discover = elinalise_advanced_personas._discover_batch_characters
             def interleaved_discovery(*args, **kwargs):
                 barrier.wait(5)
                 return discover(*args, **kwargs)
@@ -1247,9 +1264,9 @@ class PersonaReferenceGenerationOwnershipTests(unittest.TestCase):
                     return {}
                 reference = json.JSONDecoder().raw_decode(args[3].split("Character reference:\n", 1)[1])[0]
                 return {"description": "Warm voice.", "ref_text": reference["reference_sample"]}
-            with patch.object(personas, "_discover_batch_characters", side_effect=interleaved_discovery), \
-                 patch.object(personas, "call_llm_for_object", side_effect=source_backed_reply), \
-                 patch.object(personas.time, "sleep"), ThreadPoolExecutor(max_workers=2) as pool:
+            with patch.object(elinalise_advanced_personas, "_discover_batch_characters", side_effect=interleaved_discovery), \
+                 patch_family((elinalise_persona_llm, elinalise_advanced_personas), "call_llm_for_object", side_effect=source_backed_reply), \
+                 patch.object(time, "sleep"), ThreadPoolExecutor(max_workers=2) as pool:
                 futures = [pool.submit(generate, text) for text in ("First job evidence.", "Second job evidence.")]
                 configs = [future.result(timeout=10) for future in futures]
             self.assertEqual(legacy_bytes, legacy.read_bytes())
@@ -1260,7 +1277,7 @@ class PersonaReferenceGenerationOwnershipTests(unittest.TestCase):
                 self.assertEqual([text], doc["sample_lines"])
                 self.assertEqual(text, doc["observations"][0]["evidence"][0]["quote"])
             originals = {ref:ref.read_bytes() for ref in refs}
-            with patch.object(personas, "_discover_batch_characters", side_effect=OSError("fixture interrupted discovery")):
+            with patch.object(elinalise_advanced_personas, "_discover_batch_characters", side_effect=OSError("fixture interrupted discovery")):
                 with self.assertRaisesRegex(OSError, "interrupted discovery"):
                     generate("Third job never completed.")
             self.assertEqual(legacy_bytes, legacy.read_bytes())
@@ -1278,15 +1295,15 @@ class PersonaReferenceGenerationOwnershipTests(unittest.TestCase):
                     personas.normalize_speaker_name(lower_name),
                     personas.normalize_speaker_name(upper_name),
                 )
-                self.assertEqual(lower_name, personas._resolve_to_canonical(upper_name, [lower_name]))
+                self.assertEqual(lower_name, elinalise_speaker_aliases._resolve_to_canonical(upper_name, [lower_name]))
                 self.assertEqual(lower_name, personas.get_exact_alias_match(upper_name, [lower_name]))
                 self.assertTrue(personas.honorifics_are_distinguishing(
                     [f"Mr. {lower_name}", f"Mrs. {upper_name}"]))
                 with tempfile.TemporaryDirectory() as tmp:
-                    personas._append_character_ref(tmp, lower_name, 1, {"aliases": [lower_name]})
-                    ref = personas._append_character_ref(tmp, lower_name, 2, {"aliases": [upper_name]})
+                    elinalise_advanced_personas._append_character_ref(tmp, lower_name, 1, {"aliases": [lower_name]})
+                    ref = elinalise_advanced_personas._append_character_ref(tmp, lower_name, 2, {"aliases": [upper_name]})
                     self.assertEqual([lower_name], ref["aliases"])
-        self.assertIsNone(personas._resolve_to_canonical("KALIÇ", ["Kılıç"]))
+        self.assertIsNone(elinalise_speaker_aliases._resolve_to_canonical("KALIÇ", ["Kılıç"]))
         self.assertIsNone(personas.get_exact_alias_match("KALIÇ", ["Kılıç"]))
 
     def test_exact_alias_proposal_keeps_shared_fold_unresolved(self):

@@ -6,7 +6,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import generate_personas as personas
+import elinalise_advanced_personas
+import elinalise_persona_llm
+from tests.refactor_patch_helpers import patch_family
 from persona_validation import get_reference_samples, validate_compiled_persona_payload
+import generate_personas
 
 class PersonaGroundingTests(unittest.TestCase):
     def test_exact_copy_accepted_and_paraphrases_stitching_rejected(self):
@@ -30,9 +34,9 @@ class PersonaGroundingTests(unittest.TestCase):
     def compile(self, ref, reply, preview, advanced_prompt='{character_ref}', **kwargs):
         with tempfile.TemporaryDirectory() as tmp:
             refs = Path(tmp) / 'refs'; refs.mkdir()
-            Path(personas._character_ref_path(str(refs), 'ALICE')).write_text(json.dumps(ref))
-            with patch.object(personas, 'call_llm_for_object', side_effect=reply):
-                return personas._compile_persona(object(), 'fixture', object(), {}, tmp, str(refs),
+            Path(elinalise_advanced_personas._character_ref_path(str(refs), 'ALICE')).write_text(json.dumps(ref))
+            with patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', side_effect=reply):
+                return elinalise_advanced_personas._compile_persona(object(), 'fixture', object(), {}, tmp, str(refs),
                     'ALICE', {}, None, advanced_prompt, preview_saver=preview, **kwargs)
 
     def test_source_and_merge_receive_same_rules_and_literal_sample(self):
@@ -76,7 +80,7 @@ class PersonaGroundingTests(unittest.TestCase):
         preview.assert_not_called()
 
     def test_default_templates_request_supported_traits_without_required_slots(self):
-        for prompt in (personas._compile_character_prompt({'name': 'ALICE'}),
+        for prompt in (elinalise_advanced_personas._compile_character_prompt({'name': 'ALICE'}),
                        personas.PERSONA_ADVANCED_PROMPT):
             self.assertIn('only traits explicitly supported in the reference', prompt)
             self.assertIn('Omit unknown traits rather than supplying defaults', prompt)
@@ -156,8 +160,8 @@ class PersonaGroundingTests(unittest.TestCase):
                  {'speaker': 'Narrator', 'text': 'The room was quiet.'}]
         response = {'ALICE': {'features': ['Dry voice.'], 'sample_lines': [
             'Leave the lever alone!', 'Invented dialogue.', 'Go back to work.', 'The room was quiet.']}}
-        with patch.object(personas, 'call_llm_for_object', return_value=response):
-            characters = personas._discover_batch_characters(
+        with patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', return_value=response):
+            characters = elinalise_advanced_personas._discover_batch_characters(
                 object(), 'fixture', 'prompt', batch, 1, allowed_speakers=['ALICE', 'BOB'])
         self.assertEqual(characters[0]['sample_lines'], ['Leave the lever alone!'])
         self.assertEqual(characters[0]['features'], ['Dry voice.'])
@@ -172,19 +176,19 @@ class PersonaGroundingTests(unittest.TestCase):
         exact = {**ambiguous, 'name': 'MRS DARCY', 'features': ['Valid observation.']}
         for roster in (['MR DARCY', 'MRS DARCY'], ['MRS DARCY', 'MR DARCY']):
             with self.subTest(roster=roster), tempfile.TemporaryDirectory() as refs:
-                personas._write_batch_character_refs(
+                elinalise_advanced_personas._write_batch_character_refs(
                     refs, [{'name': 'MR DARCY', 'features': ['Original observation.']}], roster, 0)
-                original = Path(personas._character_ref_path(refs, 'MR DARCY')).read_bytes()
-                with patch.object(personas, 'call_llm_for_object', return_value={
+                original = Path(elinalise_advanced_personas._character_ref_path(refs, 'MR DARCY')).read_bytes()
+                with patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', return_value={
                         'characters': [copy.deepcopy(ambiguous), copy.deepcopy(exact)]}):
-                    characters = personas._discover_batch_characters(
+                    characters = elinalise_advanced_personas._discover_batch_characters(
                         object(), 'fixture', 'prompt', batch, 1, allowed_speakers=roster)
-                personas._write_batch_character_refs(refs, characters, roster, 1)
-                personas._write_batch_character_refs(refs, [copy.deepcopy(ambiguous)], roster, 2)
-                self.assertEqual(original, Path(personas._character_ref_path(refs, 'MR DARCY')).read_bytes())
+                elinalise_advanced_personas._write_batch_character_refs(refs, characters, roster, 1)
+                elinalise_advanced_personas._write_batch_character_refs(refs, [copy.deepcopy(ambiguous)], roster, 2)
+                self.assertEqual(original, Path(elinalise_advanced_personas._character_ref_path(refs, 'MR DARCY')).read_bytes())
                 self.assertEqual(['MRS DARCY'], [item['name'] for item in characters])
                 self.assertEqual({'gender': 'female'}, characters[0]['traits'])
-                reference = personas._load_character_ref(refs, 'MRS DARCY')
+                reference = elinalise_advanced_personas._load_character_ref(refs, 'MRS DARCY')
                 self.assertEqual(['Valid observation.'], reference['features'])
                 self.assertEqual(['Gentle voice.'], reference['voice_clues'])
                 self.assertEqual([ambiguous['evidence']],
@@ -200,9 +204,9 @@ class PersonaGroundingTests(unittest.TestCase):
             self.assertEqual(payload['reference_sample'], 'Leave the lever alone!')
             return {'description': 'Dry voice.', 'ref_text': payload['reference_sample']}
         with tempfile.TemporaryDirectory() as root, \
-             patch.object(personas, 'call_llm_for_object', side_effect=request), \
-             patch.object(personas, '_save_generated_preview', side_effect=lambda *a, **k: previews.append(a[5]) or True):
-            failures = personas._run_advanced_speaker_generation(
+             patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', side_effect=request), \
+             patch_family((generate_personas, elinalise_advanced_personas), '_save_generated_preview', side_effect=lambda *a, **k: previews.append(a[5]) or True):
+            failures = elinalise_advanced_personas._run_advanced_speaker_generation(
                 [{'speaker': 'ALICE', 'text': 'Leave the lever alone!'}], ['ALICE'],
                 {'ALICE': ['Leave the lever alone!']}, {}, object(), 'fixture', object(), root,
                 SimpleNamespace(batch_size=40), advanced_prompt='{character_ref}')
@@ -216,11 +220,11 @@ class PersonaGroundingTests(unittest.TestCase):
                 response = {'characters': [{key: 'ALICE', 'voice_clues': ['A gravelly baritone.'],
                     'sample_lines': ['Leave the lever alone!', 'Invented dialogue.']}]}
                 before = copy.deepcopy(response)
-                with patch.object(personas, 'call_llm_for_object', return_value=response):
-                    characters = personas._discover_batch_characters(
+                with patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', return_value=response):
+                    characters = elinalise_advanced_personas._discover_batch_characters(
                         object(), 'fixture', 'prompt', batch, 1, allowed_speakers=['ALICE'])
-                personas._write_batch_character_refs(refs, characters, ['ALICE'], 1)
-                saved = json.loads(Path(personas._character_ref_path(refs, 'ALICE')).read_text())
+                elinalise_advanced_personas._write_batch_character_refs(refs, characters, ['ALICE'], 1)
+                saved = json.loads(Path(elinalise_advanced_personas._character_ref_path(refs, 'ALICE')).read_text())
                 self.assertEqual(saved['voice_clues'], ['A gravelly baritone.'])
                 self.assertEqual(saved['sample_lines'], ['Leave the lever alone!'])
                 self.assertEqual(response, before)
@@ -243,7 +247,7 @@ class PersonaGroundingTests(unittest.TestCase):
         for context, ref, prefer_original, description in cases:
             with self.subTest(context=context):
                 calls, originals, merges, outputs = [], [], [], []
-                limit = 12000 + len(personas._compile_character_prompt(
+                limit = 12000 + len(elinalise_advanced_personas._compile_character_prompt(
                     ref, reference_text=json.dumps({'name': 'ALICE'}, ensure_ascii=False)))
                 def reply(*args, **kwargs):
                     prompt = args[3]

@@ -13,7 +13,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import cast_list
-from cast_list import MAX_ATTEMPTS, _get_name_passages
+import paul_cast_identity
+import paul_cast_parts
+from cast_list import MAX_ATTEMPTS
+from paul_cast_identity import _get_name_passages
 from speaker_identity import get_speaker_identity_key
 from tests import test_incremental_cast as inc_fixtures
 from tests.test_cast_chance_joins import write_passage
@@ -195,7 +198,7 @@ class NameQuestionTests(unittest.TestCase):
                 ("none two one", 20, "PERCY", "Answer: one person."), ("two none two", 20, "CLEM", "Answer: two people."),
                 ("none none none", 20, "CLEM", "PERCY and CLEM stay in separate rows."), ("none", 4, "CLEM", "PERCY and CLEM stay in separate rows."),
                 ("two", 4, "CLEM", "PERCY and CLEM stay in separate rows."), ("", 3, "CLEM", "PERCY and CLEM stay in separate rows.")):
-            with self.subTest(answers=answers, limit=limit), patch("cast_list.MAX_NAME_QUESTIONS", limit):
+            with self.subTest(answers=answers, limit=limit), patch.object(paul_cast_parts, "MAX_NAME_QUESTIONS", limit):
                 replies = [write_answer(name, "CLEM", answer) for name, answer in zip(names, answers.split(), strict=False)]
                 cast = self.build(windows, text, answers=[*first, *replies])
                 self.assertEqual({GUARD: [], **{name: [] for name in names}, owner: ["CLEM"] if owner in names else []}, cast)
@@ -275,7 +278,7 @@ class NameQuestionTests(unittest.TestCase):
 
     def test_only_a_row_that_a_description_names_runs_the_last_steps_early(self):
         """The two last steps search the cast. A normal window must not pay for them."""
-        with patch("cast_list._get_finished_cast", wraps=cast_list._get_finished_cast) as steps:
+        with patch.object(paul_cast_parts, "_get_finished_cast", wraps=paul_cast_identity._get_finished_cast) as steps:
             self.build([[("ANNA", ["ANNCHEN"])], [("ANNA", ["FRAU KELLER"])], [(GUARD, [])], FIRST, FIRST, [(GUARD, ["Toby."])]],
                        write_passage(["Anna", "Annchen", "Frau Keller", "Toby"], ["the guard"]))
             self.assertEqual(1, steps.call_count)
@@ -379,7 +382,7 @@ class NameQuestionTests(unittest.TestCase):
         parse = cast_list.parse_cast_list
         with tempfile.TemporaryDirectory() as directory, \
                 patch("review_startup.get_failure_log_path", return_value=Path(directory) / "failures.log") as path, \
-                patch("cast_list.parse_cast_list", side_effect=lambda content, **options: parse(content.replace('[{"name": "X"', "oops"), **options)):
+                patch.object(paul_cast_parts, "parse_cast_list", side_effect=lambda content, **options: parse(content.replace('[{"name": "X"', "oops"), **options)):
             self.build([FIRST, SECOND, [("X", [])]], answers=["oops"] * MAX_ATTEMPTS)
             events = [json.loads(line) for line in path.return_value.read_text(encoding="utf-8").splitlines()]
         self.assertEqual([{"window": 2, "windows": 3, "attempts": 3, "question": True}, {"window": 3, "windows": 3, "attempts": 3}],
@@ -393,7 +396,7 @@ class NameQuestionTests(unittest.TestCase):
 
     def test_the_same_question_is_sent_once(self):
         rows = [(GUARD, ["MILES"]), ("The Guard.", ["MILES"])]
-        with patch("cast_list.MAX_NAME_QUESTIONS", 1):
+        with patch.object(paul_cast_parts, "MAX_NAME_QUESTIONS", 1):
             self.assertEqual({GUARD: [], "TOBY": [], "MILES": []}, self.build([FIRST, rows, rows], people=[["TOBY"], ["MILES"]]))
         self.assertEqual((1, 1), (len(self.questions), len(self.records)))
         self.assertNotIn("no questions left", self.log.getvalue())
@@ -403,7 +406,7 @@ class NameQuestionTests(unittest.TestCase):
 
     def test_a_build_has_a_limit_for_questions(self):
         rows = [(GUARD, ["MILES"]), (GUARD, ["PERCY"])]
-        with patch("cast_list.MAX_NAME_QUESTIONS", 1):
+        with patch.object(paul_cast_parts, "MAX_NAME_QUESTIONS", 1):
             cast = self.build([FIRST, rows], people=[["TOBY"], ["MILES"], ["PERCY"]])
         self.assertEqual({GUARD: [], "TOBY": [], "MILES": [], "PERCY": []}, cast)
         self.assertEqual(1, len(self.questions))
@@ -411,7 +414,7 @@ class NameQuestionTests(unittest.TestCase):
                       "TOBY and PERCY stay in separate rows.\n", self.log.getvalue())
 
     def test_the_saved_file_has_the_question_and_its_cost(self):
-        real = cast_list._request_cast_window
+        real = paul_cast_parts._request_cast_window
 
         def request(*args, **options):
             rows, response, *rest = real(*args, **options)
@@ -419,7 +422,7 @@ class NameQuestionTests(unittest.TestCase):
                 response.usage = SimpleNamespace(prompt_tokens=7, completion_tokens=2)
             return rows, response, *rest
 
-        with patch("cast_list._request_cast_window", side_effect=request):
+        with patch.object(paul_cast_parts, "_request_cast_window", side_effect=request):
             self.build([FIRST, SECOND], people=[["TOBY"], ["MILES"]])
         prompt = self.questions[0]["messages"][0]["content"]
         self.assertEqual([{"label": GUARD, "known": ["TOBY"], "new": ["MILES"], "answer": "two people", "attempts": 1, "discarded_finish_reasons": [],
@@ -431,7 +434,7 @@ class NameQuestionTests(unittest.TestCase):
 
     def test_a_later_refused_window_keeps_the_answer(self):
         parse = cast_list.parse_cast_list
-        with patch("cast_list.parse_cast_list", side_effect=lambda content, **options: parse(content.replace('[{"name": "X"', "oops"), **options)):
+        with patch.object(paul_cast_parts, "parse_cast_list", side_effect=lambda content, **options: parse(content.replace('[{"name": "X"', "oops"), **options)):
             cast = self.build([FIRST, SECOND, [("X", [])]], people=[["TOBY"], ["MILES"]])
         self.assertEqual((1, {GUARD: [], "TOBY": [], "MILES": []}, "two people"), (self.code, cast, self.records[0]["answer"]))
 

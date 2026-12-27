@@ -31,7 +31,7 @@ import unittest
 from hypothesis import assume, given, strategies as st
 
 from tests import hypothesis_profile
-from speaker_identity import _identity_key
+from luke_identity_keys import _identity_key
 
 # Several scripts. Caseless scripts (Devanagari, Thai, CJK, Hangul, Arabic,
 # Hebrew) make the case property test the no-op case too.

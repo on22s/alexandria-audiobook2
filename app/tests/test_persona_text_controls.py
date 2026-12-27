@@ -4,6 +4,10 @@ import unittest
 from unittest.mock import patch
 from persona_validation import validate_persona_payload
 import script_preflight as preflight
+from tests.refactor_patch_helpers import patch_family
+import zenith_duplicate_checks
+import zenith_source_index
+import zenith_text_normalization
 
 
 class PersonaTextControlTests(unittest.TestCase):
@@ -30,7 +34,8 @@ class PersonaTextControlTests(unittest.TestCase):
     def test_near_duplicate_detector_uses_shared_normalization_for_both_entries(self):
         first='ONE, two three four five six seven eight nine ten.'
         second='one two three four five six seven eight nine eleven.'
-        with patch.object(preflight,'_normalize_words',wraps=preflight._normalize_words) as normalize:
+        with patch_family([zenith_text_normalization, zenith_source_index, zenith_duplicate_checks],
+                          '_normalize_words', wraps=zenith_text_normalization._normalize_words) as normalize:
             findings=preflight.find_adjacent_near_duplicate_entries([first,second],'unrelated source')
         self.assertIn(first,[call.args[0] for call in normalize.call_args_list])
         self.assertIn(second,[call.args[0] for call in normalize.call_args_list])

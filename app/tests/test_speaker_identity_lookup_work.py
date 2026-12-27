@@ -1,8 +1,11 @@
 """Bound exact normalized lookup work without changing fuzzy suggestions."""
 import copy
 import unittest
-from unittest.mock import patch
+import luke_alias_graph
+import luke_group_labels
+import luke_identity_keys
 import speaker_identity as identity
+from tests.refactor_patch_helpers import patch_family
 
 
 class SpeakerIdentityLookupWorkTests(unittest.TestCase):
@@ -10,7 +13,8 @@ class SpeakerIdentityLookupWorkTests(unittest.TestCase):
         roster = [f'PERSON{i:04}' for i in range(200)]
         entries = [{'speaker': name.lower(), 'text': 'Hello'} for name in roster]
         before = copy.deepcopy(entries)
-        with patch.object(identity, '_identity_key', wraps=identity._identity_key) as normalize:
+        family = [identity, luke_alias_graph, luke_group_labels, luke_identity_keys]
+        with patch_family(family, '_identity_key', wraps=identity._identity_key) as normalize:
             result = identity.stabilize_speaker_identities(entries, roster)
         self.assertEqual(roster, [row['speaker'] for row in result['entries']])
         self.assertEqual(roster, result['speakers'])

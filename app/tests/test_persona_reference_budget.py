@@ -5,6 +5,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import generate_personas as personas
+import elinalise_advanced_personas
+import elinalise_persona_llm
+from tests.refactor_patch_helpers import patch_family
 
 
 class PersonaReferenceBudgetTests(unittest.TestCase):
@@ -12,7 +15,7 @@ class PersonaReferenceBudgetTests(unittest.TestCase):
         ref = {'name': 'ALICE', 'observations': [
             {'voice_clues': ['warm ' * 2800]},
             {'voice_clues': ['late distinctive accent']}], 'sample_lines': ['Hello.']}
-        prompt = personas._compile_character_prompt(ref, '{character_ref}')
+        prompt = elinalise_advanced_personas._compile_character_prompt(ref, '{character_ref}')
         self.assertGreater(len(prompt), 12000)
         self.assertEqual(ref['observations'], json.JSONDecoder().raw_decode(prompt)[0]['observations'])
         self.assertNotIn('...TRUNCATED...', prompt)
@@ -35,9 +38,9 @@ class PersonaReferenceBudgetTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             refs = Path(tmp) / 'refs';refs.mkdir()
-            Path(personas._character_ref_path(str(refs), 'ALICE')).write_text(json.dumps(ref))
-            with patch.object(personas, 'call_llm_for_object', side_effect=reply):
-                self.assertTrue(personas._compile_persona(
+            Path(elinalise_advanced_personas._character_ref_path(str(refs), 'ALICE')).write_text(json.dumps(ref))
+            with patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', side_effect=reply):
+                self.assertTrue(elinalise_advanced_personas._compile_persona(
                     object(), 'fixture', object(), {}, tmp, str(refs), 'ALICE', {},
                     None, '{character_ref}', preview_saver=lambda *args: True))
         self.assertGreater(len(seen), 1)
@@ -46,7 +49,7 @@ class PersonaReferenceBudgetTests(unittest.TestCase):
         self.assertIn('late distinctive accent', [item for field, item in seen if field == 'voice_clues'])
 
     def test_fixed_prompt_over_budget_fails_without_a_request(self):
-        with patch.object(personas, 'call_llm_for_object') as request:
+        with patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object') as request:
             with self.assertRaises(personas.PersonaContextRecoveryError):
                 personas.request_persona_with_evidence(
                     object(), 'fixture', 'system', lambda parts: 'x' * 20,
@@ -64,7 +67,7 @@ class PersonaBalancedBatchTests(unittest.TestCase):
         def reply(*args, **kwargs):
             calls.append(args[3])
             return {'description': 'Dry and weary voice.', 'ref_text': 'Hello.'}
-        with patch.object(personas, 'call_llm_for_object', side_effect=reply):
+        with patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', side_effect=reply):
             result = personas.request_persona_with_evidence(
                 object(), 'fixture', 'system', build, evidence, LLMGenParams(),
                 'balanced', max_prompt_chars=len(build([])) + 12000)
@@ -83,7 +86,7 @@ class PersonaBalancedBatchTests(unittest.TestCase):
         def reply(*args, **kwargs):
             calls.append(args[3])
             return {'description': 'Dry voice.', 'ref_text': 'Hello.'}
-        with patch.object(personas, 'call_llm_for_object', side_effect=reply):
+        with patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', side_effect=reply):
             personas.request_persona_with_evidence(object(), 'fixture', 'system', build,
                 parts, LLMGenParams(context_length=4096, max_tokens=600),
                 'bounded', max_prompt_chars=1000000)
@@ -109,9 +112,9 @@ class PersonaBalancedBatchTests(unittest.TestCase):
                 return {'description': 'Dry voice.', 'ref_text': 'Hello.'}
             with tempfile.TemporaryDirectory() as tmp:
                 refs = Path(tmp) / 'refs'; refs.mkdir()
-                Path(personas._character_ref_path(str(refs), 'ALICE')).write_text(json.dumps(ref))
-                with patch.object(personas, 'call_llm_for_object', side_effect=reply):
-                    personas._compile_persona(object(), 'fixture', object(), {}, tmp,
+                Path(elinalise_advanced_personas._character_ref_path(str(refs), 'ALICE')).write_text(json.dumps(ref))
+                with patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', side_effect=reply):
+                    elinalise_advanced_personas._compile_persona(object(), 'fixture', object(), {}, tmp,
                         str(refs), 'ALICE', {}, None, '{character_ref}',
                         context_length=context, reference_chars=1000000,
                         preview_saver=lambda *args: True)
@@ -125,9 +128,9 @@ class PersonaBalancedBatchTests(unittest.TestCase):
             return {'description': 'Dry voice.', 'ref_text': 'Hello.'}
         with tempfile.TemporaryDirectory() as tmp:
             refs = Path(tmp) / 'refs'; refs.mkdir()
-            Path(personas._character_ref_path(str(refs), 'ALICE')).write_text(json.dumps(ref))
-            with patch.object(personas, 'call_llm_for_object', side_effect=reply):
-                personas._compile_persona(object(), 'fixture', object(), {}, tmp,
+            Path(elinalise_advanced_personas._character_ref_path(str(refs), 'ALICE')).write_text(json.dumps(ref))
+            with patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', side_effect=reply):
+                elinalise_advanced_personas._compile_persona(object(), 'fixture', object(), {}, tmp,
                     str(refs), 'ALICE', {}, None, '{character_ref}', preview_saver=lambda *args: True)
         self.assertGreater(len(calls), 1)
         for prompt in calls:

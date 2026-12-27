@@ -8,6 +8,10 @@ from unittest.mock import patch
 
 import book_state_transaction as books
 from tests.test_book_state_streaming import stream
+import ghislaine_book_journal
+import ghislaine_book_workspace_cleanup
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 
 class _Crash(BaseException):
@@ -23,7 +27,7 @@ class PrepublicationCrashTests(unittest.TestCase):
         """Run a stream or byte transaction that fails after publishing its
         journal and before moving a target. `tamper` edits the original first."""
         if kind == 'stream':
-            save, cancelled = books._save_journal, [False]
+            save, cancelled = ghislaine_book_journal._save_journal, [False]
             def after_save(directory, document, **kwargs):
                 result = save(directory, document, **kwargs)
                 if document['phase'] == 'publishing':
@@ -31,7 +35,7 @@ class PrepublicationCrashTests(unittest.TestCase):
                         tamper()
                     cancelled[0] = True
                 return result
-            trigger = patch.object(books, '_save_journal', side_effect=after_save)
+            trigger = patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=after_save)
             run = lambda: books.apply_book_state_locked(
                 root, {'audio.wav': stream(b'new')}, [], stream_byte_limit=100,
                 cancel_check=lambda: cancelled[0])
@@ -64,7 +68,7 @@ class PrepublicationCrashTests(unittest.TestCase):
                 trigger, run = self.fail_before_first_move(root, kind)
                 def crash(*args, **kwargs):
                     raise _Crash()
-                with trigger, patch.object(books, '_unlink_owned_book_journal', side_effect=crash), \
+                with trigger, patch_family((ghislaine_book_workspace_cleanup, books), '_unlink_owned_book_journal', side_effect=crash), \
                         self.assertRaises(_Crash):
                     with books.ensure_book_state(root):
                         run()
@@ -80,7 +84,7 @@ class PrepublicationCrashTests(unittest.TestCase):
                 target = root / 'audio.wav'
                 target.write_bytes(b'old audio')
                 trigger, run = self.fail_before_first_move(root, kind)
-                retire = books._retire_unpublished_journal
+                retire = ghislaine_book_workspace_cleanup._retire_unpublished_journal
                 def crash_after_retire(*args, **kwargs):
                     retire(*args, **kwargs)
                     raise _Crash()
@@ -93,11 +97,11 @@ class PrepublicationCrashTests(unittest.TestCase):
                 self.recover(root, target, b'old audio')
 
     def record_saved_phases(self):
-        save, phases = books._save_journal, []
+        save, phases = ghislaine_book_journal._save_journal, []
         def recording(directory, document, **kwargs):
             phases.append(document['phase'])
             return save(directory, document, **kwargs)
-        return patch.object(books, '_save_journal', side_effect=recording), phases
+        return patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=recording), phases
 
     def test_changed_original_is_never_marked_recovered(self):
         # "Recovered" must never be claimed over an original another writer
@@ -156,7 +160,7 @@ class PrepublicationCrashTests(unittest.TestCase):
             target.write_bytes(b'old audio')
             recorder, phases = self.record_saved_phases()
             trigger, run = self.fail_before_first_move(root, 'byte')
-            with recorder, trigger, patch.object(books, '_validate_byte_original',
+            with recorder, trigger, patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery), '_validate_byte_original',
                                                  side_effect=FileNotFoundError('gone mid-check')),                     self.assertRaisesRegex(ValueError, 'staged replacement changed'):
                 with books.ensure_book_state(root):
                     run()

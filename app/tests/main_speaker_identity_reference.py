@@ -9,8 +9,8 @@ import collections
 import unicodedata
 
 from silent_word_characters import remove_silent_word_characters
-from speaker_identity import (_CANDRABINDU_ANUSVARA, _IDENTITY_MARK_SCRIPTS,
-                              _OPTIONAL_IDENTITY_MARKS)
+from luke_identity_keys import (_CANDRABINDU_ANUSVARA, _IDENTITY_MARK_SCRIPTS,
+                                _OPTIONAL_IDENTITY_MARKS)
 from repair_voice_config import TYPE_RANK, entry_of, voice_signature
 
 

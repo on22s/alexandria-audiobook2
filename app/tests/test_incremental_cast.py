@@ -14,6 +14,8 @@ import httpx2
 import openai
 
 import cast_list
+import paul_cast_parts
+from tests.refactor_patch_helpers import patch_family
 from generate_script import LLMGenParams
 from three_pass_generate import build_attribute_request, get_attribute_sizing_request, get_cast_from_data, three_pass_fingerprint
 from attribution_prompt_variants import VARIANTS, build_variant_request
@@ -223,7 +225,7 @@ class IncrementalCastTests(unittest.TestCase):
                 output = io.StringIO()
                 with patch('generate_script.get_response_log_path', return_value=str(private)), \
                         patch('review_startup.get_failure_log_path', return_value=diagnostic), \
-                        patch.object(cast_list, 'parse_cast_list', wraps=cast_list.parse_cast_list) as parse:
+                        patch.object(paul_cast_parts, 'parse_cast_list', wraps=cast_list.parse_cast_list) as parse:
                     code = self.run_main(source, out, client, '--incremental', '--source-chars', '4', output=output)
                 self.assertEqual(1, code)
                 self.assertEqual(4, len(client.requests))
@@ -784,7 +786,7 @@ class IncrementalCastTests(unittest.TestCase):
                     source.write_text('changed while waiting', encoding='utf8')
                 yield
 
-            with patch.object(cast_list, 'file_lock', changed_lock), \
+            with patch_family((cast_list, paul_cast_parts), 'file_lock', changed_lock), \
                     patch('generate_script.get_response_log_path', return_value=str(Path(directory) / 'private')), \
                     patch('review_startup.get_failure_log_path', return_value=Path(directory) / 'diagnostic'):
                 self.assertEqual(1, self.run_main(source, out, client, '--incremental', '--source-chars', '4'))
@@ -886,7 +888,7 @@ class IncrementalCastTests(unittest.TestCase):
             def changed_lock(_path):
                 source.write_text('changed while waiting', encoding='utf8')
                 yield
-            with patch.object(cast_list, 'file_lock', changed_lock):
+            with patch_family((cast_list, paul_cast_parts), 'file_lock', changed_lock):
                 code = self.run_main(source, out, Client([ALICE] * 10), '--incremental', '--source-chars', '20')
             self.assertEqual(1, code)
             self.assertEqual(b'old complete cast', out.read_bytes())

@@ -13,6 +13,8 @@ import book_state_transaction as books
 import core
 from routers import editor
 from tests.test_chunk_lock_journal_safety import editor_http_fixture
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 
 class SecErr2Tests(unittest.TestCase):
@@ -135,7 +137,7 @@ class SecErr2Tests(unittest.TestCase):
                 legacy = b'{"version":1}'
                 journal.write_bytes(legacy)
                 with self.subTest(fault="legacy"), \
-                        patch.object(books, "_validate_recovery_journal_shape",
+                        patch_family((ghislaine_book_transaction_recovery, books), '_validate_recovery_journal_shape',
                                      side_effect=books.BookJournalMigrationRequired("legacy v1 journal")), \
                         self.assertLogs("AlexandriaUI", level="WARNING"):
                     response = client.post("/api/abs/send", json=payload)
@@ -204,7 +206,7 @@ class SecErr2Tests(unittest.TestCase):
                 journal.unlink()
                 legacy = b'{"version":1}'
                 journal.write_bytes(legacy)
-                with patch.object(books, "_validate_recovery_journal_shape",
+                with patch_family((ghislaine_book_transaction_recovery, books), '_validate_recovery_journal_shape',
                                   side_effect=books.BookJournalMigrationRequired("legacy v1 journal")):
                     for name, call in download_calls:
                         with self.subTest(route=name, fault="legacy"):

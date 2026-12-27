@@ -69,7 +69,9 @@ def apply_operation(root, mode):
 def run_crash_child(root, mode, boundary):
     with admission(root):
         if boundary == 'committed':
-            transaction._finish_transaction = lambda *args,**kwargs:os._exit(73)
+            import ghislaine_book_transaction_recovery
+            transaction._finish_transaction = ghislaine_book_transaction_recovery._finish_transaction = (
+                lambda *args,**kwargs:os._exit(73))
             apply_operation(root, mode)
         else:
             point = int(boundary)

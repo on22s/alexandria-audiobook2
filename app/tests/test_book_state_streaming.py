@@ -18,6 +18,12 @@ from audio_generation_owner import AudioGenerationCancelled
 from tests.test_support import (BookProtocolCases, get_book_journal_version,
                                 get_book_original_slot, intercept_book_publications,
                                 prepare_book_worker)
+import ghislaine_book_path_identity
+import ghislaine_book_journal
+import ghislaine_book_exchange
+import ghislaine_book_workspace_cleanup
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 
 def stream(data):
@@ -64,13 +70,13 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
                     root.mkdir()
                     swapped.append(True)
                 return descriptor
-            with patch.object(books, '_verify_stream_cleanup_targets'), \
-                 patch.object(books, '_require_book_journal_version'), \
-                 patch.object(books, '_validate_stream_workspace_for_cleanup', return_value={}), \
+            with patch_family((ghislaine_book_workspace_cleanup, books), '_verify_stream_cleanup_targets'), \
+                 patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_require_book_journal_version'), \
+                 patch.object(ghislaine_book_workspace_cleanup, '_validate_stream_workspace_for_cleanup', return_value={}), \
                  patch.object(books.os, 'open', side_effect=open_then_swap) as mocked_open:
                 with patch.object(books.os, 'supports_dir_fd', supports | {mocked_open}):
                     with self.assertRaisesRegex(ValueError, 'root changed'):
-                        books._cleanup_validated_stream_workspace(root, workspace, {}, None)
+                        ghislaine_book_workspace_cleanup._cleanup_validated_stream_workspace(root, workspace, {}, None)
             self.assertTrue(swapped)
             self.assertEqual(b'protected', (base / 'displaced' / workspace.name / 'old-0').read_bytes())
             self.assertEqual([], list(root.iterdir()))
@@ -95,10 +101,10 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
                         if len(observed) > 3:
                             raise AssertionError('enumerated beyond limit plus one')
                         yield entry
-            with patch.object(books, 'MAX_LEGACY_CLEANUP_ENTRIES', 2), \
+            with patch_family((ghislaine_book_workspace_cleanup, books), 'MAX_LEGACY_CLEANUP_ENTRIES', 2), \
                  patch.object(books.os, 'scandir', side_effect=BoundedScan):
                 with self.assertRaisesRegex(ValueError, 'entry count'):
-                    books._capture_cleanup_tree_path(root)
+                    ghislaine_book_workspace_cleanup._capture_cleanup_tree_path(root)
             self.assertEqual(3, len(observed))
 
     @unittest.skipIf(os.name == 'nt', 'POSIX descriptor-relative workspace creation')
@@ -128,7 +134,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
                 checks.append(True)
                 return len(checks) == 5
             with self.assertRaises(AudioGenerationCancelled):
-                books._require_transaction_parent_identities(root, names, evidence, cancel_check=cancel)
+                ghislaine_book_path_identity._require_transaction_parent_identities(root, names, evidence, cancel_check=cancel)
             self.assertEqual(5, len(checks))
 
     def test_missing_workspace_recheck_honors_recovery_cancellation(self):
@@ -142,14 +148,14 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
                     'entries': [{'path': 'file', 'existed': False, 'old_sha256': None,
                                  'new_sha256': hashlib.sha256(b'generated').hexdigest(),
                                  'new_file_identity': [info.st_dev, info.st_ino]}]}
-            books._save_journal(root, data)
-            verify = books._verify_committed_stream_targets
+            ghislaine_book_journal._save_journal(root, data)
+            verify = ghislaine_book_workspace_cleanup._verify_committed_stream_targets
             cancelled = []
             def cancel_after_initial_validation(*args):
                 result = verify(*args)
                 cancelled.append(True)
                 return result
-            with patch.object(books, '_verify_committed_stream_targets', side_effect=cancel_after_initial_validation):
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_verify_committed_stream_targets', side_effect=cancel_after_initial_validation):
                 with self.assertRaises(AudioGenerationCancelled):
                     with books.ensure_book_state(root, cancel_check=lambda: bool(cancelled)):
                         self.fail('Cancelled recovery was admitted')
@@ -162,7 +168,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
             target = Path(temporary) / 'file'
             payload = b'x' * (2 * 1024 * 1024 + 1)
             target.write_bytes(payload)
-            version = books._book_target_version(target)
+            version = ghislaine_book_path_identity._book_target_version(target)
             row = {
                 'new_file_identity': [version[0], version[1]],
                 'new_sha256': hashlib.sha256(payload).hexdigest(),
@@ -172,7 +178,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
                 checks.append(True)
                 return len(checks) == 4
             with self.assertRaises(AudioGenerationCancelled):
-                books._validate_moved_byte_replacement(row, target, cancel_check=cancel)
+                ghislaine_book_path_identity._validate_moved_byte_replacement(row, target, cancel_check=cancel)
             self.assertEqual(4, len(checks))
 
     def test_byte_recovery_directory_digest_preserves_non_ascii_native_hash(self):
@@ -180,9 +186,9 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
             target = Path(temporary) / 'bundle'
             target.mkdir()
             (target / 'café.txt').write_bytes(b'content')
-            expected = books._get_digest(target)
+            expected = ghislaine_book_path_identity._get_digest(target)
             checks = []
-            actual = books._get_digest(target, cancel_check=lambda: checks.append(True) and False)
+            actual = ghislaine_book_path_identity._get_digest(target, cancel_check=lambda: checks.append(True) and False)
             self.assertEqual(expected, actual)
             self.assertGreaterEqual(len(checks), 3)
 
@@ -193,7 +199,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
             workspace = root / 'missing-workspace'
             payload = b'x' * (2 * 1024 * 1024 + 1)
             target.write_bytes(payload)
-            version = books._book_target_version(target)
+            version = ghislaine_book_path_identity._book_target_version(target)
             row = {
                 'existed': False,
                 'old_sha256': None,
@@ -205,7 +211,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
                 checks.append(True)
                 return len(checks) == 5
             with self.assertRaises(AudioGenerationCancelled):
-                books._validate_committed_byte_backups(
+                ghislaine_book_transaction_recovery._validate_committed_byte_backups(
                     workspace, [row], [target], cancel_check=cancel)
             self.assertEqual(5, len(checks))
 
@@ -221,7 +227,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
                 checks.append(True)
                 return len(checks) == 3
             with self.assertRaises(AudioGenerationCancelled):
-                books._validate_committed_byte_backups(
+                ghislaine_book_transaction_recovery._validate_committed_byte_backups(
                     workspace,
                     [{'existed': False, 'new_sha256': None}],
                     [target], cancel_check=cancel)
@@ -238,7 +244,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
                 checks.append(True)
                 return len(checks) == 4
             with self.assertRaises(AudioGenerationCancelled):
-                books._cleanup_tree_inventory(target, cancel_check=cancel)
+                ghislaine_book_workspace_cleanup._cleanup_tree_inventory(target, cancel_check=cancel)
             self.assertEqual(4, len(checks))
 
     def test_stream_workspace_cleanup_validation_honors_cancellation(self):
@@ -248,7 +254,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
             for index in range(5):
                 path = workspace / f'old-{index}'
                 path.write_bytes(b'')
-                version = books._book_target_version(path)
+                version = ghislaine_book_path_identity._book_target_version(path)
                 rows.append({
                     'existed': True,
                     'old_sha256': hashlib.sha256(b'').hexdigest(),
@@ -262,7 +268,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
                 checks.append(True)
                 return len(checks) == 3
             with self.assertRaises(AudioGenerationCancelled):
-                books._validate_stream_workspace_for_cleanup(
+                ghislaine_book_workspace_cleanup._validate_stream_workspace_for_cleanup(
                     workspace, data, cancel_check=cancel)
             self.assertEqual(3, len(checks))
 
@@ -273,7 +279,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
             parent = root / 'sub'
             parent.mkdir()
             (parent / 'old').write_bytes(b'original')
-            save = books._save_journal
+            save = ghislaine_book_journal._save_journal
             removed = []
             def remove_parent_after_commit(directory, document, **kwargs):
                 result = save(directory, document, **kwargs)
@@ -281,7 +287,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
                     parent.rmdir()
                     removed.append(True)
                 return result
-            with patch.object(books, '_save_journal', side_effect=remove_parent_after_commit):
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=remove_parent_after_commit):
                 with books.ensure_book_state(root), self.assertRaisesRegex(ValueError, 'parent changed'):
                     books.apply_book_state_locked(root, {'new': stream(b'generated')}, ['sub/old'],
                                                   stream_byte_limit=100)
@@ -305,7 +311,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
             info = target.stat()
             descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
-                parents = [books._capture_target_parent_identities(descriptor, 'sub/file')]
+                parents = [ghislaine_book_path_identity._capture_target_parent_identities(descriptor, 'sub/file')]
             finally:
                 os.close(descriptor)
             data = {'version': 2, 'phase': 'committed', 'workspace': '.book-switch-missing',
@@ -313,8 +319,8 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
                     'entries': [{'path': 'sub/file', 'existed': False, 'old_sha256': None,
                                  'new_sha256': hashlib.sha256(b'generated').hexdigest(),
                                  'new_file_identity': [info.st_dev, info.st_ino]}]}
-            books._save_journal(root, data)
-            verify = books._verify_committed_stream_targets
+            ghislaine_book_journal._save_journal(root, data)
+            verify = ghislaine_book_workspace_cleanup._verify_committed_stream_targets
             swapped = []
             def swap_after_validation(*args):
                 result = verify(*args)
@@ -323,7 +329,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
                     parent.symlink_to(outside / 'moved', target_is_directory=True)
                     swapped.append(True)
                 return result
-            with patch.object(books, '_verify_committed_stream_targets', side_effect=swap_after_validation):
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_verify_committed_stream_targets', side_effect=swap_after_validation):
                 with self.assertRaises((OSError, ValueError)):
                     with books.ensure_book_state(root):
                         self.fail('Changed parent was admitted')
@@ -337,21 +343,21 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
             root = Path(temporary)
             info = root.stat()
             expected = [[[info.st_dev, info.st_ino]], [[info.st_dev, info.st_ino]]]
-            with patch.object(books, '_capture_target_parent_identities',
+            with patch_family((ghislaine_book_path_identity, ghislaine_book_exchange, books), '_capture_target_parent_identities',
                               side_effect=AssertionError('root parent should not be reopened')):
-                books._require_transaction_parent_identities(root, ['one', 'two'], expected)
+                ghislaine_book_path_identity._require_transaction_parent_identities(root, ['one', 'two'], expected)
                 expected[1][0][1] += 1
                 with self.assertRaisesRegex(ValueError, 'parent changed'):
-                    books._require_transaction_parent_identities(root, ['one', 'two'], expected)
+                    ghislaine_book_path_identity._require_transaction_parent_identities(root, ['one', 'two'], expected)
             for name in ('..', '/', '//', ''):
                 with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'Invalid book artifact path'):
-                    books._require_transaction_parent_identities(root, [name], [[[info.st_dev, info.st_ino]]])
+                    ghislaine_book_path_identity._require_transaction_parent_identities(root, [name], [[[info.st_dev, info.st_ino]]])
             # A POSIX host without descriptor-relative calls still refuses. (On
             # Windows the chain is rechecked by path instead, #1660; that is
             # covered by the native Windows parent-chain checks.)
             with patch.object(books.os, 'supports_dir_fd', set()):
                 with self.assertRaisesRegex(OSError, 'Anchored parent capture is unavailable'):
-                    books._require_transaction_parent_identities(root, ['one'],
+                    ghislaine_book_path_identity._require_transaction_parent_identities(root, ['one'],
                                                                   [[[info.st_dev, info.st_ino]]])
 
     @unittest.skipUnless(hasattr(os, 'fchmod') and hasattr(os, 'O_DIRECTORY'), 'POSIX descriptor-relative staging')
@@ -363,7 +369,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
                 with patch.object(books.os, 'fchmod'), patch.object(books.os, 'chmod') as chmod:
                     del books.os.fchmod
                     with self.assertRaisesRegex(OSError, 'requires fchmod'):
-                        books._stage_book_stream('stage', stream(b'content'), 0o600, None,
+                        ghislaine_book_path_identity._stage_book_stream('stage', stream(b'content'), 0o600, None,
                                                  directory_fd=descriptor)
                     chmod.assert_not_called()
             finally:
@@ -392,21 +398,21 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
             (parent / 'file').write_bytes(b'generated')
             descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
-                parents = [books._capture_target_parent_identities(descriptor, 'sub/file')]
+                parents = [ghislaine_book_path_identity._capture_target_parent_identities(descriptor, 'sub/file')]
             finally:
                 os.close(descriptor)
             data = {'phase': 'committed', 'entries': [{'path': 'sub/file'}],
                     'target_parent_identities': parents, 'stream_limits': {'bytes': 100, 'entries': 10}}
-            get_path = books._get_path
+            get_path = ghislaine_book_journal._get_path
             def swap_after_lookup(*args):
                 target = get_path(*args)
                 parent.rename(outside / 'moved')
                 parent.symlink_to(outside / 'moved', target_is_directory=True)
                 return target
-            with patch.object(books, '_get_path', side_effect=swap_after_lookup), \
-                 patch.object(books, '_verify_committed_stream_targets') as verify:
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_get_path', side_effect=swap_after_lookup), \
+                 patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_verify_committed_stream_targets') as verify:
                 with self.assertRaisesRegex(ValueError, 'parent changed'):
-                    books._verify_stream_cleanup_targets(root, data)
+                    ghislaine_book_workspace_cleanup._verify_stream_cleanup_targets(root, data)
                 verify.assert_not_called()
             self.assertEqual(b'generated', (outside / 'moved' / 'file').read_bytes())
 
@@ -419,7 +425,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
             (parent / 'file').write_bytes(b'generated')
             descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
-                parents = [books._capture_target_parent_identities(descriptor, 'sub/file')]
+                parents = [ghislaine_book_path_identity._capture_target_parent_identities(descriptor, 'sub/file')]
             finally:
                 os.close(descriptor)
             data = {'phase': 'committed', 'entries': [{'path': 'sub/file'}],
@@ -427,9 +433,9 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
             def swap_during_validation(*args):
                 parent.rename(outside / 'moved')
                 parent.symlink_to(outside / 'moved', target_is_directory=True)
-            with patch.object(books, '_verify_committed_stream_targets', side_effect=swap_during_validation):
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_verify_committed_stream_targets', side_effect=swap_during_validation):
                 with self.assertRaisesRegex(ValueError, 'parent changed'):
-                    books._verify_stream_cleanup_targets(root, data)
+                    ghislaine_book_workspace_cleanup._verify_stream_cleanup_targets(root, data)
             self.assertEqual(b'generated', (outside / 'moved' / 'file').read_bytes())
 
     def test_stage_finish_observes_flushed_bytes_on_success_and_failure(self):
@@ -449,10 +455,10 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
                 versions = []
                 if fails:
                     with self.assertRaisesRegex(OSError, 'read failed'):
-                        books._stage_book_stream(path, source, 0o600, None,
+                        ghislaine_book_path_identity._stage_book_stream(path, source, 0o600, None,
                                                  on_finish=versions.append)
                 else:
-                    books._stage_book_stream(path, source, 0o600, None,
+                    ghislaine_book_path_identity._stage_book_stream(path, source, 0o600, None,
                                              on_finish=versions.append)
                 self.assertEqual(1, len(versions))
                 self.assertEqual(3 if fails else len(payload), versions[0].st_size)
@@ -467,16 +473,16 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
                 'new_file_identity': [info.st_dev, info.st_ino],
                 'new_sha256': hashlib.sha256(b'new audio').hexdigest(),
             }
-            digest = books._bounded_book_digest
+            digest = ghislaine_book_path_identity._bounded_book_digest
             def replace_after_digest(candidate, budget):
                 result = digest(candidate, budget)
                 candidate.rename(candidate.with_name('replaced'))
                 candidate.write_bytes(b'new audio')
                 return result
-            budget = books._BookScanBudget(100, 10, None)
-            with patch.object(books, '_bounded_book_digest', side_effect=replace_after_digest):
+            budget = ghislaine_book_path_identity._BookScanBudget(100, 10, None)
+            with patch_family((ghislaine_book_path_identity, books), '_bounded_book_digest', side_effect=replace_after_digest):
                 with self.assertRaisesRegex(ValueError, 'replacement changed'):
-                    books._validate_stream_replacement(row, path, budget)
+                    ghislaine_book_path_identity._validate_stream_replacement(row, path, budget)
 
     def test_windows_cleanup_inventory_refuses_reparse_before_traversal(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -495,7 +501,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
                 return ReparseInfo(info) if candidate == child else info
             with patch.object(Path, 'lstat', marked):
                 with self.assertRaisesRegex(ValueError, 'unsafe artifact'):
-                    books._capture_cleanup_tree_path(root)
+                    ghislaine_book_workspace_cleanup._capture_cleanup_tree_path(root)
 
     def test_stream_transaction_rejects_nested_replacement_and_removal_targets(self):
         for replacement, removal in (('chapter', 'chapter/old.wav'), ('chapter/new.wav', 'chapter')):
@@ -527,7 +533,7 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside_tmp:
             root, outside = Path(tmp), Path(outside_tmp)
             (root / 'audio.wav').write_bytes(b'old audio')
-            stage = books._stage_book_stream
+            stage = ghislaine_book_path_identity._stage_book_stream
             relocated = root / 'retained-workspace'
             swapped = []
             def swap_before_stage(path, source, mode, cancel_check, **kwargs):
@@ -565,10 +571,10 @@ class BookStateStreamingTests(BookProtocolCases, unittest.TestCase):
             code = '''
 import resource,sys
 from pathlib import Path
-import book_state_transaction as b
+import ghislaine_book_exchange
 _,hard=resource.getrlimit(resource.RLIMIT_NOFILE)
 resource.setrlimit(resource.RLIMIT_NOFILE,(32,hard))
-b._move(Path(sys.argv[2]),Path(sys.argv[3]),exclusive=True,anchor=Path(sys.argv[1]))
+ghislaine_book_exchange._move(Path(sys.argv[2]),Path(sys.argv[3]),exclusive=True,anchor=Path(sys.argv[1]))
 '''
             result = subprocess.run([sys.executable, '-c', code, str(root), str(source), str(destination)],
                                     capture_output=True, text=True, timeout=20)
@@ -581,7 +587,7 @@ b._move(Path(sys.argv[2]),Path(sys.argv[3]),exclusive=True,anchor=Path(sys.argv[
             root = Path(tmp)
             (root / 'audio.wav').write_bytes(b'old audio')
             (root / 'state.json').write_bytes(b'old state')
-            stage = books._stage_book_stream
+            stage = ghislaine_book_path_identity._stage_book_stream
             class FailingInput:
                 calls = 0
                 def read(self, size):
@@ -622,13 +628,13 @@ b._move(Path(sys.argv[2]),Path(sys.argv[3]),exclusive=True,anchor=Path(sys.argv[
                         swap_parent()
                 context = intercept_book_publications(books, after=after)
             else:
-                move = books._move
+                move = ghislaine_book_exchange._move
                 def swap_after_publish(source, destination, **kwargs):
                     result = move(source, destination, **kwargs)
                     if Path(destination) == target and not swapped:
                         swap_parent()
                     return result
-                context = patch.object(books, '_move', side_effect=swap_after_publish)
+                context = patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=swap_after_publish)
             with context:
                 with books.ensure_book_state(root), self.assertRaises((OSError, ValueError)):
                     books.apply_book_state_locked(root, {'sub/file': stream(b'generated')}, [],
@@ -642,14 +648,14 @@ b._move(Path(sys.argv[2]),Path(sys.argv[3]),exclusive=True,anchor=Path(sys.argv[
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'audio.wav').write_bytes(b'old audio')
-            save, cancelled = books._save_journal, [False]
+            save, cancelled = ghislaine_book_journal._save_journal, [False]
             def link_after_publish(directory, document, **kwargs):
                 result = save(directory, document, **kwargs)
                 if document['phase'] == 'publishing':
                     os.link(root / document['workspace'] / 'new-0', root / 'foreign-link')
                     cancelled[0] = True
                 return result
-            with patch.object(books, '_save_journal', side_effect=link_after_publish):
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=link_after_publish):
                 with books.ensure_book_state(root), self.assertRaisesRegex(ValueError, 'replacement ownership changed'):
                     books.apply_book_state_locked(root, {'audio.wav':stream(b'new audio')}, [],
                                                   stream_byte_limit=100, cancel_check=lambda: cancelled[0])
@@ -686,25 +692,25 @@ with intercept_book_publications(b, after=stop):
                     cancel[0] = True
                 context = intercept_book_publications(books, after=restore_then_cancel)
             else:
-                moved = books._move
+                moved = ghislaine_book_exchange._move
                 def restore_then_cancel(source, destination, **kwargs):
                     moved(source, destination, **kwargs)
                     if Path(source).name == 'old-0':
                         cancel[0] = True
-                context = patch.object(books, '_move', side_effect=restore_then_cancel)
+                context = patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=restore_then_cancel)
             with context:
                 with self.assertRaises(AudioGenerationCancelled):
                     with books.ensure_book_state(root, cancel_check=lambda: cancel[0]):
                         self.fail('Cancelled recovery was admitted')
             self.assertTrue((root / books.JOURNAL).exists())
             self.assertEqual(b'old audio', (root / 'audio.wav').read_bytes())
-            finish = books._finish_transaction
+            finish = ghislaine_book_workspace_cleanup._finish_transaction
             cleanup_checks = []
             def observe_cleanup(*args, **kwargs):
                 cleanup_checks.append(kwargs.get('cancel_check'))
                 return finish(*args, **kwargs)
             deferred_cancel = lambda: False
-            with patch.object(books, '_finish_transaction', side_effect=observe_cleanup), \
+            with patch_family((ghislaine_book_transaction_recovery, books), '_finish_transaction', side_effect=observe_cleanup), \
                  books.ensure_book_state(root, cancel_check=deferred_cancel):
                 pass
             # The completion's cleanup is never cancellable, on any protocol.
@@ -746,7 +752,7 @@ with intercept_book_publications(b, after=stop):
         duplicate_field = b'{"version":1,"version":1,"workspace_identity":[1,2],"entries":[],"bytes":0}'
         with self.assertRaisesRegex(ValueError, 'JSON'):
             decode(duplicate_field)
-        with patch.object(books, 'MAX_BOOK_JOURNAL_BYTES', 32):
+        with patch_family((ghislaine_book_path_identity, ghislaine_book_journal), 'MAX_BOOK_JOURNAL_BYTES', 32):
             with self.assertRaisesRegex(ValueError, 'bounds'):
                 decode(raw)
 
@@ -758,7 +764,7 @@ with intercept_book_publications(b, after=stop):
         for target in ('x' * 10000, '\U0001f600' * 100):
             observation['entries'][0]['target'] = target
             with self.subTest(target_length=len(target)):
-                with patch.object(books, 'MAX_BOOK_JOURNAL_BYTES', 512):
+                with patch_family((ghislaine_book_path_identity, ghislaine_book_journal), 'MAX_BOOK_JOURNAL_BYTES', 512):
                     with patch.object(json.JSONEncoder, 'iterencode', side_effect=AssertionError('serialized')):
                         with self.assertRaises(ValueError):
                             books.encode_book_cleanup_observation(observation, byte_limit=20000, entry_limit=10)
@@ -852,7 +858,7 @@ with intercept_book_publications(b, after=stop):
             workspace = Path(temporary).resolve()
             target = workspace / 'old-0'
             target.write_bytes(b'original')
-            original_stat = books._cleanup_observation_stat
+            original_stat = ghislaine_book_path_identity._cleanup_observation_stat
             changed = [False]
             def mutate(path, directory_fd):
                 result = original_stat(path, directory_fd)
@@ -860,7 +866,7 @@ with intercept_book_publications(b, after=stop):
                     changed[0] = True
                     target.write_bytes(b'changed')
                 return result
-            with patch.object(books, '_cleanup_observation_stat', side_effect=mutate):
+            with patch.object(ghislaine_book_path_identity, '_cleanup_observation_stat', side_effect=mutate):
                 with self.assertRaisesRegex(ValueError, 'changed during observation'):
                     books.inspect_book_cleanup_workspace(workspace, byte_limit=100, entry_limit=20)
             self.assertEqual(b'changed', target.read_bytes())
@@ -937,7 +943,7 @@ with intercept_book_publications(b, after=stop):
             directory.mkdir()
             (directory / 'original').write_bytes(b'original')
             (other / 'secret').write_bytes(b'private')
-            open_file = books._cleanup_observation_open
+            open_file = ghislaine_book_path_identity._cleanup_observation_open
             swapped, visited = [False], []
             def swap(path, flags, directory_fd):
                 visited.append(str(path))
@@ -946,7 +952,7 @@ with intercept_book_publications(b, after=stop):
                     directory.symlink_to(other, target_is_directory=True)
                     swapped[0] = True
                 return open_file(path, flags, directory_fd)
-            with patch.object(books, '_cleanup_observation_open', side_effect=swap):
+            with patch.object(ghislaine_book_path_identity, '_cleanup_observation_open', side_effect=swap):
                 with self.assertRaises((ValueError, OSError)):
                     books.inspect_book_cleanup_workspace(root, byte_limit=1000, entry_limit=20)
             self.assertTrue(swapped[0])
@@ -965,7 +971,7 @@ with intercept_book_publications(b, after=stop):
             other = Path(outside).resolve()
             (other / 'workspace').mkdir()
             (other / 'workspace' / 'secret').write_bytes(b'private')
-            open_file = books._cleanup_observation_open
+            open_file = ghislaine_book_path_identity._cleanup_observation_open
             swapped, visited = [False], []
             def swap(path, flags, directory_fd):
                 visited.append(str(path))
@@ -974,7 +980,7 @@ with intercept_book_publications(b, after=stop):
                     base.symlink_to(other, target_is_directory=True)
                     swapped[0] = True
                 return open_file(path, flags, directory_fd)
-            with patch.object(books, '_cleanup_observation_open', side_effect=swap):
+            with patch.object(ghislaine_book_path_identity, '_cleanup_observation_open', side_effect=swap):
                 with self.assertRaises((ValueError, OSError)):
                     books.inspect_book_cleanup_workspace(workspace, byte_limit=1000, entry_limit=20)
             self.assertTrue(swapped[0])
@@ -995,7 +1001,7 @@ with intercept_book_publications(b, after=stop):
             workspace = Path(temporary).resolve()
             fifo = workspace / 'fifo'
             os.mkfifo(fifo)
-            with patch.object(books, '_cleanup_observation_open', wraps=books._cleanup_observation_open) as opened:
+            with patch.object(ghislaine_book_path_identity, '_cleanup_observation_open', wraps=ghislaine_book_path_identity._cleanup_observation_open) as opened:
                 with self.assertRaisesRegex(ValueError, 'unsupported object'):
                     books.inspect_book_cleanup_workspace(workspace, byte_limit=1000, entry_limit=20)
             names = [call.args[0] if call.args else call.kwargs.get('name')
@@ -1005,7 +1011,7 @@ with intercept_book_publications(b, after=stop):
             self.assertTrue(fifo.exists())
             fifo.unlink()
             (workspace / 'old-0').write_bytes(b'original')
-            with patch.object(books, 'MAX_BOOK_JOURNAL_BYTES', 32):
+            with patch_family((ghislaine_book_path_identity, ghislaine_book_journal), 'MAX_BOOK_JOURNAL_BYTES', 32):
                 with self.assertRaisesRegex(ValueError, 'metadata limit'):
                     books.inspect_book_cleanup_workspace(workspace, byte_limit=1000, entry_limit=20)
             self.assertEqual(b'original', (workspace / 'old-0').read_bytes())
@@ -1066,13 +1072,13 @@ print(len(result['entries']))
             (directory / 'first').write_bytes(b'one')
             (directory / 'second').write_bytes(b'two')
             if os.name == 'nt':
-                remove = books._remove_windows_owned_tree
+                remove = ghislaine_book_workspace_cleanup._remove_windows_owned_tree
                 def interrupted(path, *_args, **_kwargs):
                     if Path(path).name != 'old-1':
                         return remove(path, *_args, **_kwargs)
                     (Path(path) / 'first').unlink()
                     raise OSError('simulated interrupted cleanup')
-                cleanup = patch.object(books, '_remove_windows_owned_tree',
+                cleanup = patch.object(ghislaine_book_workspace_cleanup, '_remove_windows_owned_tree',
                                        side_effect=interrupted)
             else:
                 def interrupted(parent_fd, name, *_args, **_kwargs):
@@ -1084,7 +1090,7 @@ print(len(result['entries']))
                     finally:
                         os.close(descriptor)
                     raise OSError('simulated interrupted cleanup')
-                cleanup = patch.object(books, '_remove_owned_tree_at',
+                cleanup = patch.object(ghislaine_book_workspace_cleanup, '_remove_owned_tree_at',
                                        side_effect=interrupted)
             with cleanup:
                 # Recovery quarantines, so the trigger itself is what remains.
@@ -1110,7 +1116,7 @@ print(len(result['entries']))
             directory = root / 'chapters'
             directory.mkdir()
             (directory / 'owned').write_bytes(b'owned')
-            validate = books._validate_stream_workspace_for_cleanup
+            validate = ghislaine_book_workspace_cleanup._validate_stream_workspace_for_cleanup
             moved = []
             def swap_after_validation(workspace, document, cancel_check=None):
                 result = validate(workspace, document, cancel_check=cancel_check)
@@ -1120,7 +1126,7 @@ print(len(result['entries']))
                 moved.append(relocated)
                 return result
             source = stream(b'generated')
-            with patch.object(books, '_validate_stream_workspace_for_cleanup',
+            with patch.object(ghislaine_book_workspace_cleanup, '_validate_stream_workspace_for_cleanup',
                               side_effect=swap_after_validation):
                 with books.ensure_book_state(root), self.assertRaises((OSError, ValueError)):
                     books.apply_book_state_locked(root, {'script.json': source}, ['chapters'],
@@ -1154,11 +1160,11 @@ print(len(result['entries']))
                 def read(self, _size):
                     raise OSError('input failed')
             value = books.BookStateStream(BrokenInput(), 1, hashlib.sha256(b'x').hexdigest())
-            unlink = books._unlink_owned_staging_file
+            unlink = ghislaine_book_workspace_cleanup._unlink_owned_staging_file
             def add_foreign(workspace, name, directory_fd):
                 (workspace / 'foreign').write_bytes(b'user data')
                 unlink(workspace, name, directory_fd)
-            with patch.object(books, '_unlink_owned_staging_file', side_effect=add_foreign):
+            with patch.object(ghislaine_book_workspace_cleanup, '_unlink_owned_staging_file', side_effect=add_foreign):
                 with books.ensure_book_state(root), self.assertRaisesRegex(ValueError, 'unowned data'):
                     books.apply_book_state_locked(root, {'audio.wav':value}, [], stream_byte_limit=100)
             workspace = next(root.glob('.book-switch-*'))
@@ -1170,7 +1176,7 @@ print(len(result['entries']))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'audio.wav').write_bytes(b'old audio')
-            validate = books._validate_stream_workspace_for_cleanup
+            validate = ghislaine_book_workspace_cleanup._validate_stream_workspace_for_cleanup
             injected = []
             def inject_after_validation(workspace, data, cancel_check=None):
                 owned = validate(workspace, data, cancel_check=cancel_check)
@@ -1179,7 +1185,7 @@ print(len(result['entries']))
                     foreign.write_bytes(b'user data')
                     injected.append(foreign)
                 return owned
-            with patch.object(books, '_validate_stream_workspace_for_cleanup',
+            with patch.object(ghislaine_book_workspace_cleanup, '_validate_stream_workspace_for_cleanup',
                               side_effect=inject_after_validation):
                 with books.ensure_book_state(root), self.assertRaisesRegex(ValueError, 'unowned data'):
                     books.apply_book_state_locked(root, {'audio.wav':stream(b'new audio')}, [],
@@ -1210,13 +1216,13 @@ print(len(result['entries']))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'audio.wav').write_bytes(b'old audio')
-            save = books._save_journal
+            save = ghislaine_book_journal._save_journal
             def add_foreign(root_path, data, **kwargs):
                 result = save(root_path, data, **kwargs)
                 if data['phase'] == 'committed':
                     (root / data['workspace'] / 'foreign').write_bytes(b'user data')
                 return result
-            with patch.object(books, '_save_journal', side_effect=add_foreign):
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=add_foreign):
                 with books.ensure_book_state(root), self.assertRaisesRegex(ValueError, 'unowned data'):
                     books.apply_book_state_locked(root, {'audio.wav': stream(b'new audio')}, [],
                                                   stream_byte_limit=100)
@@ -1251,9 +1257,9 @@ print(len(result['entries']))
                 (directory / 'loop-link').symlink_to('loop-link')
             except (OSError, NotImplementedError):
                 pass
-            budget = books._BookScanBudget(10000, 100, None)
+            budget = ghislaine_book_path_identity._BookScanBudget(10000, 100, None)
             self.assertEqual(get_adapter_bundle_sha256(str(directory)),
-                             books._bounded_book_digest(directory, budget))
+                             ghislaine_book_path_identity._bounded_book_digest(directory, budget))
 
     def test_adapter_bundle_digest_propagates_walk_errors(self):
         import adapter_publication
@@ -1293,8 +1299,8 @@ print(len(result['entries']))
             digest = adapter_publication.get_adapter_bundle_sha256(temporary)
             self.assertRegex(digest, r'^[0-9a-f]{64}$')
             self.assertEqual(
-                books._bounded_book_digest(
-                    Path(temporary), books._BookScanBudget(1024, 8, None)),
+                ghislaine_book_path_identity._bounded_book_digest(
+                    Path(temporary), ghislaine_book_path_identity._BookScanBudget(1024, 8, None)),
                 digest)
 
     def test_adapter_bundle_digest_preserves_non_ascii_encoding(self):
@@ -1469,7 +1475,7 @@ print(len(result['entries']))
                 return real_open(path, flags, *args, **kwargs)
             with patch.object(books.os, 'open', side_effect=replace_on_open):
                 with self.assertRaisesRegex(ValueError, 'changed'):
-                    books._get_digest(target)
+                    ghislaine_book_path_identity._get_digest(target)
             self.assertEqual([True], swapped)
             self.assertEqual(b'owned', retained.read_bytes())
             self.assertEqual(b'foreign', target.read_bytes())
@@ -1478,7 +1484,7 @@ print(len(result['entries']))
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary) / 'missing'
             with self.assertRaisesRegex(ValueError, 'changed'):
-                books._get_digest(target)
+                ghislaine_book_path_identity._get_digest(target)
 
     def test_directory_digest_refuses_root_replaced_after_bundle_scan(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1491,9 +1497,9 @@ print(len(result['entries']))
                 target.mkdir()
                 (target / 'artifact').write_bytes(b'foreign')
                 return hashlib.sha256(b'owned digest').hexdigest()
-            with patch.object(books, 'get_adapter_bundle_sha256', side_effect=replace_after_scan):
+            with patch.object(ghislaine_book_path_identity, 'get_adapter_bundle_sha256', side_effect=replace_after_scan):
                 with self.assertRaisesRegex(ValueError, 'changed'):
-                    books._get_digest(target)
+                    ghislaine_book_path_identity._get_digest(target)
             self.assertEqual(b'owned', (retained / 'artifact').read_bytes())
             self.assertEqual(b'foreign', (target / 'artifact').read_bytes())
 
@@ -1615,7 +1621,7 @@ print(len(result['entries']))
                 checks.append(True)
                 return len(checks) == 5
             with self.assertRaises(AudioGenerationCancelled):
-                books._capture_cleanup_tree_path(root, cancel_check=cancel_after_collection)
+                ghislaine_book_workspace_cleanup._capture_cleanup_tree_path(root, cancel_check=cancel_after_collection)
             self.assertEqual(5, len(checks))
 
     def test_existing_destinations_obey_aggregate_byte_and_entry_limits(self):
@@ -1633,7 +1639,7 @@ print(len(result['entries']))
             for index in range(6):
                 (directory / str(index)).write_bytes(b'x')
             with self.assertRaisesRegex(ValueError, 'entry limit'):
-                books._bounded_book_digest(directory, books._BookScanBudget(1000, 4, None))
+                ghislaine_book_path_identity._bounded_book_digest(directory, ghislaine_book_path_identity._BookScanBudget(1000, 4, None))
             self.assertEqual(6, len(list(directory.iterdir())))
 
     def test_transaction_entry_limit_is_checked_before_any_staging(self):
@@ -1667,7 +1673,7 @@ print(len(result['entries']))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'audio.wav').write_bytes(b'old')
-            save = books._save_journal
+            save = ghislaine_book_journal._save_journal
             committed = []
             def mark_commit(*args, **kwargs):
                 result = save(*args, **kwargs)
@@ -1675,7 +1681,7 @@ print(len(result['entries']))
                 if data.get('phase') == 'committed':
                     committed.append(True)
                 return result
-            with patch.object(books, '_save_journal', side_effect=mark_commit), \
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=mark_commit), \
                  books.ensure_book_state(root):
                 books.apply_book_state_locked(
                     root, {'audio.wav': stream(b'new')}, [], stream_byte_limit=100,
@@ -1688,9 +1694,9 @@ print(len(result['entries']))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'audio.wav').write_bytes(b'old')
-            save = books._save_journal
+            save = ghislaine_book_journal._save_journal
             published = []
-            validate = books._validate_staged_replacement
+            validate = ghislaine_book_path_identity._validate_staged_replacement
             def mark_published(*args, **kwargs):
                 result = save(*args, **kwargs)
                 published.append(True)
@@ -1699,9 +1705,9 @@ print(len(result['entries']))
                 if published:
                     raise RuntimeError('fixture publication failure')
                 return validate(*args, **kwargs)
-            with patch.object(books, '_save_journal', side_effect=mark_published), \
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=mark_published), \
                  patch.object(books, '_validate_staged_replacement', side_effect=fail_after_publication), \
-                 patch.object(books, '_unlink_owned_book_journal',
+                 patch_family((ghislaine_book_workspace_cleanup, books), '_unlink_owned_book_journal',
                               side_effect=ValueError('fixture cleanup failure')), \
                  books.ensure_book_state(root), \
                  self.assertRaisesRegex(ValueError, 'cleanup failure') as raised:
@@ -1830,13 +1836,13 @@ print(len(result['entries']))
             root = Path(tmp)
             target = root / 'audio.wav'
             target.write_bytes(b'old audio')
-            save = books._save_journal
+            save = ghislaine_book_journal._save_journal
             def after_save(directory, document, **kwargs):
                 result = save(directory, document, **kwargs)
                 if document['phase'] == 'publishing':
                     target.write_bytes(b'concurrent edit')
                 return result
-            with patch.object(books, '_save_journal', side_effect=after_save):
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=after_save):
                 with books.ensure_book_state(root), self.assertRaisesRegex(ValueError, 'changed during stream'):
                     books.apply_book_state_locked(root, {'audio.wav': stream(b'new')}, [], stream_byte_limit=100)
             self.assertEqual(b'concurrent edit', target.read_bytes())
@@ -1848,13 +1854,13 @@ print(len(result['entries']))
             root = Path(tmp)
             target = root / 'audio.wav'
             target.write_bytes(b'old audio')
-            save, cancelled = books._save_journal, [False]
+            save, cancelled = ghislaine_book_journal._save_journal, [False]
             def after_save(directory, document, **kwargs):
                 result = save(directory, document, **kwargs)
                 if document['phase'] == 'publishing':
                     cancelled[0] = True
                 return result
-            with patch.object(books, '_save_journal', side_effect=after_save):
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=after_save):
                 with books.ensure_book_state(root), self.assertRaises(AudioGenerationCancelled):
                     books.apply_book_state_locked(root, {'audio.wav': stream(b'new')}, [],
                                                   stream_byte_limit=100, cancel_check=lambda: cancelled[0])
@@ -1915,13 +1921,13 @@ print(len(result['entries']))
             if self._book_protocol == 'v4':
                 context = intercept_book_publications(books, before=edit_before_publication)
             else:
-                move = books._move
+                move = ghislaine_book_exchange._move
                 def edit_before_move(source, destination, **kwargs):
                     if Path(source) == target and not changed[0]:
                         target.write_bytes(b'concurrent edit')
                         changed[0] = True
                     move(source, destination, **kwargs)
-                context = patch.object(books, '_move', side_effect=edit_before_move)
+                context = patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=edit_before_move)
             with context:
                 with books.ensure_book_state(root), self.assertRaises(ValueError):
                     books.apply_book_state_locked(root, {'audio.wav': stream(b'new')}, [], stream_byte_limit=100)
@@ -2030,15 +2036,18 @@ print(len(result['entries']))
         worker = '''
 import hashlib,io,os,sys
 from pathlib import Path
+import ghislaine_book_journal
 import book_state_transaction as b
+import ghislaine_book_transaction_recovery
+import ghislaine_book_workspace_cleanup
 from tests.test_support import prepare_book_worker
 prepare_book_worker(sys.argv[2])
-root=Path(sys.argv[1]); save=b._save_journal
+root=Path(sys.argv[1]); save=ghislaine_book_journal._save_journal
 def stop(directory,document,**kwargs):
  result=save(directory,document,**kwargs)
  if document['phase']=='committed':os._exit(90)
  return result
-b._save_journal=stop
+ghislaine_book_workspace_cleanup._save_journal=ghislaine_book_transaction_recovery._save_journal=b._save_journal=stop
 data=b'new audio'; value=b.BookStateStream(io.BytesIO(data),len(data),hashlib.sha256(data).hexdigest())
 with b.ensure_book_state(root):
  b.apply_book_state_locked(root,{'audio.wav':value},[],stream_byte_limit=100)
@@ -2068,15 +2077,17 @@ with b.ensure_book_state(root):
         worker = '''
 import hashlib,io,os,sys
 from pathlib import Path
+import ghislaine_book_exchange
 import book_state_transaction as b
+import ghislaine_book_transaction_recovery
 import source_upload_publication as _publication
 _publication.probe_exchange_support=lambda _fd: False
-root=Path(sys.argv[1]); old=b._move; count=0
+root=Path(sys.argv[1]); old=ghislaine_book_exchange._move; count=0
 def kill(source,destination,**kwargs):
  global count
  old(source,destination,**kwargs); count+=1
  if count==2: os._exit(87)
-b._move=kill
+ghislaine_book_exchange._move=ghislaine_book_transaction_recovery._move=b._move=kill
 data=b'new audio'; value=b.BookStateStream(io.BytesIO(data),len(data),hashlib.sha256(data).hexdigest())
 with b.ensure_book_state(root):
  b.apply_book_state_locked(root,{'audio.wav':value,'state.json':b'new state'},[],stream_byte_limit=100)
@@ -2100,14 +2111,16 @@ with b.ensure_book_state(root):
             interrupted_recovery = '''
 import os,sys
 from pathlib import Path
+import ghislaine_book_exchange
 import book_state_transaction as b
+import ghislaine_book_transaction_recovery
 import source_upload_publication as _publication
 _publication.probe_exchange_support=lambda _fd: False
-original=b._move
+original=ghislaine_book_exchange._move
 def stop(source,destination,**kwargs):
  original(source,destination,**kwargs)
  if Path(destination).name=='discard-0': os._exit(89)
-b._move=stop
+ghislaine_book_exchange._move=ghislaine_book_transaction_recovery._move=b._move=stop
 with b.ensure_book_state(sys.argv[1]):pass
 '''
             interrupted = subprocess.run([sys.executable, '-c', interrupted_recovery, tmp],
@@ -2115,18 +2128,18 @@ with b.ensure_book_state(sys.argv[1]):pass
             self.assertEqual(89, interrupted.returncode, interrupted.stderr.decode(errors='replace'))
             self.assertEqual(b'new audio', (root / journal['workspace'] / 'discard-0').read_bytes())
             self.assertFalse((root / 'audio.wav').exists())
-            moved, cancel = books._move, [False]
+            moved, cancel = ghislaine_book_exchange._move, [False]
             def restore_then_cancel(source, destination, **kwargs):
                 moved(source, destination, **kwargs)
                 if Path(source).name == 'old-0':
                     cancel[0] = True
-            with patch.object(books, '_move', side_effect=restore_then_cancel):
+            with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=restore_then_cancel):
                 with self.assertRaises(AudioGenerationCancelled):
                     with books.ensure_book_state(root, cancel_check=lambda: cancel[0]):
                         self.fail('Cancelled recovery was admitted')
             self.assertTrue(journal_path.exists())
             self.assertEqual(b'old audio', (root / 'audio.wav').read_bytes())
-            with patch.object(books, '_get_digest', side_effect=AssertionError('unbounded recovery read')):
+            with patch_family((ghislaine_book_path_identity, ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_get_digest', side_effect=AssertionError('unbounded recovery read')):
                 with books.ensure_book_state(root):
                     pass
             self.assertEqual(b'old audio', (root / 'audio.wav').read_bytes())
@@ -2137,14 +2150,16 @@ with b.ensure_book_state(sys.argv[1]):pass
         worker = '''
 import hashlib,io,os,sys
 from pathlib import Path
+import ghislaine_book_exchange
 import book_state_transaction as b
+import ghislaine_book_transaction_recovery
 import source_upload_publication as _publication
 _publication.probe_exchange_support=lambda _fd: False
-root=Path(sys.argv[1]); old=b._move; count=[0]
+root=Path(sys.argv[1]); old=ghislaine_book_exchange._move; count=[0]
 def stop(source,destination,**kwargs):
  old(source,destination,**kwargs);count[0]+=1
  if count[0]==2:os._exit(87)
-b._move=stop
+ghislaine_book_exchange._move=ghislaine_book_transaction_recovery._move=b._move=stop
 data=b'new audio'; value=b.BookStateStream(io.BytesIO(data),len(data),hashlib.sha256(data).hexdigest())
 with b.ensure_book_state(root):
  b.apply_book_state_locked(root,{'audio.wav':value},[],stream_byte_limit=100)
@@ -2166,7 +2181,7 @@ with b.ensure_book_state(root):
                     tampered['version'] = 1
                 path.write_text(json.dumps(tampered))
                 with self.subTest(change=change), \
-                        patch.object(books, '_get_digest', side_effect=AssertionError('legacy fallback')):
+                        patch_family((ghislaine_book_path_identity, ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_get_digest', side_effect=AssertionError('legacy fallback')):
                     with self.assertRaises(ValueError):
                         with books.ensure_book_state(root):
                             self.fail('Tampered journal was admitted')
@@ -2218,14 +2233,16 @@ with intercept_book_publications(b, after=stop):
         worker = '''
 import hashlib,io,os,sys
 from pathlib import Path
+import ghislaine_book_exchange
 import book_state_transaction as b
+import ghislaine_book_transaction_recovery
 import source_upload_publication as _publication
 _publication.probe_exchange_support=lambda _fd: False
-root=Path(sys.argv[1]); old=b._move; count=[0]
+root=Path(sys.argv[1]); old=ghislaine_book_exchange._move; count=[0]
 def stop(source,destination,**kwargs):
  old(source,destination,**kwargs);count[0]+=1
  if count[0]==2:os._exit(87)
-b._move=stop
+ghislaine_book_exchange._move=ghislaine_book_transaction_recovery._move=b._move=stop
 data=b'new audio'; value=b.BookStateStream(io.BytesIO(data),len(data),hashlib.sha256(data).hexdigest())
 with b.ensure_book_state(root):
  b.apply_book_state_locked(root,{'audio.wav':value},[],stream_byte_limit=100)
@@ -2237,12 +2254,12 @@ with b.ensure_book_state(root):
             result = subprocess.run([sys.executable, '-c', worker, tmp], capture_output=True, timeout=20)
             self.assertEqual(87, result.returncode, result.stderr.decode(errors='replace'))
             journal = json.loads((root / books.JOURNAL).read_text())
-            move = books._move
+            move = ghislaine_book_exchange._move
             def edit_before_discard(source, destination, **kwargs):
                 if Path(source) == target:
                     target.write_bytes(b'concurrent edit')
                 move(source, destination, **kwargs)
-            with patch.object(books, '_move', side_effect=edit_before_discard):
+            with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=edit_before_discard):
                 with self.assertRaisesRegex(ValueError, 'replacement changed'):
                     with books.ensure_book_state(root):
                         self.fail('Changed replacement was admitted')

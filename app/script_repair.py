@@ -3,7 +3,8 @@
 import copy
 import re
 
-from script_preflight import find_adjacent_duplicate_blocks, _normalize, _normalize_words, get_source_phrase_occurrences, get_source_block_occurrences, audit_unicode_text
+from script_preflight import find_adjacent_duplicate_blocks, _normalize, get_source_phrase_occurrences, get_source_block_occurrences, audit_unicode_text
+from zenith_text_normalization import _normalize_words
 from source_normalization import KNOWN_SOURCE_CORRUPTIONS
 
 

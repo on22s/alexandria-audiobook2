@@ -88,12 +88,13 @@ def get_recovery_status(report, journal_status):
 
 def _get_unreadable_reason(root, report):
     """Why nothing can act on the journal: 'folder' | 'newer' | 'damaged' (#3884)."""
+    import ghislaine_book_exchange
     import book_state_transaction as books
     error = books.get_book_journal_diagnostic(root)[1]
     if 'retained_error' in report or isinstance(getattr(error, '__cause__', None) or error, OSError):
         return 'folder'
     version = report['journal'].get('version')
-    if type(version) is int and version > books._EXCHANGE_JOURNAL_VERSION:
+    if type(version) is int and version > ghislaine_book_exchange._EXCHANGE_JOURNAL_VERSION:
         return 'newer'
     return 'damaged'
 

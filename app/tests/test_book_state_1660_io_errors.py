@@ -12,6 +12,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import book_state_transaction as books
+import ghislaine_book_path_identity
+import ghislaine_book_journal
+import ghislaine_book_workspace_cleanup
+from tests.refactor_patch_helpers import patch_family
 
 
 class BookIoErrorTests(unittest.TestCase):
@@ -30,7 +34,7 @@ class BookIoErrorTests(unittest.TestCase):
 
     def test_unreadable_journal_is_a_refusal_and_is_left_alone(self):
         before = self.journal.read_bytes()
-        version, opened = books._book_target_version, os.open
+        version, opened = ghislaine_book_path_identity._book_target_version, os.open
         def failing_lstat(path):
             if Path(path).name == books.JOURNAL:
                 raise PermissionError(errno.EACCES, 'fixture')
@@ -42,10 +46,11 @@ class BookIoErrorTests(unittest.TestCase):
         for label, target, replacement in (('lstat', '_book_target_version', failing_lstat),
                                            ('open', 'os', None)):
             with self.subTest(label):
-                context = (patch.object(books, target, side_effect=replacement) if replacement
+                context = (patch_family((ghislaine_book_path_identity, ghislaine_book_journal, ghislaine_book_workspace_cleanup, books),
+                                        target, side_effect=replacement) if replacement
                            else patch.object(books.os, 'open', side_effect=failing_open))
                 with context:
-                    error = self.assert_refused(lambda: books._read_book_journal(self.journal),
+                    error = self.assert_refused(lambda: ghislaine_book_journal._read_book_journal(self.journal),
                                                 PermissionError)
                     self.assertIn('journal could not be read', str(error))
                     self.assert_refused(lambda: books.ensure_book_state(self.root).__enter__(),
@@ -55,14 +60,13 @@ class BookIoErrorTests(unittest.TestCase):
     def test_scan_io_error_is_a_refusal_but_unsupported_stays_oserror(self):
         artifact = self.root / 'audio.wav'
         artifact.write_bytes(b'bytes')
-        budget = lambda: books._BookScanBudget(1024, 8, None)
-        with patch.object(books, '_book_target_version', side_effect=OSError(errno.EIO, 'fixture')):
-            self.assert_refused(lambda: books._bounded_book_digest(artifact, budget()), OSError)
-        for code in sorted(books._UNSUPPORTED_BOOK_IO_ERRORS):
-            with self.subTest(errno=code), patch.object(
-                    books, '_book_target_version', side_effect=OSError(code, 'fixture')), \
+        budget = lambda: ghislaine_book_path_identity._BookScanBudget(1024, 8, None)
+        with patch_family((ghislaine_book_path_identity, ghislaine_book_journal, ghislaine_book_workspace_cleanup, books), '_book_target_version', side_effect=OSError(errno.EIO, 'fixture')):
+            self.assert_refused(lambda: ghislaine_book_path_identity._bounded_book_digest(artifact, budget()), OSError)
+        for code in sorted(ghislaine_book_path_identity._UNSUPPORTED_BOOK_IO_ERRORS):
+            with self.subTest(errno=code), patch_family((ghislaine_book_path_identity, ghislaine_book_journal, ghislaine_book_workspace_cleanup, books), '_book_target_version', side_effect=OSError(code, 'fixture')), \
                     self.assertRaises(OSError) as caught:
-                books._bounded_book_digest(artifact, budget())
+                ghislaine_book_path_identity._bounded_book_digest(artifact, budget())
             self.assertEqual(code, caught.exception.errno)
 
     def test_original_checks_report_io_errors_as_refusals(self):
@@ -71,10 +75,10 @@ class BookIoErrorTests(unittest.TestCase):
         info = artifact.lstat()
         row = {'old_sha256': 'x', 'old_file_identity': [info.st_dev, info.st_ino, info.st_size,
                                                          info.st_mtime_ns, info.st_mode, info.st_nlink]}
-        budget = books._BookScanBudget(1024, 8, None)
-        with patch.object(books, '_book_target_version', side_effect=OSError(errno.EIO, 'fixture')):
-            self.assert_refused(lambda: books._validate_byte_original(row, artifact), OSError)
-            self.assert_refused(lambda: books._validate_stream_original(row, artifact, budget), OSError)
+        budget = ghislaine_book_path_identity._BookScanBudget(1024, 8, None)
+        with patch_family((ghislaine_book_path_identity, ghislaine_book_journal, ghislaine_book_workspace_cleanup, books), '_book_target_version', side_effect=OSError(errno.EIO, 'fixture')):
+            self.assert_refused(lambda: ghislaine_book_path_identity._validate_byte_original(row, artifact), OSError)
+            self.assert_refused(lambda: ghislaine_book_path_identity._validate_stream_original(row, artifact, budget), OSError)
 
 
 class BookIoErrorCoverageTests(unittest.TestCase):
@@ -90,37 +94,37 @@ class BookIoErrorCoverageTests(unittest.TestCase):
         identity = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_mode, info.st_nlink]
         self.row = {'path': 'artifact', 'existed': True, 'old_sha256': '0' * 64, 'new_sha256': '0' * 64,
                     'old_file_identity': identity, 'new_file_identity': identity}
-        self.version = books._book_info_version(info)
+        self.version = ghislaine_book_path_identity._book_info_version(info)
         # A stream row journals its replacement identity as [dev, ino].
         self.stream_row = {**self.row, 'new_file_identity': identity[:2]}
 
     def refused(self, call):
         failing = OSError(errno.EIO, 'fixture')
-        with patch.object(books, '_book_target_version', side_effect=failing), \
+        with patch_family((ghislaine_book_path_identity, ghislaine_book_journal, ghislaine_book_workspace_cleanup, books), '_book_target_version', side_effect=failing), \
                 self.assertRaises(ValueError) as caught:
             call()
         self.assertIs(failing, caught.exception.__cause__, caught.exception)
 
     def test_every_decorated_family_reports_io_errors_as_refusals(self):
-        budget = lambda: books._BookScanBudget(1024, 8, None)
+        budget = lambda: ghislaine_book_path_identity._BookScanBudget(1024, 8, None)
         workspace = self.root / '.book-switch-fixture'
         workspace.mkdir()
         (workspace / 'old-0').write_bytes(b'bytes')
         stream_data = {'phase': 'committed', 'entries': [self.row],
                        'stream_limits': {'bytes': 1024, 'entries': 8}}
         calls = {
-            'stream target': lambda: books._validate_stream_target(self.row, self.path, self.version, budget()),
-            'moved stream original': lambda: books._validate_moved_stream_original(
+            'stream target': lambda: ghislaine_book_path_identity._validate_stream_target(self.row, self.path, self.version, budget()),
+            'moved stream original': lambda: ghislaine_book_path_identity._validate_moved_stream_original(
                 self.row, self.path, self.version, budget()),
-            'moved byte original': lambda: books._validate_moved_byte_original(self.row, self.path, self.version),
-            'moved byte replacement': lambda: books._validate_moved_byte_replacement(self.row, self.path),
-            'byte replacement': lambda: books._validate_byte_replacement(self.row, self.path),
-            'stream replacement': lambda: books._validate_stream_replacement(
+            'moved byte original': lambda: ghislaine_book_path_identity._validate_moved_byte_original(self.row, self.path, self.version),
+            'moved byte replacement': lambda: ghislaine_book_path_identity._validate_moved_byte_replacement(self.row, self.path),
+            'byte replacement': lambda: ghislaine_book_path_identity._validate_byte_replacement(self.row, self.path),
+            'stream replacement': lambda: ghislaine_book_path_identity._validate_stream_replacement(
                 self.stream_row, self.path, budget()),
-            'committed targets': lambda: books._verify_committed_stream_targets(
+            'committed targets': lambda: ghislaine_book_workspace_cleanup._verify_committed_stream_targets(
                 [self.stream_row], [self.path], budget()),
-            'stream workspace': lambda: books._validate_stream_workspace_for_cleanup(workspace, stream_data),
-            'byte workspace': lambda: books._validate_byte_workspace_for_cleanup(
+            'stream workspace': lambda: ghislaine_book_workspace_cleanup._validate_stream_workspace_for_cleanup(workspace, stream_data),
+            'byte workspace': lambda: ghislaine_book_workspace_cleanup._validate_byte_workspace_for_cleanup(
                 workspace, {'phase': 'committed', 'entries': [self.row]}),
         }
         for label, call in calls.items():
@@ -130,12 +134,12 @@ class BookIoErrorCoverageTests(unittest.TestCase):
     def test_staging_reads_are_refusals(self):
         (self.root / 'state.json').write_bytes(b'old')
         failing = PermissionError(errno.EACCES, 'fixture')
-        version = books._book_target_version
+        version = ghislaine_book_path_identity._book_target_version
         def unreadable_target(path):
             if Path(path).name == 'state.json':
                 raise failing
             return version(path)
-        with patch.object(books, '_book_target_version', side_effect=unreadable_target), \
+        with patch_family((ghislaine_book_path_identity, ghislaine_book_journal, ghislaine_book_workspace_cleanup, books), '_book_target_version', side_effect=unreadable_target), \
                 self.assertRaisesRegex(ValueError, 'could not be read during staging') as caught:
             with books.ensure_book_state(self.root):
                 books.apply_book_state_locked(self.root, {'state.json': b'new'}, [])
@@ -147,10 +151,10 @@ class BookIoErrorCoverageTests(unittest.TestCase):
         # os.path.lexists reported EACCES as "absent", so cleanup retired the
         # journal while the workspace remained.
         workspace = self.root / '.book-switch-fixture'
-        self.assertFalse(books._is_book_workspace_present(workspace))
-        self.assertFalse(books._is_book_workspace_present(self.path / 'below-a-file'))
+        self.assertFalse(ghislaine_book_path_identity._is_book_workspace_present(workspace))
+        self.assertFalse(ghislaine_book_path_identity._is_book_workspace_present(self.path / 'below-a-file'))
         workspace.mkdir()
-        self.assertTrue(books._is_book_workspace_present(workspace))
+        self.assertTrue(ghislaine_book_path_identity._is_book_workspace_present(workspace))
         lstat = os.lstat
         def denied(path, *args, **kwargs):
             if Path(path) == workspace:
@@ -158,13 +162,13 @@ class BookIoErrorCoverageTests(unittest.TestCase):
             return lstat(path, *args, **kwargs)
         with patch.object(books.os, 'lstat', side_effect=denied):
             with self.assertRaisesRegex(ValueError, 'workspace could not be read'):
-                books._is_book_workspace_present(workspace)
+                ghislaine_book_path_identity._is_book_workspace_present(workspace)
             self.assertTrue(os.path.lexists(workspace) is False)   # what lexists used to report
-        for code in sorted(books._UNSUPPORTED_BOOK_IO_ERRORS):
+        for code in sorted(ghislaine_book_path_identity._UNSUPPORTED_BOOK_IO_ERRORS):
             with self.subTest(errno=code), patch.object(
                     books.os, 'lstat', side_effect=OSError(code, 'fixture')), \
                     self.assertRaises(OSError) as caught:
-                books._is_book_workspace_present(workspace)
+                ghislaine_book_path_identity._is_book_workspace_present(workspace)
             self.assertEqual(code, caught.exception.errno)
 
 
@@ -205,18 +209,18 @@ class UnreadablePathTests(unittest.TestCase):
         target = self.root / 'scripts' / 'Demo.json'
         target.parent.mkdir()
         row = {'path': 'scripts/Demo.json', 'existed': False}
-        budget = books._BookScanBudget(1024, 8, None)
-        books._validate_stream_target(row, target, None, budget)    # nothing there: accepted
-        self.assertEqual(target, books._get_path(self.root, row['path']))
+        budget = ghislaine_book_path_identity._BookScanBudget(1024, 8, None)
+        ghislaine_book_path_identity._validate_stream_target(row, target, None, budget)    # nothing there: accepted
+        self.assertEqual(target, ghislaine_book_journal._get_path(self.root, row['path']))
         target.write_bytes(b'book')
         with self.assertRaisesRegex(ValueError, 'changed during stream staging'):
-            books._validate_stream_target(row, target, None, budget)    # something appeared: refused
+            ghislaine_book_path_identity._validate_stream_target(row, target, None, budget)    # something appeared: refused
         with self.deny(target.parent):
             with self.assertRaisesRegex(ValueError, 'could not be read') as caught:
-                books._validate_stream_target(row, target, None, budget)
+                ghislaine_book_path_identity._validate_stream_target(row, target, None, budget)
             self.assertIsInstance(caught.exception.__cause__, PermissionError)
             with self.assertRaises(PermissionError):
-                books._get_path(self.root, row['path'])
+                ghislaine_book_journal._get_path(self.root, row['path'])
 
     @unittest.skipIf(os.name == 'nt', 'needs a symlink')
     def test_a_link_is_still_refused_as_a_target(self):
@@ -228,11 +232,11 @@ class UnreadablePathTests(unittest.TestCase):
                 link.symlink_to(self.root / destination)
                 with self.assertRaisesRegex(ValueError, 'changed during stream staging'):
                     # With its own version, so the version check cannot refuse it first.
-                    books._validate_stream_target({'path': name, 'existed': existed}, link,
-                                                  books._book_target_version(link),
-                                                  books._BookScanBudget(1024, 8, None))
+                    ghislaine_book_path_identity._validate_stream_target({'path': name, 'existed': existed}, link,
+                                                  ghislaine_book_path_identity._book_target_version(link),
+                                                  ghislaine_book_path_identity._BookScanBudget(1024, 8, None))
                 with self.assertRaisesRegex(ValueError, 'Unsafe book artifact path'):
-                    books._get_path(self.root, name)
+                    ghislaine_book_journal._get_path(self.root, name)
 
     def test_a_snapshot_never_reads_an_unreadable_file_as_an_empty_one(self):
         files = {'state.json': b'{"active_book_id":"book"}', 'annotated_script.json': b'[]',
@@ -248,7 +252,7 @@ class UnreadablePathTests(unittest.TestCase):
     @unittest.skipIf(os.name == 'nt', 'needs a symlink')
     def test_a_broken_link_or_a_file_as_parent_is_still_missing(self):
         (self.root / 'file').write_bytes(b'book')
-        self.assertIsNone(books._get_book_path_info(self.root / 'file' / 'under'))
+        self.assertIsNone(ghislaine_book_path_identity._get_book_path_info(self.root / 'file' / 'under'))
         empty = books.get_book_snapshot(self.root / 'file', allow_missing_script=True)
         self.assertEqual((None, {}, 'active_book'), (empty['script_bytes'], empty['voices'], empty['book_id']))
         with self.assertRaises(FileNotFoundError):
@@ -256,7 +260,7 @@ class UnreadablePathTests(unittest.TestCase):
         for name in ('state.json', 'annotated_script.json', 'voice_config.json'):
             link = self.root / name
             link.symlink_to(self.root / 'none')
-            self.assertIsNone(books._get_book_path_info(link, follow_symlinks=True))
+            self.assertIsNone(ghislaine_book_path_identity._get_book_path_info(link, follow_symlinks=True))
         with self.assertRaisesRegex(ValueError, 'must be a regular file'):
             books.get_book_snapshot(self.root, allow_missing_script=True)
         with self.assertRaisesRegex(ValueError, 'must be a regular file'):
@@ -269,11 +273,11 @@ class UnreadablePathTests(unittest.TestCase):
         target = self.root / 'scripts' / 'Demo.json'
         target.parent.mkdir()
         target.write_bytes(content)
-        version = books._book_target_version(target)
+        version = ghislaine_book_path_identity._book_target_version(target)
         workspace = self.root / '.book-switch-fixture'
         workspace.mkdir()
         info = workspace.lstat()
-        books._save_journal(self.root, {
+        ghislaine_book_journal._save_journal(self.root, {
             'version': 2, 'phase': 'publishing', 'workspace': workspace.name,
             'workspace_identity': [info.st_dev, info.st_ino],
             'stream_limits': {'bytes': 1000, 'entries': 10},

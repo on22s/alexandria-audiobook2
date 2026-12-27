@@ -17,7 +17,10 @@ import llm_provider as provider
 import review_script as review
 import find_nicknames as nick
 import generate_personas as personas
+import elinalise_advanced_personas
+from tests.refactor_patch_helpers import patch_family
 import three_pass_generate as tp
+import generate_personas
 
 
 class RuntimeTransport(httpx2.BaseTransport):
@@ -484,15 +487,15 @@ class PersonaDiscoveryRuntimeRecoveryTests(unittest.TestCase):
             client = provider.make_run_client({'llm_mode': 'remote', 'llm_failover': True,
                 'llm_remote': configs[0], 'llm_local': configs[1]}, configs[0], 30)
         original = copy.deepcopy(entries)
-        prompt = personas._build_batch_discovery_prompt(start, entries, ['ALICE', 'BOB'])
+        prompt = elinalise_advanced_personas._build_batch_discovery_prompt(start, entries, ['ALICE', 'BOB'])
         with tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
                 side_effect=lambda name: str(Path(tmp) / name)), patch(
                 'lmstudio_settings.get_current_status', return_value={'available': True, 'loaded': True,
                 'context_length': 8192, 'parallel': 1}):
-            characters = personas._discover_batch_characters(client, 'remote', prompt, entries, 7,
+            characters = elinalise_advanced_personas._discover_batch_characters(client, 'remote', prompt, entries, 7,
                 98304, {'api_retry_limit': 0}, batch_start=start, allowed_speakers=['ALICE', 'BOB'])
-            personas._write_batch_character_refs(tmp, characters, ['ALICE', 'BOB'], 7)
-            reference = json.loads(Path(personas._character_ref_path(tmp, 'ALICE')).read_text())
+            elinalise_advanced_personas._write_batch_character_refs(tmp, characters, ['ALICE', 'BOB'], 7)
+            reference = json.loads(Path(elinalise_advanced_personas._character_ref_path(tmp, 'ALICE')).read_text())
         self.assertEqual(original, entries)
         self.assertIn('observed calm voice', reference['features'])
         observations = reference['observations']
@@ -623,9 +626,9 @@ class PersonaEvidenceRuntimeRecoveryTests(unittest.TestCase):
                         gs, 'get_response_log_path', side_effect=lambda name: str(Path(root) / name)), \
                      patch.object(gs.time, 'sleep'):
                     refs = Path(root) / 'refs'; refs.mkdir()
-                    source = Path(personas._character_ref_path(str(refs), 'ALICE'))
+                    source = Path(elinalise_advanced_personas._character_ref_path(str(refs), 'ALICE'))
                     source.write_text(json.dumps(ref)); before = source.read_bytes()
-                    result = personas._compile_persona(client, 'fixture', None, {}, root, str(refs),
+                    result = elinalise_advanced_personas._compile_persona(client, 'fixture', None, {}, root, str(refs),
                         'ALICE', {}, None, '{character_ref}', None,
                         {'api_retry_limit': 0, 'structured_output': 'off',
                          'base_url': 'http://127.0.0.1:1/v1' if mode == 'local' else 'https://fixture.invalid/v1'},
@@ -675,10 +678,10 @@ class PersonaEvidenceRuntimeRecoveryTests(unittest.TestCase):
                 'loaded': True, 'context_length': 4096, 'parallel': 1}), patch.object(
                 gs, 'get_response_log_path', side_effect=lambda name: str(Path(root) / name)):
             refs = Path(root) / 'refs'; refs.mkdir()
-            source = Path(personas._character_ref_path(str(refs), 'ALICE'))
+            source = Path(elinalise_advanced_personas._character_ref_path(str(refs), 'ALICE'))
             source.write_text(json.dumps(ref))
             before = source.read_bytes()
-            result = personas._compile_persona(client, 'primary', None, {}, root, str(refs),
+            result = elinalise_advanced_personas._compile_persona(client, 'primary', None, {}, root, str(refs),
                 'ALICE', {}, personas.PERSONA_SYSTEM_PROMPT, personas.PERSONA_ADVANCED_PROMPT,
                 98304, {'api_retry_limit': 0, 'structured_output': 'off'},
                 reference_chars=1000000, allow_unknown_network_context=True, llm_mode='remote',
@@ -720,23 +723,23 @@ class PersonaEvidenceRuntimeRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'get_response_log_path',
                 side_effect=lambda name: str(Path(tmp) / name)), patch(
                 'lmstudio_settings.get_current_status', return_value={'available': True, 'loaded': True,
-                'context_length': 8192, 'parallel': 1}), patch.object(personas.time, 'sleep'):
+                'context_length': 8192, 'parallel': 1}), patch.object(time, 'sleep'):
             published = Path(tmp) / 'persona.json'
             if mode == 'compile':
                 ref_dir = Path(tmp) / 'refs'
                 ref_dir.mkdir()
                 ref = {'name': 'ALICE', 'features': ['Supported calm observation'],
                        'sample_lines': [evidence[0][1]]}
-                ref_path = Path(personas._character_ref_path(str(ref_dir), 'ALICE'))
+                ref_path = Path(elinalise_advanced_personas._character_ref_path(str(ref_dir), 'ALICE'))
                 ref_path.write_text(json.dumps(ref))
                 before = ref_path.read_bytes()
-                selected = personas._compile_character_prompt(ref, '{character_ref}')
+                selected = elinalise_advanced_personas._compile_character_prompt(ref, '{character_ref}')
                 system = 'Use supported observations only. ' * 430
                 template = 'CUSTOM COMPILE INSTRUCTION\n{character_ref}'
                 def save_preview(root, engine, voices, speaker, description, ref_text):
                     published.write_text(json.dumps({'description': description, 'ref_text': ref_text}))
                     return True
-                invoke = lambda: personas._compile_persona(client, 'remote', None, {}, tmp,
+                invoke = lambda: elinalise_advanced_personas._compile_persona(client, 'remote', None, {}, tmp,
                     str(ref_dir), 'ALICE', {'ALICE': [evidence[0][1]]}, system, template,
                     98304, {'api_retry_limit': 0}, preview_saver=save_preview)
             else:
@@ -771,8 +774,7 @@ class PersonaEvidenceRuntimeRecoveryTests(unittest.TestCase):
                                 personas, 'load_app_config', return_value=config), patch.object(
                                 personas, 'ensure_ideal_settings', return_value=(None, {'context_length': 98304}, 'CPU fixture')), patch.object(
                                 personas, 'make_run_client', return_value=client), patch.object(
-                                personas, 'TTSEngine', return_value=object()), patch.object(
-                                personas, '_save_generated_preview', side_effect=save_cli_preview), patch(
+                                personas, 'TTSEngine', return_value=object()), patch_family((generate_personas, elinalise_advanced_personas), '_save_generated_preview', side_effect=save_cli_preview), patch(
                                 'sys.argv', ['generate_personas.py', '--speakers', 'ALICE']):
                             personas.main()
                         self.assertEqual(json.loads(script_path.read_text()), source)

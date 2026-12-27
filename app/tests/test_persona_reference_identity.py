@@ -10,8 +10,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import generate_personas as personas
+import elinalise_advanced_personas
+import elinalise_persona_llm
+from tests.refactor_patch_helpers import patch_family
 from pydantic import ValidationError
 from routers.voices import PersonaVoiceAuditRequest
+import generate_personas
 
 
 class PersonaReferenceIdentityTests(unittest.TestCase):
@@ -20,11 +24,11 @@ class PersonaReferenceIdentityTests(unittest.TestCase):
     def test_exact_labels_have_distinct_deterministic_bounded_safe_paths(self):
         labels = self.labels + ('БОРИС', 'मीरा', 'İ' * 200, '../../CON\\voice\0name')
         with tempfile.TemporaryDirectory() as tmp:
-            paths = [Path(personas._character_ref_path(tmp, label)) for label in labels]
+            paths = [Path(elinalise_advanced_personas._character_ref_path(tmp, label)) for label in labels]
             self.assertEqual(len(labels), len(set(paths)))
             self.assertEqual(len(labels), len({path.name.casefold() for path in paths}))
             for label, path in zip(labels, paths):
-                self.assertEqual(path, Path(personas._character_ref_path(tmp, label)))
+                self.assertEqual(path, Path(elinalise_advanced_personas._character_ref_path(tmp, label)))
                 self.assertEqual(Path(tmp), path.parent)
                 self.assertLessEqual(len(path.name.encode('utf-8')), 150)
                 self.assertTrue(path.name.endswith(hashlib.sha256(label.encode('utf-8')).hexdigest() + '.json'))
@@ -58,8 +62,8 @@ class PersonaReferenceIdentityTests(unittest.TestCase):
             return True
 
         with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(personas, 'call_llm_for_object', side_effect=reply), \
-             patch.object(personas, '_save_generated_preview', side_effect=preview):
+             patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', side_effect=reply), \
+             patch_family((generate_personas, elinalise_advanced_personas), '_save_generated_preview', side_effect=preview):
             failures, config = personas.run_advanced_persona_generation(
                 script, self.labels, {}, {}, object(), 'fixture', object(), tmp,
                 SimpleNamespace(batch_size=len(script)))
@@ -71,16 +75,16 @@ class PersonaReferenceIdentityTests(unittest.TestCase):
                 self.assertEqual(label, ref['name'])
                 self.assertEqual([f'trait {index}'], ref['features'])
                 self.assertEqual([script[index]['text']], ref['sample_lines'])
-                self.assertEqual(ref, personas._load_character_ref(str(path.parent), label))
+                self.assertEqual(ref, elinalise_advanced_personas._load_character_ref(str(path.parent), label))
                 self.assertEqual(label, prompts[label]['name'])
                 self.assertEqual([f'trait {index}'], prompts[label]['features'])
                 self.assertEqual([script[index]['text']], prompts[label]['sample_lines'])
                 self.assertEqual(script[index]['text'], config[label]['ref_text'])
                 self.assertIn(f'trait {index}', config[label]['description'])
                 # Appending after reloading uses the same identity as compilation.
-                personas._append_character_ref(str(path.parent), label, 2,
+                elinalise_advanced_personas._append_character_ref(str(path.parent), label, 2,
                     {'features': [f'later trait {index}']})
-                updated = personas._load_character_ref(str(path.parent), label)
+                updated = elinalise_advanced_personas._load_character_ref(str(path.parent), label)
                 self.assertEqual([f'trait {index}', f'later trait {index}'], updated['features'])
                 self.assertEqual([script[index]['text']], updated['sample_lines'])
 
@@ -90,12 +94,12 @@ class PersonaReferenceIdentityTests(unittest.TestCase):
             refs = Path(tmp) / 'refs'; refs.mkdir()
             for label, line in ((first, 'First identity speaks alone.'),
                                 (second, 'Second identity speaks alone.')):
-                personas._append_character_ref(str(refs), label, 1, {'sample_lines': [line]})
+                elinalise_advanced_personas._append_character_ref(str(refs), label, 1, {'sample_lines': [line]})
             preview = Mock()
-            with patch.object(personas, 'call_llm_for_object', return_value={
+            with patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', return_value={
                     'description': 'Natural voice.', 'ref_text': 'Second identity speaks alone.'}):
                 with self.assertRaises(personas.PersonaContextRecoveryError):
-                    personas._compile_persona(object(), 'fixture', object(), {}, tmp,
+                    elinalise_advanced_personas._compile_persona(object(), 'fixture', object(), {}, tmp,
                         str(refs), first, {}, '', '', preview_saver=preview)
             preview.assert_not_called()
 
@@ -114,8 +118,8 @@ class PersonaReferenceIdentityTests(unittest.TestCase):
             return {'description': 'Natural voice.', 'ref_text': ref['reference_sample']}
 
         with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(personas, 'call_llm_for_object', side_effect=reply), \
-             patch.object(personas, '_save_generated_preview', side_effect=preview):
+             patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', side_effect=reply), \
+             patch_family((generate_personas, elinalise_advanced_personas), '_save_generated_preview', side_effect=preview):
             for book_id, speakers in cases:
                 with self.subTest(book=book_id, speakers=speakers):
                     script = [{'speaker': speaker, 'text': f'Exact source dialogue {index}.'}
@@ -149,9 +153,9 @@ class PersonaReferenceIdentityTests(unittest.TestCase):
             config = {}
             for index, label in enumerate((first, second)):
                 line = f'Saved dialogue for identity {index}.'
-                personas._append_character_ref(str(refs), label, 1, {'sample_lines': [line]})
+                elinalise_advanced_personas._append_character_ref(str(refs), label, 1, {'sample_lines': [line]})
                 config[label] = {'description': f'Saved voice {index}.', 'ref_text': line,
-                    'persona_ref': os.path.relpath(personas._character_ref_path(str(refs), label), tmp)}
+                    'persona_ref': os.path.relpath(elinalise_advanced_personas._character_ref_path(str(refs), label), tmp)}
             # Recovery also supports a saved path from before hashed basenames.
             legacy = refs / 'legacy.json'
             legacy.write_text(json.dumps({'name': 'LEGACY', 'sample_lines': ['Legacy source line.']}))
@@ -163,9 +167,9 @@ class PersonaReferenceIdentityTests(unittest.TestCase):
             before = {path: path.read_bytes() for path in refs.iterdir()}
             for label in (second, first, 'LEGACY'):
                 preview = Mock(return_value=True)
-                with patch.object(personas, '_save_generated_preview', preview), \
-                     patch.object(personas, '_discover_batch_characters') as discover, \
-                     patch.object(personas, '_compile_persona') as compile_voice:
+                with patch_family((generate_personas, elinalise_advanced_personas), '_save_generated_preview', preview), \
+                     patch.object(elinalise_advanced_personas, '_discover_batch_characters') as discover, \
+                     patch.object(elinalise_advanced_personas, '_compile_persona') as compile_voice:
                     failures, restored = personas.run_advanced_persona_generation(
                         [], [label], {}, config, object(), 'fixture', object(), tmp,
                         SimpleNamespace(batch_size=1, recovered_speaker=label))

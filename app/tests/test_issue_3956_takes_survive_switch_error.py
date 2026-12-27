@@ -24,6 +24,8 @@ from file_access import TakeCopyError
 from project import ProjectManager
 from routers import scripts_library
 import script_selection_binding as ssb
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 TAKES = ['u0', 'u1', 'u2']
 NEW_SCRIPT = [{'speaker': 'NARRATOR', 'text': 'New book line.', 'instruct': 'Calm.'}]
@@ -473,8 +475,7 @@ class SwitchStaysTheSameTests(unittest.TestCase):
         from chunk_status_journal import get_chunk_status_journal_path
         journal = lambda library: Path(get_chunk_status_journal_path(library.root / 'chunks.json'))
         unsure = {
-            'the check itself fails': lambda library: patch.object(
-                books, 'has_book_transaction', side_effect=OSError(errno.EIO, 'Input/output error')),
+            'the check itself fails': lambda library: patch_family((ghislaine_book_transaction_recovery, books), 'has_book_transaction', side_effect=OSError(errno.EIO, 'Input/output error')),
             'the line list was never readable': lambda library: patch.object(
                 audio_take_history, '_get_live_takes_proof', return_value=None),
             'only the newest line states differ': lambda library: contextlib.nullcontext(

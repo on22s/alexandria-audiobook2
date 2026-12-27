@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import book_state_transaction as books
+import ghislaine_book_journal
 
 
 class _Crash(BaseException):
@@ -105,7 +106,7 @@ class RecoveryFoundationTests(unittest.TestCase):
         [entry] = report['entries']
         self.assertEqual(('state.json', True, 'file'),
                          (entry['path'], entry['expected']['existed'], entry['current']['kind']))
-        data, _version, exact = books._read_book_journal(journal, include_raw=True)
+        data, _version, exact = ghislaine_book_journal._read_book_journal(journal, include_raw=True)
         self.assertEqual(raw, exact)
         self.assertEqual(json.loads(raw), data)
 

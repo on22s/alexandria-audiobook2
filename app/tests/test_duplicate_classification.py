@@ -24,26 +24,27 @@ import unittest
 
 import script_preflight
 from script_repair import build_deterministic_repair
+import zenith_text_normalization
 
 
 class UnderscoreMarkupTest(unittest.TestCase):
     """Gutenberg italics must not make a word unmatchable."""
 
     def test_emphasis_markers_do_not_change_a_word(self):
-        source = script_preflight._normalize_words("I can't explain _myself_")
-        model = script_preflight._normalize_words("I can't explain myself")
+        source = zenith_text_normalization._normalize_words("I can't explain _myself_")
+        model = zenith_text_normalization._normalize_words("I can't explain myself")
         self.assertEqual(model, source,
                          "the model correctly drops _italic_ markup; the "
                          "matcher must not treat that as different text")
 
     def test_a_real_underscore_word_still_tokenizes(self):
         self.assertEqual("snake case",
-                         script_preflight._normalize_words("snake_case"))
+                         zenith_text_normalization._normalize_words("snake_case"))
 
 
 class SourceOccurrenceTest(unittest.TestCase):
 
-    N = staticmethod(script_preflight._normalize_words)
+    N = staticmethod(zenith_text_normalization._normalize_words)
 
     def test_text_present_once_is_counted_once(self):
         source = self.N("the caterpillar asked her to explain herself clearly")
@@ -157,7 +158,7 @@ class DuplicateRepairTest(unittest.TestCase):
 
 class ShortSourceOccurrenceTests(unittest.TestCase):
     def test_short_exact_phrases_count_without_partial_token_or_subphrase_matches(self):
-        normalize = script_preflight._normalize_words
+        normalize = zenith_text_normalization._normalize_words
         for source, phrase, expected in (
                 ("Open the door. Then close it. Open the door.", "Open the door.", 2),
                 ("Yes. She nodded. Yes.", "Yes.", 2),

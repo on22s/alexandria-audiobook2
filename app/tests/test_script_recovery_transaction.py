@@ -22,6 +22,10 @@ from tests.test_script_recovery import _write_first_chunk_failed_run, _write_run
 from tests.test_support import HANG_SECONDS, capture_script_worker_starts, intercept_book_publications
 from pass_quality import split_outer_quote_regions
 import ruijerd_script_recovery_admission
+import ghislaine_book_journal
+import ghislaine_book_exchange
+import ghislaine_book_workspace_cleanup
+import ghislaine_book_transaction_recovery
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -320,13 +324,13 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
         from tests.test_support import legacy_book_publication_protocol
         for point in range(1, 5):
             with self.subTest(move=point),self.fixture() as (_,path):
-                before=self.pair(path);move=books._move;count=[0]
+                before=self.pair(path);move=ghislaine_book_exchange._move;count=[0]
                 def fail(source,destination, **kwargs):
                     count[0]+=1
                     if count[0]==point:raise OSError('recovery disk failure')
                     return move(source,destination, **kwargs)
                 with legacy_book_publication_protocol(), \
-                        patch.object(books,'_move',side_effect=fail), \
+                        patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move',side_effect=fail), \
                         self.assertRaisesRegex(OSError,'recovery disk failure'):
                     script.apply_manual_recovery(self.entries(),'manual')
                 self.assertEqual(before,self.pair(path))
@@ -388,7 +392,10 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
     def test_process_death_recovery_is_idempotent_through_real_reader(self):
         worker='''
 import asyncio,os,sys
+import ghislaine_book_journal
 import book_state_transaction as books
+import ghislaine_book_transaction_recovery
+import ghislaine_book_workspace_cleanup
 from routers import script
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
@@ -415,7 +422,7 @@ def published(target):
 def run():
  asyncio.run(script.generate_script_skip(script.SkipChunkRequest(chunk=1)))
 if boundary=='journal':
- native=books._save_journal;books._save_journal=stop;run()
+ native=ghislaine_book_journal._save_journal;ghislaine_book_workspace_cleanup._save_journal=ghislaine_book_transaction_recovery._save_journal=books._save_journal=stop;run()
 else:
  with intercept_book_publications(books,after=published):run()
 '''
@@ -977,7 +984,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                 progress = (checkpoint, manifest, cast_path, *sorted(shards.directory.iterdir()))
                 before = {path: path.read_bytes() for path in (state_path, *progress)}
                 request = {'start_over': True, **({'expected_restart_claim_id': a} if scoped else {})}
-                publish_journal, finish_transaction = books._save_journal, books._finish_transaction
+                publish_journal, finish_transaction = ghislaine_book_journal._save_journal, ghislaine_book_workspace_cleanup._finish_transaction
                 legacy_write = script.atomic_json_write
                 failed = False
                 legacy_count = 0
@@ -1015,8 +1022,8 @@ class StartOverAdmissionTests(unittest.TestCase):
                     return legacy_write(*args, **kwargs)
 
                 with patch.object(script, 'run_process', return_value=0) as worker:
-                    with patch.object(books, '_save_journal', side_effect=fail_journal), \
-                            patch.object(books, '_finish_transaction', side_effect=fail_cleanup), \
+                    with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=fail_journal), \
+                            patch_family((ghislaine_book_transaction_recovery, books), '_finish_transaction', side_effect=fail_cleanup), \
                             patch_family(SCRIPT_ROUTER_FAMILY, 'atomic_json_write', side_effect=fail_legacy_write):
                         response = self.post_generation(client, route, json=request)
                     self.assertTrue(failed)
@@ -1146,7 +1153,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                     originals = {*progress.values(), state.read_bytes()}
                     journal, receipt, proof = (root / name for name in
                                                (books.JOURNAL, books.DISPATCH_INTENT, books.DISPATCH_PROOF))
-                    save_journal, unlink = books._save_journal, os.unlink
+                    save_journal, unlink = ghislaine_book_journal._save_journal, os.unlink
 
                     def save(directory, data, **kwargs):
                         if portable and data['phase'] == 'committed':
@@ -1195,7 +1202,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                         books.finish_book_worker_handoff(root, admitted)
                         return 0
 
-                    with patch.object(books, '_save_journal', side_effect=save), \
+                    with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=save), \
                             patch.object(script, 'run_process', side_effect=worker) as dispatched:
                         response = self.post_generation(client, route, json={'start_over': True, 'expected_restart_claim_id': original})
                     self.assertEqual(200, response.status_code, response.text)
@@ -1399,7 +1406,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                 checkpoint.write_bytes(b'{"accepted":"Synthetic progress before startup"}')
                 manifest.write_bytes(b'{"status":"failed"}')
                 before = {path: path.read_bytes() for path in (checkpoint, manifest, state)}
-                save_journal = books._save_journal
+                save_journal = ghislaine_book_journal._save_journal
                 start_owned_worker = core.start_owned_subprocess
                 starts = root / 'actual-worker-starts'
 
@@ -1436,7 +1443,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                     self.assertEqual(200, cancelled.status_code, cancelled.text)
                     self.assertEqual({'status': 'cancel queued'}, cancelled.json())
 
-                with patch.object(books, '_save_journal', side_effect=save), \
+                with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=save), \
                         patch.object(core, '_init_task_log', return_value=None):
                     with patch.object(core, '_stream_subprocess_to_logs', side_effect=cancel_startup):
                         stopped = self.post_generation(client, route, json={'start_over': True})
@@ -1525,7 +1532,7 @@ class StartOverAdmissionTests(unittest.TestCase):
                     progress = (checkpoint, manifest, cast, *sorted(shards.directory.iterdir()))
                     before = {path: path.read_bytes() for path in (state_path, *progress)}
                     request = {'start_over': True, **({'expected_restart_claim_id': a} if scoped else {})}
-                    save_journal = books._save_journal
+                    save_journal = ghislaine_book_journal._save_journal
                     open_file, replace, fsync, fdopen, close = os.open, os.replace, os.fsync, os.fdopen, os.close
                     unlink, stat_file = os.unlink, os.stat
                     root_stat = root.stat()
@@ -1652,7 +1659,7 @@ class StartOverAdmissionTests(unittest.TestCase):
 
                     with patch.object(core, '_init_task_log', return_value=None), \
                             patch.object(core, '_stream_subprocess_to_logs', return_value=(0, None)) as worker:
-                        with patch.object(books, '_save_journal', side_effect=inject):
+                        with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=inject):
                             response = self.post_generation(client, route, json=request)
                         self.assertTrue(hit)
                         state = json.loads(state_path.read_bytes())

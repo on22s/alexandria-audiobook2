@@ -12,6 +12,9 @@ from unittest.mock import patch
 
 import book_state_transaction as books
 from tests.test_support import get_quarantined_path
+import ghislaine_book_exchange
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 
 class _Crash(BaseException):
@@ -121,14 +124,14 @@ class AutoQuarantineTests(unittest.TestCase):
         from audio_generation_owner import AudioGenerationCancelled
         workspace = self.interrupted_switch()
         (workspace / 'new-0').write_bytes(b'foreign')
-        refuse = books._recover_book_journal
+        refuse = ghislaine_book_transaction_recovery._recover_book_journal
         calls = []
         def cancel():
             return bool(calls)
         def refused(*args, **kwargs):
             calls.append(1)
             return refuse(*args, **kwargs)
-        with patch.object(books, '_recover_book_journal', side_effect=refused), \
+        with patch_family((ghislaine_book_transaction_recovery, books), '_recover_book_journal', side_effect=refused), \
                 self.assertRaises(AudioGenerationCancelled):
             with books.ensure_book_state(self.root, cancel_check=cancel):
                 pass
@@ -138,12 +141,12 @@ class AutoQuarantineTests(unittest.TestCase):
     def test_crash_after_the_workspace_move_resumes_into_the_same_quarantine(self):
         workspace = self.interrupted_switch()
         (workspace / 'new-0').write_bytes(b'foreign')
-        move = books._move
+        move = ghislaine_book_exchange._move
         def die_on_journal(source, destination, **kwargs):
             if Path(source).name == books.JOURNAL:
                 raise _Crash()
             return move(source, destination, **kwargs)
-        with patch.object(books, '_move', side_effect=die_on_journal), self.assertRaises(_Crash):
+        with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=die_on_journal), self.assertRaises(_Crash):
             with books.ensure_book_state(self.root):
                 pass
         [quarantine] = self.quarantines()
@@ -159,7 +162,7 @@ class AutoQuarantineTests(unittest.TestCase):
     def test_crash_before_any_move_resumes_into_the_same_quarantine(self):
         workspace = self.interrupted_switch()
         (workspace / 'new-0').write_bytes(b'foreign')
-        with patch.object(books, '_move', side_effect=_Crash()), self.assertRaises(_Crash):
+        with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=_Crash()), self.assertRaises(_Crash):
             with books.ensure_book_state(self.root):
                 pass
         [quarantine] = self.quarantines()
@@ -173,7 +176,7 @@ class AutoQuarantineTests(unittest.TestCase):
     def test_crash_before_the_completed_receipt_still_admits_the_book(self):
         workspace = self.interrupted_switch()
         (workspace / 'new-0').write_bytes(b'foreign')
-        write = books._write_quarantine_receipt
+        write = ghislaine_book_transaction_recovery._write_quarantine_receipt
         def die_on_completion(directory, receipt):
             if receipt['state'] == 'completed':
                 raise _Crash()
@@ -202,7 +205,7 @@ class AutoQuarantineTests(unittest.TestCase):
     def test_two_pending_quarantines_for_one_journal_are_refused(self):
         workspace = self.interrupted_switch()
         (workspace / 'new-0').write_bytes(b'foreign')
-        with patch.object(books, '_move', side_effect=_Crash()), self.assertRaises(_Crash):
+        with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=_Crash()), self.assertRaises(_Crash):
             with books.ensure_book_state(self.root):
                 pass
         [first] = self.quarantines()
@@ -217,13 +220,13 @@ class AutoQuarantineTests(unittest.TestCase):
     def test_a_journal_replaced_during_its_move_is_put_back(self):
         workspace = self.interrupted_switch()
         (workspace / 'new-0').write_bytes(b'foreign')
-        move = books._move
+        move = ghislaine_book_exchange._move
         def substitute(source, destination, **kwargs):
             result = move(source, destination, **kwargs)
             if Path(destination).name == books.QUARANTINE_JOURNAL:
                 Path(destination).write_bytes(b'{"forged": 1}')
             return result
-        with patch.object(books, '_move', side_effect=substitute), \
+        with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=substitute), \
                 self.assertRaisesRegex(ValueError, 'journal changed during quarantine'):
             with books.ensure_book_state(self.root):
                 pass
@@ -280,7 +283,7 @@ class AutoQuarantineTests(unittest.TestCase):
     def test_a_receipt_missing_its_workspace_identity_is_refused_not_crashed(self):
         workspace = self.interrupted_switch()
         (workspace / 'new-0').write_bytes(b'foreign')
-        with patch.object(books, '_move', side_effect=_Crash()), self.assertRaises(_Crash):
+        with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=_Crash()), self.assertRaises(_Crash):
             with books.ensure_book_state(self.root):
                 pass
         [quarantine] = self.quarantines()
@@ -311,7 +314,7 @@ class AutoQuarantineTests(unittest.TestCase):
     def test_a_directory_swapped_in_during_the_move_is_put_back(self):
         workspace = self.interrupted_switch()
         (workspace / 'new-0').write_bytes(b'foreign')
-        move, swapped = books._move, []
+        move, swapped = ghislaine_book_exchange._move, []
         def swap_then_move(source, destination, **kwargs):
             if Path(source) == workspace and not swapped:
                 # What a by-name rename does when the name changes underneath it.
@@ -322,7 +325,7 @@ class AutoQuarantineTests(unittest.TestCase):
                 os.rename(workspace, destination)
                 return None
             return move(source, destination, **kwargs)
-        with patch.object(books, '_move', side_effect=swap_then_move), \
+        with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=swap_then_move), \
                 self.assertRaisesRegex(ValueError, 'workspace changed during quarantine'):
             with books.ensure_book_state(self.root):
                 pass

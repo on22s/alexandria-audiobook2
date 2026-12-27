@@ -14,6 +14,11 @@ from unittest.mock import Mock, patch
 import core
 import find_nicknames
 import generate_personas as personas
+import elinalise_advanced_personas
+import elinalise_persona_llm
+import elinalise_speaker_aliases
+import elinalise_voice_config
+from tests.refactor_patch_helpers import patch_family
 import generate_script
 import lmstudio_settings
 import pass_quality
@@ -179,19 +184,19 @@ class PersonaLogs(unittest.TestCase):
                     engine.generate_voice_design.return_value = (str(audio), SENTENCE)
                     argv = ['generate_personas.py'] + ['--advanced'] * advanced
 
-                    def worker():
+                    def worker(engine=engine):
                         with ExitStack() as stack:
                             stack.enter_context(patch.object(sys, 'argv', argv))
                             for name, result in [('get_runtime_data_dir', str(root)), ('load_app_config', {}),
                                                  ('get_active_llm_config', {'model_name': 'fixture'}),
                                                  ('ensure_ideal_settings', (False, {'context_length': 4096}, 'fixture')),
-                                                 ('make_run_client', object()), ('TTSEngine', engine),
-                                                 ('_discover_batch_characters', []),
-                                                 ('request_persona_with_evidence', {
-                                                     'description': 'Clear, warm voice.', 'ref_text': SENTENCE})]:
+                                                 ('make_run_client', object()), ('TTSEngine', engine)]:
                                 stack.enter_context(patch.object(personas, name, return_value=result))
+                            stack.enter_context(patch.object(elinalise_advanced_personas, '_discover_batch_characters', return_value=[]))
+                            stack.enter_context(patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'request_persona_with_evidence', return_value={
+                                'description': 'Clear, warm voice.', 'ref_text': SENTENCE}))
                             if denied:
-                                stack.enter_context(patch.object(personas, 'save_generated_voice_config',
+                                stack.enter_context(patch_family((personas, elinalise_voice_config), 'save_generated_voice_config',
                                     side_effect=PermissionError(13, f'denied {root}/config.json', str(root / 'voice_config.json'))))
                             try:
                                 personas.main()
@@ -233,11 +238,11 @@ class PersonaLogs(unittest.TestCase):
     def test_discovery_alias_and_compilation_errors_keep_only_error_types(self):
         script = [{'speaker': 'ELLA', 'text': SENTENCE}]
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out, \
-             patch.object(personas, 'call_llm_for_object', side_effect=RuntimeError(SENTENCE)), \
-             patch.object(personas, '_compile_persona', side_effect=RuntimeError(SENTENCE)):
+             patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', side_effect=RuntimeError(SENTENCE)), \
+             patch.object(elinalise_advanced_personas, '_compile_persona', side_effect=RuntimeError(SENTENCE)):
             personas._resolve_aliases_batch(None, 'test', {
                 'ELLA': {'sample_lines': [SENTENCE], 'narrator_context': []}}, [])
-            personas._run_advanced_speaker_generation(script, ['ELLA'], {}, {}, None, 'test',
+            elinalise_advanced_personas._run_advanced_speaker_generation(script, ['ELLA'], {}, {}, None, 'test',
                                                        None, tmp, SimpleNamespace(batch_size=40))
         for marker in ('Batch alias resolution failed', 'discovery batch 1 failed', 'Unhandled error for ELLA'):
             self.assertIn(marker + ': RuntimeError', out.getvalue())
@@ -247,12 +252,12 @@ class PersonaLogs(unittest.TestCase):
         args = SimpleNamespace(recovered_speaker='ELLA')
         target = dict(version_id='one', gender='female', age_group='adult', state_number=1)
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out:
-            with patch.object(personas, 'get_recovered_persona', side_effect=ValueError(SENTENCE)):
-                personas._run_advanced_speaker_generation([], ['ELLA'], {}, {'ELLA': {}}, None, 'test',
+            with patch_family((personas, elinalise_advanced_personas), 'get_recovered_persona', side_effect=ValueError(SENTENCE)):
+                elinalise_advanced_personas._run_advanced_speaker_generation([], ['ELLA'], {}, {'ELLA': {}}, None, 'test',
                                                            None, tmp, args)
-            with patch.object(personas, 'get_pending_state_targets', return_value=[target]), \
-                 patch.object(personas, 'get_persona_state_entries', return_value=[]), \
-                 patch.object(personas, '_run_advanced_speaker_generation', side_effect=ValueError(SENTENCE)):
+            with patch.object(elinalise_advanced_personas, 'get_pending_state_targets', return_value=[target]), \
+                 patch.object(elinalise_advanced_personas, 'get_persona_state_entries', return_value=[]), \
+                 patch.object(elinalise_advanced_personas, '_run_advanced_speaker_generation', side_effect=ValueError(SENTENCE)):
                 personas.run_advanced_persona_generation([], ['ELLA'], {}, {}, None, 'test', None,
                                                          tmp, args, state_targets={'ELLA': [target]})
         self.assertIn('Recovered persona failed for ELLA: ValueError', out.getvalue())
@@ -264,10 +269,10 @@ class PersonaLogs(unittest.TestCase):
         script = [{'speaker': 'ELLA', 'text': SENTENCE}, {'speaker': 'QUILL', 'text': SENTENCE}]
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out, \
              patch.object(personas, '_resolve_aliases_batch', return_value={'ELLA': SENTENCE}), \
-             patch.object(personas, 'get_safe_alias_proposals', side_effect=[{'ELLA': SENTENCE}, {}, {}]), \
-             patch.object(personas, 'request_persona_with_evidence', side_effect=[{}, RuntimeError(SENTENCE)]), \
-             patch.object(personas, 'validate_persona_payload', side_effect=ValueError(SENTENCE)), \
-             patch.object(personas, '_save_generated_preview', return_value=True), self.assertRaises(RuntimeError):
+             patch_family((personas, elinalise_speaker_aliases, elinalise_persona_llm), 'get_safe_alias_proposals', side_effect=[{'ELLA': SENTENCE}, {}, {}]), \
+             patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'request_persona_with_evidence', side_effect=[{}, RuntimeError(SENTENCE)]), \
+             patch_family((personas, elinalise_persona_llm, elinalise_advanced_personas), 'validate_persona_payload', side_effect=ValueError(SENTENCE)), \
+             patch_family((personas, elinalise_advanced_personas), '_save_generated_preview', return_value=True), self.assertRaises(RuntimeError):
             PersonaBatchTests().run_cli(tmp, ['--alias-check'], {}, script, object())
         self.assertIn('Batch LLM mapped', out.getvalue())
         self.assertIn('persona integrity check failed', out.getvalue())

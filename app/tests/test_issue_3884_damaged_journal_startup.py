@@ -15,6 +15,9 @@ import book_state_recovery as recovery
 import book_state_transaction as books
 from routers import editor, scripts_library, voice_library
 from tests import hypothesis_profile  # noqa: F401 - installs shared profile
+import ghislaine_book_journal
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 
 def _run_startup(root, *, hooks=None):
@@ -119,7 +122,7 @@ class DamagedActiveJournalStartupTests(unittest.TestCase):
                     os.chmod(journal, 0o600)
                 self.assertEqual(original, journal.read_bytes())
             # Also exercise PermissionError portably (works under root or Windows too).
-            with patch.object(books, "_read_book_journal",
+            with patch_family((ghislaine_book_journal, ghislaine_book_transaction_recovery, books), '_read_book_journal',
                               side_effect=ValueError("Active-book journal could not be read")):
                 with self.assertLogs("AlexandriaUI", level="WARNING") as logs:
                     steps = _run_startup(root)
@@ -258,7 +261,7 @@ class DamagedActiveJournalStartupTests(unittest.TestCase):
             for error, reason in ((PermissionError("denied"), "folder"), (json.JSONDecodeError("bad", "", 0), "damaged")):
                 failure = ValueError("Active-book journal could not be read")
                 failure.__cause__ = error
-                with patch.object(books, "get_book_journal_diagnostic", return_value=("invalid", failure)):
+                with patch_family((ghislaine_book_transaction_recovery, books), 'get_book_journal_diagnostic', return_value=("invalid", failure)):
                     self.assertEqual(("unreadable", reason), self._get_state(root))
             for version in (True, "9", 4):
                 (root / books.JOURNAL).write_text(json.dumps({"version": version}), encoding="utf-8")

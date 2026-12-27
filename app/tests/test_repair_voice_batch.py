@@ -7,8 +7,11 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+import luke_alias_graph
+import luke_identity_keys
 import repair_voice_config as repair
 import speaker_identity as identities
+from tests.refactor_patch_helpers import patch_family
 
 
 class RepairVoiceBatchTests(unittest.TestCase):
@@ -40,7 +43,8 @@ class RepairVoiceBatchTests(unittest.TestCase):
         config={f'Alias{i}':{'type':'custom','voice':'Ryan'} for i in range(300)}
         config.update({'KEL':{'type':'lora','adapter_id':'chosen'},'Kel chan':{'type':'custom','voice':'Ryan'}})
         before=copy.deepcopy((config,aliases))
-        with patch.object(identities,'get_validated_alias_map',wraps=identities.get_validated_alias_map) as validate:
+        with patch_family([identities, luke_alias_graph], 'get_validated_alias_map',
+                          wraps=identities.get_validated_alias_map) as validate:
             splits=repair.find_splits(config,aliases,{})
         self.assertEqual(1,validate.call_count)
         self.assertEqual(['KEL'],[s['canonical'] for s in splits])
@@ -72,7 +76,7 @@ class RepairVoiceBatchTests(unittest.TestCase):
         index=identities.get_speaker_label_index(reversed(labels))
         for query in ['kel chan','Kel-chan','Jose\u0301','José','straße','STRASSE','!','?','Kel_chan','Other','']:
             with self.subTest(query=query):
-                key=identities._identity_key(query)
-                expected=next((label for label in sorted(labels) if key and identities._identity_key(label)==key),None)
+                key=luke_identity_keys._identity_key(query)
+                expected=next((label for label in sorted(labels) if key and luke_identity_keys._identity_key(label)==key),None)
                 self.assertEqual(expected,index.get(key))
                 self.assertEqual(expected,identities.resolve_speaker_label(query,labels))

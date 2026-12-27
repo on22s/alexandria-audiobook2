@@ -12,6 +12,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import book_state_transaction as books
+import ghislaine_book_path_identity
+import ghislaine_book_journal
+import ghislaine_book_workspace_cleanup
+from tests.refactor_patch_helpers import patch_family
 
 
 REFUSED = 'Book transaction journal changed; update was refused'
@@ -21,11 +25,11 @@ class BookJournalFallbackRecheckTests(unittest.TestCase):
     def test_fallback_refuses_journal_replaced_before_publication(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            version = books._save_journal(root, {'phase': 'publishing'}, create=True)
+            version = ghislaine_book_journal._save_journal(root, {'phase': 'publishing'}, create=True)
             journal = root / books.JOURNAL
             foreign = b'{"foreign":"journal"}'
             observed = []
-            real_version = books._book_target_version
+            real_version = ghislaine_book_path_identity._book_target_version
             def replace_on_second_observation(path):
                 # The first observation is the entry check (~line 1410). The
                 # second is either the new pre-publication re-check (fixed) or
@@ -36,10 +40,10 @@ class BookJournalFallbackRecheckTests(unittest.TestCase):
                 result = real_version(path)
                 observed.append(result)
                 return result
-            with patch.object(books, '_book_target_version',
+            with patch_family((ghislaine_book_path_identity, ghislaine_book_journal, ghislaine_book_workspace_cleanup, books), '_book_target_version',
                               side_effect=replace_on_second_observation):
                 with self.assertRaises(ValueError) as caught:
-                    books._save_journal(root, {'phase': 'committed'},
+                    ghislaine_book_journal._save_journal(root, {'phase': 'committed'},
                                         expected_version=version)
             self.assertEqual(REFUSED, str(caught.exception))
             self.assertEqual(2, len(observed))
@@ -49,20 +53,20 @@ class BookJournalFallbackRecheckTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             journal = root / books.JOURNAL
-            version = books._save_journal(root, {'phase': 'publishing'}, create=True)
-            updated = books._save_journal(root, {'phase': 'committed'},
+            version = ghislaine_book_journal._save_journal(root, {'phase': 'publishing'}, create=True)
+            updated = ghislaine_book_journal._save_journal(root, {'phase': 'committed'},
                                           expected_version=version)
             self.assertEqual({'phase': 'committed'}, json.loads(journal.read_bytes()))
-            self.assertEqual(books._book_target_version(journal), updated)
+            self.assertEqual(ghislaine_book_path_identity._book_target_version(journal), updated)
 
     def test_fallback_new_journal_without_expected_version_still_writes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             journal = root / books.JOURNAL
             self.assertFalse(journal.exists())
-            result = books._save_journal(root, {'phase': 'publishing'})
+            result = ghislaine_book_journal._save_journal(root, {'phase': 'publishing'})
             self.assertEqual({'phase': 'publishing'}, json.loads(journal.read_bytes()))
-            self.assertEqual(books._book_target_version(journal), result)
+            self.assertEqual(ghislaine_book_path_identity._book_target_version(journal), result)
 
 
 if __name__ == '__main__':

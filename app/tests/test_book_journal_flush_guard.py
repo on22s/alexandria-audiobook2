@@ -13,6 +13,8 @@ from unittest.mock import patch
 
 import book_state_transaction as books
 import adapter_publication as publication
+import ghislaine_book_path_identity
+import ghislaine_book_journal
 
 
 class BaseJournalFlushGuard(unittest.TestCase):
@@ -33,9 +35,9 @@ class BaseJournalFlushGuard(unittest.TestCase):
         return patch.object(books.os, 'fsync', side_effect=fsync_then_edit), calls
 
     def _save(self, root, descriptor=None):
-        return books._save_journal(
+        return ghislaine_book_journal._save_journal(
             root, {'stage': 'commit', 'value': 'new'},
-            expected_version=books._book_target_version(root / books.JOURNAL),
+            expected_version=ghislaine_book_path_identity._book_target_version(root / books.JOURNAL),
             root_fd=descriptor)
 
 

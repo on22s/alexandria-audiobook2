@@ -7,6 +7,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import generate_personas as personas
+import elinalise_advanced_personas
+import elinalise_persona_llm
+import time
+from tests.refactor_patch_helpers import patch_family
 
 
 class PersonaProvenanceTests(unittest.TestCase):
@@ -29,7 +33,7 @@ class PersonaProvenanceTests(unittest.TestCase):
                     return {}
                 reference = json.JSONDecoder().raw_decode(args[3].split('Character reference:\n', 1)[1])[0]
                 return {'description': 'Warm voice.', 'ref_text': reference['reference_sample']}
-            with patch.object(personas, 'call_llm_for_object', side_effect=source_backed_reply), patch.object(personas.time,'sleep'):
+            with patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', side_effect=source_backed_reply), patch.object(time,'sleep'):
                 failures, config = personas.run_advanced_persona_generation(script, ['ALICE'],
                     {'ALICE':['Original speaker evidence.']}, config, object(), 'fixture', engine, tmp,
                     SimpleNamespace(batch_size=1))
@@ -81,10 +85,10 @@ class PersonaProvenanceTests(unittest.TestCase):
                 return result
             config={}
             with patch.object(gs,'get_response_log_path',return_value=str(root/'response.log')), \
-                 patch.object(personas,'call_llm_for_object',side_effect=actual_call), \
-                 patch.object(personas,'validate_compiled_persona_payload',wraps=validate_compiled_persona_payload) as validate, \
-                 patch.object(personas.time,'sleep'):
-                self.assertTrue(personas._compile_persona(client,'fixture',engine,config,tmp,str(ref_dir),'ALICE',
+                 patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object',side_effect=actual_call), \
+                 patch.object(elinalise_advanced_personas, 'validate_compiled_persona_payload',wraps=validate_compiled_persona_payload) as validate, \
+                 patch.object(time,'sleep'):
+                self.assertTrue(elinalise_advanced_personas._compile_persona(client,'fixture',engine,config,tmp,str(ref_dir),'ALICE',
                                    {'ALICE':['Hello there, friend.']},'Return JSON',None,context_length=4096))
                 self.assertEqual(3,validate.call_count)
             engine.generate_voice_design.assert_called_once_with(description='Calm warm voice.',sample_text='Hello there, friend.')

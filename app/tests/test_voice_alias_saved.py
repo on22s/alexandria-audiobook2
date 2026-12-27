@@ -97,7 +97,9 @@ class VoiceSpellingResolutionTests(unittest.TestCase):
         self.assertEqual("Ryan", resolved["ANNA"]["voice"])
 
     def test_render_batch_scans_variants_once_and_skips_exact_keys(self):
+        import luke_identity_keys
         import speaker_identity as identity
+        from tests.refactor_patch_helpers import patch_family
         voices = {f"PERSON{i}": {"type": "custom", "voice": "Ryan"} for i in range(500)}
         for spelling, expected, main_calls, folded_calls in (
                 ("PERSON499", "PERSON499", 0, 0),
@@ -105,9 +107,9 @@ class VoiceSpellingResolutionTests(unittest.TestCase):
                 ("Pérson499", "PERSON499", 501, 501),
                 ("Other", "Other", 501, 501)):
             with self.subTest(spelling=spelling), \
-                 patch.object(identity, "get_main_speaker_identity_key",
+                 patch_family([identity, luke_identity_keys], "get_main_speaker_identity_key",
                               wraps=identity.get_main_speaker_identity_key) as main, \
-                 patch.object(identity, "get_speaker_identity_key",
+                 patch_family([identity, luke_identity_keys], "get_speaker_identity_key",
                               wraps=identity.get_speaker_identity_key) as folded:
                 root, _, _ = get_chunk_render_voice_selection(
                     voices, spelling, {"speaker": spelling, "text": "Hello."}, 0)

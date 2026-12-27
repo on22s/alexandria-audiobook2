@@ -12,6 +12,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import generate_personas as personas
+import elinalise_advanced_personas
+import elinalise_persona_llm
+from tests.refactor_patch_helpers import patch_family
 from routers import voices
 from speaker_traits import get_persona_state_targets, get_state_version_identity
 from tests import test_state_personas as state_persona_tests
@@ -159,8 +162,8 @@ console.log(JSON.stringify(data.states.map((state,index)=>{
                 line = next(json.loads(text) for field, text in parts if field == 'sample_lines')
                 age = line.split()[0]
                 return {'description': f'A natural {age} character voice.', 'ref_text': line}
-            stack.enter_context(patch.object(personas, 'call_llm_for_object', side_effect=RuntimeError('fixture discovery fallback')))
-            stack.enter_context(patch.object(personas, 'request_persona_with_evidence', side_effect=compile_persona))
+            stack.enter_context(patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object', side_effect=RuntimeError('fixture discovery fallback')))
+            stack.enter_context(patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'request_persona_with_evidence', side_effect=compile_persona))
             config = {}
             failures, config = personas.run_advanced_persona_generation(script, [name], {}, config, None, 'fixture', engine, str(root), SimpleNamespace(batch_size=40))
             self.assertEqual(failures, [])
@@ -178,8 +181,8 @@ console.log(JSON.stringify(data.states.map((state,index)=>{
             engine = PreviewEngine(); engine.root = root
             for name, value in [('get_runtime_data_dir', directory), ('load_app_config', {}), ('get_active_llm_config', {'model_name': 'fixture'}), ('ensure_ideal_settings', (False, {}, 'fixture')), ('make_run_client', object()), ('TTSEngine', engine)]:
                 stack.enter_context(patch.object(personas, name, return_value=value))
-            discovery = stack.enter_context(patch.object(personas, '_discover_batch_characters', side_effect=AssertionError('recovery must not rediscover')))
-            compiler = stack.enter_context(patch.object(personas, '_compile_persona', side_effect=AssertionError('recovery must not recompile')))
+            discovery = stack.enter_context(patch.object(elinalise_advanced_personas, '_discover_batch_characters', side_effect=AssertionError('recovery must not rediscover')))
+            compiler = stack.enter_context(patch.object(elinalise_advanced_personas, '_compile_persona', side_effect=AssertionError('recovery must not recompile')))
             stack.enter_context(patch('sys.argv', ['generate_personas.py', '--speakers', 'ARTHUR', '--state-version', target['version_id'], '--recovered-speaker', 'ARTHUR', '--book-token', token]))
             personas.main(); discovery.assert_not_called(); compiler.assert_not_called()
             saved = json.loads(path.read_text())
