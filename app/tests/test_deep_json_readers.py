@@ -12,8 +12,8 @@ REVIEWED_READERS = {
     "a later check in the same operation refuses the default, or an unreadable file keeps its safe meaning": """
         benchmark_core.py:load_resumable_benchmark_report find_nicknames.py:get_existing_aliases
         elinalise_voice_config.py:save_generated_voice_config
-        routers/editor.py:_ensure_editor_integrity_locked routers/editor.py:_require_readaloud_timing_current
-        routers/editor.py:_get_current_readalong_identity routers/editor.py:_validated_epub_bytes*2
+        ariel_editor_views.py:_ensure_editor_integrity_locked routers/ariel_readalong.py:_require_readaloud_timing_current
+        routers/ariel_readalong.py:_get_current_readalong_identity routers/ariel_readalong.py:_validated_epub_bytes*2
         routers/ruijerd_script_generation.py:_snapshot_script_sync
         routers/ruijerd_script_generation.py:_is_completed_other_selection_checkpoint routers/ruijerd_script_generation.py:start_script_generation*3
         routers/ruijerd_script_generation.py:generate_script ruijerd_script_recovery_admission.py:ensure_script_recovery_response
@@ -37,8 +37,8 @@ REVIEWED_READERS = {
         benchmark_environment.py:load_environment_baseline casting_catalog.py:_designer_voices
         generate_personas.py:get_reported_failures hf_utils.py:get_local_builtin_manifest
         hf_utils.py:is_adapter_downloaded project.py:preview_chapter_filenames
-        routers/editor.py:_get_chapter_export_listing_locked routers/editor.py:_get_listed_chapter_path
-        routers/editor.py:_build_chapter_zip_response routers/ruijerd_script_generation.py:get_book_preflight_result*2
+        routers/ariel_exports.py:_get_chapter_export_listing_locked routers/ariel_exports.py:_get_listed_chapter_path
+        routers/ariel_exports.py:_build_chapter_zip_response routers/ruijerd_script_generation.py:get_book_preflight_result*2
         routers/ruijerd_script_generation.py:get_completed_book_preflight_summary*2 routers/ruijerd_script_review.py:_get_alias_editor
         routers/voicelab.py:voicelab_inspect sylphiette_three_pass_preflight.py:get_preflight_sample_info
         """,

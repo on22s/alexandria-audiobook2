@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from routers import editor
 from tests.test_m4b_cover_admission import image_bytes
 from tests.test_support import skip_unless_symlink
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class EditorReportCoverBoundaryTests(unittest.TestCase):
@@ -15,7 +16,7 @@ class EditorReportCoverBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             app = FastAPI(); app.include_router(editor.router)
             payload = image_bytes('PNG')
-            with patch.object(editor, 'DATA_DIR', root), TestClient(app) as client:
+            with patch_family(get_editor_family(), 'DATA_DIR', root), TestClient(app) as client:
                 response = client.post('/api/m4b_cover', files={'file': ('cover.png', payload, 'image/png')})
             self.assertEqual(200, response.status_code, response.text)
             self.assertEqual({'status': 'uploaded', 'path': 'm4b_cover.jpg'}, response.json())
@@ -35,7 +36,7 @@ class EditorReportCoverBoundaryTests(unittest.TestCase):
             (reports / 'broken.md').symlink_to(reports / 'missing.md')
             (reports / 'directory.md').mkdir()
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, 'REPORTS_DIR', str(reports)), TestClient(app) as client:
+            with patch_family(get_editor_family(), 'REPORTS_DIR', str(reports)), TestClient(app) as client:
                 response = client.get('/api/reports')
                 self.assertEqual(200, response.status_code)
                 rows = response.json()
@@ -57,7 +58,7 @@ class EditorReportCoverBoundaryTests(unittest.TestCase):
             invalid_name = 'bad\\name.md'
             (reports / 'other.txt').write_text('not Markdown')
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, 'REPORTS_DIR', root), \
+            with patch_family(get_editor_family(), 'REPORTS_DIR', root), \
                  patch.object(editor.os, 'listdir', return_value=[invalid_name, 'other.txt']), \
                  TestClient(app) as client:
                 self.assertEqual([], client.get('/api/reports').json())

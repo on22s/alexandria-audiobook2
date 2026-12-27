@@ -14,6 +14,7 @@ from routers import editor
 from tests import test_export_task_results as tasks
 from tests import test_m4b_export_quality as media
 from tests.test_support import HANG_SECONDS
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class ExportTaskOwnerTests(unittest.TestCase):
@@ -67,7 +68,7 @@ class ExportTaskOwnerTests(unittest.TestCase):
                 entered.set()
                 self.assertTrue(release.wait(5))
                 return result
-            with patch.object(editor, 'project_manager', manager), \
+            with patch_family(get_editor_family(), 'project_manager', manager), \
                     patch.object(export_quality, 'get_admitted_export_report', side_effect=held_admission):
                 worker = threading.Thread(target=lambda: responses.append(client.post('/api/merge_m4b', json={})))
                 worker.start()
@@ -105,7 +106,7 @@ class ExportTaskOwnerTests(unittest.TestCase):
                     def __exit__(self, *args):
                         mutex.release()
                 with patch.dict(editor.process_state, {task: state}), \
-                        patch.object(editor, '_gpu_lock', ObservedMutex()):
+                        patch_family(get_editor_family(), '_gpu_lock', ObservedMutex()):
                     with mutex:
                         worker = threading.Thread(target=lambda: outcomes.append(asyncio.run(callback())))
                         worker.start()
@@ -151,7 +152,7 @@ class ExportTaskOwnerTests(unittest.TestCase):
                         await cancellation
                 try:
                     with patch.dict(editor.process_state, {task: state}), \
-                            patch.object(editor, '_gpu_lock', ObservedMutex()):
+                            patch_family(get_editor_family(), '_gpu_lock', ObservedMutex()):
                         asyncio.run(exercise())
                 finally:
                     release.set()

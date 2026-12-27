@@ -7,12 +7,13 @@ import unittest
 from unittest.mock import patch
 from routers import editor
 from tests.frontend_source import build_frontend_js_dir
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 SOURCE = (build_frontend_js_dir() / 'app-core.js')
 
 
 class ChapterExportEmptyUiTests(unittest.TestCase):
     def test_native_empty_receipt_and_empty_renderer_remove_stale_downloads(self):
-        with tempfile.TemporaryDirectory() as root, patch.object(editor, '_chapter_export_dir', return_value=root):
+        with tempfile.TemporaryDirectory() as root, patch_family(get_editor_family(), '_chapter_export_dir', return_value=root):
             receipt = editor._get_chapter_export_listing()
             self.assertEqual(receipt['chapters'], [])
             self.assertEqual(list(Path(root).iterdir()), [])

@@ -27,6 +27,7 @@ from tests.property_rules_state_harness import IsolatedAppSession, write_tiny_wa
 from tests.test_issue_3942_stuck_chunk_restore import _HELPER, _publish_proven_row
 from utils import atomic_json_write, file_lock
 from voice_manifest import get_adapter_asset_snapshot
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class RenderRecoveryTests(unittest.TestCase):
@@ -931,7 +932,7 @@ class RenderRecoveryTests(unittest.TestCase):
                     else:
                         for key, value in (("DATA_DIR", str(self.root)), ("project_manager", self.manager),
                                            ("SCRIPT_PATH", str(self.root / "annotated_script.json"))):
-                            stack.enter_context(patch.object(editor, key, value))
+                            stack.enter_context(patch_family(get_editor_family(), key, value))
                         self.assertEqual(1, editor._apply_audio_cancel()["reset_chunks"])
                     self.assertEqual("pending", ProjectManager(str(self.root)).load_chunks()[0]["status"])
 

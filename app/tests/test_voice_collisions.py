@@ -16,6 +16,8 @@ import re
 import sys
 import tempfile
 from types import SimpleNamespace
+from contextlib import ExitStack
+from tests.refactor_patch_helpers import patch_target
 import unittest
 from unittest.mock import patch
 
@@ -440,10 +442,10 @@ class RouteCase(unittest.TestCase):
         self.addCleanup(self.release_claims)
 
     def replace(self, owner, **values):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
         for name, value in values.items():
-            context = patch.object(owner, name, value)
-            context.start()
-            self.addCleanup(context.stop)
+            stack.enter_context(patch_target(owner, name, value))
 
     def release_claims(self):
         for name, claim in list(core._task_claims.items()):

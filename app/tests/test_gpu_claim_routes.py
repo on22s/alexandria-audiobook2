@@ -18,6 +18,7 @@ from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests.test_support import use_private_cpu_fixture_lock
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class _IsolatedDataDirTestCase(unittest.TestCase):
@@ -113,8 +114,8 @@ class GpuClaimRouteTests(_IsolatedDataDirTestCase):
         project.delete_chunk.return_value = (snapshot[0], [], editor.get_snapshot_digest(snapshot))
         with patch.object(core, "process_state", state), \
              patch.object(core, "llm_is_on_this_gpu", return_value=True), \
-             patch.object(editor, "process_state", state), \
-             patch.object(editor, "project_manager", project), \
+             patch_family(get_editor_family(), "process_state", state), \
+             patch_family(get_editor_family(), "project_manager", project), \
              patch.object(editor, "apply_chunk_update", side_effect=lambda index, updates, *_: project.update_chunk(index, updates)), \
              patch.object(editor, "apply_chunk_restore", side_effect=lambda request: project.restore_chunk(request.at_index, request.chunk)):
 
@@ -394,13 +395,13 @@ class SingleChunkTaskReportingTests(_IsolatedDataDirTestCase):
                 destination.write_bytes(Path(temp_path).read_bytes())
                 return str(destination.relative_to(root))
             with patch.object(core,'process_state',state), \
-                 patch.object(editor,'process_state',state), \
+                 patch_family(get_editor_family(),'process_state',state), \
                  patch_family(SCRIPT_ROUTER_FAMILY,'process_state',state), \
                  patch.object(core,'llm_is_on_this_gpu',return_value=True), \
                  patch.object(core,'acquire_gpu_lock',return_value=None), \
                  patch.object(core,'_gpu_leases',{}), \
                  patch_family(SCRIPT_ROUTER_FAMILY,'read_manual_pending',return_value=None), \
-                 patch.object(editor,'project_manager',manager), \
+                 patch_family(get_editor_family(),'project_manager',manager), \
                  patch.object(manager,'_export_chunk_audio',side_effect=export), \
                  TestClient(api) as client:
                 started = time.time()
@@ -459,12 +460,12 @@ class SingleChunkTaskReportingTests(_IsolatedDataDirTestCase):
         manager.generate_chunk_audio.side_effect = RuntimeError('chunk store unavailable')
         api = FastAPI();api.include_router(editor.router);api.include_router(script.router)
         with patch.object(core,'process_state',state), \
-             patch.object(editor,'process_state',state), \
+             patch_family(get_editor_family(),'process_state',state), \
              patch_family(SCRIPT_ROUTER_FAMILY,'process_state',state), \
              patch.object(core,'llm_is_on_this_gpu',return_value=True), \
              patch.object(core,'acquire_gpu_lock',return_value=None), \
              patch.object(core,'_gpu_leases',{}), \
-             patch.object(editor,'project_manager',manager),TestClient(api) as client:
+             patch_family(get_editor_family(),'project_manager',manager),TestClient(api) as client:
             response = client.post('/api/chunks/0/generate')
             self.assertEqual(200,response.status_code,response.text)
             result = client.get('/api/status/audio').json()
@@ -531,12 +532,12 @@ class NonGpuTaskReservationTests(_IsolatedDataDirTestCase):
         app.include_router(editor.router)
         handle = object()
         with patch.object(core, 'process_state', state), \
-             patch.object(editor, 'process_state', state), \
+             patch_family(get_editor_family(), 'process_state', state), \
              patch.object(core, '_gpu_leases', leases), \
              patch.object(core, 'llm_is_on_this_gpu', return_value=True), \
              patch.object(core, 'acquire_gpu_lock', return_value=handle) as acquire, \
              patch.object(core, 'release_gpu_lock') as release, \
-             patch.object(editor, 'load_app_config', return_value={}), \
+             patch_family(get_editor_family(), 'load_app_config', return_value={}), \
              patch.object(editor, '_load_voicelab_config', return_value={}), \
              patch.object(voice_drift, 'get_speaker_model_python', return_value=None), \
              patch.object(BackgroundTasks, 'add_task') as dispatch, TestClient(app) as client:

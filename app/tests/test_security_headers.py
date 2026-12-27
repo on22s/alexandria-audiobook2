@@ -15,6 +15,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 import app as app_module
 import routers.editor as editor
 import routers.system as system
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 HEADER_NAMES = (
     "x-content-type-options",
@@ -58,7 +59,7 @@ class SecurityHeadersTests(unittest.TestCase):
 
     def test_editor_error_response_keeps_nosniff_through_the_middleware(self):
         """The editor's explicit nosniff may be removed: the middleware supplies it."""
-        with tempfile.TemporaryDirectory() as root, patch.object(editor, "DATA_DIR", root):
+        with tempfile.TemporaryDirectory() as root, patch_family(get_editor_family(), "DATA_DIR", root):
             response = self.client.get("/api/m4b_cover/preview", params={
                 "expected_book_token": "0" * 64,
                 "sha256": "1" * 64,
@@ -70,7 +71,7 @@ class SecurityHeadersTests(unittest.TestCase):
     def test_editor_success_response_keeps_nosniff_through_the_middleware(self):
         raw = b"\x89PNG\r\n\x1a\nfixture cover bytes"
         params = {"expected_book_token": "0" * 64, "sha256": "1" * 64}
-        with patch.object(editor, "_get_uploaded_cover_preview_sync", return_value=(raw, "image/png")):
+        with patch_family(get_editor_family(), "_get_uploaded_cover_preview_sync", return_value=(raw, "image/png")):
             response = self.client.get("/api/m4b_cover/preview", params=params)
         self.assertEqual(200, response.status_code, response.text)
         self.assertEqual(raw, response.content)

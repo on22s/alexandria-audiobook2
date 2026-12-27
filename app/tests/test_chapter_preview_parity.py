@@ -7,6 +7,7 @@ from routers import editor
 from tests import test_export_task_results as export_native
 from tests.test_chapter_export import _project
 from tests import test_training_ui_contract as training_ui
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class ChapterPreviewParityTests(unittest.TestCase):
@@ -19,7 +20,7 @@ class ChapterPreviewParityTests(unittest.TestCase):
                 row.update(id=index,uid=f'c{index}',status='done')
             pm.save_chunks(chunks)
             source=Path(root,'script.json');voices=Path(root,'voice_config.json');source.write_text(json.dumps([{'speaker':'NARRATOR'},{'speaker':'MIA'}]));voices.write_text(json.dumps({'NARRATOR':{'ready':False},'MIA':{'ready':True}}))
-            with patch.object(editor,'SCRIPT_PATH',str(source)),patch.object(editor,'project_manager',pm):
+            with patch_family(get_editor_family(),'SCRIPT_PATH',str(source)),patch_family(get_editor_family(),'project_manager',pm):
                 before={p.name:p.read_bytes() for p in (source,voices)}
                 preview=client.get('/api/export_chapters/preview',params={'format':'wav','require_ready':True});export=client.post('/api/export_chapters',json={'format':'wav','require_ready':True})
                 self.assertEqual(409,preview.status_code);self.assertEqual(preview.json(),export.json());self.assertEqual(['NARRATOR'],preview.json()['detail']['speakers']);self.assertFalse(states['chapter_export']['running']);self.assertEqual(before,{p.name:p.read_bytes() for p in (source,voices)})

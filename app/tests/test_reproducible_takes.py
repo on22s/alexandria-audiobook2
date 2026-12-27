@@ -8,6 +8,7 @@ from unittest import mock
 
 import project
 import tts
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class ChunkSeedTests(unittest.TestCase):
@@ -152,8 +153,8 @@ class ProjectReproducibleTakeTests(unittest.TestCase):
         manager._load_tts_config = lambda: {'reproducible_takes':True}
         api = FastAPI();api.include_router(editor.router)
         seeds = []
-        with use_private_cpu_fixture_lock(), mock.patch.object(editor,'project_manager',manager), \
-             mock.patch.object(editor,'SCRIPT_PATH',str(Path(self.tempdir.name,'annotated_script.json'))), \
+        with use_private_cpu_fixture_lock(), patch_family(get_editor_family(),'project_manager',manager), \
+             patch_family(get_editor_family(),'SCRIPT_PATH',str(Path(self.tempdir.name,'annotated_script.json'))), \
              TestClient(api) as client:
             for take in (0,1,1):
                 snapshot = client.get('/api/chunks/status').json()

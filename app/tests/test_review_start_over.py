@@ -15,6 +15,7 @@ from completed_review_receipt import get_review_progress_paths, get_review_recei
 from tests import test_llm_review_regressions as fixtures
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 REQUIRE_PUBLISHED_SCRIPT = script._require_published_script
 
@@ -193,8 +194,8 @@ class ReviewStartOverTests(unittest.TestCase):
         saved_checkpoint = Path(get_review_progress_paths(str(saved / 'saved.json'))[0])
         saved_checkpoint.write_text('{"completed_batches": 1}')
         self.checkpoint.write_text('{"completed_batches": 1}')
-        with patch.object(editor, 'SCRIPT_PATH', str(self.path)), \
-             patch.object(editor, 'SCRIPTS_DIR', str(saved)):
+        with patch_family(get_editor_family(), 'SCRIPT_PATH', str(self.path)), \
+             patch_family(get_editor_family(), 'SCRIPTS_DIR', str(saved)):
             self.assertCountEqual(['(active script)', 'saved'],
                                   [row['book'] for row in editor._get_review_checkpoint_rows()])
             response = self.post()

@@ -7,6 +7,7 @@ encodes the requested voice. No real model, GPU, or app data is involved.
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 import unittest
 from unittest.mock import patch
 
@@ -2070,9 +2071,8 @@ class NarratorEnsembleMemberTests(unittest.TestCase):
                      'uid': 'a', 'narrator_gender': 'male'}]
             Path(manager.voice_config_path).write_text(json.dumps(voices))
             (root / 'annotated_script.json').write_text(json.dumps(rows))
-            with patch.multiple(editor_routes,
-                                SCRIPT_PATH=str(root / 'annotated_script.json'),
-                                DATA_DIR=str(root)):
+            with patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+                    patch_family(get_editor_family(), 'DATA_DIR', str(root)):
                 self.assertEqual([], editor_routes.get_unready_export_speakers(rows))
 
     def _fallback_shapes(self):
@@ -2235,9 +2235,8 @@ class NarratorEnsembleMemberTests(unittest.TestCase):
                 Path(manager.voice_config_path).write_text(json.dumps(marked))
                 (root / 'annotated_script.json').write_text(
                     json.dumps([dict(row, speaker=key) for key in marked]))
-                with patch.multiple(editor_routes,
-                                    SCRIPT_PATH=str(root / 'annotated_script.json'),
-                                    DATA_DIR=str(root)):
+                with patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+                        patch_family(get_editor_family(), 'DATA_DIR', str(root)):
                     self.assertEqual([], editor_routes.get_unready_export_speakers(
                         [dict(row, speaker=speaker)]))
                 calls = []

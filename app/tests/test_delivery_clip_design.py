@@ -45,6 +45,8 @@ from tests.voice_route_family import VOICE_ROUTE_MODULES
 from speaker_traits import CHILD_AGE_GROUPS, UNANCHORED_AGES
 from tests.test_delivery_clips import delivery_book
 from tests.test_support import can_symlink, create_test_symlink_or_skip
+from tests.refactor_patch_helpers import get_editor_family, patch_family
+from tests.refactor_patch_helpers import patch_target
 
 
 SEED = 733
@@ -128,7 +130,7 @@ class DesignBook:
                 (pursena_lora_catalog, "VOICE_LIBRARY_PATH", str(self.root / "voice_library.json")),
                 (voice_design, "DESIGNED_VOICES_DIR", str(self.designed)),
                 (voice_design, "DESIGNED_VOICES_MANIFEST", str(self.manifest))):
-            stack.enter_context(patch.object(target, name, value))
+            stack.enter_context(patch_target(target, name, value))
         stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "DESIGNED_VOICES_DIR", str(self.designed)))
         self.engine = RecordingEngine(self.designed / "previews")
         stack.enter_context(patch.object(voice_design.project_manager, "get_engine",
@@ -1438,10 +1440,10 @@ class DesignerLifecycleTests(unittest.TestCase):
             self.assertTrue(other.is_file())
             app = FastAPI(); app.include_router(editor.router)
             app.add_exception_handler(AppError, handle_app_error)
-            with patch.object(editor, "project_manager", book.manager), \
-                    patch.object(editor, "check_global_gpu_lock"), \
-                    patch.object(editor, "load_app_config", return_value={}), \
-                    patch.object(editor, "register_claimed_background_task") as schedule, \
+            with patch_family(get_editor_family(), "project_manager", book.manager), \
+                    patch_family(get_editor_family(), "check_global_gpu_lock"), \
+                    patch_family(get_editor_family(), "load_app_config", return_value={}), \
+                    patch_family(get_editor_family(), "register_claimed_background_task") as schedule, \
                     TestClient(app) as client:
                 response = client.post("/api/generate_batch", json={"indices": [0, 1]})
             self.assertEqual(409, response.status_code, response.text)

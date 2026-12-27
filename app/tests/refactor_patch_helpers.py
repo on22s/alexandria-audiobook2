@@ -35,6 +35,28 @@ def patch_family(family, name, new=DEFAULT, **options):
         yield replacement
 
 
+def get_editor_family():
+    """Return the editor facade and all extracted Ariel modules."""
+    return tuple(import_module(name) for name in (
+        'routers.editor',
+        'ariel_render_errors',
+        'ariel_editor_views',
+        'ariel_export_helpers',
+        'routers.ariel_abs',
+        'routers.ariel_exports',
+        'routers.ariel_readalong',
+        'routers.ariel_batch_audio',
+        'routers.ariel_reports',
+    ))
+
+
+def patch_target(target, name, new=DEFAULT, **options):
+    """Patch a module attribute, or the Ariel family when target is routers.editor."""
+    if isinstance(target, ModuleType) and target.__name__ in ('routers.editor', 'app.routers.editor'):
+        return patch_family(get_editor_family(), name, new, **options)
+    return patch.object(target, name, new, **options)
+
+
 def _get_global_reads(table):
     # A local parameter named like a re-export is not a lookup on the facade.
     for child in table.get_children():

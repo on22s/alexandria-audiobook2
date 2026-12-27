@@ -7,6 +7,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import editor
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class ExportReadinessShapeTests(unittest.TestCase):
@@ -17,9 +18,9 @@ class ExportReadinessShapeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             script, config = Path(root, 'script.json'), Path(root, 'voice_config.json')
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, 'SCRIPT_PATH', str(script)), \
-                 patch.object(editor, 'DATA_DIR', root), \
-                 patch.object(editor, 'schedule_claimed_background_task') as schedule, TestClient(app) as client:
+            with patch_family(get_editor_family(), 'SCRIPT_PATH', str(script)), \
+                 patch_family(get_editor_family(), 'DATA_DIR', root), \
+                 patch_family(get_editor_family(), 'schedule_claimed_background_task') as schedule, TestClient(app) as client:
                 for script_text, config_text in cases:
                     for path, content in ((script, script_text), (config, config_text)):
                         if content is None:
@@ -42,9 +43,9 @@ class ExportReadinessShapeTests(unittest.TestCase):
                                           {'speaker': 'Hero'}, {'speaker': ''}]))
             config.write_text('{"Hero":{"ready":true}}')
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, 'SCRIPT_PATH', str(script)), \
-                 patch.object(editor, 'DATA_DIR', root), \
-                 patch.object(editor, 'schedule_claimed_background_task') as schedule, TestClient(app) as client:
+            with patch_family(get_editor_family(), 'SCRIPT_PATH', str(script)), \
+                 patch_family(get_editor_family(), 'DATA_DIR', root), \
+                 patch_family(get_editor_family(), 'schedule_claimed_background_task') as schedule, TestClient(app) as client:
                 for route in ('/api/merge_m4b', '/api/export_chapters'):
                     response = client.post(route, json={'require_ready': True})
                     self.assertEqual(409, response.status_code, response.text)

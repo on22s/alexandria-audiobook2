@@ -18,6 +18,7 @@ from tests import hypothesis_profile  # noqa: F401 - installs shared profile
 import ghislaine_book_journal
 import ghislaine_book_transaction_recovery
 from tests.refactor_patch_helpers import patch_family
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 def _run_startup(root, *, hooks=None):
@@ -193,8 +194,8 @@ class DamagedActiveJournalStartupTests(unittest.TestCase):
                  patch.object(app_module, "SCRIPTS_DIR", str(root / "scripts")), \
                  patch.object(scripts_library, "DATA_DIR", str(root)), \
                  patch.object(scripts_library, "SCRIPTS_DIR", str(root / "scripts")), \
-                 patch.object(editor, "DATA_DIR", str(root)), \
-                 patch.object(editor, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                 patch_family(get_editor_family(), "DATA_DIR", str(root)), \
+                 patch_family(get_editor_family(), "SCRIPT_PATH", str(root / "annotated_script.json")), \
                  patch.object(voice_library, "VOICE_LIBRARY_PATH", str(root / "voice_library.json")), \
                  TestClient(app_module.app, raise_server_exceptions=False) as client:
                 home = client.get("/")

@@ -20,6 +20,7 @@ import publication_preview
 from tests import test_saved_publication_source as fixtures
 from tests.test_m4b_cover_admission import image_bytes
 from tests.test_upload_publication_source import epub, TEXT
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class PublicationPreviewAPITests(unittest.TestCase):
@@ -40,7 +41,7 @@ class PublicationPreviewAPITests(unittest.TestCase):
             @api.get('/ping')
             async def ping():
                 return {'ok': True}
-            with patch.object(editor, 'DATA_DIR', str(root)), patch.object(
+            with patch_family(get_editor_family(), 'DATA_DIR', str(root)), patch.object(
                     editor.project_manager, 'get_engine', side_effect=AssertionError('Must not construct an engine')):
                 yield root, api
 
@@ -146,8 +147,7 @@ class PublicationPreviewAPITests(unittest.TestCase):
             self.assertEqual(m4b_cover.MAX_COVER_BYTES + 1, cover.stat().st_size)
 
     def test_uploaded_preview_query_is_validated_before_worker(self):
-        with self.fixture() as (_, api), TestClient(api) as client, patch.object(
-                editor, '_get_uploaded_cover_preview_sync', side_effect=AssertionError('Invalid query reached worker')):
+        with self.fixture() as (_, api), TestClient(api) as client, patch_family(get_editor_family(), '_get_uploaded_cover_preview_sync', side_effect=AssertionError('Invalid query reached worker')):
             valid = {'expected_book_token': 'a'*64, 'sha256': 'b'*64}
             for params in ({}, {'sha256': 'b'*64}, {**valid, 'sha256': '../cover'},
                     {**valid, 'expected_book_token': 'A'*64}, {**valid, 'sha256': 'b'*65}):
@@ -312,7 +312,7 @@ class PublicationPreviewAPITests(unittest.TestCase):
                     finally:
                         release.set(); response = await task
                     self.assertEqual(200, response.status_code, response.text)
-            with patch.object(editor, 'get_publication_review', side_effect=paused):
+            with patch_family(get_editor_family(), 'get_publication_review', side_effect=paused):
                 asyncio.run(run())
 
     def test_companion_changed_during_resolution_refuses_the_partially_read_snapshot(self):

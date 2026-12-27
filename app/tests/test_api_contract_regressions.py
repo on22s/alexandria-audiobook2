@@ -21,6 +21,7 @@ import routers.preparer as preparer_router
 import routers.dataset_builder as dataset_builder_router
 import update_api_contract_snapshots as api_contract
 import update_readme_api_reference as readme_api
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class ApiContractTests(unittest.TestCase):
@@ -182,7 +183,7 @@ class ApiContractTests(unittest.TestCase):
             return response, first_background, raised.exception
 
         try:
-            with patch.object(editor_router, "load_app_config", return_value={}), \
+            with patch_family(get_editor_family(), "load_app_config", return_value={}), \
                     patch.object(editor_router.voice_drift, "get_drift_threshold", return_value=0.5), \
                     patch.object(editor_router.voice_drift, "get_speaker_model_python", return_value=None), \
                     patch.object(editor_router, "_load_voicelab_config", return_value={}):

@@ -11,6 +11,7 @@ import zipfile
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import editor
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class EditorZipServiceTests(unittest.TestCase):
@@ -51,10 +52,10 @@ class EditorZipServiceTests(unittest.TestCase):
                 calls.append((filename, response.path))
                 return response
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, 'DATA_DIR', str(root)), \
-                 patch.object(editor, 'AUDIOBOOK_PATH', str(audio)), \
-                 patch.object(editor, 'M4B_PATH', str(m4b)), \
-                 patch.object(editor, 'build_zip_download', side_effect=build), \
+            with patch_family(get_editor_family(), 'DATA_DIR', str(root)), \
+                 patch_family(get_editor_family(), 'AUDIOBOOK_PATH', str(audio)), \
+                 patch_family(get_editor_family(), 'M4B_PATH', str(m4b)), \
+                 patch_family(get_editor_family(), 'build_zip_download', side_effect=build), \
                  patch.object(builtins, 'open', side_effect=open_source), \
                  patch.object(export_file_io, 'open_export_reader', side_effect=pinned_source), \
                  TestClient(app) as client:
@@ -76,7 +77,7 @@ class EditorZipServiceTests(unittest.TestCase):
             root = Path(root)
             foreign = root / '.alexandria-export-foreign.zip'; foreign.write_bytes(b'keep')
             source = root / 'source.mp3'; source.write_bytes(b'audio')
-            with patch.object(editor, 'DATA_DIR', str(root)), \
+            with patch_family(get_editor_family(), 'DATA_DIR', str(root)), \
                  patch.object(editor.shutil, 'copyfileobj', side_effect=OSError('fixture failed source read')):
                 with self.assertRaisesRegex(OSError, 'fixture failed'):
                     editor.build_zip_download([(str(source), source.name)], 'export.zip')

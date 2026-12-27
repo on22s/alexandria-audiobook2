@@ -11,6 +11,7 @@ from editor_word_timing import publish_word_timing, get_cached_word_timing, get_
 from project import ProjectManager
 from word_timing import get_validated_word_spans, render_word_timing, run_timing_command
 import pronunciation
+from tests.refactor_patch_helpers import patch_target
 
 
 class WordTimingTests(unittest.TestCase):
@@ -180,7 +181,7 @@ class WordTimingTests(unittest.TestCase):
                     (editor, 'project_manager', self.pm),
                     (editor, 'SCRIPT_PATH', str(self.root / 'annotated_script.json')),
                 ]:
-                    stack.enter_context(patch.object(module, name, value))
+                    stack.enter_context(patch_target(module, name, value))
                 stack.enter_context(patch('whisper_cpp_runtime.get_whisper_cpp_runtime', return_value={**self.runtime, 'available': True}))
                 def render(*args):
                     self.assertTrue(state['word_timing']['running'])
@@ -350,7 +351,7 @@ class WordTimingTests(unittest.TestCase):
                     (core, '_task_claims', {}), (core, '_gpu_leases', {}),
                     (editor, 'project_manager', self.pm),
                     (editor, 'SCRIPT_PATH', str(self.root / 'annotated_script.json'))]:
-                    stack.enter_context(patch.object(module, name, value))
+                    stack.enter_context(patch_target(module, name, value))
                 stack.enter_context(patch('whisper_cpp_runtime.get_whisper_cpp_runtime',
                     return_value={**self.runtime, 'available': True}))
                 def render(*args):

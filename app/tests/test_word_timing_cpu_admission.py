@@ -13,6 +13,7 @@ import core
 from routers import editor
 from tests import test_word_timing as fixtures
 import word_timing
+from tests.refactor_patch_helpers import patch_target
 
 
 class WordTimingCPUAdmissionTests(unittest.TestCase):
@@ -80,7 +81,7 @@ class WordTimingCPUAdmissionTests(unittest.TestCase):
                     (core, 'DATA_DIR', str(fixture.root)),
                     (editor, 'project_manager', fixture.pm),
                     (editor, 'SCRIPT_PATH', str(fixture.root / 'annotated_script.json'))):
-                stack.enter_context(patch.object(module, name, value))
+                stack.enter_context(patch_target(module, name, value))
             acquire = stack.enter_context(patch.object(core, 'acquire_gpu_lock', side_effect=AssertionError('CPU timing acquired GPU')))
             stack.enter_context(patch('whisper_cpp_runtime.get_whisper_cpp_runtime', return_value={**fixture.runtime, 'available': True}))
             stack.enter_context(patch('editor_word_timing.render_word_timing', side_effect=render))
