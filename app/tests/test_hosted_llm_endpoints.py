@@ -14,6 +14,10 @@ from openai import OpenAI
 import core
 import llm_provider
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 
 
 class HostedLlmEndpointTests(unittest.TestCase):
@@ -42,7 +46,7 @@ class HostedLlmEndpointTests(unittest.TestCase):
                     with patch.object(llm_provider,'OpenAI',side_effect=make_sdk), \
                          patch.object(core,'_load_llm_config',return_value=profile), \
                          patch.object(core,'_llm_client_cache',{}), \
-                         patch.object(system,'CONFIG_PATH',str(Path(directory,'config.json'))), \
+                         patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH',str(Path(directory,'config.json'))), \
                          patch.object(system.project_manager,'invalidate_config_cache'), \
                          patch.object(system.project_manager,'engine',None), \
                          patch.object(system,'claim_gpu_task',return_value='fixture-owner'), \

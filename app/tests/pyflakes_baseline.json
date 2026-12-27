@@ -68,8 +68,6 @@
   "app/routers/sound_design.py: 'sound_design_approval.MAX_APPROVAL_BYTES' imported but unused": 1,
   "app/routers/speaker_review.py: 'speaker_review.validate_entries' imported but unused": 1,
   "app/routers/system.py: 'lmstudio_settings.get_lmstudio_status' imported but unused": 1,
-  "app/routers/system.py: 'synthesis_settings.get_enabled_synthesis_recovery_settings' imported but unused": 1,
-  "app/routers/system.py: 'urllib.parse.urlparse' imported but unused": 1,
   "app/routers/system.py: local variable 'state' is assigned to but never used": 1,
   "app/routers/voice_design.py: 'core.process_state' imported but unused": 1,
   "app/routers/voicelab.py: 'core.claim_gpu_task' imported but unused": 1,

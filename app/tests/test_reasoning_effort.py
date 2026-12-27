@@ -16,6 +16,7 @@ from experiments import lora_serving_eval as serving
 from generate_script import LLMGenParams, call_llm_for_entries
 import llm_provider
 from routers import system
+import julie_llm_diagnostics
 from tests import test_llm_profile_requests_js as setup
 from tests.test_llm_provider import iter_ambiguous_effort_errors
 
@@ -104,7 +105,7 @@ assert.match(element('llm-test-result').innerHTML,/error.llm.effort_levels high,
                         api_key="fixture", http_client=transport)), \
                     patch.object(system, "claim_gpu_task", return_value="claim"), \
                     patch.object(system, "release_gpu_task_claim") as release, \
-                    patch.object(system, "_log_llm_failure", return_value="log"), \
+                    patch.object(julie_llm_diagnostics, "_log_llm_failure", return_value="log"), \
                     patch("time.sleep"):
                 result = http.post("/api/llm/test", json={**PROFILE, "reasoning_effort": effort}).json()
                 self.assertEqual([effort], calls)

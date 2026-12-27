@@ -13,6 +13,10 @@ from fastapi.testclient import TestClient
 
 import device_utils
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 
 
 def get_torch_fixture(cuda=False, mps=False):
@@ -23,13 +27,13 @@ def get_torch_fixture(cuda=False, mps=False):
 class SystemGpuAvailabilityTests(unittest.TestCase):
     def get_status(self, torch, *, physical=True, memory=None, http=False):
         with ExitStack() as stack:
-            stack.enter_context(patch.object(system, '_get_torch', return_value=torch))
+            stack.enter_context(patch_family((system, julie_gpu_stats), '_get_torch', return_value=torch))
             stack.enter_context(patch.object(system, 'get_gpu_stats', return_value=memory))
             stack.enter_context(patch.object(system, 'check_disk_space', return_value=(True, 100.0)))
             stack.enter_context(patch.object(system, 'get_runtime_info', return_value={}))
             hardware = stack.enter_context(patch.object(system, 'system_has_gpu',
                 return_value=(physical, 'Synthetic GPU' if physical else None)))
-            stack.enter_context(patch.object(system, 'run_rocm_smi_json',
+            stack.enter_context(patch_family((system, julie_gpu_stats), 'run_rocm_smi_json',
                 side_effect=AssertionError('No extra memory/name probe expected')))
             if http:
                 app = FastAPI()
@@ -90,8 +94,8 @@ class SystemGpuAvailabilityTests(unittest.TestCase):
     def test_mps_and_explicit_cpu_memory_remain_unknown_without_a_probe(self):
         for device in ('mps', 'cpu'):
             with self.subTest(device=device), \
-                 patch.object(system, 'load_app_config', return_value={'tts': {'device': device}}), \
-                 patch.object(system, '_get_torch', side_effect=AssertionError('No CUDA memory on MPS/CPU')):
+                 patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'load_app_config', return_value={'tts': {'device': device}}), \
+                 patch_family((system, julie_gpu_stats), '_get_torch', side_effect=AssertionError('No CUDA memory on MPS/CPU')):
                 self.assertIsNone(system.get_gpu_stats())
 
     def test_explicit_device_selection_still_needs_no_torch_import(self):

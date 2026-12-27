@@ -23,6 +23,10 @@ from fastapi.testclient import TestClient
 
 import lmstudio_settings
 from routers import system, voicelab
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 
 HOSTED = "https://api.example.com/v1"
 LOOPBACK = "http://localhost:11434/v1"
@@ -40,7 +44,7 @@ class RemoteWarningConfigTests(unittest.TestCase):
             path.write_text(json.dumps(document), encoding="utf-8")
             application = FastAPI()
             application.include_router(system.router)
-            with patch.object(system, "CONFIG_PATH", str(path)), \
+            with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", str(path)), \
                     patch.object(system, "DATA_DIR", tmp), \
                     patch.object(system, "project_manager", Mock()), \
                     TestClient(application) as client:

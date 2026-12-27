@@ -9,6 +9,10 @@ from unittest.mock import patch
 import llm_bench
 import llm_provider
 import routers.system as system_module
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 from config_settings import AppConfig, LLMConfig
 from lmstudio_settings import (get_active_llm_config, get_failover_llm_config,
                                get_saved_llm_profile, is_profile_configured)
@@ -73,7 +77,7 @@ class SetupSaveConcurrencyCacheTests(unittest.TestCase):
 
     def _save(self, tmp, payload):
         path = os.path.join(tmp, "config.json")
-        with patch.object(system_module, "CONFIG_PATH", path), \
+        with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
              patch.object(system_module.project_manager, "invalidate_config_cache"), \
              patch.object(system_module.project_manager, "engine", None):
             asyncio.run(system_module.save_config(AppConfig.model_validate(payload)))
@@ -157,7 +161,7 @@ def _load_config(path):
 
 def _save_payload(tmp, payload):
     path = os.path.join(tmp, "config.json")
-    with patch.object(system_module, "CONFIG_PATH", path), \
+    with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path), \
          patch.object(system_module.project_manager, "invalidate_config_cache"), \
          patch.object(system_module.project_manager, "engine", None):
         asyncio.run(system_module.save_config(AppConfig.model_validate(payload)))
@@ -166,7 +170,7 @@ def _save_payload(tmp, payload):
 
 def _get_document(tmp):
     path = os.path.join(tmp, "config.json")
-    with patch.object(system_module, "CONFIG_PATH", path):
+    with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", path):
         return asyncio.run(system_module.get_config())
 
 
@@ -475,7 +479,7 @@ class PreviewRetentionTests(unittest.TestCase):
                                "llm_local": dict(ACTIVE, **entry), "tts": {"mode": "local"},
                                "generation": {}})
             unchanged = _get_document(tmp)
-            with patch.object(system_module, "CONFIG_PATH", os.path.join(tmp, "config.json")):
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", os.path.join(tmp, "config.json")):
                 preview = asyncio.run(system_module.preview_config(unchanged))
             self.assertEqual([], [r for r in preview["changes"] if "concurrency" in r["path"]])
             saved = _save_payload(tmp, unchanged)
@@ -484,7 +488,7 @@ class PreviewRetentionTests(unittest.TestCase):
 
             changed = _get_document(tmp)
             changed["llm_local"]["reasoning_effort"] = "high"
-            with patch.object(system_module, "CONFIG_PATH", os.path.join(tmp, "config.json")):
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", os.path.join(tmp, "config.json")):
                 preview_changed = asyncio.run(system_module.preview_config(changed))
             saved_changed = _save_payload(tmp, changed)
             self.assertEqual([], [key for key in entry if key in saved_changed["llm_local"]])

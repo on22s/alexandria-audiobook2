@@ -19,6 +19,7 @@ import core
 import review_startup
 from project import ProjectManager
 from routers import lora, system
+import julie_llm_diagnostics
 
 
 PRIVATE = 'SECRET_TOKEN_968314 SYNTHETIC_PRIVATE_BOOK_TEXT'
@@ -165,7 +166,7 @@ assert os.environ['ALEXANDRIA_AUTH_PASSWORD'] not in fallback.getvalue()
         self.assertIs(original_error, raised.exception)
 
     def test_legacy_llm_helper_omits_non_exception_error_values(self):
-        with patch.object(system, 'API_LOG_DIR', str(self.root)):
+        with patch.object(julie_llm_diagnostics, 'API_LOG_DIR', str(self.root)):
             path = system._log_llm_failure('test', PRIVATE)
         record = self.assert_record('llm_test_failed')
         self.assertNotIn('error_type', record)
@@ -185,7 +186,7 @@ assert os.environ['ALEXANDRIA_AUTH_PASSWORD'] not in fallback.getvalue()
                 return error
 
         resource = 'https://synthetic-tenant-4c1d9e2a.thundercompute.net/v1'
-        with patch.object(system, 'API_LOG_DIR', str(self.root)):
+        with patch.object(julie_llm_diagnostics, 'API_LOG_DIR', str(self.root)):
             path = system._log_llm_failure('test', build_error(), operation='models', resource=resource)
         record = self.assert_record('llm_test_failed', 'CodedError', resource)
         self.assertEqual('models', record['operation'])
@@ -200,7 +201,7 @@ assert os.environ['ALEXANDRIA_AUTH_PASSWORD'] not in fallback.getvalue()
             self.assertNotIn(PRIVATE, text)
             self.assertIn('llm_test_failed', text)
             self.assertIn(expected_hash, text)
-        with patch.object(system, 'API_LOG_DIR', str(self.root)):
+        with patch.object(julie_llm_diagnostics, 'API_LOG_DIR', str(self.root)):
             system._log_llm_failure('optimize', build_error(), operation='reload', resource='synthetic')
         self.assertTrue(self.assert_record('llm_optimize_failed', 'CodedError')['traceback'])
 
@@ -263,7 +264,7 @@ assert os.environ['ALEXANDRIA_AUTH_PASSWORD'] not in fallback.getvalue()
 
     def test_legacy_llm_failure_uses_safe_bounded_files_and_keeps_response(self):
         client = SimpleNamespace(models=SimpleNamespace(list=Mock(side_effect=RuntimeError(PRIVATE))))
-        with patch.object(system, 'API_LOG_DIR', str(self.root)), patch('llm_provider.make_llm_client', return_value=client), patch.object(system, '_validate_local_llm_base_url'), patch.object(review_startup, 'MAX_BYTES', 1800):
+        with patch.object(julie_llm_diagnostics, 'API_LOG_DIR', str(self.root)), patch('llm_provider.make_llm_client', return_value=client), patch.object(julie_llm_diagnostics, '_validate_local_llm_base_url'), patch.object(review_startup, 'MAX_BYTES', 1800):
             for _index in range(40):
                 response = system._run_llm_test({'base_url': 'http://localhost/' + PRIVATE, 'api_key': PRIVATE})
                 self.assertEqual(False, response['ok'])
@@ -318,7 +319,7 @@ assert os.environ['ALEXANDRIA_AUTH_PASSWORD'] not in fallback.getvalue()
         client = SimpleNamespace(
             models=SimpleNamespace(list=lambda: SimpleNamespace(data=[SimpleNamespace(id=PRIVATE)])),
             chat=SimpleNamespace(completions=SimpleNamespace(create=Mock(side_effect=ValueError(PRIVATE)))))
-        with patch.object(system, 'API_LOG_DIR', str(self.root)), patch('llm_provider.make_llm_client', return_value=client), patch.object(system, '_validate_local_llm_base_url'):
+        with patch.object(julie_llm_diagnostics, 'API_LOG_DIR', str(self.root)), patch('llm_provider.make_llm_client', return_value=client), patch.object(julie_llm_diagnostics, '_validate_local_llm_base_url'):
             response = system._run_llm_test({'base_url': PRIVATE, 'model_name': PRIVATE, 'api_key': PRIVATE})
         self.assertEqual({'ok': False, 'step': 'completion',
                           'error': 'The test request did not complete. Check the endpoint and model, then try again.',
@@ -331,7 +332,7 @@ assert os.environ['ALEXANDRIA_AUTH_PASSWORD'] not in fallback.getvalue()
     def test_optimize_legacy_evidence_rotates_without_touching_old_private_files(self):
         old = self.root / 'llm_optimize_20000101_000000_000001.log'
         old.write_text(PRIVATE, encoding='utf-8')
-        with patch.object(system, 'API_LOG_DIR', str(self.root)), patch.object(review_startup, 'MAX_BYTES', 900):
+        with patch.object(julie_llm_diagnostics, 'API_LOG_DIR', str(self.root)), patch.object(review_startup, 'MAX_BYTES', 900):
             for _index in range(40):
                 path = system._log_llm_failure('optimize', operation='reload', resource=PRIVATE)
                 self.assertTrue(Path(path).is_file())

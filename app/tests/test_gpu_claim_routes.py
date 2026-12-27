@@ -10,6 +10,10 @@ from unittest.mock import call, patch
 from fastapi import HTTPException
 import core
 from routers import system, voices, editor
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import use_private_cpu_fixture_lock
 
 
@@ -141,7 +145,7 @@ class GpuClaimRouteTests(_IsolatedDataDirTestCase):
              patch.object(voices, "process_state", state), \
              patch.object(system, "process_state", state), \
              patch.object(core, "llm_is_on_this_gpu", return_value=True), \
-             patch.object(system, "load_app_config", return_value={
+             patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), "load_app_config", return_value={
                  "llm": {"model_name": "test", "base_url": "http://localhost:1234/v1"}}), \
              patch.object(system, "apply_lmstudio_settings", return_value=(True, "ok")) as optimize, \
              patch.object(system, "get_lmstudio_status", return_value={"loaded": True}), \

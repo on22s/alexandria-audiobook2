@@ -5,13 +5,17 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 
 
 class ModelListEndpointPolicyTests(unittest.TestCase):
     def test_untrusted_urls_reject_before_client_or_saved_secret_lookup(self):
         app=FastAPI();app.include_router(system.router)
         with patch('llm_provider.make_llm_client') as make, \
-             patch.object(system,'load_app_config') as load, TestClient(app) as client:
+             patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'load_app_config') as load, TestClient(app) as client:
             for url in ('http://169.254.169.254/latest/meta-data', 'http://192.168.1.5:8080',
                         'https://untrusted.example/v1', 'http://localhost.untrusted.example',
                         'https://thundercompute.net.untrusted.example'):

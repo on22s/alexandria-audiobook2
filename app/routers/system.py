@@ -1,32 +1,24 @@
 import asyncio
-import copy
 import hashlib
 import json
-import logging
-import math
 import os
 import threading
-import time
 import file_access
 from json_depth import CONFIG_MAX_JSON_DEPTH, load_bounded, loads_bounded
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from typing import Any, Optional
 from core import (
     BoundedJSONRoute,
     AppError,
     get_task_lifecycle,
-    API_LOG_DIR,
     CONFIG_PATH,
     DATA_DIR,
     ETA_TASKS,
-    LLMConfigError,
     ROOT_DIR,
     RUN_HISTORY_DIR,
     STATIC_DIR,
     _compute_eta,
-    _init_task_log,
     _load_llm_config,
-    _validate_local_llm_base_url,
     pause_resume_supported,
     _warn_corrupted_json,
     check_disk_space,
@@ -51,7 +43,6 @@ from config_settings import (
     PromptConfig,
     PromptVariant,
     TTSConfig,
-    backup_damaged_app_config,
     load_app_config,
     load_app_config_result,
 )
@@ -65,10 +56,10 @@ from external_tts_client import (
 from external_tts_capabilities import make_unknown_capability_report, UNAVAILABLE_ERROR
 from default_prompts import load_default_prompts, load_instruct_prompts, load_segment_prompts
 from llm_provider import get_effective_authorization, resolve_probe_api_key
-from device_utils import get_available_gpu_device, normalize_device
+from device_utils import get_available_gpu_device
 from review_prompts import load_review_prompts
 from diagnostics import redact_text
-from review_startup import record_failure, redact_known_tokens
+from review_startup import record_failure
 from persona_prompts import load_persona_prompts
 from lmstudio_settings import (
     get_lmstudio_status,
@@ -76,17 +67,14 @@ from lmstudio_settings import (
     is_remote_llm,
     get_failover_llm_config,
     apply_remote_lmstudio_settings,
-    is_local_llm_endpoint,
     get_active_llm_config,
     get_current_status,
     is_active_llm_remote,
-    get_document_with_retained_cache,
     is_billed_http_profile,
     get_hydrated_profile_source,
     BENCHMARK_CACHE_KEYS,
-    get_settings_failure_category,
 )
-from utils import atomic_json_write, file_lock, run_rocm_smi_json, system_has_gpu
+from utils import file_lock, run_rocm_smi_json, system_has_gpu
 from run_history import get_run, list_runs
 from runtime_info import get_runtime_info
 from book_state_transaction import allow_damaged_export_records, ensure_book_state
@@ -104,8 +92,6 @@ from julie_config_secrets import (
     _redact_config_secrets,
     _resolve_redacted_api_key,
     _resolve_redacted_provider_headers,
-    _restore_provider_headers,
-    _restore_redacted_secrets,
     get_api_key_endpoint,
     get_config_local_profile,
     get_config_to_save,
@@ -128,7 +114,6 @@ from julie_config_validation import (
     validate_submitted_raw_sections,
 )
 from julie_llm_diagnostics import (
-    _OPTIMIZE_STDERR_MAX_CHARS,
     _get_reload_failure,
     _log_llm_failure,
     _run_llm_test,
@@ -136,36 +121,13 @@ from julie_llm_diagnostics import (
 )
 from julie_gpu_stats import (
     _get_torch,
-    _gpu_stats_cache,
-    _gpu_stats_via_rocm_smi,
     get_gpu_stats,
     logger,
 )
 
 __all__ = [
-    "API_LOG_DIR",
-    "LLMConfigError",
-    "_OPTIMIZE_STDERR_MAX_CHARS",
-    "_gpu_stats_cache",
-    "_gpu_stats_via_rocm_smi",
-    "_init_task_log",
-    "_restore_provider_headers",
-    "_restore_redacted_secrets",
-    "_validate_local_llm_base_url",
-    "atomic_json_write",
-    "backup_damaged_app_config",
-    "contextmanager",
-    "copy",
-    "get_document_with_retained_cache",
     "get_lmstudio_status",
-    "get_settings_failure_category",
-    "is_local_llm_endpoint",
     "keep_unsent_fields",
-    "logging",
-    "math",
-    "normalize_device",
-    "redact_known_tokens",
-    "time",
 ]
 
 

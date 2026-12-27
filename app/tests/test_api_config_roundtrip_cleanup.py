@@ -10,6 +10,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from config_settings import AppConfig, GenerationConfig, LLMConfig, PromptConfig, TTSConfig
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 from tests import test_api
 
 FUNCTIONS = ('test_save_config_roundtrip', 'test_save_pause_config_roundtrip',
@@ -34,7 +38,7 @@ class APIConfigRoundtripCleanupTests(unittest.TestCase):
             if not absent:
                 path.write_text(json.dumps(seed if raw is None else raw))
             application = FastAPI(); application.include_router(system.router)
-            with patch.object(system, 'CONFIG_PATH', str(path)), patch.object(system, 'DATA_DIR', tmp), \
+            with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', str(path)), patch.object(system, 'DATA_DIR', tmp), \
                     patch.object(system, 'project_manager', Mock()), patch.object(system, 'claim_gpu_task') as claim, \
                     patch('llm_provider.make_llm_client') as provider, TestClient(application) as client:
                 try:

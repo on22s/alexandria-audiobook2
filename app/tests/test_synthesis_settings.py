@@ -29,9 +29,13 @@ class TTSModelDefaultTests(unittest.TestCase):
     def test_fresh_install_engine_uses_the_mode_setup_reports(self):
         import asyncio
         import routers.system as system_module
+        import julie_config_secrets
+        import julie_config_validation
+        import julie_gpu_stats
+        from tests.refactor_patch_helpers import patch_family
         with tempfile.TemporaryDirectory() as tmp:
             missing = str(Path(tmp, 'config.json'))
-            with unittest.mock.patch.object(system_module, 'CONFIG_PATH', missing):
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', missing):
                 shown = asyncio.run(system_module.get_config())['tts']['mode']
             data = load_app_config_result(missing).data
             self.assertEqual({}, data)

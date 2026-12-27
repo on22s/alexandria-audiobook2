@@ -16,6 +16,10 @@ import httpx
 from project import ProjectManager
 import project as project_module
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 from utils import atomic_json_write
 
 
@@ -59,10 +63,13 @@ class ConfigEngineResetTests(unittest.IsolatedAsyncioTestCase):
             self.reset_entered.set()
             original_reset()
 
+        config_ctx = patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats),
+                                  "CONFIG_PATH", str(self.path))
+        config_ctx.__enter__()
+        self.addCleanup(config_ctx.__exit__, None, None, None)
         for patcher in (patch.object(project_module, "TTSEngine", side_effect=construct),
                         patch.object(system, "project_manager", self.manager),
-                        patch.object(system, "CONFIG_PATH", str(self.path)),
-                        patch.object(system, "atomic_json_write", side_effect=write_config),
+                        patch.object(julie_config_validation, "atomic_json_write", side_effect=write_config),
                         patch.object(self.manager, "reset_engine", side_effect=reset)):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -121,7 +128,7 @@ class ConfigEngineResetTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_write_keeps_engine_and_cached_config(self):
         old = self.manager.get_engine()
         cached = self.manager._read_config()
-        with patch.object(system, "atomic_json_write", side_effect=OSError("synthetic write failure")):
+        with patch.object(julie_config_validation, "atomic_json_write", side_effect=OSError("synthetic write failure")):
             with self.assertRaisesRegex(OSError, "synthetic write failure"):
                 await self.client.post("/api/config", json=self.payload("external"))
         self.assertIs(old, self.manager.get_engine())

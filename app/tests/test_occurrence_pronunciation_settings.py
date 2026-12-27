@@ -13,6 +13,10 @@ import core
 from config_settings import AppConfigLoadResult
 from project import get_chunk_generation_inputs
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 from task_ownership import acquire_task_lease, TaskOwnershipBusy
 from tests import test_occurrence_pronunciation_panel as panel_fixtures
 from tests.test_files_in_use import WINDOWS, hold_open, locked_folder
@@ -24,8 +28,10 @@ class OccurrenceSettingsTests(unittest.TestCase):
     def setUp(self):
         panel_fixtures.OccurrencePanelTests.setUp(self)
         self.client.app.include_router(system.router)
-        for obj, name, value in ((system, 'CONFIG_PATH', self.pm.config_path), (system, 'project_manager', self.pm)):
-            active = patch.object(obj, name, value); active.start(); self.addCleanup(active.stop)
+        config_ctx = patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats),
+                                  'CONFIG_PATH', self.pm.config_path)
+        config_ctx.__enter__(); self.addCleanup(config_ctx.__exit__, None, None, None)
+        active = patch.object(system, 'project_manager', self.pm); active.start(); self.addCleanup(active.stop)
         rows = self.pm.get_saved_chunks()
         for row in rows: row['text'] = 'Ann Ann'
         self.pm.save_chunks(rows)
@@ -102,7 +108,7 @@ class OccurrenceSettingsTests(unittest.TestCase):
     def test_config_write_failure_keeps_audio_and_conservative_input_fence(self):
         before = self.seed({'language': 'English'}); config = Path(self.pm.config_path).read_bytes()
         audio = (self.root/before[0]['audio_path']).read_bytes()
-        with patch.object(system, 'atomic_json_write', side_effect=OSError('injected config failure')):
+        with patch.object(julie_config_validation, 'atomic_json_write', side_effect=OSError('injected config failure')):
             result = self.save_config(language='Japanese')
         self.assertEqual(409, result.status_code, result.text)
         self.assertEqual(config, Path(self.pm.config_path).read_bytes())
@@ -122,7 +128,7 @@ class OccurrenceSettingsTests(unittest.TestCase):
                 reads.append(path)
                 if len(reads) != step: return load(path)
                 return AppConfigLoadResult({}, (), read_error=PermissionError(13, 'Access is denied', str(config)))
-            with patch.object(system, 'load_app_config_result', read):
+            with patch_family((system, julie_config_validation), 'load_app_config_result', read):
                 answer = self.save_config(language='Japanese')
             if len(reads) < step: break
             with self.subTest(step=step):
@@ -135,7 +141,7 @@ class OccurrenceSettingsTests(unittest.TestCase):
     def test_a_damaged_file_that_cannot_be_kept_names_no_folder(self):
         config = Path(self.pm.config_path); config.write_text('{"tts": ')
         failure = OSError(28, 'No space left on device', '/srv/PrivateShelf/config.json.damaged-1')
-        with patch.object(system, 'backup_damaged_app_config', side_effect=failure):
+        with patch.object(julie_config_validation, 'backup_damaged_app_config', side_effect=failure):
             answer = self.save_config()
         self.assertEqual(500, answer.status_code); self.assertIn('No space left on device', answer.json()['detail'])
         self.assertNotIn('PrivateShelf', answer.text); self.assertEqual('{"tts": ', config.read_text())
@@ -143,8 +149,10 @@ class OccurrenceSettingsTests(unittest.TestCase):
     def test_a_settings_file_that_cannot_be_replaced_keeps_the_audio_of_every_line(self):
         folder = self.root/'settings'; folder.mkdir()
         config = folder/'config.json'; config.write_bytes(Path(self.pm.config_path).read_bytes())
-        for obj, name in ((system, 'CONFIG_PATH'), (self.pm, 'config_path')):
-            active = patch.object(obj, name, str(config)); active.start(); self.addCleanup(active.stop)
+        config_ctx = patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats),
+                                  'CONFIG_PATH', str(config))
+        config_ctx.__enter__(); self.addCleanup(config_ctx.__exit__, None, None, None)
+        active = patch.object(self.pm, 'config_path', str(config)); active.start(); self.addCleanup(active.stop)
         before = self.seed({'language': 'English'}); saved = config.read_bytes()
         (folder/'config.json.lock').touch()
         with hold_open(config) if WINDOWS else locked_folder(folder):
@@ -177,8 +185,9 @@ class OccurrenceSettingsTests(unittest.TestCase):
         config_path.parent.mkdir()
         config_path.write_bytes(Path(self.pm.config_path).read_bytes())
         self.pm.config_path = str(config_path)
-        active = patch.object(system, 'CONFIG_PATH', str(config_path))
-        active.start(); self.addCleanup(active.stop)
+        config_ctx = patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats),
+                                  'CONFIG_PATH', str(config_path))
+        config_ctx.__enter__(); self.addCleanup(config_ctx.__exit__, None, None, None)
         self.seed({'speaker': 'A'}, state='draft')
         entered = threading.Event(); release = threading.Event()
         original = self.pm.reset_engine

@@ -25,6 +25,10 @@ from unittest.mock import patch
 
 import core
 import routers.system as system_module
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 from config_settings import AppConfig
 
 SOURCE = Path(__file__).resolve().parent.parent / 'static' / 'js' / 'app-core.js'
@@ -137,7 +141,7 @@ class AdmissionUnchangedTests(unittest.TestCase):
                         'llm_local': _profile(LOOPBACK),
                         'llm_remote': _profile('http://localhost:4301/v1', False),
                         'tts': {'mode': 'local'}}
-            with patch.object(system_module, 'CONFIG_PATH', path), \
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', path), \
                  patch.object(system_module.project_manager, 'invalidate_config_cache', create=True), \
                  patch.object(system_module.project_manager, 'engine', None):
                 result = asyncio.run(system_module.save_config(AppConfig.model_validate(document)))
@@ -154,7 +158,7 @@ class ConfigRouteTests(unittest.TestCase):
             path = os.path.join(tmp, 'config.json')
             with open(path, 'w', encoding='utf-8') as handle:
                 json.dump(document, handle)
-            with patch.object(system_module, 'CONFIG_PATH', path):
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', path):
                 return asyncio.run(system_module.get_config())
 
     def test_get_config_reports_each_profile(self):

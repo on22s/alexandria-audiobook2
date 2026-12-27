@@ -9,6 +9,10 @@ from unittest.mock import Mock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 from config_settings import AppConfig, GenerationConfig, TTSConfig
 
 
@@ -19,8 +23,11 @@ class ConfigChangePreviewTests(unittest.TestCase):
         self.manager = Mock()
         self.profile = {'base_url': 'http://127.0.0.1:1234/v1', 'api_key': 'SYNTHETIC_API_KEY', 'model_name': 'Synthetic model'}
         self.payload = {'llm': self.profile.copy(), 'llm_local': self.profile.copy(), 'llm_mode': 'local', 'tts': {'mode': 'local'}}
-        for p in [patch.object(system, 'CONFIG_PATH', str(self.path)), patch.object(system, 'project_manager', self.manager)]:
-            p.start(); self.addCleanup(p.stop)
+        config_ctx = patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats),
+                                  'CONFIG_PATH', str(self.path))
+        config_ctx.__enter__(); self.addCleanup(config_ctx.__exit__, None, None, None)
+        pm = patch.object(system, 'project_manager', self.manager)
+        pm.start(); self.addCleanup(pm.stop)
         api = FastAPI(); api.include_router(system.router)
         self.client = TestClient(api); self.addCleanup(self.client.close)
 

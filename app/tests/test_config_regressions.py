@@ -18,6 +18,11 @@ import review_script
 from completed_review_receipt import get_review_entries_fingerprint
 from generate_script import LLMGenParams
 from routers import system as system_module
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+import julie_llm_diagnostics
+from tests.refactor_patch_helpers import patch_family
 
 
 class ConfigTests(unittest.TestCase):
@@ -47,7 +52,7 @@ class ConfigTests(unittest.TestCase):
 
     def test_llm_failure_logs_retain_distinct_safe_records_within_one_second(self):
         with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(system_module, "API_LOG_DIR", tmp):
+             patch.object(julie_llm_diagnostics, "API_LOG_DIR", tmp):
             first = system_module._log_llm_failure("test", RuntimeError("PRIVATE_FIRST_BOOK_TEXT"))
             second = system_module._log_llm_failure("test", ValueError("PRIVATE_SECOND_CREDENTIAL"))
             self.assertEqual(first, second)
@@ -220,7 +225,7 @@ class ConfigTests(unittest.TestCase):
             ),
         )
 
-        with patch.object(system_module, "atomic_json_write") as write_config, \
+        with patch.object(julie_config_validation, "atomic_json_write") as write_config, \
              patch.object(system_module.project_manager, "engine", object()):
             client = TestClient(app_module.app)
             for generation in generation_boundaries:
@@ -276,7 +281,7 @@ class ConfigTests(unittest.TestCase):
             config_path = Path(tmp) / "config.json"
             original = b'{"preserve": true}'
             client = TestClient(app_module.app)
-            with patch.object(system_module, "CONFIG_PATH", str(config_path)):
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", str(config_path)):
                 for section, field, value in invalid_values:
                     with self.subTest(section=section, field=field, value=value):
                         config_path.write_bytes(original)
@@ -336,7 +341,7 @@ class ConfigTests(unittest.TestCase):
         )
         original = config.model_dump()
 
-        with patch.object(system_module, "atomic_json_write") as write_config, \
+        with patch.object(julie_config_validation, "atomic_json_write") as write_config, \
              patch.object(system_module.project_manager, "invalidate_config_cache") as invalidate, \
              patch.object(system_module.project_manager, "engine", object()):
             asyncio.run(system_module.save_config(config))
@@ -375,7 +380,7 @@ class ConfigTests(unittest.TestCase):
         )
         engine = object()
 
-        with patch.object(system_module, "atomic_json_write", side_effect=OSError("write failed")), \
+        with patch.object(julie_config_validation, "atomic_json_write", side_effect=OSError("write failed")), \
              patch.object(system_module.project_manager, "invalidate_config_cache") as invalidate, \
              patch.object(system_module.project_manager, "engine", engine):
             with self.assertRaisesRegex(OSError, "write failed"):
@@ -403,7 +408,7 @@ class ConfigTests(unittest.TestCase):
                     config_path.write_bytes(damaged)
                     config_path.chmod(0o640)
                     source_mode = config_path.stat().st_mode & 0o777
-                    with patch.object(system_module, "CONFIG_PATH", str(config_path)):
+                    with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", str(config_path)):
                         asyncio.run(system_module.save_config(config))
 
                     backups = list(config_path.parent.glob("config.json.damaged-*.bak"))
@@ -423,7 +428,7 @@ class ConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config_path = Path(tmp) / "config.json"
             config_path.write_text('{"unknown": true}', encoding="utf-8")
-            with patch.object(system_module, "CONFIG_PATH", str(config_path)):
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", str(config_path)):
                 asyncio.run(system_module.save_config(config))
 
             self.assertEqual([], list(config_path.parent.glob("config.json.damaged-*.bak")))
@@ -449,10 +454,10 @@ class ConfigTests(unittest.TestCase):
             tts=system_module.TTSConfig(),
         )
         result = config_settings.AppConfigLoadResult({}, (), True)
-        with patch.object(system_module, "load_app_config_result", return_value=result), \
-             patch.object(system_module, "backup_damaged_app_config",
+        with patch_family((system_module, julie_config_validation), "load_app_config_result", return_value=result), \
+             patch.object(julie_config_validation, "backup_damaged_app_config",
                           side_effect=OSError("backup failed")), \
-             patch.object(system_module, "atomic_json_write") as write_config, \
+             patch.object(julie_config_validation, "atomic_json_write") as write_config, \
              patch.object(system_module.project_manager, "invalidate_config_cache") as invalidate:
             with self.assertRaises(system_module.HTTPException) as raised:
                 asyncio.run(system_module.save_config(config))
@@ -465,7 +470,7 @@ class ConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config_path = Path(tmp) / "config.json"
             config_path.write_text("{}", encoding="utf-8")
-            with patch.object(system_module, "CONFIG_PATH", str(config_path)):
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", str(config_path)):
                 with patch.object(system_module, "pause_resume_supported", return_value=False):
                     config = asyncio.run(system_module.get_config())
                 from tts_capabilities import get_tts_capability_modes
@@ -497,7 +502,7 @@ class ConfigTests(unittest.TestCase):
             for document in invalid_documents:
                 with self.subTest(document=document):
                     config_path.write_text(document, encoding="utf-8")
-                    with patch.object(system_module, "CONFIG_PATH", str(config_path)):
+                    with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", str(config_path)):
                         config = asyncio.run(system_module.get_config())
 
                     self.assertIn("llm", config)
@@ -514,7 +519,7 @@ class ConfigTests(unittest.TestCase):
                 json.dumps({"tts": {"language": "French"}, "custom": "preserved"}),
                 encoding="utf-8",
             )
-            with patch.object(system_module, "CONFIG_PATH", str(config_path)):
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", str(config_path)):
                 config = asyncio.run(system_module.get_config())
 
             self.assertIn("llm", config)
@@ -616,7 +621,7 @@ class ReviewBatchSizeSaveTests(unittest.TestCase):
         loaded = config_settings.load_app_config(str(path))
         proposal = system_module.get_config_to_save(
             config_settings.AppConfig.model_validate(loaded), loaded)
-        with patch.object(system_module, "CONFIG_PATH", str(path)):
+        with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", str(path)):
             system_module.apply_config_save(existing, proposal)
 
     def _document(self, generation):
@@ -742,7 +747,7 @@ class ConfigEncodingDepthAndFiniteJsonTests(unittest.TestCase):
             for_update = config_settings.load_app_config(str(path), for_update=True)
             self.assertEqual("French", for_update["tts"]["language"])
 
-            with patch.object(system_module, "CONFIG_PATH", str(path)):
+            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", str(path)):
                 shown = asyncio.run(system_module.get_config())
                 self.assertFalse(shown["config_needs_backup"])
                 self.assertEqual([], shown["config_warnings"])
@@ -798,7 +803,7 @@ class ConfigEncodingDepthAndFiniteJsonTests(unittest.TestCase):
                     self.assertEqual({}, config_settings.load_app_config(str(path)))
                     with self.assertRaises(ValueError):
                         config_settings.load_app_config(str(path), for_update=True)
-                    with patch.object(system_module, "CONFIG_PATH", str(path)):
+                    with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", str(path)):
                         shown = asyncio.run(system_module.get_config())
                     self.assertTrue(shown["config_needs_backup"])
                     self.assertTrue(shown["config_warnings"])
@@ -876,7 +881,7 @@ class ConfigEncodingDepthAndFiniteJsonTests(unittest.TestCase):
                     self.assertEqual(("$",), tuple(w.field for w in result.warnings))
                     with self.assertRaises(ValueError):
                         config_settings.load_app_config(str(path), for_update=True)
-                    with patch.object(system_module, "CONFIG_PATH", str(path)):
+                    with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", str(path)):
                         response = client.get("/api/config")
                         self.assertEqual(200, response.status_code, response.text)
                         body = response.json()
@@ -988,7 +993,7 @@ class ConfigEncodingDepthAndFiniteJsonTests(unittest.TestCase):
                                 ok_payload["llm_local"]["provider_extra_body_json"] = json.dumps(ok_inner)
                                 bad_payload["llm_local"]["provider_extra_body_raw"] = True
                                 bad_payload["llm_local"]["provider_extra_body_json"] = json.dumps(bad_inner)
-                            with patch.object(system_module, "CONFIG_PATH", str(path)):
+                            with patch_family((system_module, julie_config_secrets, julie_config_validation, julie_gpu_stats), "CONFIG_PATH", str(path)):
                                 preview_bad = client.post("/api/config/preview", json=bad_payload)
                                 save_bad = client.post("/api/config", json=bad_payload)
                                 self.assertEqual(400, preview_bad.status_code)

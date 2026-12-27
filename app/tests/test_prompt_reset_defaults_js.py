@@ -9,6 +9,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from config_settings import GenerationConfig, PromptConfig
 from routers import system
+import julie_config_secrets
+import julie_config_validation
+import julie_gpu_stats
+from tests.refactor_patch_helpers import patch_family
 from tests import test_prompt_preset_transactions_js as actions
 from attribution_prompt_variants import builtin_presets
 from cast_list import PROMPT, INCREMENTAL_PROMPT
@@ -45,7 +49,7 @@ console.log(JSON.stringify(context.buildConfigPayload(2)));
         self.assertFalse(payload['prompts']['persona_allow_unknown_network_context'])
         keys=list(FIELDS.values())+['chunk_size','banned_tokens','context_rescue_windows','merge_narrators','three_pass_quoted_must_be_spoken','three_pass_unquoted_must_be_narrator','three_pass_keep_whole_batch','three_pass_group_rule','three_pass_speaker_traits','cast_list_incremental']
         self.assertEqual({key:expected[key] for key in keys},{key:payload['generation'][key] for key in keys})
-        with tempfile.TemporaryDirectory() as root,patch.object(system,'CONFIG_PATH',str(Path(root,'config.json'))),patch.object(system,'project_manager',SimpleNamespace(reset_engine=lambda:None,engine=None)),TestClient(app) as client:
+        with tempfile.TemporaryDirectory() as root,patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH',str(Path(root,'config.json'))),patch.object(system,'project_manager',SimpleNamespace(reset_engine=lambda:None,engine=None)),TestClient(app) as client:
             response=client.post('/api/config',json=payload);self.assertEqual(200,response.status_code,response.text);saved=json.loads(Path(root,'config.json').read_text());self.assertEqual({key:expected[key] for key in keys},{key:saved['generation'][key] for key in keys})
             self.assertEqual(saved['prompts']['persona_reference_chars'], PromptConfig().persona_reference_chars)
             payload['prompts']['persona_allow_unknown_network_context'] = True
