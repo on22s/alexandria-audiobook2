@@ -267,6 +267,34 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
                 self.assertEqual([prefix], engine.texts)
                 self.assertEqual(prefix, json.loads(voices.read_text())["ALICE"]["ref_text"])
 
+    def test_numbered_and_literal_references_keep_complete_words_before_terminal_periods(self):
+        cases = (
+            ("灯" * 124 + "3.14", ". Then wait."),
+            ("O’Connor", ". Then wait."),
+            ("I spoke to Dr. A.", " Then we left."),
+            ("I asked Mr. J.”", " Then we left."),
+            ("I left the U.S.", " She followed."),
+            ("Pay €1 000,50", ". Then wait."),
+            ("Bring 12 kg,", " then wait."),
+            ("I packed ink, etc.", " Then we left."),
+        )
+        for expected, tail in cases:
+            for advanced in ([], ["--advanced"]):
+                for choice in ({"ref_choice": 1}, {"ref_text": expected}):
+                    with self.subTest(text=expected, advanced=advanced, choice=choice), \
+                         tempfile.TemporaryDirectory() as tmp:
+                        book = Path(tmp, "annotated_script.json")
+                        voices = Path(tmp, "voice_config.json")
+                        book.write_text(json.dumps([{"speaker": "ALICE", "text": expected + tail}]))
+                        voices.write_text("{}")
+                        engine = FakeEngine(tmp)
+                        with patch.object(personas, "_discover_batch_characters", return_value=[]):
+                            run_main(tmp, ["--speaker", "ALICE", *advanced], engine=engine,
+                                     config={"tts": {"design_text_max_chars": len(expected)}},
+                                     reply=Mock(return_value={"description": "Calm voice.", **choice}))
+                        self.assertEqual([expected], engine.texts)
+                        self.assertEqual(expected, json.loads(voices.read_text())["ALICE"]["ref_text"])
+
     def test_request_persona_with_evidence_resolves_build_prompt_ref_candidates(self):
         def build_prompt(parts):
             return "Prompt for persona."
@@ -1329,6 +1357,94 @@ class PersonaRefCandidateRules(unittest.TestCase):
             for offset in range(1, len(token)):
                 self.assertEqual(prefix.rstrip(), validation.get_bounded_sample(text, len(prefix) + offset), offset)
             self.assertEqual(prefix + token, validation.get_bounded_sample(text, len(prefix + token)))
+
+    @given(st.sampled_from(("O’Connor", "non-breaking", "S:t", 'אָב"שׁם', "ﻻ·ﻟﻴ", "ﬗ՟աք",
+                            "ﬂ’ower", "3.14", "1,234", "1.2e−3")),
+           st.sampled_from(("", "灯灯", "Wait, ")), st.sampled_from((". Then wait.", '.” Then wait.')))
+    @example("3.14", "灯灯", ". Then wait.")
+    @example("O’Connor", "", ". Then wait.")
+    def test_word_can_end_before_a_sentence_period(self, token, prefix, tail):
+        expected = prefix + token
+        self.assertEqual(expected, validation.get_bounded_sample(expected + tail, len(expected)))
+        for cut in range(len(prefix) + 1, len(expected)):
+            self.assertEqual(prefix.rstrip(), validation.get_bounded_sample(expected + tail, cut))
+
+    def test_sentence_can_end_with_an_initial_before_a_clear_starter(self):
+        previous = "Wait."
+        phrase = previous + " I spoke to Dr. A."
+        for continuation in (" Then we left.", " She walked away."):
+            self.assertEqual(phrase, validation.get_bounded_sample(
+                phrase + continuation, len(phrase), latest_boundary=True))
+        for continuation in (" Smith arrived.", " He-Chen arrived.", " I. Smith arrived."):
+            self.assertEqual(previous, validation.get_bounded_sample(
+                phrase + continuation, len(phrase), latest_boundary=True))
+
+    def test_every_cut_keeps_fitting_words_numbers_and_graphemes_around_punctuation(self):
+        for token in ("word", "O’Connor", "well-known", "cafe\u0301", "S:t", "Dr.King", "J", "3.1", "3.14", "1,234",
+                      "1.2e−3", "1 000 kg", "$12.50", "12 %", "(€1 000,50)", "👩🏽\u200d🚀", "🇩🇰", "か\u3099"):
+            for ending in (".", ",", ";", ":", "!", "?", "…", "...", '"', "”", "]", ")", ".”)", "…】"):
+                whole = "See " + token
+                phrase = whole + ending
+                text = phrase + " Then."
+                # Only these source offsets are between complete tokens.
+                valid = {0, 3, len(whole), len(phrase), len(text) - 1, len(text)}
+                if ending == ".”)":
+                    valid.update((len(whole) + 1, len(whole) + 2))
+                for cut in range(len(text) + 3):
+                    result = validation.get_bounded_sample(text, cut, latest_boundary=True)
+                    self.assertIn(len(result), valid, (text, cut, result))
+                    self.assertTrue(text[:cut].startswith(result), (text, cut, result))
+                    expected = max((s for s in ("", "See", whole, phrase) if len(s) <= cut), key=len)
+                    self.assertTrue(result.startswith(expected), (text, cut, result))
+
+    def test_punctuation_with_marks_or_spacing_does_not_cost_the_previous_word(self):
+        for word in ("moss", "cafe\u0301", "O’Connor", "J", "3.14", "1 000 kg"):
+            whole = "See " + word
+            for next_char in ("灯", "👋"):
+                self.assertEqual(whole, validation.get_bounded_sample(whole + next_char, len(whole)))
+            for ending in ("\u202f!", " ;", "\u00a0»", ",\u200e", "，\ufe0f", ")\u200e", "\u202f…"):
+                phrase = whole + ending
+                for limit in range(len(whole), len(phrase) + 2):
+                    self.assertEqual(whole if limit < len(phrase) else phrase, validation.get_bounded_sample(
+                        phrase + " Then go.", limit), (word, ending, limit))
+        for amount in ("(1,200)", "($1,200.50)", "(123)", "(123%)", "£(1,200.50)"):
+            phrase = "Say now " + amount
+            self.assertEqual(phrase, validation.get_bounded_sample(phrase + " soon", len(phrase)))
+
+    def test_sentence_ends_wrap_initials_abbreviations_and_numbers(self):
+        for words in ("I spoke to Mr. J.", "I spoke to Dr. A.", "We left the U.S.", "It was 3.14.",
+                      "I packed pens, etc.", "We left at 5 p.m.", "We chose Elm Inc.", "I met Dr. E\u0301.",
+                      "We invited Smith Jr.", "We walked 50 ft."):
+            for closing in ("", "”", ")]", "』"):
+                phrase = "Wait. " + words + closing
+                for gap in (" ", " " * 300):
+                    text = phrase + gap + "Then we left."
+                    for offset in (-1, 0, 1):
+                        self.assertEqual("Wait." if offset < 0 else phrase, validation.get_bounded_sample(
+                            text, len(phrase) + offset, latest_boundary=True), (text, offset))
+        for continuation in ("Dr. Smith", "Mr. Who", "St. John", "U.S. Army", "Dr. A. I. Smith",
+                             "Dr. J. He-Chen", "Dr. J. He’s", "Dr. J. Heron", "Dr. J. she"):
+            phrase = "Wait. I saw " + continuation
+            self.assertEqual("Wait.", validation.get_bounded_sample(
+                phrase + " today.", phrase.rindex(" "), latest_boundary=True), phrase)
+        for words in ("Dr. E\u0301.", "U.S.", "No.", "Jr.", "I met Dr. J."):
+            phrase = "Wait. " + words
+            for tail in (" I. Smith", " He-Chen", " He’s", " Smith", " She\u0301ran"):
+                self.assertEqual("Wait.", validation.get_bounded_sample(
+                    phrase + tail, len(phrase), latest_boundary=True), (words, tail))
+
+    def test_spoken_budget_keeps_the_last_complete_token_before_punctuation(self):
+        for token in ("lamp", "cafe\u0301", "O’Connor", "3.14", "€1 000", "12 kg", "Mr. J.", "U.S."):
+            whole = "灯" * 120 + "x" * (19 - validation.get_spoken_length(token)) + " " + token
+            self.assertEqual(500, validation.get_spoken_length(whole))
+            tails = (" Then go.", "” Then go.") if token.endswith(".") else (
+                ". Then go.", ", then go.", "… Then go.", "” Then go.")
+            for tail in tails:
+                line = whole + tail
+                for limit in (len(whole), len(whole) + 1, 500):
+                    result = validation._get_bounded_passage(line, 12, limit)
+                    self.assertLessEqual(validation.get_spoken_length(result), 500, (token, tail, limit))
+                    self.assertEqual(whole, result, (token, tail, limit))
 
     @given(st.sampled_from([".", "!", "?"]), st.sampled_from(["", '"', "”", ")", "]"]),
            st.characters(categories=("Lu", "Ll", "Nd")))

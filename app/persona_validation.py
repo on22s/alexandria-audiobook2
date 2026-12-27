@@ -10,7 +10,8 @@ import unicodedata
 from bisect import bisect_right
 
 from audio_validation import _count_speech_units
-from qwen_align import CLOSERS, split_sentences
+from qwen_align import (CLOSERS, _get_sentence_starter, _is_abbreviation, _is_confident_tts_sentence_start,
+                        _is_terminal_acronym, split_sentences)
 from utils import get_unsafe_text_controls
 
 
@@ -99,6 +100,7 @@ def get_reference_samples(character_ref, max_chars=2000):
 _REFERENCE_END = re.compile(rf"(?:[。！？]|(?P<stop>[.!?…]+))[{re.escape(CLOSERS)}]*")
 _NEXT_NONSPACE = re.compile(r"\S")
 _TOKEN_POINTS = ".．․﹒"
+_REFERENCE_SUFFIX = re.compile(r"(?<![\w.])(?:[^\W\d_]|(?i:jr|sr|ft|hr|min|sec))\Z")
 _APOSTROPHES = "'‘’ʼ＇"
 _NUMBER_POINTS = _TOKEN_POINTS + "٫"
 _NUMBER_GROUP_SPACES = "\u00a0\u2007\u2008\u2009\u202f"
@@ -341,18 +343,25 @@ def _get_reference_word_cut(text, limit, cluster_ends):
             previous = start - 1
             while previous not in cluster_ends:
                 previous -= 1
-            if _is_reference_joiner(text, previous):
-                continues = True
             # A grouped amount can start with a digit but end with a suffix
             # that separates it from the next word, as in "1 000 €net".
-            elif not _is_reference_token_char(text[previous]) or (
-                    text[previous].isdecimal() and _is_number_affix(text[start - 1])):
+            if not _is_reference_joiner(text, previous) and (
+                    not _is_reference_token_char(text[previous]) or (
+                        text[previous].isdecimal() and _is_number_affix(text[start - 1]))):
                 break
             start = previous
+        if not continues:
+            # Only a dotted initialism needs the pending point to finish the token.
+            bases = "".join(char for char in prefix[start:] if not _is_reference_extend(char))
+            parts = re.split(rf"[{re.escape(_TOKEN_POINTS)}]", bases)
+            if len(parts) < 2 or not all(len(part) == 1 and part.isalpha() for part in parts):
+                return prefix.rstrip()
 
-    if (continues and start < limit) or (start and text[start - 1].isspace()):
+    if start < limit or prefix[-1].isspace() or (not continues and not text[limit].isspace()):
         return prefix[:start].rstrip()
-    if not continues and not text[limit].isspace():
+    left = next((c for c in reversed(prefix) if not _is_reference_extend(c)), " ")
+    right = _NEXT_NONSPACE.search(text, limit)
+    if not right or any(unicodedata.category(c).startswith("P") for c in (left, right[0])):
         return prefix.rstrip()
     # Fall back to a space only if it does not split an amount like "$ 100" or "100 %".
     space = prefix.rfind(" ")
@@ -373,6 +382,21 @@ def _get_reference_sentence_window(window):
             char = ")"
         chars.append(char)
     return "".join(chars)
+
+
+def _is_terminal_reference_stop(text, match, sentence_ends):
+    """Resolve abbreviated endings against the full line, even across a long gap."""
+    dot, end = match.start("stop"), match.end()
+    while dot and _is_reference_extend(text[dot - 1]):
+        dot -= 1
+    if match["stop"] != "." or not _is_abbreviation(text, dot, (), None):
+        return end in sentence_ends
+    starter = _get_sentence_starter(text, end)
+    if not starter or starter.end() == len(text) or not text[starter.end()].isspace():
+        return False  # Another initial or a compound surname, e.g. "I." or "He-Chen".
+    return (_REFERENCE_SUFFIX.search(text, max(0, dot - 3), dot) is not None
+            or _is_terminal_acronym(text, dot, end)
+            or _is_confident_tts_sentence_start(text, dot, end, accept_terminal_abbreviations=True, explicit_stop=False))
 
 
 def get_bounded_sample(text, max_chars, latest_boundary=False):
@@ -418,8 +442,8 @@ def get_bounded_sample(text, max_chars, latest_boundary=False):
             if not text[end].isspace():
                 continue
             if sentence_ends is None:
-                sentence_ends = {stop for _, stop in split_sentences(sentence_window)}
-            if end not in sentence_ends:
+                sentence_ends = {finish for _, finish in split_sentences(sentence_window)}
+            if not _is_terminal_reference_stop(text, match, sentence_ends):
                 continue
         boundary = end
         if not latest_boundary:
