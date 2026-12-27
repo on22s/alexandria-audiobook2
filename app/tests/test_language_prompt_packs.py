@@ -905,6 +905,166 @@ class AutoDetectorTests(unittest.TestCase):
         self._assert_auto_variants("off", "Ela deu a aquela nena unha caixa na sala e non volveu a casa.")
         self._assert_auto_variants("off", "Ela foi a unha da vila, e non a outra casa no monte.")
 
+    def test_reporting_clauses_on_either_side_of_a_quote(self):
+        for passage in (
+            "«Ты вернёшься завтра?» — шепнула она.",
+            "Она спросила — «Где же ты был вчера?»",
+            "Она написала: „Я больше сюда не приду“.",
+            "Он прошептал: «Я уже всё знаю, но ты молчи».",
+        ):
+            with self.subTest(passage=passage):
+                self._assert_auto_variants("ru", passage)
+        self._assert_auto_variants("off", "Там е написано: «Ты мне напишешь после завтрака?»")
+
+    def test_quoted_russian_word_cannot_override_bulgarian_sound_question(self):
+        self._assert_auto_variants("off", "Как звучало слово «дверь» в края на песента?")
+        self._assert_auto_variants("ru", "Как в стихах звучало слово «дверь»?")
+        self._assert_auto_variants("ru", "Как там слово «дождь» звучало?")
+
+    def test_location_and_name_context_need_independent_evidence(self):
+        self._assert_auto_variants("off", "Она у аутобусу читала роман и спавала.")
+        self._assert_auto_variants("ru", "Она в автобусе читала роман и спала.")
+        self._assert_auto_variants("ru", "Она после Рада устала и легла спать.")
+        self._assert_auto_variants("off", "Она после рада читала реч «сидела» у дому.")
+
+    def test_complete_wrappers_can_contain_longer_compound_surnames(self):
+        for amb, els in (
+            ("(«Amb De Pel»)", "(«Els Van Pel»)"), ("«Amb Del Pel»", "«Els De Pel»"),
+        ):
+            with self.subTest(amb=amb, els=els):
+                self._assert_auto_variants(
+                    "it", f"Il padre di {amb} era dietro la porta. Il nonno di {els} era nel cortile.",
+                )
+        for invalid in ("DI «AMB DEL PEL”", "DI (AMB DEL PEL", "DI «AMB\n\nDEL PEL»"):
+            self.assertNotIn(("di", "amb"), list(lpp._get_adjacent_word_pairs(invalid, name_prefix="di")))
+
+    def test_unha_after_demonstratives_and_coordinated_adjectives(self):
+        for noun in ("uma longa, fina e velha unha", "esta pequena unha", "aquela longa e fina unha"):
+            with self.subTest(noun=noun):
+                self._assert_auto_variants("pt", f"Ela viu {noun} na caixa da sala de Non e saiu.")
+        self._assert_auto_variants("off", "Ela deu a aquela nena unha caixa na sala e non volveu a casa.")
+        self._assert_auto_variants("off", "Ela vai a unha feira da aldea e leva pan para a súa nai.")
+
+    def test_reporting_verbs_and_quoted_paragraphs(self):
+        for verb in ("воскликнула", "пробормотала", "проговорила", "произнесла", "закричала",
+                     "заметила", "добавила", "зашептала", "прошептала"):
+            self._assert_auto_variants("ru", f"Она {verb}: «Он сказал правду».")
+        self._assert_auto_variants("ru", "Там написано:\n\n«Он сказал правду».")
+        self._assert_auto_variants("ru", "Она написала: «Я завтра не приду».")
+        self._assert_auto_variants("ru", "Марина прошептала: «Ты видел книгу?»")
+        self._assert_auto_variants("ru", "На двери написано: «Вход закрыт».")
+        self._assert_auto_variants("ru", "«Ты видел эту книгу?» — спросила она.")
+        self._assert_auto_variants("ru", "«Есть суп», — написано на листке.")
+        self._assert_auto_variants("ru", "В газете написано: «Погода будет тёплой».")
+        self._assert_auto_variants("ru", "Она громко крикнула: «Стой!».")
+        self._assert_auto_variants("ru", "Там написано слово «роман».")
+        self._assert_auto_variants("off", "Там е написано:\n\n«Он сказал правду».")
+        self._assert_auto_variants("off", "Там написано имя.\n\n«Он сказал правду».")
+
+    def test_bulgarian_plural_in_a_question_does_not_borrow_the_quoted_language(self):
+        for question in (
+            "Как там произнасят «здравей»?", "Как там говорят „здравей“?",
+            "Как там говорят хората «договор»?",
+            "Как там говорят «здравей?»?",
+            "Как там стоят нещата с «договор»?", "Как там знаят думата «мерси»?",
+            "Как там\nживеят хората според «Книгата»?", "Как там спят децата в «стаята»?",
+            "Как там ходят децата на «училище»?", "Как там летят птиците над «София»?",
+        ):
+            self._assert_auto_variants("off", question)
+        for question in (
+            "Как там говорят договор?", "Как там пишут договор в банке?", "Как произносят «договор»?",
+            "Как там говорят «Как се пише договор?»?", "Как там слово «договор» держат?",
+            "Как там говорят «самолёт»?", "Как там пишут ответ в письме?",
+        ):
+            self._assert_auto_variants("ru", question)
+
+    def test_sound_verbs_with_russian_cases_and_bulgarian_articles(self):
+        for phrase in (
+            "там\nгромко звучат голоса", "там громко звучал голос", "там громко звучала песня",
+            "там в зале звучали голоса", "в комнате звучала музыка", "звучат голоса диких птиц",
+            "звучат стихи Пушкина", "звучат слова моей песни", "звучал голос певца в зале",
+            "в зале звучали слова",
+        ):
+            self._assert_auto_variants("ru", f"Как {phrase}?")
+        self._assert_auto_variants("ru", "Он звучал уверенно и ровно.")
+        for phrase in (
+            "звучат имената на този език", "звучат стиховете на този поет",
+            "там звучат думите в песента", "звучало слово «дверь» в края на приказката",
+        ):
+            self._assert_auto_variants("off", f"Как {phrase}?")
+
+    def test_bulgarian_auxiliaries_and_second_person_endings(self):
+        for phrase in (
+            "бе дошла вчера домой", "бе отишла без билет вчера", "бе писала по фейсбуку",
+            "е купила билет по интернету", "разбра за кой влак е купила билет",
+            "избрала завеси за дом", "намериш журнал за някой", "избереш канал за дом",
+            "избереш сигнал за дом", "намериш квартал за дом", "бе минала под някой мост",
+            "купиш билет по нету", "платиш кредит по имейлу", "резервираш кабинет за музей",
+            "намериш предмет по интернету", "избереш предмет по меню", "резервираш полет по нету",
+            "намерил билет за някой", "платил за кой влак", "избрала завеси за свой дом",
+            "разбра кой платил по скайпу", "разбра как някой платил по скайпу",
+        ):
+            self._assert_auto_variants("off", f"Как {phrase}?")
+        for phrase in ("наш малыш спит под столом", "ваш малыш сидит за столом", "сильно шумит душ за окном",
+                       "растет камыш под мостом", "звучит марш за окном", "лежит карандаш под столом",
+                       "стоит шалаш под мостом"):
+            self._assert_auto_variants("ru", f"Как {phrase}?")
+
+    def test_russian_instrumentals_accept_productive_verb_endings(self):
+        for phrase in (
+            "пишет автор за столом", "сидит кошка под столом", "спит собака под столом",
+            "едет поезд под мостом", "растет трава за окном", "летит птица над домом",
+            "плачет ребенок под столом", "блестит снег за окном", "стоит стол под окном",
+            "купила билет по интернету", "заказала блюдо по меню", "прочитала меню по меню",
+        ):
+            self._assert_auto_variants("ru", f"Как {phrase}?")
+        for noun in ("билет", "пастет", "кредит", "кабинет", "журнал", "канал", "сигнал", "квартал"):
+            self._assert_auto_variants("off", f"Как купи {noun} за музей?")
+        self._assert_auto_variants("ru", "Там дети сидят под столом.")
+        self._assert_auto_variants("ru", "Там пишет заметки за столом.")
+        self._assert_auto_variants("off", "Как купиш стол за музей?")
+        self._assert_auto_variants("off", "Как избереш шкаф за дом?")
+        self._assert_auto_variants("off", "Как купил билет за твой дом?")
+        self._assert_auto_variants("off", "Как избрала песен за мой дом?")
+
+    def test_serbian_locations_after_rain_and_russian_fixed_nouns(self):
+        for place in ("ресторану", "аутобусу", "возу", "врту", "супермаркету", "позоришту"):
+            self._assert_auto_variants("off", f"Она у {place} читала роман.")
+        for ending in ("у воду", "у цркву", "у школу", "у двориште и нашло кост", "и видело птицу"):
+            self._assert_auto_variants("off", f"Оно после кише пошло {ending}.")
+        for noun in ("какао", "табло"):
+            self._assert_auto_variants("ru", f"Она после {noun} читала газету.")
+        self._assert_auto_variants("ru", "Оно после метро ело суп дома.")
+        self._assert_auto_variants("ru", "Оно после метро читало газету.")
+        self._assert_auto_variants("off", "Она после кише тихо читала у возу.")
+        self._assert_auto_variants("ru", "Она певала песни о кино и театре.")
+        self._assert_auto_variants("ru", "Она после урока читала у Нацу.")
+
+    def test_serbian_quantifiers_and_long_clitics(self):
+        self._assert_auto_variants("off", "Она при том свако лето читала.")
+        self._assert_auto_variants("off", "Она певала о шоу сваког лета.")
+        self._assert_auto_variants("off", "Деца су након неког веома дугог топлог дана нашла лопту или торбу.")
+        self._assert_auto_variants("off", "Гости су након тог неког веома дугог тешког пута нашли сат или торбу.")
+        self._assert_auto_variants("ru", "Она пишет заметки у Ким при том.")
+
+    def test_russian_verb_order_around_a_name(self):
+        for phrase in (
+            "Поехала она домой", "Пришла она домой", "Она вошла в дом", "Она ушла домой",
+            "Она вернулась", "Она прошептала", "Она читала книгу", "Она молчала тихо", "Она спала дома",
+        ):
+            self._assert_auto_variants("ru", f"{phrase} после Рада.")
+        self._assert_auto_variants("off", "Она после рада читала реч «сидела» у дому.")
+        self._assert_auto_variants("off", "Они после обеда долго тихо она говорили.")
+
+    def test_portuguese_foi_can_link_a_subject_to_a_noun(self):
+        for subject in ("O problema", "A causa", "A resposta"):
+            self._assert_auto_variants("pt", f"{subject} foi a unha do pé e ela mostrou as unhas para o médico.")
+        self._assert_auto_variants("off", "Ela chegou a unha feira no pátio da escola e levou pan.")
+        self._assert_auto_variants("off", "Ela foi a unha feira na vila e mercou pan.")
+        self._assert_auto_variants("off", "Ela mirou a unha árbore na rúa antes de entrar.")
+        self._assert_auto_variants("off", "Ela foi a unha da vila, e non a outra casa no monte.")
+        self._assert_auto_variants("off", "Ela foi a unha feira da aldea e mercou unhas mazás para a súa nai.")
+
     def test_portuguese_plural_loans_and_hausa_consonants(self):
         for text in (
             "O sushi da barraca fica na mesa ao lado dos kits de sashimi, mas ninguém toca na comida.",
@@ -2018,6 +2178,17 @@ class AutoPlanningTests(unittest.TestCase):
 
 
 class LanguagePackPropertyTests(unittest.TestCase):
+    @given(st.sampled_from(("спросила", "прошептала", "воскликнула", "проговорила")),
+           st.sampled_from(("«»", "„“", '""')), st.sampled_from((" ", "\n", "\n\n")), st.booleans())
+    @hyp_example("спросила", "«»", "\n\n", False)
+    def test_reporting_position_preserves_russian_and_bulgarian_framing(self, verb, marks, gap, upper):
+        quote = marks[0] + "Ты видел эту книгу?" + marks[1]
+        for code, text in (
+            ("ru", f"Она {verb}:{gap}{quote}"), ("ru", f"{quote} — {verb} она."),
+            ("off", f"Там е написано:{gap}{quote}"),
+        ):
+            self.assertEqual(code, lpp.resolve_book_prompt_language("auto", text.upper() if upper else text))
+
     @given(st.sampled_from(("Там написано", "Там сказано", "В книге написано")),
            st.sampled_from(("Он сказал правду", "Она читала книгу", "Я люблю тебя", "Они пришли домой")),
            st.sampled_from(("«»", "„“", '""')), st.booleans())
