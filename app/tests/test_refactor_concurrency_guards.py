@@ -150,6 +150,7 @@ class TableWrites(WriteVisitor):
         self.path = path
         self.module_assignments = module_assignments
         self.popped = {}
+        self.tuple_sources = set()
         self.in_loop = False
         self.replaying = False
 
@@ -205,16 +206,29 @@ class TableWrites(WriteVisitor):
                               and len(node.iter.elts) == 1 and not isinstance(node.iter.elts[0], ast.Starred)):
             super()._visit_loop_body(node)
             return
-        before = {key: value for key, value in self.mappings.items() if key.startswith('<sequence>')}
+        sequences = [key for key in self.mappings if key.startswith('<sequence>')]
+        # A condition can also read a chain of rebound names without any
+        # change to the lists themselves. Compare origins, not choice IDs.
+        names = set()
+        if isinstance(node, ast.While) and any(
+                isinstance(part, (ast.Call, ast.NamedExpr)) for part in ast.walk(node.test)):
+            names = {part.id for part in ast.walk(node)
+                     if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)}
+
+        def get_state():
+            return ([self.mappings.get(key) for key in sequences],
+                    {name: self._get_sources(self.aliases.get(name, name)) for name in names})
+
+        before = get_state()
         outer, self.in_loop = self.in_loop, True
-        for _ in range(len(before) + 1):
+        for _ in range(len(sequences) + len(names) + 1):
             start = len(self.continues)
             super()._visit_loop_body(node)
             onward = self.continues[start:]
             if not onward:
                 break
             self._join_paths(onward)
-            after = {key: self.mappings.get(key) for key in before}
+            after = get_state()
             if before == after:
                 break
             before = after
@@ -222,8 +236,10 @@ class TableWrites(WriteVisitor):
         self.replaying = False
         self.in_loop = outer
 
-    def _set_sequence(self, owner, items):
+    def _set_sequence(self, owner, items, *, as_tuple=False):
         # A shallow reference can point back to this sequence.
+        if as_tuple:
+            self.tuple_sources.add(owner)
         option = items if isinstance(items, frozenset) else tuple(items)
         self.mappings['<sequence>' + owner] = self._merge_sequences({option})
         return owner
@@ -243,17 +259,25 @@ class TableWrites(WriteVisitor):
         key = cls._get_key(node)
         return key if isinstance(key, int) else None
 
-    def _copy_sequence(self, local, source, subscript=None):
-        token = f'{local}:{source}'
+    def _copy_sequence(self, local, source, subscript=None, *, as_tuple=None):
+        if as_tuple is None:
+            as_tuple = source in self.tuple_sources
+        # Slicing a previous slice in a loop can double the number of
+        # source paths on every visit. Join copies at their creation site.
+        token = f'{local}:{as_tuple if self.in_loop else source}'
+        if as_tuple:
+            self.tuple_sources.add(token)
         options = self._get_sequence_options(source)
         if subscript is None:
-            self.mappings[token] = self.mappings.get(source, set())
+            self.mappings[token] = self.mappings.get(token, set()) | self.mappings.get(source, set())
         else:
             span = self._get_index(subscript)
             if span is None:
                 options = {self._all_members(options)}
             else:
                 options = {items[span] if isinstance(items, tuple) else items for items in options}
+        if self.in_loop:
+            options = set(options).union(self._get_sequence_options(token))
         self.mappings['<sequence>' + token] = self._merge_sequences(options)
         return token
 
@@ -282,28 +306,37 @@ class TableWrites(WriteVisitor):
                     members.add(self.get_dotted(arg))
             nested = {item for src in members for item in self._get_value_origins(src, None)}
             return {frozenset(members | nested)}
-        if args and (method in {'extend', '__iadd__'} or method == '__setitem__' and isinstance(args[0], ast.Slice)):
+        if args and method in {'extend', '__iadd__'}:
             return self._get_iterable_options(args[-1])
-        if method in {'append', 'add', 'insert', '__setitem__'} and args:
-            value = self.get_dotted(args[-1])
-            values = {(value,)}
-            if method == '__setitem__' and index is None:
-                # An unknown subscript could itself be a slice.
-                values.add(self._all_members(self._get_iterable_options(args[-1])))
-            return values
+        if method == '__setitem__' and args:
+            return self._get_slot_values(args[0], index, self.get_dotted(args[-1]))
+        if method in {'append', 'add', 'insert'} and args:
+            return {(self.get_dotted(args[-1]),)}
         if method in {'clear', 'pop', 'reverse', '__delitem__', '__imul__'}:
             return {()}
         # A method such as sort or remove can change the last item.
         return {frozenset(self.get_dotted(arg) for arg in args)}
 
+    def _get_slot_values(self, subscript, index, value):
+        if isinstance(subscript, ast.Slice):
+            return self._get_member_options(self._get_sources(value))
+        values = {(value,)}
+        if index is None:
+            # An unknown subscript could itself be a slice.
+            values.add(self._all_members(self._get_member_options(self._get_sources(value))))
+        return values
+
     def _edit_sequence(self, owner, method, args, *, conditional):
-        current = self._get_sequence_options(owner)
         index = self._get_index(args[0]) if args else -1
         values = self._get_edit_values(method, args, index)
+        self.mappings['<sequence>' + owner] = self._get_edited_options(
+            self._get_sequence_options(owner), method, index, values, conditional=conditional)
+
+    def _get_edited_options(self, current, method, index, values, *, conditional):
         updated = set(current) if conditional else set()
         for items in current:
             for incoming in values:
-                if method == 'clear':
+                if method == 'clear' or (method == '__imul__' and isinstance(index, int) and index <= 0):
                     updated.add(())
                 elif (self.in_loop or isinstance(items, frozenset) or isinstance(incoming, frozenset)
                       or index is None and method in {'pop', 'insert', '__setitem__', '__delitem__', '__imul__'}):
@@ -332,9 +365,15 @@ class TableWrites(WriteVisitor):
                     except (IndexError, ValueError, OverflowError):
                         continue
                     updated.add(tuple(result))
-        self.mappings['<sequence>' + owner] = self._merge_sequences(updated)
+        return self._merge_sequences(updated)
 
     def _get_item(self, owner, key):
+        if owner.startswith('<items>'):
+            return '<pair>' + owner.removeprefix('<items>')
+        if owner.startswith('<pair>') and key not in (1, -1, None):
+            return ''
+        if owner.startswith(('<values>', '<pair>')):
+            owner, key = owner.partition('>')[2], None
         return self._get_choice(self._get_value_origins(owner, key) or {''})
 
     def _get_rest(self, owner, excluded):
@@ -390,6 +429,9 @@ class TableWrites(WriteVisitor):
         if isinstance(value, ast.Call):
             func = self.get_dotted(value.func)
             fresh = func in {'list', 'dict', 'set', 'copy.copy', 'copy.deepcopy'} or func.endswith('.copy')
+        return self._replace_slot_keys(current, key, origins, definite=definite, fresh=fresh)
+
+    def _replace_slot_keys(self, current, key, origins, *, definite, fresh=False):
         if definite and key is not None and (origins or fresh):
             current = {entry for entry in current if entry[0] != key}
         keys = self.possible_keys if key is None else {key}
@@ -485,19 +527,27 @@ class TableWrites(WriteVisitor):
                 return local
             if isinstance(node, (ast.List, ast.Tuple)):
                 self.mappings[local] = self._get_borrowed_keys(node)
+            as_tuple = isinstance(node, ast.Tuple)
             if any(isinstance(item, ast.Starred) for item in node.elts):
-                self._set_sequence(local, ())
+                self._set_sequence(local, (), as_tuple=as_tuple)
                 for item in node.elts:
                     if isinstance(item, ast.Starred):
                         self._edit_sequence(local, 'extend', (item.value,), conditional=False)
                     else:
                         self._edit_sequence(local, 'append', (item,), conditional=False)
                 return local
-            return self._set_sequence(local, (self.get_dotted(item) for item in node.elts))
+            return self._set_sequence(local, (self.get_dotted(item) for item in node.elts), as_tuple=as_tuple)
         if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mult, ast.Add)):
             sources = self._get_sources(self.get_dotted(node.left)) | self._get_sources(self.get_dotted(node.right))
-            if any(self._get_sequence_options(src) for src in sources):
-                return self._set_sequence(local, self._all_members(self._get_member_options(sources)))
+            sequences = {source for source in sources if self._get_sequence_options(source)}
+            if sequences:
+                members = self._all_members(self._get_member_options(sources))
+                results = set()
+                if sequences & self.tuple_sources:
+                    results.add(self._set_sequence(f'{local}:tuple', members, as_tuple=True))
+                if sequences - self.tuple_sources:
+                    results.add(self._set_sequence(local, members))
+                return self._get_choice(results)
         if (isinstance(node, (ast.Dict, ast.DictComp, ast.GeneratorExp, ast.ListComp))
                 or isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr)):
             self.mappings[local] = self._get_borrowed_keys(node)
@@ -566,14 +616,16 @@ class TableWrites(WriteVisitor):
         if func in {'iter', 'reversed'} and node.args:
             return self._set_sequence(local, self._all_members(self._get_iterable_options(node.args[0])))
         if func in {'list', 'tuple', 'set'} and not node.args:
-            return self._set_sequence(local, ())
+            return self._set_sequence(local, (), as_tuple=func == 'tuple')
         if source_method == 'copy' and not (node.args or node.keywords):
             sources = {source_owner}
         elif func in {'copy.copy', 'list.copy', 'set.copy', 'list', 'tuple', 'set'}:
             sources = self._get_sources(self.get_dotted(get_copy_source(node)))
         else:
             sources = set()
-        copies = {self._copy_sequence(local, src) for src in sources if '<sequence>' + src in self.mappings}
+        as_tuple = func == 'tuple' if func in {'list', 'tuple', 'set'} else None
+        copies = {self._copy_sequence(local, src, as_tuple=as_tuple) for src in sources
+                  if '<sequence>' + src in self.mappings}
         if copies:
             return self._get_choice(copies)
         if owner in self.shallow_sources and method == 'copy' and not (node.args or node.keywords):
@@ -607,8 +659,13 @@ class TableWrites(WriteVisitor):
             target = stmt.targets[0]
             if (isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name)
                     and self._get_key(target.slice) is not None and get_literal_truth(stmt.value) is False
-                    and self.get_dotted(target.value) in self.mappings):
-                return False
+                    and (owner := self.get_dotted(target.value)) in self.mappings):
+                # Lists also have a key/value view for dict(pairs). Only
+                # an in-bounds list store can skip the handler snapshot.
+                index = self._get_index(target.slice)
+                return owner in self.tuple_sources or any(
+                    not isinstance(items, tuple) or not isinstance(index, int) or not -len(items) <= index < len(items)
+                    for items in self._get_sequence_options(owner))
         if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
             call = stmt.value
             method = call.func
@@ -624,20 +681,15 @@ class TableWrites(WriteVisitor):
         return super()._may_interrupt(stmt)
 
     def visit_Assign(self, node):
-        super().visit_Assign(node)
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        for target in targets:
-            if isinstance(target, ast.Subscript):
-                key = self._get_key(target.slice)
-                owners = self._get_sources(self.get_dotted(target.value))
-                for owner in owners:
-                    if owner.startswith('<local mapping>'):
-                        if '<sequence>' + owner in self.mappings:
-                            self._edit_sequence(owner, '__setitem__', (target.slice, node.value),
-                                                conditional=len(owners) > 1)
-                        else:
-                            current = self.mappings.get(owner, set())
-                            self.mappings[owner] = self._get_slot_keys(current, key, node.value, definite=len(owners) == 1)
+        if node.value is None or all(isinstance(target, ast.Name) for target in targets):
+            super().visit_Assign(node)
+        else:
+            value = self._visit_assignment_value(node.value)
+            for index, target in enumerate(targets):
+                self._store_target(target, value, after_store=index > 0)
+            if isinstance(node, ast.AnnAssign):
+                self.visit(node.annotation)
         # A module initializer owns its result. Preserve method aliases so
         # that calls from a later function still point at the original table.
         for name in self.module_assignments.get(node, ()):
@@ -645,6 +697,38 @@ class TableWrites(WriteVisitor):
                 self.aliases[name] = '<table>' if name in TABLES[self.path] else '<global>'
 
     visit_AnnAssign = visit_NamedExpr = visit_Assign
+
+    def _visit_assignment_value(self, node):
+        if isinstance(node, (ast.Tuple, ast.List)) and not any(isinstance(item, ast.Starred) for item in node.elts):
+            # A later operand can change a name or slot that we already read.
+            items = [self._visit_assignment_value(item) for item in node.elts]
+            owner = f'<local mapping>{id(node)}'
+            self.mappings[owner] = self._get_borrowed_keys(node)
+            return self._set_sequence(owner, items, as_tuple=isinstance(node, ast.Tuple))
+        self.visit(node)
+        return self.get_dotted(node)
+
+    def _store_target(self, target, value, *, after_store):
+        if isinstance(target, (ast.Tuple, ast.List)):
+            # Freeze all positions before the first store, including when
+            # the target slots are in the very list being unpacked.
+            slots = {part: set() for part in target.elts}
+            for part, item in self._get_unpacked_items(target.elts, value):
+                slots[part].add(item)
+            for index, (part, sources) in enumerate(slots.items()):
+                self._store_target(part, self._get_choice(sources or {''}), after_store=after_store or index > 0)
+        elif isinstance(target, ast.Starred):
+            self._store_target(target.value, value, after_store=after_store)
+        elif isinstance(target, ast.Name):
+            self.aliases[target.id] = value
+        else:
+            self.visit(target)
+            if isinstance(target, ast.Subscript):
+                if after_store and self.interrupted is not None:
+                    # A failing later store leaves earlier stores in place.
+                    self.interrupted.append(self._snapshot())
+                owners = self._get_sources(self.get_dotted(target.value))
+                self._store_sequence_assignment(target, owners, self._get_sources(value))
 
     def _bind_iteration(self, target, iterable):
         bindings = {}
@@ -707,15 +791,20 @@ class TableWrites(WriteVisitor):
                     self._edit_sequence(owner, '__delitem__', (node.slice,), conditional=len(owners) > 1)
 
     def visit_AugAssign(self, node):
-        if '<table>' in self._get_origins(node.target):
+        self.visit(node.target)
+        owners = self._get_sources(self.get_dotted(node.target))
+        if any(self._get_origin(owner, None) == '<table>' for owner in owners):
             raise AssertionError(f'{self.path}:{node.lineno} mutation of {get_name(node.target)}')
-        self.generic_visit(node)
         if isinstance(node.op, (ast.Add, ast.Mult)):
-            owners = self._get_sources(self.get_dotted(node.target))
-            for owner in owners:
-                if '<sequence>' + owner in self.mappings:
-                    method = '__iadd__' if isinstance(node.op, ast.Add) else '__imul__'
-                    self._edit_sequence(owner, method, (node.value,), conditional=len(owners) > 1)
+            # Evaluate the receiver before the right operand can rebind it.
+            slots = (self._get_sources(self.get_dotted(node.target.value))
+                     if isinstance(node.target, ast.Subscript) else set())
+            self.visit(node.value)
+            sequences = {owner for owner in owners if '<sequence>' + owner in self.mappings}
+            if sequences:
+                self._apply_sequence_assignment(node, owners, sequences, slots)
+            return
+        self.visit(node.value)
         if isinstance(node.op, ast.BitOr) and isinstance(node.target, ast.Name):
             owners = self._get_sources(self.get_dotted(node.target))
             for owner in owners:
@@ -723,6 +812,48 @@ class TableWrites(WriteVisitor):
                     current = self.mappings.get(owner, set())
                     updated = self._get_borrowed_keys(node.value, current)
                     self.mappings[owner] = updated if len(owners) == 1 else current | updated
+
+    def _apply_sequence_assignment(self, node, owners, sequences, slots):
+        method = '__iadd__' if isinstance(node.op, ast.Add) else '__imul__'
+        index = self._get_index(node.value)
+        values = self._get_edit_values(method, (node.value,), index)
+        immutable = sequences & self.tuple_sources
+        for owner in sequences - immutable:
+            self.mappings['<sequence>' + owner] = self._get_edited_options(
+                self._get_sequence_options(owner), method, index, values, conditional=len(owners) > 1)
+
+        results = owners - immutable
+        if immutable:
+            # Tuple arithmetic assigns a new object. Other names and
+            # containers still see every position in the original tuple.
+            result = f'<local mapping>{id(node)}'
+            self.tuple_sources.add(result)
+            old_options = set().union(*(self._get_sequence_options(owner) for owner in immutable))
+            self.mappings['<sequence>' + result] = self._get_edited_options(
+                old_options, method, index, values, conditional=False)
+            if method == '__iadd__' or not isinstance(index, int) or index > 0:
+                old_keys = set().union(*(self._get_source_keys(owner) for owner in immutable))
+                self.mappings[result] = (self._get_borrowed_keys(node.value, old_keys)
+                                         if method == '__iadd__' else old_keys)
+            results.add(result)
+        if isinstance(node.target, ast.Name):
+            self.aliases[node.target.id] = self._get_choice(results)
+        elif isinstance(node.target, ast.Subscript):
+            self._store_sequence_assignment(node.target, slots, results)
+
+    def _store_sequence_assignment(self, target, owners, results):
+        # A slice read is also a copy. Store its edited contents back
+        # through the slice, even when the operation mutated that copy.
+        index = self._get_index(target.slice)
+        values = self._get_slot_values(target.slice, index, self._get_choice(results))
+        for owner in owners - self.tuple_sources:
+            if '<sequence>' + owner in self.mappings:
+                self.mappings['<sequence>' + owner] = self._get_edited_options(
+                    self._get_sequence_options(owner), '__setitem__', index, values, conditional=len(owners) > 1)
+            elif owner.startswith('<local mapping>'):
+                origins = {src for src in results if self._is_container_origin(src)}
+                self.mappings[owner] = self._replace_slot_keys(
+                    self.mappings.get(owner, set()), self._get_key(target.slice), origins, definite=len(owners) == 1)
 
 
 def check_entry_script(path, tree):
@@ -1680,6 +1811,130 @@ class RefactorConcurrencyTests(unittest.TestCase):
             'rows = [VALUE, []]\nfor i in more:\n    rows[-1].append(1)\n    rows.append(VALUE)\n    break',
         ):
             self.check_nested_borrow(body, mutates=False)
+
+    def test_augmented_sequence_assignment_preserves_aliases_and_writes_back(self):
+        for body, mutates in (
+            ('rows = (VALUE, []); old = rows; rows += ([],); old[-2].append(1)', True),
+            ('rows = (VALUE, []); old = rows; rows *= 0; old[0].append(1)', True),
+            ('rows = (VALUE, [])[:]; old = rows; rows *= 0; old[0].append(1)', True),
+            ('rows = tuple([VALUE, []]); old = rows; rows *= 0; old[0].append(1)', True),
+            ('rows = copy.copy((VALUE, [])); old = rows; rows *= 0; old[0].append(1)', True),
+            ('rows = ([], VALUE) * 2; old = rows; rows *= 0; old[-1].append(1)', True),
+            ('rows = ([],); rows += (VALUE,); rows[-1].append(1)', True),
+            ('rows = ([],); old = rows; rows += (VALUE,); old[-1].append(1)', False),
+            ('rows = (VALUE, []); rows += ([],); rows[-2].append(1)', False),
+            ('rows = [VALUE]; old = rows; rows += [[]]; old[-1].append(1)', False),
+            ('rows = [VALUE]; old = rows; rows *= 0; old.append([]); old[0].append(1)', False),
+            ("rows = {'key': (VALUE, [])}; old = rows['key']; rows['key'] *= 0; old[0].append(1)", True),
+            ("rows = {'key': ([],)}; rows['key'] += (VALUE,); rows['key'][-1].append(1)", True),
+            ("rows = {'key': (VALUE, [])}; rows['key'] += ([],); rows['key'][-2].append(1)", False),
+            ('rows = [(VALUE, [])]; rows[0] += ([],); rows[0][-2].append(1)', False),
+            ('rows = [VALUE]; rows[1:] += [VALUE, []]; rows[-2].append(1)', True),
+            ('rows = [[], VALUE]; rows[:1] += [VALUE]; rows[1].append(1)', True),
+            ('rows = [VALUE, []]; rows[1:] += [[]]; rows[-2].append(1)', False),
+            ('rows = (VALUE, []); rows += ((rows := ([],)),); rows[0].append(1)', True),
+            ('rows = [([], )]; old = rows; rows[0] += ((rows := [([],)]), VALUE); old[0][-1].append(1)', True),
+            ('rows = [[VALUE]]; rows[0] += (rows.__setitem__(0, []) or []); rows[0][0].append(1)', True),
+            ('rows = [[], VALUE]; rows[:1] *= 2; rows[1].append(1)', False),
+            ('rows = tuple(); rows += (VALUE,); rows[-1].append(1)', True),
+            ('rows = tuple(); old = rows; rows += (VALUE,);\nif old: old[-1].append(1)', False),
+            ('rows = ([],); rows += (VALUE,); old = rows; rows *= 0; old[-1].append(1)', True),
+            ('rows = [VALUE]; rows *= 1; rows[0].append(1)', True),
+            ('rows = [VALUE] * 2; rows[-1].append(1)', True),
+            ('rows = list(([],)); old = rows; rows += [VALUE]; old[-1].append(1)', True),
+            ("pairs = (('key', VALUE),); pairs *= 2; dict(pairs)['key'].append(1)", True),
+            ("pairs = (); pairs += (('key', VALUE),); dict(pairs)['key'].append(1)", True),
+            ('rows = (VALUE, *[[]]); old = rows; rows *= 0; old[0].append(1)', True),
+            ('rows = [[], VALUE] * 2; old = rows; rows *= 0; old.append([]); old[0].append(1)', False),
+            ('rows = ([], VALUE) if active else [[], VALUE]; old = rows; rows *= 0;\n'
+             'if old: old[-1].append(1)', True),
+        ):
+            self.check_nested_borrow(body, mutates=mutates)
+
+    def test_failed_sequence_store_keeps_completed_prefix_in_handler(self):
+        for store in ('rows[9] = []', 'rows[2] = []', 'rows[-3] = {}', 'rows[::2] = []', 'rows[4] += [[]]'):
+            self.check_nested_borrow(f'rows = [[], VALUE]\ntry:\n    {store}\n'
+                                     'except (IndexError, ValueError):\n    rows[-1].append(1)')
+        self.check_nested_borrow('rows = [[]]\ntry:\n    rows[0], rows[9] = VALUE, []\n'
+                                 'except IndexError:\n    rows[0].append(1)')
+        self.check_nested_borrow('rows = [[]]\ntry:\n    rows[0] = rows[-2] = VALUE\n'
+                                 'except IndexError:\n    rows[0].append(1)')
+        self.check_nested_borrow('rows = [VALUE]\ntry:\n    rows[0] = []\n    rows[9] = []\n'
+                                 'except IndexError:\n    rows[0].append(1)', mutates=False)
+        self.check_nested_borrow('rows = [VALUE, []]\ntry:\n    rows[-3] = []\n'
+                                 'except IndexError:\n    rows[-1].append(1)', mutates=False)
+
+    def test_unpacking_sequence_copies_keeps_only_matching_slots(self):
+        for copy in ('rows.copy()', 'rows[:]', 'list(rows)', 'tuple(rows)', 'copy.copy(rows)'):
+            body = f'rows = [[], VALUE]; first, last = {copy}; rows.clear(); '
+            self.check_nested_borrow(body + 'last.append(1)')
+            self.check_nested_borrow(body + 'first.append(1)', mutates=False)
+        for body, mutates in (
+            ('rows = [[], VALUE]; first, *rest = rows[:]; rest[0].append(1)', True),
+            ('rows = [[], VALUE]; first, *rest = rows[:]; rest.clear()', False),
+            ('rows = [[], [VALUE, []]]; _, [a, b] = rows.copy(); a.append(1)', True),
+            ('rows = [[], VALUE]; [a, b] = all_rows = list(rows); all_rows[1].append(1)', True),
+            ('rows = [[], VALUE]; step = len(rows); a, b = rows[:step]; b.append(1)', True),
+            ('rows = [[], VALUE]; step = len(rows); a, *rest = rows[:step]; rest[-1].append(1)', True),
+            ('rows = [[], VALUE]; part = rows.copy() if active else [[], []]; a, b = part; b.append(1)', True),
+            ('rows = [[], VALUE]\nif active: rows.append([])\n_, *middle, end = rows[:]\n'
+             'if middle: middle[0].append(1)', True),
+            ('rows = [[], VALUE]\nif active: rows.append([])\n_, *middle, end = rows[:]\nend.append(1)', True),
+            ('rows = [[], VALUE, []]\nif active: rows.append([])\n_, *middle, end = rows[:]\nend.append(1)', False),
+            ('rows = [[], []]\nif active: rows.insert(1, VALUE)\ntry:\n    a, b = rows.copy()\n'
+             'except ValueError: pass\nelse: b.append(1)', False),
+            ("data = {'a': VALUE}; (row,) = data.values(); row.append(1)", True),
+            ("data = {'a': VALUE}; ((key, row),) = list(data.items()); row.append(1)", True),
+            ("data = {'a': VALUE}; ((key, row),) = list(data.items()); key.upper()", False),
+        ):
+            self.check_nested_borrow(body, mutates=mutates)
+
+    def test_unpacking_freezes_values_before_storing_slots_in_order(self):
+        swap = 'rows = [VALUE, []]; rows[0], rows[1] = rows[1], rows[0]; '
+        self.check_nested_borrow(swap + 'rows[-1].append(1)')
+        self.check_nested_borrow(swap + 'rows[0].append(1)', mutates=False)
+        for body, mutates in (
+            ('rows = [VALUE, []]; rows[1], rows[0] = rows; rows[1].append(1)', True),
+            ('rows = [VALUE, []]; [rows[1], rows[0]] = rows.copy(); rows[0].append(1)', False),
+            ('rows = [VALUE, []]; rows[0], rows[0] = rows; rows[0].append(1)', False),
+            ('rows = [[], []]; rows, rows[0] = [[]], VALUE; rows[0].append(1)', True),
+            ('rows = [VALUE, []]; a, b = rows[0], rows.pop(0); a.append(1)', True),
+            ('rows = [VALUE, []]; a, b = rows[0], (rows := [[]]); a.append(1)', True),
+            ('a, b = [], VALUE.append(1)', True),
+            ('rows = [[], VALUE]; rows[:1], other = [rows[1]], []; rows[0].append(1)', True),
+            ("rows = {'key': []}; rows['key'], _ = VALUE, []; rows['key'].append(1)", True),
+            ('rows = [[]]; *rows[0], tail = VALUE, []; rows[0][0].append(1)', True),
+            ('rows = VALUE; rows[0:0], tail = [1], []', True),
+        ):
+            self.check_nested_borrow(body, mutates=mutates)
+
+    def test_while_condition_observes_fallthrough_and_continue_only(self):
+        loop = 'rows = [[]]\ncount = 0\nwhile rows[-1].append(1) is None and count < 1:\n'
+        self.check_nested_borrow(loop + '    rows.append(VALUE)\n    count += 1')
+        self.check_nested_borrow(loop + '    rows.append(VALUE)\n    count += 1\n    continue')
+        self.check_nested_borrow(loop + '    rows.append(VALUE)\n    break', mutates=False)
+        self.check_nested_borrow('rows = [[]]; item = VALUE\nwhile (last := rows[-1]) is not item:\n'
+                                 '    rows.append(item)\nelse:\n    last.append(1)')
+        self.check_nested_borrow('rows = [[]]; other = [[]]; count = 0\n'
+                                 'while rows[-1].append(1) is None and count < 2:\n'
+                                 '    rows.append(other[-1])\n    other.append(VALUE)\n    count += 1')
+        self.check_nested_borrow('first = second = third = fourth = []; count = 0\n'
+                                 'while first.append(1) is None and count < 4:\n'
+                                 '    first = second\n    second = third\n    third = fourth\n'
+                                 '    fourth = VALUE\n    count += 1')
+        # A subdivision loop can reslice either half on every iteration.
+        # Each slice site should add just one sequence to the analysis.
+        guard = TableWrites('review_script.py', {})
+        code = ('work = [[1, 2, 3]]\nwhile work:\n    row = work.pop(0)\n'
+                '    if len(row) > 1: work[:0] = [row[:1], row[1:]]')
+        for stmt in ast.parse(code).body:
+            guard.visit(stmt)
+        self.assertEqual(sum(key.startswith('<sequence>') for key in guard.mappings), 5)
+
+        guard = TableWrites('review_script.py', {})
+        for stmt in ast.parse('rows = [left] if flag else [right]\nwhile True:\n    clone = rows[:]\n    break').body:
+            guard.visit(stmt)
+        self.assertEqual(guard._get_value_origins(guard.aliases['clone'], 0), {'left', 'right'})
 
     def test_unknown_sequence_edits_keep_possible_members(self):
         for edit in (

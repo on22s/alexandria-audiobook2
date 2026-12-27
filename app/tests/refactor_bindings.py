@@ -488,31 +488,35 @@ class WriteVisitor(BindingVisitor):
                 if pattern.rest:
                     yield pattern.rest, self._get_rest(owner, set(keys))
         elif isinstance(pattern, ast.MatchSequence):
-            patterns = pattern.patterns
-            star = next((i for i, part in enumerate(patterns) if isinstance(part, ast.MatchStar)), None)
-            for owner in self._get_sources(subject):
-                if isinstance(self._get_parts(owner), dict):
-                    continue
-                for parts in self._get_sequence_options(owner) or (None,):
-                    # A tuple has a known length. An unordered set of
-                    # possible members can match any position or length.
-                    fixed = isinstance(parts, tuple)
-                    if fixed:
-                        extra = len(parts) - len(patterns)
-                        if (star is None and extra != 0) or extra < -1:
-                            continue
-                    for i, part in enumerate(patterns):
-                        if i == star:
-                            if part.name:
-                                # The star list still aliases its members.
-                                items = parts[i:i + extra + 1] if fixed else parts
-                                if items is None:
-                                    items = (self._get_item(owner, None),)
-                                yield part.name, self._get_star(items)
-                        else:
-                            key = i if star is None or i < star else i - len(patterns)
-                            item = parts[key] if fixed else self._get_item(owner, key)
-                            yield from self._get_match_captures(part, item)
+            for part, item in self._get_unpacked_items(pattern.patterns, subject):
+                if isinstance(part, ast.MatchStar):
+                    if part.name:
+                        yield part.name, item
+                else:
+                    yield from self._get_match_captures(part, item)
+
+    def _get_unpacked_items(self, targets, subject):
+        # Matching and assignment split each possible length the same way.
+        star = next((i for i, target in enumerate(targets) if isinstance(target, (ast.Starred, ast.MatchStar))), None)
+        for owner in self._get_sources(subject):
+            if isinstance(self._get_parts(owner), dict):
+                continue
+            for parts in self._get_sequence_options(owner) or (None,):
+                fixed = isinstance(parts, tuple)
+                if fixed:
+                    extra = len(parts) - len(targets)
+                    if (star is None and extra != 0) or extra < -1:
+                        continue
+                for i, target in enumerate(targets):
+                    if i == star:
+                        # The new list still aliases its members.
+                        items = parts[i:i + extra + 1] if fixed else parts
+                        if items is None:
+                            items = frozenset({self._get_item(owner, None)})
+                        yield target, self._get_star(items)
+                    else:
+                        key = i if star is None or i < star else i - len(targets)
+                        yield target, parts[key] if fixed else self._get_item(owner, key)
 
     def _bind_match_pattern(self, node, subject):
         self.visit(node)
@@ -560,6 +564,7 @@ class WriteVisitor(BindingVisitor):
         self._visit_loop_else(node, breaks, normal)
 
     def _visit_loop_body(self, node):
+        start = len(self.continues)
         if not isinstance(node, ast.While):
             self._bind_iteration(node.target, node.iter)
         for stmt in node.body:
@@ -568,6 +573,12 @@ class WriteVisitor(BindingVisitor):
                 break
         else:
             self.continues.append(self._snapshot())
+        if isinstance(node, ast.While) and len(self.continues) > start:
+            # Only fallthrough and continue evaluate the condition again.
+            # Its side effects reach both a later iteration and loop else.
+            self._join_paths(self.continues[start:])
+            self.visit(node.test)
+            self.continues[start:] = [self._snapshot()]
 
     def visit_Break(self, node):
         self.breaks.append(self._snapshot())
