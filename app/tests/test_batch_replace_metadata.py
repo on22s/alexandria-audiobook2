@@ -28,6 +28,10 @@ from sound_design_renditions import (ACTIVE_RENDITIONS, MAX_RENDITION_BYTES,
 import three_pass_generate as worker
 from tests.test_sound_design_registry import registry as make_sound_registry
 from tests.test_support import can_symlink, write_three_pass_completion_manifest
+import ghislaine_book_journal
+import ghislaine_book_exchange
+import ghislaine_book_workspace_cleanup
+import ghislaine_book_transaction_recovery
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -531,9 +535,14 @@ class BatchReplacementTests(unittest.TestCase):
             "from unittest.mock import patch\n"
             "app_dir, root_str, cmd_json, point, use_v3 = sys.argv[1:6]\n"
             "sys.path.insert(0, app_dir)\n"
+            "import ghislaine_book_exchange\n"
+            "import ghislaine_book_journal\n"
             "import book_state_transaction as books\n"
+            "import ghislaine_book_transaction_recovery\n"
+            "import ghislaine_book_workspace_cleanup\n"
             "import source_upload_publication\n"
             "import three_pass_generate as worker\n"
+            "from tests.refactor_patch_helpers import patch_family\n"
             "from tests.test_recovery_validation_matrix import _factory, _payloads\n"
             "from tests.test_support import intercept_book_publications\n"
             "root = Path(root_str)\n"
@@ -541,8 +550,8 @@ class BatchReplacementTests(unittest.TestCase):
             "out = lib / 'book.json'\n"
             "manifest = Path(worker.three_pass_manifest_path(str(out)))\n"
             "cmd = json.loads(cmd_json)\n"
-            "orig_save = books._save_journal\n"
-            "orig_move = books._move\n"
+            "orig_save = ghislaine_book_journal._save_journal\n"
+            "orig_move = ghislaine_book_exchange._move\n"
             "def stop_journal(jroot, data, **kw):\n"
             "    res = orig_save(jroot, data, **kw)\n"
             "    if Path(jroot) == lib:\n"
@@ -564,11 +573,11 @@ class BatchReplacementTests(unittest.TestCase):
             "    st.enter_context(patch.object(sys, 'argv', [cmd[0]] + cmd[3:]))\n"
             "    st.enter_context(patch.object(worker, 'get_runtime_data_dir', return_value=str(root)))\n"
             "    st.enter_context(patch.object(worker, 'ensure_ideal_settings', return_value=(False, {'context_length': 32768}, 'test')))\n"
-            "    st.enter_context(patch.object(books, '_save_journal', side_effect=stop_journal))\n"
+            "    st.enter_context(patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=stop_journal))\n"
             "    st.enter_context(intercept_book_publications(books, after=stop_row))\n"
             "    if use_v3 == '1':\n"
             "        st.enter_context(patch.object(source_upload_publication, 'probe_exchange_support', return_value=False))\n"
-            "        st.enter_context(patch.object(books, '_move', side_effect=stop_move))\n"
+            "        st.enter_context(patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=stop_move))\n"
             "    worker.main(client_factory=_factory(_payloads()))\n"
         )
         old_script = b'[{"speaker":"NARRATOR","text":"Prior edition.","instruct":""}]'
@@ -615,8 +624,8 @@ class BatchReplacementTests(unittest.TestCase):
                     if pid == 0:
                         code = 91
                         try:
-                            orig_save = books._save_journal
-                            orig_move = books._move
+                            orig_save = ghislaine_book_journal._save_journal
+                            orig_move = ghislaine_book_exchange._move
                             manifest = Path(worker.three_pass_manifest_path(str(out)))
 
                             def stop_journal(jroot, data, **kw):
@@ -643,12 +652,12 @@ class BatchReplacementTests(unittest.TestCase):
                             from tests.test_support import intercept_book_publications
                             import source_upload_publication
                             with contextlib.ExitStack() as st:
-                                st.enter_context(patch.object(books, "_save_journal", side_effect=stop_journal))
+                                st.enter_context(patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=stop_journal))
                                 st.enter_context(intercept_book_publications(books, after=stop_row))
                                 if portable_v3:
                                     st.enter_context(patch.object(
                                         source_upload_publication, "probe_exchange_support", return_value=False))
-                                    st.enter_context(patch.object(books, "_move", side_effect=stop_move))
+                                    st.enter_context(patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=stop_move))
                                 code = harness.worker(command, _factory(_payloads()))
                         finally:
                             os._exit(code)

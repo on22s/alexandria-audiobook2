@@ -54,11 +54,14 @@ import errno
 import os
 from unittest.mock import patch
 import book_state_transaction as books
+import ghislaine_book_transaction_recovery
+import ghislaine_book_workspace_cleanup
 import three_pass_generate as worker
+from tests.refactor_patch_helpers import patch_family
 from tests.test_recovery_validation_matrix import _factory, _payloads
 
 save = worker._save_three_pass_checkpoint
-finish = books._finish_transaction
+finish = ghislaine_book_workspace_cleanup._finish_transaction
 cleanup_faulted = False
 
 def save_then_exit(*args, **kwargs):
@@ -82,7 +85,7 @@ with ExitStack() as stack:
     if os.environ['AA2_TEST_EXIT_AFTER_CHECKPOINT'] == '1':
         stack.enter_context(patch.object(worker, '_save_three_pass_checkpoint', side_effect=save_then_exit))
     if os.environ['AA2_TEST_FAIL_HANDOFF_CLEANUP'] == '1':
-        stack.enter_context(patch.object(books, '_finish_transaction', side_effect=finish_once))
+        stack.enter_context(patch_family((ghislaine_book_transaction_recovery, books), '_finish_transaction', side_effect=finish_once))
     worker.main(client_factory=_factory(_payloads()))
 """
 

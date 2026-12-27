@@ -23,6 +23,11 @@ from routers import script as script_module
 from tests.test_readalong_r2 import _FixtureMixin
 from tests import test_script_recovery as recovery_cases
 import ruijerd_script_recovery_admission
+import ghislaine_book_path_identity
+import ghislaine_book_journal
+import ghislaine_book_workspace_cleanup
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 UNEQUAL = r'zip\(\) argument 2 is (shorter|longer) than argument 1'
 
@@ -168,32 +173,32 @@ class BookFileTests(unittest.TestCase):
     def test_every_replaced_file_is_checked(self):
         budget = SimpleNamespace(cancel_check=None)
         with self.assertRaisesRegex(ValueError, 'removal changed'):
-            books._verify_committed_stream_targets(self.rows, self.targets, budget)
+            ghislaine_book_workspace_cleanup._verify_committed_stream_targets(self.rows, self.targets, budget)
         with self.assertRaisesRegex(ValueError, UNEQUAL):
-            books._verify_committed_stream_targets(self.rows, self.targets[:1], budget)
+            ghislaine_book_workspace_cleanup._verify_committed_stream_targets(self.rows, self.targets[:1], budget)
 
     def test_every_file_is_checked_before_a_cleanup(self):
         with self.assertRaisesRegex(ValueError, 'target changed'):
-            books._validate_byte_cleanup_targets(self.rows, self.targets, 'committed')
+            ghislaine_book_workspace_cleanup._validate_byte_cleanup_targets(self.rows, self.targets, 'committed')
         with self.assertRaisesRegex(ValueError, UNEQUAL):
-            books._validate_byte_cleanup_targets(self.rows, self.targets[:1], 'committed')
+            ghislaine_book_workspace_cleanup._validate_byte_cleanup_targets(self.rows, self.targets[:1], 'committed')
 
     def test_every_backup_is_checked_before_a_cleanup(self):
         workspace = self.root / 'workspace'
         workspace.mkdir()
         with self.assertRaisesRegex(ValueError, 'removal changed'):
-            books._validate_committed_byte_backups(workspace, self.rows, self.targets)
+            ghislaine_book_transaction_recovery._validate_committed_byte_backups(workspace, self.rows, self.targets)
         with self.assertRaisesRegex(ValueError, UNEQUAL):
-            books._validate_committed_byte_backups(workspace, self.rows, self.targets[:1])
+            ghislaine_book_transaction_recovery._validate_committed_byte_backups(workspace, self.rows, self.targets[:1])
 
     def test_every_file_is_checked_beside_a_recovered_export_list(self):
         data = {'entries': self.rows, 'export_rollback': {'ledger': {'new_file_identity': [1, 2]}}}
-        with patch.object(books, '_book_target_version', return_value=(1, 2)), \
-             patch.object(books, '_validate_byte_replacement'):
+        with patch_family((ghislaine_book_path_identity, ghislaine_book_journal, ghislaine_book_workspace_cleanup, books), '_book_target_version', return_value=(1, 2)), \
+             patch_family((ghislaine_book_path_identity, ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery), '_validate_byte_replacement'):
             with self.assertRaisesRegex(ValueError, 'target changed'):
-                books._is_recovered_export_ledger_installed(self.root, data, self.targets, None)
+                ghislaine_book_workspace_cleanup._is_recovered_export_ledger_installed(self.root, data, self.targets, None)
             with self.assertRaisesRegex(ValueError, UNEQUAL):
-                books._is_recovered_export_ledger_installed(self.root, data, self.targets[:1], None)
+                ghislaine_book_workspace_cleanup._is_recovered_export_ledger_installed(self.root, data, self.targets[:1], None)
 
     def test_every_replaced_export_needs_its_version(self):
         with self.assertRaisesRegex(ValueError, UNEQUAL):

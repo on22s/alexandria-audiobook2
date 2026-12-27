@@ -16,7 +16,11 @@ PYTHON = os.environ.get('AA2_TEST_PYTHON', sys.executable)
 ACTIVE = ('annotated_script.json', 'voice_config.json', 'state.json', 'chunks.json')
 INTERRUPT = '''import os,sys
 from pathlib import Path
+import ghislaine_book_exchange
+import ghislaine_book_journal
 import book_state_transaction as books
+import ghislaine_book_transaction_recovery
+import ghislaine_book_workspace_cleanup
 from tests.test_support import intercept_book_publications
 root=Path(sys.argv[1]);boundary=sys.argv[2];point=int(sys.argv[3]);count=0
 def stop(*args,**kwargs):
@@ -32,9 +36,9 @@ def run():
  with books.ensure_book_state(root):
   books.apply_book_state_locked(root,{name:b'new complete artifact' for name in ('annotated_script.json','voice_config.json','state.json','chunks.json')},[])
 if boundary=='journal':
- native=books._save_journal;books._save_journal=stop;run()
+ native=ghislaine_book_journal._save_journal;ghislaine_book_workspace_cleanup._save_journal=ghislaine_book_transaction_recovery._save_journal=books._save_journal=stop;run()
 elif boundary=='move':
- native=books._move;books._move=stop;run()
+ native=ghislaine_book_exchange._move;ghislaine_book_exchange._move=ghislaine_book_transaction_recovery._move=books._move=stop;run()
 else:
  with intercept_book_publications(books,after=published):run()
 '''

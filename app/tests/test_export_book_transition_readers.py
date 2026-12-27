@@ -30,6 +30,10 @@ from routers import editor, scripts_library as library, sound_design
 from script_selection_binding import capture_generation_selection, publish_generated_script
 from sound_design_download import open_sound_delivery
 from tests.test_support import intercept_book_publications
+import ghislaine_book_journal
+import ghislaine_book_workspace_cleanup
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 OLD = {name: ('OLD ' + name).encode() for name in (
     'mp3', 'm4b', 'audacity', 'chapter', 'mixed.mp3', 'mixed.wav', 'mixed.m4b')}
@@ -522,14 +526,14 @@ class SavedBookLoadReaderTests(ExportReaderFixture, unittest.TestCase):
         state.write_bytes(broken)
         ledger = self.root / exports.PUBLICATIONS_FILE
         prior = ledger.read_bytes()
-        save_journal = books._save_journal
+        save_journal = ghislaine_book_journal._save_journal
 
         def fail_before_commit(root, data, **kwargs):
             if data['phase'] == 'committed':
                 raise OSError(errno.EIO, 'uncommitted load')
             return save_journal(root, data, **kwargs)
 
-        with patch.object(books, '_save_journal', side_effect=fail_before_commit):
+        with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=fail_before_commit):
             with self.assertRaisesRegex(OSError, 'uncommitted load'):
                 self._load()
         self.assertEqual(broken, state.read_bytes())
@@ -551,14 +555,14 @@ class SavedBookLoadReaderTests(ExportReaderFixture, unittest.TestCase):
         ledger.write_bytes(exports.serialize_publication_receipts(prior))
         self.assertEqual(409, self.status(lambda: self._download('mp3')))
 
-        save_journal = books._save_journal
+        save_journal = ghislaine_book_journal._save_journal
 
         def fail_before_commit(root, data, **kwargs):
             if data['phase'] == 'committed':
                 raise OSError(errno.EIO, 'uncommitted load')
             return save_journal(root, data, **kwargs)
 
-        with patch.object(books, '_save_journal', side_effect=fail_before_commit):
+        with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=fail_before_commit):
             with self.assertRaisesRegex(OSError, 'uncommitted load'):
                 self._load()
         for _ in range(2):
@@ -577,9 +581,9 @@ class SavedBookLoadReaderTests(ExportReaderFixture, unittest.TestCase):
         journal = self.root / books.JOURNAL
         original = (self.root / 'state.json').read_bytes()
         self.assertEqual(200, self.status(lambda: self._download('mp3')))
-        save_journal = books._save_journal
+        save_journal = ghislaine_book_journal._save_journal
         write_ledger = exports.write_publication_ledger
-        installed = books._sync_recovered_export_ledger
+        installed = ghislaine_book_workspace_cleanup._sync_recovered_export_ledger
         faults = []
 
         def fail_before_commit(root, data, **kwargs):
@@ -594,7 +598,7 @@ class SavedBookLoadReaderTests(ExportReaderFixture, unittest.TestCase):
                 raise OSError(errno.EIO, 'receipt write')
             return write_ledger(root, raw, **kwargs)
 
-        with patch.object(books, '_save_journal', side_effect=fail_before_commit), \
+        with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=fail_before_commit), \
                 patch.object(exports, 'write_publication_ledger', side_effect=fail_receipt_write):
             with self.assertRaisesRegex(OSError, 'receipt write'):
                 self._load()
@@ -606,13 +610,13 @@ class SavedBookLoadReaderTests(ExportReaderFixture, unittest.TestCase):
             faults.append('sync')
             raise OSError(errno.EIO, 'post-install sync')
 
-        with patch.object(books, '_sync_recovered_export_ledger', side_effect=fail_post_install):
+        with patch.object(ghislaine_book_workspace_cleanup, '_sync_recovered_export_ledger', side_effect=fail_post_install):
             with self.assertRaisesRegex((OSError, books.BookTransactionError),
                                         'post-install sync|needs inspection'):
                 with books.ensure_book_state(self.root):
                     pass
         self.assertTrue(journal.exists())
-        with patch.object(books, '_sync_recovered_export_ledger', wraps=installed) as sync:
+        with patch.object(ghislaine_book_workspace_cleanup, '_sync_recovered_export_ledger', wraps=installed) as sync:
             for _ in range(2):
                 with books.ensure_book_state(self.root):
                     pass
@@ -628,7 +632,7 @@ class SavedBookLoadReaderTests(ExportReaderFixture, unittest.TestCase):
         self.publish_output('mp3')
         journal = self.root / books.JOURNAL
         self.assertEqual(200, self.status(lambda: self._download('mp3')))
-        save_journal, lstat = books._save_journal, os.lstat
+        save_journal, lstat = ghislaine_book_journal._save_journal, os.lstat
         workspaces, failures = [], []
 
         def fail_before_commit(root, data, **kwargs):
@@ -645,7 +649,7 @@ class SavedBookLoadReaderTests(ExportReaderFixture, unittest.TestCase):
                 raise OSError(errno.EIO, 'workspace lookup')
             return lstat(path, *args, **kwargs)
 
-        with patch.object(books, '_save_journal', side_effect=fail_before_commit), \
+        with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=fail_before_commit), \
                 patch.object(os, 'lstat', side_effect=fail_one_workspace_lookup):
             with self.assertRaisesRegex(ValueError, 'workspace could not be read'):
                 self._load()

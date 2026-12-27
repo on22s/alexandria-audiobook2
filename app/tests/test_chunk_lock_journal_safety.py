@@ -32,6 +32,7 @@ from routers import (editor, script, scripts_library as library,
 from tests import test_narration_markup as markup_fixtures
 import utils
 from utils import file_lock
+import ghislaine_book_transaction_recovery
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -889,7 +890,7 @@ class DeferredEditRecoveryTests(unittest.TestCase):
                 raise Crash()
 
             (root / 'synthetic.txt').write_bytes(b'old')
-            with patch.object(books, '_finish_transaction', side_effect=crash_on_finish):
+            with patch_family((ghislaine_book_transaction_recovery, books), '_finish_transaction', side_effect=crash_on_finish):
                 with self.assertRaises(Crash):
                     with books.ensure_book_state(str(root)):
                         books.apply_book_state_locked(str(root), {'synthetic.txt': b'new'}, [])

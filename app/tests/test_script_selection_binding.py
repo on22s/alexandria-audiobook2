@@ -13,6 +13,9 @@ from book_state_transaction import ensure_book_state, get_book_operation_token
 from tests.test_support import (intercept_book_publications,
                                 write_three_pass_completion_manifest,
                                 build_three_pass_completion_manifest)
+import ghislaine_book_journal
+import ghislaine_book_workspace_cleanup
+import ghislaine_book_transaction_recovery
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -636,7 +639,7 @@ class CompletionRecordSubstitutionTests(unittest.TestCase):
             before_manifest = manifest_path.read_bytes()
             selected = capture_generation_selection(tmp, str(source))
             boundary = []
-            original = transactions._save_journal
+            original = ghislaine_book_journal._save_journal
 
             def inject(root_dir, data, **kwargs):
                 callback = kwargs.get('on_publish_attempt')
@@ -650,7 +653,7 @@ class CompletionRecordSubstitutionTests(unittest.TestCase):
                 return original(root_dir, data, **kwargs)
 
             token = get_book_operation_token(tmp)
-            with patch.object(transactions, '_save_journal', side_effect=inject):
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, transactions), '_save_journal', side_effect=inject):
                 with self.assertRaisesRegex(ValueError, 'changed during generation'):
                     publish_generated_script(
                         tmp, token, str(source), selected['source_sha256'], staged,

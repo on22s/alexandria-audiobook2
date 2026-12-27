@@ -21,6 +21,11 @@ from unittest.mock import patch
 
 import book_state_transaction as books
 import source_upload_publication as publication
+import ghislaine_book_journal
+import ghislaine_book_exchange
+import ghislaine_book_workspace_cleanup
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 
 class _Crash(BaseException):
@@ -86,12 +91,12 @@ class BookStateV4ReplacementTests(unittest.TestCase):
     def _capture_journals(self):
         """Patch _save_journal to record each phase it durably writes."""
         records = []
-        original = books._save_journal
+        original = ghislaine_book_journal._save_journal
         def record(root, data, **kwargs):
             result = original(root, data, **kwargs)
             records.append(json.loads(json.dumps(data)))
             return result
-        return records, patch.object(books, '_save_journal', side_effect=record)
+        return records, patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=record)
 
     def _crash_after(self, original, ordinal):
         state = {'count': 0}
@@ -126,8 +131,8 @@ class BookStateV4ReplacementTests(unittest.TestCase):
             patch.object(books, '_retire_unpublished_journal',
                          lambda root, data, version, root_fd, targets=None: version),
             patch.object(books, '_cleanup_unpublished_stream_workspace', lambda *a, **k: None),
-            patch.object(books, '_finish_transaction', lambda *a, **k: None),
-            patch.object(books, '_unlink_owned_book_journal', lambda *a, **k: None),
+            patch_family((ghislaine_book_transaction_recovery, books), '_finish_transaction', lambda *a, **k: None),
+            patch_family((ghislaine_book_workspace_cleanup, books), '_unlink_owned_book_journal', lambda *a, **k: None),
         )
 
     def _crash_apply(self, *, prepublication_cleanup=False, streamed=False):
@@ -249,8 +254,8 @@ class BookStateV4ReplacementTests(unittest.TestCase):
 
     def test_crash_after_journal_write_rolls_back_to_originals(self):
         originals = self._prepare()
-        original = books._save_journal
-        with patch.object(books, '_save_journal',
+        original = ghislaine_book_journal._save_journal
+        with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal',
                           side_effect=self._crash_after(original, 1)):
             self._crash_apply(prepublication_cleanup=True)
         self.assertTrue((self.root / books.JOURNAL).exists())
@@ -297,8 +302,8 @@ class BookStateV4ReplacementTests(unittest.TestCase):
         originals = self._prepare()
         new = {name: f'replacement-{index}'.encode()
                for index, name in enumerate(originals)}
-        original = books._save_journal
-        with patch.object(books, '_save_journal',
+        original = ghislaine_book_journal._save_journal
+        with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal',
                           side_effect=self._crash_after(original, 2)):
             self._crash_apply()
         self.assertTrue((self.root / books.JOURNAL).exists())
@@ -308,7 +313,7 @@ class BookStateV4ReplacementTests(unittest.TestCase):
         originals = self._prepare()
         new = {name: f'replacement-{index}'.encode()
                for index, name in enumerate(originals)}
-        with patch.object(books, '_cleanup_validated_byte_workspace',
+        with patch.object(ghislaine_book_workspace_cleanup, '_cleanup_validated_byte_workspace',
                           side_effect=_Crash('crash during cleanup')):
             self._crash_apply()
         self.assertTrue((self.root / books.JOURNAL).exists())
@@ -318,7 +323,7 @@ class BookStateV4ReplacementTests(unittest.TestCase):
         originals = self._prepare()
         new = {name: f'replacement-{index}'.encode()
                for index, name in enumerate(originals)}
-        with patch.object(books, '_unlink_owned_book_journal',
+        with patch_family((ghislaine_book_workspace_cleanup, books), '_unlink_owned_book_journal',
                           side_effect=_Crash('crash before unlink')):
             self._crash_apply()
         self.assertTrue((self.root / books.JOURNAL).exists())
@@ -344,8 +349,8 @@ class BookStateV4ReplacementTests(unittest.TestCase):
         with patch.object(publication, 'exchange_source_upload_names',
                           side_effect=self._crash_after(original, 1)):
             self._crash_apply()
-        save = books._save_journal
-        with patch.object(books, '_save_journal',
+        save = ghislaine_book_journal._save_journal
+        with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal',
                           side_effect=self._crash_after(save, 1)):
             with self.assertRaises(_Crash):
                 with books.ensure_book_state(str(self.root)):
@@ -477,7 +482,7 @@ class BookStateV4ReplacementTests(unittest.TestCase):
                   for index, name in enumerate(originals)}
         data = self._valid_v4_journal(values)
         workspace, _identity, rows, _names, limits, _parents = (
-            books._validate_recovery_journal_shape(self.root, self.root / books.JOURNAL, data))
+            ghislaine_book_transaction_recovery._validate_recovery_journal_shape(self.root, self.root / books.JOURNAL, data))
         self.assertEqual(2, len(rows))
         self.assertIsNone(limits)
         cases = {
@@ -495,13 +500,13 @@ class BookStateV4ReplacementTests(unittest.TestCase):
                 if label == 'placeholder on a replacement':
                     pass
                 with self.assertRaises(ValueError):
-                    books._validate_recovery_journal_shape(
+                    ghislaine_book_transaction_recovery._validate_recovery_journal_shape(
                         self.root, self.root / books.JOURNAL, broken)
 
     def test_v4_journal_is_learned_by_status_inspect_and_operator_command(self):
         originals = self._prepare()
-        original = books._save_journal
-        with patch.object(books, '_save_journal',
+        original = ghislaine_book_journal._save_journal
+        with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal',
                           side_effect=self._crash_after(original, 1)):
             self._crash_apply(prepublication_cleanup=True)
         journal = self.root / books.JOURNAL
@@ -531,8 +536,8 @@ class BookStateV4ReplacementTests(unittest.TestCase):
 
     def test_v4_publishing_journal_auto_quarantines_unowned_workspace_data(self):
         originals = self._prepare()
-        original = books._save_journal
-        with patch.object(books, '_save_journal',
+        original = ghislaine_book_journal._save_journal
+        with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal',
                           side_effect=self._crash_after(original, 1)):
             self._crash_apply(prepublication_cleanup=True)
         workspace = next(self.root.glob('.book-switch-*'))
@@ -552,8 +557,8 @@ class BookStateV4ReplacementTests(unittest.TestCase):
 
     def test_forced_operator_quarantine_understands_v4(self):
         self._prepare()
-        original = books._save_journal
-        with patch.object(books, '_save_journal',
+        original = ghislaine_book_journal._save_journal
+        with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal',
                           side_effect=self._crash_after(original, 1)):
             self._crash_apply(prepublication_cleanup=True)
         result = subprocess.run(
@@ -609,7 +614,7 @@ class BookStateV4ReplacementTests(unittest.TestCase):
         self._crash_after_exchanges(1)
         # Recovery rolls back and removes the workspace, then dies before the
         # journal is unlinked: a 'recovered' journal with no workspace.
-        with patch.object(books, '_unlink_owned_book_journal',
+        with patch_family((ghislaine_book_workspace_cleanup, books), '_unlink_owned_book_journal',
                           side_effect=_Crash('crash before unlink')), self.assertRaises(_Crash):
             with books.ensure_book_state(str(self.root)):
                 pass
@@ -641,13 +646,13 @@ class BookStateV4ReplacementTests(unittest.TestCase):
     def test_a_rollback_that_leaves_a_replacement_in_place_is_refused(self):
         self._prepare()
         self._crash_after_exchanges(2)
-        with patch.object(books, '_undo_book_exchange', lambda *a, **k: None):
+        with patch_family((ghislaine_book_transaction_recovery, books), '_undo_book_exchange', lambda *a, **k: None):
             self._assert_refused_with_evidence('could not restore every original')
         self.assertEqual(b'replacement-0', (self.root / 'part-0.json').read_bytes())
 
     def test_a_changed_rotated_slot_is_never_deleted(self):
         self._prepare()
-        with patch.object(books, '_cleanup_validated_byte_workspace',
+        with patch.object(ghislaine_book_workspace_cleanup, '_cleanup_validated_byte_workspace',
                           side_effect=_Crash('crash during cleanup')):
             self._crash_apply()
         self.assertEqual('committed', self._journal()['phase'])
@@ -664,14 +669,14 @@ class BookStateV4ReplacementTests(unittest.TestCase):
     def test_a_slot_swapped_before_the_undo_is_never_moved_to_the_target(self):
         originals = self._prepare()
         self._crash_after_exchanges(1)
-        slots = books._get_book_workspace_slots
+        slots = ghislaine_book_exchange._get_book_workspace_slots
         def swap_after_classifying(workspace, index, row):
             result = slots(workspace, index, row)
             if index == 0 and result[0] is not None:
                 (workspace / result[0]).rename(self.root / 'real-original-0')
                 (workspace / result[0]).write_bytes(b'impostor')
             return result
-        with patch.object(books, '_get_book_workspace_slots', side_effect=swap_after_classifying):
+        with patch.object(ghislaine_book_transaction_recovery, '_get_book_workspace_slots', side_effect=swap_after_classifying):
             with self.assertRaises(ValueError):
                 with books.ensure_book_state(str(self.root)):
                     pass
@@ -713,14 +718,14 @@ class BookStateV4ReplacementTests(unittest.TestCase):
         # inode, so only the re-proof right before row 1's undo can see it.
         self._prepare()
         self._crash_after_exchanges(2)   # both published
-        undo, done = books._undo_book_exchange, []
+        undo, done = ghislaine_book_exchange._undo_book_exchange, []
         def edit_the_next_target_first(*args, **kwargs):
             result = undo(*args, **kwargs)
             if not done:
                 (self.root / 'part-1.json').write_bytes(b'writer edit-1')   # same inode
                 done.append(True)
             return result
-        with patch.object(books, '_undo_book_exchange', side_effect=edit_the_next_target_first):
+        with patch_family((ghislaine_book_transaction_recovery, books), '_undo_book_exchange', side_effect=edit_the_next_target_first):
             with self.assertRaisesRegex(ValueError, 'A book file changed during the switch'):
                 with books.ensure_book_state(str(self.root)):
                     pass

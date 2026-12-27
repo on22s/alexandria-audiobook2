@@ -15,6 +15,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import book_state_transaction as books
+import ghislaine_book_path_identity
+import ghislaine_book_transaction_recovery
 
 
 class _Crash(BaseException):
@@ -38,7 +40,7 @@ class QuarantineCompletionTests(unittest.TestCase):
 
     def quarantines(self):
         return sorted(entry for entry in self.root.iterdir()
-                      if books._QUARANTINE_NAME.fullmatch(entry.name))
+                      if ghislaine_book_path_identity._QUARANTINE_NAME.fullmatch(entry.name))
 
     def receipt(self, directory):
         return json.loads((directory / books.QUARANTINE_RECEIPT).read_text(encoding='utf-8'))
@@ -95,7 +97,7 @@ class QuarantineCompletionTests(unittest.TestCase):
         """S7: both moves done, then the completed write dies."""
         workspace = self.interrupted_switch()
         (workspace / 'new-0').write_bytes(b'foreign')
-        write = books._write_quarantine_receipt
+        write = ghislaine_book_transaction_recovery._write_quarantine_receipt
         fired = []
         def die_on_completion(directory, receipt):
             fired.append(receipt['state'])

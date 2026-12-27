@@ -15,6 +15,9 @@ import export_quality as quality
 import chapter_export_quality
 import project
 from tests import test_chapter_output_integrity as fixtures
+import ghislaine_book_exchange
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 
 class ChapterExportQualityTests(unittest.TestCase):
@@ -206,7 +209,7 @@ class ChapterExportQualityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             manager, out = self.fixture(root, publish=True)
             before = self.saved(out)
-            move, moved = book_state_transaction._move, False
+            move, moved = ghislaine_book_exchange._move, False
             def observe_move(source, target, **kwargs):
                 nonlocal moved
                 result = move(source, target, **kwargs)
@@ -222,7 +225,7 @@ class ChapterExportQualityTests(unittest.TestCase):
                     rows[0]['uid'] = 'new-editor-identity'
                     manager.save_chunks(rows)
                 return False
-            with patch.object(book_state_transaction, '_move', side_effect=observe_move):
+            with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, book_state_transaction), '_move', side_effect=observe_move):
                 result = manager.export_chapters(fmt='wav', cancel_check=edit_between_phases)
             self.assertFalse(result[0], result)
             self.assertIn('rows changed', result[1])

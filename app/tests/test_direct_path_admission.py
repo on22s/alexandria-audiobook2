@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 import direct_path_admission as admission
+import ghislaine_book_exchange
 
 
 _real_lstat = Path.lstat
@@ -173,7 +174,7 @@ class AdministratorAliasTests(unittest.TestCase):
         first, second = self.trusted()
         with first, second:
             _, identity = books._direct_book_root(root)
-            books._move(root / 'a.txt', root / 'b.txt', exclusive=True, anchor=root, anchor_identity=identity)
+            ghislaine_book_exchange._move(root / 'a.txt', root / 'b.txt', exclusive=True, anchor=root, anchor_identity=identity)
             observed = books.inspect_book_cleanup_workspace(root, byte_limit=1 << 20, entry_limit=100)
         self.assertEqual('take', (self.target / 'book' / 'b.txt').read_text())
         self.assertFalse((self.target / 'book' / 'a.txt').exists())

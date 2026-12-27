@@ -12,6 +12,7 @@ import project as project_mod
 from routers import editor
 from tests.test_chunk_lock_journal_safety import editor_http_fixture
 import voice_storage
+import ghislaine_book_path_identity
 
 
 def _make_winerror_oserror(winerror, err=None, message='There is not enough space on the disk'):
@@ -126,15 +127,15 @@ class BookDiskFullFaultTests(unittest.TestCase):
         class _IntCode(int):
             pass
 
-        self.assertIs(True, books._is_disk_full_error(OSError(errno.ENOSPC, 'full')))
-        self.assertIs(False, books._is_disk_full_error(OSError(errno.EIO, 'io')))
+        self.assertIs(True, ghislaine_book_path_identity._is_disk_full_error(OSError(errno.ENOSPC, 'full')))
+        self.assertIs(False, ghislaine_book_path_identity._is_disk_full_error(OSError(errno.EIO, 'io')))
 
         # Explicit __cause__ must take precedence over __context__ even if __suppress_context__ is False
         preferred = OSError(errno.EIO, 'outer')
         preferred.__cause__ = OSError(errno.ENOSPC, 'disk full cause')
         preferred.__context__ = OSError(errno.EACCES, 'unrelated context')
         preferred.__suppress_context__ = False
-        self.assertIs(True, books._is_disk_full_error(preferred))
+        self.assertIs(True, ghislaine_book_path_identity._is_disk_full_error(preferred))
         self.assertEqual(
             books.BookFaultResponse(507, books.BOOK_DISK_FULL_DETAIL, books.BOOK_DISK_FULL_KEY),
             books.get_book_fault_response(preferred),
@@ -143,10 +144,10 @@ class BookDiskFullFaultTests(unittest.TestCase):
         # Value equality (==) rather than identity (is) for errno and winerror
         eq_errno = OSError(errno.EIO, 'synthetic')
         eq_errno.errno = _IntCode(errno.ENOSPC)
-        self.assertIs(True, books._is_disk_full_error(eq_errno))
+        self.assertIs(True, ghislaine_book_path_identity._is_disk_full_error(eq_errno))
 
         eq_win = _make_winerror_oserror(_IntCode(112), err=None)
-        self.assertIs(True, books._is_disk_full_error(eq_win))
+        self.assertIs(True, ghislaine_book_path_identity._is_disk_full_error(eq_win))
 
     def test_non_enospc_oserrors_and_other_book_faults_unchanged(self):
         for err_code in (errno.EACCES, errno.ENOENT, errno.EIO):

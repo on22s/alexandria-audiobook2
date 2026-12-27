@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 import book_state_transaction as books
 import source_upload_publication as uploads
+import ghislaine_book_path_identity
+import ghislaine_book_exchange
 
 
 def holds(path):
@@ -50,7 +52,7 @@ class AnchoredExchangeTests(unittest.TestCase):
         arguments = dict(anchor=self.root, anchor_identity=self.identity,
                          expect_source=holds(self.target), expect_destination=holds(self.staged))
         arguments.update(overrides)
-        books._exchange(self.target, self.staged, **arguments)
+        ghislaine_book_exchange._exchange(self.target, self.staged, **arguments)
 
     def test_a_proven_pair_is_swapped_in_one_step(self):
         original, replacement = os.lstat(self.target).st_ino, os.lstat(self.staged).st_ino
@@ -164,7 +166,7 @@ class AnchoredExchangeTests(unittest.TestCase):
 
     def test_a_parent_change_after_a_proven_swap_is_reported_but_not_undone(self):
         named = []
-        real = books._anchored_mutation
+        real = ghislaine_book_exchange._anchored_mutation
         def recording(*args, **kwargs):
             context = real(*args, **kwargs)
             class Wrapped:
@@ -175,7 +177,7 @@ class AnchoredExchangeTests(unittest.TestCase):
                         if len(named) == 2:
                             raise ValueError('Book move parent changed; recovery evidence was preserved')
                         return pair.require_named_parents()
-                    return books._AnchoredPair(pair.source_fd, pair.destination_fd, pair.source_name,
+                    return ghislaine_book_exchange._AnchoredPair(pair.source_fd, pair.destination_fd, pair.source_name,
                                                pair.destination_name, pair.sync_parents,
                                                require_named_parents, pair.require_expected_parents)
                 def __exit__(self_inner, *exc):
@@ -184,7 +186,7 @@ class AnchoredExchangeTests(unittest.TestCase):
         for sync in (None, OSError(errno.EIO, 'sync failed')):
             with self.subTest(failing_sync=bool(sync)):
                 named.clear()
-                with patch.object(books, '_anchored_mutation', side_effect=recording), \
+                with patch.object(ghislaine_book_exchange, '_anchored_mutation', side_effect=recording), \
                         patch.object(books.os, 'fsync', side_effect=sync or os.fsync), \
                         self.assertRaisesRegex(ValueError, 'parent changed'):
                     self.exchange()   # the authority loss wins over a failing sync
@@ -228,7 +230,7 @@ class AnchoredExchangeTests(unittest.TestCase):
 
     def test_one_name_twice_or_one_object_twice_is_refused(self):
         with self.assertRaisesRegex(ValueError, 'two different names'):
-            books._exchange(self.target, self.target, anchor=self.root, anchor_identity=self.identity,
+            ghislaine_book_exchange._exchange(self.target, self.target, anchor=self.root, anchor_identity=self.identity,
                             expect_source=holds(self.target), expect_destination=holds(self.target))
         self.staged.unlink()
         os.link(self.target, self.staged)
@@ -282,11 +284,11 @@ class AnchoredExchangeTests(unittest.TestCase):
         (staged / 'a').write_bytes(b'new chapter')
         descriptor = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
         try:
-            chain = books._capture_target_parent_identities(descriptor, 'books/one/chapters')
+            chain = ghislaine_book_path_identity._capture_target_parent_identities(descriptor, 'books/one/chapters')
         finally:
             os.close(descriptor)
         workspace = os.lstat(self.workspace)
-        books._exchange(chapter, staged, anchor=self.root, anchor_identity=self.identity,
+        ghislaine_book_exchange._exchange(chapter, staged, anchor=self.root, anchor_identity=self.identity,
                         source_parent_identity=chain,
                         destination_parent_identity=[workspace.st_dev, workspace.st_ino],
                         expect_source=holds(chapter), expect_destination=holds(staged))
@@ -295,7 +297,7 @@ class AnchoredExchangeTests(unittest.TestCase):
         wrong = [list(pair) for pair in chain]
         wrong[-1][1] += 1
         with self.assertRaisesRegex(ValueError, 'parent changed'):
-            books._exchange(chapter, staged, anchor=self.root, anchor_identity=self.identity,
+            ghislaine_book_exchange._exchange(chapter, staged, anchor=self.root, anchor_identity=self.identity,
                             source_parent_identity=wrong,
                             expect_source=holds(chapter), expect_destination=holds(staged))
 

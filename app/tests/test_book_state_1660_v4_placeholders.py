@@ -26,6 +26,11 @@ from unittest.mock import patch
 import book_placeholder
 import book_state_transaction as books
 import source_upload_publication as publication
+import ghislaine_book_journal
+import ghislaine_book_exchange
+import ghislaine_book_workspace_cleanup
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 
 class _Crash(BaseException):
@@ -89,12 +94,12 @@ class BookStateV4PlaceholderTests(unittest.TestCase):
 
     def _capture_journals(self):
         records = []
-        original = books._save_journal
+        original = ghislaine_book_journal._save_journal
         def record(root, data, **kwargs):
             result = original(root, data, **kwargs)
             records.append(json.loads(json.dumps(data)))
             return result
-        return records, patch.object(books, '_save_journal', side_effect=record)
+        return records, patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=record)
 
     def _crash_after(self, original, ordinal, skip=None):
         state = {'count': 0}
@@ -169,8 +174,8 @@ class BookStateV4PlaceholderTests(unittest.TestCase):
                 expected = ({} if point in ('committed', 'cleanup', 'unlink')
                         else original)
                 if point == 'journal':
-                    with patch.object(books, '_save_journal',
-                                      side_effect=self._crash_after(books._save_journal, 1)):
+                    with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal',
+                                      side_effect=self._crash_after(ghislaine_book_journal._save_journal, 1)):
                         self._crash_apply({}, ['part-1.json'])
                     self.assertEqual('publishing', self._journal()['phase'])
                     self.assertTrue((self._workspace() / 'old-0').exists())
@@ -186,22 +191,22 @@ class BookStateV4PlaceholderTests(unittest.TestCase):
                 elif point == 'delete':
                     with patch.object(books, '_delete_book_placeholder_at',
                                       side_effect=self._crash_after(
-                                          books._delete_book_placeholder_at, 1)):
+                                          ghislaine_book_exchange._delete_book_placeholder_at, 1)):
                         self._crash_apply({}, ['part-1.json'])
                     self.assertFalse((self.root / 'part-1.json').exists())
                     self.assertTrue((self._workspace() / 'old-0').exists())
                 elif point == 'committed':
-                    with patch.object(books, '_save_journal',
-                                      side_effect=self._crash_after(books._save_journal, 2)):
+                    with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal',
+                                      side_effect=self._crash_after(ghislaine_book_journal._save_journal, 2)):
                         self._crash_apply({}, ['part-1.json'])
                     self.assertEqual('committed', self._journal()['phase'])
                 elif point == 'cleanup':
-                    with patch.object(books, '_cleanup_validated_byte_workspace',
+                    with patch.object(ghislaine_book_workspace_cleanup, '_cleanup_validated_byte_workspace',
                                       side_effect=_Crash('crash during cleanup')):
                         self._crash_apply({}, ['part-1.json'])
                     self.assertEqual('committed', self._journal()['phase'])
                 else:
-                    with patch.object(books, '_unlink_owned_book_journal',
+                    with patch_family((ghislaine_book_workspace_cleanup, books), '_unlink_owned_book_journal',
                                       side_effect=_Crash('crash before unlink')):
                         self._crash_apply({}, ['part-1.json'])
                     self.assertEqual('committed', self._journal()['phase'])
@@ -218,8 +223,8 @@ class BookStateV4PlaceholderTests(unittest.TestCase):
                 expected = ({} if point in ('committed', 'cleanup')
                         else original)
                 if point == 'journal':
-                    with patch.object(books, '_save_journal',
-                                      side_effect=self._crash_after(books._save_journal, 1)):
+                    with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal',
+                                      side_effect=self._crash_after(ghislaine_book_journal._save_journal, 1)):
                         self._crash_apply({}, ['chapters'])
                     # A directory removal's placeholder is itself a directory.
                     self.assertTrue((self._workspace() / 'old-0').is_dir())
@@ -234,15 +239,15 @@ class BookStateV4PlaceholderTests(unittest.TestCase):
                 elif point == 'delete':
                     with patch.object(books, '_delete_book_placeholder_at',
                                       side_effect=self._crash_after(
-                                          books._delete_book_placeholder_at, 1)):
+                                          ghislaine_book_exchange._delete_book_placeholder_at, 1)):
                         self._crash_apply({}, ['chapters'])
                     self.assertFalse((self.root / 'chapters').exists())
                 elif point == 'committed':
-                    with patch.object(books, '_save_journal',
-                                      side_effect=self._crash_after(books._save_journal, 2)):
+                    with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal',
+                                      side_effect=self._crash_after(ghislaine_book_journal._save_journal, 2)):
                         self._crash_apply({}, ['chapters'])
                 else:
-                    with patch.object(books, '_cleanup_validated_byte_workspace',
+                    with patch.object(ghislaine_book_workspace_cleanup, '_cleanup_validated_byte_workspace',
                                       side_effect=_Crash('crash during cleanup')):
                         self._crash_apply({}, ['chapters'])
                 self._assert_recovered(expected)
@@ -253,7 +258,7 @@ class BookStateV4PlaceholderTests(unittest.TestCase):
         # workspace is the documented staging leak, never a completed removal.
         (self.root / 'part-1.json').write_bytes(b'original-1')
         with patch.object(books, '_create_book_placeholder',
-                          side_effect=self._crash_after(books._create_book_placeholder, 1)):
+                          side_effect=self._crash_after(ghislaine_book_exchange._create_book_placeholder, 1)):
             self._crash_apply({}, ['part-1.json'], keep_workspace=True)
         self.assertFalse((self.root / books.JOURNAL).exists())
         self.assertEqual({'part-1.json': b'original-1'}, _snapshot(self.root))
@@ -272,8 +277,8 @@ class BookStateV4PlaceholderTests(unittest.TestCase):
                 expected = ({'brand-new.json': b'created'}
                             if point in ('committed', 'cleanup') else {})
                 if point == 'journal':
-                    with patch.object(books, '_save_journal',
-                                      side_effect=self._crash_after(books._save_journal, 1)):
+                    with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal',
+                                      side_effect=self._crash_after(ghislaine_book_journal._save_journal, 1)):
                         self._crash_apply({'brand-new.json': b'created'})
                     self.assertEqual('publishing', self._journal()['phase'])
                     self.assertFalse((self.root / 'brand-new.json').exists())
@@ -281,7 +286,7 @@ class BookStateV4PlaceholderTests(unittest.TestCase):
                 elif point == 'placeholder':
                     with patch.object(books, '_create_book_placeholder_at',
                                       side_effect=self._crash_after(
-                                          books._create_book_placeholder_at, 1)):
+                                          ghislaine_book_exchange._create_book_placeholder_at, 1)):
                         self._crash_apply({'brand-new.json': b'created'})
                     self.assertTrue(book_placeholder.is_book_placeholder(
                         self.root / 'brand-new.json'))
@@ -294,12 +299,12 @@ class BookStateV4PlaceholderTests(unittest.TestCase):
                     self.assertTrue(book_placeholder.is_book_placeholder(
                         self._workspace() / 'new-0'))
                 elif point == 'committed':
-                    with patch.object(books, '_save_journal',
-                                      side_effect=self._crash_after(books._save_journal, 2)):
+                    with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal',
+                                      side_effect=self._crash_after(ghislaine_book_journal._save_journal, 2)):
                         self._crash_apply({'brand-new.json': b'created'})
                     self.assertEqual('committed', self._journal()['phase'])
                 else:
-                    with patch.object(books, '_cleanup_validated_byte_workspace',
+                    with patch.object(ghislaine_book_workspace_cleanup, '_cleanup_validated_byte_workspace',
                                       side_effect=_Crash('crash during cleanup')):
                         self._crash_apply({'brand-new.json': b'created'})
                 self._assert_recovered(expected)
@@ -321,7 +326,7 @@ class BookStateV4PlaceholderTests(unittest.TestCase):
     def test_creation_crash_after_placeholder_publish_recovers_to_absent(self):
         with patch.object(books, '_create_book_placeholder_at',
                           side_effect=self._crash_after(
-                              books._create_book_placeholder_at, 1)):
+                              ghislaine_book_exchange._create_book_placeholder_at, 1)):
             self._crash_apply({'brand-new.json': b'created'})
         self.assertTrue(book_placeholder.is_book_placeholder(
             self.root / 'brand-new.json'))
@@ -337,7 +342,7 @@ class BookStateV4PlaceholderTests(unittest.TestCase):
         # surfaces rather than a cleanup refusal.
         def no_space(descriptor, data):
             raise OSError(errno.ENOSPC, 'No space left on device')
-        with patch.object(books, '_write_book_placeholder_bytes', side_effect=no_space):
+        with patch.object(ghislaine_book_exchange, '_write_book_placeholder_bytes', side_effect=no_space):
             with self.assertRaises(OSError) as raised:
                 self._apply({'brand-new.json': b'created'})
         self.assertEqual(errno.ENOSPC, raised.exception.errno)
@@ -353,7 +358,7 @@ class BookStateV4PlaceholderTests(unittest.TestCase):
         (self.root / 'part-1.json').write_bytes(b'original-1')
         def no_space(descriptor, data):
             raise OSError(errno.ENOSPC, 'No space left on device')
-        with patch.object(books, '_write_book_placeholder_bytes', side_effect=no_space):
+        with patch.object(ghislaine_book_exchange, '_write_book_placeholder_bytes', side_effect=no_space):
             with self.assertRaises(OSError) as raised:
                 self._apply({}, ['part-1.json'])
         self.assertEqual(errno.ENOSPC, raised.exception.errno)
@@ -367,7 +372,7 @@ class BookStateV4PlaceholderTests(unittest.TestCase):
         # fsync, say) must remove our own registered placeholder instead of
         # refusing it as unowned and masking the original error (#1660).
         (self.root / 'part-1.json').write_bytes(b'original-1')
-        real = books._create_book_placeholder
+        real = ghislaine_book_exchange._create_book_placeholder
         def fail_after_write(*args, **kwargs):
             real(*args, **kwargs)
             raise OSError(errno.EIO, 'fixture placeholder directory fsync failed')
@@ -476,7 +481,7 @@ with books.ensure_book_state(sys.argv[1]):
 
     def test_writer_creating_the_target_before_our_placeholder_publish_is_never_overwritten(self):
         writer = b'writer got here first'
-        real = books._move
+        real = ghislaine_book_exchange._move
         created = []
         def collide(source, destination, **kwargs):
             if (not created and Path(source).name == 'old-0'
@@ -484,7 +489,7 @@ with books.ensure_book_state(sys.argv[1]):
                 created.append(destination)
                 destination.write_bytes(writer)
             return real(source, destination, **kwargs)
-        with patch.object(books, '_move', side_effect=collide):
+        with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=collide):
             with self.assertRaises(ValueError) as raised:
                 self._apply({'brand-new.json': b'created'})
         # The no-overwrite rename fails with EEXIST before the target changes;
@@ -531,14 +536,14 @@ with books.ensure_book_state(sys.argv[1]):
         # nonce: only the exact nonce proves ours, so identity and size alone
         # must not let the exchange adopt or delete it (#1660).
         writer = book_placeholder.get_book_placeholder_bytes('b' * 32)
-        real = books._exchange
+        real = ghislaine_book_exchange._exchange
         state = {'done': False}
         def replace_placeholder(source, destination, **kwargs):
             if not state['done']:
                 state['done'] = True
                 (self.root / 'brand-new.json').write_bytes(writer)
             return real(source, destination, **kwargs)
-        with patch.object(books, '_exchange', side_effect=replace_placeholder):
+        with patch_family((ghislaine_book_exchange, books), '_exchange', side_effect=replace_placeholder):
             with self.assertRaises(ValueError):
                 self._apply({'brand-new.json': b'created'})
         self.assertEqual(writer, (self.root / 'brand-new.json').read_bytes())
@@ -577,11 +582,11 @@ with books.ensure_book_state(sys.argv[1]):
 
     def test_placeholder_is_reported_and_the_operator_quarantine_keeps_the_writer(self):
         writer = b'writer replaced the placeholder'
-        real = books._exchange
+        real = ghislaine_book_exchange._exchange
         def replace_placeholder(source, destination, **kwargs):
             (self.root / 'brand-new.json').write_bytes(writer)
             return real(source, destination, **kwargs)
-        with patch.object(books, '_exchange', side_effect=replace_placeholder):
+        with patch_family((ghislaine_book_exchange, books), '_exchange', side_effect=replace_placeholder):
             with self.assertRaises(ValueError):
                 self._apply({'brand-new.json': b'created'})
         self.assertEqual('valid', books.get_book_journal_status(self.root))
@@ -622,7 +627,7 @@ with books.ensure_book_state(sys.argv[1]):
         def disk_full(descriptor, data):
             ours.append(descriptor)
             raise OSError(errno.ENOSPC, 'No space left on device')
-        remove = books._remove_book_placeholder_by_identity
+        remove = ghislaine_book_exchange._remove_book_placeholder_by_identity
         def check_descriptor_still_open(*args, **kwargs):
             try:
                 os.fstat(ours[0])
@@ -630,11 +635,11 @@ with books.ensure_book_state(sys.argv[1]):
             except OSError:
                 observed.append('closed')
             return remove(*args, **kwargs)
-        with patch.object(books, '_write_book_placeholder_bytes', side_effect=disk_full), \
-                patch.object(books, '_remove_book_placeholder_by_identity',
+        with patch.object(ghislaine_book_exchange, '_write_book_placeholder_bytes', side_effect=disk_full), \
+                patch.object(ghislaine_book_exchange, '_remove_book_placeholder_by_identity',
                              side_effect=check_descriptor_still_open):
             with self.assertRaises(OSError) as raised:
-                books._create_book_placeholder(directory_fd, 'old-0', 'file', '0' * 32)
+                ghislaine_book_exchange._create_book_placeholder(directory_fd, 'old-0', 'file', '0' * 32)
         self.assertEqual(errno.ENOSPC, raised.exception.errno)
         self.assertEqual(['open'], observed)
         self.assertFalse((self.root / 'old-0').exists())   # our partial object is gone

@@ -56,6 +56,7 @@ import three_pass_generate as tp
 import utils
 from tests import hypothesis_profile
 from tests.property_rules_pools import FIRST_NAMES, REPORTING_VERBS, WORDS, known_bug, stateful_settings
+import ghislaine_book_path_identity
 
 MARKERS = (bst.JOURNAL, bst.COMMIT_INTENT, bst.DISPATCH_INTENT, bst.DISPATCH_PROOF)
 BOOK_NAMES = ("state.json", "chunks.json", "cast.json", "sub/a.json")
@@ -95,8 +96,8 @@ def _read_book_files(root: Path) -> tuple[dict[str, bytes], list[str]]:
             markers.append(rel)
             continue
         if (
-            bst._JOURNAL_TEMPORARY_NAME.fullmatch(top)
-            or bst._STAGING_LEFTOVER_NAME.fullmatch(top)
+            ghislaine_book_path_identity._JOURNAL_TEMPORARY_NAME.fullmatch(top)
+            or ghislaine_book_path_identity._STAGING_LEFTOVER_NAME.fullmatch(top)
             or top.startswith(".book-switch-quarantine-")
             or top.startswith(".book-switch-migration-")
         ):

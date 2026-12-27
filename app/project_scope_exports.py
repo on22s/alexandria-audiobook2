@@ -617,7 +617,7 @@ def _allows_linked_predecessor(target):
 
 
 def set_journal_members(root, targets, backups, *, staged=None, receipts=None, sources=None):
-    from book_state_transaction import _capture_target_parent_identities_path
+    from ghislaine_book_path_identity import _capture_target_parent_identities_path
 
     root = Path(os.path.abspath(root))
     if receipts is None:
@@ -768,7 +768,8 @@ def get_export_record_fault(root, *, recover):
     The app must start whatever the damage is, and say which file it is. A lock
     that stays taken is raised: that is no damage. A full disk and a file that
     another program holds are returned as they came: they have a text."""
-    from book_state_transaction import ExportTransactionError, _is_disk_full_error
+    from ghislaine_book_path_identity import _is_disk_full_error
+    from book_state_transaction import ExportTransactionError
     from file_access import get_file_refusal
     faults = []
     for name, settle, read in ((PUBLICATION_JOURNAL, recover_publication_journal, read_publication_journal),
@@ -879,7 +880,7 @@ def _require_set_version(root, name, proof, *, allow_hardlinks=False):
 
 
 def _require_set_parents(root, member, names=None):
-    from book_state_transaction import _capture_target_parent_identities_path
+    from ghislaine_book_path_identity import _capture_target_parent_identities_path
 
     parents = member['parents']
     if any(_capture_target_parent_identities_path(root, name) != parents[name]
@@ -909,7 +910,7 @@ def _forward_export_move():
 
 
 def _move_guarded_set_file(root, member, source, destination, proof):
-    from book_state_transaction import _move
+    from ghislaine_book_exchange import _move
     linked = (_allows_linked_predecessor(member['target'])
               and (source == member['backup'] or destination == member['backup']))
     info = _require_set_version(root, source, proof, allow_hardlinks=linked)
@@ -1219,7 +1220,7 @@ def retire_set_journal(root, restored_targets=(), *, cleanup_stage=False):
         record = read_set_journal(root)
         registered = _get_registered_set_stage(record) if record is not None else None
         if registered is not None:
-            from book_state_transaction import _capture_target_parent_identities_path
+            from ghislaine_book_path_identity import _capture_target_parent_identities_path
             from export_staging import retire_settled_export_staging
 
             stage, expected = registered

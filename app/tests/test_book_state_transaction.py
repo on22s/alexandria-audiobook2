@@ -13,6 +13,12 @@ from unittest.mock import patch
 import book_state_transaction as books
 from tests.test_support import (BookProtocolCases, get_book_original_slot,
                                 intercept_book_publications)
+import ghislaine_book_path_identity
+import ghislaine_book_journal
+import ghislaine_book_exchange
+import ghislaine_book_workspace_cleanup
+import ghislaine_book_transaction_recovery
+from tests.refactor_patch_helpers import patch_family
 
 
 class BookStateTransactionTests(BookProtocolCases, unittest.TestCase):
@@ -148,7 +154,7 @@ class BookStateTransactionTests(BookProtocolCases, unittest.TestCase):
     def test_failed_phase_update_preserves_edited_temporary_journal(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            version = books._save_journal(root, {'phase': 'publishing'}, create=True)
+            version = ghislaine_book_journal._save_journal(root, {'phase': 'publishing'}, create=True)
             root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
             names = []
             def edit_then_fail(source, destination, **kwargs):
@@ -159,13 +165,13 @@ class BookStateTransactionTests(BookProtocolCases, unittest.TestCase):
             try:
                 with patch.object(books.os, 'replace', side_effect=edit_then_fail):
                     with self.assertRaises(books.BookJournalPublicationUncertain):
-                        books._save_journal(root, {'phase': 'committed'},
+                        ghislaine_book_journal._save_journal(root, {'phase': 'committed'},
                                             expected_version=version, root_fd=root_fd)
             finally:
                 os.close(root_fd)
             self.assertEqual(1, len(names))
             self.assertEqual(b'foreign change', (root / names[0]).read_bytes())
-            self.assertEqual(version, books._book_target_version(root / books.JOURNAL))
+            self.assertEqual(version, ghislaine_book_path_identity._book_target_version(root / books.JOURNAL))
 
     def test_phase_update_read_failure_preserves_journal_and_backup(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -268,11 +274,12 @@ class BookStateTransactionTests(BookProtocolCases, unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             code = r'''import os,sys
 from pathlib import Path
+import ghislaine_book_journal
 import book_state_transaction as books
 import source_upload_publication as publication
 root=Path(sys.argv[1]); descriptor=os.open(root, os.O_RDONLY|os.O_DIRECTORY)
 publication.move_source_upload_exclusively=lambda *_args,**_kwargs: os._exit(77)
-books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
+ghislaine_book_journal._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                     root_fd=descriptor)
 '''
             result = subprocess.run([sys.executable, '-c', code, tmp], cwd=Path(__file__).parent.parent)
@@ -296,7 +303,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             try:
                 with patch.object(books.os, 'fsync', side_effect=fail_first_fsync), \
                         self.assertRaisesRegex(OSError, 'injected'):
-                    books._save_journal(root, {'version':3}, create=True, root_fd=descriptor)
+                    ghislaine_book_journal._save_journal(root, {'version':3}, create=True, root_fd=descriptor)
             finally:
                 os.close(descriptor)
             self.assertFalse((root / books.JOURNAL).exists())
@@ -309,7 +316,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             root = Path(tmp)
             descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
             try:
-                version = books._save_journal(
+                version = ghislaine_book_journal._save_journal(
                     root, {'version':3, 'phase':'publishing'}, create=True,
                     root_fd=descriptor)
                 replace = os.replace
@@ -321,7 +328,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                     with os.fdopen(planted, 'wb') as output:
                         output.write(foreign)
                 with patch.object(books.os, 'replace', side_effect=reuse_name):
-                    books._save_journal(root, {'version':3, 'phase':'committed'},
+                    ghislaine_book_journal._save_journal(root, {'version':3, 'phase':'committed'},
                                         expected_version=version, root_fd=descriptor)
             finally:
                 os.close(descriptor)
@@ -336,16 +343,16 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             root = Path(tmp); parent = root/'sub'; parent.mkdir()
             descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
             try:
-                expected = books._capture_target_parent_identities(descriptor, 'sub/file')
-                missing = books._capture_target_parent_identities(descriptor, 'absent/child/file')
+                expected = ghislaine_book_path_identity._capture_target_parent_identities(descriptor, 'sub/file')
+                missing = ghislaine_book_path_identity._capture_target_parent_identities(descriptor, 'absent/child/file')
                 self.assertEqual([None, None], missing[1:])
-                books._require_target_parent_identities(descriptor, 'sub/file', expected)
+                ghislaine_book_path_identity._require_target_parent_identities(descriptor, 'sub/file', expected)
                 parent.rename(root/'retained'); parent.mkdir()
                 with self.assertRaisesRegex(ValueError, 'parent changed'):
-                    books._require_target_parent_identities(descriptor, 'sub/file', expected)
+                    ghislaine_book_path_identity._require_target_parent_identities(descriptor, 'sub/file', expected)
                 (root/'absent').mkdir()
                 with self.assertRaisesRegex(ValueError, 'parent changed'):
-                    books._require_target_parent_identities(descriptor, 'absent/child/file', missing)
+                    ghislaine_book_path_identity._require_target_parent_identities(descriptor, 'absent/child/file', missing)
             finally:
                 os.close(descriptor)
 
@@ -356,7 +363,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             root = Path(tmp); (root / 'sub').mkdir(); target = root / 'sub/file.json'
             target.write_bytes(b'original')
             with books.ensure_book_state(root), \
-                    patch.object(books, '_require_transaction_parent_identities',
+                    patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_require_transaction_parent_identities',
                                  side_effect=ValueError('parent changed')), \
                     self.assertRaisesRegex(ValueError, 'parent changed'):
                 books.apply_book_state_locked(root, {'sub/file.json': b'replacement'}, [])
@@ -375,7 +382,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                 if error.errno != errno.EILSEQ:
                     raise
                 self.skipTest('this filesystem refuses non-UTF-8 names (macOS APFS)')
-            digest = books._bounded_book_digest(root, books._BookScanBudget(1024, 8, None))
+            digest = ghislaine_book_path_identity._bounded_book_digest(root, ghislaine_book_path_identity._BookScanBudget(1024, 8, None))
             self.assertRegex(digest, r'^[0-9a-f]{64}$')
     def test_scalar_journal_entry_is_rejected_without_mutation(self):
         for version in (2, 3):
@@ -415,7 +422,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
     def test_staged_replacement_change_after_journal_is_refused_before_original_move(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); target = root/'script.json'; target.write_bytes(b'original')
-            save = books._save_journal; changed = []
+            save = ghislaine_book_journal._save_journal; changed = []
             def replace_staged(directory, document, **kwargs):
                 result = save(directory, document, **kwargs)
                 if document['phase'] == 'publishing' and not changed:
@@ -423,7 +430,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                     staged.unlink(); staged.write_bytes(b'foreign')
                     changed.append(True)
                 return result
-            with patch.object(books, '_save_journal', side_effect=replace_staged):
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=replace_staged):
                 with books.ensure_book_state(root), self.assertRaisesRegex(
                         ValueError, 'cleanup was refused') as raised:
                     books.apply_book_state_locked(root, {'script.json':b'generated'}, [])
@@ -439,7 +446,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             target.write_bytes(b'original')
             foreign = b'{"foreign":"journal"}'
             changed = []
-            validate = books._validate_staged_replacement
+            validate = ghislaine_book_path_identity._validate_staged_replacement
             checks = []
             def replace_journal_then_refuse(*args, **kwargs):
                 checks.append(True)
@@ -482,7 +489,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary); root = base/'book'; root.mkdir()
             target = root/'script.json'; target.write_bytes(b'original')
-            retained = base/'retained-book'; stage = books._stage_book_stream
+            retained = base/'retained-book'; stage = ghislaine_book_path_identity._stage_book_stream
             relocated = []
             def relocate_root(*args, **kwargs):
                 result = stage(*args, **kwargs)
@@ -506,14 +513,14 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             root = Path(tmp)
             target = root / 'script.json'
             target.write_bytes(b'original')
-            validate = books._validate_byte_cleanup_targets
+            validate = ghislaine_book_workspace_cleanup._validate_byte_cleanup_targets
             changed = []
             def change_before_validation(rows, targets, phase, cancel_check=None, index=None):
                 if phase == 'committed' and not changed:
                     target.write_bytes(b'writer edit')
                     changed.append(True)
                 return validate(rows, targets, phase, cancel_check=cancel_check, index=index)
-            with patch.object(books, '_validate_byte_cleanup_targets',
+            with patch_family((ghislaine_book_workspace_cleanup, books), '_validate_byte_cleanup_targets',
                               side_effect=change_before_validation):
                 with books.ensure_book_state(root), self.assertRaises(ValueError):
                     books.apply_book_state_locked(root, {'script.json': b'generated'}, [])
@@ -530,7 +537,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             root = Path(tmp)
             target = root / 'script.json'
             target.write_bytes(b'original')
-            save = books._save_journal
+            save = ghislaine_book_journal._save_journal
             foreign = b'{"foreign":"journal"}'
             replaced = []
             def replace_before_update(directory, document, **kwargs):
@@ -540,7 +547,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                     journal.write_bytes(foreign)
                     replaced.append(True)
                 return save(directory, document, **kwargs)
-            with patch.object(books, '_save_journal', side_effect=replace_before_update):
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=replace_before_update):
                 with books.ensure_book_state(root), self.assertRaises(ValueError):
                     books.apply_book_state_locked(root, {'script.json': b'generated'}, [])
             self.assertTrue(replaced)
@@ -555,7 +562,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
         with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as outside_dir:
             root, outside = Path(temporary), Path(outside_dir)
             parent = root / 'sub'; parent.mkdir()
-            save = books._save_journal; swapped = []
+            save = ghislaine_book_journal._save_journal; swapped = []
             def swap_after_journal(directory, document, **kwargs):
                 result = save(directory, document, **kwargs)
                 if document['phase'] == 'publishing' and not swapped:
@@ -563,7 +570,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                     parent.symlink_to(outside, target_is_directory=True)
                     swapped.append(True)
                 return result
-            with patch.object(books, '_save_journal', side_effect=swap_after_journal):
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=swap_after_journal):
                 with books.ensure_book_state(root), self.assertRaises((OSError, ValueError)):
                     books.apply_book_state_locked(root, {'sub/file':b'generated'}, [])
             self.assertTrue(swapped)
@@ -589,13 +596,13 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                         swap_parent()
                 context = intercept_book_publications(books, after=after)
             else:
-                move = books._move
+                move = ghislaine_book_exchange._move
                 def swap_after_publish(source, destination, **kwargs):
                     result = move(source, destination, **kwargs)
                     if Path(destination) == target and not swapped:
                         swap_parent()
                     return result
-                context = patch.object(books, '_move', side_effect=swap_after_publish)
+                context = patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=swap_after_publish)
             with context:
                 with books.ensure_book_state(root), self.assertRaises((OSError, ValueError)):
                     books.apply_book_state_locked(root, {'sub/file': b'generated'}, [])
@@ -623,12 +630,12 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             if self._book_protocol == 'v4':
                 context = intercept_book_publications(books, before=edit_before_publication)
             else:
-                move = books._move
+                move = ghislaine_book_exchange._move
                 def edit_before_backup(source, destination, **kwargs):
                     if Path(source) == target and not injected:
                         target.write_bytes(b'writer edit'); injected.append(True)
                     return move(source, destination, **kwargs)
-                context = patch.object(books, '_move', side_effect=edit_before_backup)
+                context = patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=edit_before_backup)
             with context:
                 with books.ensure_book_state(root), self.assertRaises((OSError, ValueError)):
                     books.apply_book_state_locked(root, {'script.json':b'generated'}, [])
@@ -655,12 +662,12 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             if self._book_protocol == 'v4':
                 context = intercept_book_publications(books, before=chmod_before_publication)
             else:
-                move = books._move
+                move = ghislaine_book_exchange._move
                 def chmod_before_backup(source, destination, **kwargs):
                     if Path(source) == target and not injected:
                         target.chmod(0o640); injected.append(True)
                     return move(source, destination, **kwargs)
-                context = patch.object(books, '_move', side_effect=chmod_before_backup)
+                context = patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=chmod_before_backup)
             with context:
                 with books.ensure_book_state(root), self.assertRaises((OSError, ValueError)):
                     books.apply_book_state_locked(root, {'script.json':b'generated'}, [])
@@ -700,7 +707,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); target = root / 'script.json'
             target.write_bytes(b'original')
-            save = books._save_journal; injected = []
+            save = ghislaine_book_journal._save_journal; injected = []
             with target.open('r+b') as writer:
                 def edit_after_commit(directory, document, **kwargs):
                     result = save(directory, document, **kwargs)
@@ -708,7 +715,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                         writer.seek(0); writer.write(b'writer edit'); writer.truncate(); writer.flush()
                         injected.append(True)
                     return result
-                with patch.object(books, '_save_journal', side_effect=edit_after_commit):
+                with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=edit_after_commit):
                     with books.ensure_book_state(root), self.assertRaises(ValueError):
                         books.apply_book_state_locked(root, {'script.json':b'generated'}, [])
             self.assertTrue(injected)
@@ -727,14 +734,14 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); target = root / 'script.json'
             target.write_bytes(b'original')
-            save = books._save_journal; injected = []
+            save = ghislaine_book_journal._save_journal; injected = []
             def add_unknown(directory, document, **kwargs):
                 result = save(directory, document, **kwargs)
                 if document['phase'] == 'committed' and not injected:
                     foreign = root / document['workspace'] / 'foreign'
                     foreign.write_bytes(b'user data'); injected.append(foreign)
                 return result
-            with patch.object(books, '_save_journal', side_effect=add_unknown):
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=add_unknown):
                 with books.ensure_book_state(root), self.assertRaises(ValueError):
                     books.apply_book_state_locked(root, {'script.json':b'generated'}, [])
             from tests.test_support import get_quarantined_path
@@ -772,7 +779,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             root = Path(tmp)
             target = root / 'script.json'
             target.write_bytes(b'original')
-            validate = books._validate_byte_cleanup_targets
+            validate = ghislaine_book_workspace_cleanup._validate_byte_cleanup_targets
             planted = []
             def add_after_validation(rows, targets, phase, cancel_check=None, index=None):
                 result = validate(rows, targets, phase, cancel_check=cancel_check, index=index)
@@ -783,7 +790,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                     foreign.write_bytes(b'user data')
                     planted.append(foreign)
                 return result
-            with patch.object(books, '_validate_byte_cleanup_targets',
+            with patch_family((ghislaine_book_workspace_cleanup, books), '_validate_byte_cleanup_targets',
                               side_effect=add_after_validation):
                 with books.ensure_book_state(root), self.assertRaises(ValueError):
                     books.apply_book_state_locked(root, {'script.json': b'generated'}, [])
@@ -797,7 +804,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             root = Path(tmp)
             target = root / 'script.json'
             target.write_bytes(b'original')
-            cleanup = books._cleanup_validated_byte_workspace
+            cleanup = ghislaine_book_workspace_cleanup._cleanup_validated_byte_workspace
             foreign = b'{"foreign":"journal"}'
             replaced = []
             def replace_after_cleanup(directory, workspace, document, targets, journal_version,
@@ -809,7 +816,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                 journal.write_bytes(foreign)
                 replaced.append(True)
                 return result
-            with patch.object(books, '_cleanup_validated_byte_workspace',
+            with patch.object(ghislaine_book_workspace_cleanup, '_cleanup_validated_byte_workspace',
                               side_effect=replace_after_cleanup):
                 with books.ensure_book_state(root), self.assertRaises(ValueError):
                     books.apply_book_state_locked(root, {'script.json': b'generated'}, [])
@@ -826,8 +833,8 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             workspace.mkdir()
             backup = workspace / 'old-0'
             backup.write_bytes(b'original')
-            old_version = books._book_target_version(backup)
-            new_version = books._book_target_version(target)
+            old_version = ghislaine_book_path_identity._book_target_version(backup)
+            new_version = ghislaine_book_path_identity._book_target_version(target)
             document = {
                 'version': 3,
                 'phase': 'committed',
@@ -841,8 +848,8 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                     'new_file_identity': [new_version[0], new_version[1]],
                 }],
             }
-            books._save_journal(root, document)
-            validate = books._validate_committed_byte_backups
+            ghislaine_book_journal._save_journal(root, document)
+            validate = ghislaine_book_transaction_recovery._validate_committed_byte_backups
             foreign = b'{"foreign":"new transaction"}'
             def replace_after_read(workspace_path, rows, targets, cancel_check=None):
                 result = validate(workspace_path, rows, targets, cancel_check=cancel_check)
@@ -850,7 +857,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                 journal.unlink()
                 journal.write_bytes(foreign)
                 return result
-            with patch.object(books, '_validate_committed_byte_backups',
+            with patch_family((ghislaine_book_transaction_recovery, books), '_validate_committed_byte_backups',
                               side_effect=replace_after_read):
                 with self.assertRaises(ValueError):
                     with books.ensure_book_state(root):
@@ -865,7 +872,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             directory = root / 'chapters'
             (directory / 'nested').mkdir(parents=True)
             (directory / 'nested' / 'owned').write_bytes(b'owned')
-            validate = books._validate_byte_workspace_for_cleanup
+            validate = ghislaine_book_workspace_cleanup._validate_byte_workspace_for_cleanup
             planted = []
             def add_nested(workspace, document, cancel_check=None):
                 result = validate(workspace, document, cancel_check=cancel_check)
@@ -873,7 +880,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                 foreign.write_bytes(b'user data')
                 planted.append(foreign)
                 return result
-            with patch.object(books, '_validate_byte_workspace_for_cleanup',
+            with patch.object(ghislaine_book_workspace_cleanup, '_validate_byte_workspace_for_cleanup',
                               side_effect=add_nested):
                 with books.ensure_book_state(root), self.assertRaises(ValueError):
                     books.apply_book_state_locked(root, {}, ['chapters'])
@@ -887,7 +894,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             directory = root / 'chapters'
             (directory / 'nested').mkdir(parents=True)
             (directory / 'nested' / 'owned').write_bytes(b'owned')
-            validate = books._validate_stream_workspace_for_cleanup
+            validate = ghislaine_book_workspace_cleanup._validate_stream_workspace_for_cleanup
             planted = []
             def add_nested(workspace, document, cancel_check=None):
                 result = validate(workspace, document, cancel_check=cancel_check)
@@ -897,7 +904,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                 return result
             source = books.BookStateStream(io.BytesIO(b'generated'), len(b'generated'),
                                            hashlib.sha256(b'generated').hexdigest())
-            with patch.object(books, '_validate_stream_workspace_for_cleanup',
+            with patch.object(ghislaine_book_workspace_cleanup, '_validate_stream_workspace_for_cleanup',
                               side_effect=add_nested):
                 with books.ensure_book_state(root), self.assertRaises(ValueError):
                     books.apply_book_state_locked(root, {'script.json': source}, ['chapters'],
@@ -937,7 +944,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             root = Path(tmp)
             target = root / 'script.json'
             target.write_bytes(b'original')
-            validate = books._validate_stream_workspace_for_cleanup
+            validate = ghislaine_book_workspace_cleanup._validate_stream_workspace_for_cleanup
             changed = []
             def change_target_after_validation(workspace, document, cancel_check=None):
                 result = validate(workspace, document, cancel_check=cancel_check)
@@ -947,7 +954,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                 return result
             source = books.BookStateStream(io.BytesIO(b'generated'), len(b'generated'),
                                            hashlib.sha256(b'generated').hexdigest())
-            with patch.object(books, '_validate_stream_workspace_for_cleanup',
+            with patch.object(ghislaine_book_workspace_cleanup, '_validate_stream_workspace_for_cleanup',
                               side_effect=change_target_after_validation):
                 with books.ensure_book_state(root), self.assertRaises(ValueError):
                     books.apply_book_state_locked(root, {'script.json': source}, [],
@@ -972,7 +979,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                                     side_effect=stage_then_foreign_windows)
             else:
                 hook = None
-            stage = books._stage_book_stream
+            stage = ghislaine_book_path_identity._stage_book_stream
             def stage_then_foreign(path, value, *args, **kwargs):
                 result = stage(path, value, *args, **kwargs)
                 if Path(path).name == 'new-0':
@@ -996,7 +1003,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
     def test_prejournal_cleanup_refusal_preserves_original_staging_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            stage = books._stage_book_stream
+            stage = ghislaine_book_path_identity._stage_book_stream
             def change_first_then_fail(path, source, mode, cancel_check, **kwargs):
                 if Path(path).name == 'new-1':
                     first = next(root.glob('.book-switch-*/new-0'))
@@ -1023,7 +1030,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
     def test_missing_final_stage_version_preserves_workspace(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            stage = books._stage_book_stream
+            stage = ghislaine_book_path_identity._stage_book_stream
             def fail_capture(path, source, mode, cancel_check, **kwargs):
                 def unavailable(_info):
                     raise OSError('fixture final observation failure')
@@ -1049,7 +1056,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             workspace_stat = workspace.stat()
             stage_stat = stage.stat()
             with self.assertRaisesRegex(ValueError, 'version unavailable'):
-                books._cleanup_unpublished_stream_workspace(
+                ghislaine_book_workspace_cleanup._cleanup_unpublished_stream_workspace(
                     workspace, (workspace_stat.st_dev, workspace_stat.st_ino),
                     {'new-0': (stage_stat.st_dev, stage_stat.st_ino)},
                     require_stage_versions=True)
@@ -1067,7 +1074,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             stage_stat = stage.stat()
             workspace.rename(retained)
             with self.assertRaisesRegex(ValueError, 'workspace changed'):
-                books._cleanup_unpublished_stream_workspace(
+                ghislaine_book_workspace_cleanup._cleanup_unpublished_stream_workspace(
                     workspace, (workspace_stat.st_dev, workspace_stat.st_ino),
                     {'new-0': (stage_stat.st_dev, stage_stat.st_ino)})
             self.assertEqual(b'preserve', (retained / 'new-0').read_bytes())
@@ -1077,7 +1084,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             root = Path(tmp)
             (root / 'one').write_bytes(b'original one')
             (root / 'two').write_bytes(b'original two')
-            stage = books._stage_book_stream
+            stage = ghislaine_book_path_identity._stage_book_stream
             def fail_second(path, source, mode, cancel_check, **kwargs):
                 if Path(path).name == 'new-1':
                     def unavailable(_info):
@@ -1101,7 +1108,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
     def test_partial_stage_changed_after_write_is_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            stage = books._stage_book_stream
+            stage = ghislaine_book_path_identity._stage_book_stream
             def change_after_failure(*args, **kwargs):
                 try:
                     return stage(*args, **kwargs)
@@ -1122,7 +1129,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
     def test_completed_stream_changed_before_version_check_is_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            stage = books._stage_book_stream
+            stage = ghislaine_book_path_identity._stage_book_stream
             def change_after_write(*args, **kwargs):
                 result = stage(*args, **kwargs)
                 next(root.glob('.book-switch-*/new-0')).write_bytes(b'foreign change')
@@ -1140,7 +1147,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
     def test_completed_stage_changed_before_version_check_is_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            stage = books._stage_book_stream
+            stage = ghislaine_book_path_identity._stage_book_stream
             def change_after_write(*args, **kwargs):
                 result = stage(*args, **kwargs)
                 next(root.glob('.book-switch-*/new-0')).write_bytes(b'foreign change')
@@ -1158,7 +1165,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             target = root / 'script.json'
-            save = books._save_journal
+            save = ghislaine_book_journal._save_journal
             injected = []
             def plant_link(directory, document, **kwargs):
                 result = save(directory, document, **kwargs)
@@ -1166,7 +1173,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                     target.symlink_to(root / 'missing')
                     injected.append(True)
                 return result
-            with patch.object(books, '_save_journal', side_effect=plant_link):
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=plant_link):
                 with books.ensure_book_state(root), self.assertRaises((OSError, ValueError)):
                     books.apply_book_state_locked(root, {'script.json': b'generated'}, [])
             self.assertTrue(injected)
@@ -1182,7 +1189,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             with self.subTest(remove=remove), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp); target = root / 'script.json'
                 target.write_bytes(b'original')
-                save = books._save_journal; injected = []
+                save = ghislaine_book_journal._save_journal; injected = []
                 def change_target(directory, document, **kwargs):
                     result = save(directory, document, **kwargs)
                     if document['phase'] == 'committed' and not injected:
@@ -1192,7 +1199,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                             target.write_bytes(b'writer edit')
                         injected.append(True)
                     return result
-                with patch.object(books, '_save_journal', side_effect=change_target):
+                with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=change_target):
                     with books.ensure_book_state(root), self.assertRaises(ValueError):
                         books.apply_book_state_locked(root, {'script.json':b'generated'}, [])
                 self.assertEqual(b'original',
@@ -1210,7 +1217,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                 root = Path(tmp); target = root / 'script.json'
                 if existed:
                     target.write_bytes(b'original')
-                move, save = books._move, books._save_journal
+                move, save = ghislaine_book_exchange._move, ghislaine_book_journal._save_journal
                 injected = []
                 def after_move(source, destination, **kwargs):
                     result = move(source, destination, **kwargs)
@@ -1222,8 +1229,8 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                     if not existed and data['phase'] == 'publishing' and not injected:
                         target.write_bytes(b'writer'); injected.append(True)
                     return result
-                with patch.object(books, '_move', side_effect=after_move), \
-                     patch.object(books, '_save_journal', side_effect=after_journal):
+                with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=after_move), \
+                     patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=after_journal):
                     with books.ensure_book_state(root), self.assertRaises((OSError, ValueError)):
                         books.apply_book_state_locked(root, {'script.json':b'generated'}, [])
                 self.assertTrue(injected)
@@ -1239,7 +1246,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                 root = Path(tmp); target = root / 'script.json'
                 if existed:
                     target.write_bytes(b'original')
-                move, save = books._move, books._save_journal
+                move, save = ghislaine_book_exchange._move, ghislaine_book_journal._save_journal
                 injected = []
                 def after_move(source, destination, **kwargs):
                     result = move(source, destination, **kwargs)
@@ -1251,8 +1258,8 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                     if not existed and data['phase'] == 'publishing' and not injected:
                         target.write_bytes(b'generated'); injected.append(True)
                     return result
-                with patch.object(books, '_move', side_effect=after_move), \
-                     patch.object(books, '_save_journal', side_effect=after_journal):
+                with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=after_move), \
+                     patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=after_journal):
                     with books.ensure_book_state(root), self.assertRaises((OSError, ValueError)):
                         books.apply_book_state_locked(root, {'script.json':b'generated'}, [])
                 self.assertTrue(injected)
@@ -1272,13 +1279,13 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             root = Path(tmp)
             target = root / 'script.json'
             target.write_bytes(b'original')
-            save = books._save_journal
+            save = ghislaine_book_journal._save_journal
             def change_after_journal(directory, data, **kwargs):
                 result = save(directory, data, **kwargs)
                 if kwargs.get('create'):
                     (root / data['workspace'] / 'new-0').write_bytes(b'foreign change')
                 return result
-            with patch.object(books, '_save_journal', side_effect=change_after_journal):
+            with patch_family((ghislaine_book_workspace_cleanup, ghislaine_book_transaction_recovery, books), '_save_journal', side_effect=change_after_journal):
                 with books.ensure_book_state(root), self.assertRaises(ValueError):
                     books.apply_book_state_locked(root, {'script.json': b'generated'}, [])
             journal = json.loads((root / books.JOURNAL).read_text())
@@ -1300,14 +1307,14 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             root = Path(tmp)
             target = root / 'script.json'
             target.write_bytes(b'original')
-            move = books._move
+            move = ghislaine_book_exchange._move
             def interrupt_after_publication(source, destination, **kwargs):
                 result = move(source, destination, **kwargs)
                 if Path(source).name == 'new-0' and Path(destination).name == target.name:
                     raise OSError('fixture publication interruption')
                 return result
             with books.ensure_book_state(root), \
-                 patch.object(books, '_move', side_effect=interrupt_after_publication), \
+                 patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=interrupt_after_publication), \
                  patch.object(books, 'recover_book_state_locked', side_effect=SystemExit('fixture process exit')), \
                  self.assertRaises(SystemExit):
                     books.apply_book_state_locked(root, {'script.json': b'generated'}, [])
@@ -1330,14 +1337,14 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             root = Path(tmp)
             target = root / 'script.json'
             target.write_bytes(b'original')
-            move = books._move
+            move = ghislaine_book_exchange._move
             def interrupt_after_backup(source, destination, **kwargs):
                 result = move(source, destination, **kwargs)
                 if Path(destination).name == 'old-0':
                     raise OSError('fixture backup interruption')
                 return result
             with books.ensure_book_state(root), \
-                 patch.object(books, '_move', side_effect=interrupt_after_backup), \
+                 patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=interrupt_after_backup), \
                  patch.object(books, 'recover_book_state_locked', side_effect=SystemExit('fixture process exit')), \
                  self.assertRaises(SystemExit):
                 books.apply_book_state_locked(root, {'script.json': b'generated'}, [])
@@ -1376,14 +1383,14 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                     books.apply_book_state_locked(root, {}, ['old-directory'])
                 self.assertEqual([target], interrupted)
             else:
-                move = books._move
+                move = ghislaine_book_exchange._move
                 def interrupt_after_backup(source, destination, **kwargs):
                     result = move(source, destination, **kwargs)
                     if Path(destination).name == 'old-0':
                         raise OSError('fixture backup interruption')
                     return result
                 with books.ensure_book_state(root), \
-                     patch.object(books, '_move', side_effect=interrupt_after_backup), \
+                     patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=interrupt_after_backup), \
                      patch.object(books, 'recover_book_state_locked',
                                   side_effect=SystemExit('fixture process exit')), \
                      self.assertRaises(SystemExit):
@@ -1405,15 +1412,15 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
     def interrupt_with_generation(self, root, generation, interrupted_name):
         """Leave a publishing journal whose rows carry a fixed generation."""
         (root / 'script.json').write_bytes(b'original')
-        move = books._move
+        move = ghislaine_book_exchange._move
         def interrupt(source, destination, **kwargs):
             result = move(source, destination, **kwargs)
             if Path(destination).name == interrupted_name:
                 raise OSError('fixture interruption')
             return result
         with books.ensure_book_state(root), \
-             patch.object(books, 'get_book_file_generation', return_value=generation), \
-             patch.object(books, '_move', side_effect=interrupt), \
+             patch_family((ghislaine_book_path_identity, ghislaine_book_exchange, books), 'get_book_file_generation', return_value=generation), \
+             patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move', side_effect=interrupt), \
              patch.object(books, 'recover_book_state_locked', side_effect=SystemExit('fixture process exit')), \
              self.assertRaises(SystemExit):
             books.apply_book_state_locked(root, {'script.json': b'generated'}, [])
@@ -1432,13 +1439,13 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                 for observed in (8, None):
                     def generation(name, dir_fd=None, observed=observed):
                         return observed if Path(name).name == checked_name else 7
-                    with patch.object(books, 'get_book_file_generation', side_effect=generation), \
+                    with patch_family((ghislaine_book_path_identity, ghislaine_book_exchange, books), 'get_book_file_generation', side_effect=generation), \
                          self.assertRaises(ValueError):
                         with books.ensure_book_state(root):
                             self.fail('Changed generation was admitted')
                     self.assertEqual(journal, json.loads((root / books.JOURNAL).read_text()))
                 # The unchanged generation is the control: recovery restores the original.
-                with patch.object(books, 'get_book_file_generation', return_value=7):
+                with patch_family((ghislaine_book_path_identity, ghislaine_book_exchange, books), 'get_book_file_generation', return_value=7):
                     with books.ensure_book_state(root):
                         pass
                 self.assertEqual(b'original', (root / 'script.json').read_bytes())
@@ -1452,7 +1459,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             def generation(name, dir_fd=None):
                 return 8 if Path(name).name == 'old-0' else 7
             with books.ensure_book_state(root), \
-                 patch.object(books, 'get_book_file_generation', side_effect=generation), \
+                 patch_family((ghislaine_book_path_identity, ghislaine_book_exchange, books), 'get_book_file_generation', side_effect=generation), \
                  self.assertRaises(ValueError):
                 books.apply_book_state_locked(root, {'script.json': b'generated'}, [])
             journal = json.loads((root / books.JOURNAL).read_text())
@@ -1466,7 +1473,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
             journal = self.interrupt_with_generation(root, None, 'old-0')
             self.assertNotIn('old_file_generation', journal['entries'][0])
             self.assertNotIn('new_file_generation', journal['entries'][0])
-            with patch.object(books, 'get_book_file_generation', return_value=9):
+            with patch_family((ghislaine_book_path_identity, ghislaine_book_exchange, books), 'get_book_file_generation', return_value=9):
                 with books.ensure_book_state(root):
                     pass
             self.assertEqual(b'original', (root / 'script.json').read_bytes())
@@ -1483,7 +1490,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                 (root / books.JOURNAL).write_text(raw)
                 # Report the stored values, so only schema validation can refuse.
                 reported = value if key == 'old_file_generation' else 7
-                with patch.object(books, 'get_book_file_generation', return_value=reported), \
+                with patch_family((ghislaine_book_path_identity, ghislaine_book_exchange, books), 'get_book_file_generation', return_value=reported), \
                      self.assertRaises(ValueError):
                     with books.ensure_book_state(root):
                         self.fail('Invalid generation was admitted')
@@ -1512,7 +1519,7 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                 target = root / 'user-file'
                 journal.write_bytes(raw)
                 target.write_bytes(b'preserve')
-                with patch.object(books, 'MAX_BOOK_JOURNAL_BYTES', 64):
+                with patch_family((ghislaine_book_path_identity, ghislaine_book_journal), 'MAX_BOOK_JOURNAL_BYTES', 64):
                     with self.assertRaises(ValueError):
                         with books.ensure_book_state(root):
                             self.fail('Invalid journal was admitted')
@@ -1522,9 +1529,9 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
     def test_journal_writer_refuses_oversize_before_publication(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            with patch.object(books, 'MAX_BOOK_JOURNAL_BYTES', 64):
+            with patch_family((ghislaine_book_path_identity, ghislaine_book_journal), 'MAX_BOOK_JOURNAL_BYTES', 64):
                 with self.assertRaisesRegex(ValueError, 'journal limit'):
-                    books._save_journal(root, {'content': 'x' * 100})
+                    ghislaine_book_journal._save_journal(root, {'content': 'x' * 100})
             self.assertFalse((root / books.JOURNAL).exists())
 
     @unittest.skipIf(os.name == 'nt', 'Windows symlink creation may require privileges')
@@ -1586,8 +1593,9 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
                 return call
             with ExitStack() as stack:
                 for name in seams:
-                    stack.enter_context(patch.object(
-                        books, name, side_effect=wrap(getattr(books, name))))
+                    family = (ghislaine_book_exchange, ghislaine_book_transaction_recovery, books)
+                    stack.enter_context(patch_family(
+                        family, name, side_effect=wrap(getattr(books, name))))
                 if failure_at is None:
                     self.switch(root)
                 else:
@@ -1610,7 +1618,11 @@ books._save_journal(root, {'version':3,'phase':'publishing'}, create=True,
         worker = '''
 import os,sys
 from pathlib import Path
+import ghislaine_book_exchange
+import ghislaine_book_journal
 import book_state_transaction as books
+import ghislaine_book_transaction_recovery
+import ghislaine_book_workspace_cleanup
 import source_upload_publication as publication
 root=Path(sys.argv[1]);boundary=sys.argv[2];point=int(sys.argv[3]);protocol=sys.argv[4];count=0
 if protocol=='v3':
@@ -1626,12 +1638,17 @@ def run():
  with books.ensure_book_state(str(root)):
   books.apply_book_state_locked(str(root),{'script.json':b'new script','voice.json':b'new voices','state.json':b'new identity','new.json':b'new only'},['chapters','export.mp3','checkpoint.json'])
 if boundary=='journal':
- books._save_journal=make(books._save_journal);run()
+ stop=make(ghislaine_book_journal._save_journal)
+ ghislaine_book_workspace_cleanup._save_journal=ghislaine_book_transaction_recovery._save_journal=books._save_journal=stop;run()
 else:
  # v4 publishes each row with one exchange and a removal through a
  # target-placeholder create/delete; v3 publishes it with moves.
  seams=['_exchange','_create_book_placeholder_at','_delete_book_placeholder_at'] if protocol=='v4' else ['_move']
- for name in seams:setattr(books,name,make(getattr(books,name)))
+ for name in seams:
+  wrapped=make(getattr(books,name))
+  setattr(books,name,wrapped)
+  if hasattr(ghislaine_book_exchange,name):setattr(ghislaine_book_exchange,name,wrapped)
+  if hasattr(ghislaine_book_transaction_recovery,name):setattr(ghislaine_book_transaction_recovery,name,wrapped)
  run()
 '''
         recovery="import sys;from book_state_transaction import ensure_book_state;\nwith ensure_book_state(sys.argv[1]):pass"
@@ -1659,12 +1676,12 @@ else:
                 with intercept_book_publications(books,after=stop),patch.object(books,'recover_book_state_locked'):
                     with self.assertRaisesRegex(SystemExit,'fixture stop'):self.switch(root)
             else:
-                move=books._move;counter=0
+                move=ghislaine_book_exchange._move;counter=0
                 def leave_pending(source,destination, **kwargs):
                     nonlocal counter
                     move(source,destination, **kwargs);counter+=1
                     if counter==3:raise SystemExit('fixture stop')
-                with patch.object(books,'_move',side_effect=leave_pending),patch.object(books,'recover_book_state_locked'):
+                with patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move',side_effect=leave_pending),patch.object(books,'recover_book_state_locked'):
                     with self.assertRaises(SystemExit):self.switch(root)
             original=get_book_original_slot(root,0)
             original.write_bytes(b'corrupt snapshot')
@@ -1700,25 +1717,27 @@ else:
         worker = """
 import os,sys
 from pathlib import Path
+import ghislaine_book_exchange
 import book_state_transaction as books
+import ghislaine_book_transaction_recovery
 import source_upload_publication as publication
 root=Path(sys.argv[1]);protocol=sys.argv[2];count=0
 if protocol=='v3':
  publication.probe_exchange_support=lambda _fd:False
 if protocol=='v4':
- native=books._exchange
+ native=ghislaine_book_exchange._exchange
  def stop_after(*args,**kwargs):
   global count
   native(*args,**kwargs);count+=1
   if count==2:os._exit(77)
- books._exchange=stop_after
+ ghislaine_book_exchange._exchange=books._exchange=stop_after
 else:
- native=books._move
+ native=ghislaine_book_exchange._move
  def stop_after(*args,**kwargs):
   global count
   native(*args,**kwargs);count+=1
   if count==10:os._exit(77)
- books._move=stop_after
+ ghislaine_book_exchange._move=ghislaine_book_transaction_recovery._move=books._move=stop_after
 with books.ensure_book_state(str(root)):
  books.apply_book_state_locked(str(root),{'script.json':b'new script','voice.json':b'new voices','state.json':b'new identity','new.json':b'new only'},['chapters','export.mp3','checkpoint.json'])
 """
@@ -1869,11 +1888,12 @@ class InputSelectionDateOrderTests(BookProtocolCases, unittest.TestCase):
         worker = '''
 import os,sys
 import book_state_transaction as books
+import ghislaine_book_transaction_recovery
 import source_upload_publication as publication
 root,protocol=sys.argv[1],sys.argv[2]
 if protocol=='v3':
  publication.probe_exchange_support=lambda _fd:False
-books._finish_transaction=lambda *args,**kwargs: os._exit(77)
+books._finish_transaction=ghislaine_book_transaction_recovery._finish_transaction=lambda *args,**kwargs: os._exit(77)
 books.apply_book_input_selection(root,root+'/uploads/source.txt','source')
 '''
         with tempfile.TemporaryDirectory() as tmp, \
@@ -1924,12 +1944,14 @@ books.apply_book_input_selection(root,root+'/uploads/source.txt','source')
         # and its recorded date order are byte-for-byte unchanged.
         worker = '''
 import os,sys
+import ghislaine_book_exchange
 import book_state_transaction as books
+import ghislaine_book_transaction_recovery
 import source_upload_publication as publication
 root,protocol=sys.argv[1],sys.argv[2];count=0
 if protocol=='v3':
  publication.probe_exchange_support=lambda _fd:False
-seam=books._move if protocol=='v3' else books._exchange
+seam=ghislaine_book_exchange._move if protocol=='v3' else ghislaine_book_exchange._exchange
 limit=2 if protocol=='v3' else 1
 def stop(*args,**kwargs):
  global count
@@ -1937,9 +1959,9 @@ def stop(*args,**kwargs):
  if count==limit:os._exit(77)
  return result
 if protocol=='v3':
- books._move=stop
+ ghislaine_book_exchange._move=ghislaine_book_transaction_recovery._move=books._move=stop
 else:
- books._exchange=stop
+ ghislaine_book_exchange._exchange=books._exchange=stop
 books.apply_book_input_selection(root,root+'/uploads/source.txt','source')
 '''
         with tempfile.TemporaryDirectory() as tmp:
@@ -2226,7 +2248,7 @@ class BookPersonaBindingTests(BookProtocolCases, unittest.TestCase):
         import app as app_module
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);(root/'script.json').write_bytes(b'old script');(root/'state.json').write_bytes(b'old identity')
-            move=books._move
+            move=ghislaine_book_exchange._move
             def die(source,destination, **kwargs):
                 move(source,destination, **kwargs)
                 if destination.name=='script.json':raise SystemExit('fixture interruption')
@@ -2236,7 +2258,7 @@ class BookPersonaBindingTests(BookProtocolCases, unittest.TestCase):
                         raise SystemExit('fixture interruption')
                 context = intercept_book_publications(books, after=after)
             else:
-                context = patch.object(books,'_move',side_effect=die)
+                context = patch_family((ghislaine_book_exchange, ghislaine_book_transaction_recovery, books), '_move',side_effect=die)
             with books.ensure_book_state(tmp),context,patch.object(books,'recover_book_state_locked'):
                 with self.assertRaisesRegex(SystemExit,'fixture interruption'):books.apply_book_state_locked(tmp,{'script.json':b'new script','state.json':b'new identity'},[])
             self.assertEqual(b'new script',(root/'script.json').read_bytes())
