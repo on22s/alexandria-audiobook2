@@ -377,13 +377,14 @@ class PreparerM4aInputTests(unittest.TestCase):
                 "from unittest.mock import patch\n"
                 f"sys.path.insert(0, {str(ROOT)!r})\n"
                 "import alexandria_preparer_rocm_compatible as p\n"
+                "import zanoba_preparer_runtime as rt\n"
                 "def fake(samples, *a, **k): return ([{'word':'hi','start':0.0,'end':0.5,'confidence':1.0}], 'en')\n"
-                "with patch.object(p, '_lazy_import_torch'), \\\n"
-                "     patch.object(p, 'resolve_cuda_device', return_value='cpu'), \\\n"
-                "     patch.object(p, 'log_torch_info'), \\\n"
+                "with patch.object(rt, '_lazy_import_torch'), \\\n"
+                "     patch.object(rt, 'resolve_cuda_device', return_value='cpu'), \\\n"
+                "     patch.object(rt, 'log_torch_info'), \\\n"
                 "     patch.object(p, 'get_missing_speech_model_message', return_value=None), \\\n"
                 "     patch.object(p, 'choose_and_transcribe', side_effect=fake), \\\n"
-                "     patch.object(p, 'clear_vram'):\n"
+                "     patch.object(rt, 'clear_vram'):\n"
                 "    sys.exit(p.main())\n",
                 encoding="utf-8",
             )

@@ -20,6 +20,10 @@ import soundfile as sf
 
 import zanoba_preparer_runtime
 
+# Shared alignment primitives (load_source, lexicon, find_best_match, ...).
+# Only used when --source is passed; preparer remains zero-dep on this module
+# for the legacy ASR-only workflow because nothing in the chunker calls into
+# it unless source_state is populated.
 import alexandria_alignment as alignment
 from alexandria_run_manifest import (
     RunStateError,
