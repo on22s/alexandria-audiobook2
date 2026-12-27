@@ -652,6 +652,10 @@ _DASH_COMPOUND_PARTICIPLES = frozenset(
     "suspirado musitado inquirido balbuceado gruñido espetado suplicado "
     "protestado advertido ordenado confesado aclarado concluido declarado "
     "manifestado observado objetado indicado".split())
+_DASH_FRENCH_COMPOUND_AUXILIARIES = frozenset("a avait ont avaient".split())
+_DASH_FRENCH_COMPOUND_PARTICIPLES = frozenset(
+    "dit répondu demandé crié murmuré ajouté déclaré expliqué chuchoté hurlé "
+    "soupiré répliqué rétorqué interrompu remarqué conclu avoué continué repris répété".split())
 # One reporting verb as a whole word, with an optional Spanish enclitic
 # pronoun (`preguntóle`, `contestóles`, `díjole`).
 _DASH_TAG_TOKEN = re.compile(r"[^\W\d_]+")
@@ -3776,6 +3780,11 @@ def _dash_tag_verb(words):
                 # not a tag (#2390 review 3, measured Vergara line).
                 and index + 2 < len(words)):
             return index, index + 2
+        if (words[index].group().lower() in _DASH_FRENCH_COMPOUND_AUXILIARIES
+                and index + 1 < len(words)
+                and words[index + 1].group().lower() in _DASH_FRENCH_COMPOUND_PARTICIPLES
+                and index + 2 < len(words)):
+            return index, index + 2
     return None
 
 
@@ -4076,7 +4085,7 @@ def _get_dash_tag_verdict(text, pos, limit, introducer):
     return _DASH_NOT_TAG
 
 
-def _split_dash_line_with_break(text, start, end, *, quote_stops=()):
+def _split_dash_line_with_break(text, start, end, *, quote_stops=(), quote_starts=()):
     """Like `split_dash_line`, also returning the first interior break.
 
     The fourth value lists the ranges whose speaker is not vouched for: the
@@ -4198,6 +4207,13 @@ def _split_dash_line_with_break(text, start, end, *, quote_stops=()):
             while (closing and closing.start() > 0 and closing.end() < len(text)
                    and text[closing.start() - 1].isalnum() and text[closing.end()].isalnum()):
                 closing = _DASH_MARK_RE.search(text, closing.end(), limit)
+            if closing and quote_starts:
+                next_q = clause_end
+                while next_q < closing.start() and text[next_q] in HORIZONTAL_SPACE:
+                    next_q += 1
+                if next_q in quote_starts:
+                    # Do not swallow an immediately following nested quotation into the tag.
+                    closing = None
             if closing:
                 clause_end, delimiter = closing.end(), closing.group()
         if delimiter in _DASH_SEPS:
@@ -4254,6 +4270,10 @@ def _split_dash_line_with_break(text, start, end, *, quote_stops=()):
 
 
 _QUOTE_TURN_GAP = re.compile(rf"([,;:.!?…]*)[{HORIZONTAL_SPACE}]*({_DASH_MARK_PATTERN})?[{HORIZONTAL_SPACE}]*")
+_DASH_WORK_TITLE_LEAD = re.compile(
+    rf"\b(?:book|novel|poem|story|chapter|play|volume)[{HORIZONTAL_SPACE}]+"
+    rf"(?:(?:was|is)[{HORIZONTAL_SPACE}]+)?(?:called|titled|entitled)[{HORIZONTAL_SPACE}]*"
+    rf":?[{HORIZONTAL_SPACE}]*$", re.I)
 
 
 def _get_quote_first_reading(masked, close, stopped, parts, *, later_quotes=()):
@@ -4334,7 +4354,9 @@ def _get_masked_line_reading(line, masked, spans):
             chars[b - 1] = "…" if body.endswith("...") else body[-1]
             quote_stops.add(b - 1)
     masked = "".join(chars)
-    return masked, _split_dash_line_with_break(masked, 0, len(masked), quote_stops=quote_stops)
+    quote_starts = frozenset(a for a, _ in spans)
+    return masked, _split_dash_line_with_break(
+        masked, 0, len(masked), quote_stops=quote_stops, quote_starts=quote_starts), quote_starts, quote_stops
 
 
 def get_dash_line_reading(text, start, end):
@@ -4361,13 +4383,13 @@ def get_dash_line_reading(text, start, end):
     if not spans:
         # A lone ‘ can be an apostrophe (`‘em`).
         return (*_split_dash_line_with_break(text, opening, end), [])
-    masked, (parts, ambiguous, first, tails) = _get_masked_line_reading(line, masked, spans)
+    masked, (parts, ambiguous, first, tails), quote_starts, quote_stops = _get_masked_line_reading(line, masked, spans)
     if any(line[a] == "‘" and line[b - 2].isalnum() for a, b in spans):
         # `’` behind a letter can be a possessive, and `‘` an elision (`I like ‘Em — said the
         # boys’ father.`). Where that pair changes the split, keep the known opening and let the
         # reply choose only the tail, as behind a missing mark.
         outer, others, _, _ = _mask_inner_quotes(line, singles=False)
-        _, (plain, _, _, _) = _get_masked_line_reading(line, outer, others)
+        _, (plain, _, _, _), _, _ = _get_masked_line_reading(line, outer, others)
         if plain != parts:
             tail = start + min(rows[0][2] for rows in (plain, parts))
             return [("SPOKEN", start, end)], True, (start, tail), [(tail, end)], None
@@ -4388,33 +4410,80 @@ def get_dash_line_reading(text, start, end):
                 if (tag < limit and not _DASH_MARK_RE.search(line, tag, limit)
                         and is_quote_reporting_tag(line[tag:limit])):
                     settled = [("SPOKEN", a, gap.end(1)), ("NARRATOR", tag, limit)]
+        elif (settled is None and len(parts) == 2
+                and parts[0][0] == "SPOKEN" and parts[1][0] == "NARRATOR"
+                and not _QUOTE_TURN_GAP.match(masked, b).group(2)):
+            # A period-stopped reporting tag before a second quotation
+            # (`— « Va ! » dit Paul. « Et vite ! »`) settles without a dash;
+            # comma incises stay deferred (`— “Go,” he said, “I mean it.”`).
+            next_start = spans[1][0]
+            before = line[parts[1][1]:next_start].rstrip(HORIZONTAL_SPACE)
+            if (before.endswith(".") and not _DASH_MARK_RE.search(before)
+                    and not _DASH_WORK_TITLE_LEAD.search(line, parts[1][1], next_start)
+                    and is_quote_reporting_tag(before)):
+                settled = parts
         if settled is None:
             return [(role, start + a, start + b) for role, a, b in parts], True, None, [(start, end)], None
         parts = settled
-        if (len(spans) > 1 and len(parts) == 2
-                and parts[0][0] == "SPOKEN" and parts[1][0] == "NARRATOR"
-                and _QUOTE_TURN_GAP.match(masked, b).group(2)):
-            # A later quotation right after punctuation inside the reporting
-            # clause continues the turn (`— “Come now,” — said Jo, “and stay.”`),
-            # whereas words before it (`said Jo, reading “Emma.”`) keep a title narrated.
-            split_parts = [parts[0]]
-            pos, tail_end = parts[1][1], parts[1][2]
-            split_ok = True
-            for qa, qb in spans[1:]:
-                if qa < pos or qb > tail_end:
-                    split_ok = False
-                    break
-                before = line[pos:qa].rstrip(HORIZONTAL_SPACE)
-                if not before or before[-1] not in ",.;:!?…" or _DASH_MARK_RE.search(before):
-                    split_ok = False
-                    break
-                split_parts.append(("NARRATOR", pos, pos + len(before)))
-                split_parts.append(("SPOKEN", qa, qb))
-                pos = qb
-            if split_ok and not line[pos:tail_end].strip(HORIZONTAL_SPACE):
-                parts = split_parts
+        if len(spans) > 1 and len(parts) >= 2 and parts[-1][0] == "NARRATOR":
+            title_start, title_end = spans[-1]
+            tag_start, tag_end = parts[-1][1:]
+            if (len(spans) == 2 and tag_start <= title_start < title_end <= tag_end
+                    and _DASH_WORK_TITLE_LEAD.search(line, tag_start, title_start)
+                    and not line[title_end:tag_end].strip(HORIZONTAL_SPACE + ".")):
+                # An explicit name for a work in the narrator clause is part of that clause.
                 ambiguous = False
                 tails = []
+            else:
+                # Iteratively split later quotations right after punctuation inside
+                # the trailing reporting clause (including 3+ alternating quotes),
+                # while keeping words before a quote (`said Jo, reading “Emma.”`) narrated.
+                split_parts = list(parts[:-1])
+                pending_tail = parts[-1]
+                prev_had_dash = bool(_QUOTE_TURN_GAP.match(masked, b).group(2))
+                span_idx = 1
+                split_ok = False
+                while span_idx < len(spans) and pending_tail is not None:
+                    tag_start, tag_end = pending_tail[1], pending_tail[2]
+                    qa, qb = spans[span_idx]
+                    if qa < tag_start or qb > tag_end:
+                        break
+                    before = line[tag_start:qa].rstrip(HORIZONTAL_SPACE)
+                    dash_cont = prev_had_dash and bool(before) and before[-1] in ",.;:!?…"
+                    stop_cont = (not prev_had_dash and before.endswith(".")
+                                 and is_quote_reporting_tag(before))
+                    if (not (dash_cont or stop_cont) or _DASH_MARK_RE.search(before)
+                            or _DASH_WORK_TITLE_LEAD.search(line, tag_start, qa)):
+                        break
+                    split_parts.append(("NARRATOR", tag_start, tag_start + len(before)))
+                    span_idx += 1
+                    sub_parts, _, _, _ = _split_dash_line_with_break(
+                        masked, qa, tag_end, quote_stops=quote_stops, quote_starts=quote_starts)
+                    if not sub_parts or sub_parts[0][0] != "SPOKEN" or sub_parts[0][1] != qa:
+                        break
+                    if len(sub_parts) == 1:
+                        if not line[qb:tag_end].strip(HORIZONTAL_SPACE):
+                            split_parts.append(("SPOKEN", qa, qb))
+                            pending_tail = None
+                            split_ok = True
+                        break
+                    if (sub_parts[0][2] > qb or sub_parts[1][0] != "NARRATOR"):
+                        break
+                    split_parts.append(("SPOKEN", qa, sub_parts[0][2]))
+                    if len(sub_parts) == 2:
+                        pending_tail = sub_parts[1]
+                        prev_had_dash = bool(_QUOTE_TURN_GAP.match(masked, qb).group(2))
+                        if span_idx >= len(spans):
+                            break
+                    else:
+                        split_parts.extend(sub_parts[1:])
+                        pending_tail = None
+                        split_ok = (span_idx >= len(spans))
+                        break
+                if split_ok and pending_tail is None:
+                    parts = split_parts
+                    ambiguous = False
+                    tails = []
     elif _has_quotation_with_its_own_tag(line, spans, parts):
         return [(role, start + a, start + b) for role, a, b in parts], True, None, [(start, end)], None
     return ([(role, start + a, start + b) for role, a, b in parts], ambiguous,
