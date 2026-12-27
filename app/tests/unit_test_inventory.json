@@ -12766,9 +12766,14 @@
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_split_requires_complete_rows_and_backed_labels"
   ]
   , "test_issue_3261_quoted_exclamations": [
-    "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_quoted_word_that_is_not_speech_narrates"
+    "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_following_sentence_keeps_its_own_quote_evidence"
+    , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_fronted_title_is_no_sentence_end"
+    , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_quoted_word_that_is_not_speech_narrates"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_reading_that_did_not_happen_narrates"
+    , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_reading_that_is_doubted_or_taken_back_narrates"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_very_long_lead_stays_cheap"
+    , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_an_audible_predicate_needs_a_closed_clause"
+    , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_an_order_that_nobody_gave_aloud_narrates"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_core_audible_cries_and_thoughts_stay_open"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_earlier_quotation_does_not_hide_a_written_medium"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_explicit_aloud_reading_is_open_and_unvoiced_reading_narrates"
@@ -12780,9 +12785,13 @@
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_relative_clause_after_a_noun_is_not_a_plain_object_ending"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_saved_button_reading_from_before_the_relative_rule_can_resume"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_singular_noun_and_veto_edge_cases"
+    , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_step1_accepts_an_exclamation_addressed_to_a_person"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_step1_accepts_core_speech_and_retries_written_or_complex_prose"
+    , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_step1_closed_delivery_keeps_silent_orders_in_narration"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_step1_distinguishes_audible_predicates_from_titles_and_depictions"
+    , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_step1_requires_a_reading_beyond_a_hypothesis_or_obligation"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_step1_requires_affirmative_evidence_of_aloud_reading"
+    , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_the_next_sentence_does_not_decide_the_quote"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_written_depicted_citation_title_and_complex_clauses_abstain"
   ]
   , "test_issue_3267_plain_skip": [

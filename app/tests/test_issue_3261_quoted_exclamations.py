@@ -352,6 +352,152 @@ class QuotedExclamationTests(unittest.TestCase):
                 with self.subTest(marks=marks, lead=lead, tail=tail):
                     self.assert_step1(lead, body, tail, marks, spoken=spoken)
 
+    def test_a_reading_that_is_doubted_or_taken_back_narrates(self):
+        for marks in MARKS:
+            for lead, tail in (
+                ("Nobody claimed the", "order was read aloud."),
+                ("He denied that the", "order was read aloud."),
+                ("If the", "order was read aloud, they would run."),
+                ("Before the", "order was read aloud, the men had fled."),
+                ("The", "order was read aloud by nobody."),
+                ("The", "order was read aloud by no one."),
+                ("The", "order was read aloud by no man."),
+                ("The", "order was read aloud by neither man."),
+                ("The", "order was read aloud in her head."),
+                ("The", "order was read aloud, but nobody listened."),
+                ("The", "order was read aloud, if only once."),
+                ("The", "order was read aloud, so no one heard."),
+                ("The", "order was hard to read aloud, so she skipped it."),
+                ("The", "order was hard to read aloud, and no one tried."),
+                ("The", "order was hard to read aloud; she stayed silent."),
+            ):
+                with self.subTest(marks=marks, lead=lead, tail=tail):
+                    self.assert_step1(lead, "Stay close!", tail, marks, spoken=False)
+            for tail in ("order was read aloud.", "order was read aloud by the teacher.",
+                         "order was read aloud, and the men obeyed.", "order was hard to read aloud."):
+                with self.subTest(marks=marks, tail=tail, spoken=True):
+                    self.assert_step1("The", "Stay close!", tail, marks, spoken=True)
+
+    def test_an_order_that_nobody_gave_aloud_narrates(self):
+        for marks in MARKS:
+            for adverb, role in (
+                ("nearly", "NARRATOR"), ("rarely", "NARRATOR"), ("hardly", "NARRATOR"), ("supposedly", "NARRATOR"),
+                ("silently", "NARRATOR"), ("wordlessly", "NARRATOR"), ("mentally", "NARRATOR"),
+                ("barely", "NARRATOR"), ("almost", "NARRATOR"),
+                ("firmly", None), ("finally", None), ("hoarsely", None), ("quickly", None),
+            ):
+                with self.subTest(marks=marks, adverb=adverb):
+                    self.assert_reading(f"The captain {adverb} gave the", "Fire!", "order.", marks, role)
+
+    def test_an_audible_predicate_needs_a_closed_clause(self):
+        for marks in MARKS:
+            for tail in (
+                "order was shouted by nobody.", "order was shouted by no man.", "order was shouted down.",
+                "order was heard only in the play.", "order rang out only in legend.", "order sounds clear enough.",
+                "answer rose from forty percent to sixty.", "answer rose in the northern towns.",
+                "call boomed in the thirties.", "promise rang in the new year.",
+            ):
+                with self.subTest(marks=marks, tail=tail):
+                    self.assert_reading("The", "Stay close!", tail, marks, "NARRATOR")
+            for tail in (
+                "order rang out again.", "order rang out across the valley.", "order rang out above the noise.",
+                "order was shouted by the captain.", "order was heard by the men.", "order boomed over the square.",
+                "shout rang out behind them.", "cry was heard by everyone.", "cry rose from the street below the window.",
+                "cry rose from the crowd.", "cry sounded faint.",
+            ):
+                with self.subTest(marks=marks, tail=tail, role=None):
+                    self.assert_reading("The", "Stay close!", tail, marks, None)
+
+    def test_the_next_sentence_does_not_decide_the_quote(self):
+        for marks in MARKS:
+            for lead, tail in (
+                ("The", "cry rang out. A dark figure ran down the steps."),
+                ("The", "cry rang out. He turned his head."),
+                ("The captain gave the", "order. The guard dropped his book."),
+                ("She heard the", "cry from the alley. She put the letter down."),
+                ("The", "thought crossed his mind. He read the letter again."),
+                ("The", "order was read aloud to Mr. Vane. The table shook."),
+            ):
+                with self.subTest(marks=marks, lead=lead, tail=tail):
+                    self.assert_step1(lead, "Stay close!", tail, marks, spoken=True)
+            with self.subTest(marks=marks, title="Mr."):
+                self.assert_reading("The captain gave the", "Halt!", "order to Mr. Vane in the photograph.", marks, "NARRATOR")
+        self.assertFalse(pq._is_auto_utterance_noun(
+            "The ", "Stay close!", " cry rang out", article_start=0, suffix_truncated=True))
+        self.assertTrue(pq._is_auto_utterance_noun(
+            "The ", "Stay close!", " cry rang out. Next.", article_start=0, suffix_truncated=True))
+
+    def test_a_fronted_title_is_no_sentence_end(self):
+        for lead, role in (('In the comic "Wham!" Nora gave the', "NARRATOR"),
+                           ('On the poster "Stop!" Nora gave the', "NARRATOR"),
+                           ('He cried "Wait!" The captain gave the', None)):
+            with self.subTest(lead=lead):
+                analysis = next(pq.iter_chunk_quote_analyses([f'{lead} "Halt!" order.'],
+                                                             auto_quote_roles=self.params.auto_quote_roles))
+                self.assertEqual(role, analysis.get("auto_quote_spans")[-1][2])
+
+    def test_step1_accepts_an_exclamation_addressed_to_a_person(self):
+        for marks in MARKS:
+            for lead, body, tail, spoken in (
+                ("She heard the", "Wait, Captain Vane!", "cry from the hall.", True),
+                ("The", "Stop, Nora Vale!", "warning rang out.", True),
+                ("The guard gave the", "Halt, Private Moss!", "order.", True),
+                ("The", "Why Now, Nora?", "thought crossed her mind.", True),
+                ('The sign read "Old exit." Captain Moss gave the', "Wait, Nora Vale!", "order.", True),
+                ("She gave the", "Wait, My Darling!", "order.", False),
+                ("She gave the", "A Walk in Winter!", "order.", False),
+            ):
+                with self.subTest(marks=marks, body=body):
+                    self.assert_step1(lead, body, tail, marks, spoken=spoken)
+
+    def test_step1_closed_delivery_keeps_silent_orders_in_narration(self):
+        for marks in MARKS:
+            for tail, spoken in (
+                ("order as three flashes of light.", False),
+                ("order, a silent gesture.", False),
+                ("order, without saying a word.", False),
+                ("order before anyone spoke.", False),
+                ("order" + " " * 130 + "as three flashes of light.", False),
+                ("order." + " " * 130 + "Nora folded the paper.", True),
+                ("order, then stood back.", True),
+            ):
+                with self.subTest(marks=marks, tail=tail):
+                    self.assert_step1("She gave the", "Halt!", tail, marks, spoken=spoken)
+
+    def test_step1_requires_a_reading_beyond_a_hypothesis_or_obligation(self):
+        for marks in MARKS:
+            for tail, spoken in (
+                ("warning was easy to read aloud if anyone had tried.", False),
+                ("warning was easy to read aloud unless the hall filled.", False),
+                ("warning was hard to read aloud, so no one did.", False),
+                ("warning was read aloud in theory only.", False),
+                ("warning she had to read aloud the next day.", False),
+                ("warning she managed to read aloud the next day.", True),
+                ("warning was read aloud at roll call.", True),
+                ("warning was hard to read aloud.", True),
+            ):
+                with self.subTest(marks=marks, tail=tail):
+                    self.assert_step1("The", "Stay close!", tail, marks, spoken=spoken)
+
+    @given(
+        marks=st.sampled_from(MARKS),
+        lead_and_tail=st.sampled_from((
+            ("She gave the", "order"),
+            ("She heard the", "warning from the hall"),
+            ("The", "cry rang out"),
+            ("The", "cry echoed"),
+            ("The", "warning was read aloud"),
+            ("The", "thought crossed her mind"),
+        )),
+        next_sentence=st.sampled_from((
+            "A sign swung in the wind.", "She clutched her heart.", "Nora folded the paper.",
+        )),
+    )
+    @example(marks='""', lead_and_tail=("The", "cry rang out"), next_sentence="She clutched her heart.")
+    def test_a_following_sentence_keeps_its_own_quote_evidence(self, marks, lead_and_tail, next_sentence):
+        lead, tail = lead_and_tail
+        self.assert_step1(lead, "Stay close!", f"{tail}. {next_sentence}", marks, spoken=True)
+
     def test_step1_accepts_core_speech_and_retries_written_or_complex_prose(self):
         for marks in MARKS:
             for lead, body, tail, spoken in (

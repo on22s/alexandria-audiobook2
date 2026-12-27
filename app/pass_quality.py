@@ -3926,7 +3926,10 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
             and not following_speech_lead
             and not (_AUTO_ARTICLE_CLAUSE_SUFFIX.match(suffix) and _has_auto_speech_structure(body))):
         if policy is True and not earlier_reading:
-            if _is_auto_utterance_noun(prefix, body, suffix, article_start=article.start(), quoted_lead=quoted_lead):
+            if _is_auto_utterance_noun(
+                    prefix, body, suffix, article_start=article.start(), quoted_lead=quoted_lead,
+                    suffix_truncated=suffix_truncated,
+            ):
                 return None
             # The relative describes the object even when its verb falls outside
             # the nominal grammar. Retain the old reading for saved rows.
@@ -5467,6 +5470,11 @@ def _get_outer_quote_intervals(paired, single_spans, *, skip_crossings=False):
     return outer
 
 
+# In `In the comic "Wham!" Nora gave the`, the first quote is a title inside the sentence.
+_AUTO_FRONTED_QUOTE = re.compile(
+    r"(?:^|[.!?…][\"”’')\]]*\s+)(?:above|at|below|beneath|beside|in|inside|near|on|under|upon)\s[^.!?…,;:\"“”]*$", re.I)
+
+
 def _get_auto_quoted_lead(text, spans, index):
     """Return the lead to a quote, with each earlier quote cut to its closing punctuation.
 
@@ -5479,7 +5487,8 @@ def _get_auto_quoted_lead(text, spans, index):
         if end < floor:
             break
         parts.append(text[end + 1:pos])
-        parts.append(text[end - 1:end] if text[end - 1:end] in _SENTENCE_END else " ")
+        closes = text[end - 1:end] in _SENTENCE_END and not _AUTO_FRONTED_QUOTE.search(text[max(floor, 0):start])
+        parts.append(text[end - 1:end] if closes else " ")
         pos = start
     return (text[max(floor, 0):max(pos, 0)] + "".join(reversed(parts)))[-_AUTO_LEAD_WINDOW:]
 
@@ -13027,9 +13036,15 @@ _AUTO_HEARD_LEAD = re.compile(
     r"(?:hears?|heard|overhears?|overheard)(?:\s+(?:barely|faintly|suddenly|clearly|just|only))?\s+$",
     re.I,
 )
+# "Nearly", "rarely", and "silently" also end in -ly, but nobody hears that order.
+_AUTO_DELIVERY_ADVERB = (
+    r"again|also|angrily|anxiously|bitterly|boldly|breathlessly|briskly|brusquely|calmly|cheerfully|clearly|coldly|"
+    r"coolly|crossly|curtly|desperately|eagerly|excitedly|faintly|fiercely|finally|firmly|frantically|furiously|gently|"
+    r"gravely|grimly|gruffly|harshly|hastily|hoarsely|hurriedly|immediately|impatiently|instantly|just|loudly|"
+    r"nervously|only|politely|promptly|proudly|quickly|quietly|roughly|sadly|sharply|shrilly|slowly|softly|solemnly|"
+    r"sternly|stiffly|suddenly|then|urgently|warmly|weakly|wearily|wildly")
 _AUTO_ISSUING_VERB = re.compile(
-    r"^(?P<subject>.+?)\s+(?:(?:again|also|calmly|coldly|faintly|firmly|hoarsely|just|loudly|only|quietly|"
-    r"sharply|softly|suddenly|then|weakly|[\w’'-]+ly)\s+)?"
+    rf"^(?P<subject>.+?)\s+(?:(?:{_AUTO_DELIVERY_ADVERB})\s+)?"
     r"(?:barked|barks|bawled|bellowed|bellows|called(?:\s+out)?|calls(?:\s+out)?|cried|cries|gave|gives|"
     r"growled|grumbled|grunted|hissed|hollered|howled|issued|issues|let\s+out|lets\s+out|murmured|muttered|"
     r"roared|screamed|screeched|shouted|shouts|shrieked|snapped|snarled|sobbed|squeaked|squealed|uttered|utters|"
@@ -13041,6 +13056,7 @@ _AUTO_OPEN_PLACE_WORD = frozenset(
     "entrance entry field fog forest garden gate hall hallway hill hills indoors kitchen mist outside porch "
     "road roof room shadows ship square stair stairs stairway street tent tower tunnel upstairs downstairs "
     "valley well woods yard".split())
+_AUTO_NOISE_WORD = frozenset("din noise rain silence stillness storm surf wind".split())
 # "Heard ... from the window" is a voice. "The 'Sold out!' order came from the window" can be a card in it.
 _AUTO_HEARD_PLACE_WORD = frozenset(
     "barn beach bridge cabin castle cliff crossroads dark dock door farm fort harbor harbour house island jungle "
@@ -13056,29 +13072,34 @@ _AUTO_HEARD_RELATIVE = re.compile(
 # end names an open place, a channel, a speaker, or a listener. "At the gate"
 # is open; "in the third panel" and "at the foot of the decree" are not.
 _AUTO_PLACE_PREP = (
-    r"(?:across|around|at|behind|down|from|in|inside|into|near|off|out\s+of|outside|over|through|to|towards?|up)")
-_AUTO_PHRASE_STOP = r"\s*(?:[,.;:!?…]|--|[—–]|$)|\s+(?:and|as|before|but|until|when|while)\b"
+    r"(?:above|across|around|at|behind|below|down|from|in|inside|into|near|off|out\s+of|outside|over|through|to|towards?|up)")
+_AUTO_PHRASE_STOP = r"\s*(?:[,.;:!?…]|--|[—–]|$)|\s+(?:and|before|but|until|when|while)\b"
 _AUTO_PLACE_STEP = re.compile(
     rf"\s+(?P<prep>{_AUTO_PLACE_PREP})\s+(?:(?:behind|beyond|inside|near|outside)\s+)?"
-    rf"(?:(?:the|an?|his|her|my|our|their|your)\s+)?(?:[a-z][\w’'-]*\s+){{0,2}}?(?P<head>[^\W\d_][\w’'-]*)"
+    rf"(?:(?:the|an?|his|her|my|our|their|your)\s+)?(?:(?!no\b)[a-z][\w’'-]*\s+){{0,2}}?(?P<head>[^\W\d_][\w’'-]*)"
     rf"(?=\s+{_AUTO_PLACE_PREP}\s|{_AUTO_PHRASE_STOP})",
     re.I,
 )
 _AUTO_PHRASE_END = re.compile(_AUTO_PHRASE_STOP, re.I)
+_AUTO_SILENT_DELIVERY = re.compile(
+    r"\b(?:hand\s+signals?|sign\s+language|silent\s+gestures?|raised\s+hand|"
+    r"without\s+(?:speaking|saying\s+(?:a|one)\s+word)|before\s+(?:anyone|anybody)\s+spoke)\b",
+    re.I,
+)
+_AUTO_BARE_VOCAL_PREDICATE = re.compile(r"\s+(?:rang|echoed|sounded)\s*(?:[.!?…]|$)", re.I)
+# The rest of the clause is closed as well. "Rose from the crowd" is a voice,
+# "rose from forty percent" is a poll, and "was shouted down" is no quotation.
 _AUTO_SUBJECT_AUDIBLE_TAIL = re.compile(
     r"^\s+(?:"
-    r"burst(?:s|ed|ing)?\s+(?:forth|from|in|into|out|through)\b|"
-    r"(?:rang|ring(?:s|ing)?)\s+(?:out|across|down|from|in|over|through|up)\b|"
-    r"rose\s+(?:above|from|in|into|over|through)\b|"
-    r"boomed\s+(?:across|from|in|out|over|through)\b|"
-    r"(?:drifted|floated)\s+(?:across|down|from|in|out|over|through|up)\b|"
-    r"wafted\s+from\b|"
-    r"sound(?:s|ed|ing)?\s+(?:above|across|behind|below|clear|close|faint|from|in|loud|near|out|sharp|through)\b|"
-    r"(?:pierced|cut\s+through)\s+the\s+(?:air|dark|darkness|fog|mist|night|noise|quiet|silence|stillness)\b|"
-    r"(?:broke|shattered)\s+the\s+(?:quiet|silence|stillness)\b|"
-    r"filled\s+the\s+(?:air|alley|courtyard|hall|hallway|room|street|yard)\b|"
-    r"(?:was|were)\s+(?:barked|bellowed|cried|heard|hollered|howled|murmured|muttered|roared|screamed|shouted|shrieked|whispered|yelled)\b"
-    r")",
+    r"(?:burst(?:s|ed|ing)?|rang|ring(?:s|ing)?|rose|boomed|drifted|floated|wafted|sounded)"
+    rf"(?=\s+{_AUTO_PLACE_PREP}\s)|"
+    r"burst(?:s|ed|ing)?\s+(?:forth|out)|(?:rang|ring(?:s|ing)?|boomed|drifted|floated)\s+out|"
+    r"sounded\s+(?:close|faint|loud|near|sharp)|"
+    r"(?:pierced|cut\s+through)\s+the\s+(?:air|dark|darkness|fog|mist|night|noise|quiet|silence|stillness)|"
+    r"(?:broke|shattered)\s+the\s+(?:quiet|silence|stillness)|"
+    r"filled\s+the\s+(?:air|alley|courtyard|hall|hallway|room|street|yard)|"
+    r"(?:was|were)\s+(?:barked|bellowed|cried|heard|hollered|howled|murmured|muttered|roared|screamed|shouted|shrieked|whispered|yelled)"
+    r")(?:\s+(?:again|once\s+more|twice|loud\s+and\s+clear|clearly|faintly|loudly|sharply|softly|suddenly|for\s+miles))?(?![\w’'-])",
     re.I,
 )
 _AUTO_MOVED_VERB = re.compile(
@@ -13104,8 +13125,8 @@ _AUTO_THOUGHT_TAIL = re.compile(
 # "Too faint to read aloud" and "impossible to read aloud" say that nobody read it.
 _AUTO_ALOUD_TAIL = re.compile(
     r"^\s+(?:"
-    r"(?:is|was|were|are)\s+read|"
-    r"(?:he|she|they|we|i|you|(?-i:[A-Z])[\w’'-]*)\s+(?:managed|had)\s+to\s+read(?:\s+(?:it|them))?|"
+    r"(?P<done>(?:is|was|were|are)\s+read|"
+    r"(?:he|she|they|we|i|you|(?-i:[A-Z])[\w’'-]*)\s+managed\s+to\s+read(?:\s+(?:it|them))?)|"
     r"(?:(?:is|was|were|are|proved|remained|seemed|looked)\s+)?(?:(?:so|very|quite|fairly|rather)\s+){0,2}"
     r"(?:hard|harder|easy|easier|difficult|tough|tougher)\s+"
     r"(?:for\s+[\w’'-]+(?:\s+[\w’'-]+){0,3}\s+)?to\s+read"
@@ -13116,7 +13137,16 @@ _AUTO_ALOUD_TAIL = re.compile(
     r"guards?|hall|jury|men|others|room|troops)|(?-i:[A-Z])[\w’'-]*)))\b",
     re.I,
 )
-_AUTO_ALOUD_CONTRAST = re.compile(r"^[^.!?]*\bbut\b", re.I)
+# "Read aloud by nobody" and "hard to read aloud, so she skipped it" take the reading back.
+_AUTO_ALOUD_PHRASE = re.compile(
+    r"(?:\s+(?!(?:and|as|because|but|few|if|neither|never|no|nobody|none|nor|not|nowhere|only|or|so|than|that|though|unless|until|"
+    r"when|which|while|without|yet)\b)[\w’'-]+){0,8}\s*(?P<stop>[.!?…]|$)?", re.I)
+_AUTO_UNCONFIRMED_READ = re.compile(r"\b(?:but|if|unless|in\s+theory|so\s+(?:nobody|no\s+one))\b", re.I)
+_AUTO_DIRECT_ADDRESS = re.compile(
+    r"(?:attention|come|go|halt|help|listen|look|oh|run|stop|wait|(?:what|why)\s+now),"
+    r"\s+(?P<name>\S[^!?]*)[!?]",
+    re.I,
+)
 _AUTO_TITLE_CASE_MINOR_WORDS = _AUTO_TITLE_MINOR_WORDS | frozenset({
     "as", "into", "over", "per", "so", "up", "upon", "via", "yet",
 })
@@ -13147,15 +13177,15 @@ def _is_auto_speaker_word(word):
     return word in _AUTO_SPEAKER_NOUNS or _matches_noun_set(word, _AUTO_SPEAKER_NOUNS) or word in _IRREGULAR_HUMAN_PLURALS
 
 
-def _get_auto_lead_sentence(lead):
-    """-> the sentence containing the end of `lead`, keeping abbreviations and single line wraps intact."""
-    text = _AUTO_THREE_DOTS.sub("…", lead[-_AUTO_LEAD_WINDOW:].replace("_", ""))
+def _split_auto_sentences(text):
+    """-> the sentences of `text`, keeping abbreviations and single line wraps intact."""
+    text = _AUTO_THREE_DOTS.sub("…", text.replace("_", ""))
     text = _AUTO_DOT_FOOTNOTE.sub(lambda m: (m["stop"] if m["stop"] in ".!?" else ".") + m["closers"] + " ", text)
     text = _AUTO_TITLE_DOT.sub(
         lambda m: m["word"] if m["word"].casefold() in _AUTO_EXTRA_ABBREVS and m["next"][0].isupper() else m[0],
         text,
     )
-    return _AUTO_SENTENCE_SPLIT.split(text)[-1]
+    return _AUTO_SENTENCE_SPLIT.split(text)
 
 
 def _is_auto_plain_speaker_subject(raw_subject):
@@ -13204,15 +13234,17 @@ def _is_auto_open_delivery(tail, *, named=True):
             return False
         head = step["head"].casefold()
         if not (head in _AUTO_OPEN_PLACE_WORD or head in _AUTO_SPOKEN_CHANNEL or _is_auto_speaker_word(head)
-                or named and head in _AUTO_HEARD_PLACE_WORD
+                or named and (head in _AUTO_HEARD_PLACE_WORD or head in _AUTO_NOISE_WORD)
+                or named and head in {"everybody", "everyone", "her", "him", "me", "them", "us", "you"}
+                and step["prep"].casefold() not in {"in", "inside", "into"}
                 or named and step["prep"].casefold() in {"at", "from", "to", "toward", "towards"}
-                and (head in {"her", "him", "me", "them", "us", "you"} or _is_auto_plain_speaker_subject(step["head"]))):
+                and _is_auto_plain_speaker_subject(step["head"])):
             return False
         pos = step.end()
     return True
 
 
-def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lead=None):
+def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lead=None, suffix_truncated=False):
     """True only when a quote before an utterance or thought noun matches a high-precision allowlist."""
     noun_match = _AUTO_UTTERANCE_HEAD.match(suffix)
     if not noun_match:
@@ -13220,23 +13252,34 @@ def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lea
     noun = _singular_auto_noun(noun_match["head"])
     if not noun:
         return False
-    tail = suffix[noun_match.end():]
-    if _is_title_case_phrase(body):
+    # The next sentence says nothing about this quote: "The 'Halt!' cry rang out. He dropped his book."
+    tail, *following = _split_auto_sentences(suffix[noun_match.end():])
+    # A clipped buffer cannot establish that the sentence has ended.
+    if suffix_truncated and not following:
         return False
+    if _is_title_case_phrase(body):
+        address = _AUTO_DIRECT_ADDRESS.fullmatch(body.strip())
+        if not address or not _is_auto_plain_speaker_subject(address["name"]):
+            return False
     # 'The "right" answer' quotes a word. Speech has a capital or clause punctuation.
     first = re.search(r"\w", body)
     if not (first and first[0].isupper() or _AUTO_CLAUSE_SHAPED_BODY.search(body)):
         return False
     article_width = len(prefix) - article_start
     named_lead = quoted_lead[:-article_width] if quoted_lead is not None else prefix[:article_start]
-    sentence = _get_auto_lead_sentence(named_lead)
-    if _AUTO_WRITTEN_VETO.search(sentence):
+    sentence = _split_auto_sentences(named_lead[-_AUTO_LEAD_WINDOW:])[-1]
+    if _AUTO_WRITTEN_VETO.search(sentence) or _AUTO_SILENT_DELIVERY.search(tail):
         return False
     if noun in _AUTO_VOCAL_NOUNS | _AUTO_DUAL_USE_NOUNS:
         aloud = _AUTO_ALOUD_TAIL.match(tail)
-        if aloud:
+        if aloud and not sentence.strip():
             remainder = tail[aloud.end():]
-            if not _AUTO_WRITTEN_VETO.search(remainder) and not _AUTO_ALOUD_CONTRAST.match(remainder):
+            phrase = _AUTO_ALOUD_PHRASE.match(remainder)
+            if ((phrase["stop"] is not None
+                 or aloud["done"] and re.match(r"\s*[,;:—–]|\s+(?:and|as|but|so|when|while)\b", remainder[phrase.end():]))
+                    and not _AUTO_WRITTEN_VETO.search(remainder)
+                    and not _AUTO_FIGURATIVE_VETO.search(phrase[0])
+                    and not _AUTO_UNCONFIRMED_READ.search(remainder)):
                 return True
     if _AUTO_WRITTEN_VETO.search(tail) or _AUTO_FIGURATIVE_VETO.search(sentence):
         return False
@@ -13252,7 +13295,10 @@ def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lea
         return True
     # Rule 1b: subject-position utterance noun with an unmistakable audible predicate.
     if not sentence.strip() and not _AUTO_FIGURATIVE_VETO.search(tail):
-        if _AUTO_SUBJECT_AUDIBLE_TAIL.match(tail):
+        audible = _AUTO_SUBJECT_AUDIBLE_TAIL.match(tail)
+        # "Shouted by the captain" names the source, as "from the captain" does.
+        if (audible and _is_auto_open_delivery(re.sub(r"^\s+by\b", " from", tail[audible.end():], flags=re.I))
+                or noun in _AUTO_VOCAL_NOUNS and _AUTO_BARE_VOCAL_PREDICATE.match(tail)):
             return True
         moved = _AUTO_MOVED_VERB.match(tail)
         if moved:
