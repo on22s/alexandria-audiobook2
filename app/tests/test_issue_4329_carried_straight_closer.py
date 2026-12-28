@@ -94,7 +94,7 @@ class CarriedStraightCloserTests(unittest.TestCase):
                     self.assertEqual(read_rows("+" + body), middle["regions"])
                     self.assertEqual(read_rows("+I stayed."), last["regions"])
 
-    def test_repeated_outer_marks_can_carry_verse_or_an_elision_without_settling_its_role(self):
+    def test_repeated_outer_marks_carry_verse_or_an_elision(self):
         verse = '"I started here.\n\n"I read this.\n\n"\u200a‘The sun sets.\n\nNight falls.’\u200a"'
         story = '"\u200a’Twas dark outside.\n\n"Then it rained.\n\n"\u200a‘Wait!’ he called."'
         for chunk, lines, unsure in (
@@ -108,15 +108,56 @@ class CarriedStraightCloserTests(unittest.TestCase):
                     self.assertEqual([len(chunk) - 1], analysis.get("outer_quote_closers"))
                     for role in ("+", "-"):
                         rows = read_rows(*[(role if i == unsure else "+") + line for i, line in enumerate(lines)])
-                        self.assertTrue(worker.validate_segment_for_params(chunk, rows, params, analysis)["passed"])
+                        report = worker.validate_segment_for_params(chunk, rows, params, analysis)
+                        self.assertEqual(role == "+", report["passed"])
 
-    def test_a_new_pair_or_different_spacing_breaks_the_run_of_openers(self):
+    def test_an_elision_continues_the_speech_after_a_hair_space_and_follows_a_closer_after_a_word_space(self):
         for later in ('"Then it rained."\n\n"\u200a‘Wait!’ he called."', '"Then it rained.\n\n"Wait!"'):
-            chunk = '"\u200a’Twas dark outside.\n\n' + later
-            with self.subTest(later=later):
-                _, analysis = pq.iter_chunk_quote_analyses(['"She began.', chunk])
-                self.assertEqual([0], analysis.get("outer_quote_closers", [])[:1])
-                self.assertEqual(read_rows("-’Twas dark outside.")[0], analysis["regions"][0])
+            for space, role in (("\u200a", "+"), (" ", "-")):
+                with self.subTest(later=later, space=space):
+                    chunk = '"' + space + "’Twas dark outside.\n\n" + later
+                    _, analysis = pq.iter_chunk_quote_analyses(['"She began.', chunk])
+                    self.assertEqual(role == "-", 0 in analysis.get("outer_quote_closers", []))
+                    self.assertEqual(read_rows(role + "’Twas dark outside.")[0], analysis["regions"][0])
+
+    def test_a_hair_space_before_a_single_quote_keeps_the_speech_open_when_the_cut_splits_its_paragraph(self):
+        # The next chunk starts in the middle of the paragraph, so it shows no mark to compare with.
+        for body in ("‘Wait here,’ said the guard; ‘and hold the lamp.", "‘I have walked all day. The road was long.",
+                     "‘Come at once,’ the letter said.", "‘Red’ Mira was the next to go.",
+                     "’Twas late, and the road was long.", "'Wait here,' said the guard; 'and hold the lamp."):
+            chunks = ['"He got up, and I followed him.', '"\u200a' + body, "Nobody answered him.", '"So we left," she said.']
+            rows = read_rows("+" + body)
+            for mode in MODES:
+                with self.subTest(body=body, mode=mode):
+                    params = LLMGenParams(segmentation=mode)
+                    policy = worker.get_segment_auto_quote_policy(params)
+                    analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy))[1]
+                    self.assertEqual(rows, analysis["regions"])
+                    self.assertTrue(worker.validate_segment_for_params(chunks[1], rows, params, analysis)["passed"])
+
+    def test_a_planned_cut_keeps_nested_paragraphs_and_short_tagged_quotes_in_speech(self):
+        first = '"I stood in the square while the mayor read a letter from the village.'
+        last = '"\u200a‘We need help.’ Those words stayed with me for many years."'
+        for lines in (("‘Dear Mira,", "‘The well is dry.’"), ("‘To the mayor.", "Sir,"),
+                      ("‘We have no water.",), ("‘Water’ shouted the other.", "We ran to the well.")):
+            middle = "\n\n".join(('"\u200a' if line.startswith("‘") else '"') + line for line in lines)
+            source = "\n\n".join((first, middle, last))
+            rows = read_rows(*("+" + line for line in lines))
+            narrated = [dict(rows[0], type="NARRATOR"), *rows[1:]]
+            for mode in MODES:
+                for relocate in (False, True):
+                    with self.subTest(lines=lines, mode=mode, relocate=relocate):
+                        params = LLMGenParams(segmentation=mode)
+                        records = worker.get_segment_chunk_records(
+                            source, len(first), params, relocate_source_cuts=relocate)
+                        chunks = [record["text"] for record in records]
+                        self.assertEqual([first, middle, last], chunks)
+                        policy = worker.get_segment_auto_quote_policy(params)
+                        _, analysis, _ = pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy)
+                        self.assertEqual(rows, analysis["regions"])
+                        self.assertTrue(worker.validate_segment_for_params(middle, rows, params, analysis)["passed"])
+                        wrong = worker.validate_segment_for_params(middle, narrated, params, analysis)
+                        self.assertFalse(wrong["passed"])
 
     def test_a_nested_speech_and_its_tag_can_end_in_the_same_paragraph(self):
         for speech in ("'Let them wait,' he said, and I sat down again.", "‘Let them wait,’ he said"):

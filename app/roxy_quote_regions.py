@@ -545,19 +545,6 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         reply_ranges.append((index + 1, end, False))
         return keep_open
 
-    def has_repeated_openers(mark, end):
-        """Look for two preceding reopenings or an open paragraph followed by the same spacing."""
-        if outer_continuations and len(outer_continuations) >= 2:
-            return True
-        following = _NON_WHITESPACE.search(text, end)
-        if not following or following[0] != mark:
-            return False
-        stop = paragraph_end_after(following.end())
-        if text.find(mark, following.end(), stop) >= 0:
-            return False
-        repeated = _NON_WHITESPACE.search(text, stop)
-        return repeated is not None and text.startswith(mark + "\u200a", repeated.start())
-
     def check_straight_reopening(index, mark):
         if not _is_paragraph_continuation_opener(text, index):
             return False
@@ -593,6 +580,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         end = paragraph_end_after(index + 1)
         body = text[index + 1:end].strip()
         if body[:1] in _SINGLE_QUOTE_MARKS:
+            # Printers set a hair space only between two adjacent marks. After
+            # a closer, the narration would follow an ordinary space.
+            if text.startswith("\u200a", index + 1):
+                return True
             # Only a settled turn at the very start can be the nested speech.
             # A leading apostrophe or a quoted label can follow a real closer.
             turns = []
@@ -611,11 +602,6 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                     after = _NON_WHITESPACE.search(text, end) if end < len(text) else _NON_WHITESPACE.search(next_head)
                     if (after and after[0] == mark) or (end == len(text) and straight_close_ahead):
                         return True
-            # A hair space also separates adjacent marks at an elision or
-            # the start of quoted verse. Repeated outer openers can carry
-            # the speech through it, but leave this paragraph to the reply.
-            elif text.startswith("\u200a", index + 1) and mark not in body and has_repeated_openers(mark, end):
-                return defer_paragraph_role(index, end, keep_open=True)
         # In a spaced pair like " Bonjour " the next mark has inner padding
         # too. Leave later pairs intact if they already balance without this mark.
         following = [at for at in range(index + 1, end) if text[at] == mark and not _is_inch_mark(text, at, mark)]
