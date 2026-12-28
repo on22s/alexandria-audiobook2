@@ -4,6 +4,7 @@ import logging
 import time
 from config_settings import load_app_config
 from device_utils import normalize_device
+from gpu_stats import nvidia_smi_utilization
 from core import CONFIG_PATH
 from utils import rocm_smi_utilization as _rocm_smi_utilization, run_rocm_smi_json
 
@@ -58,6 +59,21 @@ def _gpu_stats_via_rocm_smi():
     return None
 
 
+def _get_gpu_utilization(torch, properties):
+    """Torch exposes both NVIDIA and ROCm devices through torch.cuda."""
+    if not getattr(getattr(torch, 'version', None), 'hip', None):
+        return nvidia_smi_utilization(timeout=2, device_properties=properties)
+    try:
+        data = run_rocm_smi_json(["--showuse"], rocm_smi_path="/opt/rocm/bin/rocm-smi", timeout=2)
+        if data and len(data) == 1:
+            card = next(iter(data.values()))
+            if isinstance(card, dict):
+                return _rocm_smi_utilization(card)
+    except Exception as e:
+        logger.debug(f"Could not get GPU utilization via rocm-smi: {e}")
+    return None
+
+
 def get_gpu_stats():
     """Get current GPU memory and utilization stats with caching."""
     global _gpu_stats_cache
@@ -101,7 +117,8 @@ def get_gpu_stats():
         # Memory stats (works for both NVIDIA and AMD ROCm)
         allocated = torch.cuda.memory_allocated(device) / 1e9  # GB
         reserved = torch.cuda.memory_reserved(device) / 1e9    # GB
-        total = torch.cuda.get_device_properties(device).total_memory / 1e9  # GB
+        properties = torch.cuda.get_device_properties(device)
+        total = properties.total_memory / 1e9  # GB
 
         if total <= 0:
             logger.warning("GPU stats: Total memory reported as 0, skipping utilization check")
@@ -119,23 +136,8 @@ def get_gpu_stats():
         _gpu_stats_cache = {"data": None, "timestamp": now, "device": cache_device}
         return None
 
-    # Utilization via rocm-smi is a separate, independent try - same reason
-    # as alexandria_preparer_rocm_compatible.py's twin get_gpu_stats(): an
-    # odd/unparseable value here shouldn't discard the memory stats already
-    # computed successfully above.
-    stats['utilization_percent'] = None
-    try:
-        data = run_rocm_smi_json(["--showuse"], rocm_smi_path="/opt/rocm/bin/rocm-smi", timeout=2)
-        if data is not None and len(data) == 1:
-            for card_data in data.values():
-                if not isinstance(card_data, dict):
-                    continue
-                stats['utilization_percent'] = _rocm_smi_utilization(card_data)
-                break
-        else:
-            logger.debug("GPU stats: Failed to get utilization via rocm-smi")
-    except Exception as e:
-        logger.debug(f"Could not get GPU utilization via rocm-smi: {e}")
+    # An unavailable utilization probe must leave the memory readings intact.
+    stats['utilization_percent'] = _get_gpu_utilization(torch, properties)
 
     # Cache the result
     _gpu_stats_cache = {"data": stats, "timestamp": now, "device": cache_device}

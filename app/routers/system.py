@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import os
+import sys
 import threading
 import file_access
 from json_depth import CONFIG_MAX_JSON_DEPTH, load_bounded, loads_bounded
@@ -338,6 +339,29 @@ async def get_version():
     return get_runtime_info(ROOT_DIR)
 
 
+def _get_ram_gb():
+    """Return physical memory in GiB, including on minimal Linux installs."""
+    try:
+        import psutil
+        total = psutil.virtual_memory().total
+        if isinstance(total, int) and total > 0:
+            return round(total / 1024 ** 3, 1)
+    except (ImportError, OSError, AttributeError, RuntimeError, ValueError, LookupError, OverflowError) as error:
+        logger.debug("Could not read physical memory via psutil: %s", error)
+
+    if sys.platform != "linux":
+        return None
+    try:
+        with open("/proc/meminfo") as meminfo:
+            for line in meminfo:
+                if line.startswith("MemTotal:"):
+                    total_kib = int(line.split()[1])
+                    return round(total_kib / 1_048_576, 1) if total_kib > 0 else None
+    except (OSError, ValueError, IndexError, OverflowError) as error:
+        logger.debug("Could not read physical memory via meminfo: %s", error)
+    return None
+
+
 @router.get("/api/system/stats")
 def get_system_stats():
     """Return GPU memory, disk, and basic hardware statistics."""
@@ -345,16 +369,7 @@ def get_system_stats():
     has_space, free_gb = check_disk_space(ROOT_DIR, 1.0)
 
     cpu_count = os.cpu_count()
-
-    ram_gb = None
-    try:
-        with open("/proc/meminfo") as _mf:
-            for _line in _mf:
-                if _line.startswith("MemTotal:"):
-                    ram_gb = round(int(_line.split()[1]) / 1_048_576, 1)
-                    break
-    except (OSError, ValueError):
-        pass
+    ram_gb = _get_ram_gb()
 
     gpu_name = gpu.get("name") if gpu else None
     torch_gpu_ok = False

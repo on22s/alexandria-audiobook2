@@ -38,16 +38,19 @@ def rocm_smi_utilization(card_data: dict) -> Optional[float]:
     return None
 
 
-def nvidia_smi_utilization(timeout=5):
-    """Sample the primary NVIDIA GPU's utilization percent via nvidia-smi, or
-    None if the binary is missing, times out, exits non-zero, or produces
-    unparseable output. Mirrors rocm_smi_utilization's failure handling so
-    NVIDIA hosts (e.g. Thunder) can capture a comparable metric to AMD's.
+def nvidia_smi_utilization(timeout=5, *, device_properties=None):
+    """Sample the selected NVIDIA GPU, or the primary GPU for benchmarks.
+
+    CUDA can reorder devices. Use the selected device's UUID when available,
+    and require a single reading when reporting utilization alongside VRAM.
     """
     try:
+        command = ["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"]
+        uuid = getattr(device_properties, "uuid", None)
+        if uuid:
+            command.append("--id=GPU-" + str(uuid).removeprefix("GPU-"))
         result = subprocess.run(
-            ["nvidia-smi", "--query-gpu=utilization.gpu",
-             "--format=csv,noheader,nounits"],
+            command, shell=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=timeout)
     except FileNotFoundError:
@@ -62,6 +65,12 @@ def nvidia_smi_utilization(timeout=5):
     if result.returncode != 0:
         logger.debug(f"nvidia-smi returned error: {result.returncode}, stderr: {result.stderr}")
         return None
+    if device_properties is not None:
+        reading = result.stdout.strip()
+        if not reading.isascii() or not reading.isdecimal():
+            return None
+        value = float(reading)
+        return value if value <= 100 else None
     first_line = next((line.strip() for line in result.stdout.splitlines() if line.strip()), None)
     if not first_line:
         return None
