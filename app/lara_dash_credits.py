@@ -6,6 +6,7 @@ Part of the roxy_single_quote_spans split (#4403).
 import re
 from lazy_regex import lazy_compile
 from dialogue_spans import (
+    BLANK_LINE as _BLANK_LINE,
     HORIZONTAL_SPACE as _HORIZONTAL_SPACE,
     _DASH_ATTRIBUTION_PARTICLES,
     get_dash_line_reading as _get_dash_line_reading,
@@ -18,7 +19,7 @@ from dialogue_spans import (
     is_stopped_reporting_quote as _is_stopped_reporting_quote,
 )
 
-from roxy_quote_vocabulary import QUOTE_MARKS, _PAIRED_QUOTE_CHARS, _SINGLE_QUOTE_OPEN_CLOSE
+from roxy_quote_vocabulary import QUOTE_MARKS, _PAIRED_QUOTE_CHARS, _SENTENCE_END, _SINGLE_QUOTE_OPEN_CLOSE
 from lara_paired_quotes import _get_wrapped_line_start
 
 # The words before a title that name it as a source (`— Excerpt from “War and Peace.”`), and before its author.
@@ -294,8 +295,11 @@ def _is_credit_line(text, start, end, nested, *, allow_open_end=False):
     return _get_inner_stop(text, start, trimmed_end) not in tuple(".!?…:")
 
 
-def _is_wrapped_narration_dash(text, at, end):
-    """Can this dash line continue a wrapped narration sentence (`She took her hat\\n—her mother’s hat—...`)?"""
+def _is_wrapped_narration_dash(text, at, end, *, any_case=False):
+    """Can this dash line continue a wrapped narration sentence (`She took her hat\\n—her mother’s hat—...`)?
+
+    With `any_case`, it can begin with a capital letter too (`Then came the Count\\n—Fosco himself.`).
+    """
     line_start = text.rfind("\n", 0, at)
     if line_start < 0:
         return False
@@ -305,7 +309,7 @@ def _is_wrapped_narration_dash(text, at, end):
         return False
     dash_len, _ = _get_dash_mark(text, at)
     after = text[at + dash_len:end].lstrip(_HORIZONTAL_SPACE)
-    return bool(after and after[0].islower())
+    return bool(after and (any_case or after[0].islower()))
 
 
 def _is_quote_first_speech(text, start, end):
@@ -393,6 +397,7 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
     only a reporting clause outside the nested quotes proves dash dialogue.
     A chunk with a credit needs the same proof, and each line must prove itself.
     A line that continues the narration above it is left to the reply and proves nothing.
+    Where the ordinary quote reader owns the dash lines that hold the marks, a plain line beside them is judged alone.
     """
     readings = {}
     undecided = []
@@ -457,12 +462,38 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
             and (end not in own or re.search("[—–]", text[end:start]))
             for (role, _, end), (following, start, _) in zip(parts, parts[1:], strict=False))
 
+    has_blank_line = _BLANK_LINE.search(text) is not None
+
+    def get_turn_end(at):
+        """-> the end of this plain turn, with the lines that wrap below it."""
+        end = dash_lines[at]
+        if not has_blank_line and text[at:end].rstrip()[-1] in _SENTENCE_END:
+            return end  # Here each line can be a paragraph.
+        while end < len(text):
+            stop = text.find("\n", end + 1)
+            stop = len(text) if stop < 0 else stop
+            below = text[end + 1:stop].strip(_HORIZONTAL_SPACE + "\r")
+            if not below or _get_dash_mark(below, 0)[0]:
+                break
+            end = stop
+        return end
+
+    def is_finished_speech(at):
+        """Is this line a sentence of its own without quotations, and not a credit, a heading or a wrapped line?"""
+        end = dash_lines[at]
+        body = text[at:end].strip(_HORIZONTAL_SPACE + "\r—–")
+        return (readings[at][4] == [] and body[-1:] in _SENTENCE_END and not body[0].islower()
+                and not _is_credit_part(body.rstrip(".")) and get_turn_end(at) == end
+                and not _is_wrapped_narration_dash(text, at, end, any_case=True))
+
     wrapped_narr = {at for at, end in dash_lines.items()
                     if readings[at][4] and not is_quote_alone(at)
                     and _is_wrapped_narration_dash(text, at, end)}
+    owned = []
     if stopped and not any(is_tagged(at) for at in dash_lines.keys() - stopped - wrapped_narr):
         # The ordinary quote reader owns a new sentence with its own marked speech (`— Wait here. “Go,” Paul.`).
         # Beside a turn with a tag, the dash speaks its first sentence too, so the reply decides.
+        owned = [(at, dash_lines[at]) for at in stopped]
         dash_lines = {at: end for at, end in dash_lines.items() if at not in stopped}
         undecided = [at for at in undecided if at not in stopped]
     credits = [at for at, end in dash_lines.items()
@@ -470,14 +501,20 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
                    and readings[at][0][0][0] == "SPOKEN" and not is_quote_alone(at))
                and at not in wrapped_narr
                and _is_credit_line(text, at + 1, end, readings[at][4], allow_open_end=allow_open_end)]
-    outside = cursor = single_idx = 0
-    for start, end in [*sorted([*dash_lines.items(), *wrapped]), (len(text), len(text))]:
-        outside = outside or any(mark in text[cursor:start] for mark in QUOTE_MARKS)
-        while single_idx < len(single_spans) and single_spans[single_idx][3] <= cursor:
-            single_idx += 1
-        if single_idx < len(single_spans) and cursor <= single_spans[single_idx][0] < start:
-            outside = True
-        cursor = max(cursor, end)
+
+    def has_marks_outside(ranges):
+        cursor = single_idx = 0
+        for start, end in [*sorted(ranges), (len(text), len(text))]:
+            if any(mark in text[cursor:start] for mark in QUOTE_MARKS):
+                return True
+            while single_idx < len(single_spans) and single_spans[single_idx][3] <= cursor:
+                single_idx += 1
+            if single_idx < len(single_spans) and cursor <= single_spans[single_idx][0] < start:
+                return True
+            cursor = max(cursor, end)
+        return False
+
+    outside = has_marks_outside([*dash_lines.items(), *wrapped])
     quoted = [at for at, end in dash_lines.items()
               if readings[at][4] or (readings[at][4] is None and readings[at][2] is not None)
               or any(mark in _PAIRED_QUOTE_CHARS for mark in text[at:end])]
@@ -487,7 +524,16 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
         # contradicts them, the reply does.
         undecided = ([] if all(is_quote_alone(at) for at in quoted)
                      else [at for at in dash_lines if not is_quote_alone(at)])
-        readings = {at: readings[at] for at in explicit_credits}
+        settled = explicit_credits
+        if (owned and not undecided and any(mark in text for mark in QUOTE_MARKS)
+                and not has_marks_outside([*dash_lines.items(), *wrapped, *owned])):
+            # Only the owned lines hold marks, and they are dash lines too. So nothing shows a book in quotation marks,
+            # and a finished sentence beside them is speech (`—I stay.\n—He left. “Go!”—said Paul.`, #4311).
+            settled = {at for at in dash_lines if is_finished_speech(at)}
+            undecided = [at for at, end in dash_lines.items() if at not in settled and not is_quote_alone(at)
+                         and not _is_wrapped_narration_dash(text, at, end)]
+            dash_lines = {at: get_turn_end(at) for at in dash_lines}
+        readings = {at: readings[at] for at in settled}
         undecided = [at for at in undecided if at not in explicit_credits]
     elif outside:
         # Only a line with its own reporting clause outside nested quotes
