@@ -504,6 +504,7 @@ def parse_epub_tree(markup, resource=None, *, encoding=None):
     The caller bounds the member and owns each parse error.
     """
     EpubNamespaceGuard(resource, encoding).feed(markup, final=True)
+    # Bounded by EpubNamespaceGuard above and caller entity/size checks (#4192).
     return ET.fromstring(markup, parser=ET.XMLParser(encoding=encoding))  # nosec B314
 
 
