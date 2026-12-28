@@ -9,10 +9,8 @@ keydown / input / loadedmetadata / timeupdate / error handlers with realistic Fi
 objects (real sizes, real bytes, real Node crypto digest for
 fixtures, deferred arrayBuffer/text promises for async interleavings).
 
-No source-substring assertions are used as behavior proof. The only
-structural check is the local-only guard (no external <script src>,
-no network URLs) which cannot be observed from the DOM stub alone;
-it is labelled structural and never stands in for handler coverage.
+Separate structural checks cover the landmarks and local-only guard
+(no external <script src>, no network URLs) in the shipped HTML.
 
 Measured behavior (what a GREEN run proves):
 - audio-first and sidecar-first orders both reach verified,
@@ -178,6 +176,7 @@ function _getEl(id) {
   else if (id === 'audio-file' || id === 'sidecar-file' || id === 'bm-file' || id === 'seek-range') { tag = 'input'; }
   else if (id === 'add-bookmark' || id === 'save-bookmarks' || id === 'play-pause') { tag = 'button'; }
   else if (id === 'bookmarks') { tag = 'ul'; }
+  else if (id === 'entries') { tag = 'section'; }
   var el = _makeElement(tag, id);
   if (id === 'entries') {
     el.tabIndex = 0;
@@ -1030,11 +1029,18 @@ main().catch(function(e) { console.error(e && e.stack || e); process.exit(1); })
 async function main() {
   var audioBytes = 'kbd-bytes';
   var doc = makeSidecar(audioBytes, { includes_text: true });
+  doc.entries[1].text = ' \t\n  ';
   await loadPair(audioBytes, doc, 'sidecar-first');
   ok(window.AA2Readalong.isVerified() === true, 'pair verifies');
   var a = document.getElementById('audio');
   var entries = getEntries();
   ok(entries[0].tabIndex === 0, 'entry div must be focusable (tabIndex 0)');
+  ok(entries[0].getAttribute('role') === 'button', 'entry exposes its seek action');
+  ok(!entries[0].getAttribute('aria-label') && entryText(entries[0]) === doc.entries[0].text,
+     'the visible line names the button');
+  ok(entries[0].getAttribute('aria-description') === 'Line 1, missing', 'line number and timing status remain available');
+  ok(entries[1].getAttribute('role') === 'button' && entries[1].getAttribute('aria-label') === 'Line 2 (missing)',
+     'a whitespace-only line still names its seek button');
   a.currentTime = 5;
   entries[0].onclick();
   ok(Math.abs(a.currentTime - 0) < 1e-9, 'entry click seeks to entry start, got ' + a.currentTime);
@@ -1511,6 +1517,16 @@ ok(window.AA2Readalong.isVerified(),'stale import must preserve current verified
                 self._check("async function main(){\n" + body + "\nconsole.log('parent-edge-ok');\n}\n"
                             "main().catch(function(e){console.error(e.stack||e);process.exit(1);});",
                             "parent-edge-ok")
+
+    def test_player_landmarks_and_text_focus(self):
+        from bs4 import BeautifulSoup
+
+        player = Path(__file__).parent.parent / "static" / "readalong-player.html"
+        page = BeautifulSoup(player.read_text(encoding="utf-8"), "html.parser")
+        self.assertEqual(1, len(page.select("main")))
+        self.assertIsNotNone(page.select_one('main nav.section-nav[aria-label="Sections"] #sections'))
+        self.assertIsNotNone(page.select_one('main nav.bookmark-nav[aria-label="Bookmarks"] #bookmarks'))
+        self.assertIsNotNone(page.select_one('main section#entries[aria-label="Synchronized text"][tabindex="0"]'))
 
     def test_local_only_no_external_scripts(self):
         # Structural guard only (cannot be observed from the DOM stub).

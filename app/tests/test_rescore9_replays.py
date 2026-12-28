@@ -1778,6 +1778,89 @@ const assertBusy = () => {
     def test_start_over_remembers_confirmed_stop_until_generate_acknowledges(self):
         self.run_schedule(STOP_BEFORE_GENERATE_ACK)
 
+    def test_stale_queued_restart_preserves_generate_error_and_releases_controls(self):
+        for status_rejects in (False, True):
+            with self.subTest(status_rejects=status_rejects):
+                rejects = f"const STATUS_REJECTS = {str(status_rejects).lower()};\n"
+                self.run_schedule(rejects + STOP_BEFORE_GENERATE_ACK_SETUP + r"""
+const failure = Error('could not display the generation error');
+const deliver = context.onScriptTaskTerminal;
+context.onScriptTaskTerminal = (...args) => {
+    deliver(...args);
+    throw Error('terminal handler failed');
+};
+context.getActionErrorMessage = () => { throw failure; };
+const status = delay();
+context.API.get = url => url === '/api/status/script' ? status.p : initialGet(url);
+assert.strictEqual(context._scriptQueuedRestart.runToken, original.token);
+originalAck.yes({});
+await settle();
+assert.strictEqual(original.state, 'delivered');
+assert.strictEqual(run('_scriptStartOverInFlight'), true);
+context._bookSelectionEpoch++;
+if (STATUS_REJECTS) {
+    status.no(Error('could not read the old selection status'));
+} else {
+    status.yes(statuses.script);
+}
+await assert.rejects(generate, error => error === failure);
+await settle();
+assert.strictEqual(forwarded, undefined, 'do not dispatch Generate for the old selection');
+assert.strictEqual(effects.posts.length, 2, 'only the original start and its cancellation');
+assert.strictEqual(context._scriptQueuedRestart, null);
+assert.strictEqual(context._scriptGeneratePending, false);
+assert.strictEqual(run('_scriptStartOverInFlight'), false);
+assert(!effects.notifications.some(notice => notice[0] === 'action'));
+""")
+
+    def test_queued_restart_does_not_start_a_batch_after_mode_switch(self):
+        for before_ack in (True, False):
+            with self.subTest(before_ack=before_ack):
+                phase = f"const BEFORE_ACK = {str(before_ack).lower()};\n"
+                self.run_schedule(phase + STOP_BEFORE_GENERATE_ACK_SETUP + r"""
+const heldStatus = delay();
+const batch = el('script-batch-mode');
+let batchStarts = 0;
+context._startBatchScript = async () => { batchStarts++; };
+context.API.get = url => url === '/api/status/script' ? heldStatus.p : initialGet(url);
+if (BEFORE_ACK) { batch.checked = true; }
+originalAck.yes({});
+await settle();
+assert.strictEqual(original.state, 'delivered');
+if (!BEFORE_ACK) {
+    assert.strictEqual(run('_scriptStartOverInFlight'), true);
+    batch.checked = true;
+}
+heldStatus.yes(statuses.script);
+await generate;
+await settle();
+assert.strictEqual(batchStarts, 0, 'single-book consent cannot dispatch a batch');
+assert.strictEqual(forwarded, undefined);
+assert.strictEqual(effects.posts.length, 2);
+assert.strictEqual(context._scriptQueuedRestart, null);
+assert.strictEqual(context._scriptGeneratePending, false);
+assert.strictEqual(run('_scriptStartOverInFlight'), false);
+""")
+
+    def test_queued_restart_cannot_replace_a_new_run_during_stop_check(self):
+        self.run_schedule(STOP_BEFORE_GENERATE_ACK_SETUP + r"""
+const status = delay();
+context.API.get = url => url === '/api/status/script' ? status.p : initialGet(url);
+originalAck.yes({});
+await settle();
+assert.strictEqual(run('_scriptStartOverInFlight'), true);
+const token = context.reserveScriptRecoveryRun('generate');
+assert(context.confirmScriptRecoveryRun(token, 'generate', false, replacementClaim));
+assert.notStrictEqual(token, original.token);
+status.yes(statuses.script);
+await generate;
+await settle();
+assert.strictEqual(forwarded, undefined);
+assert.strictEqual(effects.posts.length, 2);
+assert.strictEqual(context._scriptRecoveryAcceptedRun, token);
+assertBusy();
+""")
+
     def test_queued_restart_rechecks_the_identity_of_a_saved_stop(self):
         self.run_schedule(SAVED_STOP_BEFORE_FOREIGN_TERMINAL)
 

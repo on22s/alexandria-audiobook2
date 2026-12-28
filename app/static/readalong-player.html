@@ -11,9 +11,10 @@ body{font-family:system-ui,sans-serif;max-width:60rem;margin:1rem auto;padding:0
 .word.active{background:#ffe69c}
 .section-nav,.bookmark-nav{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0}
 button{padding:.3rem .6rem}
-:focus{outline:3px solid #1a73e8}
+:focus,.entry:focus{outline:3px solid #1a73e8}
 </style></head>
 <body>
+<main>
 <h1>AA2 read-along player</h1>
 <p>Load the exported MP3 and its sidecar JSON. No network is used; files stay on this device.</p>
 <div class="audio-row"><label for="audio-file">Exported audio (MP3)</label>
@@ -21,17 +22,18 @@ button{padding:.3rem .6rem}
 <audio id="audio" controls></audio><span id="audio-status" role="status" aria-live="polite"></span></div>
 <div><label for="sidecar-file">Sidecar JSON</label>
 <input id="sidecar-file" type="file" accept="application/json,.json"></div>
-<div class="section-nav" aria-label="Sections"><h2>Sections</h2><div id="sections"></div></div>
-<div class="bookmark-nav" aria-label="Bookmarks"><h2>Bookmarks</h2><ul id="bookmarks"></ul>
+<nav class="section-nav" aria-label="Sections"><h2>Sections</h2><div id="sections"></div></nav>
+<nav class="bookmark-nav" aria-label="Bookmarks"><h2>Bookmarks</h2><ul id="bookmarks"></ul>
 <button id="add-bookmark" type="button">Bookmark current time</button>
 <button id="save-bookmarks" type="button">Download bookmarks</button>
 <label for="bm-file">Import bookmarks</label><input id="bm-file" type="file" accept="application/json">
-</div>
+</nav>
 <div><button id="play-pause" type="button">Play / pause</button>
 <label for="seek-range">Seek</label><input id="seek-range" type="range" min="0" max="1000" value="0">
 <span id="time-label" aria-live="polite">0:00 / 0:00</span></div>
-<h2>Text</h2><div id="entries" tabindex="0" aria-label="Synchronized text"></div>
+<h2>Text</h2><section id="entries" tabindex="0" aria-label="Synchronized text"></section>
 <div id="notice" role="status" aria-live="polite"></div>
+</main>
 <script>
 (function(){
 'use strict';
@@ -229,7 +231,7 @@ function render(){
   var div=document.createElement('div');
   div.className='entry';
   div.tabIndex=0;
-  div.setAttribute('aria-label','Line '+(i+1)+', '+entry.status);
+  div.setAttribute('role','button');
   div.onclick=function(){ seekToFrame(entry.start_frame,'entry'); };
   div.onkeydown=function(event){
    if(!event){ return; }
@@ -238,7 +240,8 @@ function render(){
    if(typeof event.preventDefault==='function'){ event.preventDefault(); }
    seekToFrame(entry.start_frame,'entry');
   };
-  if(sidecar.includes_text&&entry.text){
+  if(sidecar.includes_text&&entry.text.trim()){
+   div.setAttribute('aria-description','Line '+(i+1)+', '+entry.status);
    var text=entry.text;
    var words=entry.words||[];
    if(words.length){
@@ -270,6 +273,7 @@ function render(){
   }
   else{
    div.textContent='Line '+(i+1)+' ('+entry.status+')';
+   div.setAttribute('aria-label',div.textContent);
   }
   frag.appendChild(div);
  });
