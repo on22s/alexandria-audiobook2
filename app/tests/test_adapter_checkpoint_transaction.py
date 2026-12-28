@@ -10,10 +10,8 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
-from hypothesis import example, given, strategies as st
 import numpy as np
 import soundfile as sf
-from tests import hypothesis_profile  # noqa: F401 - installs shared profile
 from adapter_checkpoint_transaction import (apply_adapter_checkpoint_locked, ensure_adapter_checkpoint,
     get_adapter_checkpoint_journal, get_adapter_generation_sha256, recover_adapter_checkpoint_locked,
     save_adapter_checkpoint, validate_adapter_checkpoint_generation)
@@ -127,23 +125,6 @@ class AdapterCheckpointTransactionTests(unittest.TestCase):
             self.assertEqual('generation 2',validate_adapter_checkpoint_generation(adapter)['ref_sample_text'])
             self.assertEqual('human auxiliary evidence',(adapter/'notes'/'keep.txt').read_text())
             self.assertFalse(get_adapter_checkpoint_journal(adapter).exists());self.assertFalse(list(adapter.parent.glob('.checkpoint-generation-*')))
-
-    @given(languages=st.sets(st.text(alphabet='abcdefghijklmnopqrstuvwxyz_-', min_size=1, max_size=16),
-                             max_size=5))
-    @example(languages={'japanese', 'french', 'auto'})
-    def test_checkpoint_overwrite_discards_only_top_level_preview_wavs(self, languages):
-        with tempfile.TemporaryDirectory() as tmp:
-            adapter = self.fixture(Path(tmp))
-            previews = {'preview_sample.wav', *(f'preview_sample_{lang}.wav' for lang in languages)}
-            previews |= {name + '.generation' for name in previews}
-            keep = {'notes/preview_sample.wav', 'preview_sample.wav.bak', 'preview_samples.wav',
-                    'preview_sample_french.json', 'test_voice_1.wav'}
-            for name in previews | keep:
-                (adapter / name).write_bytes(name.encode())
-            save_adapter_checkpoint(adapter, _write)
-            self.assertFalse(previews.intersection(os.listdir(adapter)))
-            for name in keep:
-                self.assertEqual(name.encode(), (adapter / name).read_bytes())
 
     def test_checkpoint_overwrite_never_traverses_preview_directories_or_links(self):
         with tempfile.TemporaryDirectory() as tmp:

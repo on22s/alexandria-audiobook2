@@ -103,7 +103,6 @@
   ]
   , "test_adapter_checkpoint_transaction": [
     "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_a_voice_from_another_system_is_read_as_utf8_on_every_windows_code_page"
-    , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_checkpoint_overwrite_discards_only_top_level_preview_wavs"
     , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_checkpoint_overwrite_never_traverses_preview_directories_or_links"
     , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_corrupt_original_and_unowned_journal_paths_refuse_without_mutation"
     , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_failed_or_incomplete_staging_preserves_original_bundle_bytes"
@@ -15391,6 +15390,7 @@
   , "test_lora_promotion_identity": [
     "tests.test_lora_promotion_identity.PromotionIdentityJsTests.test_confirmation_sends_exact_candidate_and_conflict_is_not_success"
     , "tests.test_lora_promotion_identity.PromotionIdentityTests.test_builtin_repair_discards_preview_rendered_before_first_replacement"
+    , "tests.test_lora_promotion_identity.PromotionIdentityTests.test_checkpoint_overwrite_discards_only_top_level_preview_wavs"
     , "tests.test_lora_promotion_identity.PromotionIdentityTests.test_cli_promotion_during_preview_discards_the_old_snapshot"
     , "tests.test_lora_promotion_identity.PromotionIdentityTests.test_malformed_expected_ids_fail_before_worker_claim"
     , "tests.test_lora_promotion_identity.PromotionIdentityTests.test_matching_id_promotes_exact_files_and_retains_rollback"
