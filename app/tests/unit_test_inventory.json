@@ -17747,12 +17747,14 @@
     , "tests.test_persona_run_voice_rule.PersonaRunVoiceRuleTests.test_every_name_keeps_its_voice_unless_the_run_made_it_a_new_one"
   ]
   , "test_persona_sample_cutting": [
-    "tests.test_persona_sample_cutting.PersonaProseCutTests.test_ellipsis_before_capital_opens_a_new_sentence"
+    "tests.test_persona_sample_cutting.PersonaProseCutTests.test_cut_at_a_continuing_pause_keeps_the_whole_word_before_it"
+    , "tests.test_persona_sample_cutting.PersonaProseCutTests.test_ellipsis_before_capital_opens_a_new_sentence"
     , "tests.test_persona_sample_cutting.PersonaProseCutTests.test_every_interior_cut_of_twelve_graphemes_keeps_the_source_prefix"
     , "tests.test_persona_sample_cutting.PersonaProseCutTests.test_explicit_turns_and_paragraphs_take_priority_over_word_wrap"
     , "tests.test_persona_sample_cutting.PersonaProseCutTests.test_first_and_latest_samples_keep_names_and_numbered_references"
     , "tests.test_persona_sample_cutting.PersonaProseCutTests.test_partial_endings_are_not_sentence_boundaries"
     , "tests.test_persona_sample_cutting.PersonaProseCutTests.test_pause_before_lowercase_or_dash_continues_the_same_sentence"
+    , "tests.test_persona_sample_cutting.PersonaProseCutTests.test_terminal_pronoun_can_end_a_sentence_but_initials_keep_their_names"
     , "tests.test_persona_sample_cutting.PersonaProseCutTests.test_word_wrap_backs_over_a_chain_of_initials"
     , "tests.test_persona_sample_cutting.PersonaProseCutTests.test_word_wrap_does_not_leave_a_title_or_initial_at_the_end"
     , "tests.test_persona_sample_cutting.PersonaSampleCutTests.test_a_box_that_can_never_fit_is_read_as_prose"

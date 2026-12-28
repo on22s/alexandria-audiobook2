@@ -12,7 +12,7 @@ from collections import Counter
 
 from audio_validation import _count_speech_units
 from linia_align_core import DOTTED_TITLE_PREFIXES
-from linia_sentence_boundaries import split_sentences
+from linia_sentence_boundaries import _get_sentence_starter, split_sentences
 from utils import get_unsafe_text_controls
 
 
@@ -109,6 +109,7 @@ _LINE = r"(?>\r\n|[\r\n\u2028\u2029])"
 _SPACES = r"[^\S\r\n\u2028\u2029]*+"
 _LABEL = r"(?:[^\W\d][\w.'’-]*+|\p{Lu}[\w.'’-]*+(?:[ \t][\w.'’-]++)?[ \t]\p{Lu}[\w.'’-]*+)[ \t]*[:：](?!//)"
 _TRANSCRIPT = r"\s*(?:\[[^\]\r\n]*\]\s*)?@?[^\W\d][\w.'’-]*+(?:[ \t][\w.'’-]++){0,2}[ \t]*[:：](?!//)"
+_TERMINAL_I = r"(?<=\b(?:than|said|[Nn]or|am|was|do|did|would)\h+I)"
 _ARROW = r"(?:\p{Block=Arrows}|[-=]>|>>>)"
 _EMOJI = r"(?![°©®™])\p{So}|\d\uFE0F"
 # A run of quotes or markers directly before a letter opens the next sentence.
@@ -232,7 +233,7 @@ def get_bounded_sample(text, max_chars, latest_boundary=False, *, sentence_limit
     at_limit = at_character_limit and text[cap - 1] in ".!?" and not text[cap].isdigit()
     while (latest_boundary or not chosen) and (match := regex.search(_SAMPLE_TOKEN, text, pos=pos)):
         kind, start, end = match.lastgroup, match.start(), match.end()
-        if start > cap or start == cap and kind not in ("gap", "turn"):
+        if start > cap or start == cap and kind not in ("gap", "turn", "pause"):
             break
         if kind == "link":
             end = _get_link_end(text, match, cap)
@@ -264,7 +265,13 @@ def get_bounded_sample(text, max_chars, latest_boundary=False, *, sentence_limit
                 # Linia needs the next word for terminal uses of "etc." and "U.S.".
                 if prose_ends is None:
                     prose_ends = {right for _, right in split_sentences(text[:cap + 32], accept_ambiguous_starts=True)}
-                if end not in prose_ends:
+                # In an inverted speech tag or comparison, I can be a pronoun.
+                # A second initial or a compound surname still belongs to the name.
+                if end not in prose_ends and not (
+                    regex.match(_TERMINAL_I, text, pos=start)
+                    and (starter := _get_sentence_starter(text, end))
+                    and not regex.match(r"(?<=\b[A-Z])\.|[-‐‑]\p{L}", text, pos=starter.end())
+                ):
                     joins[end] = None
                     continue
             chosen = end
@@ -279,6 +286,8 @@ def get_bounded_sample(text, max_chars, latest_boundary=False, *, sentence_limit
     cut = cap
     if split and (split.lastgroup == "link" or regex.search(r"\w", text[:split.start()])):
         cut = split.start() if regex.search(r"\w", text[:split.start()]) else 0
+    elif (pause := joins.get(cap)) is not None:
+        cut = pause
     elif not text[cap - 1].isspace() and not is_unspaced_char(text[cap - 1]):
         words = text[:cap].rsplit(None, 1)
         cut = max(len(words[0]) if len(words) == 2 else 0, whole) or cap

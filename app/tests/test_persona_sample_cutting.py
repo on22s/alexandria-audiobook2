@@ -517,6 +517,39 @@ class PersonaSampleCutTests(unittest.TestCase):
 
 
 class PersonaProseCutTests(unittest.TestCase):
+    def test_terminal_pronoun_can_end_a_sentence_but_initials_keep_their_names(self):
+        for sample, following in (
+            ("She was older than I.", " She took the keys downstairs."),
+            ("“I know the route,” said I.", " He turned back to the gate."),
+            ("The caretaker knows, and so do I.", " It was in yesterday's report."),
+            ("So did I.", " A lamp flickered in the hall."),
+        ):
+            for cap in (len(sample), len(sample) + 5):
+                with self.subTest(sample=sample, cap=cap):
+                    self.assertEqual([sample], validation.get_reference_samples(
+                        {"sample_lines": [sample + following]}, cap))
+                    self.assertEqual([sample], validation.get_ref_choice_candidates(
+                        [sample + following], 1, cap))
+        for sample, following in (
+            ("Ask", " I. He to bring the keys."),
+            ("Tell", " J. I. Reed to bring the keys."),
+            ("“All clear,” said", " I. A. Reed on the radio."),
+            ("The guest was", " I. He-Chen, our tutor."),
+            ("The guest was", " I. Reed, our tutor."),
+        ):
+            for latest in (False, True):
+                self.assertEqual(sample, validation.get_bounded_sample(
+                    sample + following, following.index(".") + len(sample) + 1, latest))
+
+    @given(st.sampled_from(("…", "……", "...")), st.sampled_from((" ", "\n", "\r\n")))
+    @example("…", "\n")
+    def test_cut_at_a_continuing_pause_keeps_the_whole_word_before_it(self, pause, gap):
+        prefix = "All of us waited"
+        line = prefix + pause + gap + "—then the door opened."
+        for cap in range(len(prefix), len(prefix + pause) + 1):
+            for latest in (False, True):
+                self.assertEqual(prefix, validation.get_bounded_sample(line, cap, latest))
+
     def test_first_and_latest_samples_keep_names_and_numbered_references(self):
         for phrase in ("Mr. Reed", "Mrs. Reed", "Dr. Reed", "St. Paul", "A. Reed", "J. A. Reed",
                        "Capt. Reed", "Vol. 4", "No. 7", "Fig. 2", "Gray vs. Green"):
