@@ -536,4 +536,4 @@ El procesador por lotes:
 - Registra todas las operaciones
 - Limpia los archivos temporales
 
-Para modificar el comportamiento, edita `alexandria_batch_processor.py` directamente.
+Para revisar la programación del lote y la comprobación de los resultados, consulta `alexandria_batch_processor.py`. Si falla el procesamiento de un libro, revisa los cinco archivos `zanoba_*.py` que acompañan al preparador. La alineación con el texto original usa `alexandria_alignment.py` y `nanahoshi_*.py`.

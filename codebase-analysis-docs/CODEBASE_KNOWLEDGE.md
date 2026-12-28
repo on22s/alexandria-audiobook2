@@ -1,11 +1,10 @@
-# Alexandria Audiobook2 — Codebase Knowledge
+# Alexandria Audiobook2 codebase guide
 
-**Repository:** `alexandria-audiobook2`  
-**Analyzed revision:** `c91bee0f` (`Repair incomplete Whisper builds on fresh installations (#1648)`)  
-**Analysis date:** 2026-11-20  
-**Method:** direct repository exploration, source reading, config/model inspection, and cross-checking against the committed docs. No live GPU, TTS, LLM, or full-corpus run was performed for this document; claims that depend on those are marked as documented/measured elsewhere in the repo.
+The module map, diagrams, and file counts describe `2b97cc1bf` after the
+refactor in #4261. This update traces the source and checks the committed
+API contract and test inventory. It does not repeat the hardware benchmarks.
 
-This document is a self-contained brain dump for a new developer or another LLM. It answers three questions:
+Use this guide to answer three questions.
 
 1. What does the application do, and why does each feature exist?
 2. How do the pieces work and interact technically?
@@ -20,7 +19,10 @@ This document is a self-contained brain dump for a new developer or another LLM.
 - **Looking for a file or API:** jump to §5.
 - **Reviewing architecture:** §2 and the diagrams in `codebase-analysis-docs/assets/`.
 
-All repository paths in this document are relative to the repository root unless stated otherwise.
+Paths start at the repository root. Short Python module names in the diagrams
+refer to `app/` unless they name a root script or one of its helpers. Browser
+scripts live in `app/static/js/`. Use the [module map](#split-modules) to
+follow an import or locate a route.
 
 ---
 
@@ -75,18 +77,18 @@ It is **not** a multi-tenant SaaS. It has no database, no job-queue service, and
 | Feature | User outcome | Main code |
 |---|---|---|
 | Setup / LLM profiles | Connect local or hosted OpenAI-compatible LLM; control reasoning, retries, failover | `app/config_settings.py`, `app/llm_provider.py`, `app/lmstudio_settings.py`, `app/routers/system.py` |
-| Source ingestion | Upload/reuse TXT/MD/EPUB; normalize text; choose first-person narrator; preflight a sample | `app/routers/script.py`, `app/source_encoding.py`, `app/source_normalization.py`, `app/epub_package.py` |
-| Three-pass generation | Produce the annotated script with resumable checkpoints | `app/three_pass_generate.py`, `app/generate_script.py`, `app/attribution_prompt_variants.py`, `app/pass_quality.py` |
-| Script review | Fix attribution/text/delivery errors; optional labels-only mode; alias discovery | `app/review_script.py`, `app/review_prompts.py`, `app/find_nicknames.py` |
+| Source ingestion | Upload or reuse source text, choose a narrator, and test a sample | `app/routers/ruijerd_script_uploads.py`, `app/routers/ruijerd_script_generation.py`, `app/source_encoding.py`, `app/source_normalization.py`, `app/epub_package.py` |
+| Three-pass generation | Produce the annotated script with resumable checkpoints | `app/three_pass_generate.py`, `app/sylphiette_*.py`, `app/pass_quality.py`, `app/roxy_*.py` |
+| Script review | Fix attribution/text/delivery errors; optional labels-only mode; alias discovery | `app/review_script.py`, `app/cliff_*.py`, `app/review_prompts.py`, `app/find_nicknames.py` |
 | Character identity | Approved roster of names/aliases with source-quote evidence and undo | `app/character_roster*.py`, `app/routers/character_roster.py` |
 | Speaker-label review | Bounded, snapshotted second-opinion review of speaker labels | `app/speaker_review.py`, `app/routers/speaker_review.py` |
 | Cast and voices | Assign CustomVoice/Clone/Voice Design/LoRA; personas; style timelines; voice library | `app/routers/voices.py`, `app/routers/voice_library.py`, `app/generate_personas.py`, `app/voice_reference*.py` |
 | Editor / synthesis | Render chunks, edit, regenerate, check drift, restore takes, verify speech | `app/routers/editor.py`, `app/project.py`, `app/tts.py`, `app/synthesis_*.py`, `app/take_*.py`, `app/speech_verification*.py` |
-| Export | MP3, M4B, chapter files, Audacity package, mastering, quality receipts | `app/project.py`, `app/export_*.py`, `app/m4b_*.py`, `app/audio_mastering*.py`, `app/routers/editor.py` |
+| Export | MP3, M4B, chapter files, Audacity package, mastering, quality receipts | `app/project.py`, `app/export_*.py`, `app/m4b_*.py`, `app/audio_mastering*.py`, `app/routers/ariel_exports.py` |
 | Sound design | Immutable sound cues, imported assets, renditions, mix candidates, delivery review | `app/sound_design_*.py`, `app/routers/sound_design.py` |
-| Preparer | Audiobook → aligned (audio, text) training data | `alexandria_preparer_rocm_compatible.py`, `app/routers/preparer.py`, `alexandria_alignment.py` |
+| Preparer | Align audio and text for training | `app/routers/preparer.py`, `alexandria_preparer_rocm_compatible.py`, `zanoba_*.py`, `alexandria_alignment.py`, `nanahoshi_*.py` |
 | Dataset / Training | Build synthetic training data; train and evaluate LoRA adapters | `app/routers/dataset_builder.py`, `app/train_lora.py`, `app/routers/lora.py`, `promote_adapters.py` |
-| Voice Lab | Whole-library pipeline: ASR → dedup → train → profile → name | `app/routers/voicelab.py`, `tools/voice_lab/`, `app/voice_*.py` |
+| Voice Lab | Transcribe, deduplicate, train, profile, and name voices | `app/routers/voicelab.py`, `tools/voice_lab/`, `app/voice_*.py` |
 | Reports / benchmarks | Run history, review checkpoints, benchmark manifests | `app/run_history.py`, `app/routers/benchmark.py`, `app/benchmark_*.py` |
 | Home workspace | Read-only readiness view and "continue where I left off" navigation | `app/routers/scripts_library.py`, `app/static/js/app-workspace.js`, `docs/workspace-readiness.md` |
 
@@ -96,7 +98,7 @@ It is **not** a multi-tenant SaaS. It has no database, no job-queue service, and
 |---|---|
 | Backend | Python 3.14, FastAPI, Starlette, Uvicorn, Pydantic v2 |
 | LLM protocol | OpenAI-compatible HTTP (`openai` client), llama.cpp/LM Studio/Ollama/DeepSeek/OpenAI/OpenRouter/Thunder-compute endpoints |
-| TTS | Qwen3-TTS via local PyTorch, or external Gradio clients; LoRA/PEFT adapters |
+| TTS | Qwen3-TTS with PyTorch, MLX, or external Gradio clients, plus LoRA adapters |
 | Audio DSP | pydub, soundfile, librosa, numpy, ffmpeg, parselmouth, speechbrain/ECAPA, pyannote (optional) |
 | Frontend | Vanilla JavaScript, Bootstrap 5, no build step, DOM-driven polling |
 | Persistence | JSON files, JSONL, WAV/MP3/M4B assets, filesystem locks, transaction journals |
@@ -108,7 +110,9 @@ Notable dependency constraints:
 - `app/requirements.txt` deliberately does **not** pin `torch`; `torch.js` installs the platform-correct build first.
 - `llama-cpp-python` is deliberately absent from `requirements.txt`; the PyPI wheel is CPU-only and would overwrite the HIP build used by Voice Lab.
 - `app/app.py` does not import `torch`; GPU code is imported lazily so startup and CI remain CPU-installable.
-- The frontend has no bundler. `app/static/index.html` loads a fixed ordered list of `app/static/js/app-*.js` files at global scope, and initialization happens at the end of `app/static/js/app-workbench.js` (with split siblings `app-kishirika-dataset.js`, `app-kishirika-system-stats.js`, and `app-kishirika-preparer.js` loaded immediately before it).
+- The browser runs classic scripts in the order in `app/static/index.html`.
+  `app-core.js` loads before the 23 `app-eris-*.js` scripts. The three
+  `app-kishirika-*.js` files load before initialization in `app-workbench.js`.
 
 ---
 
@@ -117,20 +121,26 @@ Notable dependency constraints:
 ### 2.1 Runtime topology
 
 ```mermaid
-flowchart LR
-    Browser["Vanilla JS SPA\napp/static/index.html"] -->|HTTP JSON| API["FastAPI app\napp/app.py"]
-    API --> MW["Task claim + origin/auth\nmiddleware"]
-    MW --> Routers["17 feature routers\napp/routers/*.py"]
-    Routers --> Core["core.py\nprocess_state, GPU lock, task claims"]
-    Routers --> Pipeline["three_pass_generate.py\ngenerate/review/personas"]
-    Routers --> Project["project.py\nchunks, synthesis, merge/export"]
-    Project --> TTS["tts.py\nQwen3-TTS local or Gradio"]
-    Pipeline --> LLM["OpenAI-compatible LLM\nlocal / LM Studio / hosted"]
-    Project --> FFmpeg["ffmpeg\nPCM, MP3, M4B, mastering"]
-    Core --> Data[("Data directory\nJSON, WAV, journals, locks")]
-    Project --> Data
-    Pipeline --> Data
-    TTS --> Data
+flowchart TB
+    Browser["app/static/index.html<br/>app-core.js and app-eris-task-polling.js<br/>app-kishirika-preparer.js and app-workbench.js"]
+    Browser -->|HTTP requests and status polls| API["FastAPI in app/app.py<br/>Request middleware and routers"]
+    API -->|reserve work| Core["core.py and task_ownership.py<br/>Task claims and leases"]
+    API -->|import and annotate| Script["routers/script.py<br/>routers/ruijerd_script_generation.py"]
+    API -->|assign voices| Voices["routers/voices.py and rudeus_voice_save_preview.py<br/>generate_personas.py and elinalise_persona_llm.py"]
+    API -->|render and export| Editor["routers/editor.py<br/>routers/ariel_exports.py"]
+    API -->|prepare datasets| Prep["routers/preparer.py<br/>alexandria_preparer_rocm_compatible.py<br/>zanoba_preparer_annotation.py and nanahoshi_alignment_text_match.py"]
+    Script -->|plan and run passes| Pipeline["three_pass_generate.py and sylphiette_segment_step.py<br/>pass_quality.py and roxy_segment_quality.py"]
+    Script -->|review| Review["review_script.py and cliff_review_checkpoint.py"]
+    Pipeline -->|request annotations| LLM["OpenAI-compatible endpoint"]
+    Review -->|request corrections| LLM
+    Editor -->|group and render| Project["project.py and orsted_chunk_builder.py"]
+    Project -->|synthesize| TTS["tts.py<br/>Local or external speech engine"]
+    Editor -->|build timed editions| Timed["readalong_export.py and talhand_export_assembly.py<br/>epub_readaloud.py and norn_readaloud_markup.py"]
+    Script -->|switch books| Book["book_state_transaction.py<br/>ghislaine_book_journal.py"]
+    Book -->|commit or recover| Data[("Data directory<br/>Book files, audio and journals")]
+    Voices -->|save voice settings| Data
+    Project -->|publish audio| Data
+    Timed -->|publish exports| Data
 ```
 
 *Editable source: [`assets/architecture.mmd`](assets/architecture.mmd).*
@@ -142,94 +152,106 @@ The app is a modular monolith:
 - Cross-process safety is enforced by **kernel file locks** in the data directory, not by a database.
 - The browser is a single-page app that polls task status endpoints; there is no WebSocket protocol.
 
-Important entry points:
-
-- `app/app.py:83` creates the FastAPI app and mounts static/data directories.
-- `app/app.py:55` defines the lifespan startup/shutdown recovery sequence.
-- `app/app.py:161-225` includes 17 feature routers.
-- `app/app.py:228` runs Uvicorn on `ALEXANDRIA_HOST` / `ALEXANDRIA_PORT` (default `127.0.0.1:4200`).
+In `app/app.py`, `lifespan` coordinates startup recovery and shutdown.
+The app registers 19 routers. The script router includes six more and
+the Editor includes five. The script router itself declares no routes.
+See [API counts](#53-api-surface) for the distinction between modules and operations.
 
 ### 2.2 Request and task lifecycle
 
 ```mermaid
 flowchart TD
-    Req["State-changing HTTP request"] --> Claim["claim_gpu_task\ncheck conflicts + set running"]
-    Claim --> Lease["Kernel task lease\n.task_ownership/task-*.lock"]
-    Claim --> Res{"Same saved book\nor resource?"}
-    Res -->|yes| Resource["Resource lease\nhash(path)"]
-    Res -->|no| GPU{"Local GPU work?"}
-    Resource --> GPU
-    GPU -->|yes| Flock["GPU flock\nshared with gpu_job.sh"]
-    GPU -->|no| Book
-    Flock --> Book["ensure_book_state\n.active_book_transaction.json"]
-    Book --> Worker["Owned worker/thread\n_run_owned_background_task"]
-    Worker --> Publish["Staged publication\natomic replace + fsync"]
-    Publish --> Release["Release claim, lease, GPU"]
-    Worker -->|cancel| Cancel["Cooperative cancel\nAudioGenerationOwner"]
-    Cancel --> Release
-    Release --> History["run_history + logs"]
+    Req["TaskClaimMiddleware in core.py<br/>Track this request's reservations"] --> Route["Script start in routers/ruijerd_script_generation.py"]
+    Route --> Book["Hold ensure_book_state during admission<br/>book_state_transaction.py and ghislaine_*.py"]
+    Book --> Reserve["reserve_background_task in core.py"]
+    Reserve --> Claim["claim_gpu_task takes the GPU mutex<br/>Check active claims and placement"]
+    Claim -->|conflict| Refuse["Refuse the start"]
+    Claim -->|eligible| Lease["task_ownership.py<br/>Acquire task and requested resource leases"]
+    Lease -->|busy| Refuse
+    Lease --> GPU{"Needs the local GPU?"}
+    GPU -->|yes| Lock["Acquire the shared GPU lock"]
+    Lock -->|busy| Undo["Release acquired leases"]
+    Undo --> Refuse
+    Lock -->|acquired| Pending["Record pending ownership<br/>Bind the claim to the request"]
+    GPU -->|no| Pending
+    Pending -->|request ends before adoption| Release["Release the matching claim and leases"]
+    Pending -->|dispatch| Worker["_run_owned_background_task<br/>Check ownership before the callback"]
+    Worker -->|success, cancellation or error| Cleanup{"Owner cleanup complete?"}
+    Cleanup -->|yes| Release
+    Cleanup -->|Windows cleanup failed| Keep["Retain ownership to block a conflicting start"]
 ```
 
 *Editable source: [`assets/task-admission.mmd`](assets/task-admission.mmd).*
 
-A typical state-changing request:
+The diagram follows a script start. Other requests can use different admission paths.
 
-1. **Middleware**
-   - `TaskClaimMiddleware` (`app/core.py:980`) gives each HTTP request a context-local claim list.
-   - Optional Basic Auth (`app/app.py:111-128`) is enabled only when `ALEXANDRIA_AUTH_PASSWORD` is set.
-   - `_request_origin_gate` (`app/app.py:141-150`) refuses cross-site mutations and DNS-rebinding hosts.
-   - CORS is added last so preflights are answered and refusals are labelled.
-2. **Route validation**
-   - Pydantic models validate bodies and path parameters.
-   - Book/source/identity tokens are checked.
-   - Resource paths are resolved and checked for containment.
-3. **Admission**
-   - `claim_gpu_task` (`app/core.py:754`) atomically:
-     - checks conflicting tasks,
-     - acquires a kernel task lease in `.task_ownership/`,
-     - acquires the GPU flock when local GPU work is needed,
-     - sets `process_state[task]["running"]`.
-   - `reserve_background_task` (`app/core.py:853`) reserves a *pending* claim; `register_claimed_background_task` binds it to the request. If the request dies before registration, the pending claim is released.
-4. **Execution**
-   - `_run_owned_background_task` (`app/core.py:940`) marks the claim started, wraps audio/export work in an `AudioGenerationOwner`, runs the callback, and releases the claim in `finally`.
-5. **Publication**
-   - Outputs are written to staging and atomically moved into place.
-   - Quality/identity checks run before the move.
-   - Run history and receipts are updated.
+1. In `app/app.py`, `_request_origin_gate` checks the request. HTTP Basic Auth
+   applies when `ALEXANDRIA_AUTH_PASSWORD` is set. `TaskClaimMiddleware` in
+   `app/core.py` tracks pending claims for this request.
+2. In `app/routers/ruijerd_script_generation.py`, `start_script_generation`
+   holds the book transaction lock while reserving the task. Always take
+   that lock before the GPU mutex when a path needs both.
+3. In `app/core.py`, `reserve_background_task` calls `claim_gpu_task`.
+   Admission checks conflicts, acquires the task and any resource leases,
+   and takes the shared GPU lock if needed. A pending claim blocks a second
+   start even when the route defers the update to `process_state`.
+4. The route registers work with `register_claimed_background_task` or starts
+   an owned thread with `start_claimed_task_thread`. If the request ends
+   before adoption, its pending reservation can be released.
+5. `_run_owned_background_task` checks ownership and runs the callback.
+   It calls `release_gpu_task_claim` on exit. A Windows worker that fails
+   cleanup keeps its claim until cleanup succeeds.
 
-The `process_state` registry (`app/core.py:555-586`) is the in-process source of truth for UI status. It is **not** shared across processes. Cross-process truth is the lock files plus on-disk journals.
+The UI reads `process_state` in the current process. Other processes coordinate
+through kernel locks and on-disk journals.
 
 ### 2.3 Book-to-audiobook data flow
 
 ```mermaid
 sequenceDiagram
-    participant U as User
-    participant API as FastAPI
+    actor User
+    participant API as FastAPI routers
+    participant Book as Book transaction
+    participant Passes as three_pass_generate.py
     participant LLM as LLM endpoint
-    participant P as Pipeline
-    participant T as TTS
-    participant X as Export
-    participant D as Data dir
-    U->>API: upload TXT/MD/EPUB
-    API->>D: hash, quota, publish upload
-    API->>P: three-pass generation
-    P->>LLM: pass 1 segment windows
-    P->>D: checkpoint accepted chunks
-    P->>LLM: pass 2 attribute windows
-    P->>D: checkpoint named entries
-    P->>LLM: pass 3 instruct windows
-    P->>D: checkpoint annotated script
-    U->>API: review / aliases / roster
-    API->>D: publish script + companions
-    U->>API: assign voices
-    API->>D: voice_config.json
-    U->>API: render chunks
-    API->>T: synthesize chunk text + voice recipe
-    T->>D: publish voiceline + take + receipt
-    U->>API: merge/export
-    API->>X: timeline, PCM, encode, validate
-    X->>D: atomic MP3/M4B/chapters
-    U->>API: download
+    participant Project as ProjectManager
+    participant TTS as TTSEngine
+    participant Files as Data directory
+    User->>API: Upload or select a source
+    Note over API,Book: routers/ruijerd_script_uploads.py and ruijerd_upload_store.py
+    API->>Book: Select the active book
+    Book->>Files: Journal and publish the switch with ghislaine_*.py
+    User->>API: Start generation
+    API->>Passes: Admit the run through routers/ruijerd_script_generation.py
+    Note over Passes: sylphiette_segment_cut_plan.py plans source chunks
+    loop Each source chunk
+        opt Model needed for segmentation
+            Passes->>LLM: Split narration and dialogue
+        end
+        Passes->>Passes: Check source evidence with pass_quality.py and roxy_*.py
+        Passes->>Files: Checkpoint accepted segments
+    end
+    Note over Passes: sylphiette_annotate_steps.py handles the next two passes
+    Passes->>LLM: Attribute speakers where needed
+    Passes->>Files: Checkpoint attribution
+    Passes->>LLM: Request delivery instructions where needed
+    Passes->>Files: Save progress and publish the completed script
+    opt Review
+        User->>API: Review with review_script.py and cliff_*.py
+        API->>Files: Save reviewed entries
+    end
+    User->>API: Assign voices
+    API->>Files: Save voice_config.json through the voices router
+    User->>API: Render a batch
+    API->>Project: Start through routers/ariel_batch_audio.py
+    Project->>Project: Use chunks grouped by orsted_chunk_builder.py
+    Project->>TTS: Render text with the selected voice
+    TTS-->>Project: Audio
+    Project->>Files: Publish validated audio and update chunk state
+    User->>API: Request a chapter export
+    API->>Project: Export through routers/ariel_exports.py
+    Project->>Files: Plan chapters with orsted_chapter_export_plan.py and write audio
+    API-->>User: Serve the requested download after checking the file
 ```
 
 *Editable source: [`assets/book-flow.mmd`](assets/book-flow.mmd).*
@@ -254,7 +276,7 @@ sequenceDiagram
    - `ProjectManager` converts the script into render chunks (`chunks.json`), assigning each a stable `uid`.
    - A chunk is the unit of synthesis, editing, drift checking, and take history.
 7. **Synthesis**
-   - `TTSEngine` renders a chunk to a temporary WAV, validates it, and publishes it under `voicelines/<uid>.<ext>`.
+   - `ProjectManager` calls `TTSEngine`, then validates and publishes the audio under `voicelines/`.
    - Speech verification (optional ASR) can compare returned audio to the intended text.
 8. **Assembly/export**
    - Export computes a timeline with pauses/trims, spools PCM, encodes, validates the output plan, and atomically publishes the file.
@@ -263,29 +285,86 @@ sequenceDiagram
 
 ### 2.4 Data and identity model
 
-There is **no database**. The data directory is the database.
+The app stores book state in files. The diagram shows logical relationships
+and selected fields. Dashed lines show where one file can supply data for another.
+For example, `app/orsted_chunk_builder.py` groups script entries.
+`app/take_publication.py` records evidence for eligible takes, including
+the audio digest inside `audio`. In an export report, `app/export_quality.py`
+uses `plan_sha256` for the plan and `sha256` for the output.
 
-Default data root: the repository root, unless `ALEXANDRIA_DATA_DIR` is set (`app/utils.py:41-44`). Config placement follows a legacy rule: `app/config.json` when the data root is the repo root, otherwise `<data_dir>/config.json` (`app/utils.py:47-51`).
+Default data root: the repository root, unless `ALEXANDRIA_DATA_DIR` is set (`app/utils.py`). Config placement follows a legacy rule: `app/config.json` when the data root is the repo root, otherwise `<data_dir>/config.json` (`app/utils.py`).
 
 ```mermaid
 erDiagram
-    STATE ||--|| ACTIVE_BOOK : selects
-    ACTIVE_BOOK ||--|| SCRIPT : has
-    ACTIVE_BOOK ||--|| VOICE_CONFIG : has
-    ACTIVE_BOOK ||--|| CHUNKS : has
-    SCRIPT ||--o{ CHUNK : "grouped into"
-    VOICE_CONFIG ||--o{ VOICE_RECIPE : "per speaker"
-    CHUNK ||--o{ TAKE : "retains"
-    CHUNK ||--o{ RECEIPT : "verified by"
-    BOOK ||--o{ SAVED_BOOK : "snapshots"
-    SAVED_BOOK ||--|| SCRIPT : includes
-    SAVED_BOOK ||--|| VOICE_CONFIG : includes
+    BOOK_STATE ||--o| ACTIVE_BOOK : selects
+    BOOK_STATE ||--o| SWITCH_JOURNAL : "ghislaine_book_journal.py records a switch"
+    ACTIVE_BOOK ||--o| SCRIPT : "annotated_script.json"
+    ACTIVE_BOOK ||--o| VOICE_CONFIG : "voice_config.json"
+    ACTIVE_BOOK ||--o{ CHUNK : "chunks.json"
+    SCRIPT ||--o{ ENTRY : contains
+    SCRIPT ||--o{ CHUNK : "orsted_chunk_builder.py groups entries"
+    VOICE_CONFIG ||--o{ VOICE_RECIPE : "maps speakers to"
+    CHUNK ||--o{ TAKE : retains
+    TAKE ||--o| PUBLICATION_RECEIPT : "may carry"
+    SAVED_BOOK ||--|| SAVED_SCRIPT : includes
+    SAVED_BOOK ||--o| SAVED_VOICES : "can include"
     VOICE_LIBRARY ||--o{ CAST : contains
     CAST ||--o{ CAST_MEMBER : contains
-    CAST_MEMBER ||--|| VOICE_RECIPE : references
-    ADAPTER ||--o{ VOICE_RECIPE : "can serve"
+    CAST_MEMBER }o..o{ VOICE_RECIPE : "can supply settings for"
+    VOICE_RECIPE }o..o{ ADAPTER : "can select"
     RUN ||--o{ ARTIFACT : records
-    EXPORT ||--o{ QUALITY_REPORT : produces
+    CHUNK }o..o{ EXPORT : "can contribute audio to"
+    EXPORT ||--o{ QUALITY_REPORT : "can have"
+    ENTRY {
+        string speaker
+        string text
+        string instruct
+    }
+    CHUNK {
+        string uid
+        int id
+        string speaker
+        string text
+        string audio_path
+        string status
+    }
+
+    BOOK_STATE {
+        string active_book_id
+        string input_file_path
+    }
+    SWITCH_JOURNAL {
+        int version
+        string phase
+        string workspace
+        json entries
+    }
+    VOICE_LIBRARY {
+        json shared
+        json casts
+    }
+    PUBLICATION_RECEIPT {
+        string book_token
+        string uid
+        json dependencies
+        json pcm
+        json audio
+    }
+    RUN {
+        string id
+        string task
+        string status
+    }
+    ARTIFACT {
+        string path
+        string sha256
+        int size_bytes
+    }
+    QUALITY_REPORT {
+        string status
+        string plan_sha256
+        string sha256
+    }
 ```
 
 *Editable source: [`assets/data-model.mmd`](assets/data-model.mmd).*
@@ -327,7 +406,7 @@ This is the most important architectural subsystem to understand before changing
 #### Layers
 
 1. **Request claim** — binds a pending task reservation to the HTTP request (`TaskClaimMiddleware`). Prevents a client disconnect from leaking a reservation.
-2. **Task lease** — `.task_ownership/task-<name>.lock`, an exclusive kernel lock. A conflicting task name cannot start in *any* process. `acquire_task_lease` also probes conflict slots and resource slots under an `admission` lock (`app/task_ownership.py:138-166`).
+2. **Task lease.** In `app/task_ownership.py`, `acquire_task_lease` checks for conflicting tasks and resources under the admission lock. An exclusive kernel lock in `.task_ownership/` prevents duplicate starts across processes.
 3. **Resource leases** — per-path hash locks, used when two operations must not mutate the same saved book or artifact.
 4. **GPU flock** — the shared lock used by both the app and `gpu_job.sh`/experiments. `app/experiments/gpu_guard.py` deliberately refuses to run beside a queue job unless the caller inherited the lease or sets `ALEXANDRIA_ALLOW_CONTENTION=1`.
 5. **Book transaction** — `.active_book_transaction.json` serializes whole-book switches and provides crash recovery.
@@ -335,17 +414,17 @@ This is the most important architectural subsystem to understand before changing
 
 #### Conflict policy
 
-`app/core.py:588-600`:
+In `app/core.py`, `gpu_lock_conflicts` applies these rules.
 
-- `NON_GPU_TASKS = {"audacity_export", "m4b_export", "drift_check", "chapter_export"}`.
-- `GPU_TASKS` is every registered task except those.
-- `LLM_TASKS` are tasks whose accelerator use is only the LLM endpoint.
+- `NON_GPU_TASKS` contains `audacity_export`, `m4b_export`, `drift_check`, `outlier_check`, `chapter_export`, and `readalong_sidecar`.
+- `GPU_TASKS` contains the remaining registered tasks. `LLM_TASKS` identifies jobs that depend on the model endpoint.
+- A CPU-only claim still blocks another start of the same task. It does not block unrelated GPU work.
 
 When the active LLM profile is **not** on this machine's GPU (`llm_is_on_this_gpu()` returns false), LLM-only tasks contend with each other but may run alongside TTS/audio work. When it is local, or when the config cannot be read, the full GPU lock applies. This is a deliberate safety default.
 
 #### Startup recovery
 
-`app/app.py:55-80`:
+See `lifespan` and `_recover_startup_state` in `app/app.py`.
 
 1. `ensure_startup_recovery(DATA_DIR)` scans every task lock and yields only when none is held. If another worker owns work, startup preserves state rather than "fixing" it.
 2. With no live owner:
@@ -373,7 +452,7 @@ The app is designed to bind to loopback and be used by one operator.
 
 Controls present in the code:
 
-- **Bind address:** default `127.0.0.1` (`app/app.py:230`).
+- **Bind address:** default `127.0.0.1` (`app/app.py`).
 - **Optional Basic Auth:** only registered when `ALEXANDRIA_AUTH_PASSWORD` is set; every non-OPTIONS request is checked. CORS preflights are allowed through so they can be answered.
 - **Origin/Host gate:** cross-site state-changing requests are refused (`403`), and unknown DNS names are refused (`400`) to stop DNS rebinding. Loopback/private-network clients, `localhost`, `*.localhost`, and clients with no `Origin`/`Referer` are allowed. Override with `ALEXANDRIA_ALLOWED_ORIGINS` / `ALEXANDRIA_ALLOWED_HOSTS`.
 - **CORS:** default origins are localhost; configurable via `CORS_ORIGINS`.
@@ -392,10 +471,10 @@ Residual risks an operator must understand:
 
 ### 2.7 Logging and observability
 
-- **Task logs:** `process_state[task]["logs"]` is the live tail; `logs/api/<task>-latest.log` is the on-disk log. `GET /api/status/<task>` returns the live status; `GET /api/logs/<task>` serves the full log.
+- `app/routers/ruijerd_script_status.py` serves the live task status at `GET /api/status/{task_name}` and the log at `GET /api/logs/{task_name}`. The live tail is in `process_state[task]["logs"]`. The file is `logs/api/<task>-latest.log`.
 - **LLM request logs:** `logs/review_responses.log` (rotated) records requests/responses, finish reasons, token counts, and elapsed time. Request metadata is also written separately.
-- **ETA:** `_compute_eta` (`app/core.py:1043`) prefers the pipeline's own `ETA: ... [eta_seconds=... fraction=...]` line, then falls back to the last `N/M` marker. Batch tasks fold per-item progress into the overall fraction.
-- **Run history:** `app/run_history.py` stores one record per run with `status`, timestamps, error, and artifacts. Artifacts record SHA-256, size, declared sources, and config bytes. Hashes describe bytes at recording time; they are not a permanent authenticity proof.
+- **ETA:** `_compute_eta` (`app/perugius_review_parsing.py`) prefers the pipeline's own `ETA: ... [eta_seconds=... fraction=...]` line, then falls back to the last `N/M` marker. Batch tasks fold per-item progress into the overall fraction.
+- **Run history:** `app/run_history.py` stores one record per run with `status`, timestamps, error, and artifacts. Artifact records include the file size and SHA-256 digest, plus snapshots of the declared source and config files. Hashes describe bytes at recording time; they are not a permanent authenticity proof.
 - **Reports:** review/batch runs write Markdown reports under `reports/`; the UI can request an LLM-generated plain-language summary, with guards against unsupported completeness/quality claims.
 - **Version:** `GET /api/status/version` reports the commit the running process is actually executing. The UI warns when the served build differs.
 - **Benchmarks:** manifests and artifacts under `ab_test_runtime/experiments/`, indexed by `RESULTS_INDEX.md`.
@@ -442,7 +521,7 @@ The app can run without Pinokio in any Python environment that satisfies `app/re
 - `GenerationConfig` includes chunk size, sampling params, context rescue, per-pass temperatures, pass-2/3 context/character budgets, prompt variant, segmentation mode, pass-1 format, delivery direction, group/speaker-traits flags, and per-model profiles.
 - `PromptConfig` / `PromptPreset` store user-editable attribution/review/pass-1/pass-3 prompts.
 
-**Key invariant:** `config["llm"]` is a **mirror**, not the source of truth. `get_active_llm_config` (`app/lmstudio_settings.py:188`) reads `llm_<llm_mode>` first and falls back to `llm` only for old configs. Writing to `config["llm"]` without updating the selected profile causes the app to dial a stale endpoint. This is documented in the function itself after a real incident.
+**Key invariant:** `config["llm"]` is a **mirror**, not the source of truth. `get_active_llm_config` (`app/lmstudio_settings.py`) reads `llm_<llm_mode>` first and falls back to `llm` only for old configs. Writing to `config["llm"]` without updating the selected profile causes the app to dial a stale endpoint. This is documented in the function itself after a real incident.
 
 **Provider layer** (`app/llm_provider.py`):
 
@@ -474,21 +553,21 @@ The app can run without Pinokio in any Python environment that satisfies `app/re
 
 **Purpose:** accept a book safely, normalize it, let the user preflight it, and make "which book is active" explicit and crash-safe.
 
-**Upload path** (`app/routers/script.py`):
+**Upload path** (`app/routers/ruijerd_script_uploads.py`):
 
 - `POST /api/upload` validates extension, streams with a limit, hashes, reuses exact duplicates, and publishes the upload under `uploads/`.
-- EPUB extraction (`extract_epub_text`) reads EPUB3/EPUB2 TOCs and XHTML, inserts TOC titles where appropriate, and normalizes extracted text.
+- EPUB extraction (`extract_epub_text` in `app/ruijerd_epub_text_import.py`) reads EPUB3/EPUB2 TOCs and XHTML, inserts TOC titles where appropriate, and normalizes extracted text.
 - Selecting an existing upload (`POST /api/uploads/select`) or a saved book goes through `apply_book_input_selection` / `ensure_book_state`.
 
 **Book transaction** (`app/book_state_transaction.py`):
 
 - All active-book artifacts (script, voice config, chunks, aliases, sound-design companions) are staged in a `.book-switch-*` workspace.
 - A journal records each path, whether it existed, and old/new SHA-256.
-- Publication uses `os.replace` + directory fsync; recovery validates every original and replacement before restoring anything.
+- For a v4 journal, `app/ghislaine_book_exchange.py` swaps staged and active files. `app/ghislaine_book_transaction_recovery.py` checks the evidence before restoring or keeping files.
 - Destructive recovery refuses if a target changed after the journal was written.
 - The transaction is held under `.active_book_transaction.json` file lock.
 
-**Switch admission** (`app/core.py:718-740`):
+**Switch admission** (`app/core.py`):
 
 - Book switches refuse while any task is running or another process owns a task.
 - Startup recovery must have no live owner.
@@ -496,7 +575,7 @@ The app can run without Pinokio in any Python environment that satisfies `app/re
 
 **Preflight:**
 
-- `start_book_preflight` runs a bounded sample through the pipeline (not just "does the LLM answer") and returns a job-scoped report.
+- `start_book_preflight` in `app/routers/ruijerd_script_generation.py` runs a bounded sample through the pipeline (not just "does the LLM answer") and returns a job-scoped report.
 - It distinguishes "the sample worked" from "the whole book will work"; the UI says so.
 - It checks source Unicode/replacement issues, source identity, and request sizing.
 
@@ -509,33 +588,31 @@ The app can run without Pinokio in any Python environment that satisfies `app/re
 
 ### 3.3 Three-pass script generation
 
-This is the core IP of the fork and the most complex pipeline.
-
-**Purpose:** convert raw prose into a speakable script with correct speaker attribution and per-line delivery, in a way that is resumable, auditable, and resistant to model failure.
-
-**Orchestrator:** `app/three_pass_generate.py` (`run_three_pass`, line 2617).
+`run_three_pass` in `app/three_pass_generate.py` coordinates segmentation,
+speaker attribution, and delivery instructions. Follow the imports below to
+trace one request or a resumed run.
 
 #### Planning and preflight
 
-- `resolve_three_pass_generation_settings` (`:141`) merges:
+- `resolve_three_pass_generation_settings` (`app/sylphiette_three_pass_settings.py`) merges:
   - shipped per-model profiles (`three_pass_model_profiles.json`),
   - user `config.json` overrides,
   - CLI overrides.
 - It resolves chunk size, token limits, segmentation mode, pass-1 format, attribution variant, batch sizes, context budgets, and delivery direction.
-- `is_three_pass_context_required` (`:202`) decides whether a known context length is mandatory for large targets.
-- `get_three_pass_planned_calls` / `build_three_pass_request_preflight` estimate calls and context fit before a run.
+- `is_three_pass_context_required` decides whether a known context length is mandatory for large targets.
+- `get_three_pass_planned_calls` and `build_three_pass_request_preflight` in `app/sylphiette_three_pass_preflight.py` estimate calls and context fit before a run.
 - `get_three_pass_preflight_capacity` compares planned calls to the endpoint's parallel capacity.
 
 #### Pass 1 — segment
 
-- Source is split into chunk records (`get_segment_chunk_records`, `:1890`) with safe cut points.
-- Quote analysis (`analyze_outer_quote_regions`) tracks quote depth across chunks.
+- Source is split into chunk records (`get_segment_chunk_records` in `app/sylphiette_segment_cut_plan.py`) with safe cut points.
+- Quote analysis (`analyze_outer_quote_regions` in `app/roxy_quote_regions.py`) tracks quote depth across chunks.
 - `quote_regions_decision` chooses per chunk:
   - `auto`: quote marks where unambiguous, model otherwise,
   - `quotes`: quote marks only,
   - `lexical`: quote-aware lexical analysis,
   - `llm`: model only.
-- Chunks that need the model go through `segment_chunk_adaptively` (`:1734`):
+- Chunks that need the model go through `segment_chunk_adaptively` (`app/sylphiette_segment_step.py`):
   - validates output against the source,
   - splits failed chunks and retries (`split_failed_chunk`),
   - can rescue with surrounding source context (`rescue_chunk_with_context`),
@@ -548,8 +625,8 @@ This is the core IP of the fork and the most complex pipeline.
 #### Pass 2 — attribute
 
 - Entries are grouped into windows (`iter_unique_entry_batches`), default 25 entries.
-- The roster is built from accepted entries and cast (`build_roster`), with alias groups.
-- `attribute_batch` (`:940`) / voted variants:
+- In `app/sylphiette_cast_context.py`, `build_roster` assembles the roster and `build_window_surround` selects the surrounding text.
+- `attribute_batch` (`app/sylphiette_annotate_steps.py`) / voted variants:
   - builds the prompt through `attribution_prompt_variants`,
   - validates that every expected index appears exactly once,
   - validates names against the roster/source evidence,
@@ -581,7 +658,7 @@ This is the core IP of the fork and the most complex pipeline.
 
 - Entries are batched by count/target characters.
 - Non-verbal entries get a deterministic default instruction.
-- `instruct_batch` (`:1141`) validates that every entry receives a string instruction.
+- `instruct_batch` (`app/sylphiette_annotate_steps.py`) validates that every entry receives a string instruction.
 - `build_instruct_surround` supplies optional context.
 - Delivery direction (`off`/`gaps`/`directed`/`action_only`) can add reply-aware notes; it requires the default pass-3 prompt.
 - A failed window is subdivided; single-entry failure is retried or recorded.
@@ -589,12 +666,12 @@ This is the core IP of the fork and the most complex pipeline.
 
 #### Checkpointing and publication
 
-- `three_pass_fingerprint` (`:2403`) binds the source, model, chunk size, params, prompt variant/texts, cast hash, votes, narrator, traits, and target contexts.
+- `three_pass_fingerprint` (`app/sylphiette_three_pass_checkpoint.py`) binds the source, model, chunk size, params, prompt variant/texts, cast hash, votes, narrator, traits, and target contexts.
 - `_load_three_pass_checkpoint` refuses a fingerprint mismatch.
 - Checkpoints include per-chunk resolutions, accepted entries, elapsed time, diagnostic failures, and model binding.
 - `GenerationCheckpointDeltas` writes incremental deltas so a crash does not corrupt the whole checkpoint.
-- `get_generation_checkpoint_path` / `emit_manifest` also produce a quality manifest and a recovery manifest.
-- On final publication, `publish_completed_generation` validates output path and source identity.
+- In `app/script_recovery_facts.py`, `three_pass_checkpoint_path` and `three_pass_manifest_path` name the checkpoint and manifest. The nested `emit_manifest` function in `run_three_pass` records the outcome.
+- In `app/badigadi_artifacts.py`, `publish_completed_generation` validates output path and source identity.
 - If the LLM becomes unavailable for a pass, the run raises instead of publishing partially attributed output.
 
 **Output format:**
@@ -638,7 +715,7 @@ This is the core IP of the fork and the most complex pipeline.
   - partial-label retention.
 - Contextual review shows ±N neighboring entries.
 - Batch review can process many saved books, optionally discover nicknames first and run forward/backward passes.
-- Review checkpoints store the source hash, batch progress, and accounting so a resumed run cannot double-count edits.
+- `app/cliff_review_checkpoint.py` checks the saved run before resume. See `app/cliff_review_source_order.py` for label binding and `app/cliff_speaker_dedupe.py` for duplicate speakers.
 
 **Labels-only mode** (`docs/features/labels-only-review.md`):
 
@@ -652,7 +729,7 @@ This is the core IP of the fork and the most complex pipeline.
 
 - `find_nicknames.py` scans the working script and proposes alias groups.
 - `character_aliases.json` maps alias → canonical.
-- `speaker_identity.py` normalizes/validates identities, prevents illegal merges, and stabilizes names.
+- `app/speaker_identity.py` imports `app/luke_identity_keys.py`, `app/luke_alias_graph.py`, and `app/luke_group_labels.py` for identity checks, aliases, and group labels.
 - The shared registry can affect other books; applying an alias is an explicit, audited action.
 
 #### Character roster (`character_roster*.py`, `routers/character_roster.py`)
@@ -717,14 +794,15 @@ This is the core IP of the fork and the most complex pipeline.
 
 - `character_style` is a constant anchor added at render time.
 - `style_timeline` changes the anchor from a given chunk index onward.
-- `active_character_style` (`app/tts.py:227`) selects the active point; `active_version_id` selects a voice version per chunk.
+- `active_character_style` (`app/tts.py`) selects the active point; `active_version_id` selects a voice version per chunk.
 - These are book-specific and are stripped when a cast is saved to the library (`get_portable_voice_config`).
 
-**Personas** (`app/generate_personas.py`):
+`app/generate_personas.py` coordinates persona creation. Trace model calls in
+`app/elinalise_persona_llm.py` and alias proposals in `app/elinalise_speaker_aliases.py`.
 
 - The LLM reads book evidence and writes a character description.
 - Voice Design renders a reference; the design becomes a clone voice.
-- Default scope is "only characters without a voice yet"; saving current voices to the library first is optional.
+- Set `new_only` in `GeneratePersonasRequest` to limit the run to characters without an existing voice configuration. See `app/rudeus_voice_schemas.py`.
 - Validation rejects aliases/personas that are not grounded in evidence or that target rejected identities.
 
 **Voice library / casts** (`app/routers/voice_library.py`):
@@ -754,17 +832,17 @@ This is the core IP of the fork and the most complex pipeline.
 
 **Chunk model** (`app/project.py`):
 
-- `group_into_chunks` (`:617`) turns script entries into chunks:
+- `group_into_chunks` (`app/orsted_chunk_builder.py`) turns script entries into chunks:
   - splits on unspeakable content/scene breaks,
   - computes character limits by language (e.g., CJK limits differ),
-  - retains source entry indices,
-  - assigns a stable `uid`,
-  - carries narrator/chapter/pause metadata.
-- `get_chunk_generation_inputs` (`:169`) defines what invalidates audio: speaker, text, instruct, pause, pronunciation rules, and related fields.
+  - includes source indices when requested,
+  - carries narrator, chapter, and pause metadata.
+- `ProjectManager._build_initial_chunks` assigns each new chunk its `id`, stable `uid`, initial status, and empty audio path.
+- `get_chunk_generation_inputs` captures the speaker, text, instructions, take, voice revision, pronunciation rules, and other generation inputs.
 - `chunks.json` is the render state; `ChunkStatusJournal` records status transitions for crash recovery.
 - Chunk insert/delete renumbers `id` but not `uid`; audio filenames use `uid`.
 
-**Synthesis engine** (`app/tts.py:836`):
+**Synthesis engine** (`app/tts.py`):
 
 - Local Qwen3-TTS models are lazily loaded per voice family: custom, clone, design, LoRA.
 - External mode connects to one or more Gradio TTS servers; each `(url, worker)` gets its own client and lock.
@@ -781,9 +859,9 @@ This is the core IP of the fork and the most complex pipeline.
 
 **Single and batch generation:**
 
-- `ProjectManager.generate_chunk_audio` (`:1910`) freezes the chunk, resolves the voice, optionally applies pronunciation context, renders to a temp WAV, validates it, and publishes it.
-- `generate_chunks_parallel` (`:3181`) and `generate_chunks_batch` (`:3532`) coordinate batches, progress, cancellation, and per-chunk errors.
-- `routers/editor.py` exposes single generate, batch generate, fast batch, cancel, and per-chunk edit/insert/delete/restore.
+- `ProjectManager.generate_chunk_audio` freezes the chunk, resolves the voice, optionally applies pronunciation context, renders to a temp WAV, validates it, and publishes it.
+- `generate_chunks_parallel` and `generate_chunks_batch` coordinate batches, progress, cancellation, and per-chunk errors.
+- `app/routers/editor.py` handles individual chunks. `app/routers/ariel_batch_audio.py` handles both batch modes and audio cancellation.
 - Audio publication uses `AudioGenerationOwner` + `take_publication` receipts so a cancelled/foreign task cannot overwrite a newer take.
 
 **Synthesis recovery and windows:**
@@ -812,7 +890,7 @@ This is the core IP of the fork and the most complex pipeline.
 
 **Drift check:**
 
-- `routers/editor.py` `drift_check` scores finished chunks against the speaker reference.
+- The drift check in `app/routers/editor.py` scores finished chunks against the speaker reference.
 - It runs as a CPU task (ECAPA pins CPU), exempt from the GPU lock.
 - Results are advisory flags; they do not rewrite audio.
 
@@ -832,12 +910,14 @@ This is the core IP of the fork and the most complex pipeline.
 
 **Purpose:** turn chunk audio into deliverable files without silently shipping truncated, corrupt, stale, or wrong-scope audio.
 
-**Merge/assembly** (`app/project.py`):
+The routes in `app/routers/ariel_exports.py` call `ProjectManager` in `app/project.py`.
+See `app/orsted_chapter_headings.py` for heading detection and
+`app/orsted_chapter_export_plan.py` for chapter selection.
 
-- `merge_audio` (`:2143`) produces `cloned_audiobook.mp3` (128 kbps).
-- `merge_m4b` (`:2372`) produces `audiobook.m4b` with chapter markers, tags, and optional cover.
-- `export_chapters` (`:2943`) writes per-chapter MP3/WAV with filename templates, selection, changed-only reuse, and a manifest.
-- `export_audacity` (`:2225`) writes per-speaker WAV tracks, a `.lof` project file, and `labels.txt`.
+- `merge_audio` produces `cloned_audiobook.mp3` (128 kbps).
+- `merge_m4b` produces `audiobook.m4b` with chapter markers, tags, and optional cover.
+- `export_chapters` writes per-chapter MP3/WAV with filename templates, selection, changed-only reuse, and a manifest.
+- `export_audacity` writes per-speaker WAV tracks, a `.lof` project file, and `labels.txt`.
 - All paths:
   - capture source identities before decoding,
   - spool PCM rather than retaining the whole book,
@@ -893,7 +973,7 @@ This is the core IP of the fork and the most complex pipeline.
 - Preview shows source word ranges, removed/retained text, chunk UIDs, voice assignments, audio integrity, take versions, and files kept outside scope.
 - Apply requires the complete ordered source-word projection to match the saved script.
 - Undo stores exact prior bytes and reuses the book transaction.
-- Older exports remain on disk but are not downloadable as current outputs until rebuilt.
+- `app/project_scope_exports.py` exposes the checks from `app/geese_export_publish.py`. Older exports remain on disk but cannot be downloaded as current outputs until rebuilt.
 
 ### 3.8 Voice Lab, Preparer, Dataset Builder, and LoRA training
 
@@ -901,11 +981,18 @@ This is the core IP of the fork and the most complex pipeline.
 
 #### Preparer (`alexandria_preparer_rocm_compatible.py`)
 
-Pipeline phases (separate subprocesses to avoid HIP/CUDA context contamination):
+The parent launches each required phase in a separate subprocess.
 
-1. **ASR** — decode audio to 24 kHz mono scratch; transcribe with whisper.cpp (GPU/CPU), WhisperX (CPU), or wav2vec2; optional diarization; produce word segments.
-2. **Enrich** — optional LLM pass (llama-cpp-python) to add speaker/narration style/emotion and clean alignment; chunk into ~10 s samples at natural boundaries.
-3. **Annotate** — optional source-guided alignment: load EPUB/TXT, build a proper-noun lexicon, fuzzy-match ASR against source, apply source spelling, assign speakers, compute SNR/quality, and write `metadata.jsonl` + WAV samples into a ZIP.
+1. `zanoba_preparer_audio.py` decodes the audio. `zanoba_preparer_transcription.py`
+   selects a speech model and validates the word timings.
+2. Optional enrichment uses `llm_enricher.py` to add speaker, style, and emotion information.
+3. `zanoba_preparer_annotation.py` aligns words with an optional source, cuts
+   samples, and writes each checkpoint row. `zanoba_preparer_dataset.py`
+   selects eligible samples and builds the ZIP volumes.
+
+`zanoba_preparer_runtime.py` handles device selection, lazy imports, and progress.
+See the [preparer map](../.claude/skills/alexandria-preparer-architecture/SKILL.md)
+for the resume path.
 
 Important properties:
 
@@ -922,7 +1009,12 @@ Important properties:
 - Status, cancel, save as training dataset.
 - Rows preserve existing generation status/audio when definitions change.
 
-#### LoRA training (`app/train_lora.py`, `routers/lora.py`)
+#### LoRA training
+
+`app/routers/lora.py` handles requests. Trace adapter discovery in
+`app/pursena_lora_catalog.py`, review in `app/pursena_lora_review.py`,
+promotion in `app/pursena_lora_promotion.py`, and serving in
+`app/pursena_lora_serving.py`. The training process runs `app/train_lora.py`.
 
 - Dataset upload/validation; training as an owned subprocess holding the GPU lock.
 - Adapter artifacts validated (PEFT config, safetensors), named, and published transactionally.
@@ -954,7 +1046,7 @@ The pipeline is one cancellable/pausable job. Stage scripts live outside `app/` 
 ### 3.9 Reports, benchmarks, and run history
 
 - **Run history** (`app/run_history.py`): start/finish/update records under `run_history/`; artifacts carry hashes and declared sources. Listing is cached by file version so polling does not re-read every JSON.
-- **Reports** (`reports/`): Markdown review reports; `routers/editor.py` serves, lists, and optionally asks the LLM for a plain-language summary. Summary guards reject claims like "everything looks great" and unsupported completeness claims.
+- **Reports** (`reports/`): Markdown review reports; `app/routers/ariel_reports.py` serves, lists, and optionally asks the LLM for a plain-language summary. Summary guards reject claims like "everything looks great" and unsupported completeness claims.
 - **Review checkpoints** (`/api/review/checkpoints`): summarized progress and resumability.
 - **Benchmark** (`app/benchmark_*.py`, `routers/benchmark.py`): manifest-driven environment/LLM/TTS/training benchmarks. Preflight validates fixtures, targets, and paths; start claims the GPU; cancel is owned. Remote execution uses an SSH path with strict protocol parsing.
 - **Results corpus:** `GOALS.md` (goals + evidence), `RECIPES.md` (winning/failing settings), `RESULTS_INDEX.md` (artifact index), `ab_test_runtime/experiments/` (artifacts). These are research evidence, not runtime configuration.
@@ -1073,23 +1165,26 @@ This is a UX layer over existing facts, not a new workflow engine.
 
 1. **Test discovery is a package contract.** `app/tests/__init__.py` must stay, or `unittest discover` runs zero tests.
 2. **The inventory is checked.** `app/tests/unit_test_inventory.json` lists test IDs; `update_test_inventory.py --check` and CI's shard checker fail if modules are dropped/duplicated.
-3. **Current scale (this revision):** 1,339 inventoried test modules and **10,422** test IDs. The README's "about 3,400 unit tests" is stale; trust the inventory.
+3. At `2b97cc1bf`, the inventory lists 2,025 modules and 27,435 test IDs.
 4. **Test modules import app code by bare name** (`import tts`) and each other by package path (`from tests.test_support import ...`). Adding a top-level import that requires a GPU breaks CI.
-5. **CI runs three unit shards plus a Windows-owner job.** The final `test` job verifies the shards together ran every inventoried test exactly once.
+5. **CI runs six unit shards plus a Windows-owner job.** The final `test` job verifies the shards together ran every inventoried test exactly once.
 6. **`./ready.sh` is required before committing.** It regenerates derived indexes/inventories/audits and runs the release verifier.
 7. **`verify_release.py --full` requires a real GPU/LLM and is manual.**
 8. **Fixtures must be synthetic or public-domain.** Never add copyrighted book text.
 
-### 4.10 Numbers and documentation drift
+### 4.10 Verify counts after a split
 
-Several counts in older docs are no longer current:
+Count registrations in `app/app.py` separately from route declarations.
+From the repository root, run these checks against the same revision.
 
-- README says "181 routes"; the current tree declares **291** `@router.*` decorators across 17 router modules. The checked contract contains **292** `APIRoute` operations plus 7 mounts and 4 framework/document routes (**303** entries total).
-- README says "about 3,400 unit tests"; the current inventory has **10,422** test IDs.
-- README says data is under the app directory; the code defaults to the **repository root** (`get_runtime_data_dir(ROOT_DIR)`) and only uses `app/config.json` for legacy config placement.
-- `CLAUDE.md` describes `process_state` at `app.py`; it now lives in `app/core.py:555`.
-
-When docs and code disagree, treat code + committed contract/inventory + tests as authoritative, then update the docs.
+```sh
+git grep -c '^app.include_router(' -- app/app.py
+git grep -h '^@router\.' -- 'app/routers/*.py' | wc -l
+git grep -l '^@router\.' -- 'app/routers/*.py' | wc -l
+git grep -c 'src="/static/js/' -- app/static/index.html
+python -c 'import json,collections; print(collections.Counter(r["type"] for r in json.load(open("app/api_contract/routes.json"))))'
+python -c 'import json; t=json.load(open("app/tests/unit_test_inventory.json")); print(len(t), sum(map(len,t.values())))'
+```
 
 ---
 
@@ -1128,12 +1223,15 @@ When docs and code disagree, treat code + committed contract/inventory + tests a
 | `app/app.py` | FastAPI construction, middleware, mounts, router registration, lifespan recovery. |
 | `app/core.py` | `process_state`, task claims, GPU lock, ETA, subprocess log pump, shared helpers, report summaries. |
 | `app/routers/system.py` | Config, LLM test/models, LM Studio, stats, ETA, runs, prompts, version. |
-| `app/routers/script.py` | Uploads, preflight, generation/review/nickname/batch routes, status/logs. |
+| `app/routers/script.py` | Includes six `app/routers/ruijerd_script_*.py` routers for uploads, Calibre, generation, review, batch runs, and status. |
 | `app/routers/scripts_library.py` | Saved-book list/save/load/preflight/repair/delete. |
 | `app/routers/voices.py` | Voice config, candidates, versions, timelines, personas, suggestions. |
+| `app/routers/casting.py` | Casting voices, marks, and candidate status. |
+| `app/routers/pronunciation_panel.py` | Pronunciation rules and previews. |
+| `app/routers/translated_edition.py` | Translated editions. |
 | `app/routers/voice_library.py` | Cast create/save/match/apply, favorites, membership. |
 | `app/routers/voice_design.py` | Voice Design preview/save/list/delete; clone voice upload/list/delete. |
-| `app/routers/editor.py` | Chunks, generation, drift, takes, word timing, verification, merge/export/M4B/chapters, reports, checkpoints. |
+| `app/routers/editor.py` | Chunk edits, single renders, drift, takes, word timing, and verification. Includes five `app/routers/ariel_*.py` routers. |
 | `app/routers/lora.py` | Dataset upload/train, adapters, comparison, blind review, promotion/rollback. |
 | `app/routers/dataset_builder.py` | Synthetic dataset projects/rows/generation/save. |
 | `app/routers/preparer.py` | Single/batch preparer runs and output downloads. |
@@ -1161,18 +1259,65 @@ When docs and code disagree, treat code + committed contract/inventory + tests a
 | `app/run_history.py` | Run records/artifacts. |
 | `app/benchmark_*.py` | Benchmark manifests, workers, validation, remote execution. |
 | `app/static/js/app-*.js` | Frontend features; `app-core.js` and `app-eris-*.js` (24 classic scripts) hold shared state/API/polling/tab logic. |
-| `alexandria_preparer_rocm_compatible.py` | Three-phase audiobook→dataset preparer. |
-| `alexandria_alignment.py` | Shared source/ASR alignment primitives. |
+| `alexandria_preparer_rocm_compatible.py` | Runs the preparer phases in separate processes. |
+| `alexandria_alignment.py` | Shares source loading and alignment with the preparer and comparison tool. |
 | `alexandria_batch_processor.py` | Sequential multi-book preparer. |
 | `alexandria_compare.py` | Interactive metadata-vs-source review and correction. |
 | `alexandria_zip_publication.py` | Recoverable ZIP family publication/read admission. |
 | `alexandria_run_manifest.py` | Preparer run ownership/artifact validation. |
 
+#### Split modules
+
+Start with the entry point on the left. The third column lists its helpers. For example, a request to generate a script reaches
+`app/routers/ruijerd_script_generation.py` through `app/routers/script.py`.
+A test that replaces a helper needs to patch the name in the module that
+calls it. See `app/tests/refactor_bindings.py` and `app/tests/refactor_patch_helpers.py`.
+
+Counts refer to `2b97cc1bf`. Lines count only the entry point. Files count
+only the matching siblings, including both directories where listed.
+Run `wc -l app/project.py app/orsted_*.py` from the repository root to
+check one family. Use the corresponding paths for other families. An asterisk matches files in the directory shown.
+
+| Entry point | Lines | Implementation files | Files | Responsibility |
+|---|---:|---|---:|---|
+| `app/static/js/app-core.js` | 1470 | `app/static/js/app-eris-*.js` | 23 | Setup, script, review, casting, voices, Editor, export, and task polling |
+| `app/static/js/app-workbench.js` | 405 | `app/static/js/app-kishirika-*.js` | 3 | Dataset, system statistics, and Preparer controls |
+| `app/core.py` | 2636 | `app/perugius_*.py` | 5 | HTTP errors, manifests, cast library, review parsing, and formatting |
+| `app/routers/system.py` | 1201 | `app/julie_*.py` | 4 | Configuration, secrets, GPU statistics, and LLM diagnostics |
+| `app/book_state_transaction.py` | 2435 | `app/ghislaine_*.py` | 5 | Path identity, journals, file swaps, workspace cleanup, and recovery |
+| `app/routers/script.py` | 987 | `app/ruijerd_*.py`, `app/routers/ruijerd_script_*.py` | 12 | Six included routers plus upload, import, batch, request, and recovery helpers |
+| `app/generate_script.py` | 673 | `app/badigadi_*.py` | 4 | Source chunks, LLM calls, JSON repair, and output artifacts |
+| `app/three_pass_generate.py` | 2795 | `app/sylphiette_*.py` | 7 | Settings, preflight, cut plans, segmentation, cast context, annotation, and checkpoints |
+| `app/dialogue_spans.py` | 1370 | `app/aisha_*.py` | 2 | Quote conventions and dash dialogue |
+| `app/pass_quality.py` | 1828 | `app/roxy_*.py` | 13 | Quote evidence and roles, speaker phrases, dividers, segment checks, and checkpoint prefixes |
+| `app/script_preflight.py` | 299 | `app/zenith_*.py` | 4 | Text normalization, source indexing, and duplicate checks |
+| `app/cast_list.py` | 371 | `app/paul_*.py` | 4 | Cast parsing, names, identities, and parts |
+| `app/speaker_identity.py` | 404 | `app/luke_*.py` | 3 | Identity keys, alias graphs, and group labels |
+| `app/review_script.py` | 2187 | `app/cliff_*.py` | 3 | Source order, checkpoints, and speaker deduplication |
+| `app/review_startup.py` | 881 | `app/atofe_*.py` | 4 | Run information, token folding, and redaction |
+| `app/generate_personas.py` | 677 | `app/elinalise_*.py` | 4 | Aliases, persona requests, advanced personas, and voice configuration |
+| `app/routers/voices.py` | 1273 | `app/rudeus_*.py` | 8 | Request schemas, timelines, mutations, delivery, previews, matching, and suggestions |
+| `app/routers/editor.py` | 1365 | `app/ariel_*.py`, `app/routers/ariel_*.py` | 8 | Five included routers plus Editor views, render errors, and export helpers |
+| `app/project.py` | 4120 | `app/orsted_*.py` | 3 | Chunk grouping, chapter headings, and chapter export plans |
+| `app/project_scope_exports.py` | 109 | `app/geese_*.py` | 3 | Export ledger, journals, and publication |
+| `app/readalong_export.py` | 99 | `app/talhand_*.py` | 4 | Bounded reads, retained sources, export builders, and assembly |
+| `app/epub_readaloud.py` | 1286 | `app/norn_*.py` | 5 | EPUB structure, XML checks, alignment, markup, and navigation |
+| `app/qwen_align.py` | 100 | `app/linia_*.py` | 3 | Language support, sentence boundaries, and token windows |
+| `app/routers/lora.py` | 671 | `app/pursena_*.py` | 4 | Adapter catalog, promotion, review, and serving |
+| `alexandria_preparer_rocm_compatible.py` | 1121 | `zanoba_*.py` | 5 | Runtime, audio, transcription, annotation, and dataset ZIPs |
+| `alexandria_alignment.py` | 754 | `nanahoshi_*.py` | 5 | Text matching, EPUB decoding, markup cleanup, HTML flow, and navigation |
+
+Two startup helpers sit outside these families. `app/lazy_regex.py` defers
+compilation until a pattern is used. The preparer checks Transformers support
+through `_preparer_transformers_probe.py` when the runtime requests it.
+`app/tts.py` still defines `TTSEngine`. The project split moved chunk and
+chapter logic to the three `app/orsted_*.py` files.
+
 ### 5.3 API surface
 
 - OpenAPI is served at `/openapi.json`; interactive docs at `/docs`.
 - The checked contract lives in `app/api_contract/openapi.json` and `app/api_contract/routes.json`.
-- Current tree: **17 feature routers**, **291 `@router.*` decorators**; the contract snapshot has **292 `APIRoute` operations**, 7 mounts, and 4 framework/document routes (**303 entries total**).
+- At `2b97cc1bf`, 29 modules declare 364 routes. The contract has 364 `APIRoute` entries, 7 mounts, and 4 framework routes, for 375 entries in total.
 - Route groups:
   - system/config/LLM/status/runs/prompts;
   - script/upload/preflight/review/aliases/batch/manual transport;
@@ -1185,13 +1330,13 @@ When docs and code disagree, treat code + committed contract/inventory + tests a
   - LoRA/dataset/training/promotion;
   - preparer/Voice Lab/benchmark;
   - character roster/speaker review/project scope/sound design;
-  - Home workspace/readiness.
+  - casting, pronunciation, translated editions, and workspace readiness.
 
 Mutation routes generally require a book token, revision, or expected identity; a 409 means "state changed, refresh", not "retry blindly".
 
 ### 5.4 Configuration reference
 
-`AppConfig` (`app/config_settings.py:247`):
+`AppConfig` (`app/config_settings.py`):
 
 ```jsonc
 {
@@ -1441,21 +1586,17 @@ cd app && python app.py
 - The most important invariants and failure modes for code changes.
 - Current counts and doc drift.
 
-### 6.2 Assumptions (confidence)
+### 6.2 Evidence and limits
 
-| Assumption | Confidence | Basis |
-|---|---|---|
-| The checkout is the live Pinokio install, not a clean release tag | High | `AGENTS.md`, directory location, local ignored data present |
-| The committed test inventory is the best current test count | High | `app/tests/unit_test_inventory.json` + CI checker |
-| The README's route/test counts are stale | High | Direct count of decorators/inventory |
-| Measurement claims in `GOALS.md`/`RECIPES.md` are as-reported, not independently reproduced here | High | No live GPU/LLM run performed |
-| `sound_design` delivery integration is incomplete | Medium-high | `docs/sound-design.md` explicitly says foundation/remaining work |
-| Some legacy docs (`CLAUDE.md` line references) lag the code | High | `process_state` moved to `core.py` |
+The file counts and hashes refer to tracked files at the pinned revision.
+The API snapshot lists operations, while the test inventory lists discovered
+IDs. Neither measures how often a feature runs. For benchmark conditions
+and results, consult `GOALS.md` and `RECIPES.md`.
 
 ### 6.3 Open questions for the next analyst
 
 1. Which exact benchmark artifacts back the current README attribution table, and were they generated from this revision or an earlier one?
-2. Are all 292 `APIRoute` operations in `app/api_contract/routes.json` actually declared by the routers, and are the 7 mounts/4 framework routes intentional?
+2. Which API operations are also covered by end-to-end tests?
 3. Does every `process_state` task have a matching cross-process lease, or are any legacy paths still unprotected?
 4. Which sound-design routes are currently reachable from the UI, and which are API-only foundations?
 5. How much of the `ab_test_runtime/` corpus is required for reproduction versus historical evidence?
@@ -1471,33 +1612,14 @@ cd app && python app.py
 
 ---
 
-## Appendix A — Analysis state block
+## Appendix A. Repository snapshot
 
-```text
-INDEX_VERSION: 2026-11-20-c91bee0f
-REPO: alexandria-audiobook2
-MODE: read-only architecture/documentation analysis
-FILE_MAP_SUMMARY:
-  app/               304 files at app root (mostly Python modules, prompts, config); 17 routers; 55 static files
-  app/tests/         1,339 inventoried modules, 10,422 test ids
-  app/experiments/   361 measurement/tooling files
-  docs/              230 files (guides, features, results, wiki, audits)
-  root scripts       preparer, batch processor, compare, alignment, zip publication, manifests
-OPEN_QUESTIONS:
-  - benchmark artifact provenance vs current revision
-  - completeness of route contract coverage
-  - legacy task paths without cross-process leases
-  - current scope of sound-design delivery integration
-KNOWN_RISKS:
-  - GPU/task admission and book transaction invariants are easy to bypass
-  - config["llm"] mirror can point at a stale endpoint
-  - prompt/adapter and cast/checkpoint coupling
-  - auth off by default
-GLOSSARY_DELTA:
-  - book token, chunk UID, generation-input identity, receipt, publication
-```
+At `2b97cc1bf`, Git tracks 518 files directly under `app/`, 192 under
+`app/static/`, 371 under `app/experiments/`, and 354 under `docs/`.
+Count a directory recursively with `git ls-files docs/ | wc -l`. For the
+top level of the app, use `git ls-files app/ | grep -E '^app/[^/]+$' | wc -l`.
 
-## Appendix B — Priority file index
+## Appendix B. Priority file index
 
 | Priority | Path | Why |
 |---|---|---|
@@ -1510,12 +1632,12 @@ GLOSSARY_DELTA:
 | 1 | `app/task_ownership.py` | Cross-process admission |
 | 1 | `app/config_settings.py` | Config schema/validation |
 | 1 | `app/llm_provider.py` | LLM transport/failover |
-| 2 | `app/routers/editor.py` | Most user-visible audio/export actions |
-| 2 | `app/routers/script.py` | Upload/generation/review routes |
+| 2 | `app/routers/editor.py` | Chunk actions and included export routers |
+| 2 | `app/routers/script.py` | Script router assembly |
 | 2 | `app/routers/voices.py` | Voice assignment/personas |
 | 2 | `app/routers/voice_library.py` | Cast reuse |
 | 2 | `app/review_script.py` | Review pipeline |
-| 2 | `app/generate_script.py` | Shared LLM/JSON/source helpers |
+| 2 | `app/generate_script.py` | LLM and source helper imports |
 | 2 | `app/export_quality.py` | Export proof |
 | 2 | `app/experiments/gpu_guard.py` | Queue/GPU lock |
 | 2 | `app/static/js/app-core.js`, `app/static/js/app-eris-*.js` | Frontend state/API/polling |
@@ -1539,62 +1661,65 @@ GLOSSARY_DELTA:
 
 ---
 
-## Appendix C — File index (top 50, priority order)
+## Appendix C. File index by priority
 
-`hash8` is the first 8 hex characters of the file's SHA-256 at revision `c91bee0f`; it changes with edits and is an anchor, not an authenticity claim.
+The table uses the bytes at `2b97cc1bf`, including the documentation at
+that revision. For any path, run `git show 2b97cc1bf:app/app.py | wc -l`
+with that path. Replace `wc -l` with `sha256sum` for the full digest.
+The table shows the first eight hexadecimal digits.
 
 | # | Priority | Path | Type | Lines | hash8 | Notes |
 |---:|---|---|---|---:|---|---|
-| 1 | P1 | `app/app.py` | Python | 232 | `6989f076` | App/middleware/routers/lifespan |
-| 2 | P1 | `app/core.py` | Python | 2333 | `a794fef3` | process_state, GPU/task admission, ETA |
-| 3 | P1 | `app/three_pass_generate.py` | Python | 3994 | `9437085d` | Core three-pass pipeline |
-| 4 | P1 | `app/generate_script.py` | Python | 2633 | `60da16dc` | Shared LLM/JSON/source pipeline |
-| 5 | P1 | `app/review_script.py` | Python | 2028 | `acf4ba77` | Review, labels-only, accounting |
-| 6 | P1 | `app/llm_provider.py` | Python | 689 | `ed6585cf` | Profiles, failover, manual transport |
-| 7 | P1 | `app/lmstudio_settings.py` | Python | 1153 | `85c6b7fe` | LLM status/limits/optimization |
-| 8 | P1 | `app/tts.py` | Python | 3846 | `1d00de82` | TTS engine, voice recipes, timeline |
-| 9 | P1 | `app/project.py` | Python | 3800 | `ee3b5060` | Chunks, synthesis, merge/export |
-| 10 | P1 | `app/config_settings.py` | Python | 455 | `5dafac21` | Config schema/validation |
-| 11 | P1 | `app/task_ownership.py` | Python | 183 | `171085cc` | Cross-process leases |
-| 12 | P1 | `app/book_state_transaction.py` | Python | 304 | `7e1857b5` | Crash-safe book switches |
-| 13 | P2 | `app/run_history.py` | Python | 275 | `be7fdc7f` | Run records/artifacts |
-| 14 | P2 | `app/export_quality.py` | Python | 518 | `339c4ad4` | Export plan/report validation |
-| 15 | P2 | `app/speech_verification.py` | Python | 132 | `1444f8f9` | ASR verification entry |
-| 16 | P2 | `app/take_publication.py` | Python | 257 | `b32d3240` | Take publication admission |
-| 17 | P2 | `app/character_roster.py` | Python | 150 | `dc56c954` | Roster validation |
-| 18 | P2 | `app/speaker_review.py` | Python | 266 | `b32df356` | Speaker-label review core |
-| 19 | P2 | `app/project_scope_apply.py` | Python | 198 | `3d1a0253` | Scope apply/undo |
+| 1 | P1 | `app/app.py` | Python | 707 | `e4fdbffa` | App/middleware/routers/lifespan |
+| 2 | P1 | `app/core.py` | Python | 2636 | `894ea6b7` | process_state, GPU/task admission, ETA |
+| 3 | P1 | `app/three_pass_generate.py` | Python | 2795 | `9b4440ed` | Core three-pass pipeline |
+| 4 | P1 | `app/generate_script.py` | Python | 673 | `1c860831` | LLM and source helper imports |
+| 5 | P1 | `app/review_script.py` | Python | 2187 | `0fa88295` | Review, labels-only, accounting |
+| 6 | P1 | `app/llm_provider.py` | Python | 1682 | `a2ce4dee` | Profiles, failover, manual transport |
+| 7 | P1 | `app/lmstudio_settings.py` | Python | 1723 | `697b6eab` | LLM status/limits/optimization |
+| 8 | P1 | `app/tts.py` | Python | 4836 | `c7bbe9df` | TTS engine, voice recipes, timeline |
+| 9 | P1 | `app/project.py` | Python | 4120 | `fa063b2d` | Chunks, synthesis, merge/export |
+| 10 | P1 | `app/config_settings.py` | Python | 665 | `9a633a3c` | Config schema/validation |
+| 11 | P1 | `app/task_ownership.py` | Python | 238 | `0baa569a` | Cross-process leases |
+| 12 | P1 | `app/book_state_transaction.py` | Python | 2435 | `67b01050` | Crash-safe book switches |
+| 13 | P2 | `app/run_history.py` | Python | 494 | `c6b015ad` | Run records/artifacts |
+| 14 | P2 | `app/export_quality.py` | Python | 536 | `e0e787e5` | Export plan/report validation |
+| 15 | P2 | `app/speech_verification.py` | Python | 148 | `70e61a04` | ASR verification entry |
+| 16 | P2 | `app/take_publication.py` | Python | 319 | `a71c6d06` | Take publication admission |
+| 17 | P2 | `app/character_roster.py` | Python | 151 | `ef3786bd` | Roster validation |
+| 18 | P2 | `app/speaker_review.py` | Python | 269 | `00d2f401` | Speaker-label review core |
+| 19 | P2 | `app/project_scope_apply.py` | Python | 227 | `d77319c8` | Scope apply/undo |
 | 20 | P2 | `app/sound_design_cues.py` | Python | 302 | `6f9a9eea` | Cue model/validation |
-| 21 | P2 | `app/routers/system.py` | Python | 1164 | `3c1f92c3` | Config/LLM/status routes |
-| 22 | P2 | `app/routers/script.py` | Python | 3073 | `9710394e` | Upload/generation/review routes |
-| 23 | P2 | `app/routers/editor.py` | Python | 1856 | `54313c31` | Audio/export routes |
-| 24 | P2 | `app/routers/voices.py` | Python | 1942 | `a82c9105` | Voice/persona routes |
-| 25 | P2 | `app/routers/voice_library.py` | Python | 644 | `fc15875d` | Cast routes |
-| 26 | P2 | `app/routers/lora.py` | Python | 1481 | `6efec149` | Training/evaluation/promotion routes |
-| 27 | P2 | `app/routers/character_roster.py` | Python | 203 | `33cd62ef` | Roster routes |
-| 28 | P2 | `app/routers/sound_design.py` | Python | 451 | `f4752410` | Sound-design routes |
-| 29 | P2 | `app/routers/voicelab.py` | Python | 975 | `4ef809c0` | Voice Lab routes |
-| 30 | P2 | `app/static/index.html` | HTML | 3800 | `c6e8ac24` | SPA markup/script order |
-| 31 | P2 | `app/static/js/app-core.js` | JavaScript | 8717 | `f865e21e` | Shared frontend state/API/polling |
-| 32 | P2 | `app/static/js/app-workbench.js` | JavaScript | 1484 | `8ed4a192` | Initialization |
-| 33 | P2 | `app/static/js/app-workspace.js` | JavaScript | 280 | `d5778bb6` | Read-only Home readiness |
-| 34 | P2 | `app/api_contract/routes.json` | JSON | 2719 | `eaff198a` | Route contract |
-| 35 | P2 | `app/api_contract/openapi.json` | JSON | 15234 | `fe8d1f6b` | OpenAPI contract |
-| 36 | P2 | `app/tests/unit_test_inventory.json` | JSON | 13088 | `8248cc2d` | Test inventory |
-| 37 | P2 | `alexandria_preparer_rocm_compatible.py` | Python | 3930 | `16996a7d` | Preparer phases |
-| 38 | P2 | `alexandria_batch_processor.py` | Python | 1110 | `ca8c18bb` | Batch preparer |
-| 39 | P2 | `alexandria_compare.py` | Python | 1036 | `19b9507f` | Metadata/source compare |
-| 40 | P2 | `alexandria_alignment.py` | Python | 1315 | `a37d84b8` | Alignment primitives |
-| 41 | P3 | `alexandria_zip_publication.py` | Python | 431 | `5245bfa2` | ZIP family publication |
-| 42 | P3 | `alexandria_run_manifest.py` | Python | 266 | `99e19891` | Preparer run manifest |
-| 43 | P3 | `install.js` | JavaScript | 186 | `784c7f35` | Pinokio install |
-| 44 | P3 | `start.js` | JavaScript | 38 | `be7c45ea` | Pinokio start/port capture |
-| 45 | P3 | `torch.js` | JavaScript | 100 | `0134e631` | Platform torch install |
-| 46 | P3 | `README.md` | Markdown | 1453 | `789d8653` | Product docs (some counts stale) |
-| 47 | P3 | `CLAUDE.md` | Markdown | 683 | `8efb8f59` | Agent/dev rules (some refs lag) |
-| 48 | P3 | `.github/CONTRIBUTING.md` | Markdown | 100 | `450d8314` | Test/PR rules |
-| 49 | P3 | `.github/workflows/tests.yml` | YAML | 177 | `1504157b` | CI shards/windows gates |
-| 50 | P3 | `docs/README.md` | Markdown | 31 | `7aeafad8` | Documentation map |
+| 21 | P2 | `app/routers/system.py` | Python | 1201 | `5c0cf741` | Config/LLM/status routes |
+| 22 | P2 | `app/routers/script.py` | Python | 987 | `240fa3eb` | Script router assembly |
+| 23 | P2 | `app/routers/editor.py` | Python | 1365 | `332e5254` | Chunk routes and Editor router assembly |
+| 24 | P2 | `app/routers/voices.py` | Python | 1273 | `e914990d` | Voice/persona routes |
+| 25 | P2 | `app/routers/voice_library.py` | Python | 1201 | `f629d7bb` | Cast routes |
+| 26 | P2 | `app/routers/lora.py` | Python | 671 | `102d05b5` | Training/evaluation/promotion routes |
+| 27 | P2 | `app/routers/character_roster.py` | Python | 206 | `1d7fa4a3` | Roster routes |
+| 28 | P2 | `app/routers/sound_design.py` | Python | 465 | `15462ca6` | Sound-design routes |
+| 29 | P2 | `app/routers/voicelab.py` | Python | 1242 | `f1cbe57d` | Voice Lab routes |
+| 30 | P2 | `app/static/index.html` | HTML | 5148 | `afcf37a4` | SPA markup/script order |
+| 31 | P2 | `app/static/js/app-core.js` | JavaScript | 1470 | `4fd4fe39` | Shared state and API helpers |
+| 32 | P2 | `app/static/js/app-workbench.js` | JavaScript | 405 | `60a935e8` | Initialization |
+| 33 | P2 | `app/static/js/app-workspace.js` | JavaScript | 613 | `23658eaa` | Read-only Home readiness |
+| 34 | P2 | `app/api_contract/routes.json` | JSON | 3367 | `5d673d0a` | Route contract |
+| 35 | P2 | `app/api_contract/openapi.json` | JSON | 20776 | `3514ec0e` | OpenAPI contract |
+| 36 | P2 | `app/tests/unit_test_inventory.json` | JSON | 31487 | `eb870e2f` | Test inventory |
+| 37 | P2 | `alexandria_preparer_rocm_compatible.py` | Python | 1121 | `fabb2435` | Preparer phases |
+| 38 | P2 | `alexandria_batch_processor.py` | Python | 1282 | `8dfae9cf` | Batch preparer |
+| 39 | P2 | `alexandria_compare.py` | Python | 1210 | `8eec21ad` | Metadata/source compare |
+| 40 | P2 | `alexandria_alignment.py` | Python | 754 | `834d6bac` | Alignment primitives |
+| 41 | P3 | `alexandria_zip_publication.py` | Python | 642 | `125ae05e` | ZIP family publication |
+| 42 | P3 | `alexandria_run_manifest.py` | Python | 687 | `d0d5b8ac` | Preparer run manifest |
+| 43 | P3 | `install.js` | JavaScript | 289 | `f6f63df6` | Pinokio install |
+| 44 | P3 | `start.js` | JavaScript | 57 | `135441f2` | Pinokio start/port capture |
+| 45 | P3 | `torch.js` | JavaScript | 11 | `f6f8d92f` | Platform torch install |
+| 46 | P3 | `README.md` | Markdown | 1964 | `41e8f483` | Product guide and generated API reference |
+| 47 | P3 | `CLAUDE.md` | Markdown | 845 | `e137c9b9` | Contributor rules and key files |
+| 48 | P3 | `.github/CONTRIBUTING.md` | Markdown | 262 | `5debdc6f` | Test/PR rules |
+| 49 | P3 | `.github/workflows/tests.yml` | YAML | 597 | `8cffd3cd` | CI shards/windows gates |
+| 50 | P3 | `docs/README.md` | Markdown | 31 | `e4f10cf6` | Documentation map |
 
 ---
 

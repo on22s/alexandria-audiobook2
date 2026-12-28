@@ -61,6 +61,8 @@
 
 すべての本の操作は最初に復旧を実行します（`app/book_state_transaction.py` の `recover_book_state_locked`）。以下は各時点でクラッシュした後に見えるものと、次に本を開いたときに起きることです。角括弧内はそのケースを処理する関数です。
 
+復旧処理を追うには、まずジャーナルを読み書きする `app/ghislaine_book_journal.py` を確認してください。`app/ghislaine_book_transaction_recovery.py` がジャーナルを検証し、どのファイルを復元し、どれを残すかを判断します。ファイルの入れ替えは `app/ghislaine_book_exchange.py` が行います。
+
 **ジャーナルができる前（ステップ 1 または 2 の途中）。**
 - ディスク上：`.book-switch-<id>/` フォルダー、および書きかけの `.active_book_transaction.json.new-<id>` があるかもしれません。本のファイルはすべて未変更です。
 - 次に開くとき：取り消すものが何もないため、本はそのまま開きます。`inspect` はフォルダーを `orphaned_staging` に、書きかけのファイルを `journal_temporaries` に一覧表示し、**ワークスペース**はその件数とサイズを表示します。何も自動では削除されません。[`recover_book_state_locked`, `_get_leftover_staging_entries`]
@@ -103,9 +105,9 @@
 
 Linux または macOS でファイルを作成または削除している間、その名前は一時的に 64 バイトのプレースホルダーを持つことがあります。テキスト `alexandria-book-placeholder-v1 `、ランダムな id、改行です（`app/book_placeholder.py`）。これは決して実際の内容ではありません。アプリのほとんどの読み取り側は、本のロック（`ensure_book_state`）を取得してから本を読むため、保留中の切り替えを先に完了または拒否し、プレースホルダーを見ることはありません。ロックなしで動く少数の読み取り側はそれを確認します。
 
-- **ダウンロードとエクスポート**は、プレースホルダーを配信する代わりに 409 `SWITCH_IN_PROGRESS`（「A book switch is in progress. Wait a moment and download again.」）を返します。ルート（HTTP の経路）は名前を確認し（`_require_export_download`、`app/routers/editor.py`）、レスポンスは実際に開いたファイルを確認する（`ExportFileResponse`、`app/export_download.py`）ため、その間に始まった切り替えも捕捉されます。ZIP ダウンロードはプレースホルダーファイルをスキップし、すべてがプレースホルダーなら 409 を返します（`build_zip_download`）。
+- **ダウンロードとエクスポート**は、プレースホルダーを配信する代わりに 409 `SWITCH_IN_PROGRESS`（「A book switch is in progress. Wait a moment and download again.」）を返します。ルート（HTTP の経路）は名前を確認し（`_require_export_download`、`app/ariel_export_helpers.py`）、レスポンスは実際に開いたファイルを確認する（`ExportFileResponse`、`app/export_download.py`）ため、その間に始まった切り替えも捕捉されます。ZIP ダウンロードはプレースホルダーファイルをスキップし、すべてがプレースホルダーなら 409 を返します（`build_zip_download`）。
 - **チャンク読み取り**（`ProjectManager._read_chunks`、`app/project.py`）は「A book switch is in progress; chunks are not available yet」で拒否します。プレースホルダーを解析したり、破損としてリネームしたり、その上に再生成したりせず、名前ではなく読み取ったバイトを確認するため、途中の交換も捕捉されます。
-- **スコープエクスポート**は、プレースホルダーの `state.json` を「まだインベントリがない」として扱います（`is_scope_export_historical`、`app/project_scope_exports.py`）。
+- **スコープエクスポート**は、プレースホルダーの `state.json` を「まだインベントリがない」として扱います（`is_scope_export_historical`、`app/geese_export_publish.py`）。
 
 ## 復旧コマンド
 

@@ -1,14 +1,20 @@
-flowchart LR
-    Browser["Vanilla JS SPA\napp/static/index.html"] -->|HTTP JSON| API["FastAPI app\napp/app.py"]
-    API --> MW["Task claim + origin/auth\nmiddleware"]
-    MW --> Routers["17 feature routers\napp/routers/*.py"]
-    Routers --> Core["core.py\nprocess_state, GPU lock, task claims"]
-    Routers --> Pipeline["three_pass_generate.py\ngenerate/review/personas"]
-    Routers --> Project["project.py\nchunks, synthesis, merge/export"]
-    Project --> TTS["tts.py\nQwen3-TTS local or Gradio"]
-    Pipeline --> LLM["OpenAI-compatible LLM\nlocal / LM Studio / hosted"]
-    Project --> FFmpeg["ffmpeg\nPCM, MP3, M4B, mastering"]
-    Core --> Data[("Data directory\nJSON, WAV, journals, locks")]
-    Project --> Data
-    Pipeline --> Data
-    TTS --> Data
+flowchart TB
+    Browser["app/static/index.html<br/>app-core.js and app-eris-task-polling.js<br/>app-kishirika-preparer.js and app-workbench.js"]
+    Browser -->|HTTP requests and status polls| API["FastAPI in app/app.py<br/>Request middleware and routers"]
+    API -->|reserve work| Core["core.py and task_ownership.py<br/>Task claims and leases"]
+    API -->|import and annotate| Script["routers/script.py<br/>routers/ruijerd_script_generation.py"]
+    API -->|assign voices| Voices["routers/voices.py and rudeus_voice_save_preview.py<br/>generate_personas.py and elinalise_persona_llm.py"]
+    API -->|render and export| Editor["routers/editor.py<br/>routers/ariel_exports.py"]
+    API -->|prepare datasets| Prep["routers/preparer.py<br/>alexandria_preparer_rocm_compatible.py<br/>zanoba_preparer_annotation.py and nanahoshi_alignment_text_match.py"]
+    Script -->|plan and run passes| Pipeline["three_pass_generate.py and sylphiette_segment_step.py<br/>pass_quality.py and roxy_segment_quality.py"]
+    Script -->|review| Review["review_script.py and cliff_review_checkpoint.py"]
+    Pipeline -->|request annotations| LLM["OpenAI-compatible endpoint"]
+    Review -->|request corrections| LLM
+    Editor -->|group and render| Project["project.py and orsted_chunk_builder.py"]
+    Project -->|synthesize| TTS["tts.py<br/>Local or external speech engine"]
+    Editor -->|build timed editions| Timed["readalong_export.py and talhand_export_assembly.py<br/>epub_readaloud.py and norn_readaloud_markup.py"]
+    Script -->|switch books| Book["book_state_transaction.py<br/>ghislaine_book_journal.py"]
+    Book -->|commit or recover| Data[("Data directory<br/>Book files, audio and journals")]
+    Voices -->|save voice settings| Data
+    Project -->|publish audio| Data
+    Timed -->|publish exports| Data

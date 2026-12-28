@@ -42,7 +42,7 @@ de 98,304 tokens/dos ranuras; no supongas que ese objetivo conviene a una máqui
 Revisa sus recursos y ajustes antes de habilitar la optimización remota.
 
 Fuentes: [perfiles de carga y protecciones](../../app/lmstudio_settings.py) y
-[preflight del libro y presupuesto de solicitudes](../../app/three_pass_generate.py). Describen el
+[preflight del libro y presupuesto de solicitudes](../../app/sylphiette_three_pass_preflight.py). Describen el
 código actual, no un benchmark de hardware nuevo. La guía anterior de la ficha del modelo informa de una
 ventana de atribución de 5,966 tokens, pero ninguna medición enlazada establece eso como máximo
 para cada libro, tokenizador, pasada del pipeline o presupuesto de finalización. Trata las

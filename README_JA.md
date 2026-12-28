@@ -261,6 +261,8 @@ Qwen3-TTS の重みは必要になった時点でダウンロードされます�
 
 ## 仕組み
 
+[![Alexandria Audiobook2 の構成図](docs/architecture.png)](docs/architecture.drawio.svg)
+
 1. 本をアップロードし、必要なら EPUB / DOCX をプレーンテキストへ変換し、文字化け修復を行います。
 2. ステップ 1 で地の文と会話行に分割します（引用符による分割またはモデル）。
 3. ステップ 2 で登場人物一覧と前後約 2,000 文字の文脈を使って各会話行の話者を判定します。
@@ -426,6 +428,8 @@ export ALEXANDRIA_ALLOWED_ORIGINS=https://audiobooks.example.com
 主な操作の呼び出し例は[日本語 API ガイド](docs/wiki/API-Reference-JA.md)にまとめています。`app/api_contract/routes.json` から自動生成される全 HTTP ルートの一覧は英語版 README の [Routes](README.md#routes) を参照してください。起動中のアプリでは `/docs` に対話式ドキュメント、`/openapi.json` に OpenAPI スキーマがあります。
 
 ## プロジェクト構成
+
+`app/three_pass_generate.py` は `app/sylphiette_*.py` を呼び出して台本を生成します。`app/project.py` は音声の生成と書き出しを担当し、`app/orsted_*.py` はテキストの分割と章の構成を担当します。`app-eris-*.js` と `app-kishirika-*.js` は `app/static/js/` にあります。各処理の入口と実装の対応は[モジュール一覧](codebase-analysis-docs/CODEBASE_KNOWLEDGE.md#split-modules)で確認できます。
 
 アプリ本体は `app/`（FastAPI の `app.py`、`routers/`、`three_pass_generate.py`、`tts.py`、`project.py`、`static/`、`tests/`）、レビュー用プロンプトはリポジトリ直下の `review_prompts.txt`、データ準備・学習支援ツールはルートおよび `tools/voice_lab/` に配置されています。ディレクトリツリー全体は英語版 README の [Project structure](README.md#project-structure) を参照してください。
 

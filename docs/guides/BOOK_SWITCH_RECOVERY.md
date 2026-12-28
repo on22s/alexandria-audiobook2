@@ -137,6 +137,11 @@ Every book operation runs recovery first (`recover_book_state_locked` in
 point, and what happens next time the book opens. The function in brackets is
 the one that handles that case.
 
+To trace recovery, start with `app/ghislaine_book_journal.py` for journal reads and
+writes. `app/ghislaine_book_transaction_recovery.py` checks the journal and decides
+which files to restore or keep. The file swaps themselves run in
+`app/ghislaine_book_exchange.py`.
+
 **Before the journal exists (during step 1 or 2).**
 - On disk: a `.book-switch-<id>/` folder, and possibly a half-written
   `.active_book_transaction.json.new-<id>`. Every book file is untouched.
@@ -235,7 +240,7 @@ never sees a placeholder. The few readers that run without the lock check for it
 - **Downloads and exports** answer 409 `SWITCH_IN_PROGRESS` ("A book switch is
   in progress. Wait a moment and download again.") instead of serving the
   placeholder. The route checks the name (`_require_export_download`,
-  `app/routers/editor.py`), and the response checks the file it actually opened
+  `app/ariel_export_helpers.py`), and the response checks the file it actually opened
   (`ExportFileResponse`, `app/export_download.py`), so a switch that starts in
   between is still caught. ZIP downloads skip placeholder files, and answer 409
   if every file was one (`build_zip_download`).
@@ -244,7 +249,7 @@ never sees a placeholder. The few readers that run without the lock check for it
   the placeholder, rename it as corrupt or regenerate over it, and they check
   the bytes they read rather than the name, so a swap in between is caught too.
 - **Scope exports** treat a placeholder `state.json` as "no inventory yet"
-  (`is_scope_export_historical`, `app/project_scope_exports.py`).
+  (`is_scope_export_historical`, `app/geese_export_publish.py`).
 
 ## The recovery command
 

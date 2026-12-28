@@ -33,6 +33,12 @@ cast. It supports explicit import reconciliation, merge/split decisions and exac
 undo. See the [character roster guide](../character-roster.md) for the workflow,
 source coordinates and recovery behavior.
 
+To trace a run, start with [script
+generation](../../app/routers/ruijerd_script_generation.py). [The three-pass
+driver](../../app/three_pass_generate.py) uses `app/sylphiette_*.py` to plan the work
+and save progress. For a review that will not resume, see [review
+checkpoints](../../app/cliff_review_checkpoint.py).
+
 ## Upload completion and recovery
 
 An upload becomes reusable only after its text is fully written. EPUB imports

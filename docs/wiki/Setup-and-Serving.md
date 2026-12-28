@@ -40,7 +40,7 @@ models or unreadable metrics retain the fallback. The remote optimizer has a sep
 Review its resources and settings before enabling remote optimization.
 
 Sources: [load profiles and guards](../../app/lmstudio_settings.py) and
-[book preflight and request budgeting](../../app/three_pass_generate.py). These describe
+[book preflight and request budgeting](../../app/sylphiette_three_pass_preflight.py). These describe
 current code, not a fresh hardware benchmark. The earlier model-card guidance reports a
 5,966-token attribution window, but no linked measurement establishes that as a maximum
 for every book, tokenizer, pipeline pass or completion budget. Treat the

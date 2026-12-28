@@ -4,6 +4,8 @@
 
 Convierte un solo audiolibro en un conjunto de datos de entrenamiento TTS anotado con un solo comando.
 
+Ejecuta `alexandria_preparer_rocm_compatible.py` desde la raíz del repositorio y conserva la estructura de carpetas. Los cinco archivos `zanoba_*.py` de esa carpeta configuran el entorno, decodifican el audio, lo transcriben, añaden anotaciones y crean el ZIP. La alineación con el texto original usa `alexandria_alignment.py` y los cinco archivos `nanahoshi_*.py` de la misma carpeta.
+
 ## Resumen
 
 El preparer toma un archivo de audio (audiolibro) y produce un archivo ZIP que contiene:
@@ -217,7 +219,7 @@ Regla general aproximada en una AMD Radeon RX 9070 XT:
 - **Límites de fragmento que respetan las pausas**: los fragmentos acaban en puntuación de frase o en pausas naturales del narrador dentro del último 30% de cada fragmento, no donde caiga el umbral de duración
 - **Pipeline de 3 fases** (ASR → Enrich → Annotate) con aislamiento por subproceso para seguridad de ROCm
 - Capacidad de reanudación: nunca pierdas trabajo por un fallo
-- Puntos de control periódicos cada 50 segmentos
+- El preparador registra el progreso en `metadata.jsonl` cada vez que guarda un segmento
 - ETA dinámica basada en el rendimiento medido real
 - Carga de audio en una sola pasada (remuestreo en memoria)
 - Audio de 24 kHz volcado a disco durante la anotación (~1.8 GB de RAM ahorrados en audiolibros largos)

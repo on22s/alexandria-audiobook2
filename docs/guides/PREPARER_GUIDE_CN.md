@@ -4,6 +4,8 @@
 
 用一条命令把一本有声书处理成带标注的 TTS 训练数据集。
 
+请在仓库根目录运行 `alexandria_preparer_rocm_compatible.py`，并保留完整的仓库目录结构。同目录下的五个 `zanoba_*.py` 文件分别负责运行环境设置、音频解码、转录、标注和 ZIP 打包。原文对齐还会用到同目录下的 `alexandria_alignment.py` 和五个 `nanahoshi_*.py` 文件。
+
 ## 概览
 
 Preparer 接受一个音频文件（有声书），产出一个 ZIP 归档，里面包含：
@@ -202,7 +204,7 @@ app/env/bin/python alexandria_preparer_rocm_compatible.py \
 - **感知停顿的分块边界**：分块结束在句末标点或每个分块最后 30% 内的自然停顿处，而不是时长阈值刚好落到的那个位置
 - **三阶段流水线**（ASR → 富化 → 标注），用子进程隔离以保证 ROCm 安全
 - 可续跑——不会因为崩溃丢掉工作
-- 每 50 个片段做一次周期存档
+- 每保存一个片段，就把进度写入 `metadata.jsonl`
 - 基于实测吞吐的动态 ETA
 - 音频只加载一次（在内存里重采样）
 - 标注期间 24 kHz 音频落盘（长有声书上省约 1.8 GB 内存）

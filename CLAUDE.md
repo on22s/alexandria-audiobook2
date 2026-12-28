@@ -408,15 +408,15 @@ A FastAPI app (`app/app.py`, title "Alexandria Audiobook") for multi-voice AI
 audiobook generation on Qwen3-TTS: LLM-annotate a script, assign a voice per
 character, generate audio per chunk, and export to MP3/Audacity/M4B. The
 frontend is a single-page app (no build step): `app/static/index.html` holds
-the markup and a small inline script, while the loaded behaviour lives in at
-least 46 modules under `app/static/js/` (wired up with
-`<script src="/static/js/...">` in the HTML). Core 5-step flow: Setup, Script,
+the markup and loads 73 scripts from `app/static/js/` in order.
+Core 5-step flow: Setup, Script,
 Voices, Editor, and Result, plus Designer/Dataset/Training/Preparer/Voice Lab
 tabs.
 
 ### Key files
-Line numbers and counts in this file are floors that drift upward as code is
-added; search for the name rather than trusting the number.
+The module counts below describe `2b97cc1bf`. Search by symbol for current locations.
+See the [module map](codebase-analysis-docs/CODEBASE_KNOWLEDGE.md#split-modules)
+for entry points and their helpers.
 
 - `RECIPES.md`: the training/serving settings that produced working
   results, each with its evidence and the look-alike failure. **Read it before
@@ -424,26 +424,31 @@ added; search for the name rather than trusting the number.
   a run used, not whether it worked (a 5e-6 runaway was copied from one on
   2026-09-13). `app/tests/test_recipes.py` refuses chains that train with an
   unlisted learning rate.
-- `app/app.py`: FastAPI app and startup/lifespan; wires the routers in via
-  19 `include_router` calls. The 353 `@router.` routes themselves live in
-  `app/routers/*.py`; shared state, the global GPU lock and background-task
-  orchestration live in `app/core.py`.
-- `app/routers/*.py`: the HTTP routes, grouped by feature (one module per
-  area: system, script, speaker_review, voices, ...). Add or change endpoints
-  here, not in `app.py`.
-- `app/core.py`: `process_state` (at or after line 683),
-  `NON_GPU_TASKS`/`GPU_TASKS` (at or after lines 727-729),
-  `check_global_gpu_lock`, and the background-task helpers.
-- `app/static/index.html` + `app/static/js/*.js`: the frontend: HTML markup
-  plus at least 46 loaded JS modules (no bundler).
-- `app/generate_script.py` / `app/review_script.py`: LLM annotation and
-  review passes (single-book and batch variants).
-- `app/generate_personas.py`, `app/find_nicknames.py`: LLM-driven persona/
-  voice suggestions and speaker-alias detection.
-- `app/tts.py`: `TTSEngine` (local Qwen3-TTS or external Gradio server) plus
-  audio-combining/timeline helpers.
-- `app/project.py`: assembles generated chunks into exports (Audacity
-  projects, M4B) on top of `tts.py`.
+- `app/app.py` creates the FastAPI app and registers 19 routers. The 364
+  route decorators span 29 modules in `app/routers/`. Add endpoints there.
+  `script.py` includes six `ruijerd_script_*.py` routers. `editor.py` defines
+  chunk routes and includes five `ariel_*.py` routers.
+- `app/core.py` owns `process_state`, task claims, and the GPU lock.
+  `app/perugius_*.py` handles helpers such as ETA parsing and review formatting.
+- `app/static/index.html` sets the load order for the classic scripts.
+  `app-core.js` precedes `app-eris-*.js`. The `app-kishirika-*.js` scripts
+  load before `app-workbench.js`.
+- `app/three_pass_generate.py` coordinates `app/sylphiette_*.py`. See
+  `app/pass_quality.py` and `app/roxy_*.py` for quality checks, and
+  `app/dialogue_spans.py` and `app/aisha_*.py` for dialogue conventions.
+- `app/generate_script.py` imports `app/badigadi_*.py` for model calls,
+  source chunks, JSON repair, and artifacts. `app/review_script.py` uses
+  `app/cliff_*.py` for source order, speaker deduplication, and checkpoints.
+- `app/generate_personas.py` and `app/elinalise_*.py` handle personas.
+  `app/find_nicknames.py` detects aliases.
+- `app/tts.py` defines `TTSEngine` and audio timeline helpers.
+  `app/project.py` owns rendering and exports. `app/orsted_*.py` groups
+  chunks, identifies chapter headings, and plans chapter exports.
+- `app/book_state_transaction.py` uses `app/ghislaine_*.py` for file
+  identity, journals, exchanges, cleanup, and recovery.
+- `alexandria_preparer_rocm_compatible.py` imports `zanoba_*.py`.
+  `alexandria_alignment.py` imports `nanahoshi_*.py`. Both groups live
+  at the repository root.
 - `app/train_lora.py`: single-dataset LoRA training (UI Training tab).
 - `app/utils.py`: shared helpers: `atomic_json_write`, `safe_load_json`,
   `file_lock`, `secure_filename`.
@@ -457,7 +462,7 @@ added; search for the name rather than trusting the number.
 
 ### On-disk data (relative to project root)
 - `annotated_script.json` / `voice_config.json`: the "active" book and its
-  voice assignments (`SCRIPT_PATH` / `VOICE_CONFIG_PATH` in `app.py`).
+  voice assignments (`SCRIPT_PATH` / `VOICE_CONFIG_PATH` in `app/core.py`).
 - `scripts/{name}.json` + `scripts/{name}.voice_config.json`: saved-book
   library (`SCRIPTS_DIR`), managed via `/api/scripts/*`.
 - `voice_library.json`: reusable "casts" (character-to-voice mappings) applied
@@ -468,21 +473,21 @@ added; search for the name rather than trusting the number.
 ### Concurrency model: `process_state` + GPU lock
 Every long-running task (script gen, review, persona, audio, LoRA training,
 dataset gen/builder, preparer, voicelab, nicknames, ...) has an entry in
-`process_state` (`app/core.py`, at or after line 683) tracking
+`process_state` (`app/core.py`) tracking
 `running`/`logs`/`cancel`/`paused`/etc. New background tasks must register
 there and call `check_global_gpu_lock(name, *, cpu_only=False, llm_on_gpu=None)`
-(`app/core.py`, at or after line 847) before starting GPU/LLM work. It
+(`app/core.py`) before starting GPU/LLM work. It
 raises a 400 (it does not return a value) after two distinct admission checks:
 
 - **Same task:** reject if the task being started is already running
   (`error.task.already_running`). "Running" includes an owned claim in the
   pending/started/cleanup_failed phase, not just a `running` flag.
 - **Cross task:** reject if any task returned by `gpu_lock_conflicts`
-  (`app/core.py`, at or after line 784) is running (`error.task.gpu_busy`).
+  (`app/core.py`) is running (`error.task.gpu_busy`).
 
 `gpu_lock_conflicts` returns an empty set (no cross-task conflicts) when the
 new task passes `cpu_only=True` or is one of the six CPU-only members of
-`NON_GPU_TASKS` (`app/core.py`, at or after line 727): `audacity_export`,
+`NON_GPU_TASKS` (`app/core.py`): `audacity_export`,
 `m4b_export`, `drift_check`, `outlier_check`, `chapter_export`,
 `readalong_sidecar`. The same-task check still applies to those tasks. Otherwise
 the candidates are the other members of `GPU_TASKS` (all `process_state` keys
@@ -498,9 +503,9 @@ Which candidates actually conflict depends on LLM placement.
 endpoint is local, and treats a config-read failure as on-GPU (conservative).
 
 - **On this GPU:** every remaining candidate conflicts, giving the full VRAM lock.
-- **Off this GPU:** the classes split. `LLM_TASKS` (`app/core.py`, at or after
-  line 734: `speaker_review`, `report_explanation`, `script`, `batch_script`,
-  `review`, `batch_review`, `persona`, `voices`, `nicknames`, `cast_list`)
+- **Off this GPU:** the classes split. `LLM_TASKS` in `app/core.py` include
+  `speaker_review`, `report_explanation`, `script`, `batch_script`,
+  `review`, `batch_review`, `persona`, `voices`, `nicknames`, `cast_list`. They
   conflict only with each other for the endpoint; every other GPU task
   conflicts only with non-LLM tasks for the card. A hosted-API or CPU-served
   LLM can therefore annotate while the card renders audio, and an audio job
@@ -511,8 +516,9 @@ The Designer manifest lock (`file_lock(DESIGNED_VOICES_MANIFEST)`) comes before
 both: the clip-file sweep takes the book, library and saved-book locks under it,
 so never take the manifest lock while holding a book lock
 (`test_the_manifest_lock_is_never_taken_under_a_book_lock`).
-`start_script_generation` holds `ensure_book_state(DATA_DIR)` across its
-`reserve_background_task("script")` claim, so any path that needs both must
+`start_script_generation` in `app/routers/ruijerd_script_generation.py`
+holds `ensure_book_state(DATA_DIR)` across its
+`reserve_background_task("script", defer_process_state=True)` claim, so any path that needs both must
 take the book journal first. Chunk edits do this in `editor._apply_chunk_edit`;
 their per-row operations re-enter the already-held admission through
 `book_state_transaction.reuse_book_state` rather than taking the journal again
@@ -566,11 +572,11 @@ section is about *launcher* script runs: `install.js`/`start.js`). These are
 the app's own runtime logs, for review/script-gen/concurrency issues:
 
 - `logs/api/*-latest.log`: per-task logs (`batch_review-latest.log`,
-  `llm_test_*.log`, `llm_optimize_*.log`, ...) written by app.py's background
-  tasks. Check these first.
+  `llm_test_*.log`, `llm_optimize_*.log`, ...) written by the background
+  task helpers in `app/core.py`. Check these first.
 - `logs/review_responses.log` (+ `.bak` rotation): every LLM request/response
   for review and script generation, written by `call_llm_for_entries` in
-  `generate_script.py`: `finish_reason`, token counts, and elapsed time
+  `app/badigadi_llm.py`: `finish_reason`, token counts, and elapsed time
   (`took Xs`). `find_nicknames.py`'s chunk loop logs its own timing the same
   way.
 - Live job, no file reads needed: `GET /api/status/eta` (generic progress/ETA
