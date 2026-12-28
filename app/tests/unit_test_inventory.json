@@ -13629,6 +13629,14 @@
     , "tests.test_issue_3958_damaged_export_record.WorkspaceTests.test_every_language_and_its_guide_say_the_same_steps"
     , "tests.test_issue_3958_damaged_export_record.WorkspaceTests.test_the_page_names_the_record_and_the_next_step"
   ]
+  , "test_issue_4329_carried_straight_closer": [
+    "tests.test_issue_4329_carried_straight_closer.CarriedStraightCloserTests.test_a_closer_needs_no_second_pair_and_cannot_borrow_one_in_the_next_paragraph"
+    , "tests.test_issue_4329_carried_straight_closer.CarriedStraightCloserTests.test_a_repeated_opener_keeps_the_turn_with_or_without_inner_spaces"
+    , "tests.test_issue_4329_carried_straight_closer.CarriedStraightCloserTests.test_a_spaced_closer_can_touch_a_tag_or_precede_a_measurement"
+    , "tests.test_issue_4329_carried_straight_closer.CarriedStraightCloserTests.test_an_immediate_closer_leaves_the_sign_narrated_and_the_answer_spoken"
+    , "tests.test_issue_4329_carried_straight_closer.CarriedStraightCloserTests.test_explicit_labels_can_introduce_a_pause_and_colonless_labels_can_introduce_words"
+    , "tests.test_issue_4329_carried_straight_closer.CarriedStraightCloserTests.test_the_next_opener_can_start_a_turn_that_ends_in_another_chunk"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
@@ -19110,6 +19118,10 @@
     , "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_literal_keys_counts_no_auto_generation_and_explicit_shared_save"
     , "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_multiline_native_value_normalization_preserves_unedited_raw_rules"
     , "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_replacement_audition_sends_original_and_draft_rule_together"
+  ]
+  , "test_property_4329_carried_straight_closer": [
+    "tests.test_property_4329_carried_straight_closer.CarriedStraightCloserProperties.test_a_cut_before_the_closer_preserves_the_roles_of_later_pairs"
+    , "tests.test_property_4329_carried_straight_closer.CarriedStraightCloserProperties.test_punctuation_alone_cannot_turn_the_word_before_it_into_a_name"
   ]
   , "test_property_alignment_dos": [
     "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_bounded_entity_damage_matches_recursive_reference"

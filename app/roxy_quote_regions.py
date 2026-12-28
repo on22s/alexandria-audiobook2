@@ -512,6 +512,23 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         at = bisect.bisect_right(positions, index)
         return [pos for pos in positions[at:at + count] if pos < end]
 
+    def is_straight_reopening(index, mark):
+        if not _is_paragraph_continuation_opener(text, index):
+            return False
+        if outer_opener is not None or initial_outer_opener not in (None, mark):
+            return True
+        # A cut can put the carried closer at the start of the chunk (#4329).
+        if _is_straight_opener_shaped(text, index):
+            return True
+        # In a spaced pair like " Bonjour " the next mark has inner padding
+        # too. Leave later pairs intact if they already balance without this mark.
+        end = paragraph_end_after(index + 1)
+        following = [at for at in range(index + 1, end) if text[at] == mark and not _is_inch_mark(text, at, mark)]
+        if len(following) % 2 == 0 or not text[following[0] - 1].isspace():
+            return False
+        after = following[0] + 1
+        return after == len(text) or not text[after].isalnum() or _CJK_LETTER.match(text, after) is not None
+
     def is_settling_closer(index, mark):
         # Inside the chunk the walk already knows which marks only close.
         # At a cut, require the carried pair. Straight marks can also open
@@ -1208,7 +1225,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if depth == 0 and _is_metadata_paragraph(current):
                 saw_quote = True
                 continue
-            if depth and _is_paragraph_continuation_opener(text, index):
+            if depth and is_straight_reopening(index, char):
                 if depth == 1 and outer_continuations is not None:
                     outer_continuations.append(index)
                 saw_quote = True
@@ -1650,10 +1667,12 @@ def _get_post_carry_reading(text, analysis, carried_until, reopenings, auto_quot
         # -1 is the existing cut opener. A paragraph that repeats the
         # opening mark has a real opener in this chunk instead (#3215).
         start = len(text) - len(text.lstrip())
+        bare_closer = start == carried_until and opener in _SELF_PAIRED and text[start] == opener
         if not (start < carried_until and text[start] == opener):
             start = -1
-        if not any(char.isalnum() for char in text[start + 1:carried_until]):
-            # A paused quotation has no words to settle; keep its own reading.
+        if not bare_closer and not any(char.isalnum() for char in text[start + 1:carried_until]):
+            # Keep a pause's own reading. A bare closer ends the previous
+            # chunk's speech without a pause or a spoken row here (#4329).
             return analysis
         prefix = [(start, carried_until, "SPOKEN")]
     if not restart and not any(a >= boundary for a, _, _ in analysis["outer_quote_pairs"]):

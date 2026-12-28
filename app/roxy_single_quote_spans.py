@@ -907,7 +907,8 @@ def _is_source_label(text, opener, close, name, raw, speech, previous_tail, next
     if text[opener] in "「『":
         return True
     if (speech[:1].islower() or close >= len(text) or text[close].isspace()
-            or not speech.endswith((".", "!", "?", "…", "—", "–", "--"))):
+            or not speech.endswith((".", "!", "?", "…", "—", "–", "--"))
+            or not any(char.isalnum() for char in speech)):
         return False
     word = _NEXT_LABEL_WORD.search(text, close + 1)
     if word:
