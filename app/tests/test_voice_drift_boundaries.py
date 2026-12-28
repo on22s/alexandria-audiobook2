@@ -13,6 +13,7 @@ import wave
 import voice_drift
 from project import ProjectManager
 from tests.test_support import can_symlink, get_deep_json_array
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
 
@@ -121,8 +122,8 @@ class VoiceDriftBoundaryTests(unittest.TestCase):
 
             with patch.dict(editor.process_state, drift_check=state), \
                  patch.object(core, 'DATA_DIR', tmp), \
-                 patch.object(editor, 'project_manager', manager), \
-                 patch.object(editor, 'load_app_config', return_value={}), \
+                 patch_family(get_editor_family(), 'project_manager', manager), \
+                 patch_family(get_editor_family(), 'load_app_config', return_value={}), \
                  patch.object(editor, '_load_voicelab_config', return_value={}), \
                  patch.object(voice_drift, 'get_speaker_model_python', return_value=sys.executable):
                 asyncio.run(invoke())
@@ -148,8 +149,8 @@ class VoiceDriftBoundaryTests(unittest.TestCase):
             try:
                 state['running'] = False
                 with patch.object(core, 'DATA_DIR', tmp), \
-                     patch.object(editor, 'project_manager', manager), \
-                     patch.object(editor, 'load_app_config', return_value={}), \
+                     patch_family(get_editor_family(), 'project_manager', manager), \
+                     patch_family(get_editor_family(), 'load_app_config', return_value={}), \
                      patch.object(editor, '_load_voicelab_config', return_value={}), \
                      patch.object(voice_drift, 'get_speaker_model_python', return_value=sys.executable), \
                      patch.object(voice_drift, 'check_voice_drift', side_effect=score):

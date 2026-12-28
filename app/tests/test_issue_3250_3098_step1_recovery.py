@@ -28,6 +28,9 @@ import ruijerd_script_recovery_admission
 import ruijerd_skip_source_check
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 from tests.three_pass_family import THREE_PASS_FAMILY
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
 
 
 PARA_A = (
@@ -2057,14 +2060,14 @@ class CliCompletionBoundaryTests(unittest.TestCase):
                     patch.object(gs, "ensure_ideal_settings",
                                  return_value=(False, {"context_length": 32768, "parallel": 1}, "fixture")), \
                     patch("llm_provider.make_llm_client", return_value=SimpleNamespace()), \
-                    patch.object(gs, "process_chunk_adaptively", return_value=(list(self.NEW_SCRIPT), False)), \
-                    patch.object(gs, "validate_chunk_quality", return_value={"passed": True}), \
+                    patch_family((badigadi_llm, generate_script), 'process_chunk_adaptively', return_value=(list(self.NEW_SCRIPT), False)), \
+                    patch_family((badigadi_llm, generate_script), 'validate_chunk_quality', return_value={"passed": True}), \
                     patch.object(gs, "build_final_generation_repair",
                                  return_value={"entries": list(self.NEW_SCRIPT), "unresolved": [], "changes": []}), \
                     patch.object(gs, "apply_dialogue_map",
                                  return_value={"entries": list(self.NEW_SCRIPT), "convention": None}), \
                     patch.object(gs, "passes_final_generation_gate", return_value=True), \
-                    patch.object(gs, "save_generation_quality_manifest", side_effect=patched_save_quality), \
+                    patch_family((badigadi_artifacts, generate_script), 'save_generation_quality_manifest', side_effect=patched_save_quality), \
                     patch.object(binding, "publish_active_cli_generation", side_effect=patched_publish), \
                     patch.object(gs, "clear_generation_checkpoint", side_effect=patched_clear_cp), \
                     patch.object(books, "apply_book_state_locked", side_effect=patched_apply), \

@@ -21,6 +21,8 @@ import core
 import generate_personas as gp
 from replaced_voice_lines import get_voice_card_entry
 from routers import voice_library as vl, voices as rv
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests.test_property_voice_workflow import ALTO, Book, CLONE, PRESET, RUNS, take_step, TENOR
 import tts
 import utils
@@ -43,10 +45,11 @@ KNOWN_PLACES = {
     ("elinalise_advanced_personas.py", "run_advanced_persona_generation"): (1, "asks whether the card that the shared lookup found is that of the name"),
     ("elinalise_voice_config.py", "save_generated_voice_config"): (1, "compares one card before, during and after the run"),
     ("voice_library.py", "_require_undamaged_voices"): (1, "a damaged card of another spelling does not stop a cast"),
-    ("voices.py", "build_single_voice_proposal"): (1, "refuses a damaged card that has the exact name"),
-    ("voices.py", "apply_updates"): (1, "asks whether the card that the shared lookup found is that of the name"),
+    ("rudeus_voice_save_preview.py", "build_single_voice_proposal"): (1, "refuses a damaged card that has the exact name"),
+    ("rudeus_voice_save_preview.py", "apply_updates"): (1, "asks whether the card that the shared lookup found is that of the name"),
     # Two functions have this name. One of the lines refuses to clear a damaged timeline that another spelling has.
-    ("voices.py", "update"): (6, "asks whether the card that the shared lookup found is that of the name"),
+    ("rudeus_voice_mutations.py", "update"): (4, "asks whether the card that the shared lookup found is that of the name"),
+    ("voices.py", "update"): (2, "asks whether the card that the shared lookup found is that of the name"),
 }
 
 
@@ -148,7 +151,7 @@ class ExactNameTripwireTests(unittest.TestCase):
         for home, name, wrap in ((voice_config_store, "read_voice_config", get_watched_reader), (utils, "safe_load_json", get_watched_reader),
                                  (gp, "get_book_snapshot", get_watched_snapshot)):
             real = getattr(home, name)
-            for module in [gp, rv] if home is gp else list(sys.modules.values()):
+            for module in [gp, *VOICE_ROUTE_MODULES] if home is gp else list(sys.modules.values()):
                 if (getattr(module, "__dict__", None) or {}).get(name) is real:
                     watched = patch.object(module, name, wrap(real))
                     watched.start()
@@ -160,8 +163,8 @@ class ExactNameTripwireTests(unittest.TestCase):
         count_lines, member = core._script_line_counts, {"name": "zoe", "config": ALTO}
         with tempfile.TemporaryDirectory(prefix="exact-name-") as folder, Book(folder, SPEAKERS, copy.deepcopy(VOICES)).patched() as book, \
                 patch.object(vl, "_script_line_counts", lambda path=None: count_lines(path or str(book.root / "annotated_script.json"))), \
-                patch.object(rv, "_script_line_counts", lambda: count_lines(str(book.root / "annotated_script.json"))), \
-                patch.object(rv, "_build_lora_candidates", return_value=[{**TENOR, "name": "Warm tenor"}]):
+                patch_family(VOICE_ROUTE_MODULES, "_script_line_counts", lambda: count_lines(str(book.root / "annotated_script.json"))), \
+                patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=[{**TENOR, "name": "Warm tenor"}]):
             book.write("chunks", book.finished)
             book.write("voice_library", {"favorites": [], "shared": {}, "casts": {"series": {"members": {"zoe": member}}}})
             yield book, book.open_page()

@@ -18,6 +18,7 @@ import ghislaine_book_workspace_cleanup
 import ghislaine_book_transaction_recovery
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class ScriptSelectionBindingTests(unittest.TestCase):
@@ -347,8 +348,8 @@ class ScriptSelectionBindingTests(unittest.TestCase):
             (root / 'annotated_script.json').write_bytes(b'old script')
             (root / 'chunks.json').write_bytes(b'old chunks')
             (root / 'state.json').write_text(json.dumps({'script_selection_pending':True}))
-            with patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
-                 patch.object(editor, 'DATA_DIR', str(root)), \
+            with patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+                 patch_family(get_editor_family(), 'DATA_DIR', str(root)), \
                  patch.object(editor.project_manager, 'load_chunks') as load:
                 with self.assertRaises(HTTPException) as refused:
                     editor._ensure_editor_chunks()

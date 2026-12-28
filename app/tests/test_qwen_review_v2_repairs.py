@@ -17,6 +17,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 from tests.frontend_source import build_frontend_js_dir
+from tests.refactor_patch_helpers import patch_target
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -361,7 +362,7 @@ class RouteRepairTests(_FixtureMixin):
                 path.write_text(json.dumps(rows), encoding="utf-8")
             return claim
         tasks = _CaptureTasks()
-        with patch.object(editor, "reserve_background_task", side_effect=reserve):
+        with patch_target(editor, "reserve_background_task", side_effect=reserve):
             with self.assertRaises(HTTPException) as caught:
                 editor._start_readaloud_epub(tasks, ReadaloudEpubRequest(timing_mode="chunk"))
         self.assertEqual(409, caught.exception.status_code)
@@ -396,8 +397,8 @@ class RouteRepairTests(_FixtureMixin):
             self.assertEqual(0, held, "GPU admission/model release must run outside the book lock")
             reservations.append(kwargs["cpu_only"])
             return real_reserve(*args, **kwargs)
-        with patch.object(editor, "ensure_book_state", book_lock), \
-                patch.object(editor, "reserve_background_task", side_effect=reserve), \
+        with patch_target(editor, "ensure_book_state", book_lock), \
+                patch_target(editor, "reserve_background_task", side_effect=reserve), \
                 patch.object(qr, "get_qwen_capability", return_value=capability), \
                 patch.object(core.project_manager, "ensure_idle_local_models_released", return_value=True):
             result = editor._start_readaloud_epub(_CaptureTasks(),
@@ -475,9 +476,9 @@ class RouteRepairTests(_FixtureMixin):
             attempts.append((name, claim_id))
             raise RuntimeError("registration boom")
         prior_bytes = pref.read_bytes()
-        with patch.object(editor, "register_claimed_background_task",
+        with patch_target(editor, "register_claimed_background_task",
                           side_effect=fake_register), \
-                patch.object(editor, "_restore_readaloud_timing_preference_bytes",
+                patch_target(editor, "_restore_readaloud_timing_preference_bytes",
                              side_effect=OSError("disk gone"), create=True):
             with self.assertRaises(Exception) as ctx:
                 editor._start_readaloud_epub(
@@ -594,7 +595,7 @@ class DownloadCurrencyTests(_FixtureMixin):
         def changed_capture(*a, **k):
             value = capture(*a, **k)
             return {"changed_publication": value} if changed else value
-        with patch.object(editor, "ensure_book_state", observed_lock), \
+        with patch_target(editor, "ensure_book_state", observed_lock), \
                 patch_family((readalong_export, talhand_retained_source), "get_retained_epub_candidate_path", observed_lookup), \
                 patch.object(publication_source, "get_publication_source_capture", changed_capture):
             with self.assertRaises(HTTPException) as caught:
@@ -681,7 +682,7 @@ class DownloadCurrencyTests(_FixtureMixin):
             chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
             chunks[0]["text"] = "An edited narration row."
             chunks_path.write_text(json.dumps(chunks), encoding="utf-8")
-        with patch.object(editor, "_require_readaloud_timing_current", side_effect=change_book) as probe:
+        with patch_target(editor, "_require_readaloud_timing_current", side_effect=change_book) as probe:
             with self.assertRaises(HTTPException) as caught:
                 editor._validated_epub_bytes()
         self.assertEqual(1, probe.call_count)
@@ -1596,7 +1597,7 @@ class StaleRollbackTests(_FixtureMixin):
                 pref.write_text(json.dumps(expected), encoding="utf-8")
             elif case == "newer-real-start":
                 core.release_gpu_task_claim(name, claim_id, pending_only=True)
-                with patch.object(editor, "register_claimed_background_task",
+                with patch_target(editor, "register_claimed_background_task",
                                   real_register):
                     response = editor._start_readaloud_epub(
                         _CaptureTasks(),
@@ -1606,9 +1607,9 @@ class StaleRollbackTests(_FixtureMixin):
             elif case == "preference-change-no-generation":
                 pref.write_text(json.dumps(expected), encoding="utf-8")
             raise RuntimeError("old registration fault")
-        with patch.object(editor, "_get_readalong_book_token",
+        with patch_target(editor, "_get_readalong_book_token",
                           side_effect=lambda: identity[0]), \
-                patch.object(editor, "register_claimed_background_task",
+                patch_target(editor, "register_claimed_background_task",
                              side_effect=registration):
             with self.assertRaises(Exception) as ctx:
                 editor._start_readaloud_epub(
@@ -1737,7 +1738,7 @@ class DeepSeekV3Tests(_FixtureMixin):
             finally:
                 if state["failing"] and not state["injected"]:
                     state["injected"] = True
-                    with patch.object(editor, "register_claimed_background_task",
+                    with patch_target(editor, "register_claimed_background_task",
                                       real_register):
                         resp = editor._start_readaloud_epub(
                             _CaptureTasks(),
@@ -1745,8 +1746,8 @@ class DeepSeekV3Tests(_FixtureMixin):
                                                  timing_language="German"))
                         state["new_claim"] = resp["claim_id"]
                         state["successor"] = pref.read_bytes()
-        with patch.object(editor, "ensure_book_state", side_effect=lock), \
-                patch.object(editor, "register_claimed_background_task",
+        with patch_target(editor, "ensure_book_state", side_effect=lock), \
+                patch_target(editor, "register_claimed_background_task",
                              side_effect=registration):
             with self.assertRaises(Exception):
                 editor._start_readaloud_epub(
@@ -3072,8 +3073,8 @@ class CommittedPreferenceBytesTests(_FixtureMixin):
                 raise OSError("mutable destination cannot be reopened")
             return real_read(path)
         tasks = _CaptureTasks()
-        with patch.object(editor, "_save_readaloud_timing_preference", side_effect=save), \
-                patch.object(editor, "_read_bounded_preference_bytes", side_effect=read):
+        with patch_target(editor, "_save_readaloud_timing_preference", side_effect=save), \
+                patch_target(editor, "_read_bounded_preference_bytes", side_effect=read):
             response = editor._start_readaloud_epub(tasks, ReadaloudEpubRequest(timing_mode="chunk"))
         self.assertTrue(saved)
         self.assertEqual("started", response["status"])

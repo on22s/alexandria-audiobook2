@@ -9,6 +9,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 
 
 class VoiceErrorContractTests(unittest.TestCase):
@@ -55,8 +57,8 @@ class VoiceErrorContractTests(unittest.TestCase):
 
     def test_missing_script_and_bad_request_keep_distinct_422_bodies(self):
         with tempfile.TemporaryDirectory() as root, TestClient(self.api) as client, \
-                patch.object(voices, "SCRIPT_PATH", str(Path(root) / "annotated_script.json")), \
-                patch.object(voices, "VOICE_CONFIG_PATH", str(Path(root) / "voice_config.json")):
+                patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(Path(root) / "annotated_script.json")), \
+                patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(Path(root) / "voice_config.json")):
             for path, response in (
                 ("/api/narrator/strategy", client.post("/api/narrator/strategy", json={"strategy": "global"})),
                 ("/api/voices/{speaker}/state_timeline", client.get("/api/voices/Ada/state_timeline")),

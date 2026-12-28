@@ -10,6 +10,8 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import dataset_builder as db, script as reports, scripts_library as library, voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from review_report import get_review_report_info
 from tests import test_dataset_builder_regressions as builder_tests
 from tests.refactor_patch_helpers import patch_family
@@ -70,7 +72,7 @@ class PersistenceTests(unittest.TestCase):
             with self.subTest(guarded=guarded),tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as stack:
                 root=Path(tmp);script=root/'annotated_script.json';script.write_text('[{"speaker":"ALICE","text":"Hello."}]');path=root/'voice_config.json'
                 original={'type':'custom','voice':'Ryan','alias_of':'BOB','ready':True,'versions':{'v1':{'voice':'Jenny'}},'candidates':[{'voice':'Ryan'}],'style_timeline':[{'from_index':0,'character_style':'old'}],'version_timeline':[{'from_index':0,'version_id':'v1'}]}
-                path.write_text(json.dumps({'ALICE':original}));stack.enter_context(patch.object(voices,'VOICE_CONFIG_PATH',str(path)));stack.enter_context(patch.object(voices,'SCRIPT_PATH',str(script)));app=FastAPI();app.include_router(voices.router);client=stack.enter_context(TestClient(app))
+                path.write_text(json.dumps({'ALICE':original}));stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'VOICE_CONFIG_PATH',str(path)));stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'SCRIPT_PATH',str(script)));app=FastAPI();app.include_router(voices.router);client=stack.enter_context(TestClient(app))
                 def save(changes):
                     if not guarded:
                         snapshot=client.get('/api/voice_config/snapshot').json()
@@ -84,7 +86,7 @@ class PersistenceTests(unittest.TestCase):
         for modern in (False,True):
             with self.subTest(modern=modern),tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as stack:
                 root=Path(tmp);script=root/'annotated_script.json';path=root/'voice_config.json';key='NARRATOR' if modern else 'Narrator';script.write_text(json.dumps([{('speaker' if modern else 'type'):key,'text':'Hello.'},{'speaker':'narrator','text':'distinct character'}]));original={key:{'voice':'Ryan'},'narrator':{'voice':'Jenny'}};path.write_text(json.dumps(original))
-                stack.enter_context(patch.object(voices,'SCRIPT_PATH',str(script)));stack.enter_context(patch.object(voices,'VOICE_CONFIG_PATH',str(path)));app=FastAPI();app.include_router(voices.router);client=stack.enter_context(TestClient(app))
+                stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'SCRIPT_PATH',str(script)));stack.enter_context(patch_family(VOICE_ROUTE_MODULES,'VOICE_CONFIG_PATH',str(path)));app=FastAPI();app.include_router(voices.router);client=stack.enter_context(TestClient(app))
                 response=client.post('/api/narrator/strategy',json={'strategy':'focus'});self.assertEqual(200,response.status_code,response.text);saved=json.loads(path.read_text());self.assertEqual('focus',saved[key]['narrator_strategy']);self.assertEqual(original['narrator'],saved['narrator'])
                 before=path.read_bytes();response=client.post('/api/narrator/strategy',json={'strategy':'global','book_token':'0'*64});self.assertEqual(409,response.status_code);self.assertEqual(before,path.read_bytes())
                 response=client.post('/api/narrator/preview',json={'strategy':'global'});self.assertEqual(200,response.status_code,response.text)

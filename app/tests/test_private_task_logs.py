@@ -26,6 +26,9 @@ from routers import editor
 from tests.test_readalong_qwen import _FixtureMixin, _CaptureTasks
 from tests.test_task_log_redaction import DIR_MARK, SENTENCE, make_root, run_task
 from validation_reporting import get_text_fingerprint
+import badigadi_artifacts
+import badigadi_llm
+from tests.refactor_patch_helpers import patch_family
 
 
 class EditorLogs(_FixtureMixin):
@@ -74,7 +77,7 @@ class ValidationLogs(unittest.TestCase):
         verdicts = iter([{'passed': False, 'findings': findings}, {'passed': True, 'findings': []}])
         output = io.StringIO()
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(output), \
-             patch.object(generate_script, 'get_response_log_path', return_value=str(Path(tmp, 'debug.log'))):
+             patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, 'debug.log'))):
             generate_script.call_llm_for_entries(
                 client, 'fixture', 'system', 'user', generate_script.LLMGenParams(), 'fixture.log', 'TEST',
                 max_retries=1, validate_entries=lambda _: next(verdicts))

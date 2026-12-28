@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 import runtime_estimate
 from project import ProjectManager
 from routers import editor
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class BookRuntimeEstimateTests(unittest.TestCase):
@@ -149,8 +150,7 @@ class AudioEstimateEndpointTests(unittest.TestCase):
                       for name in ('state.json', 'config.json', 'chunks.json')}
             api = FastAPI()
             api.include_router(editor.router)
-            with patch.object(editor, 'project_manager', manager), patch.object(
-                    editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), patch.object(
+            with patch_family(get_editor_family(), 'project_manager', manager), patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), patch.object(
                     manager, '_load_pause_defaults', wraps=manager._load_pause_defaults) as load, patch.object(
                     manager, 'save_chunks', side_effect=AssertionError('estimate wrote chunks')), patch.object(
                     manager, 'get_engine', side_effect=AssertionError('estimate requested inference')), TestClient(api) as client:
@@ -186,8 +186,7 @@ class AudioEstimateEndpointTests(unittest.TestCase):
             ])
             api = FastAPI()
             api.include_router(editor.router)
-            with patch.object(editor, 'project_manager', project_manager), patch.object(
-                    editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), TestClient(api) as client:
+            with patch_family(get_editor_family(), 'project_manager', project_manager), patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), TestClient(api) as client:
                 response = client.get('/api/audio/estimate')
             self.assertEqual(response.status_code, 200)
             estimate = response.json()

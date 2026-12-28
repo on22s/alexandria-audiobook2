@@ -17,6 +17,9 @@ import three_pass_generate as tp
 from response_codecs import get_codec
 from tests.refactor_patch_helpers import patch_family
 from tests.three_pass_family import THREE_PASS_FAMILY
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
 
 SOURCE = '“Yes,” said Alice.'
 FROZEN = [{'type': 'SPOKEN', 'text': 'Yes,', 'uid': 'quote'},
@@ -43,7 +46,7 @@ class ExactShiftTests(unittest.TestCase):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-        stack.enter_context(patch.object(gs, 'get_response_log_path', side_effect=lambda n: str(self.path/n)))
+        stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda n: str(self.path/n)))
         stack.enter_context(patch.object(gs.time, 'sleep'))
         stack.enter_context(patch.dict(os.environ, {'JUDGE_WHY_PATH': str(self.path/'why.jsonl')}))
     def batch(self, replies=None, **kw):

@@ -3,6 +3,7 @@ import asyncio
 import os
 import sys
 import tempfile
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 import unittest
 import zipfile
 from pathlib import Path
@@ -83,9 +84,9 @@ class ExportProgressTests(unittest.TestCase):
 class ExportZipRouteTests(unittest.TestCase):
     def test_404_when_nothing_exported(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with patch.multiple(editor_module, DATA_DIR=tmp,
-                                AUDIOBOOK_PATH=os.path.join(tmp, "a.mp3"),
-                                M4B_PATH=os.path.join(tmp, "b.m4b")):
+            with patch_family(get_editor_family(), 'DATA_DIR', tmp), \
+                    patch_family(get_editor_family(), 'AUDIOBOOK_PATH', os.path.join(tmp, "a.mp3")), \
+                    patch_family(get_editor_family(), 'M4B_PATH', os.path.join(tmp, "b.m4b")):
                 with self.assertRaises(HTTPException) as ctx:
                     asyncio.run(editor_module.export_zip())
         self.assertEqual(404, ctx.exception.status_code)
@@ -95,8 +96,9 @@ class ExportZipRouteTests(unittest.TestCase):
             mp3 = os.path.join(tmp, "a.mp3")
             with open(mp3, "wb") as fh:
                 fh.write(b"MP3BYTES")
-            with patch.multiple(editor_module, DATA_DIR=tmp, AUDIOBOOK_PATH=mp3,
-                                M4B_PATH=os.path.join(tmp, "b.m4b")):
+            with patch_family(get_editor_family(), 'DATA_DIR', tmp), \
+                    patch_family(get_editor_family(), 'AUDIOBOOK_PATH', mp3), \
+                    patch_family(get_editor_family(), 'M4B_PATH', os.path.join(tmp, "b.m4b")):
                 resp = asyncio.run(editor_module.export_zip())
             with zipfile.ZipFile(resp.path) as zf:
                 self.assertEqual(["audiobook.mp3"], zf.namelist())

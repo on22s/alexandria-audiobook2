@@ -30,6 +30,8 @@ alexandria_preparer_rocm_compatible.py	BLE001	aa853fe32f7c5bd5	main - Best-effor
 alexandria_preparer_rocm_compatible.py	BLE001	69f23f928885427b 52ced1c712b95f63 87c73eac739b4bf7	main - Boundary reports failure or records an unavailable result.
 alexandria_preparer_rocm_compatible.py	BLE001	9db21293b1927180	validate_inputs - Boundary reports failure or records an unavailable result.
 alexandria_preparer_rocm_compatible.py	S110	7c4a99582b096ae4	main - Best-effort cleanup preserves the primary outcome.
+app/ariel_editor_views.py	B905	9a2dfb41330830e6	Preserve zip truncation until input lengths are checked.
+app/ariel_editor_views.py	BLE001	0b8e788f21496b6c	get_chunk_audio_durations - Unreadable audio increments a counter.
 app/attribution_adapter.py	B904	e7c9fca851464d6c 3591c5a482033771	Preserve exception chains and existing error reporting.
 app/attribution_prompt_variants.py	B905	7fd606fd3261397d 97f2c8d41d2c75c4 3b210f82c520efbc	Preserve zip truncation until input lengths are checked.
 app/attribution_prompt_variants.py	BLE001	013c84685fc6df3f	rolling_summary - Summary failure warns and keeps the previous context.
@@ -52,6 +54,7 @@ app/audiobookshelf_delivery.py	BLE001	aa853fe32f7c5bd5	get_library_items - Best-
 app/audiobookshelf_delivery.py	BLE001	023dca4ab2cd0597	send_preview - Boundary reports failure or records an unavailable result.
 app/audiobookshelf_delivery.py	S110	60b4d6709741accf 60b4d6709741accf 60b4d6709741accf 60b4d6709741accf 60b4d6709741accf	_download_candidate_digest, _fetch_item_detail, _post_snapshot, _read_json_limited, get_libraries - Best-effort cleanup preserves the primary outcome.
 app/audiobookshelf_delivery.py	S110	7c4a99582b096ae4	get_library_items - Best-effort cleanup preserves the primary outcome.
+app/badigadi_llm.py	BLE001	486fd77cfb053a57	call_llm_for_entries - Boundary reports failure or records an unavailable result.
 app/benchmark_runner.py	B905	a36eaa5868d83685 a36eaa5868d83685	Preserve zip truncation until input lengths are checked.
 app/benchmark_runner.py	BLE001	4c12f35b2130f7df 4c12f35b2130f7df	_measure_llm_network_rtt, _rtt_probe_seconds - Optional network measurement uses a missing value.
 app/benchmark_worker_protocol.py	BLE001	22a825fcbe4edb5e	emit_benchmark_worker_result - Boundary reports failure or records an unavailable result.
@@ -371,7 +374,6 @@ app/geese_export_journals.py	B904	d3cd3b508ff30ba9	Preserve exception chains and
 app/geese_export_publish.py	BLE001	daaa6f3b0f718c87	publish_export_with_receipt - Recovery failure leaves publication unconfirmed.
 app/generate_personas.py	B023	7799b4b0a5b6d607	Keep loop closure binding pending a lifetime review.
 app/generate_personas.py	BLE001	4368118ab38e94dd	main - Boundary reports failure or records an unavailable result.
-app/generate_script.py	BLE001	486fd77cfb053a57	call_llm_for_entries - Boundary reports failure or records an unavailable result.
 app/generate_script.py	BLE001	f290e101b0b08ab5 4dd4dd674aa66c21	main - Boundary reports failure or records an unavailable result.
 app/ghislaine_book_exchange.py	BLE001	f986ec2b8a0bd440	holds - Failure denies a match or access.
 app/ghislaine_book_path_identity.py	B905	d7f71d84e2f75389 80c442860bb89490 80c442860bb89490	Preserve zip truncation until input lengths are checked.
@@ -450,16 +452,17 @@ app/review_startup.py	BLE001	ce7b5fbb007a45fb	record_run_event - Boundary report
 app/review_startup.py	BLE001	875093350375a6fe	record_run_info - Boundary reports failure or records an unavailable result.
 app/review_startup.py	BLE001	6fdf71537e0c0dbd	report_diagnostic_sink_failure - Last-resort diagnostic output must not mask the primary error.
 app/review_startup.py	S110	e62582b9a556fb71	report_diagnostic_sink_failure - Last-resort diagnostic output must not mask the primary error.
+app/routers/ariel_batch_audio.py	B008	a3290e0b5b597a3c	Preserve definition-time initialization.
+app/routers/ariel_batch_audio.py	BLE001	2e2a0ec2a792a87b 2e2a0ec2a792a87b	task - Boundary reports failure or records an unavailable result.
+app/routers/ariel_exports.py	BLE001	389c651b2bc941f9	task - Boundary reports failure or records an unavailable result.
+app/routers/ariel_readalong.py	BLE001	6f86b8fe43133793	_start_readaloud_epub - Boundary reports failure or records an unavailable result.
+app/routers/ariel_reports.py	B904	3150d99fa7a9dc2e	Preserve exception chains and existing error reporting.
+app/routers/ariel_reports.py	BLE001	138ed049fcfaa897	task - Boundary reports failure or records an unavailable result.
 app/routers/character_roster.py	B905	bb3084b67c09f0f0	Preserve zip truncation until input lengths are checked.
 app/routers/dataset_builder.py	B007	8d751c7b573d33fc	Retain the existing loop unpacking.
 app/routers/dataset_builder.py	BLE001	85cf5c2e644d006f 266a48a8986ec5c3	task - Boundary reports failure or records an unavailable result.
-app/routers/editor.py	B008	a3290e0b5b597a3c	Preserve definition-time initialization.
-app/routers/editor.py	B904	3150d99fa7a9dc2e	Preserve exception chains and existing error reporting.
-app/routers/editor.py	B905	9a2dfb41330830e6	Preserve zip truncation until input lengths are checked.
-app/routers/editor.py	BLE001	6f86b8fe43133793	_start_readaloud_epub - Boundary reports failure or records an unavailable result.
-app/routers/editor.py	BLE001	0b8e788f21496b6c	get_chunk_audio_durations - Unreadable audio increments a counter.
 app/routers/editor.py	BLE001	30616ad1f79b0dc5	run - Boundary reports failure or records an unavailable result.
-app/routers/editor.py	BLE001	53a5a595a002bb0c ea9fbccecd029222 e53c7964a84de64b 389c651b2bc941f9 138ed049fcfaa897 2e2a0ec2a792a87b 2e2a0ec2a792a87b	task - Boundary reports failure or records an unavailable result.
+app/routers/editor.py	BLE001	53a5a595a002bb0c ea9fbccecd029222 e53c7964a84de64b	task - Boundary reports failure or records an unavailable result.
 app/routers/lora.py	B008	318bad1856e97728	Preserve definition-time initialization.
 app/routers/lora.py	BLE001	f827a6526d6ec2bf	on_training_complete - Boundary reports failure or records an unavailable result.
 app/routers/preparer.py	B008	0b6cf3e2ffa9758b ca21fe10151829bd 1689d3f742f49de5	Preserve definition-time initialization.
@@ -492,16 +495,19 @@ app/routers/voicelab.py	BLE001	f2f6f0a315930ca4	_run - Boundary reports failure 
 app/routers/voicelab.py	BLE001	518118b293c03a97	_safe_config_summary - Boundary reports failure or records an unavailable result.
 app/routers/voicelab.py	BLE001	5bfab2a81ea2a37c	voicelab_get_config - Boundary reports failure or records an unavailable result.
 app/routers/voices.py	B008	09892cae154daddf 9445415e647f2f54 adf3ba6e6960f0cb 42ecf56d770d0f92	Preserve definition-time initialization.
-app/routers/voices.py	B904	48df764f5376bdb1 787eb6ba30a763c6	Preserve exception chains and existing error reporting.
-app/routers/voices.py	B905	701ced25509c75e0 5de46770540a48a8 684ac796f06e5b1f 64a0d593c539e82d 7afb094d3acb4e69 38f77189f90dd7cf	Preserve zip truncation until input lengths are checked.
-app/routers/voices.py	BLE001	5f28a8d4cd6d4a01	_is_catalogued_clip_file - Boundary reports failure or records an unavailable result.
-app/routers/voices.py	BLE001	8672322cca245c99	_suggest_voices_impl - Boundary reports failure or records an unavailable result.
+app/routers/voices.py	B905	5de46770540a48a8 684ac796f06e5b1f	Preserve zip truncation until input lengths are checked.
 app/roxy_auto_quote_roles.py	B007	55b0d674d3464348	Retain the existing loop unpacking.
 app/roxy_auto_quote_roles.py	B905	8c825cf939de1f7e 8a9679e4f09011dc 6a2c0855012dcda1	Preserve zip truncation until input lengths are checked.
 app/roxy_checkpoint_prefix.py	B905	e4cc6028a4809bd4 1487bdd6744d0360	Preserve zip truncation until input lengths are checked.
 app/roxy_quote_region_match.py	BLE001	957e53ef20d178ca	_quote_region_findings - Boundary reports failure or records an unavailable result.
 app/roxy_quote_regions.py	B905	3af0365bdbf5549c	Preserve zip truncation until input lengths are checked.
 app/roxy_single_quote_spans.py	B007	c3e05204644d8b9f	Retain the existing loop unpacking.
+app/rudeus_voice_delivery.py	BLE001	5f28a8d4cd6d4a01	_is_catalogued_clip_file - Boundary reports failure or records an unavailable result.
+app/rudeus_voice_mutations.py	B905	701ced25509c75e0	Preserve zip truncation until input lengths are checked.
+app/rudeus_voice_save_preview.py	B904	48df764f5376bdb1	Preserve exception chains and existing error reporting.
+app/rudeus_voice_suggest.py	B904	787eb6ba30a763c6	Preserve exception chains and existing error reporting.
+app/rudeus_voice_suggest.py	BLE001	8672322cca245c99	_suggest_voices_impl - Boundary reports failure or records an unavailable result.
+app/rudeus_voice_timeline.py	B905	64a0d593c539e82d 7afb094d3acb4e69 38f77189f90dd7cf	Preserve zip truncation until input lengths are checked.
 app/ruijerd_batch_script_jobs.py	BLE001	398d87d494131e3f	get_three_pass_admission_context - Admission has a context-size fallback. Review a zero estimate.
 app/ruijerd_script_recovery_admission.py	B905	e9ccb47910e7ad42 5ddd381e3070cd57 5c40deca104e9e63	Preserve zip truncation until input lengths are checked.
 app/ruijerd_skip_source_check.py	B905	00f225449d26e0e5	Preserve zip truncation until input lengths are checked.

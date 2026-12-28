@@ -12,6 +12,10 @@ from openai import OpenAI
 import generate_script as gs
 from llm_provider import ConfiguredOpenAI, FailoverClient
 import three_pass_generate as tp
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class DispatchLimitsTests(unittest.TestCase):
@@ -35,8 +39,7 @@ class DispatchLimitsTests(unittest.TestCase):
     def quiet_logs(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        return patch.object(gs, 'get_response_log_path',
-                            side_effect=lambda name: str(Path(tmp.name) / name))
+        return patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp.name) / name))
 
     def test_blank_profile_limits_cannot_override_runtime_task_budget(self):
         for persona in (False, True):

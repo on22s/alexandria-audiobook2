@@ -15,7 +15,10 @@ from contextlib import redirect_stdout
 import httpx2
 from openai import OpenAI
 
+import badigadi_artifacts
+import badigadi_llm
 import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class _Response:
@@ -60,13 +63,24 @@ class DeterministicRetryTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self._prev = os.environ.get("ALEXANDRIA_RUN_ID")
         os.environ["ALEXANDRIA_RUN_ID"] = "unittest_retry"
-        self._orig = generate_script.get_response_log_path
-        generate_script.get_response_log_path = (
-            lambda name: os.path.join(self._tmp.name, name or "test.log"))
+        self._orig = (
+            generate_script.get_response_log_path,
+            badigadi_artifacts.get_response_log_path,
+            badigadi_llm.get_response_log_path,
+        )
+        def fake_path(name):
+            return os.path.join(self._tmp.name, name or "test.log")
+        generate_script.get_response_log_path = fake_path
+        badigadi_artifacts.get_response_log_path = fake_path
+        badigadi_llm.get_response_log_path = fake_path
         self.addCleanup(self._restore)
 
     def _restore(self):
-        generate_script.get_response_log_path = self._orig
+        (
+            generate_script.get_response_log_path,
+            badigadi_artifacts.get_response_log_path,
+            badigadi_llm.get_response_log_path,
+        ) = self._orig
         if self._prev is None:
             os.environ.pop("ALEXANDRIA_RUN_ID", None)
         else:
@@ -872,8 +886,8 @@ class RetryHistoryProviderSwitchTest(unittest.TestCase):
             temperature=0.0, max_tokens=256, api_retry_limit=0,
             retry_initial_delay_seconds=0, on_api_exhaustion="pause")
         attempts = []
-        with patch.object(generate_script, "pause_for_operator", side_effect=pause), \
-                patch.object(generate_script, "call_llm_for_entries", side_effect=capture):
+        with patch_family((badigadi_llm, generate_script), 'pause_for_operator', side_effect=pause), \
+                patch_family((badigadi_llm, generate_script), 'call_llm_for_entries', side_effect=capture):
             result = self._call(client, params, attempts)
         self.assertEqual(json.loads(self.GOOD), result)
         return bodies, attempts

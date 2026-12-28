@@ -516,8 +516,10 @@ class PersonaSaveTests(FinishedBookCase):
     def test_it_takes_the_locks_in_the_order_of_a_page_save(self):
         taken, held = [], []
 
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         def watch(owner, name, label=None):
-            real = getattr(owner, name)
+            real = next(getattr(m, name) for m in owner if name in vars(m)) if isinstance(owner, tuple) else getattr(owner, name)
 
             @contextlib.contextmanager
             def lock(path, *args, **options):
@@ -529,7 +531,7 @@ class PersonaSaveTests(FinishedBookCase):
                         yield value
                     finally:
                         held.remove(lock_name)
-            return patch.object(owner, name, lock)
+            return patch_family(owner, name, lock) if isinstance(owner, tuple) else patch.object(owner, name, lock)
 
         real_reset = ProjectManager._apply_voice_timeline_audio_invalidation_locked
 
@@ -538,7 +540,7 @@ class PersonaSaveTests(FinishedBookCase):
             return real_reset(*args, **options)
 
         with watch(book_state_transaction, "book_operator_locked", "book"), watch(replaced_voice_lines, "file_lock"), \
-                watch(elinalise_voice_config, "file_lock"), watch(voices, "file_lock"), watch(voice_config_store, "file_lock"), \
+                watch(elinalise_voice_config, "file_lock"), watch(VOICE_ROUTE_MODULES, "file_lock"), watch(voice_config_store, "file_lock"), \
                 patch.object(ProjectManager, "_apply_voice_timeline_audio_invalidation_locked", reset):
             self.save_page({"BOB": {"voice-select": "Serena"}})
             page = taken[-4:]

@@ -15,6 +15,7 @@ from routers import editor
 from tests.test_chunk_lock_journal_safety import editor_http_fixture
 import ghislaine_book_transaction_recovery
 from tests.refactor_patch_helpers import patch_family
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class SecErr2Tests(unittest.TestCase):
@@ -70,7 +71,7 @@ class SecErr2Tests(unittest.TestCase):
             )
 
             for label, key, detail, mod, attr, leaked_path in cases:
-                with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
+                with patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(mp3)), \
                         patch.object(readalong_export, "get_validated_epub_receipt", return_value=receipt), \
                         patch.object(epub_readaloud, "validate_epub_readaloud"), \
                         patch.object(readalong_sidecar, "get_audio_file_sha256",
@@ -186,8 +187,8 @@ class SecErr2Tests(unittest.TestCase):
                 ("GET /api/readaloud_epub/audio", lambda c: c.get("/api/readaloud_epub/audio")),
             )
 
-            with patch.object(editor, "AUDIOBOOK_PATH", str(mp3)), \
-                    patch.object(editor, "M4B_PATH", str(m4b)), \
+            with patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(mp3)), \
+                    patch_family(get_editor_family(), "M4B_PATH", str(m4b)), \
                     patch.object(books, "recover_book_state_locked", wraps=books.recover_book_state_locked) as recover, \
                     TestClient(app, raise_server_exceptions=False) as client:
                 damaged = b"{malformed"

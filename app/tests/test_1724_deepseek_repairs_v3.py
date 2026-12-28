@@ -15,6 +15,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from voice_config_store import get_voice_config_revision
 from book_state_transaction import ensure_book_state, get_book_snapshot, get_book_snapshot_token
 
@@ -40,8 +42,8 @@ class DeepSeekRepairsV3BackendTests(unittest.TestCase):
         path.write_text(json.dumps(voice_config), encoding='utf-8')
         (root / 'state.json').write_text(
             '{"active_book_id":"book","book_generation":"one"}', encoding='utf-8')
-        stack.enter_context(patch.object(voices, 'VOICE_CONFIG_PATH', str(path)))
-        stack.enter_context(patch.object(voices, 'SCRIPT_PATH', str(script)))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(path)))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)))
         app = FastAPI()
         app.include_router(voices.router)
         client = stack.enter_context(TestClient(app, raise_server_exceptions=False))
@@ -290,8 +292,8 @@ class DeepSeekRepairsV3BackendTests(unittest.TestCase):
                            'adapter_path': 'builtin_lora/a1',
                            'adapter_generation_sha256': PIN}})
             stack.enter_context(patch.object(core, 'DATA_DIR', str(root)))
-            with patch.object(voices, '_script_line_counts', return_value={'ALICE': 1}), \
-                    patch.object(voices, '_build_lora_candidates', return_value=[
+            with patch_family(VOICE_ROUTE_MODULES, '_script_line_counts', return_value={'ALICE': 1}), \
+                    patch_family(VOICE_ROUTE_MODULES, '_build_lora_candidates', return_value=[
                         {'adapter_id': 'a2', 'name': 'A2', 'type': 'builtin_lora'}]):
                 resp = client.post('/api/suggest_voices/apply', json={'character': 'ALICE',
                     'suggestion': {'adapter_id': 'a2', 'book_id': 'book', 'reason': 'synthetic'}})
@@ -333,7 +335,7 @@ class DeepSeekRepairsV3BackendTests(unittest.TestCase):
             def deny(*args, **kwargs):
                 raise PermissionError('synthetic lock denial')
 
-            with patch.object(voices, 'get_book_snapshot', side_effect=deny):
+            with patch_family(VOICE_ROUTE_MODULES, 'get_book_snapshot', side_effect=deny):
                 snapshot = client.get('/api/voice_config/snapshot')
                 self.assertEqual(409, snapshot.status_code, snapshot.text)
                 preview = client.post('/api/voice_config/single-voice-preview',
@@ -352,8 +354,8 @@ class ReadAdmissionEntryTests(unittest.TestCase):
         path = root / 'voice_config.json'
         path.write_text('{"ALICE":{"type":"custom","voice":"Serena"}}')
         (root / 'state.json').write_text('{"active_book_id":"book","book_generation":"one"}')
-        stack.enter_context(patch.object(voices, 'VOICE_CONFIG_PATH', str(path)))
-        stack.enter_context(patch.object(voices, 'SCRIPT_PATH', str(script)))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(path)))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)))
         from core import AppError, handle_app_error
         app = FastAPI()
         app.add_exception_handler(AppError, handle_app_error)
@@ -384,7 +386,7 @@ class ReadAdmissionEntryTests(unittest.TestCase):
 
             for label, error, expected in cases:
                 with self.subTest(case=label), \
-                        patch.object(voices, 'ensure_book_state', entry_raiser(error)):
+                        patch_family(VOICE_ROUTE_MODULES, 'ensure_book_state', entry_raiser(error)):
                     listing = client.get('/api/voices')
                     self.assertEqual(expected, listing.status_code, listing.text)
                     snapshot = client.get('/api/voice_config/snapshot')
@@ -397,7 +399,7 @@ class ReadAdmissionEntryTests(unittest.TestCase):
                             self.assertEqual('error.book.busy', response.json().get('message_key'), response.text)
             self.assertEqual(before, path.read_bytes(), 'files unchanged on refusal')
             # Programmer errors stay visible (never masked as refusals).
-            with patch.object(voices, 'ensure_book_state', entry_raiser(TypeError('bug'))):
+            with patch_family(VOICE_ROUTE_MODULES, 'ensure_book_state', entry_raiser(TypeError('bug'))):
                 listing = client.get('/api/voices')
                 self.assertEqual(500, listing.status_code)
 
@@ -405,7 +407,7 @@ class ReadAdmissionEntryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp)
             client, path = self._client(root, stack)
-            with patch.object(voices, 'file_lock', side_effect=TimeoutError('busy')):
+            with patch_family(VOICE_ROUTE_MODULES, 'file_lock', side_effect=TimeoutError('busy')):
                 snapshot = client.get('/api/voice_config/snapshot')
                 self.assertEqual(409, snapshot.status_code, snapshot.text)
 

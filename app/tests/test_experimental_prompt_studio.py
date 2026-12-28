@@ -14,6 +14,8 @@ from tests import test_prompt_preset_transactions_js as js_fixtures
 import ruijerd_batch_script_jobs
 from tests.refactor_patch_helpers import patch_family
 from tests.three_pass_family import THREE_PASS_FAMILY
+import badigadi_llm
+import generate_script
 
 FAMILIES = ('pass1_compact', 'pass3_gaps', 'pass3_directed')
 
@@ -67,7 +69,7 @@ class ExperimentalPromptStudioTests(unittest.TestCase):
         config = config_for('pass1_compact')
         config['generation'] = {'three_pass_pass1_format': 'compact'}
         params = params_for(config)
-        with patch('generate_script.call_llm_for_entries', return_value=[]) as call:
+        with patch_family((badigadi_llm, generate_script), 'call_llm_for_entries', return_value=[]) as call:
             compact.segment_chunk_compact(object(), 'synthetic', 'First. Second.', params)
         self.assertEqual('Synthetic system {literal braces}', call.call_args.args[2])
         self.assertEqual('Synthetic input:\nN1: First.\nN2: Second.', call.call_args.args[3])

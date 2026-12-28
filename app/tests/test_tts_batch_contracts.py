@@ -13,6 +13,8 @@ import soundfile as sf
 import tts
 from project import ProjectManager
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests.test_batch_style_timeline import get_engine, get_torch
 from tests.test_support import apply_test_module_providers
 from tests.test_voice_alias_saved import save as save_voice_config
@@ -109,7 +111,7 @@ class BatchContractsTests(unittest.TestCase):
                 script.write_text(json.dumps([{'speaker': name, 'text': 'Synthetic words'} for name in config]))
                 Path(manager.voice_config_path).write_text(json.dumps(config))
                 manager.save_chunks([{'speaker': 'GROUP', 'text': 'Together', 'status': 'pending'} for _ in range(6)])
-                with patch.object(voices, 'SCRIPT_PATH', str(script)), patch.object(voices, 'VOICE_CONFIG_PATH', manager.voice_config_path), patch.object(voices, 'CHUNKS_PATH', manager.chunks_path), patch.object(voices, 'project_manager', manager):
+                with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', manager.voice_config_path), patch_family(VOICE_ROUTE_MODULES, 'CHUNKS_PATH', manager.chunks_path), patch_family(VOICE_ROUTE_MODULES, 'project_manager', manager):
                     save_version('GROUP', 'chorus', {'type': 'ensemble', 'members': ['NICK']})
                     save_version('B', 'adult', {'type': 'custom', 'voice': 'Aiden'})
                     select_at('GROUP', 'chorus'); select_at('B', 'adult')
@@ -203,7 +205,7 @@ class BatchContractsTests(unittest.TestCase):
             manager = ProjectManager(tmp); script = root / 'annotated_script.json'
             script.write_text('[{"speaker":"PINNED","text":"Synthetic line"}]')
             Path(manager.voice_config_path).write_text(json.dumps({'PINNED': {'type': 'lora', 'adapter_path': str(adapter)}}))
-            with patch.object(voices, 'SCRIPT_PATH', str(script)), patch.object(voices, 'VOICE_CONFIG_PATH', manager.voice_config_path), patch.object(voices, 'CHUNKS_PATH', manager.chunks_path), patch.object(voices, 'project_manager', manager):
+            with patch_family(VOICE_ROUTE_MODULES, 'SCRIPT_PATH', str(script)), patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', manager.voice_config_path), patch_family(VOICE_ROUTE_MODULES, 'CHUNKS_PATH', manager.chunks_path), patch_family(VOICE_ROUTE_MODULES, 'project_manager', manager):
                 save_version('PINNED', 'old', {'type': 'lora', 'adapter_path': str(adapter), 'adapter_generation_sha256': original}); select_at('PINNED', 'old', 0)
             save_adapter_checkpoint(adapter, lambda stage: lora_cache._write(stage, 2))
             config = json.loads(Path(manager.voice_config_path).read_text()); before = copy.deepcopy(config)

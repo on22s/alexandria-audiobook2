@@ -19,6 +19,7 @@ import soundfile as sf
 
 import comma_pauses
 from comma_pauses import get_clip_comma_pauses, get_envelope, get_mark_pauses, get_summary
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 RATE = 24000
 TEXT = "One two, three four five."
@@ -217,7 +218,7 @@ class BookCommaReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             for name in ("comma_pauses_book_20261025-1200.md", "batch_review_x.md", "review_y.md", "notes.txt"):
                 Path(directory, name).write_text("# report\n", encoding="utf-8")
-            with patch.object(editor, "REPORTS_DIR", directory):
+            with patch_family(get_editor_family(), "REPORTS_DIR", directory):
                 kinds = {entry["filename"]: entry["type"] for entry in editor._get_reports()}
         self.assertEqual({"comma_pauses_book_20261025-1200.md": "pauses", "batch_review_x.md": "batch",
                           "review_y.md": "review"}, kinds)

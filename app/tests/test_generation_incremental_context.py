@@ -14,6 +14,9 @@ from unittest.mock import patch
 
 import generate_script as gs
 from tests import test_generation_model_binding as fixtures
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 if os.environ.get('GENERATION_SOURCE'):
     spec = importlib.util.spec_from_file_location('generation_before', os.environ['GENERATION_SOURCE'])
@@ -69,7 +72,7 @@ class IncrementalGenerationContextTests(unittest.TestCase):
                      patch.object(gs, 'ensure_ideal_settings', return_value=(False,
                          {'context_length': 8192, 'parallel': 1}, 'CPU fixture')), \
                      patch('llm_provider.make_llm_client', return_value=SimpleNamespace()), \
-                     patch.object(gs, 'process_chunk_adaptively', side_effect=work), \
+                     patch_family((badigadi_llm, generate_script), 'process_chunk_adaptively', side_effect=work), \
                      contextlib.redirect_stdout(io.StringIO()):
                     if resume:
                         with self.assertRaises(SystemExit) as stopped:

@@ -21,6 +21,9 @@ import review_script
 import cliff_speaker_dedupe
 from routers import script
 from tests.frontend_source import build_frontend_js_dir
+import badigadi_artifacts
+import badigadi_llm
+from tests.refactor_patch_helpers import patch_family
 
 
 def _entries(*speakers):
@@ -51,8 +54,7 @@ class DedupeStageLoggingTests(unittest.TestCase):
     def _run(self, client, entries, **kwargs):
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed), \
-             patch.object(generate_script, "get_response_log_path",
-                          return_value=str(Path(self._tmp.name, "object.log"))):
+             patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(self._tmp.name, "object.log"))):
             # What the review loop leaves as the newest marker before this stage.
             print("\nReviewing batch 5/5 (3 entries)...")
             result = review_script.dedupe_speakers(client, "model", entries, **kwargs)

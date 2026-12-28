@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from routers import editor
 from tests import test_speech_verification_publication as publication
 from tests.test_speech_verification_receipt import get_report
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class SpeechVerificationEditorTests(unittest.TestCase):
@@ -24,8 +25,8 @@ class SpeechVerificationEditorTests(unittest.TestCase):
             with patch('speech_verification.verify_finished_speech',side_effect=report):
                 self.assertEqual(not reject,source.generate(manager,'single'))
             api=FastAPI();api.include_router(editor.router)
-            with patch.object(editor,'project_manager',manager), \
-                    patch.object(editor,'SCRIPT_PATH',str(root/'annotated_script.json')), \
+            with patch_family(get_editor_family(),'project_manager',manager), \
+                    patch_family(get_editor_family(),'SCRIPT_PATH',str(root/'annotated_script.json')), \
                     patch('speech_verification.verify_finished_speech',side_effect=AssertionError('poll ran ASR')), \
                     patch('speech_verification_runtime.get_verifier_file_identity',side_effect=AssertionError('poll hashed audio')), \
                     TestClient(api) as client:

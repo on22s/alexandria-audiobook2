@@ -18,6 +18,8 @@ from fastapi.testclient import TestClient
 from core import AppError, handle_app_error
 from project import ProjectManager
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests.test_voice_candidate_page_save import DESIGNED, LINES, VoicesPageCase
 from tests.test_voice_design_text_range import state_book
 from tests.test_voice_page_unedited_save import FinishedBookCase, PRESET
@@ -304,9 +306,9 @@ class EditedDetailsTests(VoicesPageCase):
                 ]))
                 self.save_page({"ALICE": {"character-style": "Warm"}})
                 self.assertEqual("Warm", self.get_card()["character_style"])
-                with patch.object(voices, "VOICE_LIBRARY_PATH", str(self.root / "voice_library.json")), \
-                     patch.object(voices, "_script_line_counts", return_value={"ALICE": 3, "BOB": 3}), \
-                     patch.object(voices, "_build_lora_candidates", lambda **k: [
+                with patch_family(VOICE_ROUTE_MODULES, "VOICE_LIBRARY_PATH", str(self.root / "voice_library.json")), \
+                     patch_family(VOICE_ROUTE_MODULES, "_script_line_counts", return_value={"ALICE": 3, "BOB": 3}), \
+                     patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", lambda **k: [
                          {"adapter_id": "warm", "type": "lora", "name": "Warm", "gender": "female", "description": "", "age_group": "adult"}
                      ]):
                     resp = self.client.post("/api/suggest_voices/apply", json={
@@ -527,9 +529,9 @@ class DamagedVoiceChangesTests(unittest.TestCase):
                 }
                 manager = self._setup_book(root, cfg)
                 original_bytes = (root / "voice_config.json").read_bytes()
-                with patch.object(voices, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                     patch.object(voices, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
-                     patch.object(voices, "project_manager", manager), \
+                with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                     patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                     patch_family(VOICE_ROUTE_MODULES, "project_manager", manager), \
                      self._client() as client:
                     resp = client.get("/api/voices/ANNA/state_timeline")
                     body = resp.json()
@@ -585,9 +587,9 @@ class DamagedVoiceChangesTests(unittest.TestCase):
                 "BOB": {"type": "custom", "voice": "Serena", "versions": []},
             }
             manager = self._setup_book(root, cfg)
-            with patch.object(voices, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                 patch.object(voices, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
-                 patch.object(voices, "project_manager", manager), \
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "project_manager", manager), \
                  self._client() as client:
                 resp = client.get("/api/voices/ANNA/state_timeline")
                 body = resp.json()
@@ -620,9 +622,9 @@ class DamagedVoiceChangesTests(unittest.TestCase):
                     Path(dst).write_bytes(Path(src).read_bytes()[:20])
                     raise _exc
 
-                with patch.object(voices, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                     patch.object(voices, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
-                     patch.object(voices, "project_manager", manager), \
+                with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                     patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                     patch_family(VOICE_ROUTE_MODULES, "project_manager", manager), \
                      self._client() as client:
                     rev = client.get("/api/voices/ANNA/state_timeline").json()["data"]["timeline_revision"]
                     snap = client.get("/api/voice_config/snapshot").json()
@@ -641,9 +643,9 @@ class DamagedVoiceChangesTests(unittest.TestCase):
             root = Path(td)
             manager = self._setup_book(root, {"ANNA": {"type": "custom", "voice": "Ryan", "version_timeline": "damaged"}}, speakers=("ANNA",))
             (root / "voice_config.json.bak-5").write_text("older")
-            with patch.object(voices, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                 patch.object(voices, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
-                 patch.object(voices, "project_manager", manager), \
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "project_manager", manager), \
                  patch.object(voices.time, "time_ns", return_value=5), self._client() as client:
                 rev = client.get("/api/voices/ANNA/state_timeline").json()["data"]["timeline_revision"]
                 resp = client.delete("/api/voices/ANNA/version_timeline", params={"expected_timeline_revision": rev})
@@ -690,9 +692,9 @@ vm.runInContext(src.slice(a, b), ctx);
                     "type": "custom", "voice": "Ryan", "versions": {"older": {"type": "custom", "voice": "Serena"}},
                     "version_timeline": timeline}}, speakers=("ANNA",))
                 before = (root / "voice_config.json").read_bytes()
-                with patch.object(voices, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                     patch.object(voices, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
-                     patch.object(voices, "project_manager", manager), self._client() as client:
+                with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                     patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                     patch_family(VOICE_ROUTE_MODULES, "project_manager", manager), self._client() as client:
                     if damaged:
                         token = client.get("/api/voice_config/snapshot").json()["book_token"]
                         saved = client.post("/api/voices/ANNA/style_timeline", json={
@@ -711,9 +713,9 @@ vm.runInContext(src.slice(a, b), ctx);
             cfg = {"Narrator": {"type": "custom", "voice": "Ryan",
                                 "version_timeline": [{"from_index": "x", "version_id": "older"}]}}
             manager = self._setup_book(root, cfg, speakers=("Narrator",))
-            with patch.object(voices, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                 patch.object(voices, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
-                 patch.object(voices, "project_manager", manager), \
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "project_manager", manager), \
                  self._client() as client:
                 rev = client.get("/api/voices/NARRATOR/state_timeline").json()["data"]["timeline_revision"]
                 snap = client.get("/api/voice_config/snapshot").json()

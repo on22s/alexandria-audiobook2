@@ -16,6 +16,8 @@ from book_state_transaction import ensure_book_state
 from routers import editor
 from project import ProjectManager
 from tests.test_support import HANG_SECONDS, use_private_cpu_fixture_lock
+from tests.refactor_patch_helpers import get_editor_family, patch_family
+from tests.refactor_patch_helpers import patch_target
 
 
 class EditorWorkerIoTests(unittest.TestCase):
@@ -57,11 +59,11 @@ class EditorWorkerIoTests(unittest.TestCase):
                      ('chapter zip', 'GET', '/api/chapter_exports/zip', None, editor, 'build_zip_download'),
                      ('idle cancel', 'POST', '/api/cancel_audio', {}, pm, 'load_chunks')]
             with patch.object(core, 'DATA_DIR', str(root)), \
-                 patch.object(editor, 'project_manager', pm), patch.object(editor, 'SCRIPT_PATH', str(script)), \
-                 patch.object(editor, 'DATA_DIR', str(root)), patch.object(editor, 'CONFIG_PATH', str(root / 'config.json')), \
-                 patch.object(editor, 'schedule_claimed_background_task'), patch.object(editor, 'REPORTS_DIR', str(reports)), \
-                 patch.object(editor, 'SCRIPTS_DIR', str(scripts)), patch.object(editor, 'AUDIOBOOK_PATH', str(book)), \
-                 patch.object(editor, 'M4B_PATH', str(root / 'absent.m4b')), patch.object(editor, 'process_state', state):
+                 patch_family(get_editor_family(), 'project_manager', pm), patch_family(get_editor_family(), 'SCRIPT_PATH', str(script)), \
+                 patch_family(get_editor_family(), 'DATA_DIR', str(root)), patch_family(get_editor_family(), 'CONFIG_PATH', str(root / 'config.json')), \
+                 patch_family(get_editor_family(), 'schedule_claimed_background_task'), patch_family(get_editor_family(), 'REPORTS_DIR', str(reports)), \
+                 patch_family(get_editor_family(), 'SCRIPTS_DIR', str(scripts)), patch_family(get_editor_family(), 'AUDIOBOOK_PATH', str(book)), \
+                 patch_family(get_editor_family(), 'M4B_PATH', str(root / 'absent.m4b')), patch_family(get_editor_family(), 'process_state', state):
                 for label, method, url, data, owner, name in cases:
                     with self.subTest(operation=label):
                         if label == "restore":
@@ -102,7 +104,7 @@ class EditorWorkerIoTests(unittest.TestCase):
                                 self.assertEqual(200, response.status_code, response.text[:200])
                                 if label == "delete":
                                     self.deleted_response = response.json()
-                        with patch.object(owner, name, side_effect=paused): asyncio.run(run())
+                        with patch_target(owner, name, side_effect=paused): asyncio.run(run())
             self.assertEqual('Updated', pm.load_chunks()[0]['text'])
             self.assertFalse(list(root.glob('.alexandria-export-*.zip')))
 
@@ -164,7 +166,7 @@ class EditorWorkerIoTests(unittest.TestCase):
                 (core, 'DATA_DIR', root), (editor, 'DATA_DIR', root),
                 (editor, 'SCRIPT_PATH', str(script)), (editor, 'project_manager', pm),
             ):
-                stack.enter_context(patch.object(module, name, value))
+                stack.enter_context(patch_target(module, name, value))
             stack.enter_context(patch.object(pm, '_update_chunk_fields_by_uid', side_effect=paused_update))
             stack.enter_context(patch.object(core, 'llm_is_on_this_gpu', return_value=False))
             try:
@@ -176,7 +178,7 @@ class EditorWorkerIoTests(unittest.TestCase):
     def test_running_cancel_sets_flag_without_reading_or_resetting_chunks(self):
         state = copy.deepcopy(editor.process_state); state['audio']['running'] = True
         state['audio']['cancel'] = False; state['audio']['logs'] = []
-        with patch.object(editor, 'process_state', state), \
+        with patch_family(get_editor_family(), 'process_state', state), \
              patch.object(editor.project_manager, 'load_chunks', side_effect=AssertionError('running task chunks must not be reset')):
             result = asyncio.run(editor.cancel_audio())
         self.assertEqual({'status': 'cancelling'}, result)

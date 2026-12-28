@@ -24,6 +24,8 @@ import find_nicknames  # noqa: E402
 import generate_script  # noqa: E402
 import speaker_identity  # noqa: E402
 from routers import voices  # noqa: E402
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests.test_chunk_quality import _entry  # noqa: E402
 import windows_export_staging_directory as windows_staging  # noqa: E402
 
@@ -49,10 +51,10 @@ class VoiceBookFenceTests(unittest.TestCase):
             self.tokens.append(book_token)
             return {}, 'revision'
 
-        for patcher in (patch.object(voices, '_mutate_book_voice_entry', mutate),
-                        patch.object(voices, '_require_script_speaker', lambda speaker: None)):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        for patcher in (patch_family(VOICE_ROUTE_MODULES, '_mutate_book_voice_entry', mutate),
+                        patch_family(VOICE_ROUTE_MODULES, '_require_script_speaker', lambda speaker: None)):
+            patcher.__enter__()
+            self.addCleanup(patcher.__exit__, None, None, None)
 
     def test_version_selection_and_style_points_pass_the_book_token_to_the_write(self):
         self.client.post('/api/voices/ALICE/versions/old/select', json={'book_token': TOKEN}).raise_for_status()

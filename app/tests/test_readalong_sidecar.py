@@ -15,6 +15,7 @@ from readalong_sidecar import (
     map_word_spans_to_frames,
     MAX_SIDECAR_BYTES,
 )
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 
@@ -237,7 +238,7 @@ class ReadalongSidecarValidationTests(unittest.TestCase):
         doc["binding"]["audio_sha256"] = 12345
         with tempfile.TemporaryDirectory() as tmp:
             Path(get_sidecar_output_path(tmp)).write_bytes(json.dumps(doc).encode("utf-8"))
-            with patch.object(editor, "DATA_DIR", tmp):
+            with patch_family(get_editor_family(), "DATA_DIR", tmp):
                 with self.assertRaises(HTTPException) as caught:
                     editor._validated_sidecar_doc()
         self.assertEqual(409, caught.exception.status_code)

@@ -27,6 +27,10 @@ from openai import OpenAI
 
 import generate_script as gs
 from pass_quality import validate_attribution
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 def make_client(replies):
@@ -61,8 +65,7 @@ class RequestLogTests(unittest.TestCase):
                     max_retries=0, http_client=httpx2.Client(
                         transport=httpx2.MockTransport(handler))) as client, \
                 patch.dict(os.environ, {"ALEXANDRIA_RUN_ID": ""}), \
-                patch.object(gs, "get_response_log_path",
-                             side_effect=lambda name: os.path.join(tmp, name)), \
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: os.path.join(tmp, name)), \
                 contextlib.redirect_stdout(output):
             result = gs.call_llm_for_entries(
                 client, "fixture-model", system_prompt, user_prompt, params,
@@ -82,8 +85,7 @@ class RequestLogTests(unittest.TestCase):
         params = gs.LLMGenParams("system text", "", 8192, 0.0, 1)
         out = io.StringIO()
         with patch.dict(os.environ, {"ALEXANDRIA_RUN_ID": run_id}), \
-                patch.object(gs, "get_response_log_path",
-                             side_effect=lambda name: os.path.join(tmp, name)), \
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: os.path.join(tmp, name)), \
                 contextlib.redirect_stdout(out):
             result = gs.call_llm_for_entries(
                 client, "fixture-model", "system text", "user text", params,
@@ -211,8 +213,8 @@ class RequestLogTests(unittest.TestCase):
                 self.assertIn("scope=prepared_logical_attempt", logged)
                 return self.sdk_response()
 
-            with patch.object(gs, "open", opening, create=True), \
-                    patch.object(gs, "file_lock", locking):
+            with patch.object(badigadi_llm, "open", opening, create=True), \
+                    patch_family((badigadi_llm, generate_script), 'file_lock', locking):
                 result, _, _ = self.run_sdk_call(tmp, handle)
             self.assertEqual(json.loads(CORRECT), result)
             self.assertEqual(1, len(seen))
@@ -294,8 +296,8 @@ class RequestLogTests(unittest.TestCase):
             return native_open(path, *args, **kwargs)
 
         with tempfile.TemporaryDirectory() as tmp, \
-                patch.object(gs, "open", opening, create=True), \
-                patch.object(gs, "classify_llm_error", wraps=gs.classify_llm_error) as classify:
+                patch.object(badigadi_llm, "open", opening, create=True), \
+                patch_family((badigadi_llm, generate_script), 'classify_llm_error', wraps=gs.classify_llm_error) as classify:
             result, output, _ = self.run_sdk_call(tmp, handle)
             [response] = blocks(os.path.join(tmp, "llm_responses.log"))
         self.assertEqual(json.loads(CORRECT), result)

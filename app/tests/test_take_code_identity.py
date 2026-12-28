@@ -757,8 +757,8 @@ class ReviewTests(unittest.TestCase):
         'Sets the pronunciations of a preview or a restore check. Neither saves a take': (
             'pronunciation.ensure_pronunciation_audition: _audition_matcher',),
         'Points its own copy of the project manager at another book': (
-            'voices._get_book_voice_manager: manager.chunks_path',
-            'voices._get_book_voice_manager: manager.voice_config_path'),
+            'rudeus_voice_common._get_book_voice_manager: manager.chunks_path',
+            'rudeus_voice_common._get_book_voice_manager: manager.voice_config_path'),
         'Remembers which book, script or staged file belongs to the render': (
             'project.ProjectManager._get_status_journal_locked: self._status_journal',
             'project.ProjectManager._read_chunks: self._uids_backfilled',
@@ -1650,8 +1650,10 @@ class RenderTraceTests(unittest.TestCase):
     """Render through the Editor routes and compare the code that ran with the identity."""
 
     # Functions that a route hands to the render, to check the owner, to cancel and to show progress.
-    CALLBACKS = {'core._audio_task_owner_validation', 'core.update_claimed_task_state', 'editor._set_audio_task_state',
-                 'editor.generate_batch_endpoint', 'editor.generate_batch_fast_endpoint'}
+    CALLBACKS = {'core._audio_task_owner_validation', 'core.update_claimed_task_state',
+                 'ariel_render_errors._set_audio_task_state',
+                 'ariel_batch_audio.generate_batch_endpoint',
+                 'ariel_batch_audio.generate_batch_fast_endpoint'}
     VOICES = {'custom': {'type': 'custom', 'voice': 'Aiden'},
               'clone': {'type': 'clone', 'ref_audio': 'x.wav', 'ref_text': 'Reference.'},
               'lora': {'type': 'lora', 'adapter_path': 'adapter'}}

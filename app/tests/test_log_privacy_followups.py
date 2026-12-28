@@ -45,6 +45,7 @@ import julie_llm_diagnostics
 from tests.refactor_patch_helpers import patch_family
 from tests import test_private_task_logs
 from validation_reporting import get_text_fingerprint
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 PRIVATE = "PrivateShelf"
@@ -1419,6 +1420,9 @@ class EditorLogs(unittest.TestCase):
 
         def schedule(*args, **kwargs):
             self.jobs.append(args[-1])
+        from contextlib import ExitStack
+        stack = ExitStack()
+        self.addCleanup(stack.close)
         for name, value in dict(
                 project_manager=self.manager, process_state=self.states,
                 ensure_audio_generation_claim=lambda: nullcontext('claim'),
@@ -1432,7 +1436,7 @@ class EditorLogs(unittest.TestCase):
                 _assert_export_admission_locked=Mock(), ensure_book_state=lambda *args, **kwargs: nullcontext(), is_source_integrity_admitted=Mock(return_value=True),
                 _ensure_editor_integrity_locked=Mock(return_value=({'snapshot': 'current'}, [])),
                 _get_readalong_book_token=Mock(return_value='token')).items():
-            self.start_patch(patch.object(editor, name, value))
+            stack.enter_context(patch_family(get_editor_family(), name, value))
 
     def start_patch(self, patcher):
         patcher.start()
@@ -1592,7 +1596,7 @@ class EditorLogs(unittest.TestCase):
             progress('Reading ' + PATH)
             return False, MESSAGE
 
-        with tempfile.TemporaryDirectory() as tmp, patch.object(editor, 'DATA_DIR', tmp), \
+        with tempfile.TemporaryDirectory() as tmp, patch_family(get_editor_family(), 'DATA_DIR', tmp), \
              patch.object(core, 'API_LOG_DIR', tmp), patch.object(core, 'is_task_running', return_value=False), \
              patch.object(readalong_export, 'build_epub_export', side_effect=build):
             editor._start_readaloud_epub(None, None)
@@ -1621,7 +1625,7 @@ class EditorLogs(unittest.TestCase):
                 self.assertNotIn(PRIVATE, str(self.states[task]['logs']))
 
     def test_drift_failure(self):
-        with patch.object(editor, '_load_voicelab_config', return_value={}), patch.object(editor, 'safe_load_json'), \
+        with patch.object(editor, '_load_voicelab_config', return_value={}), patch_family(get_editor_family(), 'safe_load_json'), \
              patch.object(editor.voice_drift, 'get_speaker_model_python'), \
              patch.object(editor.voice_drift, 'check_voice_drift', return_value={'error': MESSAGE}):
             asyncio.run(editor.drift_check_endpoint(editor.DriftCheckRequest(), None))
@@ -1629,7 +1633,7 @@ class EditorLogs(unittest.TestCase):
 
     def test_drift_flag_keeps_score_and_reference_name(self):
         report = {'error': None, 'results': [dict(index=7, flagged=True, score=0.3, reference=PATH)]}
-        with patch.object(editor, '_load_voicelab_config', return_value={}), patch.object(editor, 'safe_load_json'), \
+        with patch.object(editor, '_load_voicelab_config', return_value={}), patch_family(get_editor_family(), 'safe_load_json'), \
              patch.object(editor.voice_drift, 'get_speaker_model_python'), \
              patch.object(editor.voice_drift, 'check_voice_drift', return_value=report), \
              patch.object(editor.voice_drift, 'apply_drift_results', return_value=1):
@@ -1639,7 +1643,7 @@ class EditorLogs(unittest.TestCase):
     def test_outlier_worker_does_not_log_private_paths(self):
         from chunk_outlier_check import OutlierCheckCancelled, OutlierCheckError
         for error in (OutlierCheckCancelled(MESSAGE), OutlierCheckError(MESSAGE), OSError(MESSAGE)):
-            with self.subTest(error=error), patch.object(editor, 'is_task_running', return_value=False), \
+            with self.subTest(error=error), patch_family(get_editor_family(), 'is_task_running', return_value=False), \
                  patch('chunk_outlier_check.get_outlier_snapshot', return_value={'chunks': []}), \
                  patch('chunk_outlier_check.check_chunk_outliers', side_effect=error), \
                  self.assertLogs(editor.logger, 'ERROR') if isinstance(error, OSError) else nullcontext() as captured:
@@ -1656,8 +1660,8 @@ class EditorLogs(unittest.TestCase):
                     self.assertNotIn(PRIVATE, str(captured.output))
 
     def test_report_failure(self):
-        with patch.object(editor, '_get_report_path'), patch.object(editor, 'get_review_report_info',
-                return_value={'incomplete': False, 'content': ''}), patch.object(editor, '_llm_summarize_report',
+        with patch_family(get_editor_family(), '_get_report_path'), patch_family(get_editor_family(), 'get_review_report_info',
+                return_value={'incomplete': False, 'content': ''}), patch_family(get_editor_family(), '_llm_summarize_report',
                 side_effect=RuntimeError(MESSAGE)):
             asyncio.run(editor.explain_report('report.md', None))
             self.assertEqual(SAFE_MESSAGE, self.run_job('report_explanation')['error'])

@@ -27,6 +27,8 @@ from tests.test_two_step import _ScriptedClient
 from tests.refactor_patch_helpers import patch_family
 from tests.three_pass_family import THREE_PASS_FAMILY
 import sylphiette_segment_step
+import badigadi_llm
+import generate_script
 
 
 WORDS = [f"w{i}" for i in range(100)]
@@ -122,10 +124,10 @@ class ExtraOutputTests(unittest.TestCase):
                 self.assertEqual(removed >= 5, "missing_source_run" in _codes(step))
                 if removed == 5:
                     self.assertFalse(pq.is_segment_quality_accepted(step, allow_near_miss=True))
-                    message = single._build_retry_feedback_message(step)
+                    message = badigadi_llm._build_retry_feedback_message(step)
                     self.assertIn("Remove", message)
                     self.assertIn("w50 w51", message)
-                    log = single._build_retry_feedback_message(step, for_log=True)
+                    log = badigadi_llm._build_retry_feedback_message(step, for_log=True)
                     self.assertNotIn("w50", log)
                     self.assertNotIn("dragon", log)
 
@@ -284,7 +286,7 @@ class ExtraOutputTests(unittest.TestCase):
         for report in _reports(" ".join(words), *parts):
             self.assertEqual(2210, report["metrics"]["output_tokens"])
             self.assertEqual(1.1, report["metrics"]["output_source_ratio"])
-            self.assertIn("Remove", single._build_retry_feedback_message(report))
+            self.assertIn("Remove", badigadi_llm._build_retry_feedback_message(report))
         step = pq.validate_segment_quality(" ".join(words), _segments(*parts))
         self.assertEqual(2, next(e["entry_number"] for e in step["rejection_evidence"]
                                  if e["check"] == "output_source_ratio"))
@@ -347,9 +349,9 @@ class ExtraOutputWorkerTests(unittest.TestCase):
         self.assertFalse(cq.is_segment_near_miss(report))
         candidate = [(_entries(EXTRA), report)]
         sink = []
-        single._report_near_miss(candidate, sink)
+        badigadi_llm._report_near_miss(candidate, sink)
         self.assertEqual([], sink)
-        self.assertEqual([], single._accept_near_miss(candidate, 1, 1))
+        self.assertEqual([], badigadi_llm._accept_near_miss(candidate, 1, 1))
         report["findings"].append({"code": "missing_source_run"})
         self.assertFalse(cq.is_segment_near_miss(report))
         self.assertEqual([], sylphiette_segment_step._accept_segment_near_miss([(_segments(EXTRA), report)]))
@@ -456,8 +458,7 @@ class SavedWorkTests(unittest.TestCase):
                     patch.object(single, "ensure_ideal_settings", return_value=(
                         False, {"context_length": 8192, "parallel": 1}, "CPU fixture")), \
                     patch("llm_provider.make_llm_client", return_value=SimpleNamespace()), \
-                    patch.object(single, "process_chunk_adaptively",
-                                 side_effect=lambda c, m, chunk, number, *a, **k: (rows[number - 1], False)), \
+                    patch_family((badigadi_llm, generate_script), 'process_chunk_adaptively', side_effect=lambda c, m, chunk, number, *a, **k: (rows[number - 1], False)), \
                     patch.object(cq, "get_token_diff_spans", wraps=cq.get_token_diff_spans) as aligned, \
                     contextlib.redirect_stdout(io.StringIO()):
                 single.main()

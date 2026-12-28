@@ -16,6 +16,8 @@ from source_normalization import (normalize_extreme_phrase_repetitions,
                                   normalize_homoglyph_words,
                                   normalize_known_source_corruptions)
 from tests import hypothesis_profile
+import badigadi_llm
+from tests.refactor_patch_helpers import patch_family
 
 
 def _entry(text, speaker="NARRATOR", instruct="Read naturally."):
@@ -42,8 +44,7 @@ class ChunkQualityTests(unittest.TestCase):
         first, second = generate_script.split_failed_chunk(source)
         first_entries = [_entry(first)]
         second_entries = [_entry(second)]
-        with patch.object(generate_script, "process_chunk",
-                          side_effect=[[], first_entries, second_entries]) as process:
+        with patch_family((badigadi_llm, generate_script), 'process_chunk', side_effect=[[], first_entries, second_entries]) as process:
             entries, split = generate_script.process_chunk_adaptively(
                 object(), "model", source, 1, 1, generate_script.LLMGenParams(),
                 previous_entries=[_entry("Earlier")])
@@ -96,8 +97,7 @@ class ChunkQualityTests(unittest.TestCase):
         # have been genuinely tried.
         source = ("First section " + "word " * 200 + ".\n\n" +
                   "Second section " + "word " * 200 + ".")
-        with patch.object(generate_script, "process_chunk",
-                          side_effect=[[], [], [_entry("second, tried anyway")]]) as process:
+        with patch_family((badigadi_llm, generate_script), 'process_chunk', side_effect=[[], [], [_entry("second, tried anyway")]]) as process:
             entries, split = generate_script.process_chunk_adaptively(
                 object(), "model", source, 1, 1, generate_script.LLMGenParams(),
                 previous_entries=[_entry("Earlier")])
@@ -111,8 +111,7 @@ class ChunkQualityTests(unittest.TestCase):
     def test_adaptive_split_fails_cleanly_when_both_halves_fail(self):
         source = ("First section " + "word " * 200 + ".\n\n" +
                   "Second section " + "word " * 200 + ".")
-        with patch.object(generate_script, "process_chunk",
-                          side_effect=[[], [], []]) as process:
+        with patch_family((badigadi_llm, generate_script), 'process_chunk', side_effect=[[], [], []]) as process:
             entries, split = generate_script.process_chunk_adaptively(
                 object(), "model", source, 1, 1, generate_script.LLMGenParams())
         self.assertEqual([], entries)
@@ -131,7 +130,7 @@ class ChunkQualityTests(unittest.TestCase):
         part1a_entries = [_entry(part1a)]
         part1b_entries = [_entry(part1b)]
         part2_entries = [_entry(part2)]
-        with patch.object(generate_script, "process_chunk", side_effect=[
+        with patch_family((badigadi_llm, generate_script), 'process_chunk', side_effect=[
                 [],               # whole chunk fails
                 [],               # part 1 (whole) fails
                 part1a_entries,   # part 1's own first sub-split half succeeds
@@ -218,7 +217,7 @@ class ChunkQualityTests(unittest.TestCase):
             attempt["outcome"] = "quality_rejected"
             return []
 
-        with patch.object(generate_script, "process_chunk", side_effect=process):
+        with patch_family((badigadi_llm, generate_script), 'process_chunk', side_effect=process):
             generate_script.process_chunk_adaptively(
                 object(), "model", source, 1, 1, generate_script.LLMGenParams(),
                 attempt_observer=attempts.append)
@@ -800,9 +799,8 @@ class NearMissAcrossSplitTests(unittest.TestCase):
                 return [], False
             return [_entry(second)], False
 
-        with patch.object(generate_script, "process_chunk", return_value=[]), \
-             patch.object(generate_script, "process_chunk_adaptively",
-                          side_effect=fake) as recursed:
+        with patch_family((badigadi_llm, generate_script), 'process_chunk', return_value=[]), \
+             patch_family((badigadi_llm, generate_script), 'process_chunk_adaptively', side_effect=fake) as recursed:
             entries, split = _call_real_adaptive(source)
         self.assertTrue(split)
         self.assertEqual(near_miss_entries + [_entry(second)], entries)
@@ -824,9 +822,8 @@ class NearMissAcrossSplitTests(unittest.TestCase):
                 return [], False
             return [_entry(second)], False
 
-        with patch.object(generate_script, "process_chunk", return_value=[]), \
-             patch.object(generate_script, "process_chunk_adaptively",
-                          side_effect=fake):
+        with patch_family((badigadi_llm, generate_script), 'process_chunk', return_value=[]), \
+             patch_family((badigadi_llm, generate_script), 'process_chunk_adaptively', side_effect=fake):
             entries, _ = _call_real_adaptive(source)
         self.assertEqual([], entries)
 
@@ -838,9 +835,8 @@ class NearMissAcrossSplitTests(unittest.TestCase):
                  attempt_observer=None, near_miss_out=None):
             return [], False
 
-        with patch.object(generate_script, "process_chunk", return_value=[]), \
-             patch.object(generate_script, "process_chunk_adaptively",
-                          side_effect=fake):
+        with patch_family((badigadi_llm, generate_script), 'process_chunk', return_value=[]), \
+             patch_family((badigadi_llm, generate_script), 'process_chunk_adaptively', side_effect=fake):
             entries, _ = _call_real_adaptive(source)
         self.assertEqual([], entries)
 
@@ -913,7 +909,7 @@ class AcceptedNearMissResumeTests(unittest.TestCase):
                     data_dir=tmp, active_token=None, args=SimpleNamespace(output=output), source_unicode=audit_unicode_text(book),
                     input_file_path=str(source_path), input_sha256=source_hash,
                     request_preflight={})
-                with patch.object(generate_script, "process_chunk_adaptively", side_effect=process) as calls, \
+                with patch_family((badigadi_llm, generate_script), 'process_chunk_adaptively', side_effect=process) as calls, \
                      redirect_stdout(io.StringIO()):
                     namespace["process_chunk_adaptively"] = generate_script.process_chunk_adaptively
                     exec(resume, namespace)

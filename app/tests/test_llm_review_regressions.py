@@ -15,6 +15,10 @@ import review_script
 import cliff_speaker_dedupe
 from lmstudio_settings import (get_effective_max_tokens, get_next_retry_max_tokens,
                                TokenBudgetError)
+import badigadi_llm
+import badigadi_artifacts
+import badigadi_json_repair
+from tests.refactor_patch_helpers import patch_family
 
 
 class LlmReviewTests(unittest.TestCase):
@@ -27,7 +31,7 @@ class LlmReviewTests(unittest.TestCase):
                 attempts = []
                 client = self._client_with_responses(["{}" if object_request else "[]"] * 3)
                 params = generate_script.LLMGenParams(temperature=0.2)
-                with patch.object(generate_script, "get_response_log_path", return_value=str(Path(tmp, "response.log"))):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, "response.log"))):
                     if object_request:
                         result = generate_script.call_llm_for_object(
                             client, "model", "system", "user", params, label="TEST OBJECT",
@@ -441,9 +445,7 @@ class LlmReviewTests(unittest.TestCase):
                     completions=SimpleNamespace(create=create)))
                 params = generate_script.LLMGenParams(
                     temperature=temperature, max_tokens=256)
-                with tempfile.TemporaryDirectory() as tmp, patch.object(
-                        generate_script, "get_response_log_path",
-                        return_value=str(Path(tmp, "response.log"))):
+                with tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, "response.log"))):
                     result = generate_script.call_llm_for_entries(
                         client, "model", "system", "user", params,
                         "response.log", "TEST", max_retries=3,
@@ -466,9 +468,7 @@ class LlmReviewTests(unittest.TestCase):
             completions=SimpleNamespace(create=create)))
         params = generate_script.LLMGenParams(
             temperature=temperature, max_tokens=256)
-        with tempfile.TemporaryDirectory() as tmp, patch.object(
-                generate_script, "get_response_log_path",
-                return_value=str(Path(tmp, "response.log"))):
+        with tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, "response.log"))):
             result = generate_script.call_llm_for_entries(
                 client, "model", "system", "user", params,
                 "response.log", "TEST", max_retries=3,
@@ -639,9 +639,7 @@ class LlmReviewTests(unittest.TestCase):
         client = self._client_with_responses([reply])
         params = generate_script.LLMGenParams("system", "{chunk}", 100, 0.0, 1)
 
-        with tempfile.TemporaryDirectory() as tmp, patch.object(
-                generate_script, "get_response_log_path",
-                return_value=str(Path(tmp, "response.log"))):
+        with tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, "response.log"))):
             result = generate_script.process_chunk(
                 client, "model", "one", 1, 1, params, max_retries=0)
 
@@ -669,9 +667,7 @@ class LlmReviewTests(unittest.TestCase):
             completions=SimpleNamespace(create=create)))
         params = generate_script.LLMGenParams(max_tokens=100, temperature=0.1)
 
-        with tempfile.TemporaryDirectory() as tmp, patch.object(
-                generate_script, "get_response_log_path",
-                return_value=str(Path(tmp, "response.log"))):
+        with tempfile.TemporaryDirectory() as tmp, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, "response.log"))):
             result = review_script.review_batch(
                 client, "m", original, 1, 1, params, max_retries=2)
 
@@ -745,7 +741,7 @@ class LlmReviewTests(unittest.TestCase):
                    "findings": [{"code": "low_source_token_recall", "value": 0.53},
                                {"code": "low_ordered_trigram_recall", "value": 0.51},
                                {"code": "output_source_ratio", "value": 0.53}]}
-        message = generate_script._build_retry_feedback_message(quality)
+        message = badigadi_llm._build_retry_feedback_message(quality)
         self.assertIn("about 53%", message)
         self.assertIn("stopping early", message)
         self.assertNotIn("low_source_token_recall", message)
@@ -753,7 +749,7 @@ class LlmReviewTests(unittest.TestCase):
 
     def test_retry_feedback_for_truncation_cluster_without_recall_metric(self):
         quality = {"metrics": {}, "findings": [{"code": "output_source_ratio"}]}
-        message = generate_script._build_retry_feedback_message(quality)
+        message = badigadi_llm._build_retry_feedback_message(quality)
         self.assertIn("too little", message)
         self.assertIn("stopping early", message)
 
@@ -761,7 +757,7 @@ class LlmReviewTests(unittest.TestCase):
         quality = {"metrics": {}, "findings": [
             {"code": "missing_fields", "message": "Entry is missing required fields."},
             {"code": "empty_text", "message": "Entry contains no speakable text."}]}
-        message = generate_script._build_retry_feedback_message(quality)
+        message = badigadi_llm._build_retry_feedback_message(quality)
         self.assertEqual(
             "Entry is missing required fields. Entry contains no speakable text.",
             message)
@@ -770,7 +766,7 @@ class LlmReviewTests(unittest.TestCase):
         # An unrelated code with no message, to exercise the defensive final
         # fallback (truncation-cluster codes always short-circuit earlier).
         quality = {"metrics": {}, "findings": [{"code": "some_future_code"}]}
-        message = generate_script._build_retry_feedback_message(quality)
+        message = badigadi_llm._build_retry_feedback_message(quality)
         self.assertEqual(json.dumps(quality["findings"], ensure_ascii=False), message)
 
     def test_incomplete_stop_retry_prompt_uses_plain_english_not_raw_codes(self):
@@ -799,23 +795,23 @@ class LlmReviewTests(unittest.TestCase):
         self.assertIn("about 30%", prompts[1])
 
     def test_is_near_miss_recall_true_above_threshold(self):
-        self.assertTrue(generate_script._is_near_miss_recall(
+        self.assertTrue(badigadi_llm._is_near_miss_recall(
             {"source_token_recall": 0.86}))
-        self.assertTrue(generate_script._is_near_miss_recall(
+        self.assertTrue(badigadi_llm._is_near_miss_recall(
             {"source_token_recall": 0.75}))
 
     def test_is_near_miss_recall_false_below_threshold_or_missing(self):
-        self.assertFalse(generate_script._is_near_miss_recall(
+        self.assertFalse(badigadi_llm._is_near_miss_recall(
             {"source_token_recall": 0.5}))
-        self.assertFalse(generate_script._is_near_miss_recall(
+        self.assertFalse(badigadi_llm._is_near_miss_recall(
             {"source_token_recall": 0.05}))
-        self.assertFalse(generate_script._is_near_miss_recall({}))
-        self.assertFalse(generate_script._is_near_miss_recall(None))
+        self.assertFalse(badigadi_llm._is_near_miss_recall({}))
+        self.assertFalse(badigadi_llm._is_near_miss_recall(None))
 
     def test_retry_feedback_near_miss_uses_different_wording(self):
         quality = {"metrics": {"source_token_recall": 0.86},
                    "findings": [{"code": "low_source_token_recall", "value": 0.86}]}
-        message = generate_script._build_retry_feedback_message(quality)
+        message = badigadi_llm._build_retry_feedback_message(quality)
         self.assertIn("close but only covered about 86%", message)
         self.assertNotIn("stopping early", message)
         self.assertNotIn("ENTIRE", message)
@@ -823,7 +819,7 @@ class LlmReviewTests(unittest.TestCase):
     def test_retry_feedback_catastrophic_keeps_original_wording(self):
         quality = {"metrics": {"source_token_recall": 0.11},
                    "findings": [{"code": "low_source_token_recall", "value": 0.11}]}
-        message = generate_script._build_retry_feedback_message(quality)
+        message = badigadi_llm._build_retry_feedback_message(quality)
         self.assertIn("stopping early", message)
         self.assertIn("ENTIRE", message)
         self.assertNotIn("close but", message)
@@ -835,7 +831,7 @@ class LlmReviewTests(unittest.TestCase):
                    "missing_source_spans": [
                        {"start_token": 50, "token_count": 40,
                         "preview": "the queen turned to face the shattered gate"}]}
-        message = generate_script._build_retry_feedback_message(quality)
+        message = badigadi_llm._build_retry_feedback_message(quality)
         self.assertIn("stopping early", message)
         self.assertIn('"the queen turned to face the shattered gate ..."', message)
         self.assertIn("about 40 words", message)
@@ -846,7 +842,7 @@ class LlmReviewTests(unittest.TestCase):
                    "missing_source_spans": [
                        {"start_token": 10, "token_count": 8, "preview": "a short lost aside"},
                        {"start_token": 90, "token_count": 6, "preview": "another dropped phrase"}]}
-        message = generate_script._build_retry_feedback_message(quality)
+        message = badigadi_llm._build_retry_feedback_message(quality)
         self.assertIn("close but", message)
         self.assertIn('"a short lost aside ..."', message)
         self.assertIn('"another dropped phrase ..."', message)
@@ -854,7 +850,7 @@ class LlmReviewTests(unittest.TestCase):
     def test_retry_feedback_unchanged_without_spans_key(self):
         quality = {"metrics": {"source_token_recall": 0.86},
                    "findings": [{"code": "low_source_token_recall", "value": 0.86}]}
-        message = generate_script._build_retry_feedback_message(quality)
+        message = badigadi_llm._build_retry_feedback_message(quality)
         self.assertIn("close but only covered about 86%", message)
         self.assertNotIn("missing content includes", message)
 
@@ -956,9 +952,9 @@ class LlmReviewTests(unittest.TestCase):
         )
         params = generate_script.LLMGenParams("system", "{text}", 100, 0.1, 1, 0, 0, 0, "")
         complete = [{"type": "narration", "text": "complete"}]
-        with patch.object(generate_script, "clean_json_string", return_value="[]"), \
-             patch.object(generate_script, "repair_json_array", side_effect=[[], complete]), \
-             patch.object(generate_script, "salvage_json_entries", return_value=[{"text": "partial"}]) as salvage:
+        with patch_family((badigadi_json_repair, generate_script), 'clean_json_string', return_value="[]"), \
+             patch_family((badigadi_json_repair, generate_script), 'repair_json_array', side_effect=[[], complete]), \
+             patch_family((badigadi_json_repair, generate_script), 'salvage_json_entries', return_value=[{"text": "partial"}]) as salvage:
             result = generate_script.call_llm_for_entries(
                 client, "model", "system", "text", params,
                 "test_responses.log", "TEST", max_retries=1
@@ -1443,7 +1439,7 @@ class DedupeSpeakersResolverTests(unittest.TestCase):
         entries = [{"speaker": name, "text": "A line of dialogue."}
                    for name in ("ALICE", "BETTY")]
         with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(generate_script, "get_response_log_path", return_value=str(Path(tmp, "object.log"))):
+             patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, "object.log"))):
             result = review_script.dedupe_speakers(client, "model", entries, params=params,
                                                    context_length=8192)
             log = Path(tmp, "object.log").read_text()
@@ -1463,7 +1459,7 @@ class DedupeSpeakersResolverTests(unittest.TestCase):
         entries = [{"speaker": name, "text": "A line of dialogue."}
                    for name in ("ALICE", "BETTY")]
         with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(generate_script, "get_response_log_path", return_value=str(Path(tmp, "object.log"))):
+             patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, "object.log"))):
             self.assertEqual(({}, 0, []), review_script.dedupe_speakers(client, "model", entries))
         create.assert_called_once()
 

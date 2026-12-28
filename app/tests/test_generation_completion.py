@@ -5,6 +5,9 @@ import tempfile
 import unittest
 from generation_completion import get_file_sha256,get_generation_completion_error
 from tests.test_support import can_symlink
+import badigadi_artifacts
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
 
@@ -158,7 +161,7 @@ class GenerationSourceCollisionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / 'source.txt'; source.write_text('Synthetic source.')
             with patch.object(generation.sys, 'argv', ['generate_script.py', str(source), '--output', str(source)]), \
-                 patch.object(generation, 'get_runtime_data_dir', return_value=tmp), \
+                 patch_family((badigadi_artifacts, generate_script), 'get_runtime_data_dir', return_value=tmp), \
                  patch.object(generation, 'get_generation_input') as load, \
                  patch.object(generation, 'make_run_client') as client:
                 with self.assertRaises(SystemExit):

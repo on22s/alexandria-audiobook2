@@ -13,6 +13,9 @@ from hypothesis import example, given, strategies as st
 from tests import test_llm_review_regressions as fixtures
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
 
 class CompletedReviewReceiptTests(unittest.TestCase):
     def test_otherwise_valid_receipt_rejects_unsupported_or_noninteger_version(self):
@@ -112,7 +115,7 @@ class CompletedReviewReceiptTests(unittest.TestCase):
                         'wait_for_vram_headroom': headroom, 'ensure_cached_or_benchmarked_concurrency': 1}
                     for name, value in values.items():
                         stack.enter_context(patch.object(review, name, return_value=value))
-                    stack.enter_context(patch.object(generate_script, 'get_response_log_path', return_value=str(Path(tmp) / 'response.log')))
+                    stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp) / 'response.log')))
                     argv = ['review', '--input', str(path)] + (['--force-review'] if force else [])
                     if sidecars:
                         argv += ['--dedupe-speakers', '--alias-registry', str(sidecars[0]), '--remap-voice-config', str(sidecars[1])]

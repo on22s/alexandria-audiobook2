@@ -22,6 +22,8 @@ import elinalise_advanced_personas
 import routers.script as script_router
 import routers.voice_library as vl_router
 import routers.voices as voices_router
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from book_state_transaction import apply_book_input_selection
 from script_recovery_guard import RECOVERY_CAST_INVALIDATED
 from script_selection_binding import capture_generation_selection
@@ -479,8 +481,8 @@ class Bug2StableSeedRepairAfterAutosaveTests(unittest.TestCase):
             voice_path = root / "voice_config.json"
             script_path.write_text(json.dumps([{"speaker": "NARRATOR", "text": "Once upon a time."}]), encoding="utf-8")
             voice_path.write_text(json.dumps({"OLD_CHAR": {"type": "custom", "voice": "Ryan", "seed": -1}}), encoding="utf-8")
-            with patch.object(voices_router, "VOICE_CONFIG_PATH", str(voice_path)), \
-                 patch.object(voices_router, "SCRIPT_PATH", str(script_path)), \
+            with patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(voice_path)), \
+                 patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(script_path)), \
                  patch.object(core, "DATA_DIR", str(root)), \
                  patch.object(core, "VOICE_CONFIG_PATH", str(voice_path)), \
                  patch.object(core, "SCRIPT_PATH", str(script_path)):
@@ -644,8 +646,8 @@ vm.runInContext(src.slice(src.indexOf('const voiceSaveQueue = createSerializedSa
                 json.dumps({"OTHER_TAB_NEW": {"type": "custom", "voice": "Ryan", "seed": -1}}),
                 encoding="utf-8",
             )
-            with patch.object(voices_router, "VOICE_CONFIG_PATH", str(voice_path)), \
-                 patch.object(voices_router, "SCRIPT_PATH", str(script_path)), \
+            with patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(voice_path)), \
+                 patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(script_path)), \
                  patch.object(core, "DATA_DIR", str(root)), \
                  patch.object(core, "VOICE_CONFIG_PATH", str(voice_path)), \
                  patch.object(core, "SCRIPT_PATH", str(script_path)):

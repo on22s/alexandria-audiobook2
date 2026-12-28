@@ -13,6 +13,9 @@ from tests.refactor_patch_helpers import patch_family
 from tests.three_pass_family import THREE_PASS_FAMILY
 import sylphiette_segment_step
 import sylphiette_three_pass_checkpoint
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
 
 
 def _load_orchestration_fixture_cast(names=("ELENA",)):
@@ -1387,8 +1390,7 @@ class SegmentRepairTypeSafetyTests(unittest.TestCase):
                             finish_reason="stop")], usage=None)
                     client = SimpleNamespace(chat=SimpleNamespace(
                         completions=SimpleNamespace(create=create)))
-                    with patch("generate_script.get_response_log_path",
-                               return_value=os.path.join(logs, "responses.log")):
+                    with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=os.path.join(logs, "responses.log")):
                         out = sylphiette_segment_step._call_segment(client, "fixture", source,
                                                "Segment.", source, params,
                                                "SEGMENT", 0, None)
@@ -2190,8 +2192,7 @@ class AttributionSchemaTransportTests(unittest.TestCase):
                             "finish_reason": "stop"}]})
                 with OpenAI(base_url="http://provider.test/v1", api_key="fixture",
                             http_client=httpx2.Client(transport=httpx2.MockTransport(handle))) as client, \
-                     patch.object(generate_script, "get_response_log_path",
-                                  return_value=os.path.join(tmp, "responses.log")):
+                     patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=os.path.join(tmp, "responses.log")):
                     result = tp.attribute_batch(client, "fixture", frozen,
                         LLMGenParams(max_tokens=500, structured_output=mode), roster=["ALICE"],
                         source_text="Alice said, come home.", max_retries=0)

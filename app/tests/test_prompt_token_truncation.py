@@ -19,6 +19,10 @@ from generate_script import LLMGenParams, call_llm_for_entries
 from llm_request_budget import (get_packed_prompt_token_estimate,
                                 get_prompt_token_estimate,
                                 get_suspect_prompt_tokens)
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 LATIN = "The quick brown fox jumps over the lazy dog. " * 1000
 CHINESE = ("这是服务器应当如实报告的提示词文本。" * 3000)[:45000]
@@ -410,8 +414,7 @@ class QualityRetryUsageShapeTest(unittest.TestCase):
         attempts = []
         output = io.StringIO()
         with tempfile.TemporaryDirectory() as directory, \
-                patch("generate_script.get_response_log_path",
-                      return_value=os.path.join(directory, "response.log")), \
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=os.path.join(directory, "response.log")), \
                 redirect_stdout(output):
             result = call_llm_for_entries(
                 client, "m", "sys", "user",

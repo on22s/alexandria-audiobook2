@@ -57,6 +57,10 @@ import utils
 from tests import hypothesis_profile
 from tests.property_rules_pools import FIRST_NAMES, REPORTING_VERBS, WORDS, known_bug, stateful_settings
 import ghislaine_book_path_identity
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 MARKERS = (bst.JOURNAL, bst.COMMIT_INTENT, bst.DISPATCH_INTENT, bst.DISPATCH_PROOF)
 BOOK_NAMES = ("state.json", "chunks.json", "cast.json", "sub/a.json")
@@ -452,7 +456,7 @@ def _run_three_pass_isolated(output_path: str, source: str, call_log: Path, stop
     # The reply log has a fixed place in the checkout, not in the data folder.
     with (
         contextlib.redirect_stdout(io.StringIO()),
-        patch("generate_script.get_response_log_path", return_value=f"{output_path}.responses.log"),
+        patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=f"{output_path}.responses.log"),
     ):
         try:
             return True, tp.run_three_pass(
@@ -942,7 +946,7 @@ class SavingAndResumeRuleTests(unittest.TestCase):
                 patch("attribution_adapter.check_adapter", return_value=(True, "ok")),
                 patch.object(gs, "ensure_ideal_settings", return_value=(False, {"context_length": 32768, "parallel": 1}, "ok")),
                 patch.object(gs, "make_run_client", return_value=client),
-                patch.object(gs, "get_response_log_path", side_effect=lambda name="llm_responses.log": str(run_dir / name)),
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name="llm_responses.log": str(run_dir / name)),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 try:

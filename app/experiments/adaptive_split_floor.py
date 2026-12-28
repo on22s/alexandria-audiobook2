@@ -55,10 +55,11 @@ def main():
         presence_penalty=generation.get("presence_penalty", 0.0))
 
     floors = [800, 400] if args.order == "old-first" else [400, 800]
-    original_splitter = generate_script.split_failed_chunk
+    import badigadi_llm
+    original_splitter = badigadi_llm.split_failed_chunk
     runs = []
     for floor in floors:
-        generate_script.split_failed_chunk = get_floor_splitter(
+        badigadi_llm.split_failed_chunk = get_floor_splitter(
             original_splitter, floor)
         started = time.time()
         attempts = []
@@ -67,7 +68,7 @@ def main():
                 client, llm.get("model_name"), source, args.chunk, len(chunks),
                 params, attempt_observer=attempts.append)
         finally:
-            generate_script.split_failed_chunk = original_splitter
+            badigadi_llm.split_failed_chunk = original_splitter
         quality = validate_chunk_quality(source, entries)
         runs.append({
             "floor": floor, "passed": bool(entries and quality["passed"]),

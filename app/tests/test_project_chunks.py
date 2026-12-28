@@ -9,6 +9,7 @@ from project import (EXPLICIT_SILENCE_MS, ProjectManager,
                      get_playback_pause_plan, get_playback_trim_plan,
                      get_speakable_entries, group_into_chunks)
 from tts import DEFAULT_PAUSE_MS
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class AudioLoadingTest(unittest.TestCase):
@@ -315,8 +316,8 @@ class ScenBreakPauseSurvivesGroupingTest(unittest.TestCase):
             manager.save_chunks([dict(row, uid=f'u{row["id"]}', text='Line.', instruct='', status='done')
                                  for row in rows])
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, 'project_manager', manager), \
-                 patch.object(editor, 'SCRIPT_PATH', os.path.join(tmp, 'annotated_script.json')), \
+            with patch_family(get_editor_family(), 'project_manager', manager), \
+                 patch_family(get_editor_family(), 'SCRIPT_PATH', os.path.join(tmp, 'annotated_script.json')), \
                  patch.object(core, 'DATA_DIR', tmp), TestClient(app) as client:
                 served = client.get('/api/chunks/playback_plan')
                 self.assertEqual(200, served.status_code, served.text)
@@ -544,8 +545,8 @@ class ChunkUpdateNullTests(unittest.TestCase):
                 root = Path(tmp)
                 manager, path, _chunk = self._setup(root)
                 before = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
-                with patch.object(editor, 'SCRIPT_PATH', str(root/'annotated_script.json')), patch.object(editor, 'project_manager', manager), \
-                     patch.object(editor, 'check_global_gpu_lock') as guard:
+                with patch_family(get_editor_family(), 'SCRIPT_PATH', str(root/'annotated_script.json')), patch_family(get_editor_family(), 'project_manager', manager), \
+                     patch_family(get_editor_family(), 'check_global_gpu_lock') as guard:
                     response = client.post('/api/chunks/0', params={'expected_uid':json.loads(path.read_text())[0]['uid'], 'expected_book_token':editor.get_snapshot_digest(editor.get_editor_book_identity(str(root)))}, json={field: None, 'pause_after': 999})
                 self.assertEqual(422, response.status_code, response.text)
                 self.assertEqual(field, response.json()['detail'][0]['loc'][-1])
@@ -561,8 +562,8 @@ class ChunkUpdateNullTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, TestClient(api) as client:
             root = Path(tmp)
             manager, path, original = self._setup(root)
-            with patch.object(editor, 'SCRIPT_PATH', str(root/'annotated_script.json')), patch.object(editor, 'project_manager', manager), \
-                 patch.object(editor, 'check_global_gpu_lock'):
+            with patch_family(get_editor_family(), 'SCRIPT_PATH', str(root/'annotated_script.json')), patch_family(get_editor_family(), 'project_manager', manager), \
+                 patch_family(get_editor_family(), 'check_global_gpu_lock'):
                 unchanged = client.post('/api/chunks/0', params={'expected_uid':json.loads(path.read_text())[0]['uid'], 'expected_book_token':editor.get_snapshot_digest(editor.get_editor_book_identity(str(root)))}, json={})
                 self.assertEqual(200, unchanged.status_code)
                 self.assertEqual(original, unchanged.json())
@@ -584,8 +585,8 @@ class ChunkUpdateNullTests(unittest.TestCase):
             with self.subTest(field=field, value=value), tempfile.TemporaryDirectory() as tmp, TestClient(api) as client:
                 root = Path(tmp)
                 manager, path, original = self._setup(root)
-                with patch.object(editor, 'SCRIPT_PATH', str(root/'annotated_script.json')), patch.object(editor, 'project_manager', manager), \
-                     patch.object(editor, 'check_global_gpu_lock'):
+                with patch_family(get_editor_family(), 'SCRIPT_PATH', str(root/'annotated_script.json')), patch_family(get_editor_family(), 'project_manager', manager), \
+                     patch_family(get_editor_family(), 'check_global_gpu_lock'):
                     response = client.post('/api/chunks/0', params={'expected_uid':json.loads(path.read_text())[0]['uid'], 'expected_book_token':editor.get_snapshot_digest(editor.get_editor_book_identity(str(root)))}, json={field: value})
                 self.assertEqual(200, response.status_code, response.text)
                 expected = {**original, field: value, 'status': 'pending', 'audio_path': None,
@@ -665,12 +666,12 @@ class BatchWorkerConfigTests(unittest.TestCase):
                         manager = SimpleNamespace(load_chunks=lambda: [{'uid': 'fixture'}],
                                                   get_voice_config_for_update=lambda: {}, **{method: generate})
                         state = {'audio': {'running': False}}
-                        with patch.object(editor, 'CONFIG_PATH', str(path)), \
-                             patch.object(editor, 'project_manager', manager), \
-                             patch.object(editor, 'process_state', state), \
-                             patch.object(editor, 'check_global_gpu_lock'), \
-                             patch.object(editor, 'reserve_background_task', return_value='fixture-claim'), \
-                             patch.object(editor, 'register_claimed_background_task',
+                        with patch_family(get_editor_family(), 'CONFIG_PATH', str(path)), \
+                             patch_family(get_editor_family(), 'project_manager', manager), \
+                             patch_family(get_editor_family(), 'process_state', state), \
+                             patch_family(get_editor_family(), 'check_global_gpu_lock'), \
+                             patch_family(get_editor_family(), 'reserve_background_task', return_value='fixture-claim'), \
+                             patch_family(get_editor_family(), 'register_claimed_background_task',
                                           side_effect=lambda background, name, claim, callback: background.add_task(callback)) as schedule:
                             response = client.post(endpoint, json={'indices': [0]})
                         schedule.assert_called_once()

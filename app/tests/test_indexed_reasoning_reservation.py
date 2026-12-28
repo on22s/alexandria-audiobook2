@@ -16,6 +16,10 @@ import generate_script as gs
 import llm_provider as provider
 import three_pass_generate as tp
 from lmstudio_settings import TokenBudgetError
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class IndexedTransport(httpx2.BaseTransport):
@@ -106,7 +110,7 @@ class IndexedReasoningReservationTests(unittest.TestCase):
         options = {'attribute_target_chars': 1000000, 'instruct_target_chars': 1000000,
                    'on_exhaustion': 'fallback', **options}
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as output, \
-             patch.object(gs, 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)), \
+             patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)), \
              (patch.object(tp, 'get_indexed_reasoning_request_params', side_effect=measure)
               if native_resolver is not None else contextlib.nullcontext()):
             path = str(Path(tmp) / 'out.json')
@@ -195,8 +199,7 @@ class IndexedReasoningReservationTests(unittest.TestCase):
 
         def run_in_isolation(transport, run_params):
             with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), \
-                 patch.object(gs, 'get_response_log_path',
-                              side_effect=lambda name: str(Path(tmp) / name)):
+                 patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(tmp) / name)):
                 return tp.run_three_pass(self.get_sdk(transport), 'fixture', source,
                                          run_params, 30000, on_exhaustion='fallback')
 
@@ -230,7 +233,7 @@ class IndexedReasoningReservationTests(unittest.TestCase):
         self.assertEqual(15360, resolved.reasoning_allowance)
         attempts = []
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), \
-             patch.object(gs, 'get_response_log_path', return_value=str(Path(tmp) / 'responses.log')):
+             patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp) / 'responses.log')):
             transport = IndexedTransport()
             gs.call_llm_for_entries(self.get_sdk(transport), 'fixture', 'ATTRIBUTE',
                 '[{"n":0,"type":"SPOKEN","text":"Synthetic entry"}]', resolved,
@@ -324,7 +327,7 @@ class IndexedReasoningReservationTests(unittest.TestCase):
         for fail in (False, True):
             with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp, \
                  contextlib.redirect_stdout(io.StringIO()), \
-                 patch.object(gs, 'get_response_log_path', return_value=str(Path(tmp) / 'response.log')):
+                 patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp) / 'response.log')):
                 values = vars(self.get_params()).copy()
                 values.pop('request_params_resolver')
                 values.pop('reasoning_reservation')

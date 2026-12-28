@@ -33,6 +33,7 @@ from timeline_anchors import build_uid_index, full_uid_index_context, resolve_ti
 import tts
 from tts import get_chunk_render_voice_selection, get_chunk_voice_inputs
 from tests.test_support import create_test_symlink_or_skip, skip_unless_symlink
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 NEUTRAL = "designed_voices/alice.wav"
@@ -242,7 +243,7 @@ class ResolverTests(unittest.TestCase):
                 if index is not None:
                     point["from_index"] = index
                 Path(manager.voice_config_path).write_text(json.dumps({"ALICE": alice(delivery_lines=[point])}))
-                with patch.object(editor, "project_manager", manager), patch.object(editor, "SCRIPT_PATH", manager.script_path):
+                with patch_family(get_editor_family(), "project_manager", manager), patch_family(get_editor_family(), "SCRIPT_PATH", manager.script_path):
                     from book_state_transaction import get_book_operation_token
                     data = editor._get_editor_quality_sync(get_book_operation_token(manager.root_dir))
                 self.assertEqual([{"speaker": "ALICE", "from_uid": "gone", "from_index": expected_index,
@@ -346,10 +347,12 @@ def delivery_book(voices, speakers, *, done=False):
         manager.save_chunks(book)
         (root / "voice_config.json").write_text(json.dumps(voices))
         from routers import voices as voice_routes
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         stack.enter_context(patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": tmp}))
         stack.enter_context(patch.object(core, "DATA_DIR", tmp))
-        stack.enter_context(patch.object(voice_routes, "VOICE_CONFIG_PATH", str(root / "voice_config.json")))
-        stack.enter_context(patch.object(voice_routes, "SCRIPT_PATH", str(root / "annotated_script.json")))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(root / "voice_config.json")))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(root / "annotated_script.json")))
         yield root, manager
 
 
@@ -464,10 +467,10 @@ class GenerationRouteTests(unittest.TestCase):
                 {"ALICE": alice(delivery_lines=[line(1, uid="u1")])}))  # digest never recorded
             app = FastAPI(); app.include_router(editor.router)
             app.add_exception_handler(AppError, handle_app_error)
-            with patch.object(editor, "project_manager", manager), \
-                    patch.object(editor, "check_global_gpu_lock"), \
-                    patch.object(editor, "load_app_config", return_value={}), \
-                    patch.object(editor, "register_claimed_background_task", side_effect=lambda _tasks, name, claim, _task:
+            with patch_family(get_editor_family(), "project_manager", manager), \
+                    patch_family(get_editor_family(), "check_global_gpu_lock"), \
+                    patch_family(get_editor_family(), "load_app_config", return_value={}), \
+                    patch_family(get_editor_family(), "register_claimed_background_task", side_effect=lambda _tasks, name, claim, _task:
                                  editor.release_gpu_task_claim(name, claim, pending_only=True)) as schedule, \
                     TestClient(app) as client:
                 for route, body in (("/api/generate_batch", {"indices": [0, 1]}),
@@ -520,10 +523,10 @@ class GenerationRouteTests(unittest.TestCase):
         with delivery_book({}, ["ALICE", "BOB", "ALICE"]) as (root, manager):
             app = FastAPI(); app.include_router(editor.router)
             app.add_exception_handler(AppError, handle_app_error)
-            with patch.object(editor, "project_manager", manager), \
-                    patch.object(editor, "check_global_gpu_lock"), \
-                    patch.object(editor, "load_app_config", return_value={}), \
-                    patch.object(editor, "register_claimed_background_task", side_effect=lambda _tasks, name, claim, _task:
+            with patch_family(get_editor_family(), "project_manager", manager), \
+                    patch_family(get_editor_family(), "check_global_gpu_lock"), \
+                    patch_family(get_editor_family(), "load_app_config", return_value={}), \
+                    patch_family(get_editor_family(), "register_claimed_background_task", side_effect=lambda _tasks, name, claim, _task:
                                  editor.release_gpu_task_claim(name, claim, pending_only=True)) as schedule, \
                     TestClient(app) as client:
                 reason = "ALICE: the saved delivery clip assignments are malformed"
@@ -611,8 +614,8 @@ class OrphanedAssignmentTests(unittest.TestCase):
             voices = bind_clips({"ALICE": alice(delivery_lines=[line(1, uid="u1"), line(5, uid="gone")])})
             Path(manager.voice_config_path).write_text(json.dumps(voices))
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, "project_manager", manager), \
-                    patch.object(editor, "SCRIPT_PATH", str(root / "annotated_script.json")), TestClient(app) as client:
+            with patch_family(get_editor_family(), "project_manager", manager), \
+                    patch_family(get_editor_family(), "SCRIPT_PATH", str(root / "annotated_script.json")), TestClient(app) as client:
                 token = client.get("/api/chunks/status").json()["book_token"]
                 response = client.get("/api/chunks/quality", params={"expected_book_token": token})
                 self.assertEqual(200, response.status_code, response.text)
@@ -624,6 +627,8 @@ class OrphanedAssignmentTests(unittest.TestCase):
 
 def voice_client(stack):
     from routers import voices as voice_routes
+    from tests.refactor_patch_helpers import patch_family
+    from tests.voice_route_family import VOICE_ROUTE_MODULES
     app = FastAPI(); app.include_router(voice_routes.router)
     app.add_exception_handler(AppError, handle_app_error)
     return stack.enter_context(TestClient(app)), voice_routes._ensure_voice_snapshot()["book_token"]
@@ -792,8 +797,8 @@ class VoiceRouteTests(unittest.TestCase):
             config = Path(manager.voice_config_path)
             config.write_text(json.dumps(bind_clips({"ALICE": alice()})))
             client, token = self.client(stack)
-            stack.enter_context(patch.object(editor, "project_manager", manager))
-            stack.enter_context(patch.object(editor, "SCRIPT_PATH", manager.script_path))
+            stack.enter_context(patch_family(get_editor_family(), "project_manager", manager))
+            stack.enter_context(patch_family(get_editor_family(), "SCRIPT_PATH", manager.script_path))
             app = FastAPI()
             app.include_router(editor.router)
             review = stack.enter_context(TestClient(app))
@@ -825,8 +830,8 @@ class VoiceRouteTests(unittest.TestCase):
             config = Path(manager.voice_config_path)
             config.write_text(json.dumps(bind_clips({"ALICE": alice()})))
             client, token = self.client(stack)
-            stack.enter_context(patch.object(editor, "project_manager", manager))
-            stack.enter_context(patch.object(editor, "SCRIPT_PATH", manager.script_path))
+            stack.enter_context(patch_family(get_editor_family(), "project_manager", manager))
+            stack.enter_context(patch_family(get_editor_family(), "SCRIPT_PATH", manager.script_path))
             app = FastAPI()
             app.include_router(editor.router)
             review = stack.enter_context(TestClient(app))
@@ -971,6 +976,8 @@ class VoiceRouteTests(unittest.TestCase):
             config.write_text(json.dumps({"ALICE": stored}))
             client, _token = self.client(stack)
             from routers import voices as voice_routes
+            from tests.refactor_patch_helpers import patch_family
+            from tests.voice_route_family import VOICE_ROUTE_MODULES
             snapshot = voice_routes._ensure_voice_snapshot()
             response = client.post("/api/voice_config/save", json={
                 "revision": snapshot["revision"], "book_token": snapshot["book_token"],
@@ -994,6 +1001,8 @@ class VoiceRouteTests(unittest.TestCase):
             self.assertEqual(422, response.status_code, response.text)
             self.assertEqual("error.voice.delivery_version_reserved", response.json()["message_key"])
             from routers import voices as voice_routes
+            from tests.refactor_patch_helpers import patch_family
+            from tests.voice_route_family import VOICE_ROUTE_MODULES
             snapshot = voice_routes._ensure_voice_snapshot()
             response = client.post("/api/voice_config/save", json={
                 "revision": snapshot["revision"], "book_token": snapshot["book_token"],
@@ -1073,8 +1082,8 @@ class EditorViewTests(unittest.TestCase):
             (root / SHOUT).unlink()
             Path(manager.voice_config_path).write_text(json.dumps(voices))
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, "project_manager", manager), \
-                    patch.object(editor, "SCRIPT_PATH", str(root / "annotated_script.json")), TestClient(app) as client:
+            with patch_family(get_editor_family(), "project_manager", manager), \
+                    patch_family(get_editor_family(), "SCRIPT_PATH", str(root / "annotated_script.json")), TestClient(app) as client:
                 for url in ("/api/chunks", "/api/chunks/status"):
                     response = client.get(url)
                     self.assertEqual(200, response.status_code, response.text)
@@ -1096,8 +1105,8 @@ class EditorViewTests(unittest.TestCase):
             plain = {"ALICE": {k: v for k, v in alice().items() if k != "delivery_clips"}}
             Path(manager.voice_config_path).write_text(json.dumps(plain))
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, "project_manager", manager), \
-                    patch.object(editor, "SCRIPT_PATH", str(root / "annotated_script.json")), TestClient(app) as client:
+            with patch_family(get_editor_family(), "project_manager", manager), \
+                    patch_family(get_editor_family(), "SCRIPT_PATH", str(root / "annotated_script.json")), TestClient(app) as client:
                 views = client.get("/api/chunks").json()
             self.assertEqual([], [key for row in views for key in delivery_clips.DELIVERY_VIEW_FIELDS if key in row])
             self.assertEqual({}, get_delivery_clip_views(plain, book))

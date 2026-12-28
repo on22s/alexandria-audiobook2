@@ -16,6 +16,7 @@ import media_process
 from audio_export import export_audio_segment
 from project import ProjectManager, CHAPTER_EXPORT_DIR
 from tts import ExportCancelled
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
 
@@ -116,7 +117,7 @@ class AudioMasteringTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
             root=Path(tmp);pm=ProjectManager(tmp);pm.save_chunks([{'id':0,'uid':'a','speaker':'Hero','text':'Hi'}]);output=root/'out.wav';output.write_bytes(b'synthetic output')
             state={name:{'running':False,'mastering_reports':[]} for name in ('audio','m4b_export','chapter_export')}
-            with patch.object(editor,'DATA_DIR',tmp),patch.object(editor,'SCRIPT_PATH',str(root/'annotated_script.json')),patch.object(editor,'project_manager',pm),patch.object(editor,'process_state',state):
+            with patch_family(get_editor_family(),'DATA_DIR',tmp),patch_family(get_editor_family(),'SCRIPT_PATH',str(root/'annotated_script.json')),patch_family(get_editor_family(),'project_manager',pm),patch_family(get_editor_family(),'process_state',state):
                 token=editor.get_snapshot_digest(editor.get_editor_book_identity(tmp))
                 report={'file':'out.wav','sha256':mastering.get_audio_sha256(output),'book_token':token}
                 state['audio']['mastering_reports']=[report]

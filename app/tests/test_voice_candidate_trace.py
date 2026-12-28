@@ -23,6 +23,8 @@ import elinalise_advanced_personas
 import elinalise_voice_config
 from tests.refactor_patch_helpers import patch_family
 from routers import system, voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests import test_voice_candidates as fixtures
 from tests.test_voice_design_count import book
 from tests.test_voice_design_text_range import FakeEngine, run_main
@@ -454,7 +456,7 @@ class RouteTraceTests(unittest.TestCase):
             orig_write(data, path, **kwargs)
             data["ALICE"]["candidates"] = []
 
-        with patch.object(voices, "atomic_json_write", side_effect=mutating_write):
+        with patch_family(VOICE_ROUTE_MODULES, "atomic_json_write", side_effect=mutating_write):
             self.assertEqual(200, self.add(fixtures.DESIGNED, "after-copy").status_code)
         self.assertEqual([False], fallback_flags)
         self.assertEqual(3, vc.get_candidate_events(self.config.parent)[-1]["count_after"])
@@ -536,7 +538,7 @@ class RouteTraceTests(unittest.TestCase):
                 self.assertTrue(resume.wait(timeout=5))
             return original(target_root, transitions, **kwargs)
 
-        with patch.object(voices, "record_candidate_transitions", record), \
+        with patch_family(VOICE_ROUTE_MODULES, "record_candidate_transitions", record), \
              ThreadPoolExecutor(max_workers=1) as executor:
             pending = executor.submit(self.add, fixtures.DESIGNED, NAME)
             try:
@@ -554,8 +556,8 @@ class RouteTraceTests(unittest.TestCase):
 
     def test_failed_commit_does_not_reserve_sequence_or_write_events(self):
         self.config.write_text(json.dumps({"ALICE": fixtures.OLD}))
-        with patch.object(voices, "atomic_json_write", side_effect=OSError(SECRET)), \
-             patch.object(voices, "reserve_candidate_event_seqs", wraps=vc.reserve_candidate_event_seqs) as reserve:
+        with patch_family(VOICE_ROUTE_MODULES, "atomic_json_write", side_effect=OSError(SECRET)), \
+             patch_family(VOICE_ROUTE_MODULES, "reserve_candidate_event_seqs", wraps=vc.reserve_candidate_event_seqs) as reserve:
             with self.assertRaises(OSError):
                 self.add(fixtures.DESIGNED, NAME)
         reserve.assert_not_called()
@@ -565,7 +567,7 @@ class RouteTraceTests(unittest.TestCase):
         root = self.config.parent
         self.config.write_text(json.dumps({"ALICE": fixtures.OLD}))
         with file_lock(root / vc._SEQ_FILE), \
-             patch.object(voices, "reserve_candidate_event_seqs", wraps=vc.reserve_candidate_event_seqs) as lock_reserve, \
+             patch_family(VOICE_ROUTE_MODULES, "reserve_candidate_event_seqs", wraps=vc.reserve_candidate_event_seqs) as lock_reserve, \
              patch.object(vc, "reserve_candidate_event_seqs", wraps=vc.reserve_candidate_event_seqs) as flush_reserve:
             response = self.add(fixtures.DESIGNED, NAME)
         self.assertEqual(200, response.status_code, response.text)
@@ -604,7 +606,7 @@ class RouteTraceTests(unittest.TestCase):
             voices._mutate_voice_target("ALICE", lambda entry: None)
         except (TypeError, voices.AppError) as exc:
             self.fail(f"Default helper arguments must allow tokenless default publishing: {exc}")
-        with patch.object(voices, "_apply_book_voice_update", return_value={"ALICE": fixtures.OLD}) as apply_update:
+        with patch_family(VOICE_ROUTE_MODULES, "_apply_book_voice_update", return_value={"ALICE": fixtures.OLD}) as apply_update:
             voices._mutate_book_voice_entry("ALICE", voices._TimelineMutation(lambda entry, chunks: None))
         self.assertIs(True, apply_update.call_args.kwargs.get("timeline_edit"))
         with self.assertRaises(TypeError):
@@ -1042,8 +1044,8 @@ class TraceBoundaryTests(unittest.TestCase):
         api = FastAPI()
         api.include_router(voices.router)
         api.include_router(system.router)
-        with patch.object(voices, "SCRIPT_PATH", str(script)), \
-             patch.object(voices, "VOICE_CONFIG_PATH", str(config)), \
+        with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(script)), \
+             patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(config)), \
              patch.object(system, "DATA_DIR", str(root)), \
              TestClient(api) as client:
             with file_lock(root / vc._SEQ_FILE):
@@ -1063,8 +1065,8 @@ class TraceBoundaryTests(unittest.TestCase):
             fresh_config.write_text(json.dumps({NAME: card}))
             counter = fresh_root / vc._SEQ_FILE
             counter.write_bytes(b"interrupted\n")
-            with patch.object(voices, "SCRIPT_PATH", str(fresh_script)), \
-                 patch.object(voices, "VOICE_CONFIG_PATH", str(fresh_config)), \
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(fresh_script)), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(fresh_config)), \
                  patch.object(system, "DATA_DIR", str(fresh_root)), \
                  TestClient(api) as fresh_client:
                 for number in range(50):
@@ -1120,8 +1122,8 @@ class TraceBoundaryTests(unittest.TestCase):
         api.include_router(voices.router)
         api.include_router(system.router)
         counter = root / vc._SEQ_FILE
-        with patch.object(voices, "SCRIPT_PATH", str(script)), \
-             patch.object(voices, "VOICE_CONFIG_PATH", str(config)), \
+        with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(script)), \
+             patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(config)), \
              patch.object(system, "DATA_DIR", str(root)), \
              TestClient(api) as client:
             self.assertEqual(200, client.post(
@@ -1306,8 +1308,8 @@ class TraceBoundaryTests(unittest.TestCase):
         counter = root / vc._SEQ_FILE
         hwm = root / vc._SEQ_HWM_FILE
         book_key = os.path.realpath(str(root))
-        with patch.object(voices, "SCRIPT_PATH", str(script)), \
-             patch.object(voices, "VOICE_CONFIG_PATH", str(config)), \
+        with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(script)), \
+             patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(config)), \
              patch.object(system, "DATA_DIR", str(root)), \
              TestClient(api) as client:
             for number in range(51):
@@ -1361,8 +1363,8 @@ class TraceBoundaryTests(unittest.TestCase):
             fresh_script = fresh_root / "annotated_script.json"
             fresh_script.write_text(json.dumps([{"speaker": NAME, "text": LINE}]))
             fresh_config.write_text(json.dumps({NAME: card}))
-            with patch.object(voices, "SCRIPT_PATH", str(fresh_script)), \
-                 patch.object(voices, "VOICE_CONFIG_PATH", str(fresh_config)), \
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(fresh_script)), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(fresh_config)), \
                  patch.object(system, "DATA_DIR", str(fresh_root)), \
                  TestClient(api) as client:
                 self.assertEqual(200, client.post(
@@ -1507,10 +1509,10 @@ class TraceBoundaryTests(unittest.TestCase):
                 self.assertTrue(release.wait(timeout=5))
             return original(target_root, transitions, **kwargs)
 
-        with patch.object(voices, "SCRIPT_PATH", str(script)), \
-             patch.object(voices, "VOICE_CONFIG_PATH", str(config)), \
+        with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(script)), \
+             patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(config)), \
              patch.object(system, "DATA_DIR", str(root)), \
-             patch.object(voices, "record_candidate_transitions", delayed), \
+             patch_family(VOICE_ROUTE_MODULES, "record_candidate_transitions", delayed), \
              TestClient(api) as client, \
              ThreadPoolExecutor(max_workers=2) as pool:
             first = pool.submit(client.post, f"/api/voices/{NAME}/candidates",
@@ -1607,8 +1609,8 @@ class TraceBoundaryTests(unittest.TestCase):
         api = FastAPI()
         api.include_router(voices.router)
         api.include_router(system.router)
-        with patch.object(voices, "SCRIPT_PATH", str(script)), \
-             patch.object(voices, "VOICE_CONFIG_PATH", str(config)), \
+        with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(script)), \
+             patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(config)), \
              patch.object(system, "DATA_DIR", str(root)), \
              TestClient(api) as client:
             selected = client.post(f"/api/voices/{NAME}/candidates/second/select", json={})
@@ -2174,12 +2176,9 @@ class TraceBoundaryTests(unittest.TestCase):
             api = FastAPI()
             api.include_router(voices.router)
             api.include_router(system.router)
-            for mod, attr, val in (
-                (voices, "SCRIPT_PATH", str(script)),
-                (voices, "VOICE_CONFIG_PATH", str(config)),
-                (system, "DATA_DIR", str(root)),
-            ):
-                stack.enter_context(patch.object(mod, attr, val))
+            for name, value in (("SCRIPT_PATH", str(script)), ("VOICE_CONFIG_PATH", str(config))):
+                stack.enter_context(patch_family(VOICE_ROUTE_MODULES, name, value))
+            stack.enter_context(patch.object(system, "DATA_DIR", str(root)))
             return config, stack.enter_context(TestClient(api))
 
         def run_design(root):

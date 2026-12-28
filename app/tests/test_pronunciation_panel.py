@@ -9,6 +9,8 @@ import stat
 import tempfile
 import threading
 from types import SimpleNamespace
+from contextlib import ExitStack
+from tests.refactor_patch_helpers import patch_target
 import unittest
 from unittest.mock import patch
 
@@ -33,11 +35,13 @@ class PronunciationPanelTests(unittest.TestCase):
         self.pm = ProjectManager(self.tmp.name)
         self.pm.save_chunks([{'id': 0, 'uid': 'a', 'speaker': 'Hero', 'text': "Rom Vale met Rom. Romance. rom. Rom's Felt felt."}])
         (self.root/'voice_config.json').write_text(json.dumps({'Hero': {'type': 'custom', 'voice': 'Ryan'}}))
+        stack = ExitStack()
+        self.addCleanup(stack.close)
         for obj, name, value in [(pronunciation, 'DEFAULT_PATH', str(self.path)), (panel, 'project_manager', self.pm),
                                  (editor, 'project_manager', self.pm), (core, 'DATA_DIR', self.tmp.name),
                                  (panel, 'SCRIPT_PATH', str(self.root/'annotated_script.json')),
                                  (editor, 'SCRIPT_PATH', str(self.root/'annotated_script.json'))]:
-            active = patch.object(obj, name, value); active.start(); self.addCleanup(active.stop)
+            stack.enter_context(patch_target(obj, name, value))
         active = patch.object(pronunciation, 'get_pronunciation_path', return_value=str(self.path)); active.start(); self.addCleanup(active.stop)
         self.token = editor.get_snapshot_digest(editor.get_editor_book_identity(self.tmp.name))
         app = FastAPI(); app.include_router(panel.router)

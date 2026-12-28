@@ -31,6 +31,8 @@ import generate_personas as gp
 from project import ProjectManager
 from replaced_voice_lines import get_speaking_card
 from routers import voices as rv
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests import hypothesis_profile
 from tests.test_property_voice_workflow import may_links_stop_a_run
 from tests.test_voice_design_text_range import FakeEngine, run_main
@@ -131,9 +133,9 @@ class PersonaNameLookupPropertyTests(unittest.TestCase):
             )
             (root / "voice_config.json").write_text(json.dumps(voices), encoding="utf-8")
             pm = ProjectManager(td)
-            with patch.object(rv, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                 patch.object(rv, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
-                 patch.object(rv, "project_manager", pm):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "project_manager", pm):
                 before_bytes = (root / "voice_config.json").read_bytes()
                 snap = rv._ensure_voice_snapshot()
                 self.assertEqual(before_bytes, (root / "voice_config.json").read_bytes())
@@ -152,9 +154,9 @@ class PersonaNameLookupPropertyTests(unittest.TestCase):
             (root / "annotated_script.json").write_text(json.dumps(script), encoding="utf-8")
             (root / "voice_config.json").write_text(json.dumps(voices), encoding="utf-8")
             pm = ProjectManager(td)
-            with patch.object(rv, "SCRIPT_PATH", str(root / "annotated_script.json")), \
-                 patch.object(rv, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
-                 patch.object(rv, "project_manager", pm):
+            with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(root / "annotated_script.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                 patch_family(VOICE_ROUTE_MODULES, "project_manager", pm):
                 tok = bst.get_book_snapshot_token(
                     bst.get_book_snapshot(td, allow_missing_script=True, include_voices=False)
                 )

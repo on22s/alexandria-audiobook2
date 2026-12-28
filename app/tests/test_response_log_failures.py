@@ -12,6 +12,10 @@ from openai import OpenAI
 import generate_script as gs
 import llm_provider as provider
 from tests.test_failover_runtime_profile import RuntimeTransport
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class ResponseLogFailureTests(unittest.TestCase):
@@ -39,12 +43,11 @@ class ResponseLogFailureTests(unittest.TestCase):
         attempts = []
         with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
             path = Path(tmp) / 'responses.log'
-            stack.enter_context(patch.object(gs, 'get_response_log_path', return_value=str(path)))
+            stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(path)))
             if failure == 'open':
                 path.mkdir()  # Actual IsADirectoryError from the native open call.
             elif failure == 'directory':
-                stack.enter_context(patch.object(gs, 'get_response_log_path',
-                    side_effect=OSError(errno.ENOSPC, 'fixture directory creation disk full')))
+                stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=OSError(errno.ENOSPC, 'fixture directory creation disk full')))
             elif failure == 'write':
                 native_open = open
                 @contextlib.contextmanager
@@ -56,12 +59,11 @@ class ResponseLogFailureTests(unittest.TestCase):
                                 handle.flush()
                                 raise OSError(errno.ENOSPC, 'fixture append disk full')
                         yield FailingLog()
-                stack.enter_context(patch.object(gs, 'open', failed_append, create=True))
+                stack.enter_context(patch.object(badigadi_llm, 'open', failed_append, create=True))
             elif failure == 'rotation':
-                stack.enter_context(patch.object(gs, '_rotate_log_if_large',
-                    side_effect=OSError(errno.EACCES, 'fixture rotation refused')))
-            classify = stack.enter_context(patch.object(gs, 'classify_llm_error', wraps=gs.classify_llm_error))
-            pause = stack.enter_context(patch.object(gs, 'pause_for_operator'))
+                stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm), '_rotate_log_if_large', side_effect=OSError(errno.EACCES, 'fixture rotation refused')))
+            classify = stack.enter_context(patch_family((badigadi_llm, generate_script), 'classify_llm_error', wraps=gs.classify_llm_error))
+            pause = stack.enter_context(patch_family((badigadi_llm, generate_script), 'pause_for_operator'))
             switch = stack.enter_context(patch.object(client, 'failover', wraps=client.failover))
             stack.enter_context(contextlib.redirect_stdout(output))
             result = gs.call_llm_for_entries(client, 'primary', params.system_prompt,

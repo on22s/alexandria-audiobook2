@@ -19,7 +19,8 @@ import unittest
 
 import three_pass_generate as tp
 from chunk_quality import is_segment_near_miss
-from generate_script import LLMGenParams, _build_retry_feedback_message
+from generate_script import LLMGenParams
+from badigadi_llm import _build_retry_feedback_message
 from pass_quality import validate_segment_quality
 from tests.refactor_patch_helpers import patch_family
 from tests.three_pass_family import THREE_PASS_FAMILY

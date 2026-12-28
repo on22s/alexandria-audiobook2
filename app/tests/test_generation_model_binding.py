@@ -22,6 +22,8 @@ from experiments import three_pass_vs_single as harness
 from tests.test_support import HANG_SECONDS, can_symlink
 from tests.refactor_patch_helpers import patch_family
 from tests.three_pass_family import THREE_PASS_FAMILY
+import badigadi_llm
+import generate_script
 
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
 
@@ -81,7 +83,7 @@ class GenerationModelBindingTests(unittest.TestCase):
         with patch.dict(os.environ,{'ALEXANDRIA_DATA_DIR':str(root)}),patch.object(sys,'argv',argv), \
              patch.object(module,'ensure_ideal_settings',return_value=(False,{'context_length':8192,'parallel':1},'CPU fixture')) as heal, \
              patch('llm_provider.make_llm_client',side_effect=create_client), \
-             patch.object(gs,'process_chunk_adaptively',side_effect=single_work), \
+             patch_family((badigadi_llm, generate_script), 'process_chunk_adaptively', side_effect=single_work), \
              patch_family(THREE_PASS_FAMILY,'instruct_batch',side_effect=instruct_work), \
              patch('attribution_adapter.check_adapter',return_value=(True,'')), \
              contextlib.redirect_stdout(io.StringIO()):
@@ -232,7 +234,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 import tests  # so that a lock it gives up on fails this test
-import lmstudio_settings, llm_provider, attribution_adapter, generate_script
+import lmstudio_settings, llm_provider, attribution_adapter, badigadi_artifacts, badigadi_llm, generate_script
+from tests.refactor_patch_helpers import patch_family
 root=Path(os.environ['ALEXANDRIA_DATA_DIR'])
 text=(root/'book.txt').read_text()
 script=sys.argv[1]
@@ -247,7 +250,7 @@ sys.argv=sys.argv[1:]
 with patch.object(lmstudio_settings,'ensure_ideal_settings',return_value=(False,{'context_length':8192,'parallel':1},'CPU fixture')), \
      patch.object(llm_provider,'make_llm_client',side_effect=factory), \
      patch.object(attribution_adapter,'check_adapter',return_value=(True,'')), \
-     patch.object(generate_script,'get_response_log_path',side_effect=lambda name:str(root/name)):
+     patch_family((badigadi_artifacts, badigadi_llm, generate_script),'get_response_log_path',side_effect=lambda name:str(root/name)):
     runpy.run_path(script,run_name='__main__')
 """
         for name in ('generate_script.py','three_pass_generate.py'):

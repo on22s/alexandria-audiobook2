@@ -22,6 +22,10 @@ from tests.pass_quality_family import PASS_QUALITY_FAMILY
 from tests.refactor_patch_helpers import patch_family
 import three_pass_generate as tp
 from generate_script import LLMGenParams
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 def _synthetic_book():
@@ -279,10 +283,7 @@ class ReviewBracketRolePreservationTests(unittest.TestCase):
                 for name, value in values.items():
                     stack.enter_context(patch.object(rs, name, return_value=value))
                 stack.enter_context(patch.object(rs, "dedupe_speakers", side_effect=fake_dedupe))
-                stack.enter_context(patch.object(
-                    generate_script, "get_response_log_path",
-                    return_value=str(Path(tmp) / "response.log"),
-                ))
+                stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp) / "response.log")))
                 argv = [
                     "review", "--input", str(script_path),
                     "--dedupe-speakers",
@@ -774,10 +775,7 @@ class ReviewBracketRolePreservationTests(unittest.TestCase):
                         stack.enter_context(patch.object(rs, name, return_value=value))
                     stack.enter_context(patch.object(rs, "dedupe_speakers", side_effect=fake_dedupe))
                     stack.enter_context(patch.object(script_selection_binding, pub_attr, side_effect=fake_publish))
-                    stack.enter_context(patch.object(
-                        generate_script, "get_response_log_path",
-                        return_value=str(data_dir / "response.log"),
-                    ))
+                    stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(data_dir / "response.log")))
                     argv = [
                         "review", "--input", str(script_path),
                         "--dedupe-speakers",

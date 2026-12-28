@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from book_state_transaction import apply_book_input_selection
 from routers import editor
 from tests.test_export_book_transition_readers import ExportReaderFixture
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class StandardReaderSwitchTests(ExportReaderFixture, unittest.TestCase):
@@ -45,5 +46,5 @@ class StandardReaderSwitchTests(ExportReaderFixture, unittest.TestCase):
                 self.assertEqual(409, response.status_code)
                 self.assertEqual(b'NEW BOOK BYTES', self.paths['mp3'].read_bytes())
 
-        with patch.object(editor, 'open_current_export_reader', paused):
+        with patch_family(get_editor_family(), 'open_current_export_reader', paused):
             asyncio.run(run())

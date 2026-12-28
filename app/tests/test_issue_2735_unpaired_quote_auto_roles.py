@@ -15,6 +15,10 @@ from tests.refactor_patch_helpers import patch_family
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
 import ruijerd_script_recovery_admission
 import sylphiette_segment_step
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 POLICY = tp.get_auto_quote_policy(tp.NATIVE_AUTO_QUOTE_PLAN)
@@ -253,8 +257,7 @@ class UnpairedQuoteAutoRolesTests(unittest.TestCase):
                 message=SimpleNamespace(content=json.dumps(truth)), finish_reason="stop")], usage=None)
 
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-        with tempfile.TemporaryDirectory() as logs, patch(
-                "generate_script.get_response_log_path", return_value=os.path.join(logs, "responses.log")):
+        with tempfile.TemporaryDirectory() as logs, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=os.path.join(logs, "responses.log")):
             out = sylphiette_segment_step._call_segment(client, "fixture", REPRO_LONG, "Segment.", REPRO_LONG, params, "SEGMENT", 0,
                                    None, quote_analysis=analyze(REPRO_LONG))
         self.assertEqual(truth, out)
@@ -292,8 +295,7 @@ class UnpairedQuoteAutoRolesTests(unittest.TestCase):
                 message=SimpleNamespace(content=json.dumps(truth)), finish_reason="stop")], usage=None)
 
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-        with tempfile.TemporaryDirectory() as logs, patch(
-                "generate_script.get_response_log_path", return_value=os.path.join(logs, "responses.log")):
+        with tempfile.TemporaryDirectory() as logs, patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=os.path.join(logs, "responses.log")):
             out = sylphiette_segment_step._call_segment(client, "fixture", REPRO_LONG, "Segment.", REPRO_LONG, params, "SEGMENT", 0,
                                    None, quote_analysis=analysis)
         self.assertEqual(truth, out)
