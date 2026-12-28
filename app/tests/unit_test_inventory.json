@@ -1642,6 +1642,7 @@
     , "tests.test_auto_pause_on_api_exhaustion.AutoPauseTests.test_fail_mode_gives_the_chunk_up_and_never_signals"
     , "tests.test_auto_pause_on_api_exhaustion.AutoPauseTests.test_pause_for_operator_prints_the_marker_the_app_watches_for"
     , "tests.test_auto_pause_on_api_exhaustion.AutoPauseTests.test_pause_mode_freezes_then_retries_with_a_fresh_budget"
+    , "tests.test_auto_pause_on_api_exhaustion.AutoPauseTests.test_response_logs_stay_out_of_the_checkout"
     , "tests.test_auto_pause_on_api_exhaustion.AutoPauseTests.test_resume_keeps_quality_feedback_and_attempt_history"
     , "tests.test_auto_pause_on_api_exhaustion.ConfigTests.test_default_is_fail_and_pause_is_accepted"
     , "tests.test_auto_pause_on_api_exhaustion.ConfigTests.test_other_values_are_rejected"
@@ -9712,6 +9713,7 @@
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_strict_snapshot_rejects_cycles_and_excessive_depth"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_strict_snapshot_rejects_json_coercion_collisions_and_subclasses"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_tag_split_by_one_hard_wrap_keeps_raw_offsets"
+    , "tests.test_exact_attribution_shift.ExactShiftTests.test_the_scan_count_is_the_same_on_a_second_run"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_traits_and_why_never_transfer"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_two_pairs_or_whole_answer_rejection"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_unencodable_source_keeps_legacy_evidence_but_refuses_repair"
@@ -17603,7 +17605,9 @@
     , "tests.test_pdnc_pilot_completion.ResearchPilotBoundaryTests.test_pause_refusal_blocks_campaign_before_dispatch"
   ]
   , "test_pdnc_review_effect": [
-    "tests.test_pdnc_review_effect.AggregateCLITests.test_argument_and_io_errors_are_sanitized_and_publication_is_atomic"
+    "tests.test_pdnc_review_effect.AggregateCLITests.test_a_quote_mark_change_alters_the_score_and_the_code_hash"
+    , "tests.test_pdnc_review_effect.AggregateCLITests.test_argument_and_io_errors_are_sanitized_and_publication_is_atomic"
+    , "tests.test_pdnc_review_effect.AggregateCLITests.test_code_hashes_cover_every_project_module_behind_text_comparison"
     , "tests.test_pdnc_review_effect.AggregateCLITests.test_input_failure_preserves_previous_result_without_private_error_text"
     , "tests.test_pdnc_review_effect.AggregateCLITests.test_output_cannot_replace_any_input_or_its_symlink_or_hardlink"
     , "tests.test_pdnc_review_effect.AggregateCLITests.test_success_is_aggregate_only_and_hash_bound_without_model_or_network"
@@ -18801,6 +18805,7 @@
     , "tests.test_profile_failover.RetryLoopFailoverTests.test_content_policy_refusal_also_switches"
     , "tests.test_profile_failover.RetryLoopFailoverTests.test_context_budget_never_fails_over_a_local_sizing_error"
     , "tests.test_profile_failover.RetryLoopFailoverTests.test_rate_limit_exhaustion_switches_and_the_request_completes_on_the_other_profile"
+    , "tests.test_profile_failover.RetryLoopFailoverTests.test_response_logs_stay_out_of_the_checkout"
     , "tests.test_profile_failover.RetryLoopFailoverTests.test_throttling_and_transient_provider_errors_keep_retrying_then_fail_over"
     , "tests.test_profile_failover.RetryLoopFailoverTests.test_when_both_profiles_fail_the_chunk_is_given_up_once"
   ]
@@ -21379,6 +21384,7 @@
   , "test_refactor_patch_helpers": [
     "tests.test_refactor_patch_helpers.PatchFamilyTests.test_closures_and_methods_resolve_late_aliases_but_decorators_run_earlier"
     , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_conditional_aliases_merge_only_reachable_paths"
+    , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_editor_patch_reaches_the_passed_facade_and_not_its_twin"
     , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_explicit_modules_and_absent_target"
     , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_failed_guard_keeps_the_selected_patch_target"
     , "tests.test_refactor_patch_helpers.PatchFamilyTests.test_inner_bindings_keep_the_outer_patch_visible"
