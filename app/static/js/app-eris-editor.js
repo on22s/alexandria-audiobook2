@@ -483,7 +483,9 @@
         }
 
         function scheduleGenerationChunkPoll(book, selectionEpoch, delay = 2000) {
-            const isCurrent = () => !isRenderingAll && book === currentBookFilename
+            const batch = window._editorBatchStart;
+            const isCurrent = () => (!isRenderingAll || (batch?.followRows && window._editorBatchStart === batch))
+                && book === currentBookFilename
                 && selectionEpoch === window._bookSelectionEpoch;
             if (!isCurrent()) { return; }
             clearTimeout(loadChunksTimer?.id);
@@ -903,7 +905,7 @@
                 && pendingDelivery.book === refreshBook
                 && pendingDelivery.token === snapshot.book_token);
             const hasGeneratingChunk = chunks.some(c => c.status === 'generating');
-            if (!isRenderingAll && hasGeneratingChunk) {
+            if ((!isRenderingAll || window._editorBatchStart?.followRows) && hasGeneratingChunk) {
                 scheduleGenerationChunkPoll(refreshBook, selectionEpoch);
             } else if (!isRenderingAll && (hadGeneratingChunk || pendingMatchesBook)) {
                 finishRenderDeliveryRefresh();
@@ -1526,24 +1528,61 @@
         };
 
         window.cancelRender = async (skipApi = false) => {
+            const start = window._editorBatchStart;
+            const cancelButton = document.getElementById('btn-cancel-render');
+            // The token exists from dispatch onwards. The worker can already
+            // be writing audio while the Render response is still in flight.
+            const cancelWorker = !skipApi && !!start?.token;
+            if (cancelWorker) {
+                if (start.cancelling) { return; }
+                start.cancelling = true;
+                cancelButton.disabled = true;
+                let confirmed = false;
+                const admitted = start.admitted;
+                await cancelTask('/api/cancel_audio', {
+                    body: {batch_token: start.token},
+                    timeoutMs: 10000,
+                    timeoutMessage: t('core.audio.status-unavailable', 'Audio task status is unavailable.'),
+                    onSuccess: result => {
+                        // An idle snapshot can precede a delayed POST. Only a
+                        // known admission or a blocked start rules that out.
+                        confirmed = result?.status === 'cancelling'
+                            || (['not_running', 'different_task'].includes(result?.status)
+                                && (admitted || result.start_blocked === true));
+                    }
+                });
+                // A terminal poll may have handed the controls to a new render.
+                if (window._editorBatchStart !== start) { return; }
+                if (!confirmed) {
+                    start.cancelling = false;
+                    cancelButton.disabled = false;
+                    start.ensurePolling();
+                    // Keep reading rows even if the batch poll is stuck waiting
+                    // for audio status. Its next good read takes over again.
+                    start.followRows = true;
+                    scheduleGenerationChunkPoll(currentBookFilename, window._bookSelectionEpoch);
+                    return;
+                }
+            }
+            window._editorBatchStart = null;
             isRenderingAll = false;
-            window._stopEditorBatchPoll?.();
-            window._stopEditorBatchPoll = null;
+            start?.stopPoll?.();
             document.getElementById('btn-batch-fast').style.display = 'inline-block';
             document.getElementById('btn-regen-all').style.display = 'inline-block';
-            document.getElementById('btn-cancel-render').style.display = 'none';
-            if (!skipApi) {
-                // The batch poll has ended, but its worker may still be running.
-                scheduleGenerationChunkPoll(currentBookFilename, window._bookSelectionEpoch);
-                await cancelTask('/api/cancel_audio', { onSuccess: async () => {
-                    const byId = new Map(cachedChunks.map(chunk => [String(chunk.id), chunk]));
-                    document.querySelectorAll('#chunks-table-body tr.table-info').forEach(row => {
-                        const chunk = byId.get(row.dataset.id);
-                        if (chunk) { updateChunkRow(chunk); }
-                        row.classList.remove('table-info');
-                    });
-                    await loadChunks(false);
-                } });
+            cancelButton.style.display = 'none';
+            cancelButton.disabled = false;
+            if (cancelWorker) {
+                // The worker can still be settling the last row after accepting Cancel.
+                const book = currentBookFilename, epoch = window._bookSelectionEpoch;
+                scheduleGenerationChunkPoll(book, epoch);
+                const byId = new Map(cachedChunks.map(chunk => [String(chunk.id), chunk]));
+                document.querySelectorAll('#chunks-table-body tr.table-info').forEach(row => {
+                    const chunk = byId.get(row.dataset.id);
+                    if (chunk) { updateChunkRow(chunk); }
+                    row.classList.remove('table-info');
+                });
+                await loadChunks(false);
+                if (!start.admitted) { scheduleGenerationChunkPoll(book, epoch); }
             }
         };
 
@@ -1561,19 +1600,30 @@
         // endpoints return different fields, so that can't be a static
         // template). See FIXED.md F-065.
         async function _runBatchRender(endpoint, regenerateAll, { label, describeStart, repairPreview = null }) {
+            if (isRenderingAll && window._editorBatchStart) { return false; }
+            const start = {admitted: false};
+            window._editorBatchStart = start;
+            // A new Render can already be preparing when a cancelled read returns.
+            const ownsStart = () => window._editorBatchStart === start;
             const batchBook = currentBookFilename;
-            const batchToken = chunkSnapshotBookToken;
+            const bookToken = chunkSnapshotBookToken;
             let rowsMarked = false;
-            let dispatched = false;
+            const reportFailure = e => {
+                console.error(`${label} error:`, e);
+                showActionError(t('core.editor.batch-failed', 'Error during batch rendering'), e, t('core.editor.batch-recovery', 'Check the audio task status and refreshed chunks before starting another render; some audio may already have been generated.'), "error");
+            };
             isRenderingAll = true;
             document.getElementById('btn-batch-fast').style.display = 'none';
             document.getElementById('btn-regen-all').style.display = 'none';
-            document.getElementById('btn-cancel-render').style.display = 'inline-block';
+            const cancelButton = document.getElementById('btn-cancel-render');
+            cancelButton.style.display = 'inline-block';
 
             try {
-                if (!batchToken || chunkSnapshotBook !== batchBook) { throw new Error(t('core.editor.reload-before-render', 'Reload the Editor before rendering.')); }
+                if (!bookToken || chunkSnapshotBook !== batchBook) { throw new Error(t('core.editor.reload-before-render', 'Reload the Editor before rendering.')); }
                 const chunks = await ensureEditorRenderSnapshot();
+                if (!ownsStart()) { return false; }
                 await refreshDeliveryReview();
+                if (!ownsStart()) { return false; }
                 // A chapter selection without regenerate renders only its pending
                 // lines (#1921); repair and Regenerate All replace what they select.
                 const selectRows = rows => (repairPreview ? getEditorRepairSelection(rows, repairPreview) : rows)
@@ -1591,7 +1641,9 @@
                     const confirmBody = repairPreview
                         ? formatUiSafetyText('safety.core.editor.regenerate-selection', 'Regenerate these {count} selected lines? Existing audio for this selection will be replaced.', {count: toProcess.length})
                         : formatUiSafetyText('safety.core.editor.regenerate-all', 'Regenerate all {count} non-empty chunks? This will replace existing audio.', {count: toProcess.length});
-                    if (!await showConfirm(confirmBody, {title: repairPreview ? t('safety.core.editor.regenerate-selection.title', 'Replace selected audio?') : t('safety.core.editor.regenerate-all.title', 'Replace all rendered audio?'), actionLabel: repairPreview ? t('core.editor.regenerate-selection', 'Regenerate selection') : t('core.editor.regenerate-all', 'Regenerate all'), danger: true})) {
+                    const confirmed = await showConfirm(confirmBody, {title: repairPreview ? t('safety.core.editor.regenerate-selection.title', 'Replace selected audio?') : t('safety.core.editor.regenerate-all.title', 'Replace all rendered audio?'), actionLabel: repairPreview ? t('core.editor.regenerate-selection', 'Regenerate selection') : t('core.editor.regenerate-all', 'Regenerate all'), danger: true});
+                    if (!ownsStart()) { return false; }
+                    if (!confirmed) {
                         cancelRender(true);
                         return false;
                     }
@@ -1601,10 +1653,11 @@
                     // finished a chunk). Using the pre-confirm snapshot here
                     // could send indices for chunks that already moved on.
                     const freshChunks = await ensureEditorRenderSnapshot();
+                    if (!ownsStart()) { return false; }
                     toProcess = selectRows(freshChunks).filter(c => c.text && c.text.trim());
                 }
 
-                if (batchBook !== currentBookFilename || batchToken !== chunkSnapshotBookToken) {
+                if (batchBook !== currentBookFilename || bookToken !== chunkSnapshotBookToken) {
                     throw new Error(t('safety.core.editor.restart-render', 'Active book changed; restart rendering for the current book.'));
                 }
                 rowsMarked = true;
@@ -1624,52 +1677,60 @@
                     }
                 }
 
-                const response = await API.post(endpoint, {
-                    indices, expected_book_token: batchToken,
-                    expected_uids: toProcess.map(chunk => chunk.uid),
-                    ...(repairPreview ? {expected_repair_revision: repairPreview.repair_revision} : {})
-                });
-                dispatched = true;
-                console.log(`${label} started: ${describeStart(response)}`);
-                // Cancel can arrive before the server admits the batch.
-                if (!isRenderingAll) {
-                    scheduleGenerationChunkPoll(batchBook, window._bookSelectionEpoch);
-                    return dispatched;
-                }
-
-                // Poll for completion via the shared engine - gets the
-                // staleness guard and bounded-retry-then-toast behavior every
-                // other poller in this file already has, instead of a 9th
-                // bespoke setInterval loop with console-only error handling.
-                let stopPoll = null;
-                const ownsPoll = () => isRenderingAll && window._stopEditorBatchPoll === stopPoll;
-                stopPoll = _startPolling('render_batch', async () => {
+                // Generate once before sending, so even a lost reply can be
+                // followed by a Cancel for this exact batch.
+                start.token = window.crypto?.randomUUID?.().replaceAll('-', '')
+                    || Array.from({length: 32}, () => Math.floor(Math.random() * 16).toString(16)).join('');
+                const ownsPoll = () => isRenderingAll && ownsStart();
+                const fetchBatch = async () => {
                     try {
-                        const audio = await API.get('/api/status/audio', {timeoutMs: 10000});
+                        // A failed Cancel can start this read before the POST
+                        // returns. Never apply a later reply to an older idle read.
+                        const {admitted, serverError} = start;
+                        const statusUrl = admitted ? '/api/status/audio' : `/api/status/audio?batch_token=${start.token}`;
+                        const audio = await API.get(statusUrl, {timeoutMs: 10000});
                         if (!ownsPoll()) { return; }
                         if (typeof audio.running !== 'boolean') { throw new Error(t('core.audio.status-unavailable', 'Audio task status is unavailable.')); }
+                        const sameBatch = audio.last_batch_token ? audio.last_batch_token === start.token : admitted;
+                        const observed = admitted || sameBatch;
+                        if (observed) { start.admitted = true; }
+                        const rejected = audio.batch_status === 'rejected'
+                            || (serverError && !observed && !audio.running && !audio.batch_status);
+                        const finished = !audio.ownership_unconfirmed && (rejected || (observed && !audio.running)
+                            || ['done', 'cancelled', 'failed'].includes(audio.batch_status));
+                        // A refusal or a successor's rows cannot establish this
+                        // batch's success or supply its drift-check inputs.
+                        if (finished && (rejected || !sameBatch || audio.running)) {
+                            return {audio, finished, refreshOnly: true};
+                        }
+                        start.followRows = false;
                         const chunks = await ensureChunkRefresh(false, {timeoutMs: 10000});
                         if (!ownsPoll()) { return; }
                         // Each finished row would flash the review stale, then saved.
-                        if (!audio.running) { window.refreshEditorReview?.({background: true}); }
-                        return { audio, chunks };
+                        if (finished) { window.refreshEditorReview?.({background: true}); }
+                        return { audio, chunks, finished };
                     } catch (error) {
                         if (!ownsPoll()) { return; }
                         invalidateEditorIntegrity();
                         window.markEditorReviewStale?.();
                         throw error;
                     }
-                }, {
+                };
+                const pollOptions = {
                     intervalMs: 2000,
-                    doneCheck: updated => !isRenderingAll || (!updated.audio.running && !updated.audio.ownership_unconfirmed),
+                    doneCheck: updated => !isRenderingAll || updated.finished,
                     onDone: async (updated) => {
-                        if (!isRenderingAll) { return; }
+                        if (!ownsPoll()) { return; }
                         document.querySelectorAll('tr').forEach(r => r.classList.remove('table-info'));
                         cancelRender(true);
                         finishRenderDeliveryRefresh();
 
-                        if (batchBook !== currentBookFilename || batchToken !== chunkSnapshotBookToken) {
+                        if (batchBook !== currentBookFilename || bookToken !== chunkSnapshotBookToken) {
                             showToast(t('safety.core.editor.previous-book', 'Render finished for a previous book. Open that book to check its audio.'), 'warning');
+                            return;
+                        }
+                        if (updated.refreshOnly) {
+                            await loadChunks(true);
                             return;
                         }
                         const selected = updated.chunks.filter(chunk => indices.includes(chunk.id)
@@ -1684,13 +1745,38 @@
                         }
                         if (typeof window.refreshEditorChapterMap === 'function') { window.refreshEditorChapterMap(); }
                     },
-                });
-                window._stopEditorBatchPoll = stopPoll;
+                };
+                start.ensurePolling = () => {
+                    start.stopPoll ??= _startPolling('render_batch', fetchBatch, pollOptions);
+                };
+                let dispatched = false;
+                try {
+                    const response = await API.post(endpoint, {
+                        indices, expected_book_token: bookToken, batch_token: start.token,
+                        expected_uids: toProcess.map(chunk => chunk.uid),
+                        ...(repairPreview ? {expected_repair_revision: repairPreview.repair_revision} : {})
+                    }, {timeoutMs: 30000, timeoutMessage: t('core.audio.status-unavailable', 'Audio task status is unavailable.')});
+                    if (!ownsStart()) { return false; }
+                    if (response.status === 'cancelled') {
+                        cancelRender(true);
+                        await loadChunks(true);
+                        return false;
+                    }
+                    dispatched = true;
+                    start.admitted = true;
+                    console.log(`${label} started: ${describeStart(response)}`);
+                } catch (error) {
+                    if (!ownsStart()) { return false; }
+                    if (error.status >= 400 && error.status < 500 && error.status !== 408) { throw error; }
+                    start.serverError = error.status === 500;
+                    reportFailure(error);
+                }
+                start.ensurePolling();
                 return dispatched;
 
             } catch (e) {
-                console.error(`${label} error:`, e);
-                showActionError(t('core.editor.batch-failed', 'Error during batch rendering'), e, t('core.editor.batch-recovery', 'Check the audio task status and refreshed chunks before starting another render; some audio may already have been generated.'), "error");
+                if (!ownsStart()) { return false; }
+                reportFailure(e);
                 cancelRender(true);
                 if (rowsMarked) { await loadChunks(true); }
                 return false;
