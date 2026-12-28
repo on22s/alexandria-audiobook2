@@ -253,6 +253,43 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
         decoded = json.loads(saved)
         self.assertEqual(decoded, get_current_speech_verification_receipt(dict(chunk, speech_verification=decoded)))
 
+    def test_numbers_signs_and_fractional_breaks_reach_the_finished_take_verdict(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        from speech_text import get_speech_normalization
+
+        self._prepare_render_verification()
+        sign = 'The clerk confirmed {} for the parcel before closing the shop.'
+        money = 'The broker paid {} at the market that afternoon.'
+        clean, mismatch = 'no_content_candidate', 'corroborated_content_difference'
+        for source, heard, status in (
+                (sign.format('500€'), sign.format('500£'), mismatch),
+                (sign.format('500€'), sign.format('500 dollars'), mismatch),
+                (sign.format('500€'), sign.format('500€'), clean),
+                (sign.format('500€'), sign.format('500 euros'), 'review'),
+                (sign.format('1984'), sign.format('nineteen eighty-four'), clean),
+                (sign.format('forty-two'), sign.format('42'), clean),
+                (sign.format('1984'), sign.format('nineteen eighty-five'), mismatch),
+                (sign.format('forty-two'), sign.format('52'), mismatch),
+                (money.format('Cdn.. $75.50'), money.format('75 dollars and 50 cents C.A.D.'), mismatch),
+                (money.format('Cdn.. $75.50'), money.format('75 C.A.D. dollars and 50 cents'), mismatch),
+                (money.format('Cdn. $75.50'), money.format('75 dollars and 50 cents C.A.D.'), 'review'),
+                (money.format('Cdn. $75.50'), money.format('75 C.A.D. dollars and 50 cents'), 'review')):
+            with self.subTest(source=source, heard=heard):
+                self._assert_render_verdict(source, get_speech_normalization(source), heard, status)
+
+    def test_a_changed_number_needs_the_same_value_from_both_recognizers(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        line = 'The clerk wrote {} in the old ledger before closing the shop.'
+        for first, second, status in (('nineteen eighty-five', '1985', 'corroborated_content_difference'),
+                                      ('1985', '1986', 'review'), ('1985', '1984', 'review')):
+            with self.subTest(first=first, second=second):
+                report = self.run_case(line.format(first), line.format(second), text=line.format('1984'))
+                self.assertEqual(status, report['status'])
+        heading = self.run_case('Chapter 5.', text='Chapter Five')
+        self.assertEqual([], heading['primary']['comparison']['differences'])
+
     def test_render_keeps_dropped_clause_breaks_through_both_verifier_passes(self):
         if not is_close_owned_cpu_asr_supported(): return
         from pronunciation import get_pronunciation_result
