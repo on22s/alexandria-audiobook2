@@ -14,13 +14,25 @@ The runtime status and self-heal entry points live here. The helpers they use ar
 the sylvaril_* modules (#4403), and this module re-exports the names that callers read.
 """
 
+import json
+from json_depth import CONFIG_MAX_JSON_DEPTH, loads_bounded
 import hashlib
+import ipaddress
+import re
+import shlex
+import shutil
 import subprocess
+import threading
 import time
+import unicodedata
+from weakref import WeakValueDictionary
 from copy import deepcopy
-
+from urllib.parse import urlparse
+from typing import TYPE_CHECKING
 from review_startup import get_safe_model_name
-from lmstudio_endpoint import get_lmstudio_endpoint_status
+from utils import run_rocm_smi_json
+from lmstudio_endpoint import (get_http_probe_root, get_lmstudio_endpoint_status,
+                               open_no_redirect)
 from sylvaril_token_budget import (
     TokenBudgetError, get_effective_max_tokens, get_next_retry_max_tokens,
 )
@@ -39,39 +51,51 @@ from sylvaril_benchmark_identity import (
     has_valid_benchmark_environment, is_benchmark_digest, is_qualified_concurrency_cache,
     json_values_equal, predigest_identity_matches,
 )
-from sylvaril_remote_shell import _ssh_run, _validate_ssh_alias
 from sylvaril_gpu_probe import (
     get_gpu_name_and_backend, get_local_gpu_info, get_local_vram_bytes,
     get_remote_gpu_name_and_backend,
 )
-from sylvaril_load_settings import (
-    DEFAULT_SETTINGS, IDEAL_SETTINGS, REMOTE_DEFAULT_SETTINGS, REMOTE_IDEAL_SETTINGS,
-    _LOCAL_VRAM_RESERVE_BYTES, _VERIFIED_LOCAL_PROFILES, get_safe_local_settings,
-    is_lmstudio_status_optimized,
-)
+from sylvaril_load_settings import get_safe_local_settings, is_lmstudio_status_optimized
 from sylvaril_lms_status import (
-    _parse_lms_ps_output, _remote_server_bound, find_lms_binary, get_lmstudio_management_binding,
-    get_lmstudio_status, get_remote_lmstudio_status,
+    find_lms_binary, get_lmstudio_management_binding, get_lmstudio_status,
+    get_remote_lmstudio_status,
 )
 from sylvaril_status_cache import (
-    _remote_status_cache, _remote_status_cache_lock, _remote_status_key_locks,
-    _status_cache_epoch_locked, ensure_remote_status_cache_entry, ensure_remote_status_key_lock,
-    invalidate_local_status_cache, invalidate_remote_status_cache, is_local_status_cache_key,
-    save_remote_status_cache, save_runtime_status_cache,
+    _status_cache_epoch_locked, ensure_remote_status_cache_entry,
+    ensure_remote_status_key_lock, invalidate_local_status_cache,
+    invalidate_remote_status_cache, is_local_status_cache_key, save_remote_status_cache,
+    save_runtime_status_cache,
 )
 from sylvaril_lms_reload import (
-    _SettingsFailure, apply_lmstudio_settings, apply_remote_lmstudio_settings,
-    ensure_remote_server_running, get_settings_failure_category,
+    apply_lmstudio_settings, apply_remote_lmstudio_settings, ensure_remote_server_running,
+    get_settings_failure_category,
 )
-from sylvaril_llama_props import (
-    PROPS_MAX_BYTES, PROPS_MISS_TTL_SECONDS, _props_miss, _props_miss_key, _props_miss_lock,
-    get_llama_cpp_status,
-)
+from sylvaril_llama_props import PROPS_MAX_BYTES, PROPS_MISS_TTL_SECONDS, get_llama_cpp_status
+import sylvaril_llama_props as _llama_props
+import sylvaril_lms_reload as _lms_reload
+import sylvaril_lms_status as _lms_status
+import sylvaril_load_settings as _load_settings
+import sylvaril_remote_shell as _remote_shell
+import sylvaril_status_cache as _status_cache
+from llm_runtime_facade import forward_llm_runtime_state as _forward_llm_runtime_state
+
+if TYPE_CHECKING:
+    from sylvaril_load_settings import DEFAULT_SETTINGS, IDEAL_SETTINGS, REMOTE_DEFAULT_SETTINGS, REMOTE_IDEAL_SETTINGS
+
+# Private names explicitly imported by callers.
+_LOCAL_VRAM_RESERVE_BYTES = _load_settings._LOCAL_VRAM_RESERVE_BYTES
+_SettingsFailure = _lms_reload._SettingsFailure
+_parse_lms_ps_output = _lms_status._parse_lms_ps_output
+_props_miss_key = _llama_props._props_miss_key
+_remote_server_bound = _lms_status._remote_server_bound
+_ssh_run = _remote_shell._ssh_run
+_validate_ssh_alias = _remote_shell._validate_ssh_alias
 
 __all__ = (
     'BENCHMARK_CACHE_KEYS',
     'BENCHMARK_IDENTITY_KEY',
     'BENCHMARK_IDENTITY_VERSION',
+    'CONFIG_MAX_JSON_DEPTH',
     'DEFAULT_SETTINGS',
     'IDEAL_SETTINGS',
     'PROPS_MAX_BYTES',
@@ -79,21 +103,10 @@ __all__ = (
     'REMOTE_DEFAULT_SETTINGS',
     'REMOTE_IDEAL_SETTINGS',
     'TokenBudgetError',
-    '_LOCAL_VRAM_RESERVE_BYTES',
-    '_SettingsFailure',
-    '_VERIFIED_LOCAL_PROFILES',
-    '_parse_lms_ps_output',
-    '_props_miss',
-    '_props_miss_key',
-    '_props_miss_lock',
-    '_remote_server_bound',
-    '_remote_status_cache',
-    '_remote_status_cache_lock',
-    '_remote_status_key_locks',
-    '_ssh_run',
-    '_validate_ssh_alias',
+    'WeakValueDictionary',
     'apply_lmstudio_settings',
     'apply_remote_lmstudio_settings',
+    'deepcopy',
     'ensure_ideal_settings',
     'ensure_remote_server_running',
     'ensure_remote_status_cache_entry',
@@ -109,8 +122,10 @@ __all__ = (
     'get_effective_max_tokens',
     'get_failover_llm_config',
     'get_gpu_name_and_backend',
+    'get_http_probe_root',
     'get_hydrated_profile_source',
     'get_llama_cpp_status',
+    'get_lmstudio_endpoint_status',
     'get_lmstudio_management_binding',
     'get_lmstudio_status',
     'get_local_gpu_info',
@@ -127,11 +142,14 @@ __all__ = (
     'get_remote_runtime_status_cached',
     'get_runtime_status_cached',
     'get_safe_local_settings',
+    'get_safe_model_name',
     'get_saved_llm_profile',
     'get_settings_failure_category',
     'has_valid_benchmark_environment',
+    'hashlib',
     'invalidate_local_status_cache',
     'invalidate_remote_status_cache',
+    'ipaddress',
     'is_active_llm_remote',
     'is_benchmark_digest',
     'is_billed_http_profile',
@@ -143,14 +161,40 @@ __all__ = (
     'is_qualified_concurrency_cache',
     'is_remote_llm',
     'is_usable_llm_endpoint',
+    'json',
     'json_values_equal',
+    'loads_bounded',
     'normalize_llm_endpoint',
+    'open_no_redirect',
     'predigest_identity_matches',
+    're',
+    'run_rocm_smi_json',
     'save_remote_status_cache',
     'save_runtime_status_cache',
+    'shlex',
+    'shutil',
     'subprocess',
+    'threading',
     'time',
+    'unicodedata',
+    'urlparse',
 )
+
+_forward_llm_runtime_state(__name__, {
+    '_local_status_cache_epoch': _status_cache,
+    '_remote_status_cache_epoch': _status_cache,
+    '_remote_status_alias_epochs': _status_cache,
+    '_remote_status_cache': _status_cache,
+    '_remote_status_cache_lock': _status_cache,
+    '_remote_status_key_locks': _status_cache,
+    '_props_miss': _llama_props,
+    '_props_miss_lock': _llama_props,
+    'DEFAULT_SETTINGS': _load_settings,
+    'IDEAL_SETTINGS': _load_settings,
+    'REMOTE_DEFAULT_SETTINGS': _load_settings,
+    'REMOTE_IDEAL_SETTINGS': _load_settings,
+    '_VERIFIED_LOCAL_PROFILES': _load_settings,
+})
 
 # Distinguishes an omitted legacy argument from an explicitly resolved None:
 # None is authoritative ("send no credential"), omission is just old-call shape.
@@ -203,7 +247,7 @@ def get_remote_lmstudio_status_cached(ssh_alias, model_name, timeout=20):
         cached = ensure_remote_status_cache_entry(key)
         if cached:
             return cached[1]
-        with _remote_status_cache_lock:
+        with _status_cache._remote_status_cache_lock:
             epoch = _status_cache_epoch_locked(key)
         status = get_remote_lmstudio_status(ssh_alias, model_name, timeout=timeout)
         save_remote_status_cache(key, status, epoch)
@@ -242,7 +286,7 @@ def get_runtime_status_cached(llm_mode, base_url, ssh_alias, model_name, api_key
         cached = ensure_remote_status_cache_entry(key)
         if cached:
             return cached[1]
-        with _remote_status_cache_lock:
+        with _status_cache._remote_status_cache_lock:
             epoch = _status_cache_epoch_locked(key)
         status = get_current_status(llm_mode, base_url, model_name, ssh_alias, api_key=api_key,
                                     authorization=authorization)
@@ -323,21 +367,21 @@ def get_planned_ideal_settings(llm_mode, base_url, model_name, ssh_alias=None, a
     if status.get("runtime") == "llama.cpp" or not status.get("management_verified"):
         reported = status.get("ideal_context_length") or status.get("context_length")
         return {
-            "context_length": reported or IDEAL_SETTINGS["context_length"],
+            "context_length": reported or _load_settings.IDEAL_SETTINGS["context_length"],
             "context_known": bool(reported),
             "parallel": status.get("ideal_parallel") or status.get("parallel") or 1,
             "settings_reason": status.get("settings_reason") or "current settings or conservative fallback",
         }
     if is_remote_llm(llm_mode, base_url):
-        return {"context_length": REMOTE_IDEAL_SETTINGS["context_length"],
+        return {"context_length": _load_settings.REMOTE_IDEAL_SETTINGS["context_length"],
                 "context_known": True,
-                "parallel": REMOTE_IDEAL_SETTINGS["parallel"],
+                "parallel": _load_settings.REMOTE_IDEAL_SETTINGS["parallel"],
                 "settings_reason": "remote ideal profile"}
     return {
         "context_length": (status.get("ideal_context_length")
-                           or IDEAL_SETTINGS["context_length"]),
+                           or _load_settings.IDEAL_SETTINGS["context_length"]),
         "context_known": True,
-        "parallel": status.get("ideal_parallel") or IDEAL_SETTINGS["parallel"],
+        "parallel": status.get("ideal_parallel") or _load_settings.IDEAL_SETTINGS["parallel"],
         "settings_reason": status.get("settings_reason") or "conservative fallback",
     }
 
@@ -356,7 +400,7 @@ def get_planned_request_context(config):
     llm = get_active_llm_config(config)
     if llm.get("transport") == "manual":
         # Manual transport has no runtime to read; only a declaration is known.
-        planned = {"context_length": IDEAL_SETTINGS["context_length"],
+        planned = {"context_length": _load_settings.IDEAL_SETTINGS["context_length"],
                    "context_known": False, "parallel": 1}
     else:
         planned = get_planned_ideal_settings(

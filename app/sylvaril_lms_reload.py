@@ -8,9 +8,8 @@ import shlex
 import subprocess
 
 from sylvaril_remote_shell import _get_command_error, _ssh_run
-from sylvaril_load_settings import (
-    DEFAULT_SETTINGS, REMOTE_DEFAULT_SETTINGS, REMOTE_IDEAL_SETTINGS, get_safe_local_settings,
-)
+import sylvaril_load_settings as _load_settings
+from sylvaril_load_settings import get_safe_local_settings
 from sylvaril_lms_status import _remote_server_bound, find_lms_binary, get_lmstudio_status
 from sylvaril_status_cache import invalidate_local_status_cache, invalidate_remote_status_cache
 
@@ -69,7 +68,7 @@ def apply_lmstudio_settings(model_name, ideal=True, ttl=3600):
         status = get_lmstudio_status(model_name)
         settings = get_safe_local_settings(model_name, status["loaded"])
     else:
-        settings = DEFAULT_SETTINGS
+        settings = _load_settings.DEFAULT_SETTINGS
 
     invalidate_local_status_cache()
     try:
@@ -132,7 +131,7 @@ def apply_remote_lmstudio_settings(ssh_alias, model_name, ideal=True, port=1234)
     server_ok, server_msg = ensure_remote_server_running(ssh_alias, port)
     if not server_ok:
         return False, _SettingsFailure(f"Could not start remote server: {server_msg}", "remote_server_start_failed")
-    settings = REMOTE_IDEAL_SETTINGS if ideal else REMOTE_DEFAULT_SETTINGS
+    settings = _load_settings.REMOTE_IDEAL_SETTINGS if ideal else _load_settings.REMOTE_DEFAULT_SETTINGS
     # model_name is shlex.quote()'d (not hand-wrapped in '...') since it comes
     # from user-editable config with no character restrictions - a bare
     # f"'{model_name}'" would let an embedded single quote break out of the
@@ -151,6 +150,6 @@ def apply_remote_lmstudio_settings(ssh_alias, model_name, ideal=True, port=1234)
     if result.returncode != 0:
         message = _get_command_error(result, f"ssh exited {result.returncode}")
         return False, _SettingsFailure(message, f"ssh_exit_{result.returncode}")
-    label = f"best ({REMOTE_IDEAL_SETTINGS['context_length']} ctx)" if ideal else "default"
+    label = f"best ({_load_settings.REMOTE_IDEAL_SETTINGS['context_length']} ctx)" if ideal else "default"
     invalidate_remote_status_cache(ssh_alias)
     return True, f"Reloaded {model_name} on '{ssh_alias}' with {label} settings"

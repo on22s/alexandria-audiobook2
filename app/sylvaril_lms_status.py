@@ -10,9 +10,8 @@ from urllib.parse import urlparse
 
 from sylvaril_endpoint_url import _ANY_IPV4_HOST, is_local_llm_endpoint
 from sylvaril_remote_shell import _ssh_run, _validate_ssh_alias
-from sylvaril_load_settings import (
-    IDEAL_SETTINGS, REMOTE_IDEAL_SETTINGS, get_safe_local_settings, is_lmstudio_status_optimized,
-)
+import sylvaril_load_settings as _load_settings
+from sylvaril_load_settings import get_safe_local_settings, is_lmstudio_status_optimized
 
 
 def find_lms_binary():
@@ -84,7 +83,7 @@ def get_lmstudio_status(model_name):
     if result.returncode != 0:
         return {"available": False, "loaded": False, "context_length": None,
                 "parallel": None, "optimized": False}
-    status = _parse_lms_ps_output(result.stdout, model_name, IDEAL_SETTINGS)
+    status = _parse_lms_ps_output(result.stdout, model_name, _load_settings.IDEAL_SETTINGS)
     ideal = get_safe_local_settings(model_name, status["loaded"])
     status["optimized"] = is_lmstudio_status_optimized(status, ideal)
     status.update({"ideal_context_length": ideal["context_length"],
@@ -148,7 +147,7 @@ def get_remote_lmstudio_status(ssh_alias, model_name, timeout=20, port=None):
     if result.returncode != 0:
         return {"available": False, "loaded": False, "context_length": None,
                 "parallel": None, "optimized": False}
-    status = _parse_lms_ps_output(result.stdout, model_name, REMOTE_IDEAL_SETTINGS)
+    status = _parse_lms_ps_output(result.stdout, model_name, _load_settings.REMOTE_IDEAL_SETTINGS)
     if port is not None:
         status["server_reachable"] = _remote_server_bound(ssh_alias, port, timeout=timeout)
     return status

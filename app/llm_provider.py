@@ -9,23 +9,35 @@ The client factories live here. The parts they assemble are in the almanfi_* mod
 (#4403), and this module re-exports the names that callers read.
 """
 
+import errno
 import json
+import logging
+import math
 import os
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
+from copy import deepcopy
 import random
+import re
+import stat
 import threading
 import time
-
-from manual_llm_context import ManualRequestCancelled, apply_manual_cancellation
-from almanfi_json_limits import (
-    _MAX_JSON_DEPTH, _is_deep_json_document, _is_json_nesting_deeper_than,
-)
+from types import SimpleNamespace
+from urllib.parse import urlparse
+import h11
+import httpcore2
+import httpx2
+from openai import APIConnectionError
+from json_depth import JSONDepthError, STATE_MAX_JSON_DEPTH, check_json_depth
+from json_metadata import get_unique_json_object
+from lmstudio_settings import is_local_llm_endpoint
+from manual_llm_context import (ManualRequestCancelled, apply_manual_cancellation,
+                                ensure_manual_request_active)
 from almanfi_error_policy import (
-    SERVING_EFFORT_LEVELS, _REASONING_EFFORT_MESSAGES, classify_llm_error,
-    get_reasoning_effort_error, get_retry_delay, is_failover_eligible,
+    SERVING_EFFORT_LEVELS, classify_llm_error, get_reasoning_effort_error, get_retry_delay,
+    is_failover_eligible,
 )
 from almanfi_script_refusals import (
-    _PrefixReplayStream, _decode_script_json_bytes, _find_http11_stream, _find_in_memory_bytestream,
-    _iter_wrapped_streams, _peek_http11_body, _read_bounded_script_response_body,
     apply_script_split_policy, begin_script_attempt, is_transport_failure, read_script_refusal,
     record_script_response,
 )
@@ -47,15 +59,39 @@ from almanfi_failover import (
     get_run_model_binding,
 )
 from almanfi_manual_transport import (
-    MANUAL_DATA_DIR_ENV, MANUAL_DIR_NAME, ManualClient, _MAX_MANUAL_JSON_DEPTH,
-    _manual_request_owners, _open_manual_json_nofollow, _read_manual_json_locked,
-    get_manual_llm_data_dir, get_manual_process_identity, is_manual_request_owner_alive,
-    manual_llm_dir, read_manual_pending_locked,
+    MANUAL_DATA_DIR_ENV, MANUAL_DIR_NAME, ManualClient, get_manual_llm_data_dir,
+    get_manual_process_identity, is_manual_request_owner_alive, manual_llm_dir,
+    read_manual_pending_locked,
 )
+import almanfi_error_policy as _error_policy
+import almanfi_json_limits as _json_limits
+import almanfi_manual_transport as _manual_transport
+import almanfi_script_refusals as _script_refusals
+import almanfi_sdk_client as _sdk_client
+from llm_runtime_facade import forward_llm_runtime_state as _forward_llm_runtime_state
+
+# Private names explicitly imported by callers.
+_MAX_JSON_DEPTH = _json_limits._MAX_JSON_DEPTH
+_MAX_MANUAL_JSON_DEPTH = _manual_transport._MAX_MANUAL_JSON_DEPTH
+_PrefixReplayStream = _script_refusals._PrefixReplayStream
+_SDKOpenAI = _sdk_client._SDKOpenAI
+_decode_script_json_bytes = _script_refusals._decode_script_json_bytes
+_find_http11_stream = _script_refusals._find_http11_stream
+_find_in_memory_bytestream = _script_refusals._find_in_memory_bytestream
+_is_deep_json_document = _json_limits._is_deep_json_document
+_is_json_nesting_deeper_than = _json_limits._is_json_nesting_deeper_than
+_iter_wrapped_streams = _script_refusals._iter_wrapped_streams
+_open_manual_json_nofollow = _manual_transport._open_manual_json_nofollow
+_peek_http11_body = _script_refusals._peek_http11_body
+_read_bounded_script_response_body = _script_refusals._read_bounded_script_response_body
+_read_manual_json_locked = _manual_transport._read_manual_json_locked
 
 __all__ = (
+    'APIConnectionError',
     'ConfiguredOpenAI',
+    'ContextVar',
     'FailoverClient',
+    'JSONDepthError',
     'MANUAL_DATA_DIR_ENV',
     'MANUAL_DIR_NAME',
     'ManualClient',
@@ -66,26 +102,18 @@ __all__ = (
     'RunProfileChanged',
     'RunRequestAdmissionError',
     'SERVING_EFFORT_LEVELS',
-    '_MAX_JSON_DEPTH',
-    '_MAX_MANUAL_JSON_DEPTH',
-    '_PrefixReplayStream',
-    '_REASONING_EFFORT_MESSAGES',
-    '_decode_script_json_bytes',
-    '_find_http11_stream',
-    '_find_in_memory_bytestream',
-    '_is_deep_json_document',
-    '_is_json_nesting_deeper_than',
-    '_iter_wrapped_streams',
-    '_manual_request_owners',
-    '_open_manual_json_nofollow',
-    '_peek_http11_body',
-    '_read_bounded_script_response_body',
-    '_read_manual_json_locked',
+    'STATE_MAX_JSON_DEPTH',
+    'SimpleNamespace',
     'adapt_request_for_reasoning_model',
     'apply_manual_cancellation',
     'apply_script_split_policy',
     'begin_script_attempt',
+    'check_json_depth',
     'classify_llm_error',
+    'contextmanager',
+    'deepcopy',
+    'ensure_manual_request_active',
+    'errno',
     'get_completion_extra_body',
     'get_completion_sampling_options',
     'get_effective_authorization',
@@ -99,22 +127,30 @@ __all__ = (
     'get_retry_delay',
     'get_run_fingerprint_identity',
     'get_run_model_binding',
+    'get_unique_json_object',
+    'h11',
     'has_explicit_authorization_header',
     'has_unresolved_authorization_reference',
+    'httpcore2',
+    'httpx2',
     'is_api_key_reference',
     'is_authorization_header_unambiguous',
     'is_failover_eligible',
+    'is_local_llm_endpoint',
     'is_manual_request_owner_alive',
     'is_official_openai_endpoint',
     'is_openai_reasoning_model',
     'is_transport_failure',
     'json',
+    'logging',
     'make_llm_client',
     'make_run_client',
     'manual_llm_dir',
+    'math',
     'merge_provider_extra_body',
     'os',
     'random',
+    're',
     'read_manual_pending_locked',
     'read_script_refusal',
     'record_script_response',
@@ -123,9 +159,19 @@ __all__ = (
     'resolve_client_api_key',
     'resolve_historical_api_key',
     'resolve_probe_api_key',
+    'stat',
+    'suppress',
     'threading',
     'time',
+    'urlparse',
 )
+
+_forward_llm_runtime_state(__name__, {
+    '_manual_request_owners': _manual_transport,
+    '_manual_request_owners_lock': _manual_transport,
+    '_REASONING_EFFORT_MESSAGES': _error_policy,
+    '_script_attempt': _script_refusals,
+})
 
 # One client constructor for the whole app, so the retry policy above cannot be
 # bypassed by a caller reaching for the bare SDK class. Tests patch this name.
