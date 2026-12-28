@@ -16,6 +16,7 @@ import sys
 import tempfile
 import typing
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import patch
 
@@ -43,8 +44,10 @@ import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 from tests.three_pass_family import THREE_PASS_FAMILY
+import badigadi_artifacts
 import badigadi_llm
 import generate_script
+from badigadi_artifacts import get_request_log_path, get_response_log_path
 from tests.refactor_patch_helpers import get_editor_family, patch_family
 from tests.refactor_patch_helpers import patch_target
 
@@ -55,6 +58,15 @@ SHAPE_TEXT = {"square": "[Hello?]", "angle": "<Over here.>",
               "double_angle": "《Who goes?》", "lenticular": "【Level up】"}
 # A chunk the Auto policy sends to the model with two quote-mark spans.
 AUTO_CHUNK = "The sign read “Closed” in red.\n\n[Hello?]\n\n“Stay back,” Mara said."
+
+
+def setUpModule():
+    """Every pipeline run here logs into a temporary folder, not into the checkout's logs/ (#4427)."""
+    stack = contextlib.ExitStack()
+    unittest.addModuleCleanup(stack.close)
+    folder = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+    stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path',
+                                     side_effect=lambda name: str(folder / name)))
 
 
 def _row(entries, text):
@@ -583,6 +595,21 @@ class PipelineTests(unittest.TestCase):
                           "Mara said.", "【Level up】", "He left."], windows[0])
         self.assertGreater(sum(attribute["speech"]), sum(attribute["default"]))
         self.assertGreater(sum(attribute["speech_settings"]), sum(attribute["default_settings"]))
+
+
+class ResponseLogTests(unittest.TestCase):
+    def test_a_run_writes_no_response_log_into_the_checkout(self):
+        # Search for a text of this run only: another process may write to the checkout's logs/ meanwhile.
+        marker = f"The road passed {uuid.uuid4().hex} old mills."
+
+        def get_logs_with_marker(response_log):
+            paths = [Path(response_log), Path(get_request_log_path(response_log))]
+            return [path for path in paths if path.is_file() and marker in path.read_text(encoding="utf-8")]
+
+        support.run_book("llm", marker, [{"type": "NARRATOR", "text": marker}])
+        # This module's own import of get_response_log_path is the real one: setUpModule does not patch it.
+        self.assertEqual([], get_logs_with_marker(get_response_log_path("llm_responses.log")))
+        self.assertEqual(2, len(get_logs_with_marker(badigadi_llm.get_response_log_path("llm_responses.log"))))
 
 
 class CheckpointTests(unittest.TestCase):

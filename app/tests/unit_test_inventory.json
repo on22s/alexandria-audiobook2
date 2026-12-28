@@ -576,6 +576,11 @@
     , "tests.test_api_detail_golden.GoldenCorpusTests.test_the_harvest_cannot_tell_a_converted_site_from_an_unconverted_one"
     , "tests.test_api_detail_golden.GoldenCorpusTests.test_the_harvest_notices_a_reworded_warning"
   ]
+  , "test_api_fuzz_changed_files": [
+    "tests.test_api_fuzz_changed_files.ChangedFilesTests.test_a_binary_data_file_still_forces_the_full_run"
+    , "tests.test_api_fuzz_changed_files.ChangedFilesTests.test_binary_frontend_files_leave_the_changed_route_selected"
+    , "tests.test_api_fuzz_changed_files.ChangedFilesTests.test_no_binary_content_changes_what_the_diff_says_about_the_router"
+  ]
   , "test_api_message_keys": [
     "tests.test_api_message_keys.AppErrorHandlerTests.test_a_plain_http_exception_keeps_fastapis_default_body"
     , "tests.test_api_message_keys.AppErrorHandlerTests.test_app_error_is_an_http_exception_so_unmigrated_code_still_catches_it"
@@ -3388,6 +3393,7 @@
     , "tests.test_bracket_roles.RecoveryTests.test_retry_refuses_damaged_stored_roles_and_preserves_the_checkpoint"
     , "tests.test_bracket_roles.RecoveryTests.test_skip_carries_the_choice"
     , "tests.test_bracket_roles.RecoveryTests.test_skip_keeps_attribute_quotes_and_records_the_marks"
+    , "tests.test_bracket_roles.ResponseLogTests.test_a_run_writes_no_response_log_into_the_checkout"
     , "tests.test_bracket_roles.RowTests.test_a_holder_row_can_split_at_punctuation_without_a_space"
     , "tests.test_bracket_roles.RowTests.test_a_narration_row_is_split_at_the_paragraph"
     , "tests.test_bracket_roles.RowTests.test_a_row_joined_with_spaces_still_splits"
