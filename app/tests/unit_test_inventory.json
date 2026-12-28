@@ -25484,6 +25484,18 @@
     , "tests.test_source_coverage.WordSplitTests.test_punctuation_separates_rather_than_joins"
     , "tests.test_source_coverage.WordSplitTests.test_unicode_lexemes_stay_intact"
   ]
+  , "test_source_encoding": [
+    "tests.test_source_encoding.SourceEncodingTests.test_book_encodings_preserve_whole_sentences"
+    , "tests.test_source_encoding.SourceEncodingTests.test_both_readers_pass_one_whole_document_before_splitting_and_keep_the_raw_hash"
+    , "tests.test_source_encoding.SourceEncodingTests.test_broken_signed_sources_never_fall_through_to_a_legacy_codec"
+    , "tests.test_source_encoding.SourceEncodingTests.test_clean_unicode_prose_survives_every_signed_encoding"
+    , "tests.test_source_encoding.SourceEncodingTests.test_installed_repair_restores_quotes_and_spans_or_preserves_input_without_ftfy"
+    , "tests.test_source_encoding.SourceEncodingTests.test_legacy_paragraphs_keep_all_text_and_separators"
+    , "tests.test_source_encoding.SourceEncodingTests.test_missing_libraries_keep_the_old_fallback_and_damage_visible"
+    , "tests.test_source_encoding.SourceEncodingTests.test_no_match_and_ambiguous_bytes_keep_the_previous_policy"
+    , "tests.test_source_encoding.SourceEncodingTests.test_repair_keeps_controls_and_replacement_evidence_for_preflight"
+    , "tests.test_source_encoding.SourceEncodingTests.test_unicode_bypasses_the_detector_and_consumes_one_signature"
+  ]
   , "test_source_encoding_audit": [
     "tests.test_source_encoding_audit.InvisibleCharacterTest.test_a_line_stays_findable_after_normalisation"
     , "tests.test_source_encoding_audit.InvisibleCharacterTest.test_a_single_line_break_is_preserved"

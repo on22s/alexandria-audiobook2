@@ -2032,7 +2032,7 @@ def get_prepared_source_with_preprocessing(path, strip_front_matter=True,
         raise ValueError('Selected source changed before it was read for generation')
     book, source_encoding = get_decoded_source_text(raw)
     book = get_normalized_source_newlines(book)
-    if source_encoding != "utf-8":
+    if source_encoding not in ("utf-8", "utf-8-sig"):
         report(f"Read {get_safe_file_name(path)} as {source_encoding} (not valid UTF-8)")
     return get_prepared_generation_text(book, strip_front_matter, report)
 

@@ -105,7 +105,7 @@ def _get_single_narrator_source_preview(*, include_metrics=False, probe=False):
     """
     from docx_publication import capture_docx_group
     from project_scope_files import capture_scope_file
-    from source_encoding import get_decoded_source_text
+    from source_encoding import get_decoded_source_text, is_lossy_source_encoding
     from script_selection_binding import is_script_selection_pending
 
     def load_book_state():
@@ -222,15 +222,10 @@ def _get_single_narrator_source_preview(*, include_metrics=False, probe=False):
         if not raw:
             raise AppError(400, 'Active source is empty; import a non-empty book first.', key='error.upload.source_empty')
         source_name = Path(source_abs).name
-        # Reuse the shared decoder policy; programmer errors (e.g. a
-        # non-bytes raw from an internal defect) propagate instead of being
-        # swallowed as a 409. Only UTF-16/32 BOM and NUL refuse; a UTF-8
-        # BOM that the canonical decoder represents is ordinary text.
-        if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
-            raise HTTPException(status_code=409, detail=(
-                "Active source text could not be decoded; inspect it in Script instead."))
+        # Check the decoded document. Valid UTF-16 and UTF-32 contain zero
+        # bytes even when the text contains no NUL character.
         text, encoding = get_decoded_source_text(raw)
-        if encoding == "utf-8/replace":
+        if is_lossy_source_encoding(encoding):
             # The decoder's last-resort replacement would show garbled text as
             # a confirmable excerpt; fail loud instead (#1724 C034).
             raise HTTPException(status_code=409, detail=(

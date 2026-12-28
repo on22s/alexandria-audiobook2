@@ -228,15 +228,11 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
             self.assertEqual(before, path.read_bytes(), 'retained bytes must stay untouched')
 
     def test_utf16_bom_nul_refuses_before_preflight_and_dispatch(self):
-        # DSF25007-2 variant: UTF-16 BOM + NUL bytes decode through the
-        # CP1252 fallback (not the replace tier), so the tier guard alone
-        # admits them — but NUL is a known unsupported control per the
-        # canonical shared gate, which canonical generation refuses.
-        # The capture seam must refuse explicitly (400 on both routes).
+        # A NUL in the text must still refuse after UTF-16 decoding.
         from fastapi import HTTPException
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'book.txt'
-            path.write_bytes('Alexis Alexis Alexis. Hello world.'.encode('utf-16'))
+            path.write_bytes('Alexis Alexis Alexis. Hello\x00 world.'.encode('utf-16'))
             before = path.read_bytes()
             request = script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='book.txt')])
             with patch_family(SCRIPT_ROUTER_FAMILY, 'UPLOADS_DIR', tmp), \
@@ -266,6 +262,8 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
         cases = [
             ('Alexis Alexis Alexis. Café — “quiet.”', 'utf-8'),
             ('Alexis Alexis Alexis. Café — “quiet.”', 'cp1252'),
+            ('Alexis Alexis Alexis. Hello world.', 'utf-16'),
+            ('Alexis Alexis Alexis. Café — “quiet.”', 'utf-32'),
         ]
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'book.txt'
@@ -278,6 +276,7 @@ class BatchPreparedSourcesTests(OwnedScriptTestCase):
                     # Same decoded text/policy as actual get_prepared_source.
                     from three_pass_generate import get_prepared_source
                     prepared, _ = get_prepared_source(str(path))
+                    self.assertEqual(text, prepared)
                     self.assertEqual(prepared, jobs[0]['prepared_source']['text'])
                     self.assertEqual(hashlib.sha256(raw).hexdigest(), jobs[0]['prepared_source']['identity'][0])
                     self.assertEqual(raw, path.read_bytes())

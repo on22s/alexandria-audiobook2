@@ -17,6 +17,9 @@ audioop-lts==0.2.2; python_version >= "3.13"
 Pillow==12.3.0; python_version < "3.11"
 Pillow==13.0.0; python_version >= "3.11"
 requests==2.34.2
+# Detect legacy book encodings and repair mojibake before generation.
+charset-normalizer==3.5.3
+ftfy==6.3.1
 openai==3.33.0
 # llm_provider builds its timeouts with httpx2, the HTTP client openai 3 sends through.
 httpx2>=2.12.0,<3

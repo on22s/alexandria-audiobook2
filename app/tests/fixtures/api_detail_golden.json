@@ -87,7 +87,6 @@
     "'Active source is outside the book data directory.'",
     "'Active source text could not be decoded; inspect it in Script instead.'",
     "'Active source text could not be decoded; inspect it in Script instead.'",
-    "'Active source text could not be decoded; inspect it in Script instead.'",
     "'Active voices could not be read.'",
     "'Active voices require inspection; existing files were preserved.'",
     "'Adapter auto-download failed — see server logs for details.'",
