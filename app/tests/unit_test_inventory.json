@@ -8265,6 +8265,16 @@
     , "tests.test_env_doctor.QwenRuntimeRequirementTests.test_native_probe_and_real_spec_require_qwen_import_and_distribution_version"
     , "tests.test_env_doctor.VoiceLabInterpreterResolutionTests.test_doctor_and_actual_app_loader_resolve_same_config_without_mutation"
   ]
+  , "test_epub_alignment_acceleration": [
+    "tests.test_epub_alignment_acceleration.AlignmentTests.test_missing_library_keeps_the_bounded_stdlib_path"
+    , "tests.test_epub_alignment_acceleration.AlignmentTests.test_only_the_refusal_hint_uses_the_longest_subsequence"
+    , "tests.test_epub_alignment_acceleration.AlignmentTests.test_repetitive_chapter_counts_edits_between_the_old_windows"
+    , "tests.test_epub_alignment_acceleration.AlignmentTests.test_scores_and_opcodes_keep_greedy_ties_and_replace_blocks"
+    , "tests.test_epub_alignment_acceleration.AlignmentTests.test_unambiguous_anchors_retain_emphasis_across_a_replacement"
+    , "tests.test_epub_alignment_acceleration.ChapterTests.test_both_readers_keep_their_own_whitespace_ruby_and_anchors"
+    , "tests.test_epub_alignment_acceleration.ChapterTests.test_changed_tree_and_helper_failure_fall_back_before_any_event"
+    , "tests.test_epub_alignment_acceleration.ChapterTests.test_lexbor_output_keeps_long_text_nodes_and_anchor_offsets"
+  ]
   , "test_epub_captured_bytes": [
     "tests.test_epub_captured_bytes.EpubCapturedBytesTests.test_all_archive_guards_reject_same_fixture_in_path_and_bytes_modes"
     , "tests.test_epub_captured_bytes.EpubCapturedBytesTests.test_bytes_parser_preserves_path_output_without_reopening_source"
@@ -25655,6 +25665,20 @@
     , "tests.test_source_coverage.WordSplitTests.test_punctuation_separates_rather_than_joins"
     , "tests.test_source_coverage.WordSplitTests.test_unicode_lexemes_stay_intact"
   ]
+  , "test_source_encoding": [
+    "tests.test_source_encoding.SourceEncodingTests.test_a_chapter_detector_miss_requires_prose_and_a_complete_clean_decode"
+    , "tests.test_source_encoding.SourceEncodingTests.test_book_encodings_preserve_whole_sentences"
+    , "tests.test_source_encoding.SourceEncodingTests.test_both_readers_pass_one_whole_document_before_splitting_and_keep_the_raw_hash"
+    , "tests.test_source_encoding.SourceEncodingTests.test_broken_signed_sources_never_fall_through_to_a_legacy_codec"
+    , "tests.test_source_encoding.SourceEncodingTests.test_chapter_sampling_keeps_dense_dialogue_and_the_surrounding_prose"
+    , "tests.test_source_encoding.SourceEncodingTests.test_clean_unicode_prose_survives_every_signed_encoding"
+    , "tests.test_source_encoding.SourceEncodingTests.test_installed_repair_restores_quotes_and_spans_or_preserves_input_without_ftfy"
+    , "tests.test_source_encoding.SourceEncodingTests.test_legacy_paragraphs_keep_all_text_and_separators"
+    , "tests.test_source_encoding.SourceEncodingTests.test_missing_libraries_keep_the_old_fallback_and_damage_visible"
+    , "tests.test_source_encoding.SourceEncodingTests.test_no_match_and_ambiguous_bytes_keep_the_previous_policy"
+    , "tests.test_source_encoding.SourceEncodingTests.test_repair_keeps_controls_and_replacement_evidence_for_preflight"
+    , "tests.test_source_encoding.SourceEncodingTests.test_unicode_bypasses_the_detector_and_consumes_one_signature"
+  ]
   , "test_source_encoding_audit": [
     "tests.test_source_encoding_audit.InvisibleCharacterTest.test_a_line_stays_findable_after_normalisation"
     , "tests.test_source_encoding_audit.InvisibleCharacterTest.test_a_single_line_break_is_preserved"
@@ -25669,6 +25693,12 @@
     , "tests.test_source_encoding_audit.SourceEncodingAuditTest.test_a_damaged_book_fails_and_stops_the_chain"
     , "tests.test_source_encoding_audit.SourceEncodingAuditTest.test_a_few_stray_replacements_do_not_condemn_a_book"
     , "tests.test_source_encoding_audit.SourceEncodingAuditTest.test_the_report_names_what_has_to_be_rechecked"
+  ]
+  , "test_source_encoding_recovery": [
+    "tests.test_source_encoding_recovery.SourceEncodingRecoveryTests.test_failed_attribution_replays_old_text_through_injection_retry_and_publication"
+    , "tests.test_source_encoding_recovery.SourceEncodingRecoveryTests.test_generate_resumes_interrupted_worker_without_a_receipt"
+    , "tests.test_source_encoding_recovery.SourceEncodingRecoveryTests.test_repaired_run_keeps_current_preparation_and_rejects_a_forged_fingerprint"
+    , "tests.test_source_encoding_recovery.SourceEncodingRecoveryTests.test_worker_checkpoint_before_first_manifest_keeps_pass2_source_and_cast_fence"
   ]
   , "test_source_gate_threshold": [
     "tests.test_source_gate_threshold.SourceGateThresholdTest.test_a_clean_file_is_far_below_the_limit"
@@ -28321,6 +28351,7 @@
   ]
   , "test_three_pass_shared_preprocessing": [
     "tests.test_three_pass_shared_preprocessing.SharedPreprocessingCliTests.test_apostrophe_repair_and_non_latin_text_keep_existing_policy"
+    , "tests.test_three_pass_shared_preprocessing.SharedPreprocessingCliTests.test_clean_utf16_reaches_both_cli_outputs_and_source_fingerprints"
     , "tests.test_three_pass_shared_preprocessing.SharedPreprocessingCliTests.test_homoglyph_repair_reaches_both_actual_cli_outputs_and_source_fingerprints"
     , "tests.test_three_pass_shared_preprocessing.SharedPreprocessingCliTests.test_source_changed_after_preparation_refuses_publication"
     , "tests.test_three_pass_shared_preprocessing.SharedPreprocessingCliTests.test_utf16_nul_input_is_refused_before_healing_or_provider_dispatch"
