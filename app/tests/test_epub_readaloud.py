@@ -76,7 +76,7 @@ _CHAPTER_ONE_MARKUP = (
     '<p>Second paragraph here.</p></body></html>')
 
 
-def _make_single_chapter_epub(media_type, chapter):
+def _make_single_chapter_epub(media_type, chapter, *, nav_fragment=''):
     """Tiny EPUB 3 with one declared chapter and a matching nav document."""
     chapter = chapter.encode('utf-8') if isinstance(chapter, str) else chapter
     buffer = io.BytesIO()
@@ -87,7 +87,8 @@ def _make_single_chapter_epub(media_type, chapter):
             'META-INF/container.xml',
             '<?xml version="1.0"?><container version="1.0" '
             'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
-            '<rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles>'
+            '<rootfiles><rootfile full-path="OEBPS/content.opf" '
+            'media-type="application/oebps-package+xml"/></rootfiles>'
             '</container>')
         archive.writestr(
             'OEBPS/content.opf',
@@ -107,7 +108,7 @@ def _make_single_chapter_epub(media_type, chapter):
             '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" '
             'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Nav</title>'
             '</head><body><nav epub:type="toc"><ol>'
-            '<li><a href="ch1.xhtml">Chapter One</a></li>'
+            f'<li><a href="ch1.xhtml{nav_fragment}">Chapter One</a></li>'
             '</ol></nav></body></html>')
         archive.writestr('OEBPS/ch1.xhtml', chapter)
     return buffer.getvalue()

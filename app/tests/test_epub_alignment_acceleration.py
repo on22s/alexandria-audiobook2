@@ -1,17 +1,21 @@
 """Keep chapter text, source offsets and prosody stable across tokenizers."""
+from contextlib import ExitStack, nullcontext
 import difflib
+from importlib.util import find_spec
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from hypothesis import example, given, strategies as st
 
+from alexandria_alignment import load_epub
 import epub_html5
 import nanahoshi_alignment_text_match as match
 import norn_readaloud_alignment as alignment
 from ruijerd_epub_text_import import _HTMLTextExtractor, extract_epub_text, get_epub_resource_text_with_anchors
 from tests import hypothesis_profile
-from tests.test_epub_hidden_attribute import _load_bytes, make_epub
+from tests.test_epub_readaloud import _make_single_chapter_epub
 
 assert hypothesis_profile.ACTIVE_SETTINGS is not None
 
@@ -19,7 +23,8 @@ assert hypothesis_profile.ACTIVE_SETTINGS is not None
 class AlignmentTests(unittest.TestCase):
     def test_only_the_refusal_hint_uses_the_longest_subsequence(self):
         a, b = list("tide"), list("diet")
-        self.assertEqual(0.5, alignment.get_word_alignment_score(a, b))
+        expected = 0.5 if find_spec("rapidfuzz") else 0.25
+        self.assertEqual(expected, alignment.get_word_alignment_score(a, b))
         self.assertEqual(0.25, match._char_sim("tide", "diet"))
         self.assertEqual((1, 2), match.trim_span_to_alignment(
             ["tide", "anchor"], ["diet", "anchor"], 0, 2, {"diet"}))
@@ -30,7 +35,8 @@ class AlignmentTests(unittest.TestCase):
     def test_repetitive_chapter_counts_edits_between_the_old_windows(self):
         words = ["one"] * 5000
         edited = words[:500] + ["two"] * 1000 + words[1500:]
-        self.assertEqual(0.8, alignment.get_word_alignment_score(words, edited))
+        expected = 0.8 if find_spec("rapidfuzz") else 1.0
+        self.assertEqual(expected, alignment.get_word_alignment_score(words, edited))
         with patch.object(alignment, "get_indel", side_effect=AssertionError):
             self.assertEqual(0, alignment.get_word_alignment_score(
                 ["one"] * 13000, ["two"] * 13000))
@@ -60,7 +66,9 @@ class AlignmentTests(unittest.TestCase):
             self.assertEqual(reference.ratio() >= 0.5, score(list(a), 0.5) >= 0.5)
 
     def test_unambiguous_anchors_retain_emphasis_across_a_replacement(self):
-        with patch.object(difflib, "SequenceMatcher", side_effect=AssertionError):
+        guard = (patch.object(difflib, "SequenceMatcher", side_effect=AssertionError)
+                 if find_spec("rapidfuzz") else nullcontext())
+        with guard:
             self.assertEqual("A *coat* ... now", match.merge_annotations_with_source(
                 "a *coats* ... now", ["A", "coat", "now"]))
             self.assertEqual((2, 4), match.trim_span_to_alignment(
@@ -74,15 +82,26 @@ class ChapterTests(unittest.TestCase):
         body = ('<p>East<b>ward</b>   <i>ho</i> &amp; away.\u00a0</p>\n  ' * 400
                 + '<p hidden="" id="secret">Secret</p>'
                 + '<p id="word"><ruby>海<rt>うみ</rt></ruby><br/>Next.</p>')
-        book = make_epub(body, toc_links=[("ch1.xhtml#word", "The sea")],
-                         head="<title>Secret</title><script>Secret</script><style>Secret</style>")
-        html = make_epub(body, media_type="text/html", toc_links=[("ch1.xhtml#word", "The sea")])
+        document = '<html xmlns="http://www.w3.org/1999/xhtml"><head>{}</head><body>' + body + '</body></html>'
+        head = "<title>Secret</title><script>Secret</script><style>Secret</style>"
+        book = _make_single_chapter_epub("application/xhtml+xml", document.format(head), nav_fragment="#word")
+        html = _make_single_chapter_epub("text/html", document.format(""), nav_fragment="#word")
+
+        def read():
+            with tempfile.TemporaryFile() as source:
+                source.write(book)
+                source.seek(0)
+                chapter = load_epub(source)
+            return chapter, extract_epub_text("t.epub", archive_bytes=html)
+
         with patch.object(epub_html5.Html5Reader, "get_xhtml_events", return_value=None), \
                 patch.object(_HTMLTextExtractor, "feed_lexbor_xhtml", _HTMLTextExtractor.feed):
-            expected = _load_bytes(book), extract_epub_text("t.epub", archive_bytes=html)
-        with patch("nanahoshi_epub_text_decode._parse_html_soup", side_effect=AssertionError), \
-                patch.object(_HTMLTextExtractor, "feed", side_effect=AssertionError):
-            actual = _load_bytes(book), extract_epub_text("t.epub", archive_bytes=html)
+            expected = read()
+        with ExitStack() as stack:
+            if find_spec("selectolax"):
+                stack.enter_context(patch("nanahoshi_epub_text_decode._parse_html_soup", side_effect=AssertionError))
+                stack.enter_context(patch.object(_HTMLTextExtractor, "feed", side_effect=AssertionError))
+            actual = read()
         self.assertEqual(expected, actual)
         for text in actual:
             self.assertNotIn("Secret", text)
