@@ -10,7 +10,8 @@ from typing import Any, Dict, List, Literal, Optional
 
 from casting_catalog import (CastingMarkConflict, CastingMarkNotFound, CastingMarksCorrupt,
                              get_casting_activity, get_casting_catalog, get_casting_marks, get_catalog_voice,
-                             get_casting_marks_path, get_voice_clone_config, get_voice_lifecycle,
+                             get_casting_marks_error_status, get_casting_marks_path,
+                             get_voice_clone_config, get_voice_lifecycle,
                              save_casting_lifecycle_batch, save_casting_mark, save_casting_mark_batch)
 from core import AppError, DESIGNED_VOICES_DIR, VOICE_LIBRARY_PATH
 
@@ -65,7 +66,7 @@ class CastingLifecycleBatchRequest(BaseModel):
 def _raise_casting_marks_corrupt(error):
     logger.warning("Casting marks are unreadable or corrupt", exc_info=error)
     raise AppError(
-        500,
+        get_casting_marks_error_status(error),
         "Casting marks are unreadable or corrupt. Check the server log and repair the marks file.",
         key="error.voice.casting_marks_corrupt",
     ) from error

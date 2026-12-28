@@ -109,6 +109,32 @@ class CastingApiTests(unittest.TestCase):
         self.assertIn('casting marks are unreadable', joined)
         self.assertIn('Permission denied', joined)
 
+    def test_too_deep_marks_answer_422_and_other_damage_stays_500(self):
+        # The casting page reads 409 as an edit made elsewhere, so 409 would hide the repair advice.
+        self.client.post('/api/voice_library/casts', json={'name': 'Collection'}).raise_for_status()
+        library = self.library.read_bytes()
+        voice = 'persona/dh_1/abel_1'
+        calls = (
+            ('GET', '/api/casting/voices', {}),
+            ('GET', '/api/casting/clone_config', {'params': {'voice_id': voice, 'speaker': 'ADAM'}}),
+            ('POST', '/api/casting/marks', {'json': {'voice_id': voice, 'status': 'callback'}}),
+            ('POST', '/api/casting/marks/batch', {'json': {'action': 'Set status', 'changes': [
+                {'voice_id': voice, 'patch': {'status': 'callback'}, 'expected': {'status': 'unreviewed'}}]}}),
+            ('POST', '/api/casting/lifecycle/batch', {'json': {'changes': [
+                {'voice_id': voice, 'to': 'trashed', 'expected_lifecycle': 'active'}]}}),
+            ('POST', '/api/voice_library/catalog_member', {'json': {
+                'cast': 'Collection', 'voice_id': voice, 'name': 'ADAM'}}))
+        deep = json.dumps({voice: {'tags': []}}).replace('[]', '[' * 1500 + ']' * 1500)
+        for text, status in ((deep, 422), ('{"broken"', 500), ('[]', 500)):
+            self.marks.write_text(text, encoding='utf-8')
+            for method, path, request in calls:
+                with self.subTest(path=path, text=text[:12]):
+                    response = self.client.request(method, path, **request)
+                    self.assertEqual(status, response.status_code, response.text)
+                    self.assertEqual('error.voice.casting_marks_corrupt', response.json()['message_key'])
+                    self.assertEqual(text, self.marks.read_text(encoding='utf-8'))
+                    self.assertEqual(library, self.library.read_bytes())
+
     def test_casting_routes_unreadable_marks_log_cause_without_leaking_path(self):
         import errno
         import casting_catalog

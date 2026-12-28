@@ -542,6 +542,10 @@ def _get_safe_voicelab_path_label(path: str, fallback: str) -> str:
 def _validate_voicelab_path(path: str, what: str) -> None:
     """Raise HTTPException 400 if `path` resolves inside a directory this app
     writes uploaded/generated content into - see _VOICELAB_FORBIDDEN_DIRS."""
+    # This is a deny list: "not inside" admits the path. A NUL byte cannot be
+    # resolved, so refuse it here instead of relying on is_path_inside.
+    if "\0" in os.fspath(path):
+        raise HTTPException(status_code=400, detail=f"{what} must not contain a NUL character.")
     for forbidden in _VOICELAB_FORBIDDEN_DIRS:
         if is_path_inside(path, forbidden):
             directory_label = _get_safe_voicelab_path_label(forbidden, "a restricted app directory")

@@ -48,8 +48,9 @@ from core import (
     get_trait_assignment_metadata,
 )
 from voice_manifest import get_resolved_adapter_id_mapping
-from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting_marks_path,
-                            get_catalog_voice, get_voice_clone_config, get_voice_lifecycle)
+from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting_marks_error_status,
+                            get_casting_marks_path, get_catalog_voice, get_voice_clone_config,
+                            get_voice_lifecycle)
 from tts import VoiceAliasResolutionError, get_resolved_speaker, get_voice_alias, get_voice_config_for_version
 from replaced_voice_lines import get_card_for_new_voice, get_voice_card_entry
 from voice_candidates import (NARRATOR_SELECTIONS, VERSION_SELECTIONS, get_card_with_seeds, get_entry_with_current_candidate,
@@ -877,7 +878,7 @@ def save_catalog_member(request: CatalogMemberRequest):
         except CastingMarksCorrupt as error:
             logger.warning("Casting marks are unreadable or corrupt", exc_info=error)
             raise AppError(
-                500,
+                get_casting_marks_error_status(error),
                 "Casting marks are unreadable or corrupt. Check the server log and repair the marks file.",
                 key="error.voice.casting_marks_corrupt",
             ) from error

@@ -859,6 +859,7 @@
     "f'{speaker} has no saved voice, and its other spellings have different voices: {members}. Choose a voice for this speaker on the Voices tab, then try again.'",
     "f'{step} prompt preset \"{preset}\" has single curly braces ({{ and }}) that are not a supported placeholder ({allowed}). If you included a JSON example, double every brace like {{{{ and }}}}, then save again.'",
     "f'{what} cannot be inside {directory_label} - that directory holds uploaded/generated content, not trusted pipeline code.'",
+    "f'{what} must not contain a NUL character.'",
     "fault.detail",
     "get_timing_language_unavailable_detail(error)",
     "idle_detail",

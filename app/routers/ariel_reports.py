@@ -37,7 +37,7 @@ async def list_reports():
 
 def _get_report_path(filename: str):
     """Resolve one regular Markdown report within the configured report root."""
-    if (os.path.basename(filename) != filename or "\\" in filename
+    if (os.path.basename(filename) != filename or "\\" in filename or "\0" in filename
             or not filename.endswith(".md")):
         raise HTTPException(status_code=400, detail="Invalid report filename.")
     filepath = os.path.realpath(os.path.join(REPORTS_DIR, filename))
