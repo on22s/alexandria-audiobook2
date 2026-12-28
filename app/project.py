@@ -870,6 +870,31 @@ class ProjectManager:
         """Read the effective TTS inputs, including aliases and ensemble members."""
         return get_chunk_voice_inputs(voices, chunk, index, resolve_alias=self._resolve_alias)
 
+    def _is_same_voice(self, previous, proposed, chunk=None):
+        """Whether two results of `get_chunk_voice_inputs` render a line alike.
+
+        A link changes the name of the card that speaks, not the voice (#3734). The
+        name counts where the render depends on it: a name without a voice, an
+        external server that is sent the name with a cloned voice, a group in
+        which two members share one card, and an approved voice-scoped
+        pronunciation rule whose digest binds the card name.
+        """
+        if previous == proposed:
+            return True
+        if not isinstance(previous, dict) or not isinstance(proposed, dict):
+            return False
+        if isinstance(chunk, dict) and any(
+                "voice_sha256" in rule.get("restrictions", {})
+                for rule in get_occurrence_pronunciation_inputs(chunk.get("pronunciation_rules"))):
+            return False
+        voices = list(proposed.values())
+        if list(previous.values()) != voices or len(voices) > 1 and len(voices[0]["members"]) != len(voices) - 1:
+            return False
+        is_external = get_tts_model_settings(self._read_config())["mode"] == "external"
+        return not any(old != new and (all(value is None for value in voice.values())
+                                       or is_external and voice_category(voice) == "clone")
+                       for old, new, voice in zip(previous, proposed, voices, strict=True))
+
     def _apply_voice_timeline_audio_invalidation_locked(self, before, after, *,
                                                         chunks=None, uids_added=False):
         """Caller holds chunk locks through the subsequent voice-config write.
@@ -892,7 +917,7 @@ class ProjectManager:
             except VoiceAliasResolutionError:
                 changed.append(index)
                 continue
-            if previous != proposed:
+            if not self._is_same_voice(previous, proposed, chunk):
                 changed.append(index)
         updated = copy.deepcopy(chunks)
         for index in changed:
@@ -970,7 +995,8 @@ class ProjectManager:
 
     def delete_chunk(self, index, *, expected_uid=None, include_before_revision=False):
         """Delete a chunk at the given index. Returns (deleted_chunk, updated_chunks) or None."""
-        with admit_take_history_edit(self.root_dir), self._chunks_lock, file_lock(self.chunks_path):
+        with (admit_take_history_edit(self.root_dir), self._chunks_lock, file_lock(self.chunks_path),
+              file_lock(self.voice_config_path)):
             chunks = self._get_structure_edit_rows_locked(index, expected_uid)
             if not (0 <= index < len(chunks)):
                 return None
@@ -994,8 +1020,12 @@ class ProjectManager:
                 if not chunk.get("uid"):
                     chunk["uid"] = _new_chunk_uid()
 
-            self._invalidate_reindexed_audio_locked(before, chunks, saved_voices)
-            self._save_chunks_locked(chunks, uids_backfilled=True)
+            moved_voices, moves = self._get_timeline_module().get_voices_without_line(
+                saved_voices, before, chunks, index)
+            if moves:  # Callers compare the row of any other line with the saved one.
+                deleted["_deleted_voice_changes"] = moves
+            self._invalidate_reindexed_audio_locked(before, chunks, saved_voices, moved_voices)
+            self._save_chunks_with_voices_locked(chunks, saved_voices, moved_voices, uids_backfilled=True)
             if include_before_revision:
                 return deleted, chunks, before_revision
             return deleted, chunks
@@ -1007,7 +1037,8 @@ class ProjectManager:
         audio_path = chunk_data.get("audio_path")
         if audio_path and not self._is_project_audio_path(audio_path):
             return None
-        with admit_take_history_edit(self.root_dir), self._chunks_lock, file_lock(self.chunks_path):
+        with (admit_take_history_edit(self.root_dir), self._chunks_lock, file_lock(self.chunks_path),
+              file_lock(self.voice_config_path)):
             chunks = self._read_chunks()
 
             chunk_data = copy.deepcopy(chunk_data)
@@ -1019,11 +1050,16 @@ class ProjectManager:
                 chunk_data.setdefault("uid", _new_chunk_uid())
             chunks.insert(at_index, chunk_data)
             old_voice_inputs = chunk_data.pop("_deleted_voice_inputs", None)
+            moves = chunk_data.pop("_deleted_voice_changes", [])
             saved_voices = self.get_voice_config_for_update()
-            voices = resolve_timeline_anchors(saved_voices, chunks)
+            restored_voices = self._get_timeline_module().get_voices_with_line(
+                saved_voices, moves, chunks, at_index)
+            voices = resolve_timeline_anchors(restored_voices, chunks)
             if chunk_data.get("audio_path") and (
                     old_voice_inputs is None or
-                    old_voice_inputs != self.get_chunk_voice_inputs(voices, chunk_data, at_index)):
+                    not self._is_same_voice(old_voice_inputs,
+                                            self.get_chunk_voice_inputs(voices, chunk_data, at_index),
+                                            chunk_data)):
                 chunk_data.update(status="pending", audio_path=None, error=None, drift=None, outlier=None,
                                   voice_revision=uuid.uuid4().hex)
 
@@ -1032,18 +1068,50 @@ class ProjectManager:
                 chunk["id"] = i
 
             self._invalidate_reindexed_audio_locked(
-                [row for row in chunks if row is not chunk_data], chunks, saved_voices)
-            self._save_chunks_locked(chunks, uids_backfilled=bool(chunk_data.get("uid")))
+                [row for row in chunks if row is not chunk_data], chunks, saved_voices, restored_voices)
+            self._save_chunks_with_voices_locked(chunks, saved_voices, restored_voices,
+                                                 uids_backfilled=bool(chunk_data.get("uid")))
             return chunks
+
+    @staticmethod
+    def _get_timeline_module():
+        """The module that this file already loads names from.
+
+        A new import line here would change `take_code_identity`, and no saved take
+        of any book could be restored after the update.
+        """
+        return sys.modules["timeline_anchors"]
+
+    def _save_chunks_with_voices_locked(self, chunks, saved_voices, voices, *, uids_backfilled):
+        """Save the rows and the voice changes that moved with them, or neither."""
+        if voices == saved_voices:
+            self._save_chunks_locked(chunks, uids_backfilled=uids_backfilled)
+            return
+        published = False
+
+        def publish_voices():
+            nonlocal published
+            if published:
+                return
+            atomic_json_write(voices, self.voice_config_path, allow_nonatomic_fallback=False)
+            published = True
+
+        try:
+            # The rows are staged by now, so a full disk stops both writes.
+            self._save_chunks_locked(chunks, uids_backfilled=uids_backfilled, before_replace=publish_voices)
+        except BaseException:
+            if published:
+                atomic_json_write(saved_voices, self.voice_config_path, allow_nonatomic_fallback=False)
+            raise
 
     def get_voice_config_for_update(self):
         """Read voice inputs without turning damaged state into empty inputs."""
         return read_voice_config(self.voice_config_path)
 
-    def _invalidate_reindexed_audio_locked(self, before, after, voices):
+    def _invalidate_reindexed_audio_locked(self, before, after, voices, moved_voices=None):
         """Keep completed renders only when reindexing preserves their voice."""
         before_voices = resolve_timeline_anchors(voices, before)
-        after_voices = resolve_timeline_anchors(voices, after)
+        after_voices = resolve_timeline_anchors(voices if moved_voices is None else moved_voices, after)
         # Both lists hold the physical row objects from the same locked edit.
         # A duplicate UID cannot identify which copy survived an insertion/deletion.
         previous = {id(row): index for index, row in enumerate(before)}
@@ -1052,8 +1120,9 @@ class ProjectManager:
             old = previous.get(id(row))
             if old is not None and (
                     row.get("uid") in ambiguous
-                    or self.get_chunk_voice_inputs(before_voices, row, old)
-                    != self.get_chunk_voice_inputs(after_voices, row, index)):
+                    or not self._is_same_voice(self.get_chunk_voice_inputs(before_voices, row, old),
+                                               self.get_chunk_voice_inputs(after_voices, row, index),
+                                               row)):
                 row.update(status="pending", audio_path=None, error=None, drift=None, outlier=None,
                            voice_revision=uuid.uuid4().hex)
 
