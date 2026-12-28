@@ -20786,6 +20786,7 @@
     , "tests.test_readalong_player_js.ReadalongPlayerJsTests.test_media_error_survives_other_hash_outcomes"
     , "tests.test_readalong_player_js.ReadalongPlayerJsTests.test_oversize_inputs_reset_appropriate_input"
     , "tests.test_readalong_player_js.ReadalongPlayerJsTests.test_parent_bookmark_edge_controls"
+    , "tests.test_readalong_player_js.ReadalongPlayerJsTests.test_player_landmarks_and_text_focus"
     , "tests.test_readalong_player_js.ReadalongPlayerJsTests.test_replacement_clears_active_immediately"
     , "tests.test_readalong_player_js.ReadalongPlayerJsTests.test_sidecar_first_then_audio_verifies"
     , "tests.test_readalong_player_js.ReadalongPlayerJsTests.test_sidecar_selection_does_not_cancel_audio_hash"
@@ -22051,6 +22052,8 @@
     , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_live_reattachment_replaces_old_owner_during_restart"
     , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_overlapping_confirmations_send_one_cancel_and_one_replacement"
     , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_pre_ack_observer_cannot_finish_acknowledged_generate"
+    , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_queued_restart_cannot_replace_a_new_run_during_stop_check"
+    , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_queued_restart_does_not_start_a_batch_after_mode_switch"
     , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_queued_restart_rechecks_the_identity_of_a_saved_stop"
     , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_queued_start_over_cannot_cancel_an_unproven_owner"
     , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_queued_start_over_keeps_controls_if_stop_is_unconfirmed"
@@ -22063,6 +22066,7 @@
     , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_retry_ack_first_stale_observer_cannot_finish_third_run"
     , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_review_and_nicknames_report_independent_completions"
     , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_same_owner_can_reattach_while_its_stop_response_is_pending"
+    , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_stale_queued_restart_preserves_generate_error_and_releases_controls"
     , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_start_over_remembers_confirmed_stop_until_generate_acknowledges"
   ]
   , "test_research_chain_pause": [
