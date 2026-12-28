@@ -11,6 +11,29 @@ _BOMS = (
     ((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE), "utf-16"),
     ((codecs.BOM_UTF8,), "utf-8-sig"),
 )
+_CJK_ENCODINGS = ("cp932", "euc_jp", "gb18030", "big5")
+_CJK_SENTENCE_END = re.compile(r"[。！？]")
+
+
+def _get_cjk_chapter_encodings(raw: bytes) -> list[str]:
+    """Narrow a detector miss to strict full decodes with evidence of CJK prose."""
+    from utils import get_unsafe_text_controls
+
+    candidates = []
+    for encoding in _CJK_ENCODINGS:
+        try:
+            text = raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        # A valid byte sequence alone is weak evidence. Require predominantly
+        # Han or kana text with sentence punctuation in a bounded sample.
+        sample = text[:16384]
+        if (_CJK_SENTENCE_END.search(sample)
+                and len(re.findall(r"[ぁ-ゖァ-ヺ㐀-䶿一-鿿]", sample)) > len(sample) // 2
+                and not get_unsafe_text_controls(text)
+                and text.encode(encoding) == raw):
+            candidates.append(encoding)
+    return candidates
 
 
 def _detect_legacy_source(raw: bytes) -> tuple[str, str] | None:
@@ -20,10 +43,18 @@ def _detect_legacy_source(raw: bytes) -> tuple[str, str] | None:
         return None
 
     # Unrestricted guesses can read a short CP1252 word as UTF-16.
-    matches = from_bytes(raw, cp_isolation=[
-        "cp1252", "cp1251", "koi8_r", "cp932", "euc_jp", "gb18030", "big5",
-    ])
+    matches = from_bytes(raw, cp_isolation=["cp1252", "cp1251", "koi8_r", *_CJK_ENCODINGS])
     match = matches.best()
+    if len(raw) > 5 * 512 and (match is None or (
+            match.encoding in _CJK_ENCODINGS and not _CJK_SENTENCE_END.search(str(match)))):
+        # Two noisy 512-byte samples can exclude a whole multibyte chapter.
+        # GB18030 can also read Shift-JIS as ideographs with no sentence ends.
+        # Break ties on a contiguous sample at the original noise threshold.
+        candidates = _get_cjk_chapter_encodings(raw)
+        if len(candidates) == 1:
+            return raw.decode(candidates[0]), candidates[0]
+        if candidates:
+            match = from_bytes(raw, cp_isolation=candidates, steps=1, chunk_size=32768).best() or match
     if match is None or "cp1252" in match.could_be_from_charset:
         return None
     # Short strings of accents can look equally good in both Cyrillic
@@ -75,6 +106,16 @@ def is_lossy_source_encoding(encoding: str) -> bool:
     return encoding.endswith("/replace")
 
 
+def get_legacy_source_text(raw: bytes) -> tuple[str, str]:
+    """Decode as the original worker did, exclusively for saved source proofs."""
+    for encoding in ("utf-8", "cp1252"):
+        try:
+            return raw.decode(encoding), encoding
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace"), "utf-8/replace"
+
+
 def get_decoded_source_text(raw: bytes) -> tuple[str, str]:
     """Decode one complete document and repair mojibake before any text cuts."""
     text, encoding = _decode_source_bytes(raw)
@@ -88,15 +129,18 @@ def get_decoded_source_text(raw: bytes) -> tuple[str, str]:
         if re.search(r"[\x80-\x9f\udc80-\udc9f]", restored):
             return text, encoding
     try:
-        from ftfy import fix_text
+        from ftfy import fix_and_explain
     except ImportError:
         return text, encoding
 
-    fixed = fix_text(
+    # fix_text splits at line breaks inside ftfy. A single segment lets
+    # short headings and isolated symbols share the document's evidence.
+    fixed = fix_and_explain(
         text, uncurl_quotes=False, unescape_html=False, fix_character_width=False,
         fix_latin_ligatures=False, normalization="NFC", fix_line_breaks=False,
         remove_control_chars=False, remove_terminal_escapes=False,
-    )
+        explain=False,
+    ).text
     # Preserve clean source offsets, including decomposed accents in DOCX.
     # Leave guesses about lost bytes to the existing source damage checks.
     if (fixed == text or fixed == unicodedata.normalize("NFC", text)

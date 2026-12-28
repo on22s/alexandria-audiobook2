@@ -78,12 +78,40 @@ class SourceEncodingTests(unittest.TestCase):
             self.assertEqual(("cafÃ©", "utf-8"), get_decoded_source_text("cafÃ©".encode()))
             self.assertEqual((_CLEAN, "utf-16"), get_decoded_source_text(_CLEAN.encode("utf-16")))
 
+    def test_chapter_sampling_keeps_dense_dialogue_and_the_surrounding_prose(self):
+        # Five short punctuation-heavy openings coincide with the detector's
+        # default samples. EUC-JP here is also strictly decodable as CP1252.
+        for codec, prose in (("euc_jp", _JAPANESE), ("shift_jis", _JAPANESE), ("gb18030", _CHINESE)):
+            with self.subTest(codec=codec):
+                section = ("「一、二、三、四。」" * 5 + prose * 120)[:3200]
+                chapter = section * 5
+                raw = chapter.encode(codec)
+                if codec == "euc_jp":
+                    self.assertNotEqual(chapter, raw.decode("cp1252"))
+                decoded, label = get_decoded_source_text(raw)
+                self.assertEqual(chapter, decoded)
+                self.assertEqual(raw, decoded.encode(label))
+
+    def test_a_chapter_detector_miss_requires_prose_and_a_complete_clean_decode(self):
+        detector = Mock()
+        detector.from_bytes.return_value.best.return_value = None
+        with patch.dict(sys.modules, charset_normalizer=detector):
+            western = ("Le café est fermé. " + _PROSE) * 80
+            self.assertEqual((western, "cp1252"), get_decoded_source_text(western.encode("cp1252")))
+            chapter = (_CHINESE * 500 + "🌙").encode("gb18030")
+            self.assertEqual((_CHINESE * 500 + "🌙", "gb18030"), get_decoded_source_text(chapter))
+            for damaged in (chapter[:-1], chapter + b"\x00", chapter + b"\x1b"):
+                self.assertNotEqual("gb18030", get_decoded_source_text(damaged)[1])
+
     def test_no_match_and_ambiguous_bytes_keep_the_previous_policy(self):
         detector = Mock()
         detector.from_bytes.return_value.best.return_value = None
         with patch.dict(sys.modules, charset_normalizer=detector):
             self.assertEqual(("café", "cp1252"), get_decoded_source_text(b"caf\xe9"))
             detector.from_bytes.assert_called_once()
+            # A short detector miss lacks the chapter evidence for an override.
+            short = (_CHINESE + "🌙").encode("gb18030")
+            self.assertNotEqual("gb18030", get_decoded_source_text(short)[1])
         for text in ("Café", "© 2025", "« Bonjour ! »", "£50", "author’s imagination", "ÅÄÖ åäö"):
             self.assertEqual((text, "cp1252"), get_decoded_source_text(text.encode("cp1252")))
         self.assertEqual(("hello\ufffdworld", "utf-8/replace"), get_decoded_source_text(b"hello\x81world"))
@@ -93,7 +121,7 @@ class SourceEncodingTests(unittest.TestCase):
         damaged = clean.encode().decode("latin1")
         raw = damaged.encode()
         fixer = Mock()
-        fixer.fix_text.return_value = clean
+        fixer.fix_and_explain.return_value.text = clean
         with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, ftfy=fixer):
             path = Path(tmp) / "book.txt"
             path.write_bytes(raw)
@@ -102,8 +130,8 @@ class SourceEncodingTests(unittest.TestCase):
             self.assertEqual(clean, single)
             self.assertEqual(clean, get_prepared_source(str(path))[0])
             self.assertEqual(raw, path.read_bytes())
-            self.assertEqual(2, fixer.fix_text.call_count)
-            for call in fixer.fix_text.call_args_list:
+            self.assertEqual(2, fixer.fix_and_explain.call_count)
+            for call in fixer.fix_and_explain.call_args_list:
                 self.assertEqual((damaged,), call.args)
                 for flag in ("uncurl_quotes", "unescape_html", "fix_character_width", "fix_latin_ligatures"):
                     self.assertIs(False, call.kwargs[flag])
@@ -113,7 +141,8 @@ class SourceEncodingTests(unittest.TestCase):
         clean = "“It’s late,” she said.\n\n“Café?”\nHe nodded."
         spans = spoken_spans(clean, "paired_quotes")
         self.assertEqual(2, len(spans))
-        for prose, codec in ((clean, "latin1"), ("Café déjà vu.\nIt’s a long way…", "cp1252")):
+        for prose, codec in ((clean, "latin1"), ("Café déjà vu.\nIt’s a long way…", "cp1252"),
+                             ("Héloïse put the café sign away.\n™\n", "cp1252")):
             with self.subTest(codec=codec):
                 damaged = prose.encode().decode(codec)
                 self.assertNotEqual(prose, damaged)

@@ -25485,9 +25485,11 @@
     , "tests.test_source_coverage.WordSplitTests.test_unicode_lexemes_stay_intact"
   ]
   , "test_source_encoding": [
-    "tests.test_source_encoding.SourceEncodingTests.test_book_encodings_preserve_whole_sentences"
+    "tests.test_source_encoding.SourceEncodingTests.test_a_chapter_detector_miss_requires_prose_and_a_complete_clean_decode"
+    , "tests.test_source_encoding.SourceEncodingTests.test_book_encodings_preserve_whole_sentences"
     , "tests.test_source_encoding.SourceEncodingTests.test_both_readers_pass_one_whole_document_before_splitting_and_keep_the_raw_hash"
     , "tests.test_source_encoding.SourceEncodingTests.test_broken_signed_sources_never_fall_through_to_a_legacy_codec"
+    , "tests.test_source_encoding.SourceEncodingTests.test_chapter_sampling_keeps_dense_dialogue_and_the_surrounding_prose"
     , "tests.test_source_encoding.SourceEncodingTests.test_clean_unicode_prose_survives_every_signed_encoding"
     , "tests.test_source_encoding.SourceEncodingTests.test_installed_repair_restores_quotes_and_spans_or_preserves_input_without_ftfy"
     , "tests.test_source_encoding.SourceEncodingTests.test_legacy_paragraphs_keep_all_text_and_separators"
@@ -25510,6 +25512,12 @@
     , "tests.test_source_encoding_audit.SourceEncodingAuditTest.test_a_damaged_book_fails_and_stops_the_chain"
     , "tests.test_source_encoding_audit.SourceEncodingAuditTest.test_a_few_stray_replacements_do_not_condemn_a_book"
     , "tests.test_source_encoding_audit.SourceEncodingAuditTest.test_the_report_names_what_has_to_be_rechecked"
+  ]
+  , "test_source_encoding_recovery": [
+    "tests.test_source_encoding_recovery.SourceEncodingRecoveryTests.test_failed_attribution_replays_old_text_through_injection_retry_and_publication"
+    , "tests.test_source_encoding_recovery.SourceEncodingRecoveryTests.test_generate_resumes_interrupted_worker_without_a_receipt"
+    , "tests.test_source_encoding_recovery.SourceEncodingRecoveryTests.test_repaired_run_keeps_current_preparation_and_rejects_a_forged_fingerprint"
+    , "tests.test_source_encoding_recovery.SourceEncodingRecoveryTests.test_worker_checkpoint_before_first_manifest_keeps_pass2_source_and_cast_fence"
   ]
   , "test_source_gate_threshold": [
     "tests.test_source_gate_threshold.SourceGateThresholdTest.test_a_clean_file_is_far_below_the_limit"

@@ -17,6 +17,7 @@ from three_pass_generate import (
     get_context_rescue_windows,
     is_speaker_traits_prompt,
     get_output_source_cut_plan,
+    get_generation_source_decoding,
     get_prepared_generation_text,
     is_three_pass_context_required,
     LARGE_CONTEXT_CHARS,
@@ -186,7 +187,7 @@ def _capture_and_validate_batch_script_source(job):
     """
     from docx_publication import capture_docx_group
     from script_selection_binding import _capture_raw_source
-    from source_encoding import get_decoded_source_text, get_normalized_source_newlines, is_lossy_source_encoding
+    from source_encoding import get_normalized_source_newlines, is_lossy_source_encoding
     from utils import get_unsafe_text_controls
     group = capture_docx_group(job['input_path'])
     if group is not None:
@@ -198,7 +199,8 @@ def _capture_and_validate_batch_script_source(job):
         if not proof.get('exists'):
             raise FileNotFoundError(str(job['input_path']))
     # Identity stays on the original raw bytes or group proof above.
-    decoded, encoding = get_decoded_source_text(raw)
+    decoded, encoding = get_generation_source_decoding(
+        raw, job.get('strip_front_matter'), job.get('recovery_proof'))
     if is_lossy_source_encoding(encoding):
         # Never offer a lossy decode as clean text on either batch route.
         raise ValueError(

@@ -6,11 +6,12 @@ if __name__ == '__main__':
     install_path_free_excepthook()
 
 import argparse
-from script_recovery_facts import three_pass_checkpoint_path, three_pass_manifest_path
+from script_recovery_facts import get_saved_source_proof, three_pass_checkpoint_path, three_pass_manifest_path
 import hashlib
 import json
 from generation_checkpoint_deltas import (
     GenerationCheckpointDeltas,
+    get_generation_checkpoint_snapshot,
     load_generation_delta_checkpoint,
 )
 from run_spec_receipt import CHECKPOINT_DIGEST, get_checkpoint_spec_digest
@@ -2001,10 +2002,36 @@ def get_output_paths(data_dir, requested_output=None):
     return (os.path.join(data_dir, "annotated_script.json"), chunks)
 
 
+def get_generation_source_decoding(raw, strip_front_matter, recovery_proof=None):
+    """Replay a previous decoder only when the same capture proves both hashes.
+
+    Rebuild the candidate through the worker's normal preparation and damage
+    checks. The caller still verifies the full receipt and checkpoint identity.
+    """
+    from source_encoding import get_decoded_source_text, get_legacy_source_text
+    current = get_decoded_source_text(raw)
+    if recovery_proof is None:
+        return current
+    expected_raw, expected_prepared = recovery_proof
+    if hashlib.sha256(raw).hexdigest() != expected_raw:
+        return current
+    previous = get_legacy_source_text(raw)
+    if previous[0] == current[0]:
+        return current
+    try:
+        candidate, _, _ = get_prepared_generation_text(
+            get_normalized_source_newlines(previous[0]), strip_front_matter)
+    except ValueError:
+        return current
+    if hashlib.sha256(candidate.encode('utf-8')).hexdigest() == expected_prepared:
+        return previous
+    return current
+
+
 def get_prepared_source_with_preprocessing(path, strip_front_matter=True,
                                           report=lambda message: None,
                                           expected_source_sha256=None,
-                                          owning_root=None):
+                                          owning_root=None, recovery_proof=None):
     """-> (text, unicode_report, preprocessing): the source as generation sees it.
 
     The explicit three-value form for callers that need the recorded
@@ -2025,12 +2052,11 @@ def get_prepared_source_with_preprocessing(path, strip_front_matter=True,
     # outside bytes generation would refuse. The expected digest is
     # compared only when supplied.
     from script_selection_binding import _read_source_snapshot, _digest
-    from source_encoding import get_decoded_source_text
     digest, raw = _read_source_snapshot(path, include_bytes=True,
                                         owning_root=owning_root)
     if expected_source_sha256 is not None and digest != _digest(expected_source_sha256):
         raise ValueError('Selected source changed before it was read for generation')
-    book, source_encoding = get_decoded_source_text(raw)
+    book, source_encoding = get_generation_source_decoding(raw, strip_front_matter, recovery_proof)
     book = get_normalized_source_newlines(book)
     if source_encoding not in ("utf-8", "utf-8-sig"):
         report(f"Read {get_safe_file_name(path)} as {source_encoding} (not valid UTF-8)")
@@ -2062,11 +2088,12 @@ def get_prepared_generation_text(book, strip_front_matter, report=lambda message
 
 
 def get_prepared_source(path, strip_front_matter=True, report=lambda message: None,
-                        expected_source_sha256=None, owning_root=None):
+                        expected_source_sha256=None, owning_root=None, recovery_proof=None):
     """-> (text, unicode_report): the source exactly as generation sees it."""
     book, unicode_report, _preprocessing = get_prepared_source_with_preprocessing(
         path, strip_front_matter, report=report,
-        expected_source_sha256=expected_source_sha256, owning_root=owning_root)
+        expected_source_sha256=expected_source_sha256, owning_root=owning_root,
+        recovery_proof=recovery_proof)
     return book, unicode_report
 
 
@@ -2322,9 +2349,16 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         expected_source_sha256 = (args.active_source_sha256
                                   if args.active_book_token is not None
                                   else input_source_sha256)
+        recovery_proof = None
+        if args.require_matching_checkpoint:
+            checkpoint = None
+            if admitted_receipt is None:
+                checkpoint, _ = get_generation_checkpoint_snapshot(three_pass_checkpoint_path(output_path))
+            recovery_proof = get_saved_source_proof(
+                {'source_sha256': args.active_source_sha256}, admitted_receipt, checkpoint)
         book, unicode_report, preprocessing = get_prepared_source_with_preprocessing(
             source_to_prepare, args.strip_front_matter, report=print,
-            owning_root=owning_root,
+            owning_root=owning_root, recovery_proof=recovery_proof,
             **({'expected_source_sha256': expected_source_sha256}
                if expected_source_sha256 is not None else {}))
     except ValueError as exc:
