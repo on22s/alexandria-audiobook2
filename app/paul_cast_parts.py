@@ -4,6 +4,7 @@ Layer 3 of the cast list split (#4261). Depends only on
 ``paul_cast_parsing``, ``paul_cast_names``, and ``paul_cast_identity``.
 """
 
+import collections
 import hashlib
 import json
 import os
@@ -29,6 +30,7 @@ from paul_cast_parsing import (
     _MAPPING_MIXED_REPLY_REASON,
     _SEPARATE_SPEAKER_REASON,
     _SHARED_DESCRIPTION_REASON,
+    _get_promotion_refused_pronoun_keys,
     _is_cast_group_or_plural_label,
     _is_private_dropped_alias_reason,
     parse_cast_list,
@@ -43,6 +45,7 @@ from paul_cast_names import (
     _is_build_alias_allowed,
     _is_cast_group_alias,
     get_cast_attested_in_source,
+    get_cast_label_attestation,
 )
 
 from paul_cast_identity import (
@@ -104,9 +107,10 @@ def log_malformed_cast_reply(content, window_label, attempt, max_attempts, reaso
 class _CastReplyRefused(ValueError):
     """Malformed content exhausted retries, distinct from a request or admission error."""
 
-    def __init__(self, window_label, reason, attempts):
+    def __init__(self, window_label, reason, attempts, *, group_replies=()):
         super().__init__(f"{window_label}: {reason} on attempt {attempts}/{attempts}")
         self.reason = reason
+        self.group_replies = group_replies
 
 
 class _CastReplyInterrupted(ValueError):
@@ -159,6 +163,7 @@ def _request_cast_window(client, model, text, max_tokens, max_attempts=MAX_ATTEM
     prior_set = set(prior_keys)
     retry_detail = None
     retry_disputes = frozenset()
+    group_replies = []
     for attempt in range(1, max_attempts + 1):
         attempt_request = base_request
         if retry_detail is not None:
@@ -232,6 +237,8 @@ def _request_cast_window(client, model, text, max_tokens, max_attempts=MAX_ATTEM
                     _, _, _, refusal_reason, disputed = _preview_cast_window(
                         parsed, text, prior_set, prior_persons, contested, retry_disputes=retry_disputes, book_text=book_text)
                     if refusal_reason is not None:
+                        if refusal_reason == _GROUP_TOO_MANY_ALIASES_REASON and book_text is not None:
+                            group_replies.append(parsed)
                         retry_disputes |= disputed
                         raise ValueError(refusal_reason)
                 for row in parsed:
@@ -255,7 +262,8 @@ def _request_cast_window(client, model, text, max_tokens, max_attempts=MAX_ATTEM
     if reason == "length":
         raise RuntimeError(f"{window_label}: cast list truncated at max_tokens={max_tokens} on the final "
                            f"attempt of {max_attempts} (finish_reason=length); not parsing a cut-off reply")
-    raise _CastReplyRefused(window_label, reason, max_attempts)
+    raise _CastReplyRefused(window_label, reason, max_attempts,
+                            group_replies=group_replies if len(group_replies) == max_attempts else ())
 
 
 INCREMENTAL_PROMPT = (
@@ -636,6 +644,38 @@ def _ask_name_question(client, model, text, label, names, max_tokens, **options)
             "usage": {name: get_usage_count(usage, name) for name in ("prompt_tokens", "completion_tokens")}}
 
 
+def _get_isolated_partial_rows(refusals, replies, repeated_leads, text):
+    """Keep unrelated names in the partial report when a repeated description later hits the group limit.
+
+    Every attempt must give the same row. No label can occur in any other row, even in a later
+    window. These rows never enter a prompt, a name question or the build's identity graph.
+    """
+    def get_keys(reply):
+        return (get_speaker_identity_key(label) for row in reply for label in (row["name"], *row["aliases"]))
+
+    counts = collections.Counter(key for reply in replies for key in get_keys(reply))
+    counts.update(key for _, _, _, attempts in refusals for reply in attempts for key in get_keys(reply))
+    isolated = []
+    for index, start, end, attempts in refusals:
+        previous = {key for window, key in repeated_leads if window < index}
+        if not previous.intersection(*({get_speaker_identity_key(row["name"]) for row in reply} for reply in attempts)):
+            continue
+        part = text[start:end]
+        common = set.intersection(*({(row["name"], tuple(row["aliases"])) for row in reply} for reply in attempts))
+        for row in attempts[-1]:
+            name, aliases = row["name"], row["aliases"]
+            if (name, tuple(aliases)) not in common or _get_label_kind(name, text) != "name":
+                continue
+            if any(counts[get_speaker_identity_key(label)] != len(attempts) or not get_cast_label_attestation(label, part)
+                   for label in (name, *aliases)):
+                continue
+            if any(_get_label_kind(alias, text) in ("name", "closed") or not _is_build_alias_allowed(alias, name)
+                   or get_speaker_identity_key(alias) in _get_promotion_refused_pronoun_keys() for alias in aliases):
+                continue
+            isolated.append(row)
+    return isolated
+
+
 def request_incremental_cast(client, model, text, source_chars, max_tokens, *, limits=None,
                              report=lambda message: None, instruction=INCREMENTAL_PROMPT,
                              refused_names_out=None, contested_out=None):
@@ -647,6 +687,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
     accepted = []               # the reply rows with labels that the book has
     people, near_names = [], {}     # ``cast`` plus the descriptions and titles, as _get_people gives it
     rows, labels, answers, repeated_leads = [], {}, [], {}      # what _get_people reads
+    group_refusals = []
     contested = frozenset()
     asked = 0                   # questions sent so far
     # Plan all ranges before sending. Store offsets, not a second copy of the whole book.
@@ -700,6 +741,8 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             reason, attempts, finish_reason = _get_request_failure(exc, discarded)
             if not terminal:
                 report(f"WARNING: {exc}. Skipping this window. The cast is partial.")
+                if exc.group_replies:
+                    group_refusals.append((index, start, end, exc.group_replies))
             windows.append({"start": start, "end": end, "status": "refused", "window": index,
                             "reason": reason, "attempts": attempts,
                             "discarded_finish_reasons": discarded,
@@ -737,7 +780,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         contribution, described, kept_out = _get_reply_rows(contribution, cast, people, near_names, text)
         dropped.extend(kept_out)
         rows += [(index, row) for row in described]
-        cast = _get_cast_for_merge(cast, contribution, rows, answers, labels, text)
+        cast = _get_cast_for_merge(cast, contribution, rows, answers, labels, text, repeated_leads=repeated_leads)
         try:
             cast, refused, next_contested = merge_cast_window(
                 cast, contribution, contested, retry_disputes=retry_disputes)
@@ -812,6 +855,9 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                 if get_speaker_identity_key(alias) in persons and _get_label_kind(alias, text) != "name"}
     dropped = [(alias, name, _SHARED_DESCRIPTION_REASON if reason == _SEPARATE_SPEAKER_REASON and (alias, name) in in_crowd else reason)
                for alias, name, reason in dropped]
+    isolated = _get_isolated_partial_rows(group_refusals, replies, repeated_leads, text) if group_refusals and repeated_leads else []
     replies = [[{**row, "aliases": [alias for alias in row["aliases"] if (alias, row["name"]) not in in_crowd]} for row in reply] for reply in replies]
     cast, dropped = _get_finished_cast(people, dropped, replies, accepted, text, answers)
-    return cast, windows, dropped
+    if isolated:
+        report(f"Kept {len(isolated)} unrelated row(s) from refused windows in the partial cast.")
+    return cast + isolated, windows, dropped

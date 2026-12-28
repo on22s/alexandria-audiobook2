@@ -255,8 +255,9 @@ def _is_cast_group_alias(alias):
     return is_cast_alias_allowed(alias, "CHARACTER") and _is_cast_group_or_plural_label(alias)
 
 
-def _is_part_of_fuller_name_in_text(label, text):
-    """True when a cased single-word name appears inside a fuller personal name in ``text``."""
+@functools.lru_cache(maxsize=8192)
+def _is_part_of_fuller_name_in_text(label, text, *, other_than=()):
+    """True when a cased single-word name appears in a fuller name outside the given forms."""
     from pass_quality import _has_cased_letter
     if not _has_cased_letter(label) or _is_full_name(label):
         return False
@@ -264,6 +265,7 @@ def _is_part_of_fuller_name_in_text(label, text):
     keys = [key for key in _get_words(label) if key]
     if len(keys) != 1:
         return False
+    known = {key for name in other_than for key in _get_words(name)}
     refused_pronouns = _get_promotion_refused_pronoun_keys()
     title_words = _GROUP_EXCLUDED_PERSONAL_TITLES | _NAME_START_WORDS
     is_noun_cap = _is_noun_capital_book(cleaned)
@@ -301,6 +303,7 @@ def _is_part_of_fuller_name_in_text(label, text):
             gap = cleaned[end:next_start]
             is_name_gap = (bool(gap) and all(ch in " \t\u00a0" for ch in gap)) or gap in ("-", "\u2010", "\u2011")
             if (is_name_gap and cleaned[next_start:next_start + 1].isupper()
+                    and next_key not in known
                     and next_key not in refused_pronouns
                     and next_key not in _DESCRIPTION_START_WORDS
                     and not (is_noun_cap and follows_description_start_word(next_key))):
@@ -314,6 +317,7 @@ def _is_part_of_fuller_name_in_text(label, text):
                 and all(ch in " \t\u00a0" for ch in gap[1:])
             )
             if (prev_key not in _DESCRIPTION_START_WORDS
+                    and prev_key not in known
                     and prev_key not in refused_pronouns
                     and (is_plain_gap or is_dotted_title_gap)
                     and cleaned[prev_start:prev_start + 1].isupper()):
