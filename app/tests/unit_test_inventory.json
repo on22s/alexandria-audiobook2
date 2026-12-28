@@ -1369,6 +1369,9 @@
     , "tests.test_audio_validation.GeneratedWavTests.test_sync_and_replace_errors_leave_no_partial_or_temporary_file"
     , "tests.test_audio_validation.GeneratedWavTests.test_valid_but_short_wav_cannot_replace_the_prior_take"
     , "tests.test_audio_validation.GeneratedWavTests.test_windows_sharing_errors_retry_only_the_swap_and_stop"
+    , "tests.test_audio_validation.SpeechUnitTests.test_halfwidth_kana_and_hangul_count_four_units_per_letter"
+    , "tests.test_audio_validation.SpeechUnitTests.test_halfwidth_text_uses_the_same_duration_bounds_as_fullwidth_text"
+    , "tests.test_audio_validation.SpeechUnitTests.test_voicing_marks_and_hangul_fillers_add_no_speech_units_or_duration"
   ]
   , "test_audiobookshelf_delivery": [
     "tests.test_audiobookshelf_delivery.BaseUrlValidationTests.test_accepts_valid_loopback_http_and_https_urls"
@@ -4959,6 +4962,7 @@
     , "tests.test_chunk_quality.NearMissAcrossSplitTests.test_both_parts_failing_with_no_near_miss_still_fails"
     , "tests.test_chunk_quality.SharedTokenPrefixTests.test_shared_prefix_matches_longest_equal_whole_token_prefixes"
     , "tests.test_chunk_quality.SharedTokenPrefixTests.test_split_compounds_avoid_deprecated_path_comparison"
+    , "tests.test_chunk_quality.SharedTokenPrefixTests.test_split_with_greater_source_character_keeps_the_extra_run"
     , "tests.test_chunk_quality.TrigramNearMissAcceptanceTests.test_hard_failure_is_not_rescued_as_near_miss"
     , "tests.test_chunk_quality.TrigramNearMissAcceptanceTests.test_near_miss_accepted_only_after_full_and_split_exhaustion"
     , "tests.test_chunk_quality.TrigramNearMissAcceptanceTests.test_near_miss_floor_uses_exact_recall_in_the_saved_report"
@@ -29251,6 +29255,7 @@
     , "tests.test_ui_catalog_parity.RealCatalogTests.test_the_english_catalog_matches_a_fresh_harvest_of_the_source"
     , "tests.test_ui_catalog_parity.RealCatalogTests.test_the_html_allowlist_is_small_and_named"
     , "tests.test_ui_catalog_parity.RealCatalogTests.test_zh_cn_catalog_has_no_corner_quotes"
+    , "tests.test_ui_catalog_parity.RealCatalogTests.test_zh_cn_persona_reference_help_and_label_use_the_same_term"
   ]
   , "test_ui_contract": [
     "tests.test_ui_contract.UIContractTests.test_bread_navigation_label_uses_palette_color"

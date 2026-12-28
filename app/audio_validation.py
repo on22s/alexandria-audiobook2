@@ -270,9 +270,11 @@ def _count_speech_units(text):
     """
     units = 0
     for char in unicodedata.normalize("NFC", text):
-        if not char.isalnum():
+        # Halfwidth voicing marks and both Hangul filler widths pass isalnum()
+        # but add no spoken sound. The long-vowel mark (ｰ) still counts.
+        if not char.isalnum() or char in "\uff9e\uff9f\uffa0\u3164":
             continue
-        name = unicodedata.name(char, "")
+        name = unicodedata.name(char, "").removeprefix("HALFWIDTH ")
         units += 4 if name.startswith(("CJK", "HIRAGANA", "KATAKANA", "HANGUL")) else 1
     return units
 

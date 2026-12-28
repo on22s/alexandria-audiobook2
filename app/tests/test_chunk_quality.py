@@ -1218,6 +1218,12 @@ def _token_pair_strategy(draw):
 
 
 class SharedTokenPrefixTests(unittest.TestCase):
+    def test_split_with_greater_source_character_keeps_the_extra_run(self):
+        output = "a b one two three four five"
+        # The z in az sorts after b, so the split is not an unchanged compound.
+        _, extra = chunk_quality.get_token_diff_spans(["az", "old"], output.split())
+        self.assertEqual([output], [span["preview"] for span in extra])
+
     def test_split_compounds_avoid_deprecated_path_comparison(self):
         source = ["snowdrift", "old"]
         output = "snow drift one two three four five".split()
@@ -1237,6 +1243,7 @@ class SharedTokenPrefixTests(unittest.TestCase):
     @example(pair=([], ["a"]))
     @example(pair=(["same"], ["same"]))
     @example(pair=(["snowdrift", "old"], "snow drift one two three four five".split()))
+    @example(pair=(["az", "old"], "a b one two three four five".split()))
     @example(pair=(["a", "bc"], ["a", "bd"]))
     @example(pair=(["x", "abc"], ["y", "abc"]))
     @example(pair=(["a", "b"], ["ab", "c"]))

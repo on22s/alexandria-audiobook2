@@ -2081,7 +2081,7 @@
   "help.field.persona-recovery-samples.what": "复制角色设定提示时包含的对话样本。",
   "help.field.persona-recovery-speaker.what": "你正在手动恢复其角色设定的角色。",
   "help.field.persona-recovery-state.what": "将恢复的角色设定保存给基础角色或其某个状态。",
-  "help.field.persona-reference-chars.what": "高级角色设定汇编每次请求可发送多少角色证据。模型的上下文可能迫使请求更小。",
+  "help.field.persona-reference-chars.what": "高级模式下汇编人设时，每次请求可发送的角色证据量。受模型上下文限制，实际可发送的内容可能更少。",
   "help.field.persona-system-prompt.what": "声音角色设定生成的系统指令，基础模式和高级模式共用。",
   "help.field.persona-unknown-network-context.what": "对上下文大小未知的网络模型使用上面的额度。仅当提供方支持大请求时开启；被拒绝时会回退到更小的批次。",
   "help.field.persona-user-prompt.what": "基础角色设定的模板。它使用 {speaker}、{narrator_context}、{sample_lines} 和 {ref_candidates}。",
