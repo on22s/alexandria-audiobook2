@@ -189,7 +189,8 @@ async def ensure_finite_settings_body(request: Request):
     _validate_settings_json(payload)
     validate_submitted_raw_sections(payload)
     if isinstance(payload, dict) and isinstance(payload.get("prompts"), dict):
-        from experimental_prompts import PromptTemplateBraceError, validate_user_prompt_templates
+        from experimental_prompts import (
+            PromptTemplateBraceError, PromptTemplateEvidenceError, validate_user_prompt_templates)
         saved = await asyncio.to_thread(load_app_config, CONFIG_PATH)
         try:
             validate_user_prompt_templates(
@@ -204,4 +205,13 @@ async def ensure_finite_settings_body(request: Request):
                 f"JSON example, double every brace like {{{{ and }}}}, then save again.",
                 key="error.prompts.unescaped_braces",
                 values={"step": step, "preset": preset, "allowed": allowed},
+            ) from error
+        except PromptTemplateEvidenceError as error:
+            step, preset, needed = error.step, error.preset, error.needed
+            raise AppError(
+                400,  # the published 422 body has a list in detail, not a sentence
+                f'{step} prompt preset "{preset}" has no placeholder for the character\'s text. '
+                f"Add at least one of these, then save again: {needed}.",
+                key="error.prompts.missing_evidence",
+                values={"step": step, "preset": preset, "needed": needed},
             ) from error

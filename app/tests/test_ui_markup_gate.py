@@ -74,6 +74,13 @@ KEEP_ENGLISH = frozenset({
     # Cast prompt editor ids and API field names; visible labels/help remain keyed.
     'cast-whole-book-prompt', 'cast-incremental-prompt',
     'cast_whole_book_prompt', 'cast_incremental_prompt',
+    # #3608 Persona and Voice Design prompt editor ids, config field names and the
+    # preset family slug, a message key compared in describeApiError, and the
+    # server's step name (its label is keyed); wiring, not copy.
+    'voice_design', 'voice_design-system-prompt', 'persona-advanced-prompt',
+    'review_system_prompt', 'review_user_prompt', 'persona_system_prompt', 'persona_user_prompt',
+    'persona_advanced_prompt', 'voice_design_system_prompt',
+    'error.prompts.missing_evidence', 'Voice Design',
     # #2045 labels-only review: the switch id and its saved config field, both
     # wiring rather than copy; the visible label and help are keyed.
     'review-labels-only', 'review_labels_only',

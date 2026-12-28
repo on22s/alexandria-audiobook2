@@ -48,7 +48,7 @@ from elinalise_speaker_aliases import (
 from elinalise_persona_llm import (
     DEFAULT_CONTEXT_LINES,
     PERSONA_CUE_INSTRUCTIONS,
-    PERSONA_GROUNDING_RULES,
+    get_voice_design_system_message,
     PersonaContextRecoveryError,
     _as_list,
     _batch_entries,
@@ -565,7 +565,7 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
                      llm_config=None, book_id=None, preview_saver=None, context_lines=DEFAULT_CONTEXT_LINES, reference_chars=12000,
                      allow_unknown_network_context=False, llm_mode="local",
                      design_text_range=(DESIGN_TEXT_MIN_CHARS, DESIGN_TEXT_MAX_CHARS),
-                     narration_lines=None):
+                     narration_lines=None, voice_design_system=None):
     """Compile one speaker's accumulated reference data into a final persona
     (description + ref_text) and generate its preview audio. A supplied
     preview_saver handles this call only; production uses its usual saver.
@@ -583,7 +583,7 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
     try:
         messages = [{"role": "system", "content": system_prompt or "You produce concise JSON only."},
                     {"role": "user", "content": _compile_character_prompt(ref, advanced_prompt, sample_limit=sample_limit)}]
-        messages[0]["content"] += PERSONA_GROUNDING_RULES
+        messages[0]["content"] = get_voice_design_system_message(messages[0]["content"], voice_design_system)
         params = _persona_params(messages[0]["content"], context_length, llm_config, 600, 0.25)
         selected = get_selected_character_reference(ref, sample_limit)
         source_cues = get_source_persona_cues(selected)
@@ -817,7 +817,8 @@ def _run_advanced_speaker_generation(script, selected_speakers, samples, voice_c
                                 llm_mode=getattr(args, "llm_mode", "local"),
                                 design_text_range=getattr(args, "design_text_range",
                                                           (DESIGN_TEXT_MIN_CHARS, DESIGN_TEXT_MAX_CHARS)),
-                                narration_lines=narration_lines) is False:
+                                narration_lines=narration_lines,
+                                voice_design_system=getattr(args, "voice_design_system_prompt", None)) is False:
                 failures.append(speaker)
         except Exception as error:
             print(f"Unhandled error for {speaker}: {type(error).__name__}")

@@ -21,7 +21,8 @@ _LABELS = {'api_key': 'API credential', 'base_url': 'Model endpoint', 'model_nam
            'llm_failover': 'Automatic model failover', 'llm_remote_ssh': 'Remote management connection',
            'prompt_presets': 'Saved attribution presets', 'review_labels_only': 'Labels-only review'}
 _VISIBLE_TEXT = {'model_name', 'device', 'language', 'attribution_preset', 'pass1_preset', 'pass3_preset', 'cast_preset',
-                 'pass1_compact_preset', 'pass3_gaps_preset', 'pass3_directed_preset'}
+                 'pass1_compact_preset', 'pass3_gaps_preset', 'pass3_directed_preset',
+                 'persona_preset', 'voice_design_preset'}
 
 
 def get_literal_values(annotation):

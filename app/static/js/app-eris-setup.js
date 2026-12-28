@@ -283,8 +283,8 @@
         let promptPresets = [];
         let activePromptPreset = 'michel2_full';
         let configSavePending = false;
-        const passPromptPresets = {pass1: [], pass3: [], cast: [], pass1_compact: [], pass3_gaps: [], pass3_directed: [], review: []};
-        const activePassPromptPreset = {pass1: 'default', pass3: 'default', cast: 'default', pass1_compact: 'default', pass3_gaps: 'default', pass3_directed: 'default', review: 'default'};
+        const passPromptPresets = {pass1: [], pass3: [], cast: [], pass1_compact: [], pass3_gaps: [], pass3_directed: [], review: [], persona: [], voice_design: []};
+        const activePassPromptPreset = {pass1: 'default', pass3: 'default', cast: 'default', pass1_compact: 'default', pass3_gaps: 'default', pass3_directed: 'default', review: 'default', persona: 'default', voice_design: 'default'};
         const passPromptDefaults = {
             pass1: {system_prompt: '', user_prompt: ''},
             pass3: {system_prompt: '', user_prompt: ''},
@@ -292,7 +292,15 @@
             pass1_compact: {system_prompt: '', user_prompt: ''},
             pass3_gaps: {system_prompt: '', user_prompt: ''},
             pass3_directed: {system_prompt: '', user_prompt: ''},
-            review: {system_prompt: '', user_prompt: ''}
+            review: {system_prompt: '', user_prompt: ''},
+            persona: {system_prompt: '', user_prompt: ''},
+            voice_design: {system_prompt: '', user_prompt: ''}
+        };
+        // Runs read these families' texts from prompts.*, not from the selected preset.
+        const activePassTextKeys = {
+            review: {system_prompt: 'review_system_prompt', user_prompt: 'review_user_prompt'},
+            persona: {system_prompt: 'persona_system_prompt', user_prompt: 'persona_user_prompt'},
+            voice_design: {system_prompt: 'voice_design_system_prompt', user_prompt: 'persona_advanced_prompt'}
         };
 
         function promptBoxes() {
@@ -305,6 +313,7 @@
 
         function passPromptFields(pass) {
             if (pass === 'cast') { return {system: 'cast-whole-book-prompt', user: 'cast-incremental-prompt'}; }
+            if (pass === 'voice_design') { return {system: 'voice_design-system-prompt', user: 'persona-advanced-prompt'}; }
             return {system: `${pass}-system-prompt`, user: `${pass}-user-prompt`};
         }
 
@@ -381,8 +390,10 @@
             }
         }
 
-        function renderPassPromptPresets(pass, presets, activeName) {
+        function renderPassPromptPresets(pass, presets, activeName, keepSavedText = false) {
             const own = Array.isArray(presets) ? presets.map(preset => ({...preset})) : [];
+            const savedText = keepSavedText && pass in activePassTextKeys
+                && (activeName === 'default' || !own.some(preset => preset.name === activeName)) ? getPromptEditorBoxes(pass) : null;
             const names = new Set(own.map(preset => preset.name));
             for (const preset of own) {
                 if (preset.name !== 'default') { continue; }
@@ -413,6 +424,7 @@
             const index = passPromptPresets[pass].findIndex(p => p.name === activePassPromptPreset[pass]);
             select.value = index >= 0 ? String(index) : '-1';
             applyPassPromptPreset(pass, index);
+            if (savedText) { setPromptEditorBoxes(pass, savedText); }
         }
 
         function applyPassPromptPreset(pass, index) {
@@ -434,6 +446,8 @@
                     ? t('setup.prompts.save-pass1-title', 'Save Step 1 prompt preset')
                     : pass === 'pass3' ? t('setup.prompts.save-pass3-title', 'Save Step 3 prompt preset')
                     : pass === 'review' ? t('setup.prompts.save-review-title', 'Save review prompt preset')
+                    : pass === 'persona' ? t('setup.prompts.save-persona-title', 'Save persona prompt preset')
+                    : pass === 'voice_design' ? t('setup.prompts.save-voice-design-title', 'Save Voice Design prompt preset')
                     : t('setup.prompts.save-experimental-title', 'Save experimental prompt preset'),
                 name: activePassPromptPreset[pass] === 'default' ? '' : activePassPromptPreset[pass],
                 validateName: getPassPromptPresetNameError});
@@ -457,6 +471,8 @@
                     ? t('setup.prompts.saved-pass1', 'Step 1 prompt preset saved.')
                     : pass === 'pass3' ? t('setup.prompts.saved-pass3', 'Step 3 prompt preset saved.')
                     : pass === 'review' ? t('setup.prompts.saved-review', 'Review prompt preset saved.')
+                    : pass === 'persona' ? t('setup.prompts.saved-persona', 'Persona prompt preset saved.')
+                    : pass === 'voice_design' ? t('setup.prompts.saved-voice-design', 'Voice Design prompt preset saved.')
                     : t('setup.prompts.saved-experimental', 'Experimental prompt preset saved.'), 'success');
             } catch (e) { showActionError(t('setup.prompts.save-error', 'Could not save prompt preset'), e, t('setup.prompts.save-error-recovery', 'Review the preset name and saved preset list before trying Save preset again. Your prompt fields remain available.')); }
         };
@@ -497,7 +513,10 @@
                     `Delete preset "${presets[index].name}" and switch the active ${pass} prompt to the checked-in default? This also saves your current Setup settings.`, async () => {
                         presets.splice(index, 1);
                         const submitted = getPromptEditorBoxes(pass);
-                        await persistPromptPresets({prompts: {[`${pass}_preset`]: 'default', [`${pass}_prompt_presets`]: presets}},
+                        // The boxes still hold the deleted preset's text; send the text they show next.
+                        const texts = Object.fromEntries(Object.entries(activePassTextKeys[pass] || {})
+                            .map(([key, field]) => [field, passPromptDefaults[pass][key]]));
+                        await persistPromptPresets({prompts: {...texts, [`${pass}_preset`]: 'default', [`${pass}_prompt_presets`]: presets}},
                             () => applyPromptPresetSave(pass, presets, 'default', submitted));
                         showToast(t('setup.prompts.deleted', 'Prompt preset deleted.'), 'success');
                     });
@@ -1162,7 +1181,8 @@
             };
             for (const pass of Object.keys(passPromptDefaults).filter(pass => pass !== 'cast')) {
                 fields[`${pass}-system-prompt`] = `${pass}_system_prompt`;
-                fields[`${pass}-user-prompt`] = `${pass}_user_prompt`;
+                // The Voice Design user text is the persona-advanced-prompt box above.
+                if (pass !== 'voice_design') { fields[`${pass}-user-prompt`] = `${pass}_user_prompt`; }
             }
             const before = Object.fromEntries(Object.keys(fields).map(id => [id, document.getElementById(id).value]));
             const selected = {...activePassPromptPreset};
@@ -1177,12 +1197,13 @@
                     throw new Error('Default prompt response is incomplete');
                 }
                 for (const pass of Object.keys(passPromptDefaults).filter(pass => pass !== 'cast')) {
-                    passPromptDefaults[pass] = {system_prompt: defaults[`${pass}_system_prompt`], user_prompt: defaults[`${pass}_user_prompt`]};
+                    passPromptDefaults[pass] = {system_prompt: defaults[`${pass}_system_prompt`] || '', user_prompt: defaults[`${pass}_user_prompt`] || ''};
                 }
                 passPromptDefaults.cast = {whole_book_prompt: defaults.cast_whole_book_prompt, incremental_prompt: defaults.cast_incremental_prompt};
                 for (const [id, key] of Object.entries(fields)) {
                     const field = document.getElementById(id);
-                    const pass = Object.keys(passPromptDefaults).find(pass => id.startsWith(`${pass}-`));
+                    const pass = id === 'persona-advanced-prompt' ? 'voice_design'
+                        : Object.keys(passPromptDefaults).find(pass => id.startsWith(`${pass}-`));
                     if (!before[id] && field.value === before[id] && typeof defaults[key] === 'string'
                         && (!pass || (selected[pass] === 'default' && activePassPromptPreset[pass] === selected[pass]))) {
                         field.value = defaults[key];
@@ -1324,27 +1345,22 @@
                     if (config.prompts.persona_advanced_prompt) {
                         document.getElementById('persona-advanced-prompt').value = config.prompts.persona_advanced_prompt;
                     }
+                    if (config.prompts.voice_design_system_prompt) {
+                        document.getElementById('voice_design-system-prompt').value = config.prompts.voice_design_system_prompt;
+                    }
                 }
                 activePromptPreset = (config.prompts && config.prompts.attribution_preset) || 'michel2_full';
                 renderPromptPresets(config.prompt_presets || [], activePromptPreset);
-                // Review text is persisted in prompts.review_* (unlike the numbered
+                // Review and persona text is persisted in prompts.* (unlike the numbered
                 // passes, which store it only in presets). Applying the Default
-                // review preset on load would replace a saved custom text with the
-                // default, so keep the saved text and restore it after rendering.
-                // passPromptDefaults.review is deliberately left alone: Default must
+                // preset on load would replace a saved custom text with the
+                // default, so rendering keeps the saved text (keepSavedText).
+                // passPromptDefaults is deliberately left alone: Default must
                 // always restore the checked-in prompt, whether or not the defaults
                 // have been fetched yet (e.g. a later Setup load or after Retry).
-                const savedReviewText = {
-                    system_prompt: document.getElementById('review-system-prompt').value,
-                    user_prompt: document.getElementById('review-user-prompt').value
-                };
-                const reviewDefaultActive = (config.prompts?.review_preset || 'default') === 'default';
+                // The same holds when the selected preset is no longer in the list.
                 for (const pass of Object.keys(passPromptDefaults)) {
-                    renderPassPromptPresets(pass, config.prompts?.[`${pass}_prompt_presets`] || [], config.prompts?.[`${pass}_preset`] || 'default');
-                }
-                if (reviewDefaultActive) {
-                    document.getElementById('review-system-prompt').value = savedReviewText.system_prompt;
-                    document.getElementById('review-user-prompt').value = savedReviewText.user_prompt;
+                    renderPassPromptPresets(pass, config.prompts?.[`${pass}_prompt_presets`] || [], config.prompts?.[`${pass}_preset`] || 'default', true);
                 }
 
                 // Apply saved generation values before yielding to the defaults request.
@@ -1521,6 +1537,7 @@
                     persona_system_prompt: document.getElementById('persona-system-prompt').value,
                     persona_user_prompt: document.getElementById('persona-user-prompt').value,
                     persona_advanced_prompt: document.getElementById('persona-advanced-prompt').value,
+                    voice_design_system_prompt: document.getElementById('voice_design-system-prompt').value,
                     persona_reference_chars: Number(document.getElementById('persona-reference-chars').value || 12000),
                     persona_allow_unknown_network_context: document.getElementById('persona-unknown-network-context').checked,
                     ...passPayload

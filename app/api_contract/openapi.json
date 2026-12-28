@@ -4806,6 +4806,21 @@
             "title": "Persona Allow Unknown Network Context",
             "type": "boolean"
           },
+          "persona_preset": {
+            "default": "default",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Persona Preset",
+            "type": "string"
+          },
+          "persona_prompt_presets": {
+            "items": {
+              "$ref": "#/components/schemas/TextPromptPreset"
+            },
+            "maxItems": 50,
+            "title": "Persona Prompt Presets",
+            "type": "array"
+          },
           "persona_reference_chars": {
             "default": 12000,
             "maximum": 1000000.0,
@@ -4918,6 +4933,33 @@
               }
             ],
             "title": "User Prompt"
+          },
+          "voice_design_preset": {
+            "default": "default",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Voice Design Preset",
+            "type": "string"
+          },
+          "voice_design_prompt_presets": {
+            "items": {
+              "$ref": "#/components/schemas/TextPromptPreset"
+            },
+            "maxItems": 50,
+            "title": "Voice Design Prompt Presets",
+            "type": "array"
+          },
+          "voice_design_system_prompt": {
+            "anyOf": [
+              {
+                "maxLength": 100000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Design System Prompt"
           }
         },
         "title": "PromptConfig",

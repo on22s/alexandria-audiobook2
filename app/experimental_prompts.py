@@ -14,6 +14,15 @@ _PASSAGE_ATTRIBUTION_VARIANTS = frozenset({
 _TEMPLATE_ATTRIBUTION_VARIANTS = frozenset({
     "default", "aliases", "incremental", "continuity",
 })
+# Persona families keep their active text in prompts.* beside their presets:
+# family, active text key, name in messages, placeholders the run fills, and
+# the ones among them that carry the character's text.
+_PERSONA_TEMPLATE_FAMILIES = (
+    ("persona", "persona_user_prompt", "Persona",
+     ("speaker", "narrator_context", "sample_lines", "ref_candidates"),
+     ("narrator_context", "sample_lines", "ref_candidates")),
+    ("voice_design", "persona_advanced_prompt", "Voice Design", ("character_ref",), ("character_ref",)),
+)
 _SPEC_NUMBER = re.compile(r"\d+")
 _MAX_FORMAT_WIDTH = 1000
 
@@ -25,6 +34,7 @@ class PromptTemplateCheck:
     preset: str
     text: str
     allowed_fields: tuple[str, ...]
+    evidence_fields: tuple[str, ...] = ()  # at least one must be present
 
 
 class PromptTemplateBraceError(ValueError):
@@ -39,6 +49,25 @@ class PromptTemplateBraceError(ValueError):
             f"that are not a supported placeholder ({allowed}). If you included a "
             f"JSON example, double every brace like {{{{ and }}}}, then save again."
         )
+
+
+class PromptTemplateEvidenceError(ValueError):
+    """Raised when a new persona preset would send the model nothing about the character (#3608)."""
+
+    def __init__(self, needed: str, *, step: str, preset: str):
+        self.needed = needed
+        self.step = step
+        self.preset = preset
+        super().__init__(f'{step} prompt preset "{preset}" uses none of {needed}')
+
+
+def validate_prompt_template_evidence(check):
+    """Refuse a checked template that names none of its evidence placeholders."""
+    names = {_string.formatter_field_name_split(name)[0]
+             for _, name, _, _ in Formatter().parse(check.text) if name}
+    if check.evidence_fields and names.isdisjoint(check.evidence_fields):
+        raise PromptTemplateEvidenceError(
+            ", ".join(f"{{{name}}}" for name in check.evidence_fields), step=check.step, preset=check.preset)
 
 
 def validate_prompt_template_braces(template, allowed_fields, *, step: str = "Custom", preset: str = "custom"):
@@ -132,10 +161,20 @@ def _get_comparable_text(text):
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+def _get_persona_family_templates(prompts, family, text_key):
+    """-> [(preset name, user template, is a preset)] of the active text and every preset."""
+    presets = prompts.get(f"{family}_prompt_presets")
+    named = [(prompts.get(f"{family}_preset"), prompts.get(text_key), False)]
+    named += [(_get_field(preset, "name"), _get_field(preset, "user_prompt"), True)
+              for preset in (presets if isinstance(presets, list) else [])]
+    return [(str(name or "default"), text, is_preset)
+            for name, text, is_preset in named if isinstance(text, str) and text]
+
+
 def _get_saved_prompt_texts_by_scope(saved_config):
     """-> {scope: set[str]} of prompt texts already stored in config.json."""
     if not isinstance(saved_config, dict):
-        return {"user_box": frozenset(), "pass1": frozenset(), "pass3": frozenset(), "step2": frozenset()}
+        saved_config = {}
     prompts = saved_config.get("prompts")
     prompts = prompts if isinstance(prompts, dict) else {}
     all_presets = {
@@ -159,8 +198,13 @@ def _get_saved_prompt_texts_by_scope(saved_config):
         _get_comparable_text(text) for preset in (prompts.get("pass3_prompt_presets") or [])
         if isinstance(text := _get_field(preset, "user_prompt"), str) and text
     }
+    personas = {
+        family: frozenset(_get_comparable_text(text)
+                          for _, text, _ in _get_persona_family_templates(prompts, family, text_key))
+        for family, text_key, *_ in _PERSONA_TEMPLATE_FAMILIES
+    }
     return {"user_box": frozenset(user_box), "pass1": frozenset(pass1),
-            "pass3": frozenset(pass3), "step2": frozenset(step2)}
+            "pass3": frozenset(pass3), "step2": frozenset(step2), **personas}
 
 
 def get_prompt_templates_to_check(
@@ -176,8 +220,8 @@ def get_prompt_templates_to_check(
     Used by saving, deleting (mode="save") and starting generation (mode="start").
     - mode="save": Setup submits every preset on each save or delete, so text
       already saved on disk in the same family is never judged again. New or
-      edited text in Single-pass, Step 1, Step 3, and template-shaped Step 2
-      presets (selected or unselected) is checked.
+      edited text in Single-pass, Step 1, Step 3, Persona, Voice Design, and
+      template-shaped Step 2 presets (selected or unselected) is checked.
     - mode="start": checks only the active saved presets that the run will
       actually format. Step 1 is checked only when the model performs Step 1
       (mode="llm" with ordinary format, or when sizing confirms llm_chunks > 0).
@@ -239,6 +283,14 @@ def get_prompt_templates_to_check(
                         step=step_label, preset=str(name),
                         text=text, allowed_fields=allowed_fields,
                     ))
+        for family, text_key, step_label, allowed_fields, evidence_fields in _PERSONA_TEMPLATE_FAMILIES:
+            # API clients may set the active text alone. It never needed a
+            # placeholder, so only the new presets must keep one (#3608).
+            checks.extend(
+                PromptTemplateCheck(step=step_label, preset=name, text=text, allowed_fields=allowed_fields,
+                                    evidence_fields=evidence_fields if is_preset else ())
+                for name, text, is_preset in _get_persona_family_templates(prompts, family, text_key)
+                if _get_comparable_text(text) not in saved[family])
         for preset in presets_list:
             if _get_field(preset, "builtin"):
                 continue
@@ -308,6 +360,7 @@ def validate_user_prompt_templates(prompts, *, prompt_presets=None, saved_config
         validate_prompt_template_braces(
             check.text, check.allowed_fields, step=check.step, preset=check.preset
         )
+        validate_prompt_template_evidence(check)
 
 
 def is_active_step1_format_error(config, exc) -> bool:

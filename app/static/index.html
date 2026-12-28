@@ -2563,6 +2563,19 @@
                             </details>
                             <details class="settings-advanced mb-3"><summary data-i18n="setup.prompts.summary.persona-and-voice-design">Persona and voice design prompts</summary>
                             <div class="mb-3">
+                                <div class="row g-2 align-items-end mb-2">
+                                    <div class="col-md-6">
+                                        <label data-i18n="setup.prompts.persona-preset.label" class="form-label mb-1" id="persona-prompt-preset-label" for="persona-prompt-preset-select">Persona prompt preset</label>
+                                        <select class="form-select" id="persona-prompt-preset-select" aria-describedby="persona-prompt-help"></select>
+                                    </div>
+                                    <div class="col-md-6">
+                                        <button data-i18n="setup.prompts.save-preset" data-i18n-attr="title:setup.prompts.title" type="button" class="btn btn-outline-primary btn-sm me-1" id="persona-prompt-preset-save" aria-labelledby="persona-prompt-preset-save persona-prompt-preset-label" data-config-save-action onclick="savePassPromptPreset('persona')" title="Also saves all other edited Setup settings">Save preset and Setup</button>
+                                        <button data-i18n="setup.prompts.delete-preset" type="button" class="btn btn-outline-danger btn-sm" id="persona-prompt-preset-delete" aria-labelledby="persona-prompt-preset-delete persona-prompt-preset-label" data-config-save-action onclick="deletePassPromptPreset('persona')">Delete preset and save Setup</button>
+                                    </div>
+                                </div>
+                                <div data-i18n="setup.prompts.persona-preset.help" class="form-text" id="persona-prompt-help">One preset saves the Persona System Prompt and the Persona User Prompt Template together. Leave it at Default to use the checked-in prompts.</div>
+                            </div>
+                            <div class="mb-3">
                                 <label data-i18n="setup.prompts.persona-system-prompt.label" class="form-label" for="persona-system-prompt">Persona System Prompt</label>
                                 <textarea class="form-control font-monospace" id="persona-system-prompt" rows="4" style="font-size: 0.85em;"></textarea>
                                 <div data-i18n="setup.prompts.persona-system-prompt.help" class="form-text">System instruction for the LLM during persona generation. Shared by basic and advanced modes.</div>
@@ -2581,6 +2594,26 @@
                                     <label data-i18n="setup.prompts.persona-unknown-network-context.label" class="form-check-label" for="persona-unknown-network-context">Advanced: use this allowance for network models with unknown context</label>
                                     <div data-i18n="setup.prompts.persona-unknown-network-context.help" class="form-text">Opt in only if your provider supports larger requests. Context rejections trigger smaller batches. Local models retain their safeguards.</div>
                                 </div>
+                            </div>
+                            <div class="mb-3">
+                                <div class="row g-2 align-items-end mb-2">
+                                    <div class="col-md-6">
+                                        <label data-i18n="setup.prompts.voice-design-preset.label" class="form-label mb-1" id="voice_design-prompt-preset-label" for="voice_design-prompt-preset-select">Voice Design prompt preset</label>
+                                        <select class="form-select" id="voice_design-prompt-preset-select" aria-describedby="voice_design-prompt-help"></select>
+                                    </div>
+                                    <div class="col-md-6">
+                                        <button data-i18n="setup.prompts.save-preset" data-i18n-attr="title:setup.prompts.title" type="button" class="btn btn-outline-primary btn-sm me-1" id="voice_design-prompt-preset-save" aria-labelledby="voice_design-prompt-preset-save voice_design-prompt-preset-label" data-config-save-action onclick="savePassPromptPreset('voice_design')" title="Also saves all other edited Setup settings">Save preset and Setup</button>
+                                        <button data-i18n="setup.prompts.delete-preset" type="button" class="btn btn-outline-danger btn-sm" id="voice_design-prompt-preset-delete" aria-labelledby="voice_design-prompt-preset-delete voice_design-prompt-preset-label" data-config-save-action onclick="deletePassPromptPreset('voice_design')">Delete preset and save Setup</button>
+                                    </div>
+                                </div>
+                                <div data-i18n="setup.prompts.voice-design-preset.help" class="form-text" id="voice_design-prompt-help">One preset saves the Voice Design System Prompt and the Persona Advanced Compilation Prompt together. Leave it at Default to use the checked-in prompts.</div>
+                            </div>
+                            <div class="mb-3">
+                                <label data-i18n="setup.prompts.voice-design-system-prompt.label" class="form-label" for="voice_design-system-prompt">Voice Design System Prompt</label>
+                                <textarea class="form-control font-monospace" id="voice_design-system-prompt" rows="8" maxlength="100000" style="font-size: 0.85em;" aria-describedby="voice_design-system-prompt-help"></textarea>
+                                <div data-i18n="setup.prompts.voice-design-system-prompt.help" class="form-text" id="voice_design-system-prompt-help">Used in advanced mode only. It is added after the Persona System Prompt, and together they are the SYSTEM message that writes the final voice description. Leave it blank to use the checked-in text.</div>
+                            </div>
+                            <div class="mb-3">
                                 <label data-i18n="setup.prompts.persona-advanced-prompt.label" class="form-label" for="persona-advanced-prompt">Persona Advanced Compilation Prompt</label>
                                 <textarea class="form-control font-monospace" id="persona-advanced-prompt" rows="8" style="font-size: 0.85em;"></textarea>
                                 <div class="form-text"><span data-i18n="setup.prompts.persona-advanced-prompt.help">Template for advanced mode final compilation. Use</span> <code data-i18n-skip>{character_ref}</code> <span data-i18n="setup.prompts.persona-advanced-prompt.help.for-the-accumulated-char">for the accumulated character reference data.</span></div>
