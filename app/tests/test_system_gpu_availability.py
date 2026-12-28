@@ -1,21 +1,25 @@
 """Backend eligibility agrees across resolution, HTTP status and its warning."""
 from contextlib import ExitStack
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, mock_open, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from hypothesis import example, given, strategies as st
 
 import device_utils
 from routers import system
 import julie_config_secrets
 import julie_config_validation
 import julie_gpu_stats
+from tests import hypothesis_profile  # noqa: F401 - bounded CI profile
 from tests.refactor_patch_helpers import patch_family
 
 
@@ -45,6 +49,48 @@ class SystemGpuAvailabilityTests(unittest.TestCase):
             else:
                 result = system.get_system_stats()
             return result, hardware.call_count
+
+    def test_ram_uses_physical_bytes_on_windows_macos_and_linux(self):
+        for platform in ('win32', 'darwin', 'linux'):
+            psutil = Mock()
+            psutil.virtual_memory.return_value = SimpleNamespace(total=16_000_000_000)
+            with self.subTest(platform=platform), patch.object(sys, 'platform', platform), \
+                 patch.dict(sys.modules, {'psutil': psutil}), \
+                 patch.object(system, 'open', create=True, side_effect=FileNotFoundError):
+                report, _ = self.get_status(None)
+                self.assertEqual(14.9, report['ram_gb'])
+
+    def test_linux_meminfo_fallback_and_unavailable_ram(self):
+        broken = Mock()
+        broken.virtual_memory.side_effect = OSError
+        for psutil in (None, broken):
+            for contents, expected in [('MemTotal: 15625000 kB\n', 14.9), ('MemTotal:\n', None),
+                                       ('MemTotal: unknown kB\n', None), ('', None)]:
+                with self.subTest(contents=contents, psutil=psutil), patch.object(sys, 'platform', 'linux'), \
+                     patch.dict(sys.modules, {'psutil': psutil}), \
+                     patch.object(system, 'open', mock_open(read_data=contents), create=True):
+                    report, _ = self.get_status(None)
+                    self.assertEqual(expected, report['ram_gb'])
+
+    def test_app_import_and_http_stats_without_psutil_or_torch(self):
+        script = """import sys
+from unittest.mock import patch
+sys.modules['psutil'] = sys.modules['torch'] = None
+import app
+from fastapi.testclient import TestClient
+from routers import system
+with patch.object(system, 'open', create=True, side_effect=FileNotFoundError), \\
+     patch.object(system, 'system_has_gpu', return_value=(False, None)), \\
+     patch('julie_gpu_stats.run_rocm_smi_json', return_value=None):
+    response = TestClient(app.app).get('/api/system/stats')
+    assert response.status_code == 200, response.text
+    assert response.json()['ram_gb'] is None and response.json()['gpu'] is None
+"""
+        with tempfile.TemporaryDirectory() as data:
+            result = subprocess.run([sys.executable, '-c', script], cwd=Path(__file__).resolve().parent.parent,
+                                    env={**os.environ, 'ALEXANDRIA_DATA_DIR': data},
+                                    capture_output=True, text=True, timeout=60)
+        self.assertEqual(0, result.returncode, result.stderr)
 
     def test_available_mps_matches_auto_resolution_and_actual_http_status(self):
         torch = get_torch_fixture(mps=True)
@@ -149,3 +195,81 @@ assert device_utils.get_available_gpu_device(None) is None
         result = subprocess.run([sys.executable, '-c', script],
             cwd=Path(__file__).resolve().parent.parent, capture_output=True, text=True, timeout=20)
         self.assertEqual(0, result.returncode, result.stderr)
+
+
+class SystemGpuTelemetryTests(unittest.TestCase):
+    def setUp(self):
+        self.torch = get_torch_fixture(cuda=True)
+        self.torch.version = SimpleNamespace(hip=None)
+        self.properties = SimpleNamespace(total_memory=16_000_000_000)
+        cuda = self.torch.cuda
+        cuda.current_device = Mock(return_value=0)
+        cuda.memory_allocated = Mock(return_value=4_000_000_000)
+        cuda.memory_reserved = Mock(return_value=6_000_000_000)
+        cuda.get_device_properties = Mock(return_value=self.properties)
+        cuda.get_device_name = Mock(return_value='Synthetic GPU')
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch_family((system, julie_gpu_stats), '_get_torch', return_value=self.torch))
+        stack.enter_context(patch.object(julie_gpu_stats, '_gpu_stats_cache', {}))
+        self.load = stack.enter_context(patch.object(julie_gpu_stats, 'load_app_config', return_value={}))
+        self.rocm = stack.enter_context(patch.object(julie_gpu_stats, 'run_rocm_smi_json', return_value=None))
+        self.run = stack.enter_context(patch.object(subprocess, 'run'))
+
+    def test_http_stats_use_selected_uuid_once_even_when_cuda_renumbers_devices(self):
+        self.load.return_value = {'tts': {'device': 'cuda:1'}}
+        self.properties.uuid = 'fedcba98-7654-3210-aaaa-000000000001'
+        self.run.return_value = subprocess.CompletedProcess([], 0, ' 73\r\n')
+        app = FastAPI()
+        app.include_router(system.router)
+        with patch.dict(os.environ, CUDA_VISIBLE_DEVICES='1,0'), \
+             patch.object(subprocess, 'CREATE_NO_WINDOW', 0x08000000, create=True), \
+             patch.object(system, 'get_runtime_info', return_value={}), TestClient(app) as client:
+            first = client.get('/api/system/stats').json()['gpu']
+            self.assertEqual(first, client.get('/api/system/stats').json()['gpu'])
+        self.assertEqual({'name': 'Synthetic GPU', 'device_index': 1, 'allocated_gb': 4,
+                          'reserved_gb': 6, 'total_gb': 16, 'allocated_percent': 25,
+                          'utilization_percent': 73}, first)
+        self.torch.cuda.get_device_properties.assert_called_once_with(1)
+        self.rocm.assert_not_called()
+        self.run.assert_called_once()
+        args, options = self.run.call_args
+        self.assertEqual(['nvidia-smi', '--query-gpu=utilization.gpu', '--format=csv,noheader,nounits',
+                          '--id=GPU-' + self.properties.uuid], args[0])
+        self.assertFalse(options.get('shell', False))
+        self.assertEqual(0x08000000, options['creationflags'])
+        self.assertEqual(2, options['timeout'])
+
+    @given(value=st.integers(min_value=-200, max_value=300))
+    @example(value=0)
+    @example(value=100)
+    @example(value=101)
+    def test_only_valid_single_gpu_percentages_reach_stats(self, value):
+        self.run.return_value = subprocess.CompletedProcess([], 0, f'{value}\n')
+        with patch.object(julie_gpu_stats, '_gpu_stats_cache', {}):
+            gpu = system.get_gpu_stats()
+        self.assertEqual(value if 0 <= value <= 100 else None, gpu['utilization_percent'])
+
+    def test_ambiguous_or_failed_nvidia_probe_keeps_memory(self):
+        failures = [FileNotFoundError(), subprocess.TimeoutExpired('nvidia-smi', 2),
+                    subprocess.CompletedProcess([], 1, '73', 'failed')]
+        failures.extend(subprocess.CompletedProcess([], 0, output) for output in
+                        ('', '[N/A]', 'N/A', 'busy', '90\n10\n', 'nan', 'inf', '1_0'))
+        for failure in failures:
+            with self.subTest(failure=failure), patch.object(julie_gpu_stats, '_gpu_stats_cache', {}):
+                self.run.side_effect = [failure]
+                gpu = system.get_gpu_stats()
+                self.assertIsNone(gpu['utilization_percent'])
+                self.assertEqual(16, gpu['total_gb'])
+                self.assertEqual(4, gpu['allocated_gb'])
+
+    def test_rocm_and_cpu_never_sample_nvidia(self):
+        self.torch.version.hip = '6.3'
+        self.rocm.return_value = {'card0': {'GPU use (%)': '43'}}
+        self.assertEqual(43, system.get_gpu_stats()['utilization_percent'])
+        self.rocm.return_value = None
+        with patch.object(julie_gpu_stats, '_gpu_stats_cache', {}):
+            self.assertIsNone(system.get_gpu_stats()['utilization_percent'])
+        self.torch.cuda.is_available.return_value = False
+        self.assertIsNone(system.get_gpu_stats())
+        self.run.assert_not_called()
