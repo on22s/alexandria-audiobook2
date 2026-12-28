@@ -802,10 +802,15 @@ class AutoQuoteRoleTests(unittest.TestCase):
         # space beside it, next to a row cut at 「走れ」。. Only the spaced
         # rows match the spaced source; stripped rows do not.
         first = "「走れ」。彼は「待て」と言った。"
-        rows = [spoken("走れ"), narrator("。彼は「待て」と言った。"), *TRUTH]
+        rows = [spoken("走れ"), narrator("。彼は"), spoken("「待て」"), narrator("と言った。"), *TRUTH]
         self.assertTrue(worker.is_completed_prefix_matching(
             rows, [first, SOURCE], 2, auto_quote_roles=True))
-        changed = [spoken("走れ"), narrator("。彼は「待つ」と言った。"), *TRUTH]
+        # A row that narrates the speech joins two roles (#4321).
+        self.assertFalse(worker.is_completed_prefix_matching(
+            [spoken("走れ"), narrator("。彼は「待て」と言った。"), *TRUTH], [first, SOURCE], 2, auto_quote_roles=True))
+        self.assertFalse(worker.is_completed_prefix_matching(
+            [spoken("走れ"), narrator("。彼は「待つ」と言った。"), *TRUTH], [first, SOURCE], 2, auto_quote_roles=True))
+        changed = [spoken("走れ"), narrator("。彼は"), spoken("「待つ」"), narrator("と言った。"), *TRUTH]
         self.assertFalse(worker.is_completed_prefix_matching(
             changed, [first, SOURCE], 2, auto_quote_roles=True))
 

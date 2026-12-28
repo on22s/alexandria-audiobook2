@@ -1,0 +1,7 @@
+extends: substitution
+message: "Use '%s' instead of '%s'."
+level: error
+ignorecase: true
+swap:
+  'take[- ]code (?:identity|hash|SHA-256)': audio-take fingerprint
+  readalong: read-along

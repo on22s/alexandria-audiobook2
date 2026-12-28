@@ -46,6 +46,7 @@ import pursena_lora_catalog
 import pursena_lora_promotion
 import pursena_lora_review
 import pursena_lora_serving
+from tests.lmstudio_settings_family import LMSTUDIO_SETTINGS_FAMILY
 from tests.refactor_patch_helpers import patch_family
 import subprocess_ownership as ownership
 from tests.test_support import write_test_adapter
@@ -380,7 +381,9 @@ class LmStudioTests(TextFolderCase):
 
     def setUp(self):
         super().setUp()
-        self.patch(lmstudio_settings, 'find_lms_binary', lambda: 'lms')
+        found = patch_family(LMSTUDIO_SETTINGS_FAMILY, 'find_lms_binary', lambda: 'lms')
+        found.__enter__()
+        self.addCleanup(found.__exit__, None, None, None)
 
     def get_loaded_models(self):
         rows = [{'identifier': name, 'contextLength': 8192, 'parallel': 1} for name in self.MODELS]
@@ -407,7 +410,7 @@ class LmStudioTests(TextFolderCase):
                    'remote': lambda: lmstudio_settings.apply_remote_lmstudio_settings('box', 'model')}
         for name, action in actions.items():
             with self.subTest(action=name):
-                listening = patch.object(lmstudio_settings, '_remote_server_bound', return_value=name == 'remote')
+                listening = patch_family(LMSTUDIO_SETTINGS_FAMILY, '_remote_server_bound', return_value=name == 'remote')
                 with answer(), listening:
                     try:
                         ok, message = action()

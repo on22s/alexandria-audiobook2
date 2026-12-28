@@ -12,6 +12,23 @@ def three_pass_checkpoint_path(output_path):
     return output_path + ".threepass_checkpoint.json"
 
 
+def get_saved_source_proof(selection, receipt=None, checkpoint=None):
+    """Pair a run's upload hash with its prepared hash. A receipt takes precedence."""
+    if not isinstance(selection, dict):
+        return None
+    raw = selection.get('source_sha256')
+    if receipt is not None:
+        if receipt.get('source_sha256') != raw:
+            return None
+        prepared = receipt.get('prepared_text_sha256')
+    else:
+        fingerprint = checkpoint.get('fingerprint') if isinstance(checkpoint, dict) else None
+        prepared = fingerprint.get('source_sha256') if isinstance(fingerprint, dict) else None
+    if isinstance(raw, str) and isinstance(prepared, str):
+        return raw, prepared
+    return None
+
+
 def has_selected_source_state(data_dir):
     """True when state still points the active book at the same selected source."""
     state = safe_load_json(str(Path(data_dir) / "state.json"), {}, raise_on_recursion=True)

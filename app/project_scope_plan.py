@@ -1,5 +1,6 @@
 """Build one read-only, source-backed preview of an explicit suffix."""
-from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
+from chunk_json import decode_script_json
+from json_depth import loads_bounded
 import hashlib
 import copy
 import json
@@ -57,7 +58,7 @@ def get_scope_preview(root, start_entry, *, cancel_check=None):
     if any(data[name] is None for name in ('state.json','annotated_script.json','chunks.json')):
         raise ValueError('Saved book state, script and chunks are required.')
     state = loads_bounded(data['state.json'])
-    script = loads_bounded(data['annotated_script.json'], max_depth=SCRIPT_MAX_JSON_DEPTH)
+    script = decode_script_json(data['annotated_script.json'])
     voices = loads_bounded(data['voice_config.json']) if data['voice_config.json'] is not None else {}
     if not isinstance(state, dict):
         raise ValueError('Invalid book state.')

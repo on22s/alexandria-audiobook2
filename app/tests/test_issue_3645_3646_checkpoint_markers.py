@@ -507,9 +507,9 @@ class MissingLabelTests(SavedRunTestCase):
                 ("model chunk missing", {"segmented": rows[:first]}, True),
                 ("settled chunk missing", {"segmented": rows[first:]}, True),
                 ("counts move a settled row", {"segment_chunk_counts": [first - 1, len(rows) - first + 1]}, True),
-                # Rows an older build joined across a quote mark (#2773).
+                # A missing label cannot let a row join settled speech to narration (#4321).
                 ("settled rows joined", {"segmented": [
-                    {"type": "NARRATOR", "text": " ".join(row["text"] for row in rows[:3])}, *rows[3:]]}, False)):
+                    {"type": "NARRATOR", "text": " ".join(row["text"] for row in rows[:3])}, *rows[3:]]}, True)):
             for labels in ({"resolutions": saved["resolutions"]}, {}):
                 with self.subTest(label=label, labels=labels):
                     self.save({**self.get_unlabelled(saved), **labels, **change})

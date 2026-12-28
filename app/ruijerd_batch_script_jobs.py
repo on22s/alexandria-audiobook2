@@ -17,6 +17,7 @@ from three_pass_generate import (
     get_context_rescue_windows,
     is_speaker_traits_prompt,
     get_output_source_cut_plan,
+    get_generation_source_decoding,
     get_prepared_generation_text,
     is_three_pass_context_required,
     LARGE_CONTEXT_CHARS,
@@ -186,7 +187,7 @@ def _capture_and_validate_batch_script_source(job):
     """
     from docx_publication import capture_docx_group
     from script_selection_binding import _capture_raw_source
-    from source_encoding import get_decoded_source_text, get_normalized_source_newlines
+    from source_encoding import get_normalized_source_newlines, is_lossy_source_encoding
     from utils import get_unsafe_text_controls
     group = capture_docx_group(job['input_path'])
     if group is not None:
@@ -197,29 +198,16 @@ def _capture_and_validate_batch_script_source(job):
                                          include_bytes=True)
         if not proof.get('exists'):
             raise FileNotFoundError(str(job['input_path']))
-    # ONE shared preparation policy after either capture: shared
-    # decoder (UTF-8, then CP1252), universal-newline policy, then
-    # mojibake. Identity stays on the original raw bytes / group
-    # proof above, never on the decoded text.
-    decoded, encoding = get_decoded_source_text(raw)
-    if encoding == "utf-8/replace":
-        # Lossy tier: bytes undecodable as UTF-8 or CP1252. Refuse
-        # explicitly before preflight/dispatch can offer damaged text
-        # as clean; the existing ValueError boundaries map this to a
-        # clear 400 on both batch routes. Retained bytes are untouched.
-        # Genuinely CP1252-decodable text remains supported by design
-        # and cannot be assumed wrong (residual human-inspection limit).
+    # Identity stays on the original raw bytes or group proof above.
+    decoded, encoding = get_generation_source_decoding(
+        raw, job.get('strip_front_matter'), job.get('recovery_proof'))
+    if is_lossy_source_encoding(encoding):
+        # Never offer a lossy decode as clean text on either batch route.
         raise ValueError(
             f"{job['filename']}: source text could not be decoded as "
-            "UTF-8 or CP1252; it contains undecodable bytes. Save the "
+            "UTF-8 or CP1252. No other supported encoding worked. Save the "
             "source as UTF-8 or CP1252 text and try again.")
-    # Canonical unsafe-control gate (same shared helper the preflight
-    # audit and canonical preparation use): e.g. UTF-16 BOM/NUL bytes
-    # decode through the CP1252 fallback without hitting the replace
-    # tier above, but NUL and other Cc/Cs/bidi controls are known
-    # unsupported and canonical generation refuses them. Refuse here,
-    # before preflight/dispatch can offer them; ordinary whitespace
-    # stays valid. Valid UTF-8/CP1252 without unsafe controls passes.
+    # A lossless decode can still contain unsafe controls, including NUL.
     _unsafe_controls = get_unsafe_text_controls(decoded)
     if _unsafe_controls:
         raise ValueError(

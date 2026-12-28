@@ -1,6 +1,6 @@
 """Runtime guard for the api_fuzz scratch server.
 
-The static route scan in tools/api_fuzz/api_fuzz.py guesses which routes reach
+The static route scan in tools/api_fuzz/hitogami_routes.py guesses which routes reach
 dangerous work. A guess can miss, so the server that Schemathesis fuzzes runs
 with this guard, inside the bwrap sandbox of tools/api_fuzz/sandbox.py. The
 sandbox is the boundary for files, network, processes and signals; this guard
@@ -44,7 +44,7 @@ and records with the route frames and the stack:
   construction of a class named there.
 
 ENTRY_POINTS below is the one table of dangerous entry points. The scan in
-api_fuzz.py builds its regex from it, and the self-test fails if the guard
+hitogami_routes.py builds its regex from it, and the self-test fails if the guard
 refuses under a rule the table does not name, or the table names a rule the
 guard does not enforce.
 
@@ -78,7 +78,7 @@ import threading
 import traceback
 
 # The one table of dangerous entry points (Rule 15). Each rule is a check this
-# guard enforces; tools/api_fuzz/api_fuzz.py builds RISKY_CALLS from the scan
+# guard enforces; tools/api_fuzz/hitogami_routes.py builds RISKY_CALLS from the scan
 # side of this table and nothing else.
 GUARD_RULES = frozenset({"app-entry", "subprocess", "network", "write", "signal", "ctypes", "thread", "task"})
 # App functions and classes the guard wraps by name: every call is refused.

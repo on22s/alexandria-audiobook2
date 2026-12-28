@@ -20,6 +20,7 @@ from routers import system
 import julie_config_secrets
 import julie_config_validation
 import julie_gpu_stats
+from tests.lmstudio_settings_family import LMSTUDIO_SETTINGS_FAMILY
 from tests.refactor_patch_helpers import patch_family
 from tests.test_support import write_python_cli_fixture
 
@@ -73,15 +74,15 @@ class OptimizerOwnershipTests(unittest.TestCase):
             stack.enter_context(patch.object(owner, name, value))
         stack.enter_context(patch.object(core, 'acquire_gpu_lock', side_effect=lambda: acquire_gpu_lock(str(lock))))
         stack.enter_context(patch.object(core, 'llm_is_on_this_gpu', return_value=True))
-        stack.enter_context(patch.object(settings, 'find_lms_binary', return_value=str(cli)))
+        stack.enter_context(patch_family(LMSTUDIO_SETTINGS_FAMILY, 'find_lms_binary', return_value=str(cli)))
         stack.enter_context(patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'load_app_config', return_value={
             'llm_mode': 'local', 'llm': {'base_url': 'http://localhost:1234/v1', 'model_name': 'fixture'}}))
         stack.enter_context(patch.object(system, 'get_lmstudio_status', return_value={'loaded': True}))
         stack.enter_context(patch.object(settings, 'get_llama_cpp_status', return_value=None))
         stack.enter_context(patch.object(settings, 'get_lmstudio_endpoint_status', return_value={'runtime': 'lmstudio'}))
         stack.enter_context(patch.object(settings, 'get_lmstudio_management_binding', return_value=(True, 1234, 'fixture verified')))
-        stack.enter_context(patch.object(settings, 'get_lmstudio_status', return_value={'loaded': True, 'optimized': False}))
-        stack.enter_context(patch.object(settings, 'get_local_vram_bytes', return_value=None))
+        stack.enter_context(patch_family(LMSTUDIO_SETTINGS_FAMILY, 'get_lmstudio_status', return_value={'loaded': True, 'optimized': False}))
+        stack.enter_context(patch_family(LMSTUDIO_SETTINGS_FAMILY, 'get_local_vram_bytes', return_value=None))
         app = FastAPI();app.add_middleware(core.TaskClaimMiddleware);app.include_router(system.router)
         return state, changes, release, lock, app
 

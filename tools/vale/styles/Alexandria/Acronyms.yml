@@ -1,0 +1,8 @@
+extends: substitution
+message: "Use '%s' instead of '%s'. The last letter already stands for that word."
+level: error
+swap:
+  ISBN number: ISBN
+  PIN number: PIN
+  RAM memory: RAM
+  URL locator: URL

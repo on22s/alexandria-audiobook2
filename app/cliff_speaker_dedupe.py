@@ -433,10 +433,12 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
     A recording that might resolve later can fill an empty slot if no usable voice can be confirmed.
     A cycle in `mapping` fails loud. Rule 17: the caller owns `cfg`, and the result shares nothing with it.
     """
+    from delivery_clips import get_spoken_version_id
     from replaced_voice_lines import get_person_words, get_voice_card_entry
     from speaker_identity import get_joined_names, get_person_key
     from timeline_anchors import TIMELINE_KEYS, resolve_timeline_anchors
-    from tts import (VERSION_OVERLAY_EXCLUDED, get_chunk_render_voice_selection, get_ensemble_member_names,
+    from tts import (VERSION_OVERLAY_EXCLUDED, active_version_id, get_chunk_render_voice_selection,
+                     get_effective_saved_alias, get_ensemble_member_names,
                      get_resolved_speaker, get_shared_voice_name, get_voice_alias, get_voice_change_lines,
                      get_voice_config_for_version, get_voice_config_key, iter_dispatch_voice_names,
                      resolve_flat_ensemble_members, voice_category)
@@ -617,13 +619,15 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
 
     # A borrower can be renamed in the same review. Follow saved links
     # before a new spelling can overwrite the card an outside speaker uses.
-    borrowers = {}
+    borrowers, base_borrowers = {}, {}
     if by_root:
         for name, card in cfg.items():
             if isinstance(card, dict):
-                for _, alias, members in get_saved_references(card):
+                for version, alias, members in get_saved_references(card):
                     for ref in (alias,) if alias else members or ():
                         borrowers.setdefault(ref, set()).add(name)
+                        if version is None:
+                            base_borrowers.setdefault(ref, set()).add(name)
 
     def is_borrowed(target, names):
         owners = get_reachable(borrowers.get(target, ()), borrowers)
@@ -765,21 +769,21 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
                 found = card
         return (found if not keep_link and isinstance(found, dict) and found else None), False
 
-    def speaks_through(card, root):
-        """Whether the voice of `card` leads back to the characters that are joined into `root`."""
-        names, seen, cards = set(), set(), [card]
-        while cards:
-            card = cards.pop()
-            alias = get_voice_alias(card)
-            names.update([alias] if alias else get_ensemble_member_names(card) if voice_category(card) == "ensemble" else [])
-            cards.extend(cfg.get(name) for name in names - seen)
-            seen |= names
-        return root in names or any(joined.get(name) == root for name in names)
-
     def get_joined_card(root):
         """The proposed card, whether it replaces the old voice, and whose voice it takes."""
         own_key = shared_targets.get(root, root)
         own, names = cfg.get(own_key), [name for name in joined if joined[name] == root]
+
+        @cache
+        def get_dependents(versions):
+            links = borrowers if versions else base_borrowers
+            direct = (owner for key in (root, *names) for owner in links.get(key, ()))
+            return get_reachable(direct, links)
+
+        def speaks_through(name, *, versions=True):
+            """Does this voice depend on a joined name, directly or through another card?"""
+            return name in get_dependents(versions)
+
         cards = [cfg[name] for name in names if isinstance(cfg[name], dict)]
         if not isinstance(own, dict) or not own:
             own = None
@@ -793,12 +797,14 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             # A protected speaker can only fill an empty place. An ordinary
             # shared source can supply a voice without moving its card.
             unresolved_voice = None
-            for name in names:
+            # Prefer a voice independent of the join. A saved change can still
+            # borrow the previous voice when there is no independent donor.
+            for name in sorted(names, key=speaks_through):
                 if (not (name in moves or own is None or name in remaining and name not in protected)
                         or not _has_own_voice(name, cfg[name])):
                     continue
                 usable = get_voice_usability(name)
-                if usable is False or speaks_through(cfg[name], root):
+                if usable is False or speaks_through(name, versions=False):
                     continue
                 if usable is True:
                     voice = cfg[name]
@@ -818,11 +824,11 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             alias = get_voice_alias(cfg.get(first))
             if cyclic:
                 voice = next((cfg[name] for name in names if name in moves and not _has_own_voice(name, cfg[name])
-                              and get_voice_usability(name) is True and not speaks_through(cfg[name], root)), None)
+                              and get_voice_usability(name) is True and not speaks_through(name)), None)
             elif (alias and (own is None or alias in names and not own.get("versions"))
                     and is_broken(cfg, first, require_all=not reviewed_entries, speaker=root)):
                 voice = next((cfg[name] for name in names if name in moves and can_speak(name)
-                              and not speaks_through(cfg[name], root)), None)
+                              and not speaks_through(name)), None)
         if voice is None and own is None:
             if not cards:
                 return (cfg[root] if root in cfg else cfg[names[0]]), False, None
@@ -902,11 +908,16 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
                     result["versions"][version] = {**state, "alias_of": old}
         return result
 
+    def get_version_link(card, version):
+        """Only the version's own link counts. A base alias_of can mask a legacy alias."""
+        alias = get_voice_alias(card["versions"][version])
+        return alias if alias and alias == get_voice_alias(get_voice_config_for_version(card, version)) else None
+
     def get_saved_state(card, version, owner):
         state = card["versions"][version]
-        alias = get_voice_alias(state)
-        if not alias or alias != get_voice_alias(get_voice_config_for_version(card, version)):
-            return state  # An inherited base link can mask a legacy alias.
+        alias = get_version_link(card, version)
+        if not alias:
+            return state
         linked, _ = get_linked_card(state, owner, version=True)
         if linked is cfg.get(owner) and (prior := get_voice_alias(linked)):
             return get_renamed_card(state, {alias: prior}, version=True)
@@ -919,6 +930,38 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             if get_voice_alias(card) and not get_voice_alias(linked):
                 state.update(alias_of="", alias="")  # A direct voice must clear both inherited links.
         return state
+
+    def get_joined_versions(card, voices, root, changes):
+        """Keep each overlay, dropping only links that loop whenever the version plays."""
+        versions = dict(card["versions"])
+        lines = {}
+
+        def is_circular(alias, line):
+            seen = {root}
+            while alias:
+                if alias in seen:
+                    return True
+                seen.add(alias)
+                try:
+                    alias = get_effective_saved_alias(voices, alias, line)
+                except (AttributeError, TypeError, ValueError):
+                    return False  # A damaged change is not evidence of a loop.
+            return False
+
+        try:
+            for line in changes:
+                version = active_version_id(voices[root], line)
+                # A delivery clip uses the saved version's fields for one line.
+                if version not in versions:
+                    version = get_spoken_version_id(version)
+                lines.setdefault(version, []).append(line)
+        except (TypeError, ValueError):
+            return versions  # Generation reports a malformed timeline.
+        for version, state in versions.items():
+            alias = get_version_link(card, version)
+            if alias and all(is_circular(alias, line) for line in lines.get(version, changes)):
+                versions[version] = {key: value for key, value in state.items() if key not in ("alias_of", "alias")}
+        return versions
 
     def get_redirects(cards, moves, owners):
         """Only redirect a link when the destination can take the missing card's place.
@@ -1092,6 +1135,17 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             if isinstance(card, dict) and isinstance(card.get("versions"), dict):
                 cards[owner] = {**card, "versions": {key: get_saved_state(card, key, root)
                                                     for key in card["versions"]}}
+
+        # The old owner may have had no card to copy into a transferred preset.
+        # Check the resulting links at their actual changes before redirecting names.
+        scheduled_cards = get_scheduled(cards)
+        changes = get_voice_change_lines(scheduled_cards)
+        repaired = {}
+        for root in proposed.keys() - deferred - unchanged.keys():
+            card = cards[root]
+            if isinstance(card, dict) and isinstance(card.get("versions"), dict):
+                repaired[root] = {**card, "versions": get_joined_versions(card, scheduled_cards, root, changes)}
+        cards.update(repaired)
 
         # A surviving spelling can need a copy of the old voice. When the
         # old voice was a link into the join, its card is now the joined one.

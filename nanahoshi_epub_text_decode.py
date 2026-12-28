@@ -874,10 +874,14 @@ def _get_epub_item_content(item):
     return item.get_content()
 
 
-def _get_epub_item_text(item):
+def _get_epub_item_text(item, html5_reader):
     """Return the text ``load_epub`` narrates for one spine item."""
-    return _extract_bs4_visible_text(
-        _parse_html_soup(_get_epub_item_content(item)))
+    content = _get_epub_item_content(item)
+    if isinstance(item, epub.EpubHtml) and isinstance(item.content, bytes):
+        events = html5_reader.get_xhtml_events(content)
+        if events is not None:
+            return _get_visible_text(events, collapse_spaces=True)
+    return _extract_bs4_visible_text(_parse_html_soup(content))
 
 
 def _get_epub_markup_structure_refusal(raw, resource=None, *, reading):
@@ -1397,10 +1401,11 @@ def _extract_bs4_visible_text(soup) -> str:
     foreign text. XHTML CDATA reaches this walk as escaped text, so ignore
     CDATA nodes left by the HTML tokenizer.
     """
+    return _get_visible_text(_get_soup_events(soup))
+
+
+def _get_soup_events(soup):
     string_types = soup.interesting_string_types or soup.MAIN_CONTENT_STRING_TYPES
-    chunks = []
-    ruby = None
-    boundary = False
     stack = [(node, False) for node in reversed(soup.contents)]
     while stack:
         node, closing = stack.pop()
@@ -1410,10 +1415,7 @@ def _extract_bs4_visible_text(soup) -> str:
             if not (type(node) in string_types and type(node) is not CData
                     or isinstance(node, (RubyTextString, RubyParenthesisString))):
                 continue
-            text = str(node)
-            if ruby is not None:
-                ruby.add(text)
-                continue
+            yield '', str(node)
         else:
             name = getattr(node, 'name', None)
             if not isinstance(name, str) or name in HTML_SKIPPED_TAGS:
@@ -1421,19 +1423,37 @@ def _extract_bs4_visible_text(soup) -> str:
             if not closing:
                 stack.append((node, True))
                 stack.extend((child, False) for child in reversed(node.contents))
+            yield name, None if closing else ()
+
+
+def _get_visible_text(events, *, collapse_spaces=False):
+    """Use the same ruby and word boundaries for both tokenizers."""
+    chunks = []
+    ruby = None
+    boundary = False
+    for name, value in events:
+        if not name:
+            text = value
+            # BeautifulSoup collapses an all-ASCII-whitespace text node
+            # outside pre and textarea. The helper leaves those tags to it.
+            if collapse_spaces and not text.strip(' \t\r\n\f'):
+                text = '\n' if '\n' in text else ' '
             if ruby is not None:
-                if not closing:
-                    ruby.start_tag(name)
-                    continue
-                if not ruby.end_tag(name):
-                    continue
-                text, ruby = ruby.get_spoken_text(), None
-            else:
-                if name == _RUBY_TAG and not closing:
-                    ruby = _get_ruby_collector()
-                if name in HTML_BLOCKS or name in HTML_CONTAINERS or name in ('br', 'hr', 'option', 'body'):
-                    boundary = True
+                ruby.add(text)
                 continue
+        elif ruby is not None:
+            if value is not None:
+                ruby.start_tag(name)
+                continue
+            if not ruby.end_tag(name):
+                continue
+            text, ruby = ruby.get_spoken_text(), None
+        else:
+            if name == _RUBY_TAG and value is not None:
+                ruby = _get_ruby_collector()
+            if name in HTML_BLOCKS or name in HTML_CONTAINERS or name in ('br', 'hr', 'option', 'body'):
+                boundary = True
+            continue
         if text:
             if chunks and (boundary or text.isspace() or chunks[-1].isspace()):
                 chunks.append(' ')

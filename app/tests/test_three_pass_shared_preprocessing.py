@@ -1,5 +1,6 @@
 """Actual CLI prepared text, fingerprints, publication and input refusal."""
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -39,7 +40,7 @@ if os.environ.get('SCRIPT_REPAIR_SOURCE'):
 
 
 class SharedPreprocessingCliTests(unittest.TestCase):
-    def run_cli(self, module, raw):
+    def run_cli(self, module, raw, *, encoding='utf-8'):
         expected, _ = gs.get_preprocessed_source(raw, strip_front_matter=True)
         calls = []
         def create(**kwargs):
@@ -58,7 +59,7 @@ class SharedPreprocessingCliTests(unittest.TestCase):
         config = {'llm_mode':'local', 'llm_local':{'model_name':'fixture','structured_output':'off'},
                   'generation':{'max_tokens':500,'three_pass_segmentation':'quotes'}}
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as transcript:
-            root = Path(tmp); source = root / 'book.txt'; source.write_text(raw, encoding='utf-8'); before = source.read_bytes()
+            root = Path(tmp); source = root / 'book.txt'; source.write_text(raw, encoding=encoding); before = source.read_bytes()
             output = root / 'out.json'
             with patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR':tmp}), \
                  patch.object(module.sys, 'argv', ['generator',str(source),'--output',str(output),'--strip-front-matter']), \
@@ -127,7 +128,6 @@ class SharedPreprocessingCliTests(unittest.TestCase):
         self.assertEqual('complete', single_manifest['status'])
         self.assertEqual('complete', triple_manifest['status'])
         # Fingerprints are created from the actual prepared source, not raw input.
-        import hashlib
         digest = hashlib.sha256(expected.encode('utf-8')).hexdigest()
         self.assertEqual(digest, triple_manifest['fingerprint']['source_sha256'])
         self.assertEqual(digest, single_manifest['fingerprint']['source_sha256'])
@@ -143,10 +143,23 @@ class SharedPreprocessingCliTests(unittest.TestCase):
                 if raw.startswith('Горячий'):
                     self.assertEqual(raw, expected)
 
+    def test_clean_utf16_reaches_both_cli_outputs_and_source_fingerprints(self):
+        source = 'Alice stood beside the door and watched the morning light.'
+        digest = hashlib.sha256(source.encode('utf-8')).hexdigest()
+        for encoding in ('utf-16-le', 'utf-16-be', 'utf-16'):
+            for module in (gs, tp):
+                with self.subTest(encoding=encoding, module=module.__name__):
+                    entries, manifest, _ = self.run_cli(module, source, encoding=encoding)
+                    self.assertEqual(source, ' '.join(entry['text'] for entry in entries))
+                    self.assertEqual('complete', manifest['status'])
+                    self.assertEqual(digest, manifest['fingerprint']['source_sha256'])
+
     def test_utf16_nul_input_is_refused_before_healing_or_provider_dispatch(self):
         for encoding in ('utf-16-le', 'utf-16-be', 'utf-16'):
             with self.subTest(encoding=encoding), tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as transcript:
-                source = Path(tmp) / 'book.txt'; raw = 'BOOK Alice stood beside the door.'.encode(encoding); source.write_bytes(raw)
+                source = Path(tmp) / 'book.txt'
+                raw = 'BOOK Alice stood\x00 beside the door.'.encode(encoding)
+                source.write_bytes(raw)
                 output = Path(tmp) / 'out.json'
                 with patch.object(tp.sys,'argv',['generator',str(source),'--output',str(output)]), \
                      patch.object(tp,'ensure_ideal_settings') as heal, patch.object(tp,'make_run_client') as client:

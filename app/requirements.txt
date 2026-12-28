@@ -17,6 +17,9 @@ audioop-lts==0.2.2; python_version >= "3.13"
 Pillow==12.3.0; python_version < "3.11"
 Pillow==13.0.0; python_version >= "3.11"
 requests==2.34.2
+# Detect legacy book encodings and repair mojibake before generation.
+charset-normalizer==3.5.3
+ftfy==6.3.1
 openai==3.33.0
 # llm_provider builds its timeouts with httpx2, the HTTP client openai 3 sends through.
 httpx2>=2.12.0,<3
@@ -43,6 +46,10 @@ numpy==2.2.6; python_version < "3.13"
 numpy==2.3.5; python_version >= "3.13"
 # Exact word-level edit alignment without repetitive-book SequenceMatcher scans.
 rapidfuzz==3.14.5
+# One pass over each casting description for tone and texture tags.
+pyahocorasick==2.3.1
+# Optional acceleration for bounded chunk reads and compact JSON writes.
+msgspec==0.23.0
 # UAX #29 grapheme boundaries for persona samples, also used by Transformers.
 regex>=2026.5.9
 # HTML5 (Lexbor) parser for text/html EPUB chapters across import, alignment, and read-along.

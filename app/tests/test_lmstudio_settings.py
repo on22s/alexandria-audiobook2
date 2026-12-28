@@ -2,6 +2,8 @@ import unittest
 from unittest.mock import patch
 
 import lmstudio_settings
+from tests.lmstudio_settings_family import LMSTUDIO_SETTINGS_FAMILY
+from tests.refactor_patch_helpers import patch_family
 
 
 class DynamicLmStudioSettingsTests(unittest.TestCase):
@@ -26,7 +28,7 @@ class DynamicLmStudioSettingsTests(unittest.TestCase):
                          (settings["context_length"], settings["parallel"]))
 
     def test_missing_gpu_metrics_use_fallback(self):
-        with patch.object(lmstudio_settings, "get_local_vram_bytes", return_value=None):
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, "get_local_vram_bytes", return_value=None):
             settings = lmstudio_settings.get_safe_local_settings(self.MODEL, True)
         self.assertEqual((8192, 1),
                          (settings["context_length"], settings["parallel"]))
@@ -89,7 +91,7 @@ class RemoteServerReachabilityTests(unittest.TestCase):
             "LISTEN 0      511          0.0.0.0:1234       0.0.0.0:*    "
             "users:((\"llmster\",pid=3945,fd=29))\n"
         )
-        with patch.object(lmstudio_settings, "_ssh_run",
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, "_ssh_run",
                           return_value=self._ssh_result(stdout)):
             self.assertTrue(lmstudio_settings._remote_server_bound("tnr-0", 1234))
 
@@ -98,26 +100,26 @@ class RemoteServerReachabilityTests(unittest.TestCase):
             "LISTEN 0      511        127.0.0.1:41343      0.0.0.0:*    "
             "users:((\"llmster\",pid=3945,fd=28))\n"
         )
-        with patch.object(lmstudio_settings, "_ssh_run",
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, "_ssh_run",
                           return_value=self._ssh_result(stdout)):
             self.assertFalse(lmstudio_settings._remote_server_bound("tnr-0", 1234))
 
     def test_server_bound_none_on_ssh_failure(self):
-        with patch.object(lmstudio_settings, "_ssh_run",
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, "_ssh_run",
                           side_effect=OSError("unreachable")):
             self.assertIsNone(lmstudio_settings._remote_server_bound("tnr-0", 1234))
 
     def test_ensure_remote_server_running_skips_start_when_already_bound(self):
-        with patch.object(lmstudio_settings, "_remote_server_bound", return_value=True), \
-             patch.object(lmstudio_settings, "_ssh_run") as ssh_run:
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, "_remote_server_bound", return_value=True), \
+             patch_family(LMSTUDIO_SETTINGS_FAMILY, "_ssh_run") as ssh_run:
             ok, msg = lmstudio_settings.ensure_remote_server_running("tnr-0", 1234)
         self.assertTrue(ok)
         self.assertIn("already bound", msg)
         ssh_run.assert_not_called()
 
     def test_ensure_remote_server_running_starts_server_when_not_bound(self):
-        with patch.object(lmstudio_settings, "_remote_server_bound", return_value=False), \
-             patch.object(lmstudio_settings, "_ssh_run",
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, "_remote_server_bound", return_value=False), \
+             patch_family(LMSTUDIO_SETTINGS_FAMILY, "_ssh_run",
                           return_value=self._ssh_result("")) as ssh_run:
             ok, msg = lmstudio_settings.ensure_remote_server_running("tnr-0", 1234)
         self.assertTrue(ok)
@@ -125,15 +127,15 @@ class RemoteServerReachabilityTests(unittest.TestCase):
         self.assertIn("--bind 0.0.0.0", ssh_run.call_args.args[1])
 
     def test_remote_status_reports_server_reachable_when_port_given(self):
-        with patch.object(lmstudio_settings, "_ssh_run",
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, "_ssh_run",
                           return_value=self._ssh_result('{"loadedModels":[]}')), \
-             patch.object(lmstudio_settings, "_remote_server_bound", return_value=True):
+             patch_family(LMSTUDIO_SETTINGS_FAMILY, "_remote_server_bound", return_value=True):
             status = lmstudio_settings.get_remote_lmstudio_status(
                 "tnr-0", "model", port=1234)
         self.assertTrue(status["server_reachable"])
 
     def test_remote_status_omits_server_reachable_without_port(self):
-        with patch.object(lmstudio_settings, "_ssh_run",
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, "_ssh_run",
                           return_value=self._ssh_result('{"loadedModels":[]}')):
             status = lmstudio_settings.get_remote_lmstudio_status("tnr-0", "model")
         self.assertNotIn("server_reachable", status)
@@ -145,11 +147,11 @@ class RemoteServerReachabilityTests(unittest.TestCase):
             calls.append(("ensure", ssh_alias, port))
             return True, "ok"
 
-        with patch.object(lmstudio_settings, "ensure_remote_server_running",
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, "ensure_remote_server_running",
                           side_effect=fake_ensure), \
-             patch.object(lmstudio_settings, "_ssh_run",
+             patch_family(LMSTUDIO_SETTINGS_FAMILY, "_ssh_run",
                           return_value=self._ssh_result("")) as ssh_run, \
-             patch.object(lmstudio_settings, "invalidate_remote_status_cache"):
+             patch_family(LMSTUDIO_SETTINGS_FAMILY, "invalidate_remote_status_cache"):
             ok, msg = lmstudio_settings.apply_remote_lmstudio_settings(
                 "tnr-0", "model", ideal=True, port=5555)
         self.assertTrue(ok)
@@ -157,9 +159,9 @@ class RemoteServerReachabilityTests(unittest.TestCase):
         ssh_run.assert_called_once()
 
     def test_apply_remote_settings_fails_loud_when_server_cannot_start(self):
-        with patch.object(lmstudio_settings, "ensure_remote_server_running",
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, "ensure_remote_server_running",
                           return_value=(False, "boom")), \
-             patch.object(lmstudio_settings, "_ssh_run") as ssh_run:
+             patch_family(LMSTUDIO_SETTINGS_FAMILY, "_ssh_run") as ssh_run:
             ok, msg = lmstudio_settings.apply_remote_lmstudio_settings(
                 "tnr-0", "model", ideal=True, port=1234)
         self.assertFalse(ok)

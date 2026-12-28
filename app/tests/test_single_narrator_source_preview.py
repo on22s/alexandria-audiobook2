@@ -373,21 +373,22 @@ class SingleNarratorSourcePreviewTests(unittest.TestCase):
                              'original DOCX bytes are retained untouched')
 
     def test_preview_bom_and_leading_whitespace_policy(self):
-        # Synthetic BOM controls: UTF-8 BOM is represented by the canonical
-        # decoder and previews; UTF-16 BOM / NUL refuse. Leading whitespace
-        # then prose previews; blank excerpt vs empty source are distinct.
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp)
             client, source, text = self.fixture(root, stack)
-            # UTF-8 BOM is ordinary text to the canonical decoder.
-            source.write_bytes(b'\xef\xbb\xbf' + 'UTF-8 BOM text.'.encode('utf-8'))
-            body = client.get('/api/single-narrator/source-preview').json()
-            self.assertIn('UTF-8 BOM text', body['text_start'])
-            # UTF-16LE BOM refuses.
-            source.write_bytes(b'\xff\xfe' + 'UTF-16 text.'.encode('utf-16-le'))
-            self.assertEqual(409, client.get('/api/single-narrator/source-preview').status_code)
-            # NUL refuses.
-            source.write_bytes('Contains \x00 NUL.'.encode('utf-8'))
+            for encoding in ('utf-8-sig', 'utf-16', 'utf-32'):
+                with self.subTest(encoding=encoding):
+                    text = 'BOM text. “Hello!”'
+                    raw = text.encode(encoding)
+                    source.write_bytes(raw)
+                    body = client.get('/api/single-narrator/source-preview').json()
+                    self.assertEqual(text, body['text_start'])
+                    self.assertEqual(encoding, body['encoding'])
+                    self.assertEqual(hashlib.sha256(raw).hexdigest(), body['source_sha256'])
+                    for damaged in (raw[:-1], 'Contains \x00 NUL.'.encode(encoding)):
+                        source.write_bytes(damaged)
+                        self.assertEqual(409, client.get('/api/single-narrator/source-preview').status_code)
+            source.write_bytes(b'Contains \x00 NUL.')
             self.assertEqual(409, client.get('/api/single-narrator/source-preview').status_code)
             # Leading whitespace then prose previews.
             source.write_text('   \n\nLeading whitespace prose here.', encoding='utf-8')

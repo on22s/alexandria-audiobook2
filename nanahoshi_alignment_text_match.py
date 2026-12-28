@@ -275,6 +275,16 @@ def _step_threshold(chunk_word: str, src_word: str, dc: int, ds: int,
     return _FUZZY_KEEP_THRESHOLD
 
 
+@functools.cache
+def get_indel():
+    """Load the optional alignment accelerator only on the first comparison."""
+    try:
+        from rapidfuzz.distance import Indel
+    except (ImportError, OSError):
+        return None
+    return Indel
+
+
 # Cached because the same (chunk-word, source-word) pairs recur constantly
 # across the trim loops of every entry — e.g. proper-noun ASR mistranscriptions
 # ('carser'↔'karsa') and short fillers show up at hundreds of boundaries per
@@ -283,6 +293,14 @@ def _step_threshold(chunk_word: str, src_word: str, dc: int, ds: int,
 def _char_sim(a: str, b: str) -> float:
     if not a or not b:
         return 0.0
+    indel = get_indel()
+    if indel is not None:
+        # Indel counts twice the longest common subsequence. SequenceMatcher
+        # must find it if it has at most one letter or is one whole substring.
+        # Otherwise even the winning compound and its threshold can change.
+        matched = indel.similarity(a, b)
+        if matched <= 2 or a in b or b in a:
+            return matched / (len(a) + len(b))
     return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
@@ -391,6 +409,31 @@ def _num_eq(a_words: list, b_words: list) -> bool:
 is_same_number = _num_eq
 
 
+def _get_word_opcodes(words, source):
+    """Keep the same anchors and replace groups for trim and prosody."""
+    if words == source:
+        return [('equal', 0, len(words), 0, len(source))] if words else []
+    indel = get_indel()
+    # Opcode traceback needs a matrix. Use it only for chunk-sized inputs.
+    if indel is not None and len(words) * len(source) <= 1_000_000:
+        common = set(words).intersection(source)
+        left = [w for w in words if w in common]
+        # When every shared word occurs once and in order, both algorithms
+        # must match every one. Repeats or crossings need difflib's tie rules.
+        if len(left) == len(common) and left == [w for w in source if w in common]:
+            result = []
+            i = j = 0
+            for a, b, size in indel.opcodes(words, source).as_matching_blocks():
+                if i != a or j != b:
+                    tag = 'insert' if i == a else 'delete' if j == b else 'replace'
+                    result.append((tag, i, a, j, b))
+                if size:
+                    result.append(('equal', a, a + size, b, b + size))
+                i, j = a + size, b + size
+            return result
+    return difflib.SequenceMatcher(None, words, source, autojunk=False).get_opcodes()
+
+
 def trim_span_to_alignment(
     chunk_words: list,
     orig_words: list,
@@ -418,9 +461,14 @@ def trim_span_to_alignment(
     if end <= start:
         return start, end
     span = orig_words[start:end]
-    sm = difflib.SequenceMatcher(None, chunk_words, span, autojunk=False)
+    # A whole chunk at the first possible position wins even a repeated
+    # match. There are no unmatched chunk words to extend on either side.
+    if chunk_words and chunk_words[0] in span:
+        first = span.index(chunk_words[0])
+        if span[first:first + len(chunk_words)] == chunk_words:
+            return start + first, start + first + len(chunk_words)
     first_i = first_j = last_i = last_j = None
-    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+    for tag, i1, i2, j1, j2 in _get_word_opcodes(chunk_words, span):
         if tag == 'equal':
             if first_j is None:
                 first_i, first_j = i1, j1
@@ -710,6 +758,26 @@ def _ratio(chunk_words: list, span_words: list) -> float:
     return difflib.SequenceMatcher(None, chunk_words, span_words, autojunk=False).ratio()
 
 
+def _get_span_scorer(chunk_words):
+    """Index the fixed second sequence once. Keep the original argument order."""
+    matcher = difflib.SequenceMatcher(None, [], chunk_words, autojunk=False)
+    indel = get_indel()
+
+    def score(span, best):
+        if indel is not None:
+            # Every difflib match is a common subsequence. An upper bound
+            # below the leader cannot win. Ties still need the cursor rule.
+            total = len(span) + len(chunk_words)
+            matched = indel.similarity(span, chunk_words)
+            upper = matched / total
+            if upper < best or matched <= 2 or matched == total:
+                return upper
+        matcher.set_seq1(span)
+        return matcher.ratio()
+
+    return score
+
+
 def _span_size(n: int) -> int:
     """Source-side window size for a chunk of n ASR words.
 
@@ -754,19 +822,13 @@ def find_best_match(
     search_start = max(0, cursor - backtrack)
     search_end   = min(cursor + window, max(1, len(orig_words) - n // 2))
 
-    # Reuse one SequenceMatcher across the scanning loop. chunk_words is
-    # constant; setting it as seq2 (via set_seq2) builds the expensive b2j
-    # position index once. Each iteration then only calls set_seq1(span),
-    # which is cheap. ratio() is value-symmetric so the result is unchanged.
-    sm = difflib.SequenceMatcher(None, autojunk=False)
-    sm.set_seq2(chunk_words)
+    score = _get_span_scorer(chunk_words)
 
     if search_end <= search_start:
         end_i = min(cursor + span_size, len(orig_words))
         span  = orig_words[cursor:end_i]
         if span:
-            sm.set_seq1(span)
-            r = sm.ratio()
+            r = score(span, best_ratio)
             t_start, t_end = trim_span_to_alignment(
                 chunk_words, orig_words, cursor, end_i, proper_nouns)
             if t_end > t_start:
@@ -779,8 +841,7 @@ def find_best_match(
         span  = orig_words[i:end_i]
         if not span:
             continue
-        sm.set_seq1(span)
-        r = sm.ratio()
+        r = score(span, best_ratio)
         if r > best_ratio or (r == best_ratio and abs(i - cursor) < abs(best_start - cursor)):
             best_ratio = r
             best_start = i
@@ -823,10 +884,7 @@ def find_anchor_position(
     best_ratio = -1.0
     best_start = 0
 
-    # Reuse SequenceMatcher across both coarse and refine passes (see
-    # find_best_match for rationale).
-    sm = difflib.SequenceMatcher(None, autojunk=False)
-    sm.set_seq2(chunk_words)
+    score = _get_span_scorer(chunk_words)
 
     # Coarse search with fast set-overlap prefilter
     for i in range(0, len(orig_match) - n + 1, stride):
@@ -834,8 +892,7 @@ def find_anchor_position(
         overlap = sum(1 for w in span if w in chunk_set)
         if overlap < required_overlap:
             continue
-        sm.set_seq1(span)
-        r = sm.ratio()
+        r = score(span, best_ratio)
         if r > best_ratio:
             best_ratio = r
             best_start = i
@@ -845,8 +902,7 @@ def find_anchor_position(
     refine_hi = min(len(orig_match) - n, best_start + stride)
     for i in range(refine_lo, refine_hi + 1):
         span = orig_match[i : i + n]
-        sm.set_seq1(span)
-        r = sm.ratio()
+        r = score(span, best_ratio)
         if r > best_ratio:
             best_ratio = r
             best_start = i
@@ -911,17 +967,14 @@ def realign(
     best_ratio = -1.0
     best_start = cursor
 
-    # Reuse SequenceMatcher across both passes (see find_best_match).
-    sm = difflib.SequenceMatcher(None, autojunk=False)
-    sm.set_seq2(chunk_words)
+    score = _get_span_scorer(chunk_words)
 
     for i in range(cursor, search_end, stride):
         span = orig_match[i : i + span_size]
         overlap = sum(1 for w in span if w in chunk_set)
         if overlap < required_overlap:
             continue
-        sm.set_seq1(span)
-        r = sm.ratio()
+        r = score(span, best_ratio)
         if r > best_ratio:
             best_ratio = r
             best_start = i
@@ -930,8 +983,7 @@ def realign(
     refine_hi = min(max(cursor, len(orig_match) - span_size), best_start + stride)
     for i in range(refine_lo, refine_hi + 1):
         span = orig_match[i : i + span_size]
-        sm.set_seq1(span)
-        r = sm.ratio()
+        r = score(span, best_ratio)
         if r > best_ratio:
             best_ratio = r
             best_start = i
@@ -1183,17 +1235,14 @@ def merge_annotations_with_source(annotated_text: str, source_words: list) -> st
     # inside 'replace' blocks, those chunk words' prosody markers (*emphasis*
     # and pauses) get dropped on the floor and the merge silently produces
     # plain source text, indistinguishable from [a]ccept original.
-    sm = difflib.SequenceMatcher(None, annot_words, src_match, autojunk=False)
     src_to_tok = {}
-    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+    for tag, i1, i2, j1, j2 in _get_word_opcodes(annot_words, src_match):
         if tag == 'equal':
             for k in range(i2 - i1):
                 src_to_tok[j1 + k] = annotated[i1 + k]
         elif tag == 'replace':
             for k in range(min(i2 - i1, j2 - j1)):
-                sim = difflib.SequenceMatcher(
-                    None, annot_words[i1 + k], src_match[j1 + k], autojunk=False
-                ).ratio()
+                sim = _char_sim(annot_words[i1 + k], src_match[j1 + k])
                 if sim >= _FUZZY_KEEP_THRESHOLD:
                     src_to_tok[j1 + k] = annotated[i1 + k]
             # Imbalanced replace: ASR may mash a multi-word name into one
@@ -1206,9 +1255,7 @@ def merge_annotations_with_source(annotated_text: str, source_words: list) -> st
             chunk_n, src_n = i2 - i1, j2 - j1
             if chunk_n == 1 and src_n > 1:
                 cat = ''.join(src_match[j1:j2])
-                sim = difflib.SequenceMatcher(
-                    None, annot_words[i1], cat, autojunk=False
-                ).ratio()
+                sim = _char_sim(annot_words[i1], cat)
                 if sim >= _FUZZY_KEEP_THRESHOLD:
                     for k in range(src_n):
                         token = dict(annotated[i1])
@@ -1219,9 +1266,7 @@ def merge_annotations_with_source(annotated_text: str, source_words: list) -> st
                         src_to_tok[j1 + k] = token
             elif src_n == 1 and chunk_n > 1 and j1 not in src_to_tok:
                 cat = ''.join(annot_words[i1:i2])
-                sim = difflib.SequenceMatcher(
-                    None, cat, src_match[j1], autojunk=False
-                ).ratio()
+                sim = _char_sim(cat, src_match[j1])
                 if sim >= _FUZZY_KEEP_THRESHOLD:
                     # Prefer the first emphasized chunk token so the
                     # emphasis carries onto the single source word.

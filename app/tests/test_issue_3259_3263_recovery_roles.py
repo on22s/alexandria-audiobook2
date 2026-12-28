@@ -1,6 +1,7 @@
 """Step 1 recovery must preserve the roles settled by quote marks."""
 
 import json
+import re
 import unittest
 
 import bracket_roles
@@ -92,10 +93,158 @@ class RecoveryRolesTests(unittest.TestCase):
                         for offset in range(len(batches[index])):
                             self.assertFalse(matches(_flip(rows, offset + (len(batches[0]) if index else 0))))
 
+    def test_model_only_recovery_keeps_required_roles(self):
+        text = "“Stop!” Lena said. Then she waited."
+        rows = _exact_regions(text)
+        for system in (False, True):
+            options = _options([text], "llm", model_system=system)
+            self.assertEqual([None], options["quote_resolutions"])
+            for counted in (False, True):
+                self.assertTrue(pq.is_completed_prefix_matching(
+                    rows, [text], 1, segment_chunk_counts=[2] if counted else None, **options))
+                for body in (text, " ".join(row["text"] for row in rows)):
+                    for role in ("NARRATOR", "SPOKEN"):
+                        with self.subTest(system=system, counted=counted, body=body, role=role):
+                            self.assertFalse(pq.is_completed_prefix_matching(
+                                [dict(type=role, text=body)], [text], 1,
+                                segment_chunk_counts=[1] if counted else None, **options))
+
+    def test_llm_retry_and_interrupted_worker_keep_tagged_single_speech(self):
+        from itertools import product
+
+        from fastapi import HTTPException
+        from generate_script import LLMGenParams
+        from routers import script
+        from tests.test_recovery_validation_matrix import ReviewRegressionTests
+
+        # An unresolved cut after the saved speech makes the interrupted
+        # worker check the prefix before reporting the cut.
+        helper = ReviewRegressionTests()
+        lead = helper.PLAQUE.format("Cade") + " " + helper.LEAD
+        suffix = helper._records(lead + " Cade, who had brought the records.", len(lead))
+        tag = "Inez said. Then she waited."
+        flags = (False, True)
+        for marks, retain, system, strict, joined in product(("‘’", "''"), flags, flags, flags, flags):
+            quote = f"{marks[0]}Stop now!{marks[1]}"
+            text = f"{quote} {tag}"
+            records = [dict(text=text, continues_paragraph_to_next=False), *suffix]
+            analysis = next(pq.iter_chunk_quote_analyses([r["text"] for r in records], auto_quote_roles=False))
+            params = LLMGenParams(segmentation="llm", model_system=system, quoted_must_be_spoken=strict)
+            spec = dict(params=vars(params), chunk_digests=worker.get_segment_chunk_digests(records))
+            body = quote if retain else "Stop now!"
+            rows = ([dict(type="NARRATOR", text=f"{body} {tag}")] if joined else
+                    [dict(type="SPOKEN", text=body), dict(type="NARRATOR", text=tag)])
+            live = worker.validate_segment_for_params(text, rows, params, analysis)
+            self.assertEqual(not (joined and strict), live["passed"], live["findings"])
+            if not live["passed"]:
+                self.assertIn(("quote_region_misclassified", "settled_single_quote"),
+                              [(f["code"], f.get("rule")) for f in live["findings"]])
+            for counted in flags:
+                saved = dict(stage="segment", chunks_done=2, resolutions=["clean", "clean"],
+                             segmented=[*rows, dict(type="NARRATOR", text=suffix[0]["text"])])
+                if counted:
+                    saved["segment_chunk_counts"] = [len(rows), 1]
+                case = dict(marks=marks, retain=retain, joined=joined, system=system, strict=strict, counted=counted)
+                with self.subTest(path="retry", **case):
+                    if live["passed"]:
+                        cut = script._get_verified_checkpoint_cut(saved, records, spec)
+                        self.assertEqual("unresolved_source_cut", cut["code"])
+                    else:
+                        with self.assertRaises(HTTPException) as err:
+                            script._get_verified_checkpoint_cut(saved, records, spec)
+                        self.assertEqual(409, err.exception.status_code)
+                with self.subTest(path="worker", **case):
+                    if live["passed"]:
+                        cut = worker.get_interrupted_checkpoint_cut(records, saved, vars(params))
+                        self.assertEqual("unresolved_source_cut", cut["code"])
+                    else:
+                        with self.assertRaisesRegex(ValueError, "interrupted source prefix"):
+                            worker.get_interrupted_checkpoint_cut(records, saved, vars(params))
+
+    def test_model_only_resume_checks_both_forms_of_settled_single_quote_evidence(self):
+        for opener, closer in (("‘", "’"), ("'", "'")):
+            stop = f"{opener}Stop now!{closer}"
+            word = f"{opener}stop{closer}"
+            mixed = f"{stop} Inez said. “Ready?” Ada asked."
+            term = f"He saw the word {word} on the wall."
+            separate = [dict(type="SPOKEN", text="Stop now!"), dict(type="NARRATOR", text="Inez said."),
+                        dict(type="SPOKEN", text="Ready?"), dict(type="NARRATOR", text="Ada asked.")]
+            for chunk, good, bad in (
+                    (mixed, separate, [dict(type="NARRATOR", text="Stop now! Inez said."), *separate[2:]]),
+                    (mixed, separate, [dict(type="NARRATOR", text=f"{stop} Inez said."), *separate[2:]]),
+                    (term, [dict(type="NARRATOR", text=term)],
+                     [dict(type="NARRATOR", text="He saw the word"), dict(type="SPOKEN", text=word),
+                      dict(type="NARRATOR", text="on the wall.")])):
+                for system in (False, True):
+                    options = _options([chunk], "llm", model_system=system)
+                    for rows, accepted in ((good, True), (bad, False)):
+                        for counts in (None, [len(rows)]):
+                            with self.subTest(chunk=chunk, system=system, counts=counts, accepted=accepted):
+                                self.assertEqual(accepted, pq.is_completed_prefix_matching(
+                                    rows, [chunk], 1, segment_chunk_counts=counts, **options))
+
+    def test_cancelled_llm_run_cannot_resume_a_narrated_single_quote(self):
+        tag = "Inez said. Then she waited. " + PARA_A
+        text = "‘Stop now!’ " + tag
+        harness = _Step1CancelHarness(text + "\n\n" + PARA_B,
+                                      config_overrides={"three_pass_segmentation": "llm"})
+        self.addCleanup(harness.close)
+        split = [dict(type="SPOKEN", text="Stop now!"), dict(type="NARRATOR", text=tag)]
+        receipt, checkpoint, cancelled = harness.run_and_cancel(lambda _: split)
+        self.assertTrue(cancelled)
+        self.assertEqual("llm", receipt["spec"]["params"]["segmentation"])
+        self.assertEqual(split, checkpoint["segmented"])
+        self.assertEqual([], _refusal_fields(harness, checkpoint))
+        joined = dict(checkpoint, segmented=[dict(type="NARRATOR", text=text)], segment_chunk_counts=[1])
+        self.assertEqual(["checkpoint.segmented"], _refusal_fields(harness, joined))
+
+    def test_retry_keeps_a_compact_reply_that_the_worker_accepted(self):
+        text = "‘Keep going,’ Inez said. Then she waited."
+        harness = _Step1CancelHarness(
+            text + "\n\n" + PARA_A + "\n\n" + PARA_B, chunk_size=400, state_extra={"model_system": True},
+            config_overrides={"three_pass_segmentation": "llm", "three_pass_pass1_format": "compact"})
+        self.addCleanup(harness.close)
+
+        def narrate(prompt):
+            return [dict(n=int(number), type="NARRATOR") for number in re.findall(r"^N(\d+): ", prompt, re.M)]
+
+        _, checkpoint, cancelled = harness.run_and_cancel(narrate)
+        self.assertTrue(cancelled)
+        self.assertEqual(["compact"], checkpoint["resolutions"])
+        self.assertEqual(["NARRATOR"], [row["type"] for row in checkpoint["segmented"]])
+        self.assertTrue(checkpoint["segmented"][0]["text"].startswith(text))
+        self.assertEqual([], _refusal_fields(harness, checkpoint))
+        self.assertEqual(["checkpoint.segmented"], _refusal_fields(harness, dict(checkpoint, resolutions=["clean"])))
+
+    def test_retry_refuses_a_compact_dash_tag_changed_to_speech(self):
+        harness = _Step1CancelHarness(
+            "— Va, dit-il.\n\n" + PARA_A + "\n\n" + PARA_B, chunk_size=400, state_extra={"model_system": True},
+            config_overrides={"three_pass_segmentation": "llm", "three_pass_pass1_format": "compact"})
+        self.addCleanup(harness.close)
+
+        def narrate(prompt):
+            return [dict(n=int(number), type="NARRATOR") for number in re.findall(r"^N(\d+): ", prompt, re.M)]
+
+        _, checkpoint, cancelled = harness.run_and_cancel(narrate)
+        self.assertTrue(cancelled)
+        self.assertEqual(["compact"], checkpoint["resolutions"])
+        speech, narration = checkpoint["segmented"]
+        self.assertEqual(dict(type="SPOKEN", text="Va,"), speech)
+        self.assertTrue(narration["text"].startswith("dit-il. "))
+        self.assertEqual([], _refusal_fields(harness, checkpoint))
+        # The compact worker keeps the split of a unit that holds speech and its tag.
+        edited = [speech, dict(type="SPOKEN", text="dit-il."),
+                  dict(narration, text=narration["text"].removeprefix("dit-il. "))]
+        self.assertEqual(["checkpoint.segmented"], _refusal_fields(
+            harness, dict(checkpoint, segmented=edited, segment_chunk_counts=[3])))
+
     def test_quotes_only_and_lexical_use_the_worker_split(self):
+        pause = "“…” Lena said nothing."
         for mode, text in (("quotes", "No speech here."),
                            ("quotes", "‘He said “run” to me,’ she said. Then she left."),
-                           ("lexical", "The word “pause” means a break. “Go!” she said.")):
+                           ("lexical", "The word “pause” means a break. “Go!” she said."),
+                           ("quotes", pause),
+                           ("lexical", pause)):
             options = _options([text], mode)
             rows, label, _ = worker.get_step1_quote_decisions([text], options["segment_controls"])[0]
             self.assertIsNotNone(label)
@@ -103,6 +252,20 @@ class RecoveryRolesTests(unittest.TestCase):
                 self.assertTrue(pq.is_completed_prefix_matching(rows, [text], 1, **options))
                 for i in range(len(rows)):
                     self.assertFalse(pq.is_completed_prefix_matching(_flip(rows, i), [text], 1, **options))
+                if text == pause:
+                    self.assertEqual([dict(type="SPOKEN", text="…"), dict(type="NARRATOR", text="Lena said nothing.")], rows)
+                    for counted in (False, True):
+                        self.assertTrue(pq.is_completed_prefix_matching(
+                            rows, [text], 1, segment_chunk_counts=[2] if counted else None, **options))
+                        retained = [dict(rows[0], text="“…”"), rows[1]]
+                        for variant, want in ((retained, True), (_flip(retained, 0), False)):
+                            self.assertEqual(want, pq.is_completed_prefix_matching(
+                                variant, [text], 1, segment_chunk_counts=[2] if counted else None, **options))
+                        for merged in (pause, " ".join(row["text"] for row in rows)):
+                            with self.subTest(counted=counted, merged=merged):
+                                self.assertFalse(pq.is_completed_prefix_matching(
+                                    [dict(type="NARRATOR", text=merged)], [text], 1,
+                                    segment_chunk_counts=[1] if counted else None, **options))
 
     def test_pause_and_model_continuation_do_not_hide_other_type_edits(self):
         for chunks in (["“Go!” she said. “…” he added."], ["“We left", "the pier,” she said."],
@@ -149,6 +312,9 @@ class RecoveryRolesTests(unittest.TestCase):
     def test_model_and_guessed_roles_stay_free(self):
         for mode, text in (("llm", "“Go!” she said."), ("auto", "She studied “The road home” yesterday.")):
             options = _options([text], mode)
+            if mode == "llm":
+                options["segment_controls"] = dict(
+                    options["segment_controls"], quoted_must_be_spoken=False, unquoted_must_be_narrator=False)
             self.assertEqual([None], options["quote_resolutions"])
             self.assertTrue(pq.is_completed_prefix_matching([dict(type="NARRATOR", text=text)], [text], 1, **options))
         text = "“Level up!”"
@@ -201,9 +367,9 @@ class RecoveryRolesTests(unittest.TestCase):
                 ("retained_speech_flip", _flip(retained, 1), False),
                 ("retained_narration_flip", _flip(retained, 2), False),
                 ("retained_same_row_flip", _flip(retained, 3), False),
-                ("joined_only", joined, True),
+                ("joined_only", joined, False),
                 ("joined_speech_flip", _flip(joined, 1), False),
-                ("joined_marks_only", joined_marks, True),
+                ("joined_marks_only", joined_marks, False),
                 ("joined_marks_speech_flip", _flip(joined_marks, 1), False)):
             with self.subTest(path="exact", label=label):
                 self.assertEqual(expected, pq.is_completed_prefix_matching(rows, [CHUNK1_QUOTED], 1, **exact_opts))
@@ -214,9 +380,9 @@ class RecoveryRolesTests(unittest.TestCase):
                     ("retained_speech_flip", _flip(retained, 1), False),
                     ("retained_narration_flip", _flip(retained, 2), False),
                     ("retained_same_row_flip", _flip(retained, 3), False),
-                    ("joined_only", joined, True),
+                    ("joined_only", joined, False),
                     ("joined_speech_flip", _flip(joined, 1), False),
-                    ("joined_marks_only", joined_marks, True),
+                    ("joined_marks_only", joined_marks, False),
                     ("joined_marks_speech_flip", _flip(joined_marks, 1), False)):
                 counts = [len(head), len(tail)] if counts_on else None
                 with self.subTest(path="fallback", counts=counts, label=label):
@@ -573,9 +739,8 @@ class RecoveryBoundaryTests(unittest.TestCase):
         self.assertEqual((1, False), pq._get_region_checkpoint_match([dict(region, type="NARRATOR")], 0, [region]))
         self.assertEqual((None, False), pq._get_region_checkpoint_match(
             [dict(type="SPOKEN", text="“Go”")], 0, [region]))
-        # A saved row that crosses two different roles cannot attest a single
-        # type. The mixed SYSTEM reading stays subject to the legacy checks.
-        self.assertEqual((1, True), pq._get_region_checkpoint_match(
+        # Only the model SYSTEM gate can exempt a row from the region roles.
+        self.assertEqual((1, False), pq._get_region_checkpoint_match(
             [dict(type="SYSTEM", text="Go now")], 0, [region, dict(type="NARRATOR", text="now")]))
 
     def test_large_word_and_row_counts_match_by_value(self):
@@ -639,7 +804,7 @@ class RecoveryBoundaryTests(unittest.TestCase):
     def test_legacy_region_role_helper_guards_and_pause_retry_paths(self):
         # _row_matches_slice_role handles 0, 1, and 2 distinct roles plus unhashable types.
         self.assertTrue(pq._row_matches_slice_role(dict(type=[]), [None, None]))
-        self.assertTrue(pq._row_matches_slice_role(dict(type=[]), ["SPOKEN", "NARRATOR"]))
+        self.assertFalse(pq._row_matches_slice_role(dict(type=[]), ["SPOKEN", "NARRATOR"]))
         self.assertTrue(pq._row_matches_slice_role(dict(type="SPOKEN"), [None, "SPOKEN"]))
         self.assertFalse(pq._row_matches_slice_role(dict(type=[]), ["SPOKEN"]))
         self.assertFalse(pq._row_matches_slice_role(dict(type={}), ["NARRATOR"]))

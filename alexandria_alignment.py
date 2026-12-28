@@ -728,7 +728,7 @@ def _load_epub(path, html5_reader):
                 original_content = item.content
                 try:
                     item.content = _utf8_markup(visible_xml)
-                    text = _get_epub_item_text(item)
+                    text = _get_epub_item_text(item, html5_reader)
                 finally:
                     item.content = original_content
             else:
@@ -740,7 +740,7 @@ def _load_epub(path, html5_reader):
                 # make lxml log a decode warning.
                 text = ''
         else:
-            text = _get_epub_item_text(item)
+            text = _get_epub_item_text(item, html5_reader)
             visible_text_remains = bool(text.strip())
         if not (item_hidden and hidden_text_removed
                 and not visible_text_remains):

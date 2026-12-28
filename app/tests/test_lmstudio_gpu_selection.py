@@ -4,12 +4,14 @@ import unittest
 from unittest.mock import patch
 
 import lmstudio_settings as settings
+from tests.lmstudio_settings_family import LMSTUDIO_SETTINGS_FAMILY
+from tests.refactor_patch_helpers import patch_family
 
 
 class LocalGpuSelectionTests(unittest.TestCase):
     def check_nvidia(self, stdout, memory, identity, returncode=0):
         result = subprocess.CompletedProcess([], returncode, stdout, '')
-        with patch.object(settings, 'run_rocm_smi_json', return_value=None), \
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'run_rocm_smi_json', return_value=None), \
              patch.object(settings.subprocess, 'run', return_value=result) as run:
             self.assertEqual(memory, settings.get_local_vram_bytes())
             self.assertEqual(identity, settings.get_gpu_name_and_backend())
@@ -33,7 +35,7 @@ class LocalGpuSelectionTests(unittest.TestCase):
     def test_rocm_one_card_uses_combined_product_and_memory_probe(self):
         card = {'Card Series': 'AMD fixture', 'VRAM Total Memory (B)': '10000',
                 'VRAM Total Used Memory (B)': '1000'}
-        with patch.object(settings, 'run_rocm_smi_json', return_value={'card0': card}) as probe, \
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'run_rocm_smi_json', return_value={'card0': card}) as probe, \
              patch.object(settings.subprocess, 'run') as run:
             self.assertEqual((10000, 1000), settings.get_local_vram_bytes())
             self.assertEqual(('AMD fixture', 'rocm'), settings.get_gpu_name_and_backend())
@@ -46,7 +48,7 @@ class LocalGpuSelectionTests(unittest.TestCase):
         for data in ({'card0': card, 'card1': card}, {'card0': {}}, {'card0': 'bad'},
                      {'card0': dict(card, **{'Card Series': 'N/A'})}):
             with self.subTest(data=data), \
-                 patch.object(settings, 'run_rocm_smi_json', return_value=data), \
+                 patch_family(LMSTUDIO_SETTINGS_FAMILY, 'run_rocm_smi_json', return_value=data), \
                  patch.object(settings.subprocess, 'run') as run:
                 self.assertIsNone(settings.get_local_vram_bytes())
                 self.assertEqual((None, None), settings.get_gpu_name_and_backend())
@@ -55,7 +57,7 @@ class LocalGpuSelectionTests(unittest.TestCase):
     def test_multi_gpu_profile_keeps_existing_reserve_and_conservative_settings(self):
         result = subprocess.CompletedProcess([], 0,
             'Small card, 8192, 4096\nLarge card, 49152, 1000\n', '')
-        with patch.object(settings, 'run_rocm_smi_json', return_value=None), \
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'run_rocm_smi_json', return_value=None), \
              patch.object(settings.subprocess, 'run', return_value=result):
             chosen = settings.get_safe_local_settings('qwen/qwen3-14b', False)
         self.assertEqual(settings.IDEAL_SETTINGS, {k: chosen[k] for k in settings.IDEAL_SETTINGS})

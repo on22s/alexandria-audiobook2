@@ -1,0 +1,15 @@
+# Only common nouns. A general word followed by (s) also matches function calls.
+extends: existence
+message: "Replace '%s' with a singular or plural noun."
+level: error
+nonword: true
+ignorecase: true
+tokens:
+  - |-
+    (?x:
+      (?<![\w./-]) (?<!\b(?:def|function|return|call)\s+)
+      (?:user|file|book|page|line|item|chapter|character|voice|speaker|folder|
+         project|track|setting|field|option|request|result|word|chunk|sample|
+         clip|document|task|message|argument)
+      \(s\)(?!\w)
+    )

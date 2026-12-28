@@ -16,6 +16,7 @@ from routers import system
 import julie_config_secrets
 import julie_config_validation
 import julie_gpu_stats
+from tests.lmstudio_settings_family import LMSTUDIO_SETTINGS_FAMILY
 from tests.refactor_patch_helpers import patch_family
 import lmstudio_settings as settings
 
@@ -23,6 +24,8 @@ if os.environ.get('SETTINGS_SOURCE'):
     spec = importlib.util.spec_from_file_location('settings_before', os.environ['SETTINGS_SOURCE'])
     settings = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(settings)
+# SETTINGS_SOURCE can name an older single-file module, so keep `settings` first.
+SETTINGS_FAMILY = (settings, *LMSTUDIO_SETTINGS_FAMILY)
 
 BASE = 'http://127.0.0.1:8111/v1'
 
@@ -55,10 +58,10 @@ class LocalPollCacheTests(unittest.TestCase):
              patch.object(settings, 'get_llama_cpp_status', return_value=None) as props, \
              patch.object(settings, 'get_lmstudio_endpoint_status', return_value={'available': True}), \
              patch.object(settings, 'get_lmstudio_management_binding', return_value=(True, 8111, 'fixture')), \
-             patch.object(settings, 'find_lms_binary', return_value='fixture-lms'), \
+             patch_family(SETTINGS_FAMILY, 'find_lms_binary', return_value='fixture-lms'), \
              patch.object(settings.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=json.dumps(payload))) as cli, \
-             patch.object(settings, 'get_local_vram_bytes', return_value=(64 * 1024**3, 9 * 1024**3)) as vram, \
-             patch.object(settings, '_parse_lms_ps_output', wraps=settings._parse_lms_ps_output) as parse, \
+             patch_family(SETTINGS_FAMILY, 'get_local_vram_bytes', return_value=(64 * 1024**3, 9 * 1024**3)) as vram, \
+             patch_family(SETTINGS_FAMILY, '_parse_lms_ps_output', wraps=settings._parse_lms_ps_output) as parse, \
              TestClient(app) as client:
             first = client.get('/api/lmstudio/status');second = client.get('/api/lmstudio/status')
         self.assertEqual(200, first.status_code)
@@ -243,7 +246,7 @@ class LocalPollCacheTests(unittest.TestCase):
                 settings.invalidate_remote_status_cache()
                 settings.save_remote_status_cache(('remote-host', 'model'), {'remote': True})
                 with patch.object(settings, 'get_llama_cpp_status', return_value={'loaded': True}):poll()
-                with patch.object(settings, 'find_lms_binary', return_value='fixture-lms'), \
+                with patch_family(SETTINGS_FAMILY, 'find_lms_binary', return_value='fixture-lms'), \
                      patch.object(settings.subprocess, 'run', side_effect=[SimpleNamespace(returncode=0), outcome]):
                     if isinstance(outcome, ValueError):
                         with self.assertRaises(ValueError):settings.apply_lmstudio_settings('model', ideal=False)

@@ -239,6 +239,96 @@ class ChosenVoiceTests(unittest.TestCase):
                     later = saved[target]["versions"]["later"]
                     self.assertEqual((None, "Aiden"), (later.get("alias_of"), later["voice"]))
 
+    @example(1, 0, "Alice", "alias_of", False)
+    @example(2, 2, " AL ", "alias", True)
+    @example(3, 1, "Alice", "alias_of", True)
+    @given(st.integers(1, 12), st.integers(0, 5), st.sampled_from(["Alice", " AL "]),
+           st.sampled_from(["alias_of", "alias"]), st.booleans())
+    def test_a_join_breaks_only_the_circular_version_link(self, change, hops, target, field, borrowed):
+        base = {"alias_of": "Reader"} if borrowed else self.RYAN
+        links = {}
+        for i in range(hops):
+            links[f"Link{i}"] = {field: target}
+            target = f"Link{i}"
+        solo = {"alias_of": "Other"}
+        group = {"type": "ensemble", "members": ["Reader", "Other"], "alias_of": ""}
+        points = [{"from_index": change + i, "version_id": key}
+                  for i, key in enumerate(("old", "solo", "group"))]
+        al = {**base, "versions": {"old": {field: target, "label": "Old"}, "solo": solo, "group": group},
+              "version_timeline": points}
+        cards = {" AL ": al, **links, "Reader": self.RYAN, "Other": self.SERENA,
+                 "Unjoined": {**self.RYAN, "versions": {"old": {"alias_of": "Alice"}}}}
+        before = copy.deepcopy(cards)
+        saved = self.join(cards)
+        self.assertEqual(before, cards)
+        self.assertEqual(cards["Unjoined"], saved["Unjoined"])
+        self.assertEqual(points, saved["Alice"]["version_timeline"])
+        versions = saved["Alice"]["versions"]
+        if borrowed and field == "alias":
+            # The inherited alias_of masks the legacy link, even if its target moves.
+            self.assertEqual("Reader", get_voice_alias(get_voice_config_for_version(saved["Alice"], "old")))
+            self.assertEqual({"alias": "Alice" if target == " AL " else target, "label": "Old"}, versions["old"])
+        else:
+            self.assertEqual({"label": "Old"}, versions["old"])
+        self.assertEqual((solo, group), (versions["solo"], versions["group"]))
+        for line, expected in ((0, "Ryan"), (change, "Ryan"), (change + 1, "Serena")):
+            key, active, _ = get_chunk_render_voice_selection(saved, "Alice", {}, line)
+            self.assertEqual(expected, active[key]["voice"])
+        key, active, _ = get_chunk_render_voice_selection(saved, "Alice", {}, change + 2)
+        self.assertEqual(group["members"], resolve_flat_ensemble_members(active, active[key]))
+
+    def test_a_join_prefers_a_voice_independent_of_every_saved_change(self):
+        for link in ({"alias_of": "Alice"}, {"type": "ensemble", "members": ["Alice", "Bob"]}):
+            with self.subTest(link=link):
+                cards = {"Alice": self.UNSET, "Al": {"alias_of": "Reader"},
+                         "Reader": {**self.RYAN, "versions": {"archive": link}},
+                         "Ally": self.SERENA, "Bob": self.RYAN}
+                saved = self.join(cards, {"Al": "Alice", "Ally": "Alice"})
+                self.assertEqual("Serena", saved["Alice"]["voice"])
+                self.assertEqual(cards["Reader"], saved["Reader"])
+                # Saved links name exact keys, even when that spelling is missing.
+                cards["Reader"]["versions"]["archive"] = {"alias_of": " ALICE "}
+                saved = self.join(cards, {"Al": "Alice", "Ally": "Alice"})
+                self.assertEqual("Reader", get_voice_alias(saved["Alice"]))
+
+    def test_a_version_chain_uses_the_changes_that_play_together(self):
+        points = [{"from_index": 1, "version_id": "old"}]
+        al = {**self.RYAN, "versions": {"old": {"alias_of": "Reader"}}, "version_timeline": points}
+        for target in ("Alice", "Al", "Reader"):
+            with self.subTest(target=target):
+                reader = {**self.SERENA, "versions": {"old": {"alias_of": target}}, "version_timeline": points}
+                saved = self.join({"Al": al, "Reader": reader})
+                self.assertEqual(reader, saved["Reader"])
+                self.assertIsNone(get_voice_alias(saved["Alice"]["versions"]["old"]))
+                key, active, _ = get_chunk_render_voice_selection(saved, "Alice", {}, 1)
+                self.assertEqual("Ryan", active[key]["voice"])
+
+        # Reader stops borrowing Alice just as Alice starts borrowing Reader.
+        reader = {"alias_of": "Alice", "versions": {"old": {**self.SERENA, "alias_of": ""}},
+                  "version_timeline": points}
+        saved = self.join({"Al": al, "Reader": reader})
+        self.assertEqual(al, saved["Alice"])
+        key, active, _ = get_chunk_render_voice_selection(saved, "Alice", {}, 1)
+        self.assertEqual("Serena", active[key]["voice"])
+
+        # Simultaneous joins must see the same loop, whichever name is visited first.
+        bob = {**self.SERENA, "versions": {"old": {"alias_of": "Alice"}}, "version_timeline": points}
+        saved = self.join({"Al": al, "Bob": bob}, {"Al": "Alice", "Bob": "Reader"})
+        for name, expected in (("Alice", "Ryan"), ("Reader", "Serena")):
+            self.assertIsNone(get_voice_alias(saved[name]["versions"]["old"]))
+            key, active, _ = get_chunk_render_voice_selection(saved, name, {}, 1)
+            self.assertEqual(expected, active[key]["voice"])
+
+    def test_a_damaged_preset_cannot_hide_a_separate_loop(self):
+        bad = {"version_timeline": [{"from_index": -1, "version_id": "bad"}]}
+        versions = {"broken": {"alias_of": "Damaged"}, "old": {"alias_of": "Alice", "voice": "Vivian"}}
+        al = {**self.RYAN, "versions": versions}
+        saved = self.join({"Al": al, "Damaged": bad})
+        self.assertEqual({"broken": versions["broken"], "old": {"voice": "Vivian"}}, saved["Alice"]["versions"])
+        self.assertEqual(bad, saved["Damaged"])
+        saved = self.join({"Al": {**al, **bad}, "Damaged": bad})
+        self.assertEqual(versions, saved["Alice"]["versions"])
+
     def test_a_working_part_of_a_borrowed_timeline_stays_with_the_old_spelling(self):
         cards = {"Al": self.SERENA, "Mr. Snow": {"alias_of": "Reader"},
                  "Reader": {**self.SERENA, "versions": {"late": {"alias_of": "Missing"}},

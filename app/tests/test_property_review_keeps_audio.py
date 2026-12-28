@@ -244,6 +244,62 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
         starts = [self.engine.get_requests(manager, voices, [{"speaker": name, "text": "Probe.", "uid": "probe"}])[0] for name in NAMES]
         return self.engine.get_requests(manager, voices, rows), dict(zip(NAMES, starts, strict=True))
 
+    def test_a_join_with_no_previous_card_still_speaks_after_the_change(self):
+        point = {"from_index": 1, "from_uid": "@1", "version_id": "old"}
+        al = {**RYAN, "versions": {"old": {"alias_of": "Alice"}}, "version_timeline": [point]}
+        saved, _ = review_script._remapped_voice_config({"Al": al}, {"Al": "Alice"})
+        rows = [{"speaker": "Alice", "text": f"Line {i}.", "uid": f"@{i}"} for i in range(5)]
+        with tempfile.TemporaryDirectory() as folder:
+            manager = ProjectManager(folder)
+            expected = self.engine.get_requests(manager, {"Alice": RYAN}, rows)
+            self.assertNotIn(REFUSED, expected)
+            self.assertEqual(expected, self.engine.get_requests(manager, resolve_timeline_anchors(saved, rows), rows))
+        self.assertEqual([point], saved["Alice"]["version_timeline"])
+        self.assertIsNone(tts.get_voice_alias(saved["Alice"]["versions"]["old"]))
+
+    def test_a_review_join_keeps_delivery_versions_out_of_the_saved_card(self):
+        from delivery_clips import is_delivery_version_id
+
+        anchor = 2
+        source_version = {"alias_of": "Reader", "label": "Old"}
+        source = {
+            **CLONE,
+            "versions": {"old": source_version},
+            "version_timeline": [{"from_index": anchor, "version_id": "old"}],
+            "delivery_clips": {"whisper": {
+                "ref_audio": "designed_voices/whisper.wav", "ref_text": "Whisper.",
+                "for_ref_audio": CLONE["ref_audio"], "sha256": "a" * 64,
+            }},
+        }
+        reader = {**SERENA, "versions": {"old": {"alias_of": "Alice"}},
+                  "version_timeline": [{"from_index": anchor, "version_id": "old"}]}
+        before = [
+            {"speaker": name, "text": f"Line {i}.", "instruct": ""}
+            for i, name in enumerate(("Al", SEPARATOR, "Al", SEPARATOR, "Al"))
+        ]
+        after = [{**row, "speaker": "Alice"} if row["speaker"] == "Al" else row for row in before]
+        for clip_line in (0, anchor):
+            with self.subTest(clip_line=clip_line), tempfile.TemporaryDirectory() as folder, patch.object(os, "fsync"):
+                root = Path(folder)
+                cards = {"Al": copy.deepcopy(source), "Reader": copy.deepcopy(reader), SEPARATOR: RYAN}
+                cards["Al"]["delivery_lines"] = [{"from_index": clip_line, "clip": "whisper"}]
+                manager, script = self.write_book(root, before, cards, None)
+                binding.publish_controlled_script_edit(
+                    folder, script.read_bytes(), json.dumps(after).encode(),
+                    voice_config_path=manager.voice_config_path, voice_mapping={"Al": "Alice"},
+                    remap_voice_config=review_script._remapped_voice_config)
+                saved = json.loads(Path(manager.voice_config_path).read_text())
+                card = saved["Alice"]
+                self.assertFalse(any(is_delivery_version_id(key) for key in card["versions"]))
+                self.assertEqual({"old": {"label": "Old"}}, card["versions"])
+                self.assertEqual(cards["Al"]["version_timeline"], card["version_timeline"])
+                self.assertEqual(cards["Al"]["delivery_lines"], card["delivery_lines"])
+                rows = manager.load_chunks()
+                requests, _ = self.get_requests(manager, saved, rows)
+                self.assertNotIn(REFUSED, requests)
+                self.assertIn("whisper.wav", repr(requests[clip_line]))
+                self.assertIn("a.wav", repr(requests[anchor if clip_line == 0 else 0]))
+
     # The bug that this feature repairs: one voice, stored in two forms.
     @example(get_example({"Al": VOICES[4]}))
     # Five faults of the first version. 1: the card is linked to the joined name, as the Voices page saves it.
@@ -272,6 +328,14 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
     @example(get_example({"Alice": dict(UNSET), "Al": dict(CLONE)}))
     @example(get_example({"Alice": {"description": "A note."}, "Al": dict(CLONE)}))
     @example(get_example({"Carol": {"type": "ensemble", "members": ["Bob", "Al", "Bob"]}}))
+    # #4248: Al borrows Alice on later lines. Ally supplies an independent voice.
+    @example(([
+        ("Alice", f"The train number {i} came.", "", "keep") for i in range(5)
+    ], {"Al": "Alice", "Ally": "Alice"}, {
+        "Alice": UNSET, "Ally": SERENA, "Bob": RYAN, "Carol": RYAN, "Dora": RYAN,
+        "Al": {**RYAN, "versions": {"old": {"alias_of": "Alice"}},
+               "version_timeline": [{"from_index": 1, "from_uid": "@1", "version_id": "old"}]},
+    }, None))
     @given(get_book())
     def test_a_join_keeps_chosen_voices_and_the_audio_of_every_line_that_sounds_the_same(self, book):
         lines, mapping, cards, scope = copy.deepcopy(book)

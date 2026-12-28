@@ -5,9 +5,18 @@ the substring traps a careless matcher falls into ("female" contains "male",
 "manly" contains "man", "her" inside "other"), so the rules must not regress to
 substring matching.
 """
+import importlib
+import importlib.util
+import re
+import sys
 import unittest
+from unittest.mock import patch
 
+from hypothesis import example, given, strategies as st
+
+import casting_tags
 from casting_tags import TEXTURE_VOCAB, TONE_VOCAB, get_age_tags, get_gender_tag, get_voice_tags
+from tests import hypothesis_profile  # noqa: F401 (registers the shared profile)
 
 ABEL = ("ABEL CARNEDAS should sound like: Young male; Bright, animated, cheerful delivery shifting quickly to "
         "flustered realization; Young male voice; Calm and slightly dry tone; Perplexed when dealing with reckless "
@@ -68,6 +77,44 @@ class CastingTagTests(unittest.TestCase):
         self.assertEqual(61, len(TEXTURE_VOCAB))
         self.assertEqual(len(TONE_VOCAB), len(set(TONE_VOCAB)))
         self.assertEqual(len(TEXTURE_VOCAB), len(set(TEXTURE_VOCAB)))
+
+    def test_overlaps_repeats_and_terms_in_both_vocabularies(self):
+        with patch.object(casting_tags, '_scan_regex', wraps=casting_tags._scan_regex) as fallback:
+            tags = get_voice_tags('LOW voice; sharp heavy voice, singing voice. Natural_audiobook/voice! '
+                                  'Melodious whispering. Heavy, low, sharp. 3calm warm2 soft-spoken.')
+        self.assertEqual(importlib.util.find_spec('ahocorasick') is None, fallback.called)
+        self.assertEqual(['sharp', 'singing', 'melodious', 'whispering', 'soft-spoken'], tags['tones'])
+        self.assertEqual(['low', 'low voice', 'sharp', 'heavy', 'heavy voice', 'singing voice',
+                          'natural', 'natural audiobook voice', 'melodious', 'whispering'], tags['textures'])
+
+    def test_lazy_startup_and_cached_fallback_without_ahocorasick(self):
+        with patch.dict(sys.modules):
+            sys.modules.pop('casting_tags', None)
+            sys.modules.pop('ahocorasick', None)
+            with patch.object(re, 'compile', wraps=re.compile) as compile_pattern:
+                fresh = importlib.import_module('casting_tags')
+            compile_pattern.assert_not_called()
+            self.assertNotIn('ahocorasick', sys.modules)
+            self.assertEqual(0, fresh._matchers.cache_info().currsize)
+            sys.modules['ahocorasick'] = None
+            tags = fresh.get_voice_tags('LOW voice and sharp. Low-pitched, sharp.')
+            self.assertEqual(['sharp'], tags['tones'])
+            self.assertEqual(['low', 'low voice', 'sharp', 'low-pitched'], tags['textures'])
+            self.assertIsNone(fresh._get_automaton())
+            self.assertEqual(2, fresh._matchers.cache_info().currsize)
+            self.assertEqual(tags, fresh.get_voice_tags('LOW voice and sharp. Low-pitched, sharp.'))
+            self.assertEqual(2, fresh._matchers.cache_info().hits)
+
+    @given(st.lists(st.tuples(
+        st.sampled_from(TONE_VOCAB + TEXTURE_VOCAB + ('CALM', 'Low VOICE')),
+        st.sampled_from(('', ' ', '-', '/', '4', 'x', '_', '\n', 'É', '—')),
+    ).map(''.join), max_size=20).map(''.join))
+    @example(' '.join(TONE_VOCAB + TEXTURE_VOCAB))
+    @example('warm2éLOW—voice_calm sharp/low voice! warm calm-soft low')
+    def test_matches_the_original_regexes(self, description):
+        with patch.object(casting_tags, '_get_automaton', return_value=None):
+            expected = get_voice_tags(description)
+        self.assertEqual(expected, get_voice_tags(description))
 
 
 if __name__ == '__main__':

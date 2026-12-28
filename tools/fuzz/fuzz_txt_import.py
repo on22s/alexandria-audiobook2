@@ -34,7 +34,10 @@ with atheris.instrument_imports(include=TXT_INSTRUMENT_MODULES):
     from three_pass_generate import prepare_source_text
 
 
-_ALLOWED_ENCODINGS = frozenset({"utf-8", "cp1252", "utf-8/replace"})
+_UNICODE_ENCODINGS = {"utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "utf-32"}
+_ALLOWED_ENCODINGS = _UNICODE_ENCODINGS | {name + "/replace" for name in _UNICODE_ENCODINGS} | {
+    "cp1252", "cp1251", "koi8_r", "cp932", "euc_jp", "gb18030", "big5",
+}
 _INVISIBLE_CHARS = ("\u200b", "\u200c", "\u200d", "\ufeff", "\u00a0", "\u202f", "\u2009")
 _EXPECTED_PREPARE_REFUSAL_SUBSTRINGS = (
     "replacement-character density",
@@ -75,6 +78,8 @@ def test_one_input(data: bytes) -> None:
     decoded, encoding = get_decoded_source_text(data)
     if encoding not in _ALLOWED_ENCODINGS or not isinstance(decoded, str):
         raise AssertionError(f"unexpected decode result: encoding={encoding!r}")
+    if encoding.endswith("/replace") and "\ufffd" not in decoded:
+        raise AssertionError("lossy decode hid the replacement character")
 
     lf_text = get_normalized_source_newlines(decoded)
     if "\r" in lf_text:

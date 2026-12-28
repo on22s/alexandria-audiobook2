@@ -255,8 +255,9 @@ def _is_cast_group_alias(alias):
     return is_cast_alias_allowed(alias, "CHARACTER") and _is_cast_group_or_plural_label(alias)
 
 
-def _is_part_of_fuller_name_in_text(label, text):
-    """True when a cased single-word name appears inside a fuller personal name in ``text``."""
+@functools.lru_cache(maxsize=8192)
+def _is_part_of_fuller_name_in_text(label, text, *, other_than=(), min_others=1):
+    """True when a cased single-word name appears in enough fuller names outside the given forms."""
     from pass_quality import _has_cased_letter
     if not _has_cased_letter(label) or _is_full_name(label):
         return False
@@ -264,6 +265,7 @@ def _is_part_of_fuller_name_in_text(label, text):
     keys = [key for key in _get_words(label) if key]
     if len(keys) != 1:
         return False
+    known = {key for name in other_than for key in _get_words(name)}
     refused_pronouns = _get_promotion_refused_pronoun_keys()
     title_words = _GROUP_EXCLUDED_PERSONAL_TITLES | _NAME_START_WORDS
     is_noun_cap = _is_noun_capital_book(cleaned)
@@ -291,7 +293,8 @@ def _is_part_of_fuller_name_in_text(label, text):
             )
         return after_det[token_key]
 
-    titles_before = set()
+    titles_before = known & title_words
+    other_words = set()
     for pos in index.get(keys[0], ()):
         _, start, end = tokens[pos]
         if not cleaned[start:start + 1].isupper():
@@ -301,10 +304,13 @@ def _is_part_of_fuller_name_in_text(label, text):
             gap = cleaned[end:next_start]
             is_name_gap = (bool(gap) and all(ch in " \t\u00a0" for ch in gap)) or gap in ("-", "\u2010", "\u2011")
             if (is_name_gap and cleaned[next_start:next_start + 1].isupper()
+                    and next_key not in known
                     and next_key not in refused_pronouns
                     and next_key not in _DESCRIPTION_START_WORDS
                     and not (is_noun_cap and follows_description_start_word(next_key))):
-                return True
+                other_words.add(next_key)
+                if len(other_words) >= min_others:
+                    return True
         if pos > 0:
             prev_key, prev_start, prev_end = tokens[pos - 1]
             gap = cleaned[prev_end:start]
@@ -314,6 +320,7 @@ def _is_part_of_fuller_name_in_text(label, text):
                 and all(ch in " \t\u00a0" for ch in gap[1:])
             )
             if (prev_key not in _DESCRIPTION_START_WORDS
+                    and prev_key not in known
                     and prev_key not in refused_pronouns
                     and (is_plain_gap or is_dotted_title_gap)
                     and cleaned[prev_start:prev_start + 1].isupper()):
@@ -323,7 +330,9 @@ def _is_part_of_fuller_name_in_text(label, text):
                         return True
                 elif (_is_single_word_attested_by_mid_sentence_capital(cleaned, [(prev_start, prev_end)])
                       or has_mid_sentence_capital(prev_key)):
-                    return True
+                    other_words.add(prev_key)
+                    if len(other_words) >= min_others:
+                        return True
     return False
 
 
@@ -692,3 +701,18 @@ def _get_label_kind(label, text):
     if first in _DESCRIPTION_START_WORDS and (first == "l" or label[1:2] not in ("'", "\u2019")):      # l'Abbé, but O'Brien
         return None
     return "name" if style == "name" or others and first in _NAME_START_WORDS else None
+
+
+def _is_isolated_description_alias(label, text):
+    """True when ``label`` is clearly a description or title, never an unclear personal name."""
+    from pass_quality import _has_cased_letter
+    kind = _get_label_kind(label, text)
+    if kind in ("name", "closed"):
+        return False
+    if kind == "words":
+        return True
+    if not _has_cased_letter(label):
+        return bool(_UNCASED_DESCRIPTION_RE.search(label) or _UNCASED_POSSESSIVE_RE.search(label))
+    words = _get_words(label)       # A book writes the Captain, but Le Blanc. A label with only capitals can be a name.
+    return len(words) >= 2 and words[0] in _DESCRIPTION_START_WORDS and (
+        words[0] == "l" or label[1:2] not in ("'", "\u2019")) and _get_label_style(label, text) != "name"

@@ -10,6 +10,7 @@ from scene_breaks import is_scene_break_ornament
 from source_normalization import map_recorded_source_normalizations
 
 from norn_epub_xml_safety import XHTML_NS
+from nanahoshi_alignment_text_match import get_indel
 
 from norn_epub_structure import (
     _XHTML_BODY_EXCLUDE,
@@ -227,32 +228,11 @@ _ALIGNMENT_EXACT_MAX_DENSITY = 48
 _ALIGNMENT_SAMPLE_BUDGET = 120
 
 
-def _sample_alignment_windows(words, limit, windows=4):
-    """Return evenly spaced contiguous windows summing to at most ``limit`` words."""
-    if len(words) <= limit:
-        return [words]
-    if limit <= windows:
-        return [words[:limit]]
-    result = []
-    span = len(words)
-    base, extra = divmod(limit, windows)
-    for idx in range(windows):
-        size = base + (1 if idx < extra else 0)
-        if not size:
-            continue
-        start = 0 if windows == 1 else (span - size) * idx // (windows - 1)
-        result.append(words[start:start + size])
-    return result
-
-
 def get_word_alignment_score(source_words, script_words):
-    """Simple ratio via difflib; high only when texts genuinely agree.
+    """Score a refused match. Exact word coverage alone admits a mapping.
 
-    Uses exact ``SequenceMatcher(..., autojunk=False)`` for normal book
-    paragraphs. When heavy token repetition or huge inputs would trigger
-    ``difflib``'s cubic blowup (#3763), scores proportional contiguous windows
-    independently (avoiding artificial seam matches) so refusal hints finish
-    in milliseconds.
+    Count the longest common subsequence even in repetitive chapters. Keep
+    the #3763 work limits for larger inputs and for the stdlib fallback.
     """
     import difflib
     from collections import Counter
@@ -263,37 +243,48 @@ def get_word_alignment_score(source_words, script_words):
         return 0.0
     if source_words == script_words:
         return 1.0
-    source_counts = Counter(source_words)
-    script_counts = Counter(script_words)
-    pairs = sum(count * script_counts[word]
-                for word, count in source_counts.items()
-                if word in script_counts)
-    if not pairs:
-        return 0.0
     total = len(source_words) + len(script_words)
-    max_len = max(len(source_words), len(script_words))
-    if (total <= _ALIGNMENT_EXACT_MAX_WORDS
-            and pairs <= _ALIGNMENT_EXACT_MAX_PAIRS
-            and pairs <= _ALIGNMENT_EXACT_MAX_DENSITY * max_len):
-        return difflib.SequenceMatcher(
-            None, source_words, script_words, autojunk=False).ratio()
-    limit_a = min(
-        len(source_words),
-        max(1, round(_ALIGNMENT_SAMPLE_BUDGET * len(source_words) / total)),
-    )
-    limit_b = min(len(script_words), max(1, _ALIGNMENT_SAMPLE_BUDGET - limit_a))
-    windows_a = _sample_alignment_windows(source_words, limit_a)
-    windows_b = _sample_alignment_windows(script_words, limit_b, windows=len(windows_a))
-    if len(windows_a) != len(windows_b):
-        windows_a = [source_words[:limit_a]]
-        windows_b = [script_words[:limit_b]]
+    if total <= _ALIGNMENT_EXACT_MAX_WORDS:
+        indel = get_indel()
+        matched = None
+        if indel is not None:
+            # Divide twice the match count directly to keep difflib's rounding.
+            matched = indel.similarity(source_words, script_words)
+            # With a pure insertion into repeated prose the greedy matcher
+            # can anchor a later copy. Keep that established hint when the
+            # original work budget permits it.
+            if matched < 2 * min(len(source_words), len(script_words)):
+                return matched / total
+        script_counts = Counter(script_words)
+        pairs = sum(count * script_counts[word] for word, count in Counter(source_words).items())
+        if not pairs:
+            return 0.0
+        if matched is not None and pairs == matched // 2:
+            return matched / total  # no competing positions
+        if (pairs <= _ALIGNMENT_EXACT_MAX_PAIRS
+                and pairs <= _ALIGNMENT_EXACT_MAX_DENSITY * max(len(source_words), len(script_words))):
+            return difflib.SequenceMatcher(None, source_words, script_words, autojunk=False).ratio()
+        if matched is not None:
+            return matched / total
+
+    # Only oversized inputs or a missing accelerator need the bounded
+    # estimate. Compare each pair separately so no match crosses a seam.
+    a = min(len(source_words), max(1, round(_ALIGNMENT_SAMPLE_BUDGET * len(source_words) / total)))
+    b = min(len(script_words), max(1, _ALIGNMENT_SAMPLE_BUDGET - a))
+    windows = 1 if min(a, b) <= 4 or a == len(source_words) or b == len(script_words) else 4
+
+    def window(words, limit, index):
+        width, extra = divmod(limit, windows)
+        width += index < extra
+        start = (len(words) - width) * index // max(1, windows - 1)
+        return words[start:start + width]
+
     matched = 0
-    sampled_total = 0
-    for win_a, win_b in zip(windows_a, windows_b, strict=True):
-        sampled_total += len(win_a) + len(win_b)
-        matcher = difflib.SequenceMatcher(None, win_a, win_b, autojunk=False)
+    for i in range(windows):
+        matcher = difflib.SequenceMatcher(
+            None, window(source_words, a, i), window(script_words, b, i), autojunk=False)
         matched += sum(block.size for block in matcher.get_matching_blocks())
-    return (2.0 * matched / sampled_total) if sampled_total else 0.0
+    return 2.0 * matched / (a + b)
 
 
 def _get_span_group(segment_words, first, script_words, cursor, *, carried=None,

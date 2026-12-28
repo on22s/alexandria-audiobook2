@@ -1,8 +1,8 @@
 """Compound source-scope publication with one bounded persistent exact undo."""
-from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
+from chunk_json import decode_script_json, encode_compact_json as _encode
+from json_depth import loads_bounded
 import base64
 import hashlib
-import json
 from pathlib import Path
 from book_state_transaction import apply_book_state_locked
 from project_scope_files import capture_scope_file, MAX_SCOPE_METADATA_BYTES
@@ -19,10 +19,6 @@ UNDO = '.project_scope_undo.json'
 LEGACY_FILES = ('state.json', 'annotated_script.json', 'voice_config.json', 'chunks.json',
                 'chunks.json.status.jsonl')
 FILES = (*LEGACY_FILES, BINDING_NAME)
-
-
-def _encode(value):
-    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf-8')
 
 
 def _digest(raw):
@@ -109,7 +105,7 @@ def apply_source_scope(root, start_entry, expected_revision):
         from project_scope_literal import verify_parent_scope_evidence
         from project_scope_source import get_scope_source_snapshot
         _source_file, prepared = get_scope_source_snapshot(loads_bounded(before['state.json']))
-        verify_parent_scope_evidence(prepared, loads_bounded(before['annotated_script.json'], max_depth=SCRIPT_MAX_JSON_DEPTH),
+        verify_parent_scope_evidence(prepared, decode_script_json(before['annotated_script.json']),
                                      prior_scope_cut,
                                      prepared_sha256=plan['source_file']['prepared_text_sha256'])
         if plan.get('scope_cut_evidence') is None:

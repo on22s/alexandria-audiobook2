@@ -9,6 +9,8 @@ from dialogue_spans import (
     BLANK_LINE as _BLANK_LINE,
     HORIZONTAL_SPACE as _HORIZONTAL_SPACE,
     PAIRED as _PAIRED,
+    _NON_WHITESPACE,
+    _PAIRED_MARK_RE,
     _is_closer_shaped as _is_straight_closer_shaped,
     classify_german_high_marks as _classify_german_high_marks,
     dash_line_opening_prefixes as _dash_openings,
@@ -22,6 +24,7 @@ from dialogue_spans import (
     is_inch_mark as _is_inch_mark,
     is_measurement_continuation as _is_measurement_continuation,
     is_number_char as _is_number_char,
+    is_quote_reporting_tag as _is_quote_reporting_tag,
     is_speech_opener_shaped as _is_straight_opener_shaped,
     iter_dash_lines as _iter_dash_lines,
 )
@@ -32,6 +35,7 @@ from roxy_quote_vocabulary import (
     _AUTO_CONTEXT,
     _AUTO_HINT_LATER_SPEECH_VERB,
     _AUTO_NEIGHBOUR,
+    _AUTO_WRITTEN_VETO,
     _CJK_LETTER,
     _CURLY_AND_JAPANESE_CLOSE,
     _DEFER_UNMARKED_QUOTE_PARAGRAPHS,
@@ -51,13 +55,15 @@ from roxy_quote_vocabulary import (
     _SENTENCE_END,
     _SIGN_BEHIND_CLOSER,
     _SINGLE_LINE_BREAK,
+    _SINGLE_QUOTE_MARKS,
     _SINGLE_QUOTE_OPEN_CLOSE,
     _STRAIGHT_SINGLE_ELISION,
     _TRAILING_PAUSE_HALF,
 )
-from roxy_quote_marks import _contains_paired_quote, _iter_single_quote_paragraph_ends
+from roxy_quote_marks import _contains_paired_quote, _is_single_quote_opener, _iter_single_quote_paragraph_ends
 from roxy_auto_quote_roles import (
     AutoQuoteRoleAbstention,
+    _AUTO_CLAUSE_STOP,
     _AUTO_REPORTING_CLAUSES,
     _get_grounded_auto_quote_role,
     _is_auto_reporting_subject,
@@ -125,16 +131,19 @@ from roxy_single_quote_spans import (
     get_unambiguous_single_quoted_speech_spans,
     is_paragraph_final_closer,
     is_paragraph_initial_opener,
+    is_speech_shaped_single_span,
 )
 
 _CURLY_AND_JAPANESE_OPEN = set(QUOTE_MARKS) - {'"', '＂', '«', '»'}
+_SPACED_ELLIPSIS = lazy_compile(rf"\.[{_HORIZONTAL_SPACE}]+\.[{_HORIZONTAL_SPACE}]+\.")
 
 
 def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, mixed_siblings=True,
                                 unverified_continuation=False, initial_outer_opener=None, unmarked_start=False,
                                 auto_quote_roles=True, previous_tail="", next_head="", enclosing_speech=None,
                                 carried_cut_word_roles=False, single_turns=None, closes_later=True,
-                                earlier_reading=True, is_copy=False, before_post_carry=False):
+                                earlier_reading=True, is_copy=False, before_post_carry=False,
+                                straight_close_ahead=False):
     """Split source into narrator/spoken regions using outer quote boundaries.
 
     Curly quotes may be nested. Some source dialogue also uses an inner opening
@@ -153,7 +162,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                    mixed_siblings=mixed_siblings, previous_tail=previous_tail, next_head=next_head,
                    unmarked_start=unmarked_start, enclosing_speech=bool(enclosing_speech),
                    carried_cut_word_roles=carried_cut_word_roles, single_turns=single_turns,
-                   closes_later=closes_later, earlier_reading=earlier_reading, is_copy=is_copy)
+                   closes_later=closes_later, earlier_reading=earlier_reading, is_copy=is_copy,
+                   straight_close_ahead=straight_close_ahead)
     if before_post_carry:
         context["before_post_carry"] = True
     cut_prefix = cut_leading = ""
@@ -511,6 +521,109 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         end = paragraph_end_after(index + 1)
         at = bisect.bisect_right(positions, index)
         return [pos for pos in positions[at:at + count] if pos < end]
+
+    deferred_reopening = False
+
+    def defer_paragraph_role(index, end, *, keep_open=False):
+        nonlocal deferred_reopening
+        # Only the unmarked words can take either role. An independent
+        # turn or its tag must still pass the ordinary quote checks.
+        if single_openers and any(at in single_openers for at in range(index + 1, end)):
+            return False
+        for found in _PAIRED_MARK_RE.finditer(text, index + 1, end):
+            if not _is_inch_mark(text, found.start(), found[0]):
+                return False
+            # At depth one the walk would consume the inch mark as a closer.
+            keep_open = False
+        if not keep_open:
+            # A saved run could have kept this paragraph in the carried
+            # speech. Only the checkpoint reader asks for that older split.
+            deferred_reopening = True
+            if before_post_carry:
+                return True
+        unverified_quote_ranges.append((index + 1, end))
+        reply_ranges.append((index + 1, end, False))
+        return keep_open
+
+    def check_straight_reopening(index, mark):
+        if not _is_paragraph_continuation_opener(text, index):
+            return False
+        if outer_opener is not None or initial_outer_opener not in (None, mark):
+            return True
+        # A cut can put the carried closer at the start of the chunk (#4329).
+        after_mark = text[index + 1:index + 3]
+        if (after_mark[:1] in (",", ".")
+                and (len(after_mark) == 1 or after_mark[1].isspace())):
+            if _SPACED_ELLIPSIS.match(text, index + 1) is None:
+                return False
+            end = paragraph_end_after(index + 1)
+            if _get_straight_term_close(text, index, end) is not None:
+                return True
+            # A later opener cannot prove that this paragraph is speech.
+            if end == len(text) and not allow_open_end:
+                return False
+            # Keep the depth for a closer beyond a cut. With another
+            # opener, only the fallback for an unfinished clause stays open.
+            if end == len(text):
+                tail = mark + next_head
+                blank = _BLANK_LINE.search(tail)
+                if (straight_close_ahead
+                        or _get_straight_term_close(tail, 0, blank.start() if blank else len(tail)) is not None):
+                    return defer_paragraph_role(index, end, keep_open=True)
+                following = _NON_WHITESPACE.search(next_head)
+            else:
+                following = _NON_WHITESPACE.search(text, end)
+            reopen = following is not None and following[0] == mark and not _QUOTED_CLAUSE_END.search(previous_tail)
+            return defer_paragraph_role(index, end, keep_open=reopen)
+        if _is_straight_opener_shaped(text, index):
+            return True
+        end = paragraph_end_after(index + 1)
+        body = text[index + 1:end].strip()
+        if body[:1] in _SINGLE_QUOTE_MARKS:
+            # A hair space can join closing marks too. A third opening mark or
+            # the inner double closer needs the ordinary paired-mark checks.
+            if (after_mark == "\u200a" + body[0]
+                    and (body[0] != "’" or body[1:2].isalnum())
+                    and not body.startswith("\u200a" + mark, 1)
+                    and mark + "\u200a’" not in body
+                    and mark + "\u200a'" not in body):
+                return True
+            # Only a settled turn at the very start can be the nested speech.
+            # A leading apostrophe or a quoted label can follow a real closer.
+            turns = []
+            if body[0] in _SINGLE_QUOTE_OPEN_CLOSE and _is_single_quote_opener(body, 0):
+                turns = _get_single_turns([body])
+            if turns and turns[0][0] == 0 and turns[0][1] is not None:
+                _, close, _, sure = turns[0]
+                if sure and _get_straight_term_close(text, index, end) is not None:
+                    return True
+                # A new turn can follow a label, even a punctuated one.
+                # Only the clause beside the quotation describes it.
+                tail = body[close + 1:close + 1 + _AUTO_BOUND_CONTEXT]
+                clause = _AUTO_CLAUSE_STOP.split(tail, maxsplit=1)[0]
+                speech = is_speech_shaped_single_span(body, (0, 1, close, close)) or _is_quote_reporting_tag(tail)
+                if sure and speech and not _AUTO_WRITTEN_VETO.search(clause):
+                    after = _NON_WHITESPACE.search(text, end) if end < len(text) else _NON_WHITESPACE.search(next_head)
+                    if (after and after[0] == mark) or (end == len(text) and straight_close_ahead):
+                        return True
+        # In a spaced pair like " Bonjour " the next mark has inner padding
+        # too. Leave later pairs intact if they already balance without this mark.
+        following = [at for at in range(index + 1, end) if text[at] == mark and not _is_inch_mark(text, at, mark)]
+        if not following and body:
+            # A padded dialogue can reopen in consecutive paragraphs before
+            # its final closer. Require a padded opener on both sides.
+            left = previous_tail.lstrip()[:2]
+            right = (text[end:] if end < len(text) else next_head).lstrip()[:2]
+            if right.startswith(mark) and right[1:].isspace():
+                if left.startswith(mark) and left[1:].isspace():
+                    return not (body[0].islower() and _QUOTED_CLAUSE_END.search(previous_tail)
+                                and _is_quote_reporting_tag(body, inside_speech=True))
+                if (at := previous_tail.rfind(mark)) >= 0 and previous_tail[at + 1:at + 2].isspace():
+                    return defer_paragraph_role(index, end)
+        if len(following) % 2 == 0 or not text[following[0] - 1].isspace():
+            return False
+        after = following[0] + 1
+        return after == len(text) or not text[after].isalnum() or _CJK_LETTER.match(text, after) is not None
 
     def is_settling_closer(index, mark):
         # Inside the chunk the walk already knows which marks only close.
@@ -1208,7 +1321,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if depth == 0 and _is_metadata_paragraph(current):
                 saw_quote = True
                 continue
-            if depth and _is_paragraph_continuation_opener(text, index):
+            if depth and check_straight_reopening(index, char):
                 if depth == 1 and outer_continuations is not None:
                     outer_continuations.append(index)
                 saw_quote = True
@@ -1531,6 +1644,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     if outer_closers:
         result["outer_quote_closers"] = outer_closers
     reads_post_carry = not earlier_reading and not before_post_carry
+    if deferred_reopening:
+        if before_post_carry:
+            # Compare the saved roles too, including any later turn and tag.
+            result["check_cut_word_roles"] = True
+        elif reads_post_carry:
+            result["reads_post_carry"] = True
     if reads_post_carry and auto_quote_roles is False:
         if "carried_speech_restart" in result:
             result["reads_post_carry"] = True
@@ -1650,10 +1769,12 @@ def _get_post_carry_reading(text, analysis, carried_until, reopenings, auto_quot
         # -1 is the existing cut opener. A paragraph that repeats the
         # opening mark has a real opener in this chunk instead (#3215).
         start = len(text) - len(text.lstrip())
+        bare_closer = start == carried_until and opener in _SELF_PAIRED and text[start] == opener
         if not (start < carried_until and text[start] == opener):
             start = -1
-        if not any(char.isalnum() for char in text[start + 1:carried_until]):
-            # A paused quotation has no words to settle; keep its own reading.
+        if not bare_closer and not any(char.isalnum() for char in text[start + 1:carried_until]):
+            # Keep a pause's own reading. A bare closer ends the previous
+            # chunk's speech without a pause or a spoken row here (#4329).
             return analysis
         prefix = [(start, carried_until, "SPOKEN")]
     if not restart and not any(a >= boundary for a, _, _ in analysis["outer_quote_pairs"]):

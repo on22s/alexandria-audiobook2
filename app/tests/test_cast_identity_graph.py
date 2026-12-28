@@ -572,6 +572,337 @@ class RefusedNameTests(unittest.TestCase):
 
 
 class PartsTests(unittest.TestCase):
+    def test_the_book_can_show_a_second_hart_before_his_first_row(self):
+        text = ENGLISH + "Clara Hart watched as Toby Hart, the guard, unlocked the gate. "
+        first = [("CLARA HART", ["HART"])]
+        for names, status in ((["HART"], "refused"), (["HART", "CLARA HART"], "completed")):
+            with self.subTest(names=names):
+                reply = [("HART", [GUARD]), (GUARD, names)]
+                cast, _, _, report = build_parts([first, reply, [("TOBY HART", [])]], text)
+                self.assertEqual(status, report[1]["status"])
+                self.assertEqual(status == "completed", is_one_row(cast, "CLARA HART", GUARD))
+                self.assertIn(frozenset({"TOBY HART"}), get_groups(cast))
+
+        only_one = ENGLISH.replace("Toby Hart", "Toby Vane")
+        reply = [("HART", [GUARD]), (GUARD, ["HART"])]
+        cast, _, _, report = build_parts([first, reply], only_one)
+        self.assertEqual("completed", report[1]["status"])
+        self.assertTrue(is_one_row(cast, "CLARA HART", GUARD))
+
+        # A sentence-initial capital alone cannot prove a second first name. His later row can.
+        text = "Then Clara Hart spoke. Now Hart approached the guard. Toby Hart, the guard, spoke. "
+        cast, _, _, report = build_parts([first, reply, [("TOBY HART", [])]], text)
+        self.assertEqual(["completed"] * 3, [part["status"] for part in report])
+        self.assertEqual({frozenset({"CLARA HART", "HART"}), frozenset({"TOBY HART"}), frozenset({GUARD})},
+                         get_groups(cast))
+
+    def test_a_second_hart_does_not_cancel_a_direct_claim_on_the_guard(self):
+        """HART [THE GUARD] and THE GUARD [HART] stop counting when Toby Hart appears. They don't say that the guard is not Clara."""
+        text = "Then Clara Hart spoke. Now Hart approached the guard. Toby Hart, the guard, spoke. "
+        first, repeated = [("CLARA HART", ["HART"])], [("HART", [GUARD]), (GUARD, ["HART"])]
+        for name, claim in itertools.product(("CLARA HART", "TOBY HART"), (True, False)):
+            direct = [(name, [GUARD]) if claim else (GUARD, [name])]
+            for later in ([[("TOBY HART", [])], direct], [direct, [("TOBY HART", [])]]):
+                with self.subTest(name=name, windows=later):
+                    cast, _, model, report = build_parts([first, repeated, *later], text)
+                    self.assertEqual(["completed"] * 4, [part["status"] for part in report])
+                    self.assertTrue(is_one_row(cast, name, GUARD))
+                    self.assertFalse(is_one_row(cast, "CLARA HART", "TOBY HART"))
+                    self.assertEqual([], model.two_people)
+
+    def test_a_surname_can_be_shared_if_its_owner_has_no_fuller_name(self):
+        """TOBY [HART] next to CLARA HART: HART alone doesn't say which of the two is the guard."""
+        both_in_text = write_text("Toby, Toby Hart, Clara Hart, Hart, the guard")
+        only_toby = write_text("Toby, Toby Hart, Hart, the guard")
+        only_clara = write_text("Toby, Clara Hart, Hart, the guard")
+        first, clara = ("TOBY", ["HART"]), ("CLARA HART", [])
+        repeated, named = [("HART", [GUARD]), (GUARD, ["HART"])], [("HART", [GUARD]), (GUARD, ["HART", "TOBY"])]
+        for text, windows, status, is_toby in (
+                (both_in_text, [[first, clara], repeated], "refused", False),
+                (both_in_text, [[first], [*repeated, clara]], "refused", False),
+                (both_in_text, [[first], repeated], "refused", False),
+                (only_clara, [[first], repeated, [clara]], "completed", False),
+                (both_in_text, [[first, clara], named], "completed", True),
+                (only_toby, [[first], repeated, [("TOBY HART", [])]], "completed", True)):
+            with self.subTest(windows=windows):
+                cast, _, _, report = build_parts(windows, text)
+                self.assertEqual(status, report[1]["status"])
+                self.assertEqual(is_toby, is_one_row(cast, "TOBY", GUARD))
+                self.assertFalse(is_one_row(cast, "CLARA HART", GUARD))
+
+    def test_which_labels_make_a_repeated_alias_unclear(self):
+        """Only another person's name can. A full name, a description and the person's own name in the other order can't."""
+        text = ENGLISH.replace("Toby Hart", "Toby Vane") + write_text("Miss Clara Hart, Nagy Anna, Nagy, the hart keeper")
+        for person, other, status in (
+                (("MABEL", ["CLARA HART"]), "MISS CLARA HART", "completed"), (("NAGY ANNA", ["NAGY"]), "TOBY", "completed"),
+                (("CLARA HART", ["HART"]), "THE HART KEEPER", "completed"), (("TOBY", ["HART"]), "THE HART KEEPER", "completed"),
+                (("TOBY", ["HART", "THE HART KEEPER"]), "MILES", "completed"),
+                (("TOBY", ["HART"]), "MISS CLARA HART", "refused")):
+            with self.subTest(person=person, other=other):
+                name, (alias, *_) = person
+                cast, _, _, report = build_parts([[person, (other, [])], [(alias, [GUARD]), (GUARD, [alias])]], text)
+                self.assertEqual(status, report[1]["status"])
+                self.assertEqual(status == "completed", is_one_row(cast, name, GUARD))
+
+    def test_another_row_can_still_prove_a_repeated_description(self):
+        """The pair alone doesn't let the guard bring MILES to MABEL. An own row for the guard and Mabel does, as before."""
+        first, repeated = [("MABEL", ["CLARA HART"])], [("CLARA HART", [GUARD]), (GUARD, ["CLARA HART"])]
+        for proof, is_one in (([], False), ([(GUARD, ["MABEL"])], True)):
+            with self.subTest(proof=proof):
+                cast, _, _, _ = build_parts([first, repeated, proof, [(GUARD, ["MILES", "MABEL"])]], ENGLISH)
+                self.assertEqual(is_one, is_one_row(cast, "MABEL", "MILES"))
+
+    def test_more_windows_do_not_read_the_book_again_for_one_surname(self):
+        text = ENGLISH.replace("Toby Hart", "Toby Vane")
+        def get_reads(descriptions):
+            paul_cast_names._is_part_of_fuller_name_in_text.cache_clear()
+            pairs = [[("HART", [label]), (label, ["HART"])] for label in descriptions]
+            before = paul_cast_names._is_part_of_fuller_name_in_text.cache_info().misses
+            cast, _, _, _ = build_parts([[("CLARA HART", ["HART"])], *pairs], text)
+            self.assertEqual({frozenset({"CLARA HART", "HART", *descriptions})}, get_groups(cast))
+            return paul_cast_names._is_part_of_fuller_name_in_text.cache_info().misses - before
+        self.assertEqual((1, 1), (get_reads([GUARD]), get_reads([GUARD, TALL, "THE OLD MAN", "THE FAT MAN", "THE OLD WOMAN"])))
+
+    def test_group_refusal_cannot_merge_an_unclear_common_word_or_rare_cjk_name(self):
+        first = [("MABEL", ["CLARA HART"])]
+        repeated = [("CLARA HART", [GUARD]), (GUARD, ["CLARA HART"])]
+        group = [(GUARD, ["TOBY", "THE SOLDIERS"])]
+        for alias, line in (
+                ("MILES", "They walked five miles. Ten miles later, Miles spoke. "),
+                ("ROSE", "She rose quickly and held a rose. Then Rose spoke. "),
+                ("ERNST", "Das war sehr ernst und blieb ernst. Dann sagte Ernst etwas. ")):
+            with self.subTest(alias=alias):
+                text = ENGLISH.replace("Now Miles spoke. ", "") + line
+                self.assertIsNone(paul_cast_names._get_label_kind(alias, text))
+                cast, _, _, report = build_parts([first, repeated, [*group, ("LOUIS", [alias]), ("NED", [])]], text)
+                self.assertEqual("refused", report[-1]["status"])
+                self.assertFalse(is_one_row(cast, "LOUIS", alias))
+                self.assertIn(frozenset({"NED"}), get_groups(cast))
+
+        extra = "太郎は言った。太郎は笑った。太郎は歩いた。太郎は答えた。太郎は叫んだ。白石は言った。"
+        pad = " " * len(extra)
+        cast, _, _, report = build_parts(
+            [first, repeated, [*group, ("太郎", ["白石"]), ("MILES\u00ad VANE", ["THE\u00ad CAPTAIN"])]],
+            [ENGLISH + pad, ENGLISH + pad, ENGLISH + extra])
+        self.assertEqual("refused", report[-1]["status"])
+        self.assertFalse(is_one_row(cast, "太郎", "白石"))
+        self.assertIn(frozenset({"MILES VANE", "THE CAPTAIN"}), get_groups(cast))
+        self.assertTrue(all("\u00ad" not in label for row in cast for label in (row["name"], *row["aliases"])))
+
+    def test_group_refusal_cannot_merge_a_name_that_starts_with_an_article(self):
+        """The book writes Le Blanc with two capitals, but the Captain with one. So LE BLANC can be another person's name."""
+        start = [[("MABEL", ["CLARA HART"])], [("CLARA HART", [GUARD]), (GUARD, ["CLARA HART"])]]
+        group = (GUARD, ["TOBY", "THE SOLDIERS"])
+        text = ENGLISH + write_text("Le Blanc, La Fleur")
+        for alias, is_kept in (("LE BLANC", False), ("LA FLEUR", False), ("THE CAPTAIN", True), (TALL, True)):
+            with self.subTest(alias=alias):
+                cast, _, _, report = build_parts([*start, [group, ("LOUIS", [alias]), ("NED", [])]], text)
+                self.assertEqual("refused", report[-1]["status"])
+                self.assertEqual(is_kept, is_one_row(cast, "LOUIS", alias))
+                self.assertIn(frozenset({"NED"}), get_groups(cast))
+
+    def test_a_contested_alias_leaves_the_other_names_of_the_row(self):
+        """THE GUARD [HART, MABEL] still says that the guard is Mabel after Toby claims HART too. The model can confirm it."""
+        text = ENGLISH.replace("Toby Hart", "Toby Vane")
+        first, contest = [("CLARA HART", ["HART", "MABEL"])], [("TOBY", ["HART"])]
+        people = [("CLARA HART", "HART", "MABEL", GUARD), ("TOBY",)]
+        for name, is_clara in ((None, False), ("MABEL", True), ("CLARA HART", True)):
+            with self.subTest(name=name):
+                repeated = [("HART", [GUARD]), (GUARD, ["HART", *filter(None, [name])])]
+                cast, _, model, report = build_parts([first, repeated, contest], text, people)
+                self.assertEqual(["completed"] * 3, [part["status"] for part in report])
+                self.assertEqual(is_clara, is_one_row(cast, "CLARA HART", GUARD))
+                self.assertFalse(is_one_row(cast, "TOBY", GUARD))
+                self.assertEqual([("CLARA HART", "TOBY")], model.two_people)
+
+    def test_titled_relatives_in_text_refuse_bare_surname(self):
+        for lead, extra, other in (
+                (("MR. HART", ["HART"]), "", "Mrs. Hart"),
+                (("CLARA HART", ["HART", "MISS HART"]), "Miss Hart, ", "Mrs. Hart"),
+                (("LORD HART", ["HART"]), "", "Lady Hart")):
+            with self.subTest(lead=lead, other=other):
+                text = write_text(f"{lead[0].title()}, {extra}{other}, Hart, the guard")
+                cast, _, _, report = build_parts([[lead], [("HART", [GUARD]), (GUARD, ["HART"])]], text)
+                self.assertEqual("refused", report[1]["status"])
+                self.assertFalse(is_one_row(cast, lead[0], GUARD))
+
+    def test_contested_repeated_alias_does_not_cancel_direct_evidence(self):
+        text = ENGLISH.replace("Toby Hart", "Toby Vane")
+        base_windows = [[("CLARA HART", ["HART"])], [("HART", [GUARD]), (GUARD, ["HART"])], [("TOBY", ["HART"])]]
+        for owner in ("CLARA HART", "TOBY"):
+            with self.subTest(owner=owner):
+                cast, _, model, report = build_parts([*base_windows, [(owner, [GUARD])]], text)
+                self.assertEqual(["completed"] * 4, [part["status"] for part in report])
+                self.assertTrue(is_one_row(cast, owner, GUARD))
+                self.assertEqual([("CLARA HART", "TOBY")], model.two_people)
+
+    def test_preview_handles_legacy_string_spellings_in_prior_persons(self):
+        alias, owner = get_key("CLARA HART"), get_key("MABEL")
+        prior = {
+            owner: (owner, frozenset({alias}), "MABEL"),
+            alias: (owner, frozenset({alias}), "MABEL"),
+        }
+        rows = [{"name": "CLARA HART", "aliases": [GUARD]}, {"name": GUARD, "aliases": ["CLARA HART"]}]
+        preview = paul_cast_parts._preview_cast_window(rows, ENGLISH, set(prior), prior, ())
+        self.assertIsNone(preview[3])
+
+    @given(order=st.permutations([0, 1, 2, 3]))
+    @example(order=[0, 1, 2, 3])
+    def test_group_refusal_keeps_only_isolated_names_in_the_partial_cast(self, order):
+        first = [("NED", ["THE FAT MAN", "EDWARD", "MILES"]), ("TOBY", [])]
+        repeated = [("EDWARD", [COOK, TALL]), (TALL, ["EDWARD", COOK])]
+        mixed = [(COOK, ["EDWARD", "THE FAT MAN", "THE SOLDIERS"]), ("EDWARD", ["THE FAT MAN", "LIONEL"]),
+                 (TALL, [COOK, "TOBY", "THE SOLDIERS"]), ("MILES VANE", ["THE CAPTAIN"])]
+        mixed = [mixed[i] for i in order]
+        cast, _, _, report = build_parts([first, repeated, mixed], ENGLISH)
+        self.assertEqual([("completed", 1), ("completed", 1), ("refused", cast_list.MAX_ATTEMPTS)],
+                         [(part["status"], part["attempts"]) for part in report])
+        self.assertIn(frozenset({"MILES VANE", "THE CAPTAIN"}), get_groups(cast))
+        self.assertIn(frozenset({"TOBY"}), get_groups(cast))
+        self.assertFalse({"LIONEL", "THE SOLDIERS"} & set().union(*get_groups(cast)))
+
+        for extra, later in (([("LOUIS", ["THE CAPTAIN"])], []), ([], [("LOUIS", ["THE CAPTAIN"])])):
+            cast, _, _, report = build_parts([first, repeated, mixed + extra, later], ENGLISH)
+            self.assertEqual("refused", report[2]["status"])
+            self.assertFalse(is_one_row(cast, "MILES VANE", "THE CAPTAIN"))
+
+    def test_only_a_steady_group_refusal_after_a_repeat_keeps_a_row(self):
+        class Attempts:
+            """The rows of one window, with another reply for each attempt."""
+            def __init__(self, *replies):
+                self.replies = iter(replies)
+            def __iter__(self):
+                return iter(next(self.replies))
+
+        start = [[("MABEL", ["CLARA HART"])], [("CLARA HART", [GUARD]), (GUARD, ["CLARA HART"])]]
+        group, miles = (GUARD, ["TOBY", "THE SOLDIERS"]), ("MILES VANE", ["THE CAPTAIN"])
+        steady = [group, miles]
+        dispute = [(GUARD, []), ("CLARA HART", [TALL]), (TALL, ["CLARA HART"]), ("LOUIS", ["CLARA HART"]), miles]
+        for name, window, is_kept in (
+                ("steady", Attempts(steady, steady, steady), True),
+                ("a reply that is no cast", Attempts(steady, [("", [])], steady), False),
+                ("another owner of the captain", Attempts(steady, steady, [group, ("MILES VANE", []), ("LOUIS", ["THE CAPTAIN"])]), False),
+                ("the row changes", Attempts([group, ("MILES VANE", ["THE CAPTAIN", "THE COLONEL"])], steady, steady), False),
+                ("rows trade a label", Attempts([group, ("MILES VANE", ["THE COLONEL"]), ("LOUIS", ["THE CAPTAIN"])],
+                                                [group, miles, ("LOUIS", ["THE COLONEL"])], [group, miles, ("LOUIS", ["THE COLONEL"])]), False),
+                ("no repeated description", [(TALL, ["TOBY", "THE SOLDIERS"]), miles], False),
+                ("a dispute, no group", dispute, False)):
+            with self.subTest(name):
+                cast, _, _, report = build_parts([*start, window], ENGLISH)
+                self.assertEqual(("refused", cast_list.MAX_ATTEMPTS), (report[2]["status"], report[2]["attempts"]))
+                self.assertEqual(is_kept, frozenset({"MILES VANE", "THE CAPTAIN"}) in get_groups(cast))
+                self.assertEqual(is_kept, "MILES VANE" in set().union(*get_groups(cast)))
+
+    def test_a_group_refusal_cannot_introduce_another_merge_or_an_unattested_label(self):
+        first = [("MABEL", ["CLARA HART"])]
+        repeated = [("CLARA HART", [GUARD]), (GUARD, ["CLARA HART"])]
+        group = [(GUARD, ["TOBY", "THE SOLDIERS"])]
+        for row in (("LOUIS", ["MILES"]), ("LOUIS", ["THE GUARDS"]), ("LOUIS", [CROWD]), ("LOUIS", ["HE"]),
+                    ("LOUIS", ["THE MISSING MAN"]), ("THE CAPTAIN", []), ("THE GUARDS", [])):
+            with self.subTest(row=row):
+                cast, _, _, report = build_parts([first, repeated, group + [row, ("NED", [])]], ENGLISH + write_text("He"))
+                self.assertEqual("refused", report[-1]["status"])
+                self.assertEqual({frozenset({"MABEL", "CLARA HART", GUARD}), frozenset({"NED"})}, get_groups(cast))
+
+    def test_a_repeated_description_cannot_silently_absorb_a_new_person(self):
+        windows = [[("MABEL", ["CLARA HART"])],
+                   [("CLARA HART", [GUARD]), (GUARD, ["CLARA HART"]), ("TOBY", [])],
+                   [(GUARD, ["MILES", "MABEL"])]]
+        cast, _, model, report = build_parts(windows, ENGLISH)
+        self.assertEqual(["completed"] * 3, [part["status"] for part in report])
+        self.assertEqual([("MABEL", "MILES")], model.two_people)
+        self.assertFalse(is_one_row(cast, "MABEL", "MILES"))
+        self.assertIn(frozenset({"MILES"}), get_groups(cast))
+        self.assertIn(frozenset({"TOBY"}), get_groups(cast))
+
+    def test_a_repeated_description_cannot_make_a_separate_name_movable(self):
+        windows = [[("MABEL", ["CLARA HART"]), (GUARD, [])],
+                   [("CLARA HART", [GUARD]), (GUARD, ["CLARA HART"]), ("TOBY", [])],
+                   [(GUARD, ["MILES"])], [("CLARA HART", ["MILES"])]]
+        cast, _, _, report = build_parts(windows, ENGLISH)
+        self.assertEqual(["completed"] * 4, [part["status"] for part in report])
+        self.assertFalse(is_one_row(cast, "MABEL", "MILES"))
+        self.assertIn(frozenset({"MILES", GUARD}), get_groups(cast))
+        self.assertIn(frozenset({"TOBY"}), get_groups(cast))
+
+    def test_repeated_shared_surname_cannot_assign_the_description(self):
+        text = ENGLISH + write_text("Nora") + "Clara Hart watched as Toby Hart, the guard, unlocked the gate. "
+        for already_known in (False, True):
+            with self.subTest(already_known=already_known):
+                first = [("CLARA HART", ["HART"])]
+                reply = [("HART", [GUARD]), (GUARD, ["HART"])]
+                (first if already_known else reply).append(("TOBY HART", []))
+                windows = [first, reply, [("TOBY HART", [GUARD]), ("NORA", [])]]
+                cast, _, _, report = build_parts(windows, text)
+                self.assertEqual(["completed", "refused", "completed"], [part["status"] for part in report])
+                self.assertEqual({frozenset(group) for group in (("CLARA HART", "HART"), ("TOBY HART", GUARD), ("NORA",))},
+                                 get_groups(cast))
+
+    def test_description_cannot_settle_a_dispute_over_an_alias(self):
+        """A second owner, an extra name or a group still needs clarification (#4364)."""
+        first = [("MABEL", ["CLARA HART"]), ("MILES", [TALL])]
+        for lead, aliases, others in (
+                ("MILES", ["CLARA HART"], []),
+                ("NED", ["CLARA HART"], []),
+                (TALL, ["CLARA HART"], []),
+                (CROWD, ["CLARA HART"], []),
+                ("THE GUARDS", ["CLARA HART"], []),
+                (GUARD, ["CLARA HART", "MILES"], []),
+                (GUARD, ["CLARA HART", "NED"], []),
+                (GUARD, ["CLARA HART"], [("MILES", ["CLARA HART"])]),
+                (GUARD, ["CLARA HART"], [("MILES", [GUARD])]),
+                (GUARD, ["CLARA HART"], [(GUARD, ["MILES"])]),
+                (GUARD, ["CLARA HART"], [("MABEL", [])])):
+            reply = [("CLARA HART", [lead]), (lead, aliases), *others]
+            with self.subTest(reply=reply):
+                cast, _, _, report = build_parts([first, reply], ENGLISH)
+                self.assertEqual("refused", report[-1]["status"])
+                self.assertEqual(cast_list.MAX_ATTEMPTS, report[-1]["attempts"])
+                self.assertEqual({frozenset(row) for row in (("MABEL", "CLARA HART"), ("MILES", TALL))}, get_groups(cast))
+
+    def test_only_attested_labels_join_the_known_alias(self):
+        windows = [[("MABEL", ["CLARA HART"])],
+                   [("CLARA HART", [GUARD, "GHOST"]), (GUARD, ["CLARA HART", "UNSEEN"]), ("TOBY", [])]]
+        cast, dropped, _, report = build_parts(windows, [ENGLISH, ENGLISH.replace("Clara Hart", "Some woman")])
+        self.assertEqual(["completed", "completed"], [part["status"] for part in report])
+        self.assertEqual({frozenset({"MABEL", "CLARA HART", GUARD}), frozenset({"TOBY"})}, get_groups(cast))
+        self.assertEqual({("GHOST", "CLARA HART"), ("UNSEEN", GUARD)}, {drop[:2] for drop in dropped})
+
+    def test_a_later_claim_on_the_description_still_needs_an_answer(self):
+        windows = [[("MABEL", ["CLARA HART"])], [("CLARA HART", ["MABEL"]), (GUARD, ["CLARA HART"])],
+                   [("MILES", [GUARD])], [("CLARA HART", ["MILES"])]]
+        cast, dropped, model, report = build_parts(windows, ENGLISH)
+        self.assertEqual(["completed"] * 4, [part["status"] for part in report])
+        self.assertEqual([("MABEL", "MILES")], model.two_people)
+        self.assertEqual({frozenset({"MABEL", "CLARA HART"}), frozenset({GUARD}), frozenset({"MILES"})}, get_groups(cast))
+        self.assertIn(("CLARA HART", GUARD), {drop[:2] for drop in dropped})
+        self.assertNotIn((GUARD, "CLARA HART"), {drop[:2] for drop in dropped})
+
+    def test_repeated_alias_cannot_erase_an_earlier_dispute(self):
+        windows = [[("MABEL", ["CLARA HART"]), (GUARD, [])],
+                   [("CLARA HART", [GUARD]), (GUARD, ["CLARA HART"]), ("TOBY", [])]]
+        cast, _, _, report = build_parts(windows, ENGLISH)
+        self.assertEqual("completed", report[-1]["status"])
+        self.assertEqual({frozenset({"MABEL", "CLARA HART"}), frozenset({GUARD}), frozenset({"TOBY"})}, get_groups(cast))
+
+        alias, owner, guard = map(get_key, ("CLARA HART", "MABEL", GUARD))
+        prior = dict.fromkeys((alias, owner), (owner, frozenset({alias}), {"MABEL", "CLARA HART"}))
+        rows = [{"name": "CLARA HART", "aliases": [GUARD]}, {"name": GUARD, "aliases": ["CLARA HART"]}]
+        for contested, retry in (({guard}, set()), (set(), {alias})):
+            with self.subTest(contested=contested, retry=retry):
+                preview = paul_cast_parts._preview_cast_window(rows, ENGLISH, set(prior), prior, contested, retry_disputes=retry)
+                self.assertEqual(paul_cast_parsing._AMBIGUOUS_ROW_OWNER_REASON, preview[3])
+                self.assertIn(alias, preview[4])
+
+    def test_a_repeated_alias_does_not_authorize_another_name_or_a_group_owner(self):
+        for lead, extra in (("MABEL", ["MILES"]), ("THE GUARDS", [])):
+            with self.subTest(lead=lead):
+                first = [(lead, ["CLARA HART"])]
+                reply = [("CLARA HART", [GUARD, *extra]), (GUARD, ["CLARA HART"])]
+                cast, _, _, report = build_parts([first, reply], ENGLISH)
+                self.assertEqual("refused", report[-1]["status"])
+                self.assertEqual([{"name": lead, "aliases": ["CLARA HART"]}], cast)
+
     def test_each_case_of_the_issues(self):
         for case, (text, windows, people, rows, questions) in PARTS.items():
             with self.subTest(case=case):
@@ -765,6 +1096,19 @@ people_strategy = st.lists(st.integers(0, 3), min_size=len(NAMES + OTHERS), max_
 
 class CastPropertyTests(unittest.TestCase):
     """Random replies. Each example is a case that failed in an earlier version."""
+
+    @given(first=st.sampled_from([TALL, "MABEL"]), description=st.sampled_from([GUARD, "THE OLD MAN", "THE FAT MAN"]),
+           echo=st.booleans(), owner=st.booleans(), order=st.permutations([0, 1, 2]))
+    @example(first=TALL, description="THE OLD MAN", echo=True, owner=False, order=[0, 1, 2])
+    def test_a_description_repeating_a_known_alias_keeps_the_window(self, first, description, echo, owner, order):
+        """#4364: two rows about Clara are one claim. Toby still gets his own voice."""
+        prior = [(first, ["MABEL", "CLARA HART"] if first == TALL else ["CLARA HART"])]
+        reply = [(COOK, ["TOBY"]), ("CLARA HART", [description if echo else "MABEL"]),
+                 (description, ["MABEL", "CLARA HART"] if owner else ["CLARA HART"])]
+        cast, dropped, model, report = build_parts([prior, [reply[i] for i in order]], ENGLISH)
+        self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+        self.assertEqual({frozenset({first, "MABEL", "CLARA HART", description}), frozenset({"TOBY"})}, get_groups(cast))
+        self.assertEqual(([], []), (model.questions, dropped))
 
     @given(windows=windows_strategy, people=st.just([]) | people_strategy, clear=st.booleans())
     @example(windows=[[("MILES", [GUARD])], [(GUARD, ["TOBY"]), (TALL, ["TOBY"])]], people=[["TOBY"], ["MILES"]], clear=True)

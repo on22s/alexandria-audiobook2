@@ -12,6 +12,7 @@ from collections import Counter
 
 from audio_validation import _count_speech_units
 from linia_align_core import DOTTED_TITLE_PREFIXES
+from linia_sentence_boundaries import _get_sentence_starter, split_sentences
 from utils import get_unsafe_text_controls
 
 
@@ -108,6 +109,8 @@ _LINE = r"(?>\r\n|[\r\n\u2028\u2029])"
 _SPACES = r"[^\S\r\n\u2028\u2029]*+"
 _LABEL = r"(?:[^\W\d][\w.'’-]*+|\p{Lu}[\w.'’-]*+(?:[ \t][\w.'’-]++)?[ \t]\p{Lu}[\w.'’-]*+)[ \t]*[:：](?!//)"
 _TRANSCRIPT = r"\s*(?:\[[^\]\r\n]*\]\s*)?@?[^\W\d][\w.'’-]*+(?:[ \t][\w.'’-]++){0,2}[ \t]*[:：](?!//)"
+_TERMINAL_I = (r"(?<=(?:\b(?:than|said|[Nn]or|am|was|do|did|would)"
+               r'''|(?:[,!?]["'”’]|["'”’],)\h+thought)\h+I)''')
 _ARROW = r"(?:\p{Block=Arrows}|[-=]>|>>>)"
 _EMOJI = r"(?![°©®™])\p{So}|\d\uFE0F"
 # A run of quotes or markers directly before a letter opens the next sentence.
@@ -121,11 +124,12 @@ _NO_SPACE = (r"(?=[\p{Lu}\p{Lt}\p{Lo}]|\d++\p{Lo}|[\"'*_~]++[\p{Lu}\p{Lo}]"
 _SAMPLE_TOKEN = rf"""(?x)
     (?<![{_LINK_OPENERS}])[{_LINK_OPENERS}]*+(?P<link>(?i:https?://|www\.)[^\s<>]*+)
   | (?P<title>(?<![\w.])(?i:{_SAMPLE_TITLES})\.\s++(?:\p{{L}}\.\s*+)*+[\p{{Lu}}\p{{Lo}}]\p{{L}}*+)
-  | (?P<saint>(?<![\w.])St\.(?=\s+\p{{Lu}}))
+  | (?P<street>(?<=\w\h+[\p{{Lu}}\d][\w'’-]*\h+)St\.(?=\s+\p{{Lu}}))
   | (?P<abbreviation>(?<![\w.])(?:etc\.|(?:\p{{L}}\.){{2,}}+)(?=\s+\p{{Ll}}))
   | (?P<box>[\[【［](?:[^\[\]【】［］\r\n]++|[\[【［][^\[\]【】［］\r\n]*+[\]】］])*+[\]】］])
   | (?P<gap>\u2029|{_LINE}(?={_SPACES}(?:{_LINE}|[@\[【［])))
   | (?P<turn>{_LINE}(?={_SPACES}{_LABEL}))
+  | (?P<pause>(?<![.…])(?:…++|\.{{3,}}+)(?=\s*+[\p{{Ll}}\p{{Pd}}]))
   | (?P<stop>(?=[\p{{STerm}}…;\u037e])(?<![\p{{STerm}}…]\p{{M}}*+)
       (?:[\p{{STerm}}…]\p{{M}}*+(?=[\p{{STerm}}…]))*+(?:
         (?![.!?])\p{{STerm}}{_CLOSERS}
@@ -206,6 +210,26 @@ def _get_trimmed_sample(text, ends, cut):
     return text[:ends[index]]
 
 
+def _is_terminal_sample_pronoun(text, start, end):
+    import regex
+
+    if not regex.match(_TERMINAL_I, text, pos=start):
+        return False
+    # A second initial or a compound surname can still belong to the name.
+    if starter := _get_sentence_starter(text, end):
+        return not regex.match(r"(?<=\b[A-Z])\.|[-‐‑]\p{L}", text, pos=starter.end())
+    # A punctuated quotation can open the next sentence. A quoted nickname
+    # can follow an initial, so require punctuation at the first quote close.
+    opening = regex.match(r'''\s+(["'“‘])(?=\p{Lu})''', text, pos=end)
+    if not opening:
+        return False
+    closer = _LINK_WRAPPER_CLOSE.get(opening[1], opening[1])
+    following = text[opening.end():opening.end() + DESIGN_TEXT_MAX_CHARS]
+    closer_pattern = regex.escape(closer) + (r"(?!\p{L})" if closer in "'’" else "")
+    close = regex.search(closer_pattern, following)
+    return close is not None and following[close.start() - 1] in ".!?…,"
+
+
 def get_bounded_sample(text, max_chars, latest_boundary=False, *, sentence_limit=None):
     """Cut at the first sentence end, or the last one that fits when requested.
 
@@ -220,13 +244,17 @@ def get_bounded_sample(text, max_chars, latest_boundary=False, *, sentence_limit
     cap = ends[-1]
     if len(text) <= max_chars:
         return _get_trimmed_sample(text, ends, cap)
-    chosen = saint = whole = pos = 0
+    if not cap:
+        return ""
+    chosen = street = whole = pos = 0
+    prose_ends = None
+    joins = {}
     split = None  # The token that the limit falls in, when it has to stay whole.
-    # A stop right at the limit ends the sample, whatever follows it.
-    at_limit = cap == (sentence_limit or max_chars) and text[cap - 1] in ".!?" and not text[cap].isdigit()
+    at_character_limit = cap == (sentence_limit or max_chars)
+    at_limit = at_character_limit and text[cap - 1] in ".!?" and not text[cap].isdigit()
     while (latest_boundary or not chosen) and (match := regex.search(_SAMPLE_TOKEN, text, pos=pos)):
         kind, start, end = match.lastgroup, match.start(), match.end()
-        if start > cap or start == cap and kind not in ("gap", "turn"):
+        if start > cap or start == cap and kind not in ("gap", "turn", "pause"):
             break
         if kind == "link":
             end = _get_link_end(text, match, cap)
@@ -240,25 +268,58 @@ def get_bounded_sample(text, max_chars, latest_boundary=False, *, sentence_limit
         if kind in ("link", "title"):
             whole = end
             at_limit = at_limit and match.end() <= cap
-        elif kind == "saint" and end <= cap:  # The text cannot tell a street from a saint, so both can end here.
+        elif kind == "street" and end <= cap:
             if latest_boundary:
                 chosen = end
-            saint = saint or end  # The first sentence waits for a clear end.
-        elif kind == "stop" or (
-                kind == "box" and regex.match(_ROW_END, text, pos=end) and not regex.match(_TIMESTAMP, text, pos=start)):
-            chosen = min(end, cap)
+            street = street or end  # The first sentence waits for a clear end.
+        elif kind in ("pause", "stop") and end > cap:
+            # Previews keep a second sentence up to the exact character limit
+            # (#4312). A shorter spoken budget can use the previous sentence.
+            final_quote = cap == len(text) - 1 and text[cap] in "\"'”’"
+            if kind == "stop" and at_character_limit and (chosen or final_quote):
+                return _get_trimmed_sample(text, ends, cap)
+            return _get_trimmed_sample(text, ends, chosen or start)
+        elif kind == "pause":
+            joins[end] = start
+        elif kind == "stop":
+            if match[0] == "." and start != whole and text[end].isspace():
+                # Linia needs the next word for terminal uses of "etc." and "U.S.".
+                if prose_ends is None:
+                    prose_ends = {right for _, right in split_sentences(text[:cap + 32], accept_ambiguous_starts=True)}
+                if end not in prose_ends and not _is_terminal_sample_pronoun(text, start, end):
+                    joins[end] = None
+                    continue
+            chosen = end
+        elif kind == "box" and regex.match(_ROW_END, text, pos=end) and not regex.match(_TIMESTAMP, text, pos=start):
+            chosen = end
         elif kind == "gap" or kind == "turn" and regex.match(_TRANSCRIPT, text):
             chosen = start
     if at_limit and pos < cap and (latest_boundary or not chosen):
         chosen = cap
+    if chosen := chosen or street:
+        return _get_trimmed_sample(text, ends, ends[bisect_left(ends, chosen)])
     cut = cap
-    if chosen := chosen or saint:
-        cut = ends[bisect_left(ends, chosen)]
-    elif split and (split.lastgroup == "link" or regex.search(r"\w", text[:split.start()])):
+    if split and (split.lastgroup == "link" or regex.search(r"\w", text[:split.start()])):
         cut = split.start() if regex.search(r"\w", text[:split.start()]) else 0
+    elif (pause := joins.get(cap)) is not None:
+        cut = pause
     elif not text[cap - 1].isspace() and not is_unspaced_char(text[cap - 1]):
         words = text[:cap].rsplit(None, 1)
         cut = max(len(words[0]) if len(words) == 2 else 0, whole) or cap
+        if cut in joins and text[cap].isspace() and cap not in joins:
+            cut = cap  # The word after the abbreviation fits exactly.
+    # A word wrap can land on the pause or initials we skipped. Keep the
+    # word before a pause, but back over consecutive initials together.
+    if joins:
+        for word in regex.finditer(r"(?r)\S++", text, endpos=cut):
+            if word.end() not in joins:
+                break
+            if (pause := joins[word.end()]) is not None:
+                cut = pause
+                break
+            if not word.start():
+                break
+            cut = word.start()
     return _get_trimmed_sample(text, ends, cut)
 
 

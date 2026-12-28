@@ -2,10 +2,11 @@
 import json
 import sys
 import time
+import unicodedata
 import unittest
 from unittest.mock import patch
 
-from hypothesis import assume, example, given, strategies as st
+from hypothesis import assume, example, given, settings, strategies as st
 
 import speech_verification_compare as comparison_module
 from speech_verification_compare import (get_speech_comparison, get_material_regions,
@@ -2200,11 +2201,19 @@ class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
     @example(mark='|')
     @example(mark='؟')
     @example(mark='।')
+    @example(mark='⫝̸')
+    @example(mark='⫝')
     def test_unapproved_spaced_punctuation_breaks_a_reading(self,mark):
         gap=f'five million {mark} British pounds'
         self.assertTrue(comparison_module._has_reading_break(gap,0,len(gap)))
         expected='The guide collected '+gap+' before leaving the shop.'
-        result=get_speech_comparison(expected,'The guide collected £five million before leaving the shop.')
+        heard='The guide collected £five million before leaving the shop.'
+        # NFC splits U+2ADC into a symbol (U+2ADD) and a combining stroke (U+0338).
+        if any(unicodedata.combining(ch) for ch in unicodedata.normalize('NFC',mark)):
+            with self.assertRaisesRegex(SpeechComparisonUnavailable, '^unsupported_combining_notation$'):
+                get_speech_comparison(expected,heard)
+            return
+        result=get_speech_comparison(expected,heard)
         self.assertEqual(['delete'],[r['kind'] for r in get_corroborated_regions(result,result)])
 
     @given(dash=st.sampled_from(('–','―','‒','‐','‑','-','--','---','|',
@@ -2360,7 +2369,7 @@ class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
         configured=hypothesis_profile.given_test_settings(sys.modules[__name__])
         self.assertTrue(configured)
         for name, active in configured.items():
-            self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
+            self.assertIs(settings.default, active, name)
 
     @given(left=st.text(alphabet='abcdefghij',min_size=2,max_size=5),
            right=st.text(alphabet='abcdefghij',min_size=2,max_size=5))

@@ -63,6 +63,9 @@ tools/api_fuzz/run.sh --commit <pr-head> --changed-against <base> --out /var/tmp
 tools/api_fuzz/run.sh --commit origin/main --out /var/tmp/aa2-apifuzz-out.main
 ```
 
+`api_fuzz.py` is the command line. Its code is in the `hitogami_*.py` modules beside it, and
+its docstring says what each one holds.
+
 What `run.sh` does:
 
 1. Adds a scratch detached worktree of the commit under `/var/tmp/aa2-apifuzz-scratch.*`.
@@ -321,7 +324,7 @@ and the stack in `guard.jsonl`:
   task claims, the LLM client, the TTS engine, and the app's subprocess and ssh helpers.
 
 `ENTRY_POINTS` in `guard/apifuzz_guard.py` is the one table of dangerous entry points.
-`api_fuzz.py` builds `RISKY_CALLS` from it (`APP_ENTRY_POINTS` names plus
+`hitogami_routes.py` builds `RISKY_CALLS` from it (`APP_ENTRY_POINTS` names plus
 `PATTERN_ENTRY_POINTS` regexes), and the self-test fails if the scan or the guard names
 a rule or an entry point the table does not. Two rules have no scan pattern
 (`GUARD_ONLY_RULES`): `write`, because every route writes files, and `ctypes`, because
@@ -334,8 +337,9 @@ to read its version (`STARTUP_SUBPROCESS_ALLOW`), and `ctypes` loads (libraries 
 their C parts on import). Everything else is refused at startup too.
 
 Any refusal makes the run exit 2 with `unsafe route reached <what>: <route>`. That is a
-tool error, not an app finding: add the route to `EXCLUDED_ROUTES` in `api_fuzz.py` and
-run again. The run also exits 2 if the guard did not record that it was installed.
+tool error, not an app finding: add the route to `EXCLUDED_ROUTES` in
+`hitogami_routes.py` and run again. The run also exits 2 if the guard did not record that
+it was installed.
 
 Limits. Each of these is bounded by the sandbox: whatever the code then does, it
 cannot write outside `work/`, reach the network or another process, or outlive the run.

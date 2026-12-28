@@ -23,6 +23,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 import lmstudio_settings as ls
+from tests.lmstudio_settings_family import LMSTUDIO_SETTINGS_FAMILY
+from tests.llm_provider_family import LLM_PROVIDER_FAMILY
+from tests.refactor_patch_helpers import patch_family
 
 
 PROPS = {
@@ -62,7 +65,7 @@ class LlamaCppStatusTests(unittest.TestCase):
             ls._props_miss.clear()
 
     def _status(self, payload, model="qwen3-14b"):
-        with patch.object(ls, 'open_no_redirect', fake_props(payload)):
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'open_no_redirect', fake_props(payload)):
             return ls.get_llama_cpp_status("http://127.0.0.1:8090/v1", model)
 
     def test_a_loaded_model_is_reported_as_loaded(self):
@@ -77,7 +80,7 @@ class LlamaCppStatusTests(unittest.TestCase):
         def opener(request, timeout=None):
             seen.append((request.full_url, request.headers.get('Authorization')))
             return _Ctx(json.dumps(PROPS).encode())
-        with patch.object(ls, 'open_no_redirect', opener):
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'open_no_redirect', opener):
             status = ls.get_llama_cpp_status("http://127.0.0.1:8090/v1", "qwen3-14b",
                 api_key="sk-unused-fixture", authorization="Token configured-fixture")
             self.assertTrue(status["loaded"])
@@ -111,13 +114,13 @@ class LlamaCppStatusTests(unittest.TestCase):
         def counting(request, timeout=None):
             calls.append(request.full_url)
             raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
-        with patch.object(ls, 'open_no_redirect', counting):
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'open_no_redirect', counting):
             for _ in range(5):
                 self.assertIsNone(ls.get_llama_cpp_status("http://127.0.0.1:3001/v1", "m"))
         self.assertEqual(1, len(calls), calls)
 
     def test_a_remembered_miss_expires_and_a_real_server_is_seen_again(self):
-        with patch.object(ls, 'open_no_redirect', side_effect=urllib.error.HTTPError(
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'open_no_redirect', side_effect=urllib.error.HTTPError(
                 "http://127.0.0.1:8090/props", 404, "Not Found", {}, None)):
             self.assertIsNone(ls.get_llama_cpp_status("http://127.0.0.1:8090/v1", "qwen3-14b"))
         with ls._props_miss_lock:
@@ -154,7 +157,7 @@ class LlamaCppStatusTests(unittest.TestCase):
                 return super().read(size)
 
         response = Response(body)
-        with patch.object(ls, 'open_no_redirect', return_value=response):
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'open_no_redirect', return_value=response):
             status = ls.get_llama_cpp_status('http://fixture/v1', 'qwen3-14b')
         self.assertIsNone(status)
         self.assertEqual([limit + 1], sizes)
@@ -167,7 +170,7 @@ class LlamaCppStatusTests(unittest.TestCase):
         for length in (limit - 1, limit, limit + 1):
             with self.subTest(length=length):
                 response = _Ctx(document + b' ' * (length - len(document)))
-                with patch.object(ls, 'open_no_redirect', return_value=response):
+                with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'open_no_redirect', return_value=response):
                     status = ls.get_llama_cpp_status('http://fixture/v1', 'qwen3-14b')
                 if length <= limit:
                     self.assertTrue(status['loaded'])
@@ -178,7 +181,7 @@ class LlamaCppStatusTests(unittest.TestCase):
     def test_oversized_props_can_recover_without_poisoning_runtime_cache(self):
         document = json.dumps(PROPS).encode()
         replies = [_Ctx(document + b' ' * (1 << 20)), _Ctx(document)]
-        with patch.object(ls, 'open_no_redirect', side_effect=replies) as probe:
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'open_no_redirect', side_effect=replies) as probe:
             self.assertIsNone(ls.get_llama_cpp_status('http://fixture/v1', 'qwen3-14b'))
             self.assertTrue(ls.get_llama_cpp_status('http://fixture/v1', 'qwen3-14b')['loaded'])
         self.assertEqual(2, probe.call_count)
@@ -195,7 +198,7 @@ class LlamaCppStatusTests(unittest.TestCase):
             def probe(sent, timeout=None):
                 seen.append(sent.headers.get('Authorization'))
                 return _Ctx(json.dumps(PROPS).encode())
-            with patch.object(ls, 'open_no_redirect', probe):
+            with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'open_no_redirect', probe):
                 self.assertTrue(ls.get_llama_cpp_status(
                     'http://fixture/v1', 'qwen3-14b', authorization=effective)['loaded'])
         self.assertEqual(['env:opaque-secret-fixture'], seen)
@@ -206,7 +209,7 @@ class LlamaCppStatusTests(unittest.TestCase):
             seen.append(sent.headers.get('Authorization'))
             return _Ctx(json.dumps(PROPS).encode())
         with patch.dict(os.environ, {}, clear=True), \
-                patch.object(ls, 'open_no_redirect', probe):
+                patch_family(LMSTUDIO_SETTINGS_FAMILY, 'open_no_redirect', probe):
             status = ls.get_llama_cpp_status(
                 'http://fixture/v1', 'qwen3-14b', api_key='env:AA2_UNSET_FIXTURE')
             self.assertTrue(ls.get_llama_cpp_status(
@@ -240,7 +243,7 @@ class LlamaCppStatusTests(unittest.TestCase):
         def probe(sent, timeout=None):
             seen.append((sent.full_url, sent.headers.get('Authorization')))
             return _Ctx(json.dumps(PROPS).encode())
-        with patch.object(ls, 'open_no_redirect', probe):
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'open_no_redirect', probe):
             status = ls.get_llama_cpp_status(
                 'http://fixture/v1', 'qwen3-14b',
                 authorization='Token configured-fixture')
@@ -252,13 +255,13 @@ class LlamaCppStatusTests(unittest.TestCase):
         def refusing(sent, timeout=None):
             attempts.append(sent.full_url)
             raise urllib.error.HTTPError(sent.full_url, 404, 'Not Found', {}, None)
-        with patch.object(ls, 'open_no_redirect', refusing):
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'open_no_redirect', refusing):
             for _ in range(2):
                 self.assertIsNone(ls.get_llama_cpp_status(
                     'http://fixture/v1', 'm', authorization='Token first-fixture'))
         self.assertEqual(1, len(attempts),
                          'the same credential and origin must reuse the miss')
-        with patch.object(ls, 'open_no_redirect', return_value=_Ctx(json.dumps(PROPS).encode())):
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'open_no_redirect', return_value=_Ctx(json.dumps(PROPS).encode())):
             status = ls.get_llama_cpp_status(
                 'http://fixture/v1', 'qwen3-14b', authorization='Token second-fixture')
             self.assertTrue(status['loaded'])
@@ -278,7 +281,7 @@ class LlamaCppStatusTests(unittest.TestCase):
             self.assertIsNone(ls.get_llama_cpp_status(file_url, "qwen3-14b"))
             self.assertIsNone(ls.get_llama_cpp_status(localhost_file_url, "qwen3-14b"))
             self.assertIsNone(ls.get_llama_cpp_status(upper_file_url, "qwen3-14b"))
-            with patch.object(ls, "open_no_redirect",
+            with patch_family(LMSTUDIO_SETTINGS_FAMILY, "open_no_redirect",
                               side_effect=AssertionError("must not open file:// URL")):
                 self.assertIsNone(ls.get_llama_cpp_status(file_url, "qwen3-14b"))
                 self.assertIsNone(ls.get_llama_cpp_status(localhost_file_url, "qwen3-14b"))
@@ -329,9 +332,9 @@ class LlamaCppStatusTests(unittest.TestCase):
             " http://127.0.0.1:8080/v1",
             "http://127.0.0.1:8080/v1 ",
         )
-        with (patch.object(ls, "open_no_redirect") as opener,
-              patch("llm_provider.resolve_authorization_value",
-                    side_effect=AssertionError("must not resolve credentials for invalid URL"))):
+        with (patch_family(LMSTUDIO_SETTINGS_FAMILY, "open_no_redirect") as opener,
+              patch_family(LLM_PROVIDER_FAMILY, "resolve_authorization_value",
+                           side_effect=AssertionError("must not resolve credentials for invalid URL"))):
             for bad_url in invalid_urls:
                 with self.subTest(bad_url=bad_url):
                     self.assertIsNone(ls.get_llama_cpp_status(bad_url, "qwen3-14b", api_key="env:UNSET"))
@@ -358,7 +361,7 @@ class LlamaCppStatusTests(unittest.TestCase):
         for base_url, expected_url in cases:
             with self.subTest(base_url=base_url):
                 seen.clear()
-                with patch.object(ls, "open_no_redirect", opener):
+                with patch_family(LMSTUDIO_SETTINGS_FAMILY, "open_no_redirect", opener):
                     status = ls.get_llama_cpp_status(base_url, "qwen3-14b")
                 self.assertTrue(status["loaded"])
                 self.assertEqual([expected_url], seen)
@@ -367,7 +370,7 @@ class LlamaCppStatusTests(unittest.TestCase):
         def refusing(request, timeout=None):
             calls.append(request.full_url)
             raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
-        with patch.object(ls, "open_no_redirect", refusing):
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, "open_no_redirect", refusing):
             self.assertIsNone(ls.get_llama_cpp_status("HTTP://127.0.0.1:8099/v1", "m"))
             self.assertIsNone(ls.get_llama_cpp_status("http://127.0.0.1:8099/v1/", "m"))
         self.assertEqual(["http://127.0.0.1:8099/props"], calls)
@@ -424,7 +427,7 @@ class DispatchTests(unittest.TestCase):
 
     def test_llama_cpp_is_preferred_over_asking_lms(self):
         with patch.object(ls, "get_llama_cpp_status", return_value={"loaded": True}), \
-             patch.object(ls, "get_lmstudio_status") as lms:
+             patch_family(LMSTUDIO_SETTINGS_FAMILY, "get_lmstudio_status") as lms:
             out = ls.get_current_status("local", "http://127.0.0.1:8090/v1", "m")
         self.assertEqual({"loaded": True}, out)
         lms.assert_not_called()
@@ -434,14 +437,14 @@ class DispatchTests(unittest.TestCase):
         with patch.object(ls, "get_llama_cpp_status", return_value=None), \
              patch.object(ls, "get_lmstudio_endpoint_status", return_value={"runtime": "lmstudio"}), \
              patch.object(ls, "get_lmstudio_management_binding", return_value=(True, 1234, "verified")), \
-             patch.object(ls, "get_lmstudio_status", return_value=sentinel) as lms:
+             patch_family(LMSTUDIO_SETTINGS_FAMILY, "get_lmstudio_status", return_value=sentinel) as lms:
             out = ls.get_current_status("local", "http://127.0.0.1:1234/v1", "m")
         self.assertEqual(sentinel, {key: out[key] for key in sentinel})
         lms.assert_called_once()
 
     def test_a_remote_endpoint_is_untouched_by_this_change(self):
         sentinel = {"remote": True}
-        with patch.object(ls, "is_remote_llm", return_value=True), \
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, "is_remote_llm", return_value=True), \
              patch.object(ls, "get_lmstudio_endpoint_status", return_value={"runtime": "lmstudio"}), \
              patch.object(ls, "get_lmstudio_management_binding", return_value=(True, 1234, "verified")), \
              patch.object(ls, "get_remote_lmstudio_status", return_value=sentinel), \

@@ -6,7 +6,8 @@ generation route can use it without importing each other's heavier modules.
 """
 from pathlib import Path
 
-from script_recovery_facts import (get_saved_script_recovery_manifest, has_selected_source_checkpoint,
+from script_recovery_facts import (get_saved_script_recovery_manifest, get_saved_source_proof,
+                                   has_selected_source_checkpoint, three_pass_checkpoint_path,
                                    has_selected_source_state, is_checkpoint_from_different_source,
                                    three_pass_manifest_path)
 from json_metadata import safe_load_json
@@ -44,11 +45,15 @@ def _get_prepared_text_sha256(root):
     treating it as a different source.
     """
     try:
+        from generation_checkpoint_deltas import get_generation_checkpoint_snapshot
         from project_scope_source import get_scope_source_snapshot
         state = safe_load_json(str(Path(root) / 'state.json'), {})
         if not isinstance(state, dict):
             return None
-        snapshot, _prepared_text = get_scope_source_snapshot(state)
+        checkpoint, _ = get_generation_checkpoint_snapshot(
+            three_pass_checkpoint_path(str(Path(root) / SCRIPT_PATH_NAME)))
+        proof = get_saved_source_proof(state.get('script_generation_selection'), checkpoint=checkpoint)
+        snapshot, _prepared_text = get_scope_source_snapshot(state, recovery_proof=proof)
         digest = snapshot.get('prepared_text_sha256')
         return digest if isinstance(digest, str) else None
     except (OSError, ValueError, RecursionError, UnicodeError, TypeError):

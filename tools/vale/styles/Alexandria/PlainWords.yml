@@ -1,0 +1,8 @@
+extends: substitution
+message: "Use '%s' instead of '%s'."
+level: error
+ignorecase: true
+swap:
+  'utili[sz]ation': use
+  'prior to': before
+  'subsequent to': after

@@ -239,9 +239,9 @@ class RecoveryWithoutLabelsTests(FailedRunTestCase):
             joined = {"type": "NARRATOR", "text": " ".join(row["text"] for row in rows[:first])}
             for damage, changed, status in (
                     ("none", rows, 200),
-                    # Older builds joined rows across a quote mark (#2773).
-                    ("settled rows joined", [joined, *rows[first:]], 200),
-                    ("settled rows joined, marks kept", [{"type": "NARRATOR", "text": chunk}, *rows[first:]], 200),
+                    # A missing label cannot let a row join settled speech to narration (#4321).
+                    ("settled rows joined", [joined, *rows[first:]], 409),
+                    ("settled rows joined, marks kept", [{"type": "NARRATOR", "text": chunk}, *rows[first:]], 409),
                     # The Step 1 gate allows this much in a chunk of 70 sentences.
                     ("a sentence added", [*rows, *invented], 200),
                     ("two sentences added", [*rows, *invented * 2], 200),

@@ -3,6 +3,8 @@ import unittest
 from unittest.mock import patch
 
 import lmstudio_settings as settings
+from tests.lmstudio_settings_family import LMSTUDIO_SETTINGS_FAMILY
+from tests.refactor_patch_helpers import patch_family
 
 
 class EndpointLocalityTests(unittest.TestCase):
@@ -40,7 +42,7 @@ class EndpointLocalityTests(unittest.TestCase):
                  patch.object(settings, 'get_llama_cpp_status', return_value=None), \
                  patch.object(settings, 'get_lmstudio_endpoint_status', return_value={'runtime': 'lmstudio'}), \
                  patch.object(settings, 'get_lmstudio_management_binding', return_value=(True, 1234, 'fixture verified')), \
-                 patch.object(settings, 'get_lmstudio_status', return_value={'fixture': 'local'}) as local, \
+                 patch_family(LMSTUDIO_SETTINGS_FAMILY, 'get_lmstudio_status', return_value={'fixture': 'local'}) as local, \
                  patch.object(settings, 'get_remote_lmstudio_status') as remote, \
                  patch.object(settings, 'get_remote_runtime_status_cached') as cached:
                 self.assertEqual('local', settings.get_current_status(

@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import importlib.util
 import json
+import logging
 import os
 from pathlib import Path
 import struct
@@ -23,11 +24,29 @@ from tests import hypothesis_profile  # noqa: F401  # registers repo Hypothesis 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _load_script(name: str, rel_path: str):
+def _load_script(name: str, rel_path: str, *, import_context=contextlib.nullcontext):
     spec = importlib.util.spec_from_file_location(name, ROOT / rel_path)
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    with import_context(mod):
+        spec.loader.exec_module(mod)
     return mod
+
+
+@contextlib.contextmanager
+def _close_batch_import_handlers(batch):
+    logger = logging.getLogger("alexandria_batch")
+    level = logger.level
+    with patch.object(sys, "path", sys.path.copy()):
+        try:
+            yield
+        finally:
+            logger.setLevel(level)
+            # The import can fail after constructing a handler and before attaching it.
+            for name in ("fh", "ch"):
+                handler = getattr(batch, name, None)
+                if handler is not None:
+                    logger.removeHandler(handler)
+                    handler.close()
 
 
 def _make_distinct_pcm(seconds: float = 2.0, sr: int = 24000) -> np.ndarray:
@@ -58,7 +77,55 @@ class PreparerRF64ScratchTests(unittest.TestCase):
     def setUpClass(cls):
         cls.preparer = _load_script("rf64_preparer", "alexandria_preparer_rocm_compatible.py")
         cls.manifest_mod = _load_script("rf64_manifest", "alexandria_run_manifest.py")
-        cls.batch_proc = _load_script("rf64_batch_proc", "alexandria_batch_processor.py")
+        cls.batch_proc = _load_script(
+            "rf64_batch_proc", "alexandria_batch_processor.py", import_context=_close_batch_import_handlers,
+        )
+
+    def test_batch_import_releases_its_log_handlers(self):
+        batch = self.batch_proc
+        self.assertNotIn(batch.fh, batch.logger.handlers)
+        self.assertNotIn(batch.ch, batch.logger.handlers)
+        self.assertIsNone(batch.fh.stream)
+
+    def test_batch_import_closes_file_if_handler_registration_fails(self):
+        logger = self.batch_proc.logger
+        created = []
+
+        def fail_registration(handler):
+            created.append(handler)
+            self.addCleanup(handler.close)
+            raise RuntimeError("handler registration failed")
+
+        with patch.object(logger, "addHandler", side_effect=fail_registration):
+            with self.assertRaisesRegex(RuntimeError, "^handler registration failed$"):
+                self.setUpClass()
+
+        self.assertEqual(1, len(created))
+        self.assertIsInstance(created[0], logging.FileHandler)
+        self.assertIsNone(created[0].stream)
+
+    def test_batch_import_preserves_caller_handler_attached_during_logging(self):
+        logger = self.batch_proc.logger
+        root = logging.getLogger()
+        root_handler = logging.Handler()
+        with tempfile.TemporaryDirectory() as temp:
+            caller = logging.FileHandler(Path(temp) / "caller.log")
+
+            def attach_caller(record):
+                if record.name == logger.name:
+                    logger.addHandler(caller)
+
+            with patch.object(root_handler, "emit", side_effect=attach_caller):
+                root.addHandler(root_handler)
+                try:
+                    self.setUpClass()
+                    self.assertIn(caller, logger.handlers)
+                    self.assertIsNotNone(caller.stream)
+                finally:
+                    root.removeHandler(root_handler)
+                    logger.removeHandler(caller)
+                    caller.close()
+                    root_handler.close()
 
     def test_threshold_decision_and_byte_identity_under_limit(self):
         p = self.preparer
