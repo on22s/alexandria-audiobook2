@@ -213,7 +213,7 @@ class TestTerminalBoundaryEvidence(unittest.TestCase):
 
     def test_these_marks_do_not_change_how_a_book_is_cut_into_lines(self):
         """A line cut in another place would lose its finished audio. `is_sentence_terminated` decides that."""
-        from project import _is_structural_text
+        from orsted_chapter_headings import _is_structural_text
         for text in ('„Wirklich?“', '»Wirklich?«', '›Wirklich?‹'):
             with self.subTest(text=text):
                 self.assertEqual((False, True), (is_sentence_terminated(text), _is_structural_text(text)))

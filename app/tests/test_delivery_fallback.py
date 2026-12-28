@@ -10,7 +10,7 @@ import three_pass_generate as tp
 from generate_script import LLMGenParams
 from tests.test_three_pass_generate import _client_returning
 from tests.test_support import intercept_book_publications
-from tests.refactor_patch_helpers import patch_family
+from tests.refactor_patch_helpers import get_project_family, patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 from tests.three_pass_family import THREE_PASS_FAMILY
 
@@ -231,7 +231,7 @@ class DeliveryFallbackTests(unittest.TestCase):
                        audio_path=f"voicelines/legacy-{i}.wav")
                   for i, row in enumerate(legacy)]
         original = copy.deepcopy(stored)
-        with patch.object(project, 'group_into_chunks', wraps=group_into_chunks) as grouped:
+        with patch_family(get_project_family(), 'group_into_chunks', wraps=group_into_chunks) as grouped:
             retried = get_delivery_retry_chunks(before, before, stored)
         trials_to_legacy = next(
             index for index, profile in enumerate(project.get_chunk_grouping_profiles(before), 1)
@@ -283,7 +283,7 @@ class DeliveryFallbackTests(unittest.TestCase):
             calls.append(kwargs)
             return new_grouping(*args, **kwargs)
 
-        with patch.object(project, "group_into_chunks", counted):
+        with patch_family(get_project_family(), "group_into_chunks", counted):
             with self.assertRaisesRegex(ValueError, "Editor text or delivery changed"):
                 get_delivery_retry_chunks(before, before, edited)
         self.assertEqual(1, len(calls))

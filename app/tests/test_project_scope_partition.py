@@ -6,6 +6,7 @@ from unittest.mock import patch
 import project
 from project import group_into_chunks
 from project_scope_partition import get_scope_partition
+from tests.refactor_patch_helpers import get_project_family, patch_family
 
 
 class ScopePartitionTests(unittest.TestCase):
@@ -259,7 +260,7 @@ class ScopePartitionTests(unittest.TestCase):
             calls.append(kwargs)
             return new_grouping(*args, **kwargs)
 
-        with patch.object(project, 'group_into_chunks', counted):
+        with patch_family(get_project_family(), 'group_into_chunks', counted):
             with self.assertRaisesRegex(ValueError, 'no longer match'):
                 get_scope_partition(script, edited, 1)
         self.assertEqual(1, len(calls))
@@ -268,7 +269,7 @@ class ScopePartitionTests(unittest.TestCase):
         from project import get_chunk_grouping_profiles
 
         latin = [{'speaker': 'ALICE', 'text': 'Plain synthetic line.', 'instruct': ''}]
-        with patch.object(project, 'is_han_or_kana_letter') as lookup:
+        with patch('orsted_chunk_builder.is_han_or_kana_letter') as lookup:
             latin_profiles = list(get_chunk_grouping_profiles(latin))
         lookup.assert_not_called()
         self.assertEqual({True}, {profile['cjk_limits'] for profile in latin_profiles})

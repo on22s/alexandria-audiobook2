@@ -35,6 +35,16 @@ def patch_family(family, name, new=DEFAULT, **options):
         yield replacement
 
 
+def get_project_family():
+    """Return the project facade and its chapter and chunk helpers."""
+    return tuple(import_module(name) for name in (
+        'project',
+        'orsted_chapter_headings',
+        'orsted_chunk_builder',
+        'orsted_chapter_export_plan',
+    ))
+
+
 def get_editor_family():
     """Return the editor facade and all extracted Ariel modules."""
     return tuple(import_module(name) for name in (

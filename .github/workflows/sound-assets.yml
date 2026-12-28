@@ -19,6 +19,7 @@ on:
       - 'app/m4b_cover.py'
       - 'app/m4b_publication.py'
       - 'app/project.py'
+      - 'app/orsted_*.py'
       - 'app/tests/test_m4b_source_publication.py'
       - 'app/tests/test_m4b_cover_pixel_budget.py'
       - 'app/tests/test_m4b_cover_admission.py'

@@ -63,6 +63,9 @@ TXT_INSTRUMENT_MODULES = [
     "zenith_duplicate_checks",
     "silent_word_characters",
     "speech_text",
+    "orsted_chapter_export_plan",
+    "orsted_chapter_headings",
+    "orsted_chunk_builder",
     "utils",
     "source_normalization",
 ]
