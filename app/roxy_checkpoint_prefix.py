@@ -1795,8 +1795,8 @@ def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settle
     if compact and segmentation == "llm":
         from compact_pass1 import get_compact_gate_analysis
         gate_analysis = get_compact_gate_analysis(analysis, controls)
-        # A compact label cannot excuse an edited split of a narrated word.
-        if gate_analysis is None and _has_settled_single_quote_roles(analysis) and not _matches_compact_rows(chunk, rows):
+        # A compact label cannot excuse rows that the worker could not make.
+        if gate_analysis is None and not _matches_compact_rows(chunk, rows):
             gate_analysis = analysis
     if not is_segment_quality_accepted(get_segment_chunk_quality(
             chunk, rows, gate_analysis, controls, check_added_runs=False),

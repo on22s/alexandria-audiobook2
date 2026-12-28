@@ -216,6 +216,28 @@ class RecoveryRolesTests(unittest.TestCase):
         self.assertEqual([], _refusal_fields(harness, checkpoint))
         self.assertEqual(["checkpoint.segmented"], _refusal_fields(harness, dict(checkpoint, resolutions=["clean"])))
 
+    def test_retry_refuses_a_compact_dash_tag_changed_to_speech(self):
+        harness = _Step1CancelHarness(
+            "— Va, dit-il.\n\n" + PARA_A + "\n\n" + PARA_B, chunk_size=400, state_extra={"model_system": True},
+            config_overrides={"three_pass_segmentation": "llm", "three_pass_pass1_format": "compact"})
+        self.addCleanup(harness.close)
+
+        def narrate(prompt):
+            return [dict(n=int(number), type="NARRATOR") for number in re.findall(r"^N(\d+): ", prompt, re.M)]
+
+        _, checkpoint, cancelled = harness.run_and_cancel(narrate)
+        self.assertTrue(cancelled)
+        self.assertEqual(["compact"], checkpoint["resolutions"])
+        speech, narration = checkpoint["segmented"]
+        self.assertEqual(dict(type="SPOKEN", text="Va,"), speech)
+        self.assertTrue(narration["text"].startswith("dit-il. "))
+        self.assertEqual([], _refusal_fields(harness, checkpoint))
+        # The compact worker keeps the split of a unit that holds speech and its tag.
+        edited = [speech, dict(type="SPOKEN", text="dit-il."),
+                  dict(narration, text=narration["text"].removeprefix("dit-il. "))]
+        self.assertEqual(["checkpoint.segmented"], _refusal_fields(
+            harness, dict(checkpoint, segmented=edited, segment_chunk_counts=[3])))
+
     def test_quotes_only_and_lexical_use_the_worker_split(self):
         pause = "“…” Lena said nothing."
         for mode, text in (("quotes", "No speech here."),
