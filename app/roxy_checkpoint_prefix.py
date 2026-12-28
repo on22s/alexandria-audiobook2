@@ -1440,8 +1440,25 @@ def _get_split_checkpoint_rows(rows, cursor, source):
     return None
 
 
-def _has_settled_single_speech(analysis):
-    return any(role == "SPOKEN" for _, _, role in analysis.get("single_quote_roles", ()))
+def _requires_llm_quote_roles(controls):
+    return (_get_control_value(controls, "segmentation", "auto") == "llm"
+            and _get_control_value(controls, "quoted_must_be_spoken", True)
+            and _get_control_value(controls, "unquoted_must_be_narrator", True))
+
+
+def has_required_llm_single_quote_roles(chunks, chunks_done, controls):
+    """Whether native resume must check settled single-quote roles."""
+    if not chunks_done or not _requires_llm_quote_roles(controls):
+        return False
+    analyses = iter_chunk_quote_analyses(
+        chunks, auto_quote_roles=False,
+        bracket_roles=_get_control_value(controls, "bracket_roles", None), style="")
+    return any(_has_settled_single_quote_roles(analysis) for analysis in itertools.islice(analyses, chunks_done))
+
+
+def _has_settled_single_quote_roles(analysis):
+    return bool(analysis.get("single_quote_roles") or (analysis.get("tagged_single_speech")
+                and not (analysis["initial_depth"] or analysis["final_depth"])))
 
 
 def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
@@ -1466,9 +1483,10 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                                              bracket_roles=bracket_roles, earlier_reading=earlier_reading,
                                              style="", marks=marks)
         for index, (chunk, analysis) in enumerate(zip(admitted_chunks[:chunks_done], analyses)):
-            # A tag can settle just one speech with no full set of regions.
-            # Let Step 1 check its position and leave other replies to the model.
-            if check_llm_roles and _has_settled_single_speech(analysis):
+            # The exact reader has no regions for a local single-quote role.
+            # A mixed reading can compare its current regions but must keep the tag.
+            if check_llm_roles and (analysis.get("single_quote_roles")
+                                    or (before_post_carry and _has_settled_single_quote_roles(analysis))):
                 return False
             if before_post_carry:
                 analysis = _get_pre_carry_analysis(chunk, analysis, auto_quote_roles) or analysis
@@ -1700,14 +1718,15 @@ def _get_marks_splits(chunk, plain, now):
 def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settled,
                                     auto_quote_roles=False, bracket_roles=None, model_system=False,
                                     segmentation="auto", quoted_must_be_spoken=True,
-                                    unquoted_must_be_narrator=True, literal_source_preserving=False):
+                                    unquoted_must_be_narrator=True, literal_source_preserving=False,
+                                    allow_near_miss=False):
     """One completed chunk's saved rows against its own source slice.
 
     A chunk the quote marks settled was never sent to the model: its rows must
     be the marks' rows, exactly and to the last row. Every other chunk must
-    pass the Step 1 gate outright. The near-miss and missing-run allowances
-    are not offered here: the worker grants them after retries it does not
-    record, so nothing outside the checkpoint could vouch for them (#3250).
+    pass the Step 1 gate outright for Retry (#3250). Native resume at a clean
+    source cut can keep its saved near misses when the same gate would
+    accept them on exhaustion.
 
     An added passage does not refuse saved rows. Releases before #3723 accepted
     one as clean, and a refusal here would discard the whole saved run. New
@@ -1742,7 +1761,8 @@ def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settle
         if row.get("type") != "NARRATOR":
             rows[index] = {**row, "type": "NARRATOR"}
     if not is_segment_quality_accepted(get_segment_chunk_quality(
-            chunk, rows, analysis, controls, check_added_runs=False)):
+            chunk, rows, analysis, controls, check_added_runs=False),
+            allow_near_miss=allow_near_miss):
         # Before #2928 a reply could omit punctuation beside a quote if it
         # kept the marks' split. Check that split with the ordinary region
         # gate only for a model reply whose marks still agree.
@@ -1841,7 +1861,8 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
                                        auto_quote_roles=False, bracket_roles=None,
                                        model_system=False, segment_controls=None,
                                        quote_resolutions=None, resolutions=None,
-                                       segment_chunk_counts=None, marks=None, check_llm_roles=False):
+                                       segment_chunk_counts=None, marks=None, check_llm_roles=False,
+                                       allow_saved_near_miss=False):
     if chunks_done < 0 or chunks_done > len(admitted_chunks):
         return False
     if chunks_done == 0:
@@ -1868,9 +1889,9 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     literal = bool(_get_control_value(segment_controls, "literal_source_preserving", False))
     analyses = list(itertools.islice(iter_chunk_quote_analyses(
         admitted_chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style="", marks=marks), chunks_done))
-    # The reading before #3215 drops single-quote tags. It cannot vouch
-    # for a narrator row that fails the run's required speech check.
-    pre_carry = [None if check_llm_roles and _has_settled_single_speech(analysis)
+    # The reading before #3215 drops settled single-quote roles. It cannot
+    # vouch for rows that contradict the current strict LLM reading.
+    pre_carry = [None if check_llm_roles and _has_settled_single_quote_roles(analysis)
                  else _get_pre_carry_analysis(chunk, analysis, auto_quote_roles)
                  for chunk, analysis in zip(admitted_chunks, analyses, strict=False)]
     # Compare `earlier` against the pre-#3787/#3215 reading so post-carry Auto chunks do not
@@ -1943,7 +1964,9 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
             quote_settled=settled[index], auto_quote_roles=auto_quote_roles,
             bracket_roles=bracket_roles, model_system=model_system,
             segmentation=segmentation, quoted_must_be_spoken=quoted,
-            unquoted_must_be_narrator=unquoted, literal_source_preserving=literal)
+            unquoted_must_be_narrator=unquoted, literal_source_preserving=literal,
+            allow_near_miss=allow_saved_near_miss and resolutions[index] in (
+                "near_miss", "recombination_near_miss"))
             for analysis in readings[index])
 
     if segment_chunk_counts is not None:
@@ -2072,7 +2095,8 @@ def _get_saved_copies(chunks, rows, chunks_done, counts, style):
 def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
                                  bracket_roles=None, model_system=False,
                                  segment_controls=None, quote_resolutions=None,
-                                 resolutions=None, segment_chunk_counts=None):
+                                 resolutions=None, segment_chunk_counts=None,
+                                 allow_saved_near_miss=False):
     """A valid saved prefix covers exactly the committed chunks, no more.
 
     With `segment_controls`, a chunk the Step 1 gate accepted from the model
@@ -2100,7 +2124,8 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
             older_rows, admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
             bracket_roles=bracket_roles, model_system=model_system,
             segment_controls=segment_controls, quote_resolutions=quote_resolutions,
-            resolutions=resolutions, segment_chunk_counts=segment_chunk_counts):
+            resolutions=resolutions, segment_chunk_counts=segment_chunk_counts,
+            allow_saved_near_miss=allow_saved_near_miss):
         return True
     # A bracketed paragraph voiced by the book's choice (#2808) is narration
     # to the quote marks this walk compares against.
@@ -2136,9 +2161,7 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
                                                  style="", marks=marks)
             check_label = any(i in disputed and _needs_earlier_quote_split(admitted_chunks[i], analysis, segmentation)
                               for i, analysis in enumerate(itertools.islice(analyses, chunks_done)))
-    check_llm_roles = (segmentation == "llm" and expected is not None
-                       and _get_control_value(segment_controls, "quoted_must_be_spoken", True)
-                       and _get_control_value(segment_controls, "unquoted_must_be_narrator", True))
+    check_llm_roles = expected is not None and _requires_llm_quote_roles(segment_controls)
     if not check_label:
         for reading in _iter_resume_readings(admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
                                              bracket_roles=bracket_roles, segmentation=segmentation, marks=marks):
@@ -2150,7 +2173,8 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
         return False
     return _matches_accepted_completed_prefix(
         segmented, admitted_chunks, chunks_done, **options, segment_controls=segment_controls, quote_resolutions=quote_resolutions,
-        resolutions=resolutions, segment_chunk_counts=segment_chunk_counts, check_llm_roles=check_llm_roles)
+        resolutions=resolutions, segment_chunk_counts=segment_chunk_counts, check_llm_roles=check_llm_roles,
+        allow_saved_near_miss=allow_saved_near_miss)
 
 
 def get_checkpoint_segment_cut(records, chunks_done, stage, *, failed_quote_controls=None, **quote_controls):

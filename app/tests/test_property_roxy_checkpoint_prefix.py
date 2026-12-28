@@ -13,6 +13,27 @@ from tests.test_issue_2928_comma_quotes import TAG, TAIL, split_rows
 
 
 class CheckpointPrefixTests(unittest.TestCase):
+    @example(marks="‘’", mixed=True, counted=True)
+    @example(marks="''", mixed=False, counted=False)
+    @given(marks=st.sampled_from(("‘’", "''")), mixed=st.booleans(), counted=st.booleans())
+    def test_an_older_lexical_reply_can_keep_the_reading_that_strict_llm_rejects(self, marks, mixed, counted):
+        from tests.test_issue_3250_3098_step1_recovery import PARA_A, _drop_comma
+
+        joined = f"{marks[0]}Stop now!{marks[1]} Inez said."
+        first = [dict(type="NARRATOR", text=joined)]
+        if mixed:
+            first.extend([dict(type="SPOKEN", text="Ready?"), dict(type="NARRATOR", text="Ada asked.")])
+        # The missing comma in the next chunk forces the per-chunk check.
+        chunks = [joined + (" “Ready?” Ada asked." if mixed else ""), PARA_A]
+        saved = first + _drop_comma(PARA_A)
+        for mode in ("lexical", "llm"):
+            params = LLMGenParams(segmentation=mode, model_system=True)
+            expected = worker.get_step1_quote_resolutions(chunks, params)
+            self.assertEqual([None, None], expected)
+            self.assertEqual(mode == "lexical", pq.is_completed_prefix_matching(
+                saved, chunks, 2, segment_controls=params, model_system=True, quote_resolutions=expected,
+                resolutions=["clean", "clean"], segment_chunk_counts=[len(first), 1] if counted else None), mode)
+
     @example(marks="‘’", body="Stop now!", retain=True, counted=True, system=False)
     @example(marks="''", body="Stop now!", retain=False, counted=False, system=True)
     @given(marks=st.sampled_from(("‘’", "''")), body=st.sampled_from(("Stop now!", "Keep going,", "Wait here.")),
@@ -258,6 +279,6 @@ class CheckpointPrefixTests(unittest.TestCase):
 class ProfileTests(unittest.TestCase):
     def test_this_modules_property_tests_use_the_bounded_profile(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(3, len(configured))
+        self.assertEqual(4, len(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)

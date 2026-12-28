@@ -28,6 +28,7 @@ from pass_quality import (
     QUOTE_PRESEGMENTED_CONTINUATION,
     QUOTE_FORCED,
 )
+from roxy_checkpoint_prefix import has_required_llm_single_quote_roles
 from language_prompt_packs import (
     PROMPT_LANGUAGE_KEY,
     PROMPT_LANGUAGE_PACK_KEY,
@@ -150,8 +151,8 @@ def get_interrupted_checkpoint_cut(records, checkpoint, controls):
         records, count, checkpoint['stage'],
         quoted_must_be_spoken=controls['quoted_must_be_spoken'],
         unquoted_must_be_narrator=controls['unquoted_must_be_narrator'])
-    if cut:
-        chunks = [r['text'] for r in records]
+    chunks = [r['text'] for r in records]
+    if cut or has_required_llm_single_quote_roles(chunks, count, controls):
         quote_resolutions = get_step1_quote_resolutions(chunks, controls, count)
         if is_missing_resolutions(checkpoint):
             resolutions = get_missing_resolutions(quote_resolutions)
@@ -160,7 +161,8 @@ def get_interrupted_checkpoint_cut(records, checkpoint, controls):
                 auto_quote_roles=get_segment_auto_quote_policy(controls), bracket_roles=controls.get("bracket_roles"),
                 model_system=is_model_system_allowed(controls), segment_controls=controls,
                 quote_resolutions=quote_resolutions,
-                resolutions=resolutions, segment_chunk_counts=chunk_counts):
+                resolutions=resolutions, segment_chunk_counts=chunk_counts,
+                allow_saved_near_miss=cut is None):
             raise ValueError('Saved segmentation does not match the interrupted source prefix.')
     return cut
 

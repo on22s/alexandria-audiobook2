@@ -160,6 +160,28 @@ class RecoveryRolesTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "interrupted source prefix"):
                             worker.get_interrupted_checkpoint_cut(records, saved, vars(params))
 
+    def test_model_only_resume_checks_both_forms_of_settled_single_quote_evidence(self):
+        for opener, closer in (("‘", "’"), ("'", "'")):
+            stop = f"{opener}Stop now!{closer}"
+            word = f"{opener}stop{closer}"
+            mixed = f"{stop} Inez said. “Ready?” Ada asked."
+            term = f"He saw the word {word} on the wall."
+            separate = [dict(type="SPOKEN", text="Stop now!"), dict(type="NARRATOR", text="Inez said."),
+                        dict(type="SPOKEN", text="Ready?"), dict(type="NARRATOR", text="Ada asked.")]
+            for chunk, good, bad in (
+                    (mixed, separate, [dict(type="NARRATOR", text="Stop now! Inez said."), *separate[2:]]),
+                    (mixed, separate, [dict(type="NARRATOR", text=f"{stop} Inez said."), *separate[2:]]),
+                    (term, [dict(type="NARRATOR", text=term)],
+                     [dict(type="NARRATOR", text="He saw the word"), dict(type="SPOKEN", text=word),
+                      dict(type="NARRATOR", text="on the wall.")])):
+                for system in (False, True):
+                    options = _options([chunk], "llm", model_system=system)
+                    for rows, accepted in ((good, True), (bad, False)):
+                        for counts in (None, [len(rows)]):
+                            with self.subTest(chunk=chunk, system=system, counts=counts, accepted=accepted):
+                                self.assertEqual(accepted, pq.is_completed_prefix_matching(
+                                    rows, [chunk], 1, segment_chunk_counts=counts, **options))
+
     def test_cancelled_llm_run_cannot_resume_a_narrated_single_quote(self):
         tag = "Inez said. Then she waited. " + PARA_A
         text = "‘Stop now!’ " + tag

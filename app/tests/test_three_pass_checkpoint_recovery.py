@@ -80,6 +80,89 @@ with patch.object(GenerationCheckpointDeltas,'save_checkpoint',save),patch_famil
             self.assertEqual(checkpoint['annotated'], result)
             self.assertEqual(checkpoint['stage'], 'done')
 
+    def test_native_restart_checks_saved_tagged_single_speech_at_a_clean_cut(self):
+        first = "‘Stop now!’ Inez said. Then she waited."
+        second = "Across the harbor a barge came slowly through the morning fog."
+        source = first + "\n\n" + second
+        split = [{'type': 'SPOKEN', 'text': 'Stop now!'},
+                 {'type': 'NARRATOR', 'text': 'Inez said. Then she waited.'}]
+        params = LLMGenParams(max_tokens=500, segmentation='llm', structured_output='off')
+
+        class Interrupted(BaseException):
+            pass
+
+        def check_restart(counted):
+            with tempfile.TemporaryDirectory() as tmp:
+                output = str(Path(tmp) / 'book.json')
+                path = Path(tp.three_pass_checkpoint_path(output))
+                dispatched = []
+
+                def segment(client, model, chunk, call_params, **kwargs):
+                    dispatched.append(chunk)
+                    if chunk == first:
+                        return split
+                    raise Interrupted()
+
+                def run():
+                    tp.run_three_pass(delivery_client(), 'fixture', source, params, 66, output_path=output)
+
+                with patch_family(_TP_FAMILY, 'segment_chunk_adaptively', side_effect=segment), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    with self.assertRaises(Interrupted):
+                        run()
+                    self.assertEqual([first, second], dispatched)
+                    saved = tp.load_generation_delta_checkpoint(path)
+                    self.assertEqual(split, saved['segmented'])
+                    if counted:
+                        self.assertEqual([2], saved['segment_chunk_counts'])
+                    else:
+                        saved.pop('segment_chunk_counts')
+                    tp.atomic_json_write(saved, path, allow_nonatomic_fallback=False)
+                    dispatched.clear()
+                    with self.assertRaises(Interrupted):
+                        run()
+                    self.assertEqual([second], dispatched)
+                    saved['segmented'] = [{'type': 'NARRATOR', 'text': first}]
+                    if counted:
+                        saved['segment_chunk_counts'] = [1]
+                    tp.atomic_json_write(saved, path, allow_nonatomic_fallback=False)
+                    before = path.read_bytes()
+                    dispatched.clear()
+                    with self.assertRaisesRegex(RuntimeError, 'interrupted source prefix'):
+                        run()
+                    self.assertEqual([], dispatched)
+                    self.assertEqual(before, path.read_bytes())
+
+        for counted in (True, False):
+            with self.subTest(counted=counted):
+                check_restart(counted)
+
+    def test_native_tag_check_keeps_a_saved_near_miss_in_another_chunk(self):
+        from chunk_quality import is_segment_near_miss
+        from tests.test_issue_3250_3098_step1_recovery import PARA_A, _near_miss_missing_run
+
+        first = _near_miss_missing_run(PARA_A)
+        dialogue = "‘Stop now!’ Inez said. Then she waited."
+        good = [{'type': 'SPOKEN', 'text': 'Stop now!'},
+                {'type': 'NARRATOR', 'text': 'Inez said. Then she waited.'}]
+        params = LLMGenParams(segmentation='llm')
+        self.assertTrue(is_segment_near_miss(tp.validate_segment_for_params(PARA_A, first, params)))
+        records = [dict(text=text, continues_paragraph_to_next=False)
+                   for text in (PARA_A, dialogue, 'A quiet morning on the river.')]
+        for counted in (False, True):
+            with self.subTest(counted=counted):
+                saved = dict(stage='segment', chunks_done=2, segmented=first + good,
+                             resolutions=['near_miss', 'clean'])
+                if counted:
+                    saved['segment_chunk_counts'] = [1, 2]
+                self.assertIsNone(tp.get_interrupted_checkpoint_cut(records, saved, vars(params)))
+                saved['segmented'] = first + [{'type': 'NARRATOR', 'text': dialogue}]
+                saved['resolutions'] = ['near_miss', 'near_miss']
+                if counted:
+                    saved['segment_chunk_counts'] = [1, 1]
+                with self.assertRaisesRegex(ValueError, 'interrupted source prefix'):
+                    tp.get_interrupted_checkpoint_cut(records, saved, vars(params))
+
     def test_failed_middle_chunk_is_retried_and_tail_is_reassembled_without_duplicates(self):
         source = 'First paragraph.\n\nSecond paragraph.\n\nThird paragraph.'
         chunks = [r['text'] for r in tp.split_into_chunk_records(source, max_size=18)]
