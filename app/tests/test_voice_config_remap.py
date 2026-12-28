@@ -14,16 +14,21 @@ import types
 import unittest
 import unittest.mock
 
+from hypothesis import example, given, strategies as st
+
 from lora_evidence import GENERATION_FILES
 from repair_voice_config import apply_unseeded_voice_seeds
 import review_script as review
 import cliff_speaker_dedupe
+from tests import hypothesis_profile  # noqa: F401 - activates deterministic CI profile
 from tests.test_support import skip_unless_symlink
 from tests.frontend_source import build_frontend_js_dir
 import badigadi_artifacts
 import badigadi_llm
 import generate_script
 from tests.refactor_patch_helpers import patch_family
+from tts import (get_chunk_render_voice_selection, get_voice_alias, get_voice_config_for_version,
+                 resolve_flat_ensemble_members)
 
 
 def _cfg(values):
@@ -279,7 +284,7 @@ class ChosenVoiceTests(unittest.TestCase):
         timed = {**self.SERENA, "versions": {"later": self.CLONE},
                  "version_timeline": [{"from_index": 2, "version_id": "later"}]}
         cards = {"Al": timed, "José": {"alias_of": "Al"}, "Jose": self.RYAN}
-        self.assertEqual({"José": {"alias_of": "Jose"}, "Jose": self.RYAN},
+        self.assertEqual({"Al": timed, "José": {"alias_of": "Jose"}, "Jose": self.RYAN},
                          self.join(cards, {"Al": "Jose"}, remaining_speakers={"José", "Jose"}))
 
     def test_two_joined_names_that_share_a_voice_leave_no_link_behind(self):
@@ -295,7 +300,317 @@ class ChosenVoiceTests(unittest.TestCase):
     def test_a_broken_destination_does_not_break_another_speakers_link(self):
         for link in ("Missing", "Alice"):
             cards = {"Al": self.CLONE, "Alice": {"alias_of": link}, "Carol": {"alias_of": "Al"}}
-            self.assertEqual(cards, self.join(cards, remaining_speakers={"Alice", "Carol"}))
+            for usable in (False, None):
+                self.assertEqual(cards, self.join(cards, remaining_speakers={"Alice", "Carol"},
+                                                  is_usable=lambda card, usable=usable: usable))
+        missing = {"Al": self.RYAN, "Alice": {"alias_of": "Missing"}, "Carol": {"alias_of": "Al"}}
+        self.assertEqual(missing, self.join(missing, remaining_speakers={"Alice", "Carol"}))
+
+    @example(1, 0, "alias_of")
+    @example(2, 0, "alias_of")
+    @example(3, 0, "alias_of")
+    @example(4, 2, "alias")
+    @given(st.integers(1, 10), st.integers(0, 9), st.sampled_from(["alias_of", "alias"]))
+    def test_a_join_repairs_a_cycle_at_or_beyond_the_destination(self, length, start, field):
+        names = ["Alice", "Bob", *(f"Link{i}" for i in range(2, length))][:length]
+        loop = names[start % length]
+        cards = {name: {field: target} for name, target in zip(names, [*names[1:], loop], strict=True)}
+        cards["Alice"].update(self.RYAN)
+        cards.update({"Al": self.RYAN, "Dora": {"alias_of": "Al"}, "Eve": {"alias": "Dora"}})
+        before = copy.deepcopy(cards)
+        saved, moved = review._remapped_voice_config(cards, {"Al": "Alice"})
+        self.assertEqual(before, cards)
+        self.assertEqual(1, moved)
+        self.assertNotIn("Al", saved)
+        self.assertEqual(self.RYAN, saved["Alice"])
+        self.assertEqual("Alice", get_voice_alias(saved["Dora"]))
+        for name in ["Alice", "Dora", "Eve", *(names[1:] if loop == "Alice" else [])]:
+            key, voices, _ = get_chunk_render_voice_selection(saved, name, {}, 0)
+            self.assertEqual(("Alice", self.RYAN), (key, voices[key]))
+        for name in names[1:]:
+            self.assertEqual(before[name], saved[name])
+
+    @example(1, True, "alias_of")
+    @example(2, False, "alias")
+    @given(st.integers(1, 12), st.booleans(), st.sampled_from(["alias_of", "alias"]))
+    def test_aliases_follow_a_versioned_source_into_its_new_voice(self, line, chosen, field):
+        timed = {**self.RYAN, "versions": {"old": self.SERENA},
+                 "version_timeline": [{"from_index": line, "version_id": "old"}]}
+        cards = {"Bob": timed, "Ally": {field: "Bob"}, "Eve": {"alias_of": "Ally"}}
+        if chosen:
+            cards["Carol"] = self.SERENA
+        before = copy.deepcopy(cards)
+        saved, moved = review._remapped_voice_config(cards, {"Bob": "Carol"})
+        self.assertEqual(before, cards)
+        self.assertEqual(1, moved)
+        self.assertEqual(self.SERENA if chosen else timed, saved["Carol"])
+        self.assertEqual("Carol", get_voice_alias(saved["Ally"]))
+        self.assertEqual("Ally", get_voice_alias(saved["Eve"]))
+        for index in (line - 1, line):
+            expected = self.SERENA if chosen or index == line else self.RYAN
+            for name in ("Ally", "Eve"):
+                key, voices, _ = get_chunk_render_voice_selection(saved, name, {}, index)
+                self.assertEqual("Carol", key)
+                self.assertLessEqual(expected.items(), voices[key].items())
+
+    @example(1, "later", True, True)
+    @example(2, "old", True, True)
+    @example(1, "other", True, False)
+    @example(1, "old", False, False)
+    @given(st.integers(1, 12), st.sampled_from(["old", "later"]), st.booleans(), st.booleans())
+    def test_a_join_keeps_each_speakers_own_saved_versions(self, line, key, schedule_bob, schedule_carol):
+        bob = {**self.RYAN, "versions": {"old": {"voice": "Vivian", "seed": 11}}}
+        carol = {**self.SERENA, "versions": {key: {"voice": "Aiden", "seed": 81}}}
+        if schedule_bob:
+            bob["version_timeline"] = [{"from_index": line, "version_id": "old"}]
+        if schedule_carol:
+            carol["version_timeline"] = [{"from_index": line + 1, "version_id": key}]
+        cards = {"Bob": bob, "Carol": carol, "Ally": {"alias_of": "Bob"}}
+        saved = self.join(cards, {"Bob": "Carol"})
+        self.assertEqual({**cards, "Ally": {"alias_of": "Carol"}}, saved)
+        for index in (line - 1, line, line + 1):
+            name, voices, _ = get_chunk_render_voice_selection(saved, "Ally", {}, index)
+            expected = "Aiden" if schedule_carol and index > line else "Serena"
+            self.assertEqual(("Carol", expected), (name, voices[name]["voice"]))
+
+    def test_a_saved_card_stays_until_the_destination_takes_its_history(self):
+        bob = {**self.RYAN, "versions": {"old": self.SERENA},
+               "version_timeline": [{"from_index": 1, "version_id": "old"}]}
+        for extra in ({}, {"Ally": {"alias_of": "Bob"}}):
+            cards = {"Bob": bob, **extra}
+            moved = self.join(cards, {"Bob": "Carol"})
+            self.assertNotIn("Bob", moved)
+            self.assertEqual(bob, moved["Carol"])
+            kept = self.join({**cards, "Carol": self.SERENA}, {"Bob": "Carol"})
+            self.assertEqual(bob, kept.get("Bob"))
+            self.assertEqual(self.SERENA, kept["Carol"])
+
+    def test_a_join_repairs_a_live_cycle_despite_saved_changes(self):
+        solo = {**self.RYAN, "alias_of": ""}
+        for owner, metadata in (
+                ("Bob", {"style_timeline": [{"from_index": 1, "character_style": "Soft"}]}),
+                ("Alice", {"versions": {"solo": solo}}),
+                ("Bob", {"versions": {"later": {"alias_of": "Alice"}},
+                         "version_timeline": [{"from_index": 1, "version_id": "later"}]})):
+            with self.subTest(owner=owner, metadata=metadata):
+                cards = {"Alice": {"alias_of": "Bob"}, "Bob": {"alias_of": "Alice"},
+                         "Al": self.SERENA, "Dora": {"alias_of": "Al"}}
+                cards[owner].update(metadata)
+                saved = self.join(cards)
+                self.assertEqual("Alice", get_voice_alias(saved["Dora"]))
+                self.assertLessEqual(metadata.items(), saved[owner].items())
+                for speaker, index in itertools.product(("Alice", "Bob", "Dora"), (0, 1)):
+                    key, voices, _ = get_chunk_render_voice_selection(saved, speaker, {}, index)
+                    self.assertEqual(("Alice", "Serena"), (key, voices[key]["voice"]))
+
+    def test_a_join_repairs_only_the_live_link_when_both_speakers_own_versions(self):
+        solo = {**self.RYAN, "alias_of": ""}
+        alice = {"alias_of": "Bob", "versions": {"solo": solo}}
+        al = {**self.SERENA, "versions": {"solo": {"voice": "Vivian"}},
+              "version_timeline": [{"from_index": 2, "version_id": "solo"}]}
+        cards = {"Alice": alice, "Bob": {"alias_of": "Alice"}, "Al": al, "Dora": {"alias_of": "Al"}}
+        saved = self.join(cards)
+        self.assertEqual("Alice", get_voice_alias(saved["Dora"]))
+        self.assertEqual(al, saved.get("Al"))
+        self.assertEqual(alice["versions"], saved["Alice"]["versions"])
+        for index, expected in ((0, "Serena"), (2, "Vivian")):
+            key, voices, _ = get_chunk_render_voice_selection(saved, "Dora", {}, index)
+            self.assertEqual(expected, voices[key]["voice"])
+
+    def test_a_later_preset_does_not_hide_an_earlier_live_loop(self):
+        alice = {"alias_of": "Bob", "versions": {"solo": {**self.RYAN, "alias_of": ""}},
+                 "version_timeline": [{"from_index": 2, "version_id": "solo"}]}
+        saved = self.join({"Alice": alice, "Bob": {"alias_of": "Alice"}, "Al": self.SERENA})
+        for index, expected in ((0, "Serena"), (2, "Ryan")):
+            key, voices, _ = get_chunk_render_voice_selection(saved, "Alice", {}, index)
+            self.assertEqual(expected, voices[key]["voice"])
+
+    @example(2, "Alice", "alias_of", None, False, False)
+    @example(3, "Reader", "alias", "style", False, False)
+    @example(2, "Alice", "alias_of", "archive", False, False)
+    @example(2, "Alice", "alias_of", None, True, False)
+    @example(2, "Reader", "alias_of", None, False, True)
+    @example(2, "Reader", "alias", "archive", True, True)
+    @given(st.integers(1, 12), st.sampled_from(["Alice", "Reader", "Bob"]), st.sampled_from(["alias_of", "alias"]),
+           st.sampled_from([None, "style", "archive"]), st.booleans(), st.booleans())
+    def test_a_donor_can_borrow_the_repaired_voice_after_the_cycle_ends(
+            self, change, link, field, extra, borrowed, reader_archive):
+        base = {field: "SerenaVoice"} if borrowed else self.SERENA
+        cards = {"Alice": {"alias_of": "Bob"}, "Reader": {"alias_of": "Alice"}, "Dora": {"alias_of": "Al"},
+                 "Bob": {"alias_of": "Alice", "versions": {"solo": {**self.RYAN, "alias_of": ""}},
+                         "version_timeline": [{"from_index": change, "version_id": "solo"}]},
+                 "Al": {**base, "versions": {"later": {field: link}},
+                        "version_timeline": [{"from_index": change, "version_id": "later"}]}}
+        if borrowed:
+            cards["SerenaVoice"] = self.SERENA
+        if reader_archive:
+            cards["Reader"]["versions"] = {"archive": {**self.SERENA, "alias_of": ""}}
+        if extra == "style":
+            cards["Alice"]["style_timeline"] = [{"from_index": 1, "character_style": "Soft"}]
+        elif extra == "archive":
+            cards["Alice"]["versions"] = {"solo": {**self.RYAN, "alias_of": ""}}
+        saved = self.join(cards)
+        self.assertEqual("Alice", get_voice_alias(saved["Dora"]))
+        self.assertEqual(cards["Reader"], saved["Reader"])
+        if extra:
+            metadata = "versions" if extra == "archive" else "style_timeline"
+            self.assertEqual(cards["Alice"][metadata], saved["Alice"][metadata])
+        for speaker in ("Alice", "Reader", "Dora", "Bob"):
+            for index, expected in ((change - 1, "Serena"), (change, "Ryan"), (change + 4, "Ryan")):
+                key, voices, _ = get_chunk_render_voice_selection(saved, speaker, {}, index)
+                self.assertEqual(expected, voices[key]["voice"])
+
+    def test_a_transferred_preset_only_replaces_an_effective_link(self):
+        for base, link in itertools.product(("alias_of", "alias"), repeat=2):
+            with self.subTest(base=base, link=link):
+                cards = {"Alice": self.UNSET, "SerenaVoice": self.SERENA,
+                         "Al": {base: "SerenaVoice", "versions": {"later": {link: "Alice"}},
+                                "version_timeline": [{"from_index": 2, "version_id": "later"}]}}
+                saved = self.join(cards)
+                masked = base == "alias_of" and link == "alias"
+                if masked:
+                    self.assertEqual(cards["Al"]["versions"], saved["Alice"]["versions"])
+                for index, expected in ((0, "Serena"), (2, "Serena" if masked else "Aiden")):
+                    key, voices, _ = get_chunk_render_voice_selection(saved, "Alice", {}, index)
+                    self.assertEqual(expected, voices[key]["voice"])
+
+    def test_a_repair_cannot_make_a_working_member_its_own_ensemble(self):
+        cards = {"Alice": {"alias_of": "Bob"}, "Zed": self.SERENA,
+                 "Bob": {"alias_of": "Alice", "versions": {"solo": {**self.RYAN, "alias_of": ""}},
+                         "version_timeline": [{"from_index": 2, "version_id": "solo"}]},
+                 "Al": {**self.SERENA, "versions": {"pair": {"type": "ensemble", "members": ["Alice", "Zed"]}},
+                        "version_timeline": [{"from_index": 2, "version_id": "pair"}]}}
+        saved = self.join(cards)
+        for voices in (cards, saved):
+            owner = "Al" if "Al" in voices else "Alice"
+            key, active, _ = get_chunk_render_voice_selection(voices, owner, {}, 2)
+            self.assertEqual(["Bob", "Zed"], resolve_flat_ensemble_members(active, active[key]))
+
+    def test_a_borrower_on_the_destination_path_does_not_block_an_independent_alias(self):
+        bob = {**self.RYAN, "versions": {"old": {"voice": "Vivian"}},
+               "version_timeline": [{"from_index": 1, "version_id": "old"}]}
+        carol = {"alias_of": "Reader", "versions": {"later": {**self.SERENA, "alias_of": ""}},
+                 "version_timeline": [{"from_index": 2, "version_id": "later"}]}
+        keeper = {**self.RYAN, "versions": {"archive": {"alias_of": "Reader"}}}
+        for source, extra in itertools.product((bob, self.RYAN), ({}, {"Keeper": keeper})):
+            cards = {"Bob": source, "Reader": {"alias_of": "Bob"}, "Carol": carol, "Ally": {"alias_of": "Bob"}, **extra}
+            for order in (cards, dict(reversed(cards.items()))):
+                saved = self.join(order, {"Bob": "Carol"}, remaining_speakers=set(cards) - {"Bob"})
+                self.assertEqual({**cards, "Ally": {"alias_of": "Carol"}}, saved)
+                for index, voice in enumerate(("Ryan", "Vivian" if source == bob else "Ryan", "Serena")):
+                    key, voices, _ = get_chunk_render_voice_selection(saved, "Ally", {}, index)
+                    self.assertEqual(voice, voices[key]["voice"])
+
+    @example(1, 6, "Eve")
+    @example(1, 6, "Ally")
+    @given(st.integers(1, 5), st.integers(6, 12), st.sampled_from(["Eve", "Ally"]))
+    def test_a_later_missing_voice_does_not_veto_an_earlier_redirect(self, change, missing, owner):
+        cards = {"Bob": {**self.RYAN, "versions": {"old": {"voice": "Vivian"}},
+                         "version_timeline": [{"from_index": change, "version_id": "old"}]},
+                 "Carol": self.SERENA, "Ally": {"alias_of": "Bob"}, "Eve": {"alias_of": "Ally"}}
+        cards[owner].update(versions={"away": {"alias_of": "Missing"}},
+                            version_timeline=[{"from_index": missing, "version_id": "away"}])
+        saved = self.join(cards, {"Bob": "Carol"})
+        self.assertEqual("Carol", get_voice_alias(saved["Ally"]))
+        for index in (0, change, missing - 1):
+            key, voices, _ = get_chunk_render_voice_selection(saved, "Eve", {}, index)
+            self.assertEqual(("Carol", "Serena"), (key, voices[key]["voice"]))
+        for voices in (cards, saved):
+            self.assertEqual("Missing", get_chunk_render_voice_selection(voices, "Eve", {}, missing)[0])
+
+    @example(4, "Dora", True, "alias_of")
+    @example(4, "Ally", True, "alias_of")
+    @example(4, "Ally", False, "alias")
+    @given(st.integers(2, 12), st.sampled_from(["Dora", "Ally"]), st.booleans(), st.sampled_from(["alias_of", "alias"]))
+    def test_only_the_links_used_by_an_ensemble_preset_keep_their_old_voice(self, change, member, scheduled, field):
+        group = {field: "", "type": "ensemble", "members": [member, "Missing"]}
+        cards = {"Bob": {**self.RYAN, "versions": {"old": {"voice": "Vivian"}},
+                         "version_timeline": [{"from_index": 1, "version_id": "old"}]},
+                 "Carol": self.SERENA, "Dora": self.RYAN, "Ally": {"alias_of": "Bob"},
+                 "Eve": {field: "Ally", "versions": {"group": group}}}
+        if scheduled:
+            cards["Eve"]["version_timeline"] = [{"from_index": change, "version_id": "group"}]
+        saved = self.join(cards, {"Bob": "Carol"}, remaining_speakers=set(cards) - {"Bob"})
+        target, voice = ("Bob", "Vivian") if member == "Ally" else ("Carol", "Serena")
+        self.assertEqual({**cards, "Ally": {"alias_of": target}}, saved)
+        key, voices, _ = get_chunk_render_voice_selection(saved, "Eve", {}, change - 1)
+        self.assertEqual((target, voice), (key, voices[key]["voice"]))
+        selected = {**saved, "Eve": get_voice_config_for_version(saved["Eve"], "group")}
+        key, voices, _ = get_chunk_render_voice_selection(selected, "Eve", {}, change)
+        with self.assertRaisesRegex(ValueError, "member 'Missing' has no voice"):
+            resolve_flat_ensemble_members(voices, voices[key])
+
+    def test_a_member_only_protects_its_link_while_it_uses_it(self):
+        for change, target in ((0, "Carol"), (1, "Bob")):
+            with self.subTest(change=change):
+                cards = {"Bob": {**self.RYAN, "versions": {"old": {"voice": "Vivian"}},
+                                 "version_timeline": [{"from_index": 1, "version_id": "old"}]},
+                         "Carol": self.SERENA, "Ally": {"alias_of": "Bob"},
+                         "Dora": {"alias_of": "Ally", "versions": {"solo": {**self.SERENA, "alias_of": ""}},
+                                  "version_timeline": [{"from_index": change, "version_id": "solo"}]},
+                         "Choir": {"type": "ensemble", "members": ["Dora", "Carol"]}}
+                saved = self.join(cards, {"Bob": "Carol"}, remaining_speakers=set(cards) - {"Bob"})
+                self.assertEqual({**cards, "Ally": {"alias_of": target}}, saved)
+                for index in (0, 1):
+                    key, voices, _ = get_chunk_render_voice_selection(saved, "Choir", {}, index)
+                    members = resolve_flat_ensemble_members(voices, voices[key])
+                    self.assertEqual(["Bob" if index < change else "Dora", "Carol"], members)
+
+    def test_a_versioned_join_respects_other_uses_of_the_source(self):
+        timed = {**self.RYAN, "versions": {"old": self.SERENA},
+                 "version_timeline": [{"from_index": 1, "version_id": "old"}]}
+        cards = {"Bob": timed, "Carol": self.SERENA, "Ally": {"alias_of": "Bob"}}
+        for options in ({"keep_sources": {"Bob"}}, {"remaining_speakers": {"Bob", "Carol", "Ally"}}):
+            self.assertEqual(cards, self.join(cards, {"Bob": "Carol"}, **options))
+        for target in ({"alias_of": "Ally", "versions": {"solo": self.SERENA}}, {"alias_of": "Missing"},
+                       {**self.SERENA, "versions": {"later": {"alias_of": "Ally"}},
+                        "version_timeline": [{"from_index": 2, "version_id": "later"}]}):
+            linked = {**cards, "Carol": target}
+            self.assertEqual(linked, self.join(linked, {"Bob": "Carol"}))
+        for extra in ({"Mara": {**self.RYAN, "versions": {"solo": {"alias_of": "Reader"}}}},
+                      {"Choir": {"type": "ensemble", "members": ["Reader", "Zed"]}, "Zed": self.RYAN}):
+            shared = {**cards, **extra, "Reader": {"alias_of": "Bob"}}
+            saved = self.join(shared, {"Bob": "Carol"}, remaining_speakers=set(shared) - {"Bob"})
+            self.assertEqual({**shared, "Ally": {"alias_of": "Carol"}}, saved)
+
+    def test_a_working_alias_or_partial_schedule_is_not_a_cycle(self):
+        cards = {"Al": self.SERENA, "Alice": {"alias_of": "Bob"}, "Dora": {"alias_of": "Al"}}
+        for bob in (self.RYAN,
+                    {**self.RYAN, "versions": {"later": {"alias_of": "Alice"}},
+                     "version_timeline": [{"from_index": 2, "version_id": "later"}]},
+                    {"alias_of": "Bob", "versions": {"solo": {**self.RYAN, "alias_of": ""}},
+                     "version_timeline": [{"from_index": 0, "version_id": "solo"}]}):
+            saved = self.join({**cards, "Bob": bob})
+            self.assertEqual({"alias_of": "Bob"}, saved["Alice"])
+            key, voices, _ = get_chunk_render_voice_selection(saved, "Alice", {}, 0)
+            self.assertEqual(("Bob", "Ryan"), (key, voices[key]["voice"]))
+
+    def test_a_versioned_join_does_not_exceed_the_alias_limit_for_an_indirect_borrower(self):
+        timed = {**self.RYAN, "versions": {"old": self.SERENA},
+                 "version_timeline": [{"from_index": 1, "version_id": "old"}]}
+        cards = {"Al": timed, "Alice": {"alias_of": "Link0"}, "Eve": {"alias_of": "Dora"},
+                 "Dora": {"alias_of": "Al"}, "Link13": self.SERENA,
+                 **{f"Link{i}": {"alias_of": f"Link{i + 1}"} for i in range(13)}}
+        self.assertEqual(cards, self.join(cards))
+        cards["Link12"] = self.SERENA
+        saved = self.join(cards)
+        self.assertEqual("Alice", get_voice_alias(saved["Dora"]))
+        self.assertEqual("Link12", get_chunk_render_voice_selection(saved, "Eve", {}, 0)[0])
+
+        cards["Link12"] = {"alias_of": "Link13"}
+        cards["Ally"] = {"alias_of": "Al"}
+        self.assertEqual({**cards, "Ally": {"alias_of": "Alice"}}, self.join(cards))
+
+    def test_a_cycle_can_take_a_default_but_prefers_a_chosen_working_source(self):
+        cards = {"Alice": {"alias_of": "Alice", "notes": "Keep this."}, "Al": self.UNSET}
+        self.assertEqual({**self.UNSET, "notes": "Keep this."}, self.join(cards)["Alice"])
+        cards.update({"Other": {"alias_of": "Alice"}, "Allie": self.SERENA})
+        result = self.join(cards, dict.fromkeys(["Al", "Other", "Allie"], "Alice"))
+        self.assertEqual({**self.SERENA, "notes": "Keep this.", "persona_status": "unreviewed"}, result["Alice"])
+
+    def test_an_ordinary_join_keeps_the_chosen_voice_or_moves_the_source(self):
+        self.assertEqual({"Alice": self.SERENA}, self.join({"Alice": self.SERENA, "Al": self.RYAN}))
+        self.assertEqual({"Alice": self.RYAN}, self.join({"Al": self.RYAN}))
 
     def test_a_join_keeps_the_path_to_a_timed_voice_through_another_join(self):
         timed = {**self.SERENA, "style_timeline": [{"from_index": 3, "character_style": "warm"}]}
@@ -473,6 +788,11 @@ class ChosenVoiceTests(unittest.TestCase):
         cards = {"AL": al, "Alice": self.UNSET, "Bob": bob, "Zed": self.RYAN}
         saved = self.join(cards, original_speakers={"Al", "Bob", "Zed"}, remaining_speakers={"Alice", "Bob", "Zed"})
         self.assertEqual(al, {key: saved["Alice"][key] for key in al})
+        # Selecting the same version manually before line 2 would make
+        # Alice a member of her own ensemble. It still works on AL.
+        selected = {**saved, "AL": get_voice_config_for_version(saved["AL"], "later")}
+        key, voices, _ = get_chunk_render_voice_selection(selected, "AL", {}, 0)
+        self.assertEqual(["Alice", "Zed"], resolve_flat_ensemble_members(voices, voices[key]))
         # One line of overlap would make Alice a member of her own group.
         early = {**al, "version_timeline": [{"from_index": 1, "version_id": "later"}]}
         overlap = {**cards, "AL": early}
@@ -1335,13 +1655,14 @@ class ChosenVoiceTests(unittest.TestCase):
         cards = {"Alice": cards["Alice"], "Al": timed}
         self.assertEqual(cards, self.join(cards))
 
-    def test_a_group_or_a_loop_that_cannot_speak_stays_as_it_is(self):
-        """Generation refuses these and names the group or the loop. A guess would be a wrong voice without a word."""
-        for cards in ({"Alice": {"type": "ensemble", "members": ["Al", "Bob"]}, "Al": dict(self.CLONE)},
-                      {"Alice": {"alias_of": "Alice"}, "Al": dict(self.CLONE)},
+    def test_a_join_repairs_an_alias_loop_but_does_not_replace_a_group(self):
+        group = {"Alice": {"type": "ensemble", "members": ["Al", "Bob"]}, "Al": dict(self.CLONE)}
+        self.assertEqual(group["Alice"], self.join(group)["Alice"])
+        for cards in ({"Alice": {"alias_of": "Alice"}, "Al": dict(self.CLONE)},
                       {"Alice": {"alias_of": "Bob"}, "Bob": {"alias_of": "Alice"}, "Al": dict(self.CLONE)}):
             with self.subTest(cards):
-                self.assertEqual(cards["Alice"], self.join(cards)["Alice"])
+                self.assertEqual(self.CLONE, self.join(cards)["Alice"])
+                self.assertEqual(cards["Alice"], self.join(cards, keep_sources={"Al"})["Alice"])
 
     def test_whisper_recordings_and_their_lines_are_united_and_alice_wins(self):
         lines = [{"from_index": 2, "from_uid": "u2", "clip": "whisper"}, {"from_index": 3, "from_uid": "u3", "clip": "shout"}]
