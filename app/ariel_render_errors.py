@@ -76,8 +76,9 @@ def _get_line_error(error, speaker):
 
 def _get_path_free_row(row):
     """-> a line for the browser (#3885). The saved line keeps the whole text of its failure."""
-    if "_prior_done" in row or "_deleted_voice_changes" in row:
-        row = {key: value for key, value in row.items() if key not in ("_prior_done", "_deleted_voice_changes")}
+    if "_prior_done" in row:
+        row = row.copy()
+        del row["_prior_done"]
     if not row.get("error") or not isinstance(row["error"], str):
         return row
     return {**row, "error": _get_line_error(row["error"], str(row.get("speaker") or ""))}

@@ -6483,6 +6483,7 @@
     , "tests.test_deleted_line_voice_change.DeletedLineTests.test_the_change_starts_at_the_next_line_after_any_earlier_edit"
     , "tests.test_deleted_line_voice_change.DeletedLineTests.test_the_editor_routes_move_the_change_and_undo_moves_it_back"
     , "tests.test_deleted_line_voice_change.DeletedLineTests.test_the_saved_rows_need_no_second_identity_check"
+    , "tests.test_deleted_line_voice_change.DeletedLineTests.test_undo_accepts_the_rows_that_the_deletes_returned"
     , "tests.test_deleted_line_voice_change.DeletedLineTests.test_undo_brings_back_the_voices_and_the_audio"
     , "tests.test_deleted_line_voice_change.EveryOtherLineKeepsItsVoiceTests.test_inserting_deleting_and_undoing_lines"
     , "tests.test_deleted_line_voice_change.SavedPointTests.test_a_point_without_an_identity_gets_one_and_undo_restores_it_exactly"

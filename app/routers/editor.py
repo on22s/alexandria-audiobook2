@@ -973,6 +973,8 @@ def apply_chunk_deletion(index, expected_book_token=None, expected_uid=None):
         if result is None:
             return None
         deleted, chunks, before_revision = result
+        # Kept beside the row, because an Undo has to send back the row that it got (#3921).
+        voice_changes = deleted.pop('_deleted_voice_changes', [])
         now = time.monotonic()
         identity = get_editor_book_identity(root)
         revision = get_snapshot_digest(chunks)
@@ -987,7 +989,7 @@ def apply_chunk_deletion(index, expected_book_token=None, expected_uid=None):
                     receipt['revision'] = revision
             token = uuid.uuid4().hex
             _deleted_chunk_receipts[token] = {'created': now, 'book': identity, 'revision': revision,
-                'chunk': copy.deepcopy(deleted), 'index': index}
+                'chunk': copy.deepcopy(deleted), 'index': index, 'voice_changes': voice_changes}
         return deleted, chunks, token
 
 
@@ -1007,7 +1009,8 @@ def apply_chunk_restore(request):
                 or request.chunk != _get_path_free_row(receipt['chunk'])
                 or request.at_index != receipt['index']):
             raise HTTPException(status_code=409, detail='Undo expired or belongs to another book or deletion; refresh the Editor')
-        chunks = project_manager.restore_chunk(receipt['index'], copy.deepcopy(receipt['chunk']))
+        chunks = project_manager.restore_chunk(receipt['index'], {
+            **copy.deepcopy(receipt['chunk']), '_deleted_voice_changes': receipt['voice_changes']})
         if chunks is not None:
             restored_revision = get_snapshot_digest(chunks)
             with _deleted_chunk_receipts_lock:

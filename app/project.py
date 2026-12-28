@@ -1020,8 +1020,10 @@ class ProjectManager:
                 if not chunk.get("uid"):
                     chunk["uid"] = _new_chunk_uid()
 
-            moved_voices, deleted["_deleted_voice_changes"] = (
-                self._get_timeline_module().get_voices_without_line(saved_voices, before, chunks, index))
+            moved_voices, moves = self._get_timeline_module().get_voices_without_line(
+                saved_voices, before, chunks, index)
+            if moves:  # Callers compare the row of any other line with the saved one.
+                deleted["_deleted_voice_changes"] = moves
             self._invalidate_reindexed_audio_locked(before, chunks, saved_voices, moved_voices)
             self._save_chunks_with_voices_locked(chunks, saved_voices, moved_voices, uids_backfilled=True)
             if include_before_revision:

@@ -162,6 +162,9 @@ class DeletedLineTests(unittest.TestCase):
         path.unlink()
         manager.restore_chunk(1, manager.delete_chunk(1)[0])
         self.assertFalse(path.exists())
+        row = manager.load_chunks()[1]
+        deleted, _rows = manager.delete_chunk(1)
+        self.assertEqual({**row, "_deleted_voice_inputs": deleted["_deleted_voice_inputs"]}, deleted)
 
     def test_a_restored_row_without_saved_points_changes_no_voice(self):
         manager = save_book(self.root, {"A": get_card(4)})
@@ -301,6 +304,26 @@ class DeletedLineTests(unittest.TestCase):
             self.assertEqual(200, response.status_code, response.text)
             self.assertEqual((voices, before), (get_voices(manager), get_state(manager)))
             self.assertNotIn("_deleted_voice_changes", Path(manager.chunks_path).read_text())
+
+    def test_undo_accepts_the_rows_that_the_deletes_returned(self):
+        manager = save_book(self.root, {"A": get_card(4)})
+        with ExitStack() as stack:
+            for name, value in (("SCRIPT_PATH", manager.script_path), ("project_manager", manager)):
+                stack.enter_context(patch_family(get_editor_family(), name, value))
+            stack.enter_context(patch.object(editor, "_deleted_chunk_receipts", {}))
+            undo = []
+            for index in (1, 3, 3):  # A line without a change, then two lines where the change starts.
+                before, row = (get_voices(manager), get_state(manager)), manager.load_chunks()[index]
+                deleted, _rows, token = editor._apply_chunk_edit(
+                    editor.apply_chunk_deletion, index, None, row["uid"], recover=False)
+                self.assertEqual({**row, "_deleted_voice_inputs": deleted["_deleted_voice_inputs"]}, deleted)
+                undo.append((index, deleted, token, before))
+            self.assertEqual("u6", get_voices(manager)["A"]["version_timeline"][0]["from_uid"])
+            self.assertEqual([deleted for _index, deleted, _token, _before in undo], editor._get_undo_take_rows())
+            for index, deleted, token, before in reversed(undo):
+                editor._apply_chunk_edit(editor.apply_chunk_restore, editor.ChunkRestoreRequest(
+                    chunk=deleted, at_index=index, undo_token=token))
+                self.assertEqual(before, (get_voices(manager), get_state(manager)))
 
 
 class SavedPointTests(unittest.TestCase):
