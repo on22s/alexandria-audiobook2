@@ -93,6 +93,7 @@ from orsted_chapter_headings import (
 from orsted_chunk_builder import (
     EXPLICIT_SILENCE_MS, MAX_CHUNK_CHARS, MIN_SENTENCE_CHUNK_CHARS,
     NARRATOR_GENERATION_FIELDS, SENTENCE_CUT_LOOKAHEAD, SIGNS_OF_3768,
+    _get_strikethrough_readings,
     find_stored_chunk_grouping, get_chunk_char_limit, get_chunk_content_key,
     get_chunk_grouping_profiles, get_chunk_quotations,
     get_chunk_text_key, get_legacy_chunk_cut, get_narrator_generation_context,
@@ -172,6 +173,7 @@ __all__ = (
     "get_playback_pause_plan",
     "get_playback_trim_plan",
     "get_pronunciation_render_context",
+    "_get_strikethrough_readings",
     "get_saved_chunk_layouts",
     "get_sentence_chunk_cut",
     "get_sign_readings",

@@ -15,8 +15,8 @@ from unittest.mock import patch
 import generate_script as single
 from project import ProjectManager, group_into_chunks
 import script_selection_binding as binding
-from speech_policy import SIGNS_OF_3768
-from speech_text import get_speech_normalization
+from speech_policy import ELONGATION_HINT, SIGNS_OF_3768
+from speech_text import SPEECH_BEFORE_4343, get_speech_normalization
 from take_retention import make_retained_take
 from tests.test_generation_model_binding import config
 from tests.test_support import write_three_pass_completion_manifest
@@ -1123,7 +1123,35 @@ class PublicationTests(unittest.TestCase):
                 yield
         self.check_real_take_proof(text, render_as_saved)
 
-    def check_real_take_proof(self, text=None, rendering=contextlib.nullcontext):
+    def test_a_japanese_take_with_the_full_stop_from_before_4343_survives(self):
+        """Its proof holds "」." at the end. Today's words end at "」"."""
+        text = '「はい、そうです。では、行こう」'
+        self.assertEqual(text, get_speech_normalization(text)['text'])
+        saved = get_speech_normalization(text, SIGNS_OF_3768)
+        self.assertEqual(text + '.', saved['text'])
+        self.check_japanese_take(text, saved)
+
+    def test_a_japanese_take_with_a_spoken_heart_from_before_4343_survives(self):
+        text = '「はい、そうです❤️では、行こう」'
+        saved = get_speech_normalization(text, SPEECH_BEFORE_4343)
+        self.assertEqual('「はい、そうです heart では、行こう」.', saved['text'])
+        self.assertEqual(saved['text'][:-1], get_speech_normalization(text)['text'])
+        self.assertNotIn('heart', get_speech_normalization(text, SIGNS_OF_3768)['text'])
+
+        # Old cuts kept the struck words and moved the tildes into a delivery hint.
+        for script_text, instruct in ((text, ''), ('「~~はい、~~そうです❤️では、行こう」', ELONGATION_HINT)):
+            with self.subTest(script_text=script_text):
+                self.check_japanese_take(text, saved, script_text=script_text, instruct=instruct)
+
+    def check_japanese_take(self, text, saved, **original):
+        @contextlib.contextmanager
+        def render_as_saved():
+            with patch('project.get_speech_normalization', lambda *_: saved), \
+                 patch('take_history_fixture.get_speech_normalization', lambda *_: saved):
+                yield
+        self.check_real_take_proof(text, render_as_saved, **original)
+
+    def check_real_take_proof(self, text=None, rendering=contextlib.nullcontext, *, script_text=None, instruct=''):
         from tests.test_take_publication import TakePublicationTests
         fixture = TakePublicationTests()
         with fixture.fixture() as (root, manager, _, _), fixture.owner():
@@ -1133,14 +1161,15 @@ class PublicationTests(unittest.TestCase):
             Path(manager.config_path).write_bytes(encode({'tts': engine.get_model_settings()}))
             row = manager.load_chunks()[0]
             if text:
-                manager.save_chunks([{**row, 'text': text}])
+                manager.save_chunks([{**row, 'text': text, 'instruct': instruct}])
                 row = manager.load_chunks()[0]
+            script_text = script_text or row['text']
             source = root / 'source.txt'
-            source.write_bytes(row['text'].encode())
+            source.write_bytes(script_text.encode())
             state = root / 'state.json'
             state.write_bytes(encode({**json.loads(state.read_bytes()), 'input_file_path': str(source)}))
             selection = binding.capture_generation_selection(str(root), str(source))
-            script = encode([{'text': row['text'], 'speaker': row['speaker']}])
+            script = encode([{'text': script_text, 'speaker': row['speaker']}])
             Path(manager.script_path).write_bytes(script)
             (root / binding.BINDING_NAME).write_bytes(encode(binding.make_script_selection_binding(
                 selection['book_token'], selection['source_sha256'], script, source_path=str(source))))

@@ -19,6 +19,7 @@ because "ageless" alone says nothing about how someone should sound.
 import collections
 import hashlib
 import json
+from itertools import product
 
 from speaker_identity import get_normalized_speaker_label
 
@@ -426,14 +427,15 @@ def get_persona_state_chunk_indices(script_entries, chunks, speaker, *, state_ta
 
     # Use the same speech preparation as chunk construction, retaining source
     # indices across omitted punctuation and split/verbalized symbols.
-    from project import SIGNS_OF_3768, get_speakable_entries
+    from project import SIGNS_OF_3768, _get_strikethrough_readings, get_speakable_entries
     chunk_rows = [(index, normalize(chunk.get("text"))) for index, chunk in enumerate(chunks)
                   if isinstance(chunk, dict) and str(chunk.get("speaker") or "").strip() == speaker]
-    # A book saved before #3831 or #3768 has the breaks of a former rule.
-    for contextual_breaks in (True, SIGNS_OF_3768, False):
+    # A book saved before #3831 or #3768 has the breaks of a former rule, and one from before #4343 its struck words.
+    texts = [str(entry.get("text") or "") for entry in script_entries if isinstance(entry, dict)]
+    for markup, contextual_breaks in product(_get_strikethrough_readings(texts), (True, SIGNS_OF_3768, False)):
         prepared = get_speakable_entries([{**entry, "_source_entry_index": index}
                                           for index, entry in enumerate(script_entries) if isinstance(entry, dict)],
-                                         contextual_breaks=contextual_breaks)
+                                         contextual_breaks=contextual_breaks, **markup)
         source_rows = [(entry["_source_entry_index"], normalize(entry.get("text"))) for entry in prepared
                        if get_entry_speaker(entry) == speaker]
         if (source_rows and chunk_rows and all(text for _, text in source_rows + chunk_rows)

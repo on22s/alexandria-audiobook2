@@ -13,7 +13,7 @@ from speech_policy import (SPEECH_BREAKS, SPEECH_WORDS, VERBALIZED_SYMBOLS,
                            extract_delivery_cues, has_word, SCENE_BREAK_MARKER, SIGNS_OF_3768,
                            is_unspeakable_character, UNSPEAKABLE_CATEGORIES,
                            REPLACEMENT_CHARACTER, TWO_WAY_QUOTES, has_trailing_punctuation,
-                           is_sentence_terminated)
+                           has_cjk_closing_bracket, is_sentence_terminated)
 
 # Unicode categories with no spoken form at all: symbols, private use,
 # unassigned, surrogates and non-whitespace controls. Currency (Sc) is deliberately excluded - "$" and
@@ -148,10 +148,14 @@ def verbalize_symbols(text):
     return (text.translate(table) if table else text), transformations
 
 
+# Books cut after #3831 but before #4343 have today's signs and still say struck words.
+SPEECH_BEFORE_4343 = "before-4343"
+
+
 def get_prelexicon_speech_normalization(text, contextual_breaks=True):
     """Return the exact prepared coordinate space before pronunciation substitution.
 
-    ``contextual_breaks`` is for a take that was made under the rules of #3768 (see get_inline_sign_text).
+    Older takes can use SIGNS_OF_3768 or SPEECH_BEFORE_4343.
     """
     if not text:
         return {"text": text, "changed": False, "transformations": [],
@@ -169,8 +173,11 @@ def get_prelexicon_speech_normalization(text, contextual_breaks=True):
                                if char in SILENT_WORD_CHARACTERS}),
             "count": removed,
         })
-    normalized, hints = extract_delivery_cues(normalized)
-    if hints:
+    before_cues = normalized
+    normalized, hints = extract_delivery_cues(normalized, strip_struck_text=contextual_breaks is True)
+    if contextual_breaks == SPEECH_BEFORE_4343:
+        contextual_breaks = True
+    if hints or normalized != before_cues:
         transformations.append({"type": "delivery_cues", "hints": hints})
     scene_text = get_scene_break_text(normalized, contextual_breaks)
     if scene_text != normalized:
@@ -250,16 +257,20 @@ def get_speech_normalization(text, contextual_breaks=True):
     # after it creates malformed TTS input (",." / ";." / ":."). At the end of a damaged
     # line a two-way quote opens nothing, so the words before it decide here too.
     appended_period = (bool(stripped) and not is_sentence_terminated(stripped, TWO_WAY_QUOTES)
-                       and not has_trailing_punctuation(stripped, ',;:…', TWO_WAY_QUOTES))
+                       and not has_trailing_punctuation(stripped, ',;:…', TWO_WAY_QUOTES)
+                       and not (contextual_breaks is True and has_cjk_closing_bracket(stripped)))
     bounded = stripped + "." if appended_period else stripped
     if bounded != normalized:
         transformations.append({"type": "normalized_sentence_boundary",
                                 "trimmed_characters": len(normalized) - len(stripped),
                                 "appended_period": appended_period})
     normalized = bounded
+    # The prelexicon step may switch wordless marks to a still older reading.
+    # Keep the risk categories of the requested sign rules in the final proof.
+    signs = True if contextual_breaks == SPEECH_BEFORE_4343 else contextual_breaks
     result = {"text": normalized, "changed": normalized != original,
               "transformations": transformations,
-              "risk_categories": get_speech_risks(original, contextual_breaks)}
+              "risk_categories": get_speech_risks(original, signs)}
     if pronunciation_decisions:
         result["pronunciation_decisions"] = pronunciation_decisions
         result["pronunciation_prepared_sha256"] = get_pronunciation_text_digest(prepared["text"])

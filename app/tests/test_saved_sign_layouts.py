@@ -1,6 +1,6 @@
 """A book that was cut before the sign rules of #3831 and later issues keeps its layout, its audio and its read-along.
 
-SAVED holds what `project.group_into_chunks` gave at commit 401dd3035, the last one without those rules.
+SAVED holds what `project.group_into_chunks` gave at commit 401dd3035, except for the two #4343 cuts at 30a5674e5.
 """
 import contextlib
 import os
@@ -29,6 +29,9 @@ from tests.test_readaloud_source_normalization import _make_epub
 JOINED, ENTRIES = "\n\n", None  # one script entry with every paragraph, or one entry for each
 # (entries, paragraphs, [(text of the chunk, pause after it)]). Each script ends with LAST.
 LAST = {"speaker": "ANN", "instruct": "", "text": "I am old."}
+# After #3831, before #4343, a silent ornament split two takes that still spoke struck words.
+BEFORE_4343 = (ENTRIES, ['He ~~ran~~ left.', '――☆――', 'She stayed.'],
+               [('He ran left.', 500), ('She stayed.', None), ('I am old.', None)])
 SAVED = [
     (JOINED, ['He left.', '♥ ◆ ♥', 'She stayed.'],
      [('He left. heart', 1000), ('heart She stayed.', None), ('I am old.', None)]),
@@ -96,6 +99,9 @@ SAVED = [
      [('He left. Love ❤️ ⭐ ⭐ She stayed.', None), ('I am old.', None)]),
     (ENTRIES, ['He left.', '❤️', '*♥* The Storm *♥*', 'She stayed.'],
      [('He left.', 1000), ('heart', 1000), ('The Storm', 1000), ('heart', 1000), ('She stayed.', None), ('I am old.', None)]),
+    (ENTRIES, ['He ~~ran~~ left.', 'She stayed.'],  # #4343
+     [('He ran left.', None), ('She stayed.', None), ('I am old.', None)]),
+    BEFORE_4343,
     (JOINED, ['He left.', '*♥* The Storm *♥*', 'I ❤️ you!', 'She stayed.'],
      [('He left.', 1000), ('heart', 1000), ('The Storm', 1000), ('heart', 1000), ('I ❤️ you! She stayed.', None), ('I am old.', None)]),
 ]
@@ -191,7 +197,8 @@ class SavedSignLayoutTests(unittest.TestCase):
                 cancel_check=lambda: checks.append(1) or len(checks) == stop)
 
         # The first book needs the second reading. The second book has one that differs, but does not need it.
-        for paragraphs, saved in (SAVED[0][1:], (["I ❤️ you!"], [("I ❤️ you!", None), ("I am old.", None)])):
+        for paragraphs, saved in (SAVED[0][1:], (["I ❤️ you!"], [("I ❤️ you!", None), ("I am old.", None)]),
+                                  BEFORE_4343[1:]):
             build(paragraphs, saved)
             for stop in range(1, len(checks) + 1):
                 with self.subTest(paragraphs=paragraphs, stop=stop):
@@ -233,6 +240,14 @@ class SavedSignLayoutTests(unittest.TestCase):
                     self.assertEqual(expected, epub_readaloud.get_entries_to_align(
                         retained_epub_bytes=book, script_entries=entries, **audio))
                     epub_readaloud.build_epub_readaloud(retained_epub_bytes=book, script_entries=expected, **audio)
+
+    def test_the_aligner_keeps_spoken_hearts_and_struck_words_from_before_4343(self):
+        entries = get_takes(["He ran left.", "I ❤️ you!", LAST["text"]])
+        build = dict(retained_epub_bytes=get_epub([["He ~~ran~~ left.", "――☆――", "I ❤️ you!"]]),
+                     script_entries=entries, audio_bytes=b"\xff\xfbmp3", audio_filename="audiobook.mp3")
+        self.assertNotEqual(entries, epub_readaloud.get_former_entries(entries))
+        self.assertEqual(entries, epub_readaloud.get_entries_to_align(**build))
+        epub_readaloud.build_epub_readaloud(**build)
 
     def test_books_with_a_heart_in_a_take_export_with_word_timing(self):
         """The aligner gets the words that match the EPUB: a saved take of "❤️" is silent, a new one says "heart"."""

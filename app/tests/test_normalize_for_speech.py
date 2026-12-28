@@ -239,12 +239,92 @@ class TestTerminalBoundaryEvidence(unittest.TestCase):
                 self.assertEqual(expected, normalize_for_speech(source))
 
     def test_unterminated_prose_and_quoted_fragments_keep_existing_period_policy(self):
-        for text in ('Plain prose', '"A title"', '“A fragment”', '「見出し」'):
+        for text in ('Plain prose', '"A title"', '“A fragment”',
+                     '「Hello」', '「OK」', '【System Warning】', '『Skill Name』',
+                     'She said 「Hello」', '"こんにちは"', '[こんにちは]',
+                     '(こんにちは)', '「こんにちは」と彼は言った', '「」'):
             with self.subTest(text=text):
                 result = get_speech_normalization(text)
                 self.assertEqual(text + '.', result['text'])
                 self.assertTrue(result['transformations'][-1]['appended_period'])
                 self.assertEqual([], get_speech_normalization(result['text'])['transformations'])
+
+    def test_japanese_closing_brackets_omit_ascii_period_for_cjk_dialogue(self):
+        """#4343: Japanese light-novel dialogue omits ``。`` before ``」``/``』``/``】``."""
+        for text in ('「失礼、噛みました」', '『失礼、噛みました』', '【警告】',
+                     '「見出し」', '「これはOK」', '「レベルは10」', '大丈夫だよ」',
+                     '太郎「Wait」', '「『了解』」', '「失礼、噛みました」\u3000',
+                     '「ｶﾀｶﾅ」', '「𠮷」'):
+            with self.subTest(text=text):
+                result = get_speech_normalization(text)
+                self.assertEqual(text, result['text'])
+                self.assertFalse(result['changed'])
+                self.assertEqual([], result['transformations'])
+                self.assertEqual(result, get_speech_normalization(result['text']))
+        trimmed = get_speech_normalization('「失礼、噛みました」  ')
+        self.assertEqual('「失礼、噛みました」', trimmed['text'])
+        self.assertFalse(any(change.get('appended_period') for change in trimmed['transformations']))
+        # `is_sentence_terminated` stays unchanged so `project` line cuts do not shift.
+        self.assertFalse(is_sentence_terminated('「失礼、噛みました」'))
+
+    def test_paired_markdown_strikethrough_is_dropped_without_elongation_hint(self):
+        """#4343: paired ``~~...~~`` drops struck text without adding an elongation cue."""
+        from speech_policy import ELONGATION_HINT
+        cases = (
+            ('I ~~hate~~ love that.', 'I love that.'),
+            ('~~deleted~~ kept.', 'kept.'),
+            ('kept ~~deleted~~.', 'kept.'),
+            ('kept ~~deleted~~', 'kept.'),
+            ('Keep ~~first~~ and ~~second~~ here.', 'Keep and here.'),
+            ('I ~~a~~ ~~b~~ love.', 'I love.'),
+            ('I ~~a~~ ~~b~~.', 'I.'),
+            ('~~a~~ ~~b~~ kept.', 'kept.'),
+            ('~~hate~~', ''),
+            ('~~a~~', ''),
+            ('He said ~~nope~~, yes.', 'He said, yes.'),
+            ('He waited ~~no, ran~~ home.', 'He waited home.'),
+            ('「~~嘘~~ 本当だよ」', '「本当だよ」'),
+            ('「~~嘘~~本当だよ」', '「本当だよ」'),
+            ('~~a~b~~ done.', 'done.'),
+        )
+        for source, expected in cases:
+            with self.subTest(source=source):
+                result = get_speech_normalization(source)
+                self.assertEqual(expected, result['text'])
+                self.assertTrue(result['changed'])
+                cue_events = [c for c in result['transformations'] if c['type'] == 'delivery_cues']
+                self.assertEqual([{'type': 'delivery_cues', 'hints': []}], cue_events)
+                prepared = get_speech_preparation(source, 'Calm.')
+                self.assertEqual(expected, prepared['text'])
+                self.assertEqual('Calm.', prepared['instruct'])
+                self.assertNotIn(ELONGATION_HINT, prepared['instruct'])
+                self.assertEqual(expected, normalize_for_speech(source))
+                self.assertEqual(expected, normalize_for_speech(expected))
+        # Mixed strikethrough + genuine elongation still keeps the elongation hint.
+        mixed = get_speech_preparation('I ~~hate~~ love that! And Yaaay~', 'Calm.')
+        self.assertEqual('I love that! And Yaaay.', mixed['text'])
+        self.assertIn(ELONGATION_HINT, mixed['instruct'])
+        # Genuine wave dashes and paired elongations remain preserved.
+        for source, expected, has_hint in (
+            ('そ〜う', 'そ〜う.', False),
+            ('〜hello〜', '〜hello〜.', False),
+            ('あ~~', 'あ.', True),
+            ('いや~~!', 'いや!', True),
+            ('あ~~もう~~!', 'あもう!', True),
+            ('No~~ Wait~~', 'No Wait.', True),
+            ('Yaaay~~ Nooo~~', 'Yaaay Nooo.', True),
+            ('Yaaay～', 'Yaaay.', True),
+            ('～～hello～～', 'hello.', True),
+            ('~~~not a fence~~~', 'not a fence.', True),
+            ('I ~hate~ love that.', 'I hate love that.', True),
+        ):
+            with self.subTest(source=source):
+                prepared = get_speech_preparation(source)
+                self.assertEqual(expected, prepared['text'])
+                if has_hint:
+                    self.assertEqual(ELONGATION_HINT, prepared['instruct'])
+                else:
+                    self.assertIsNone(prepared['instruct'])
 
     def test_trailing_comma_and_semicolon_remain_authored_continuations(self):
         for text in ('I will go,', 'said her father;', '“I will go,”',
