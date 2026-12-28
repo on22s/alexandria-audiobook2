@@ -1414,6 +1414,8 @@
   "error.voice.casting_marks_corrupt": "キャスティングの評価を読み取れないか破損しています。サーバーログを確認し、マークファイルを修復してください。",
   "error.voice.alias_resolution": "声の別名を解決できませんでした。 {reason}",
   "error.voice.library_busy": "音声ライブラリは使用中です。しばらくしてから再試行してください。",
+  "error.voice.library_depth": "これらの声を保存すると、音声ライブラリの JSON のネストが上限の {limit} 階層を超えます。ライブラリは変更されていません。",
+  "error.voice.nesting_limit": "「{character}」の声を保存すると、JSON のネストが上限の {limit} 階層を超えます。",
   "error.voice.library_unavailable": "音声ライブラリを利用できません。サーバーログを確認してから、もう一度お試しください。",
   "error.voice.lora_references_unavailable": "LoRA アダプターの使用状況を確認できませんでした。サーバーログを確認してから、もう一度お試しください。",
   "error.voice.persona_script_unavailable": "現在の台本を利用できません。サーバーログを確認してから、もう一度お試しください。",

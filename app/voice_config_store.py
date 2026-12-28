@@ -122,6 +122,8 @@ def ensure_voice_config_storable(config):
         get_voice_config_revision(config)
         json.dumps(config, indent=2, ensure_ascii=False,
                    allow_nan=False).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("Voice configuration keys and strings must be valid UTF-8 text") from exc
     except (ValueError, TypeError, RecursionError) as exc:
         raise ValueError(
             "Voice configuration values must be finite JSON values") from exc

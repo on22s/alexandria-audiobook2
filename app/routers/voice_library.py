@@ -1,4 +1,4 @@
-from json_depth import SCRIPT_MAX_JSON_DEPTH
+from json_depth import SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH, is_json_depth_exceeded
 from book_state_transaction import ensure_saved_book_state
 import asyncio
 import contextlib
@@ -62,6 +62,7 @@ from voice_storage import (_lock_voice_library, translate_library_storage_errors
                            translate_book_storage_errors, translate_voice_storage_errors)
 from routers.voices import (_apply_book_voice_update, _get_stored_timeline, _refuse_reserved_delivery_version,
                             _require_versions_dict, _validate_consumed_description, _voice_asset_summary)
+from rudeus_voice_common import require_voice_card_depth
 from delivery_clips import is_delivery_version_id
 from timeline_anchors import TIMELINE_KEYS
 from book_state_transaction import (ensure_book_state, get_book_fault_response,
@@ -136,6 +137,11 @@ def _mutate_voice_library(mutator, companion_paths=()):
                 lib = _load_voice_library(for_update=True)
             result = mutator(lib)
             if result is not _NO_WRITE:
+                # Cast, shared and per-book assignment records wrap the same voice differently.
+                if is_json_depth_exceeded(lib):
+                    raise AppError(409, f"Saving these voices would exceed the voice library's JSON nesting limit "
+                                        f"of {STATE_MAX_JSON_DEPTH} levels. The library was left unchanged.",
+                                   key="error.voice.library_depth", values={"limit": STATE_MAX_JSON_DEPTH})
                 with translate_library_storage_errors("publish the voice library"):
                     atomic_json_write(lib, VOICE_LIBRARY_PATH, allow_nonatomic_fallback=False)
             return result
@@ -257,7 +263,7 @@ def _remember_applied_labels(cast_name: str, mapping: Dict[str, str],
 # Refusals about one book's own voices: they stay in that book's row, with their catalog key.
 BOOK_VOICE_REFUSALS = {"error.voice.cast_splits_person", "error.voice.cast_file_damaged",
                        "error.voice.cast_entry_damaged", "error.voice.cast_member_damaged", "error.voice.cast_script_damaged",
-                       "error.voice.cast_book_failed"}
+                       "error.voice.cast_book_failed", "error.voice.nesting_limit"}
 
 
 def _is_damaged_voice(speaker, entry):
@@ -631,6 +637,7 @@ def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
         if saved:
             # The book's saved voices stay (#3673).
             cfg = get_entry_with_current_candidate(_add_cast_candidates(cfg, saved), any_preset=has_voice_to_save(cfg))
+        require_voice_card_depth(char, cfg)
         result_config[char] = cfg
     return result_config, list(cast_voices)
 

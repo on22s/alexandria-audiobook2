@@ -1449,6 +1449,8 @@
   "error.voice.casting_marks_corrupt": "试音标记无法读取或已损坏。请检查服务器日志并修复标记文件。",
   "error.voice.alias_resolution": "无法解析声音别名。{reason}",
   "error.voice.library_busy": "声音库正忙，请稍后重试。",
+  "error.voice.library_depth": "保存这些声音会使声音库的 JSON 嵌套深度超过 {limit} 层的上限。声音库未更改。",
+  "error.voice.nesting_limit": "保存“{character}”的声音会使 JSON 嵌套深度超过 {limit} 层的上限。",
   "error.voice.library_unavailable": "声音库不可用。请检查服务器日志后重试。",
   "error.voice.lora_references_unavailable": "无法检查 LoRA 适配器的引用情况。请检查服务器日志后重试。",
   "error.voice.persona_script_unavailable": "当前脚本不可用。请检查服务器日志后重试。",

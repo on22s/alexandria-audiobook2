@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 from book_state_transaction import get_book_snapshot, get_book_snapshot_token
 from core import get_cast_member_key
+from json_depth import load_bounded
 import json_metadata
 from routers import voice_library, voices as voice_routes
 from tests import test_voice_collisions as collisions
@@ -92,6 +93,59 @@ class ApplyCase(collisions.CastCase):
         lines = (self.root / "chunks.json").read_bytes()
         self.assert_refused(self.apply(mapping), key, **values)
         self.assertEqual((before, lines), (self.config.read_bytes(), (self.root / "chunks.json").read_bytes()))
+
+
+class CastDepthTests(ApplyCase):
+    def test_save_checks_the_final_library_before_publishing_any_member(self):
+        # A cast member has two more parents than a shared voice. The book
+        # assignment repeats character_style one level deeper than config.
+        for name, field, parents in (("ANNA", "extra", 6), ("NARRATOR", "extra", 4),
+                                     ("ANNA", "character_style", 7)):
+            for depth in (100, 101, 102):
+                with self.subTest(name=name, field=field, depth=depth):
+                    nested = json.loads("[" * (depth - parents) + "1" + "]" * (depth - parents))
+                    self.write_library(ben=TENOR, anna=ERIC)
+                    before = self.library.read_bytes()
+                    self.write_book({"BEN": BASS, name: {**RYAN, field: nested}}, ["BEN", name])
+                    with collisions.api_client(voice_library.router) as client:
+                        response = client.post("/api/voice_library/save",
+                                               json={"cast": "series", "characters": ["BEN", name]})
+                    if depth > 100:
+                        self.assert_refused(response, "error.voice.library_depth", limit=100)
+                        self.assertEqual(before, self.library.read_bytes())
+                        self.assertEqual(json.loads(before), load_bounded(self.library))
+                    else:
+                        self.assertEqual(200, response.status_code, response.text)
+                        library = load_bounded(self.library)
+                        members = library["casts"]["series"]["members"]
+                        self.assertEqual(BASS, members["ben"]["config"])
+                        pool = library["shared"] if name == "NARRATOR" else members
+                        self.assertEqual(nested, pool[name.lower()]["config"][field])
+
+    def test_cast_archive_must_fit_in_both_open_and_saved_books(self):
+        mapping = {"ANNA": "anna"}
+        for depth in (100, 101, 102):
+            with self.subTest(depth=depth):
+                self.write_library(anna=TENOR)
+                extra = json.loads("[" * (depth - 4) + "1" + "]" * (depth - 4))
+                old = {"ANNA": custom("Ryan", description="Warm", extra=extra)}
+                if depth == 100:
+                    for _, _, saved in self.apply_everywhere(old, ["ANNA"], mapping):
+                        self.assertEqual(extra, saved["ANNA"]["candidates"][0]["extra"])
+                    continue
+                key = "error.voice.nesting_limit"
+                before = self.library.read_bytes()
+                self.assert_open_book_refused(old, ["ANNA"], mapping, key, character="ANNA", limit=100)
+                self.assertEqual(before, self.library.read_bytes())
+                original = self.save_book("one", old, ["ANNA"])
+                self.save_book("two", {"ANNA": ERIC}, ["ANNA"])
+                response = self.apply(mapping, ["one", "two"])
+                self.assertEqual(200, response.status_code, response.text)
+                refused, applied = response.json()["results"]
+                self.assert_row_refused(refused, "one", key, character="ANNA", limit=100)
+                self.assertEqual(original, self.saved_file().read_bytes())
+                self.assertEqual(["ANNA"], applied["applied"])
+                self.assertEqual("tenor", load_bounded(self.saved_file("two"))["ANNA"]["adapter_id"])
 
 
 class SavedVoiceTests(ApplyCase):

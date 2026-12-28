@@ -1414,6 +1414,8 @@
   "error.voice.casting_marks_corrupt": "Las marcas de selección no se pueden leer o están dañadas. Revisa el registro del servidor y repara el archivo de marcas.",
   "error.voice.alias_resolution": "No se pudo resolver el alias de voz. {reason}",
   "error.voice.library_busy": "La biblioteca de voces está ocupada. Vuelve a intentarlo en un momento.",
+  "error.voice.library_depth": "Guardar estas voces superaría el límite de {limit} niveles de anidamiento JSON de la biblioteca de voces. La biblioteca quedó sin cambios.",
+  "error.voice.nesting_limit": "Guardar la voz de «{character}» superaría el límite de {limit} niveles de anidamiento JSON.",
   "error.voice.library_unavailable": "La biblioteca de voces no está disponible. Revisa el registro del servidor y vuelve a intentarlo.",
   "error.voice.lora_references_unavailable": "No se pudo comprobar si el adaptador LoRA está en uso. Revisa el registro del servidor y vuelve a intentarlo.",
   "error.voice.persona_script_unavailable": "El guion activo no está disponible. Revisa el registro del servidor y vuelve a intentarlo.",

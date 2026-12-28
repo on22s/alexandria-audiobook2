@@ -535,7 +535,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                         raise AppError(409, f'The saved voices of "{character}" are damaged, so no voice was changed. '
                                             f"Restore {file} from a backup, then apply the suggestion again.",
                                        key="error.voice.candidates_damaged", values={"character": character, "file": file})
-                    cfg = get_card_with_seeds(character, _get_voice_with_checked_archive(cfg), seed, "global")
+                    cfg = get_card_with_seeds(character, _get_voice_with_checked_archive(character, cfg), seed, "global")
                     if override:
                         # Confirmed: make the suggestion effective. Saved
                         # versions stay as history; only what selects
