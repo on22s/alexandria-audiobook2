@@ -27816,7 +27816,10 @@
     "tests.test_synthesis_windows_controls_js.SynthesisWindowControlsTests.test_server_policy_roundtrip_disabled_preservation_errors_and_labels"
   ]
   , "test_synthesis_workspace": [
-    "tests.test_synthesis_workspace.SynthesisWorkspaceTests.test_active_same_claim_parallel_parents_preserved_by_live_kernel_lease"
+    "tests.test_synthesis_workspace.SynthesisWorkspaceTests.test_a_line_starts_while_another_line_is_finishing"
+    , "tests.test_synthesis_workspace.SynthesisWorkspaceTests.test_a_registry_that_stays_locked_ends_the_wait_without_a_workspace"
+    , "tests.test_synthesis_workspace.SynthesisWorkspaceTests.test_abandoned_cleanup_never_waits_for_the_registry"
+    , "tests.test_synthesis_workspace.SynthesisWorkspaceTests.test_active_same_claim_parallel_parents_preserved_by_live_kernel_lease"
     , "tests.test_synthesis_workspace.SynthesisWorkspaceTests.test_actual_core_preclaim_and_startup_cleanup_use_existing_idle_barrier"
     , "tests.test_synthesis_workspace.SynthesisWorkspaceTests.test_actual_dispatch_known_owned_categories_and_writer_guards"
     , "tests.test_synthesis_workspace.SynthesisWorkspaceTests.test_after_publication_cleanup_failure_keeps_success_and_charge_until_idle"
@@ -27826,6 +27829,7 @@
     , "tests.test_synthesis_workspace.SynthesisWorkspaceTests.test_corrupt_missing_and_aliased_authority_never_reset_or_scan_legacy"
     , "tests.test_synthesis_workspace.SynthesisWorkspaceTests.test_exact_owner_cancel_cleanup_succeeds_but_replaced_owner_defers"
     , "tests.test_synthesis_workspace.SynthesisWorkspaceTests.test_hard_exit_window_join_and_postpublication_reclaimed_under_idle"
+    , "tests.test_synthesis_workspace.SynthesisWorkspaceTests.test_line_start_save_and_finish_each_wait_for_another_process"
     , "tests.test_synthesis_workspace.SynthesisWorkspaceTests.test_live_foreign_task_preserved_then_existing_process_retries_after_sigkill"
     , "tests.test_synthesis_workspace.SynthesisWorkspaceTests.test_normal_unwind_and_nested_parallel_parent_registrations"
     , "tests.test_synthesis_workspace.SynthesisWorkspaceTests.test_parent_only_schema_exclusive_output_and_unknown_window_preservation"
