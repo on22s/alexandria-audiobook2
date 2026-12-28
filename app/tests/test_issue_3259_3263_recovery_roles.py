@@ -201,9 +201,9 @@ class RecoveryRolesTests(unittest.TestCase):
                 ("retained_speech_flip", _flip(retained, 1), False),
                 ("retained_narration_flip", _flip(retained, 2), False),
                 ("retained_same_row_flip", _flip(retained, 3), False),
-                ("joined_only", joined, True),
+                ("joined_only", joined, False),
                 ("joined_speech_flip", _flip(joined, 1), False),
-                ("joined_marks_only", joined_marks, True),
+                ("joined_marks_only", joined_marks, False),
                 ("joined_marks_speech_flip", _flip(joined_marks, 1), False)):
             with self.subTest(path="exact", label=label):
                 self.assertEqual(expected, pq.is_completed_prefix_matching(rows, [CHUNK1_QUOTED], 1, **exact_opts))
@@ -214,9 +214,9 @@ class RecoveryRolesTests(unittest.TestCase):
                     ("retained_speech_flip", _flip(retained, 1), False),
                     ("retained_narration_flip", _flip(retained, 2), False),
                     ("retained_same_row_flip", _flip(retained, 3), False),
-                    ("joined_only", joined, True),
+                    ("joined_only", joined, False),
                     ("joined_speech_flip", _flip(joined, 1), False),
-                    ("joined_marks_only", joined_marks, True),
+                    ("joined_marks_only", joined_marks, False),
                     ("joined_marks_speech_flip", _flip(joined_marks, 1), False)):
                 counts = [len(head), len(tail)] if counts_on else None
                 with self.subTest(path="fallback", counts=counts, label=label):
@@ -573,9 +573,8 @@ class RecoveryBoundaryTests(unittest.TestCase):
         self.assertEqual((1, False), pq._get_region_checkpoint_match([dict(region, type="NARRATOR")], 0, [region]))
         self.assertEqual((None, False), pq._get_region_checkpoint_match(
             [dict(type="SPOKEN", text="“Go”")], 0, [region]))
-        # A saved row that crosses two different roles cannot attest a single
-        # type. The mixed SYSTEM reading stays subject to the legacy checks.
-        self.assertEqual((1, True), pq._get_region_checkpoint_match(
+        # Only the model SYSTEM gate can exempt a row from the region roles.
+        self.assertEqual((1, False), pq._get_region_checkpoint_match(
             [dict(type="SYSTEM", text="Go now")], 0, [region, dict(type="NARRATOR", text="now")]))
 
     def test_large_word_and_row_counts_match_by_value(self):
@@ -639,7 +638,7 @@ class RecoveryBoundaryTests(unittest.TestCase):
     def test_legacy_region_role_helper_guards_and_pause_retry_paths(self):
         # _row_matches_slice_role handles 0, 1, and 2 distinct roles plus unhashable types.
         self.assertTrue(pq._row_matches_slice_role(dict(type=[]), [None, None]))
-        self.assertTrue(pq._row_matches_slice_role(dict(type=[]), ["SPOKEN", "NARRATOR"]))
+        self.assertFalse(pq._row_matches_slice_role(dict(type=[]), ["SPOKEN", "NARRATOR"]))
         self.assertTrue(pq._row_matches_slice_role(dict(type="SPOKEN"), [None, "SPOKEN"]))
         self.assertFalse(pq._row_matches_slice_role(dict(type=[]), ["SPOKEN"]))
         self.assertFalse(pq._row_matches_slice_role(dict(type={}), ["NARRATOR"]))

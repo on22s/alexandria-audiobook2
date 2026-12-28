@@ -19271,6 +19271,14 @@
     "tests.test_property_review_keeps_audio.JoinAgreesWithDispatchTests.test_al_gives_his_voice_exactly_if_the_dispatch_speaks_all_his_lines"
     , "tests.test_property_review_keeps_audio.ReviewKeepsAudioPropertyTests.test_a_join_keeps_chosen_voices_and_the_audio_of_every_line_that_sounds_the_same"
   ]
+  , "test_property_roxy_checkpoint_prefix": [
+    "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_an_older_dash_reply_does_not_settle_a_separate_motto"
+    , "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_joining_speech_to_a_tag_loses_a_required_role"
+    , "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_long_legacy_retry_refuses_a_role_swap_without_recursion"
+    , "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_one_word_after_a_comma_can_already_be_a_model_hint"
+    , "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_only_a_model_reply_can_narrate_a_comma_quote"
+    , "tests.test_property_roxy_checkpoint_prefix.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
+  ]
   , "test_property_rules_jobs_machine": [
     "tests.test_property_rules_jobs_machine.JobsMachineWalkTests.test_pause_continue_old_page_and_two_stuck_lines"
     , "tests.test_property_rules_jobs_machine.JobsOpenBugTests.test_paused_worker_death_clears_paused_flag_issue_3943"

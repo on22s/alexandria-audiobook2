@@ -1,0 +1,136 @@
+"""Step 1 recovery must keep spoken words and reporting tags in their own roles."""
+import sys
+import unittest
+
+from hypothesis import example, given, strategies as st
+
+import pass_quality as pq
+import three_pass_generate as worker
+from generate_script import LLMGenParams
+from roxy_quote_vocabulary import STEP1_QUOTE_MARK_RESOLUTIONS
+from tests import hypothesis_profile
+from tests.test_issue_2928_comma_quotes import TAG, TAIL, split_rows
+
+
+class CheckpointPrefixTests(unittest.TestCase):
+    @example(text="“Go!” Tom said.", mode="auto", retain=True, counted=True, role="SPOKEN")
+    @example(text="« Va ! » dit Paul.", mode="auto", retain=False, counted=False, role="SPOKEN")
+    @example(text="— “Go!” said Jo. “Never!” was the reply.", mode="lexical", retain=True,
+             counted=False, role="NARRATOR")
+    @given(text=st.sampled_from(("“Go!” Tom said.", "« Va ! » dit Paul.", "— “Go!” said Jo. “Never!” was the reply.",
+                                "“Listen,” said Ray. “Hurry!” she added.")),
+           mode=st.sampled_from(("auto", "lexical", "quotes")), retain=st.booleans(), counted=st.booleans(),
+           role=st.sampled_from(("SPOKEN", "NARRATOR")))
+    def test_joining_speech_to_a_tag_loses_a_required_role(self, text, mode, retain, counted, role):
+        params = LLMGenParams(segmentation=mode)
+        rows, label, _ = worker.get_step1_quote_decisions([text], params)[0]
+        self.assertEqual("quote_presegmented", label)
+
+        def matches(saved):
+            return pq.is_completed_prefix_matching(
+                saved, [text], 1, auto_quote_roles=worker.get_segment_auto_quote_policy(params),
+                segment_controls=params, quote_resolutions=[label], resolutions=[label],
+                segment_chunk_counts=[len(saved)] if counted else None)
+
+        self.assertTrue(matches(rows))
+        start = 1 if len(rows) > 2 else 0
+        self.assertEqual({"SPOKEN", "NARRATOR"}, {r["type"] for r in rows[start:]})
+        joined = " ".join(r["text"] for r in rows[start:])
+        if retain:
+            joined = text if not start else text[text.index(rows[start]["text"]):]
+        else:
+            joined = " ".join(pq.get_checkpoint_source_words(joined))
+        self.assertFalse(matches([*rows[:start], dict(type=role, text=joined)]))
+
+    @example(term=True, tail=False, counted=True, label="quote_presegmented")
+    @example(term=False, tail=False, counted=False, label="quote_forced")
+    @example(term=True, tail=True, counted=False, label="quote_presegmented")
+    @example(term=False, tail=True, counted=True, label="quote_presegmented_repaired")
+    @given(term=st.booleans(), tail=st.booleans(), counted=st.booleans(),
+           label=st.sampled_from(sorted(STEP1_QUOTE_MARK_RESOLUTIONS)))
+    def test_only_a_model_reply_can_narrate_a_comma_quote(self, term, tail, counted, label):
+        word = "The word “stop” was red. " if term else ""
+        motto = "Over the door ran the old motto, “We never close” in blue."
+        chunks = [word + motto + "\n\n" + TAG]
+        spoken = split_rows(motto, "SPOKEN") + TAIL
+        spoken[0]["text"] = word + spoken[0]["text"]
+        counts = [len(spoken)]
+        if tail:
+            # A dropped comma requires the per-chunk gate even when the first chunk matches exactly.
+            plain = ("Ella went to the harbor, watching the boats rock in the wind. "
+                     "She waited for the driver to finish loading the cart and walked on.")
+            chunks.append(plain)
+            spoken.append(dict(type="NARRATOR", text=plain.replace("harbor,", "harbor")))
+            counts.append(1)
+        params = LLMGenParams(segmentation="auto")
+        expected = worker.get_step1_quote_resolutions(chunks, params)
+        self.assertEqual([None] * len(chunks), expected)
+
+        def matches(rows, first):
+            return pq.is_completed_prefix_matching(
+                rows, chunks, len(chunks), auto_quote_roles=True, segment_controls=params,
+                quote_resolutions=expected, resolutions=[first, "clean"] if tail else [first],
+                segment_chunk_counts=counts if counted else None)
+
+        narrated = [spoken[0], dict(spoken[1], type="NARRATOR"), *spoken[2:]]
+        self.assertTrue(matches(narrated, "clean"))
+        self.assertFalse(matches(narrated, label))
+        self.assertEqual(label == "quote_presegmented", matches(spoken, label))
+        self.assertFalse(matches([*spoken[:3], dict(spoken[3], type="NARRATOR"), *spoken[4:]], "clean"))
+
+    def test_one_word_after_a_comma_can_already_be_a_model_hint(self):
+        params = LLMGenParams(segmentation="auto")
+        for paragraph in ("The board read, “Welcome” in blue.", "门上写着旧的格言，「永不打烊」，用蓝色的字。"):
+            chunks = [paragraph + "\n\n" + TAG]
+            rows = split_rows(paragraph, "NARRATOR") + TAIL
+            expected = worker.get_step1_quote_resolutions(chunks, params)
+            self.assertEqual([None], expected)
+            for label in ("clean", *sorted(STEP1_QUOTE_MARK_RESOLUTIONS)):
+                with self.subTest(paragraph=paragraph, label=label):
+                    self.assertEqual(label == "clean", pq.is_completed_prefix_matching(
+                        rows, chunks, 1, auto_quote_roles=True, segment_controls=params,
+                        quote_resolutions=expected, resolutions=[label]))
+
+    def test_an_older_dash_reply_does_not_settle_a_separate_motto(self):
+        params = LLMGenParams(segmentation="auto")
+        dialogue = "— I read the old book, “The Red Sun.”\n— Me too — said Bob."
+        turns = [dict(type="SPOKEN", text="I read the old book, “The Red Sun.”"),
+                 dict(type="SPOKEN", text="Me too"), dict(type="NARRATOR", text="said Bob.")]
+        motto = "Over the door ran the old motto, “We never close” in blue."
+        for prefix in ("", motto):
+            chunks = [prefix + "\n\n" + dialogue if prefix else dialogue]
+            rows = split_rows(prefix, "NARRATOR") + turns if prefix else turns
+            expected = worker.get_step1_quote_resolutions(chunks, params)
+            self.assertEqual([None], expected)
+            for label in ("clean", "quote_presegmented"):
+                with self.subTest(prefix=prefix, label=label):
+                    self.assertEqual(not prefix or label == "clean", pq.is_completed_prefix_matching(
+                        rows, chunks, 1, auto_quote_roles=True, segment_controls=params,
+                        quote_resolutions=expected, resolutions=[label]))
+
+    def test_long_legacy_retry_refuses_a_role_swap_without_recursion(self):
+        from fastapi import HTTPException
+        from routers import script
+
+        records = [dict(text=f"“Go {i},” said Tom.", continues_paragraph_to_next=False) for i in range(600)]
+        controls = dict(segmentation="auto", auto_quote_roles=True, quoted_must_be_spoken=True,
+                        unquoted_must_be_narrator=True)
+        spec = dict(params=controls, relocate_source_cuts=worker.AUTO_QUOTE_CUT_PLAN,
+                    chunk_digests=worker.get_segment_chunk_digests(records))
+        decisions = worker.get_step1_quote_decisions([r["text"] for r in records], controls)
+        rows = [r for group, _, _ in decisions for r in group]
+        checkpoint = dict(stage="segment", chunks_done=len(records), segmented=rows,
+                          resolutions=[label for _, label, _ in decisions])
+        self.assertIsNone(script._get_verified_checkpoint_cut(checkpoint, records, spec))
+        rows[-2:] = [dict(rows[-2], type="NARRATOR"), dict(rows[-1], type="SPOKEN")]
+        with self.assertRaises(HTTPException) as caught:
+            script._get_verified_checkpoint_cut(checkpoint, records, spec)
+        self.assertEqual(409, caught.exception.status_code)
+
+
+class ProfileTests(unittest.TestCase):
+    def test_this_modules_property_tests_use_the_bounded_profile(self):
+        configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertEqual(2, len(configured))
+        for name, active in configured.items():
+            self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)

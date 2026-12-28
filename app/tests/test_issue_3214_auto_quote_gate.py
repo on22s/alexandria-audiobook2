@@ -3173,7 +3173,7 @@ class AutoQuoteGateTests(unittest.TestCase):
 
         # Direct boundary guards on _row_matches_slice_role and _are_legacy_region_roles_matching.
         self.assertTrue(pq._row_matches_slice_role(narr("x y"), [None, None], ["x", "y"]))
-        self.assertTrue(pq._row_matches_slice_role(narr("x y"), ["SPOKEN", "NARRATOR"]))
+        self.assertFalse(pq._row_matches_slice_role(narr("x y"), ["SPOKEN", "NARRATOR"]))
         self.assertFalse(pq._row_matches_slice_role(narr("x y"), ["SPOKEN", "NARRATOR"], ["x", "y"]))
         narr_first = [narr("Then"), speak("Hi")]
         self.assertTrue(pq._are_legacy_region_roles_matching(
@@ -3218,11 +3218,11 @@ class AutoQuoteGateTests(unittest.TestCase):
             allow_open_end=True, auto_quote_roles=1)
         self.assertEqual(1, auto_one["final_depth"])
 
-        # L7211, L7235, L7289: default arguments keep legacy mixed-role and SYSTEM-off behavior.
+        # Even without word metadata a single row cannot take both roles.
         mixed_regions = [speak("Hi"), narr("Then")]
-        self.assertTrue(pq._row_matches_slice_role(narr("Hi Then"), ["SPOKEN", "NARRATOR"]))
-        self.assertEqual((1, True), pq._get_region_checkpoint_match([narr("Hi Then")], 0, mixed_regions))
-        self.assertTrue(pq._are_legacy_region_roles_matching([narr("Hi Then")], "Hi” Then", mixed_regions, False))
+        self.assertFalse(pq._row_matches_slice_role(narr("Hi Then"), ["SPOKEN", "NARRATOR"]))
+        self.assertEqual((1, False), pq._get_region_checkpoint_match([narr("Hi Then")], 0, mixed_regions))
+        self.assertFalse(pq._are_legacy_region_roles_matching([narr("Hi Then")], "Hi” Then", mixed_regions, False))
         self.assertFalse(pq._are_legacy_region_roles_matching(
             [{"type": "SYSTEM", "text": "Then"}, speak("Hi")], "Then “Hi”", [narr("Then"), speak("Hi")], True))
 
@@ -4112,15 +4112,15 @@ class AutoQuoteGateTests(unittest.TestCase):
 
     def test_a_resume_compares_words_where_the_word_check_gave_a_region(self):
         speech, narration = spoken("Hi …"), narrated("Then he left.")[0]
-        for by_word, joined, mark_only in ((False, True, False), (True, False, True)):
+        for by_word in (False, True):
             regions = [dict(speech, by_word=by_word), narration]
             source = "“Hi …” Then he left."
             for rows, want in (
                 ([speech, narration], True), ([dict(speech, type="NARRATOR"), narration], False),
                 # A row that joins two roles, and a mark in a row of its own.
-                ([spoken("Hi … Then he left.")], joined), (narrated("Hi … Then he left."), joined),
-                ([spoken("Hi"), *narrated("…"), narration], mark_only),
-                ([spoken("Hi"), *narrated("… Then he left.")], True), ([spoken("Hi"), spoken("… Then he left.")], not by_word),
+                ([spoken("Hi … Then he left.")], False), (narrated("Hi … Then he left."), False),
+                ([spoken("Hi"), *narrated("…"), narration], by_word),
+                ([spoken("Hi"), *narrated("… Then he left.")], True), ([spoken("Hi"), spoken("… Then he left.")], False),
             ):
                 with self.subTest(by_word=by_word, rows=rows):
                     self.assertIs(want, pq._are_legacy_region_roles_matching(rows, source, regions, False))
@@ -5195,10 +5195,16 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assertFalse(pq.is_completed_prefix_matching(rows, chunks, 2, auto_quote_roles=True))
         for counts in (None, [3, 1]):
             with self.subTest(counts=counts):
-                self.assertTrue(pq.is_completed_prefix_matching(
+                # These rows narrate a speech that the saved label says the marks settled.
+                self.assertFalse(pq.is_completed_prefix_matching(
                     rows, chunks, 2, auto_quote_roles=True, segment_controls=self.params,
                     quote_resolutions=[decision[1] for decision in decisions],
                     resolutions=[pq.QUOTE_PRESEGMENTED, "clean"], segment_chunk_counts=counts))
+                settled = decisions[0][0]
+                self.assertTrue(pq.is_completed_prefix_matching(
+                    [*settled, rows[-1]], chunks, 2, auto_quote_roles=True, segment_controls=self.params,
+                    quote_resolutions=[decision[1] for decision in decisions],
+                    resolutions=[pq.QUOTE_PRESEGMENTED, "clean"], segment_chunk_counts=counts and [len(settled), 1]))
 
     def test_listed_pause_spellings_stay_speech_on_every_recovery_path(self):
         # #3320: each owner-listed spelling is a pause, live and on every recovery path.
