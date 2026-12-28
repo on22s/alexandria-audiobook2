@@ -35,6 +35,7 @@ from roxy_quote_vocabulary import (
     _AUTO_CONTEXT,
     _AUTO_HINT_LATER_SPEECH_VERB,
     _AUTO_NEIGHBOUR,
+    _AUTO_WRITTEN_VETO,
     _CJK_LETTER,
     _CURLY_AND_JAPANESE_CLOSE,
     _DEFER_UNMARKED_QUOTE_PARAGRAPHS,
@@ -59,9 +60,10 @@ from roxy_quote_vocabulary import (
     _STRAIGHT_SINGLE_ELISION,
     _TRAILING_PAUSE_HALF,
 )
-from roxy_quote_marks import _contains_paired_quote, _iter_single_quote_paragraph_ends
+from roxy_quote_marks import _contains_paired_quote, _is_single_quote_opener, _iter_single_quote_paragraph_ends
 from roxy_auto_quote_roles import (
     AutoQuoteRoleAbstention,
+    _AUTO_CLAUSE_STOP,
     _AUTO_REPORTING_CLAUSES,
     _get_grounded_auto_quote_role,
     _is_auto_reporting_subject,
@@ -129,6 +131,7 @@ from roxy_single_quote_spans import (
     get_unambiguous_single_quoted_speech_spans,
     is_paragraph_final_closer,
     is_paragraph_initial_opener,
+    is_speech_shaped_single_span,
 )
 
 _CURLY_AND_JAPANESE_OPEN = set(QUOTE_MARKS) - {'"', '＂', '«', '»'}
@@ -542,6 +545,19 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         reply_ranges.append((index + 1, end, False))
         return keep_open
 
+    def has_repeated_openers(mark, end):
+        """Look for two preceding reopenings or an open paragraph followed by the same spacing."""
+        if outer_continuations and len(outer_continuations) >= 2:
+            return True
+        following = _NON_WHITESPACE.search(text, end)
+        if not following or following[0] != mark:
+            return False
+        stop = paragraph_end_after(following.end())
+        if text.find(mark, following.end(), stop) >= 0:
+            return False
+        repeated = _NON_WHITESPACE.search(text, stop)
+        return repeated is not None and text.startswith(mark + "\u200a", repeated.start())
+
     def check_straight_reopening(index, mark):
         if not _is_paragraph_continuation_opener(text, index):
             return False
@@ -574,14 +590,36 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             return defer_paragraph_role(index, end, keep_open=reopen)
         if _is_straight_opener_shaped(text, index):
             return True
-        # A continued speech can print a space before the quotation inside it (`" ‘Let them wait,’ he said.`).
         end = paragraph_end_after(index + 1)
-        if (inner := _NON_WHITESPACE.search(text, index + 1, end)) and inner[0] in _SINGLE_QUOTE_MARKS:
-            return True
+        body = text[index + 1:end].strip()
+        if body[:1] in _SINGLE_QUOTE_MARKS:
+            # Only a settled turn at the very start can be the nested speech.
+            # A leading apostrophe or a quoted label can follow a real closer.
+            turns = []
+            if body[0] in _SINGLE_QUOTE_OPEN_CLOSE and _is_single_quote_opener(body, 0):
+                turns = _get_single_turns([body])
+            if turns and turns[0][0] == 0 and turns[0][1] is not None:
+                _, close, _, sure = turns[0]
+                if sure and _get_straight_term_close(text, index, end) is not None:
+                    return True
+                # A new turn can follow a label, even a punctuated one.
+                # Only the clause beside the quotation describes it.
+                tail = body[close + 1:close + 1 + _AUTO_BOUND_CONTEXT]
+                clause = _AUTO_CLAUSE_STOP.split(tail, maxsplit=1)[0]
+                speech = is_speech_shaped_single_span(body, (0, 1, close, close)) or _is_quote_reporting_tag(tail)
+                if sure and speech and not _AUTO_WRITTEN_VETO.search(clause):
+                    after = _NON_WHITESPACE.search(text, end) if end < len(text) else _NON_WHITESPACE.search(next_head)
+                    if (after and after[0] == mark) or (end == len(text) and straight_close_ahead):
+                        return True
+            # A hair space also separates adjacent marks at an elision or
+            # the start of quoted verse. Repeated outer openers can carry
+            # the speech through it, but leave this paragraph to the reply.
+            elif text.startswith("\u200a", index + 1) and mark not in body and has_repeated_openers(mark, end):
+                return defer_paragraph_role(index, end, keep_open=True)
         # In a spaced pair like " Bonjour " the next mark has inner padding
         # too. Leave later pairs intact if they already balance without this mark.
         following = [at for at in range(index + 1, end) if text[at] == mark and not _is_inch_mark(text, at, mark)]
-        if not following and (body := text[index + 1:end].strip()):
+        if not following and body:
             # A padded dialogue can reopen in consecutive paragraphs before
             # its final closer. Require a padded opener on both sides.
             left = previous_tail.lstrip()[:2]

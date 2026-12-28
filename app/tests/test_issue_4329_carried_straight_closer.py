@@ -33,6 +33,104 @@ class CarriedStraightCloserTests(unittest.TestCase):
                         self.assertFalse(
                             worker.validate_segment_for_params(chunks[1], narrated, params, analyses[1])["passed"])
 
+    def test_an_elision_or_quoted_label_after_the_closer_stays_with_the_narrator(self):
+        for narration in ("’Twas already dark outside.", "'Twas already dark outside.", "'Em first, she thought.",
+                          "‘Closed’ was the word on the sign.", "'Closed' was the word on the sign."):
+            chunks = ['"You can leave now.', '" ' + narration]
+            for mode in MODES:
+                with self.subTest(narration=narration, mode=mode):
+                    params = LLMGenParams(segmentation=mode)
+                    policy = worker.get_segment_auto_quote_policy(params)
+                    _, analysis = pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy)
+                    self.assertEqual([0], analysis.get("outer_quote_closers"))
+                    rows = read_rows("-" + narration)
+                    self.assertEqual(rows, analysis["regions"])
+                    self.assertTrue(worker.validate_segment_for_params(chunks[1], rows, params, analysis)["passed"])
+                    wrong = read_rows("+" + narration)
+                    self.assertFalse(worker.validate_segment_for_params(chunks[1], wrong, params, analysis)["passed"])
+
+    def test_saved_narration_after_the_closer_resumes_with_and_without_chunk_counts(self):
+        for narration in ("’Twas already dark outside.", "'Twas already dark outside."):
+            chunks = ['"You can leave now.', '" ' + narration]
+            rows = read_rows("+You can leave now.", "-" + narration)
+            for mode in ("lexical", "quotes"):
+                params = LLMGenParams(segmentation=mode)
+                marks = worker.get_step1_quote_resolutions(chunks, params)
+                for counts in (None, [1, 1]):
+                    with self.subTest(narration=narration, mode=mode, counts=counts):
+                        self.assertTrue(pq.is_completed_prefix_matching(
+                            rows, chunks, 2, auto_quote_roles=worker.get_segment_auto_quote_policy(params),
+                            segment_controls=params, quote_resolutions=marks,
+                            resolutions=["quote_presegmented_continuation"] * 2, segment_chunk_counts=counts))
+
+    def test_a_carried_closer_cannot_borrow_single_quotes_across_a_blank_line(self):
+        for chunk in ('"\n\n‘Red’ Mira left the room.', '"\n\n‘Wait,’ Mira said."', '" ‘Wait,\n\ncome back,’ Mira said.'):
+            for mode in MODES:
+                with self.subTest(chunk=chunk, mode=mode):
+                    policy = worker.get_segment_auto_quote_policy(LLMGenParams(segmentation=mode))
+                    _, analysis = pq.iter_chunk_quote_analyses(['"You can leave now.', chunk], auto_quote_roles=policy)
+                    self.assertEqual([0], analysis.get("outer_quote_closers", [])[:1])
+
+    def test_an_independent_speech_does_not_reopen_a_carried_closer_before_a_label(self):
+        for body in ("‘Closed’ was the word on the sign.", "‘Stop!’ was painted on the door.", "‘Sold!’ read the sign.",
+                     "‘Exit’ said the arrow.", "‘Red’ Mira left the room.", "‘Closed’. The sign hung there.",
+                     "'Twas already dark. She heard someone call 'Go!'", "'Em first,' she thought."):
+            chunks = ['"You can leave now.', '" ' + body, '"Come back!"']
+            for mode in MODES:
+                with self.subTest(body=body, mode=mode):
+                    policy = worker.get_segment_auto_quote_policy(LLMGenParams(segmentation=mode))
+                    _, middle, last = pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy)
+                    self.assertEqual([0], middle.get("outer_quote_closers"))
+                    self.assertEqual(read_rows("-" + body), middle["regions"])
+                    self.assertEqual(read_rows("+Come back!"), last["regions"])
+
+    def test_a_written_object_in_a_later_clause_does_not_hide_the_nested_turn(self):
+        for body in ("‘No!’ was her answer. She took the letter.", "‘Wait’ she said, pointing to the sign."):
+            chunks = ['"Let me tell you.', '" ' + body, '"I stayed."']
+            for mode in MODES:
+                with self.subTest(body=body, mode=mode):
+                    policy = worker.get_segment_auto_quote_policy(LLMGenParams(segmentation=mode))
+                    _, middle, last = pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy)
+                    self.assertEqual(read_rows("+" + body), middle["regions"])
+                    self.assertEqual(read_rows("+I stayed."), last["regions"])
+
+    def test_repeated_outer_marks_can_carry_verse_or_an_elision_without_settling_its_role(self):
+        verse = '"I started here.\n\n"I read this.\n\n"\u200a‘The sun sets.\n\nNight falls.’\u200a"'
+        story = '"\u200a’Twas dark outside.\n\n"Then it rained.\n\n"\u200a‘Wait!’ he called."'
+        for chunk, lines, unsure in (
+                (verse, ["I started here.", "I read this.", "‘The sun sets.", "Night falls.’"], 2),
+                (story, ["’Twas dark outside.", "Then it rained.", "‘Wait!’ he called."], 0)):
+            for mode in MODES:
+                with self.subTest(chunk=chunk, mode=mode):
+                    params = LLMGenParams(segmentation=mode)
+                    policy = worker.get_segment_auto_quote_policy(params)
+                    _, analysis = pq.iter_chunk_quote_analyses(['"She began.', chunk], auto_quote_roles=policy)
+                    self.assertEqual([len(chunk) - 1], analysis.get("outer_quote_closers"))
+                    for role in ("+", "-"):
+                        rows = read_rows(*[(role if i == unsure else "+") + line for i, line in enumerate(lines)])
+                        self.assertTrue(worker.validate_segment_for_params(chunk, rows, params, analysis)["passed"])
+
+    def test_a_new_pair_or_different_spacing_breaks_the_run_of_openers(self):
+        for later in ('"Then it rained."\n\n"\u200a‘Wait!’ he called."', '"Then it rained.\n\n"Wait!"'):
+            chunk = '"\u200a’Twas dark outside.\n\n' + later
+            with self.subTest(later=later):
+                _, analysis = pq.iter_chunk_quote_analyses(['"She began.', chunk])
+                self.assertEqual([0], analysis.get("outer_quote_closers", [])[:1])
+                self.assertEqual(read_rows("-’Twas dark outside.")[0], analysis["regions"][0])
+
+    def test_a_nested_speech_and_its_tag_can_end_in_the_same_paragraph(self):
+        for speech in ("'Let them wait,' he said, and I sat down again.", "‘Let them wait,’ he said"):
+            chunks = ['"I wanted to leave.', '" ' + speech + '"']
+            for mode in MODES:
+                with self.subTest(speech=speech, mode=mode):
+                    params = LLMGenParams(segmentation=mode)
+                    policy = worker.get_segment_auto_quote_policy(params)
+                    _, analysis = pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy)
+                    self.assertEqual([len(chunks[1]) - 1], analysis["outer_quote_closers"])
+                    rows = read_rows("+" + speech)
+                    self.assertEqual(rows, analysis["regions"])
+                    self.assertTrue(worker.validate_segment_for_params(chunks[1], rows, params, analysis)["passed"])
+
     def test_an_ellipsis_between_turns_preserves_narration_and_continued_speech_on_resume(self):
         for first, row in (('"Please wait,', "-. . . Mira hesitated, then put the key back."),
                            ('"Wait', "+. . . I am still here.")):
