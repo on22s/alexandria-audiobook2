@@ -612,13 +612,18 @@ class PartsTests(unittest.TestCase):
 
     def test_a_surname_can_be_shared_if_its_owner_has_no_fuller_name(self):
         """TOBY [HART] next to CLARA HART: HART alone doesn't say which of the two is the guard."""
-        text = write_text("Toby, Toby Hart, Clara Hart, Hart, the guard")
+        both_in_text = write_text("Toby, Toby Hart, Clara Hart, Hart, the guard")
+        only_toby = write_text("Toby, Toby Hart, Hart, the guard")
+        only_clara = write_text("Toby, Clara Hart, Hart, the guard")
         first, clara = ("TOBY", ["HART"]), ("CLARA HART", [])
         repeated, named = [("HART", [GUARD]), (GUARD, ["HART"])], [("HART", [GUARD]), (GUARD, ["HART", "TOBY"])]
-        for windows, status, is_toby in (
-                ([[first, clara], repeated], "refused", False), ([[first], [*repeated, clara]], "refused", False),
-                ([[first], repeated, [clara]], "completed", False), ([[first, clara], named], "completed", True),
-                ([[first], repeated, [("TOBY HART", [])]], "completed", True)):
+        for text, windows, status, is_toby in (
+                (both_in_text, [[first, clara], repeated], "refused", False),
+                (both_in_text, [[first], [*repeated, clara]], "refused", False),
+                (both_in_text, [[first], repeated], "refused", False),
+                (only_clara, [[first], repeated, [clara]], "completed", False),
+                (both_in_text, [[first, clara], named], "completed", True),
+                (only_toby, [[first], repeated, [("TOBY HART", [])]], "completed", True)):
             with self.subTest(windows=windows):
                 cast, _, _, report = build_parts(windows, text)
                 self.assertEqual(status, report[1]["status"])
@@ -650,12 +655,96 @@ class PartsTests(unittest.TestCase):
     def test_more_windows_do_not_read_the_book_again_for_one_surname(self):
         text = ENGLISH.replace("Toby Hart", "Toby Vane")
         def get_reads(descriptions):
+            paul_cast_names._is_part_of_fuller_name_in_text.cache_clear()
             pairs = [[("HART", [label]), (label, ["HART"])] for label in descriptions]
             before = paul_cast_names._is_part_of_fuller_name_in_text.cache_info().misses
             cast, _, _, _ = build_parts([[("CLARA HART", ["HART"])], *pairs], text)
             self.assertEqual({frozenset({"CLARA HART", "HART", *descriptions})}, get_groups(cast))
             return paul_cast_names._is_part_of_fuller_name_in_text.cache_info().misses - before
-        self.assertEqual(get_reads([GUARD]), get_reads([GUARD, TALL, "THE OLD MAN", "THE FAT MAN", "THE OLD WOMAN"]))
+        self.assertEqual((1, 1), (get_reads([GUARD]), get_reads([GUARD, TALL, "THE OLD MAN", "THE FAT MAN", "THE OLD WOMAN"])))
+
+    def test_group_refusal_cannot_merge_an_unclear_common_word_or_rare_cjk_name(self):
+        first = [("MABEL", ["CLARA HART"])]
+        repeated = [("CLARA HART", [GUARD]), (GUARD, ["CLARA HART"])]
+        group = [(GUARD, ["TOBY", "THE SOLDIERS"])]
+        for alias, line in (
+                ("MILES", "They walked five miles. Ten miles later, Miles spoke. "),
+                ("ROSE", "She rose quickly and held a rose. Then Rose spoke. "),
+                ("ERNST", "Das war sehr ernst und blieb ernst. Dann sagte Ernst etwas. ")):
+            with self.subTest(alias=alias):
+                text = ENGLISH.replace("Now Miles spoke. ", "") + line
+                self.assertIsNone(paul_cast_names._get_label_kind(alias, text))
+                cast, _, _, report = build_parts([first, repeated, [*group, ("LOUIS", [alias]), ("NED", [])]], text)
+                self.assertEqual("refused", report[-1]["status"])
+                self.assertFalse(is_one_row(cast, "LOUIS", alias))
+                self.assertIn(frozenset({"NED"}), get_groups(cast))
+
+        extra = "太郎は言った。太郎は笑った。太郎は歩いた。太郎は答えた。太郎は叫んだ。白石は言った。"
+        pad = " " * len(extra)
+        cast, _, _, report = build_parts(
+            [first, repeated, [*group, ("太郎", ["白石"]), ("MILES\u00ad VANE", ["THE\u00ad CAPTAIN"])]],
+            [ENGLISH + pad, ENGLISH + pad, ENGLISH + extra])
+        self.assertEqual("refused", report[-1]["status"])
+        self.assertFalse(is_one_row(cast, "太郎", "白石"))
+        self.assertIn(frozenset({"MILES VANE", "THE CAPTAIN"}), get_groups(cast))
+        self.assertTrue(all("\u00ad" not in label for row in cast for label in (row["name"], *row["aliases"])))
+
+    def test_group_refusal_cannot_merge_a_name_that_starts_with_an_article(self):
+        """The book writes Le Blanc with two capitals, but the Captain with one. So LE BLANC can be another person's name."""
+        start = [[("MABEL", ["CLARA HART"])], [("CLARA HART", [GUARD]), (GUARD, ["CLARA HART"])]]
+        group = (GUARD, ["TOBY", "THE SOLDIERS"])
+        text = ENGLISH + write_text("Le Blanc, La Fleur")
+        for alias, is_kept in (("LE BLANC", False), ("LA FLEUR", False), ("THE CAPTAIN", True), (TALL, True)):
+            with self.subTest(alias=alias):
+                cast, _, _, report = build_parts([*start, [group, ("LOUIS", [alias]), ("NED", [])]], text)
+                self.assertEqual("refused", report[-1]["status"])
+                self.assertEqual(is_kept, is_one_row(cast, "LOUIS", alias))
+                self.assertIn(frozenset({"NED"}), get_groups(cast))
+
+    def test_a_contested_alias_leaves_the_other_names_of_the_row(self):
+        """THE GUARD [HART, MABEL] still says that the guard is Mabel after Toby claims HART too. The model can confirm it."""
+        text = ENGLISH.replace("Toby Hart", "Toby Vane")
+        first, contest = [("CLARA HART", ["HART", "MABEL"])], [("TOBY", ["HART"])]
+        people = [("CLARA HART", "HART", "MABEL", GUARD), ("TOBY",)]
+        for name, is_clara in ((None, False), ("MABEL", True), ("CLARA HART", True)):
+            with self.subTest(name=name):
+                repeated = [("HART", [GUARD]), (GUARD, ["HART", *filter(None, [name])])]
+                cast, _, model, report = build_parts([first, repeated, contest], text, people)
+                self.assertEqual(["completed"] * 3, [part["status"] for part in report])
+                self.assertEqual(is_clara, is_one_row(cast, "CLARA HART", GUARD))
+                self.assertFalse(is_one_row(cast, "TOBY", GUARD))
+                self.assertEqual([("CLARA HART", "TOBY")], model.two_people)
+
+    def test_titled_relatives_in_text_refuse_bare_surname(self):
+        for lead, extra, other in (
+                (("MR. HART", ["HART"]), "", "Mrs. Hart"),
+                (("CLARA HART", ["HART", "MISS HART"]), "Miss Hart, ", "Mrs. Hart"),
+                (("LORD HART", ["HART"]), "", "Lady Hart")):
+            with self.subTest(lead=lead, other=other):
+                text = write_text(f"{lead[0].title()}, {extra}{other}, Hart, the guard")
+                cast, _, _, report = build_parts([[lead], [("HART", [GUARD]), (GUARD, ["HART"])]], text)
+                self.assertEqual("refused", report[1]["status"])
+                self.assertFalse(is_one_row(cast, lead[0], GUARD))
+
+    def test_contested_repeated_alias_does_not_cancel_direct_evidence(self):
+        text = ENGLISH.replace("Toby Hart", "Toby Vane")
+        base_windows = [[("CLARA HART", ["HART"])], [("HART", [GUARD]), (GUARD, ["HART"])], [("TOBY", ["HART"])]]
+        for owner in ("CLARA HART", "TOBY"):
+            with self.subTest(owner=owner):
+                cast, _, model, report = build_parts([*base_windows, [(owner, [GUARD])]], text)
+                self.assertEqual(["completed"] * 4, [part["status"] for part in report])
+                self.assertTrue(is_one_row(cast, owner, GUARD))
+                self.assertEqual([("CLARA HART", "TOBY")], model.two_people)
+
+    def test_preview_handles_legacy_string_spellings_in_prior_persons(self):
+        alias, owner = get_key("CLARA HART"), get_key("MABEL")
+        prior = {
+            owner: (owner, frozenset({alias}), "MABEL"),
+            alias: (owner, frozenset({alias}), "MABEL"),
+        }
+        rows = [{"name": "CLARA HART", "aliases": [GUARD]}, {"name": GUARD, "aliases": ["CLARA HART"]}]
+        preview = paul_cast_parts._preview_cast_window(rows, ENGLISH, set(prior), prior, ())
+        self.assertIsNone(preview[3])
 
     @given(order=st.permutations([0, 1, 2, 3]))
     @example(order=[0, 1, 2, 3])

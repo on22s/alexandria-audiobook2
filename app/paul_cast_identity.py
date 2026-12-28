@@ -356,14 +356,16 @@ def _is_shared_short_name(alias, ours, listed, labels, text):
     ``listed`` has the other names in the row. If one of them is the person's own too, the row is clear.
     """
     name = labels[alias]
-    mine = {key: labels[key] for key in ours if key != alias and _get_label_kind(labels[key], text) == "name"}
+    mine = {key: labels[key] for key in ours if key != alias and key in labels and _get_label_kind(labels[key], text) == "name"}
     if not mine.keys().isdisjoint(listed):
         return False
     full = [label for label in mine.values() if _is_part_of(name, label)]
     theirs = [label for key, label in labels.items()
               if key not in ours and _is_part_of(name, label) and _get_label_kind(label, text) == "name"]
     if not full:        # TOBY HART can be the full name of TOBY [HART], but CLARA HART can't.
-        return not _is_full_name(name) and any(not any(_is_form_of(one, label) for one in mine.values()) for label in theirs)
+        return not _is_full_name(name) and (
+            any(not any(_is_form_of(one, label) for one in mine.values()) for label in theirs)
+            or _is_part_of_fuller_name_in_text(name, text, min_others=2))
     return (any(_is_family_name_of_two(name, full, [label]) for label in theirs)
             or _is_part_of_fuller_name_in_text(name, text, other_than=tuple(sorted(full))))
 
@@ -386,7 +388,7 @@ def _get_repeated_alias_leads(rows, prior, text, contested, retry_disputes):
             labels.setdefault(key, label)
     for key, (owner, _, spellings) in prior.items():
         if key == owner:
-            for label in spellings:
+            for label in ([spellings] if isinstance(spellings, str) else spellings):
                 labels.setdefault(get_speaker_identity_key(label), label)
 
     result = {}
@@ -407,7 +409,8 @@ def _get_repeated_alias_leads(rows, prior, text, contested, retry_disputes):
             continue
         ours = aliases | {owner}
         pair = ours | {key}
-        if any(_is_closed_cast_label(label) or is_group_mention(label) for label in spellings):
+        if any(_is_closed_cast_label(label) or is_group_mention(label)
+               for label in ([spellings] if isinstance(spellings, str) else spellings)):
             continue
         if any(k in contested or k in retry_disputes or mentions[k] - {number, other} for k in pair):
             continue
@@ -575,7 +578,11 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None):
         if alias in home:
             is_shared = _is_shared_short_name(alias, people[home[alias]], row[1:], labels, text)
             (unclear if is_shared else agreed)[reply, row[0]] = alias
-    rows = _get_rows_without_repeats(rows, unclear)
+        elif alias:
+            unclear[reply, row[0]] = alias
+    # Only the link to the alias goes. THE GUARD [HART, MABEL] still says that the guard is Mabel.
+    rows = [(reply, [key for key in row if key != unclear.get((reply, row[0])) and unclear.get((reply, key)) != row[0]])
+            for reply, row in rows] if unclear else rows
     links = [(reply, [alias, row[0]] if (alias := agreed.get((reply, row[0]))) else row)
              for reply, row in rows] if agreed else rows
     (near, claims), has_answer = _get_row_links(links, labels), _get_answer_lookup(answers)

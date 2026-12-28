@@ -44,6 +44,7 @@ from paul_cast_names import (
     _get_marked_rows,
     _is_build_alias_allowed,
     _is_cast_group_alias,
+    _is_isolated_description_alias,
     get_cast_attested_in_source,
     get_cast_label_attestation,
 )
@@ -669,10 +670,11 @@ def _get_isolated_partial_rows(refusals, replies, repeated_leads, text):
             if any(counts[get_speaker_identity_key(label)] != len(attempts) or not get_cast_label_attestation(label, part)
                    for label in (name, *aliases)):
                 continue
-            if any(_get_label_kind(alias, text) in ("name", "closed") or not _is_build_alias_allowed(alias, name)
+            if any(not _is_isolated_description_alias(alias, text) or not _is_build_alias_allowed(alias, name)
                    or get_speaker_identity_key(alias) in _get_promotion_refused_pronoun_keys() for alias in aliases):
                 continue
-            isolated.append(row)
+            isolated.append({"name": remove_silent_word_characters(name),
+                             "aliases": [remove_silent_word_characters(alias) for alias in aliases]})
     return isolated
 
 

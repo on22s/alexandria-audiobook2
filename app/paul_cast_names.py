@@ -256,8 +256,8 @@ def _is_cast_group_alias(alias):
 
 
 @functools.lru_cache(maxsize=8192)
-def _is_part_of_fuller_name_in_text(label, text, *, other_than=()):
-    """True when a cased single-word name appears in a fuller name outside the given forms."""
+def _is_part_of_fuller_name_in_text(label, text, *, other_than=(), min_others=1):
+    """True when a cased single-word name appears in enough fuller names outside the given forms."""
     from pass_quality import _has_cased_letter
     if not _has_cased_letter(label) or _is_full_name(label):
         return False
@@ -293,7 +293,8 @@ def _is_part_of_fuller_name_in_text(label, text, *, other_than=()):
             )
         return after_det[token_key]
 
-    titles_before = set()
+    titles_before = known & title_words
+    other_words = set()
     for pos in index.get(keys[0], ()):
         _, start, end = tokens[pos]
         if not cleaned[start:start + 1].isupper():
@@ -307,7 +308,9 @@ def _is_part_of_fuller_name_in_text(label, text, *, other_than=()):
                     and next_key not in refused_pronouns
                     and next_key not in _DESCRIPTION_START_WORDS
                     and not (is_noun_cap and follows_description_start_word(next_key))):
-                return True
+                other_words.add(next_key)
+                if len(other_words) >= min_others:
+                    return True
         if pos > 0:
             prev_key, prev_start, prev_end = tokens[pos - 1]
             gap = cleaned[prev_end:start]
@@ -327,7 +330,9 @@ def _is_part_of_fuller_name_in_text(label, text, *, other_than=()):
                         return True
                 elif (_is_single_word_attested_by_mid_sentence_capital(cleaned, [(prev_start, prev_end)])
                       or has_mid_sentence_capital(prev_key)):
-                    return True
+                    other_words.add(prev_key)
+                    if len(other_words) >= min_others:
+                        return True
     return False
 
 
@@ -696,3 +701,18 @@ def _get_label_kind(label, text):
     if first in _DESCRIPTION_START_WORDS and (first == "l" or label[1:2] not in ("'", "\u2019")):      # l'Abbé, but O'Brien
         return None
     return "name" if style == "name" or others and first in _NAME_START_WORDS else None
+
+
+def _is_isolated_description_alias(label, text):
+    """True when ``label`` is clearly a description or title, never an unclear personal name."""
+    from pass_quality import _has_cased_letter
+    kind = _get_label_kind(label, text)
+    if kind in ("name", "closed"):
+        return False
+    if kind == "words":
+        return True
+    if not _has_cased_letter(label):
+        return bool(_UNCASED_DESCRIPTION_RE.search(label) or _UNCASED_POSSESSIVE_RE.search(label))
+    words = _get_words(label)       # A book writes the Captain, but Le Blanc. A label with only capitals can be a name.
+    return len(words) >= 2 and words[0] in _DESCRIPTION_START_WORDS and (
+        words[0] == "l" or label[1:2] not in ("'", "\u2019")) and _get_label_style(label, text) != "name"
