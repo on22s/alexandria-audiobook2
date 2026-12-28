@@ -14158,6 +14158,13 @@
     , "tests.test_language_resume_guards.EnglishASRGuardTests.test_selector_fails_loud_when_non_english_has_no_compatible_provider"
     , "tests.test_language_resume_guards.StopGateChainTests.test_whole_chain_accepts_only_exact_passing_verdict_and_reruns_bad_cache_once"
   ]
+  , "test_lara_facades": [
+    "tests.test_lara_facades.LaraFacadeTests.test_a_facade_has_every_name_of_its_parts"
+    , "tests.test_lara_facades.LaraFacadeTests.test_a_family_patch_restores_a_facade_and_its_part_in_either_order"
+    , "tests.test_lara_facades.LaraFacadeTests.test_a_mock_on_the_facade_reaches_the_moved_code"
+    , "tests.test_lara_facades.LaraFacadeTests.test_a_replaced_name_reaches_every_part_that_reads_it_and_is_restored"
+    , "tests.test_lara_facades.LaraFacadeTests.test_every_part_belongs_to_one_facade_and_does_not_import_it"
+  ]
   , "test_launcher_lifecycle": [
     "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_all_root_writer_scripts_are_registered_and_callers_are_excluded"
     , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_cleanup_has_no_fixed_launcher_timeout"
