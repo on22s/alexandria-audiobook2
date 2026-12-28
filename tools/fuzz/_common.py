@@ -349,6 +349,9 @@ _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES = (
     "EPUB archive has too many entries",
     "EPUB archive expands beyond 256 MB",
     "EPUB archive has an excessive expansion ratio",
+    "EPUB archive entry is a symbolic link: ",
+    "EPUB archive entry is encrypted: ",
+    "EPUB archive entry has an unsupported compression method: ",
 )
 
 # routers.script.extract_epub_text and the helpers it reaches:
@@ -397,6 +400,8 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     # archive members, and ambiguous case-insensitive resource matches.
     "Missing EPUB spine resource at spine index ",
     "Ambiguous EPUB resource",
+    # EpubNamespaceGuard stops a container or OPF with huge namespace names (#4192).
+    "EPUB resource has XML namespace names beyond the safe size",
 )
 
 # extract_epub_text's per-spine-resource wrapper (app/routers/script.py). The
@@ -441,6 +446,7 @@ _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     "EPUB has no readable spine documents",
     "Invalid EPUB: duplicate manifest id ",
     "Invalid EPUB: package document is missing ",
+    "Invalid EPUB: META-INF/container.xml has no root element",
     "EPUB resource declares ",
     # alexandria_alignment.get_epub_markup_refusal (#2448, review 6 NIT-2).
     "EPUB resource is UTF-32 encoded",
@@ -477,9 +483,9 @@ _RESOURCE_SITES = {
 _EXTRACT_SITES = {
     _EPUB_TEXT_IMPORT: {"extract_epub_text"},
     _PACKAGE: {"get_epub_package", "read_member", "_read_bounded_zip_member",
-               "parse_epub_xml", "resolve", "get_epub_navigation_omissions",
-               "validate_retained_member_name"},
-    _TEXT_DECODE: _TEXT_DECODE_SITES,
+               "_validate_zip_member_entry", "parse_epub_xml", "resolve",
+               "get_epub_navigation_omissions", "validate_retained_member_name"},
+    _TEXT_DECODE: _TEXT_DECODE_SITES | {"_refuse"},
     _MARKUP_CLEANUP: _MARKUP_CLEANUP_SITES,
     _ALIGNMENT: {"validate_epub_archive", "validate_epub_manifest_ids"},
 }
@@ -488,7 +494,7 @@ _LOAD_SITES = {
     _TEXT_DECODE: _TEXT_DECODE_SITES,
     _MARKUP_CLEANUP: _MARKUP_CLEANUP_SITES,
     _ALIGNMENT: {"validate_epub_archive", "validate_epub_manifest_ids",
-                 "_require_package_element", "_load_epub"},
+                 "_load_container", "_require_package_element", "_load_epub"},
 }
 
 

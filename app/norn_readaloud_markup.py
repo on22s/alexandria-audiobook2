@@ -3,7 +3,6 @@
 Extracted from :mod:`epub_readaloud` (#4261).
 """
 import codecs
-import copy
 import posixpath
 import re
 import zipfile
@@ -31,11 +30,14 @@ from norn_epub_xml_safety import (
     _validate_max_ratio,
     _validate_raw_xml_entities,
     _validate_zip_member_entry,
+    copy_element_tree,
+    get_serialized_xml,
 )
 from alexandria_alignment import (
     EPUB_MAX_EXPANSION_RATIO,
     EPUB_XML_DECL_MAX_BYTES,
     EpubCorruptStreamError,
+    EpubNamespaceGuard,
     ForeignLabelSpacing,
     get_epub_word_text,
     get_epub_declared_encoding,
@@ -233,16 +235,17 @@ def build_smil_document(mapping, audio_filename, sample_rate, *, existing_ids,
 def _is_textless_element(node):
     if node.text:
         return False
-    for child in node:
-        if child.tail:
+    pending = list(node)
+    while pending:
+        child = pending.pop()
+        if child.tail or child.text:
             return False
-        if not _is_textless_element(child):
-            return False
+        pending.extend(child)
     return True
 
 
 def _clone_atom(source, emitted_ids):
-    clone = copy.deepcopy(source)
+    clone = copy_element_tree(source)
     clone.tail = None
     xml_id = "{http://www.w3.org/XML/1998/namespace}id"
     # Clone-local semantics (mirrors _inline_copy_attributes): id and
@@ -378,14 +381,14 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
                         f"XML entity expansion exceeds the safety limit{label}.")
         entity_tail = window[-max_entity_token:] if max_entity_token else ""
 
-    def start_element(tag, attrs):
-        nonlocal text_depth, entity_growth, attlist_total_growth, attributes
-        attributes += len(attrs)
+    def check_element(name, attrs):
+        # The guard has each DTD default too, so stop its growth there.
+        nonlocal entity_growth, attlist_total_growth, attributes
+        attributes += len(attrs) // 2
         if attributes > _get_attribute_limit(total_read):
             raise UnsafeXmlEntityError(
                 f"XML ATTLIST default expansion exceeds the safety limit{label}.")
-        local = tag.rsplit("}", 1)[-1]
-        add = attlist_defaults.get(local, 0)
+        add = attlist_defaults.get(name.rsplit(":", 1)[-1], 0)
         if add:
             attlist_total_growth += add
             if any(entities.values()) or add >= _XML_ATTLIST_LITERAL_MIN_BYTES:
@@ -396,7 +399,10 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
             if attlist_total_growth > max(_MAX_XML_ENTITY_EXPANSION_BYTES, total_read * 2):
                 raise UnsafeXmlEntityError(
                     f"XML ATTLIST default expansion exceeds the safety limit{label}.")
-        if local == "text":
+
+    def start_element(tag, _attrs):
+        nonlocal text_depth
+        if tag.rsplit("}", 1)[-1] == "text":
             text_depth += 1
 
     def end_element(tag):
@@ -459,20 +465,21 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
             raise UnsafeXmlEntityError(
                 f"XML ATTLIST default expansion exceeds the safety limit{label}.")
 
-    parser = expat.ParserCreate(
-        encoding=get_epub_xml_parser_encoding(chunk),
-        namespace_separator="}",
-    )
-    _tighten_expat_amplification(parser)
-    # Expat 2.6 delays a long token. The entity handler could then run megabytes
-    # after its declaration, and the references in between would go uncounted.
-    if hasattr(parser, "SetReparseDeferralEnabled"):
-        parser.SetReparseDeferralEnabled(False)
+    encoding = get_epub_xml_parser_encoding(chunk)
+    parser = expat.ParserCreate(encoding=encoding, namespace_separator="}")
+    # The guard reads each chunk first, so it also enforces the DTD limits.
+    guard = EpubNamespaceGuard(resource, encoding, check_element)
+    for reader in (guard.parser, parser):
+        _tighten_expat_amplification(reader)
+        # Expat 2.6 delays a long token. The entity handler could then run megabytes
+        # after its declaration, and the references in between would go uncounted.
+        if hasattr(reader, "SetReparseDeferralEnabled"):
+            reader.SetReparseDeferralEnabled(False)
+    guard.parser.EntityDeclHandler = entity_decl
+    guard.parser.AttlistDeclHandler = attlist_decl
     parser.StartElementHandler = start_element
     parser.EndElementHandler = end_element
     parser.CharacterDataHandler = char_data
-    parser.EntityDeclHandler = entity_decl
-    parser.AttlistDeclHandler = attlist_decl
     parser.SkippedEntityHandler = skipped_entity
 
     # Feed the FULL document before final Parse(b"", True): an early-found text
@@ -485,6 +492,7 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
                 break
             scan_slice = chunk[scan_skip:] if chunk_start_offset == 0 and scan_skip else chunk
             _scan_entity_growth(scan_slice)
+            guard.feed(chunk)
             parser.Parse(chunk, False)
             chunk_start_offset += len(chunk)
             # Growing reads keep the time linear when one token spans many of them.
@@ -498,6 +506,7 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
                     and _exceeds_expansion_ratio(
                         total_read, compress_size, EPUB_MAX_EXPANSION_RATIO)):
                 raise ValueError(f"SVG document has an excessive expansion ratio{label}.")
+        guard.feed(b"", final=True)
         parser.Parse(b"", True)
     except expat.ExpatError as error:
         if error.code == _EXPAT_AMPLIFICATION_ERROR or 'amplification' in str(error).lower():
@@ -515,6 +524,10 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
         if refusal is not None:
             raise refusal from error
         raise
+    finally:
+        guard.close()
+        # A raised error that a local still names keeps this frame, and its parsers, alive.
+        parse_error = refusal = None
     return found
 
 
@@ -831,7 +844,7 @@ def _emit_sentence_span(element, events, start, end, span_id, emitted_ids,
                 source_stack.pop()
         elif kind in ("atom", "break"):
             sync()
-            charge(len(ET.tostring(value, encoding="utf-8")) + 128)
+            charge(len(get_serialized_xml(value).encode("utf-8")) + 128)
             clone = _clone_atom(value, emitted_ids)
             container().append(clone)
             output_stack.append((value, clone))

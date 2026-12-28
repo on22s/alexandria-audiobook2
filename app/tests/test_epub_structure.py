@@ -2093,6 +2093,111 @@ class EpubStructureTests(unittest.TestCase):
                     archive.writestr(info, 'second')
                 self.assert_export_warning(buffer.getvalue(), reason)
 
+    def test_import_accepts_an_unused_link_and_refuses_a_needed_one(self):
+        # #4215: the archive check refuses each link, except for the import, which has its own rule.
+        from calibre_import import _validate_epub_bytes
+        from epub_publication import get_epub_publication_candidate
+        with zipfile.ZipFile(io.BytesIO(make_epub3())) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+            chapter = next(name for name, data in members.items() if b'Hello synthetic world.' in data)
+        members['OEBPS/asset.css'] = b'target'
+
+        def link(linked):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, 'w') as archive:
+                for name, data in members.items():
+                    info = zipfile.ZipInfo(name)
+                    info.external_attr = (0o120777 if name == linked else 0o100644) << 16
+                    archive.writestr(info, data)
+            return buffer.getvalue()
+
+        for linked in ('OEBPS/asset.css', chapter):
+            raw = link(linked)
+            with self.subTest(linked=linked), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / 'linked.epub'
+                path.write_bytes(raw)
+                with self.assertRaisesRegex(ValueError, f'symbolic link: {linked!r}'):
+                    alignment.load_epub(str(path))
+                _validate_epub_bytes(raw)
+                candidate = get_epub_publication_candidate(raw, filename='linked.epub', text_sha256='a' * 64)
+                self.assertEqual('available', candidate['metadata_status'])
+                for options in ({}, {'archive_bytes': raw}):
+                    if linked == chapter:
+                        with self.assertRaisesRegex(ValueError, f'symbolic link: {linked!r}'):
+                            try:
+                                extract_epub_text(str(path), **options)
+                            except ValueError as error:
+                                self.assertTrue(_load_fuzz_common().is_expected_epub_extract_value_error(error))
+                                raise
+                    else:
+                        self.assertEqual('Chapter One\n\nHello synthetic world.',
+                                         extract_epub_text(str(path), **options))
+
+    def test_import_refuses_symlinked_package_and_never_reads_symlink_evidence_or_unused_ncx(self):
+        fuzz_common = _load_fuzz_common()
+        with zipfile.ZipFile(io.BytesIO(make_epub3())) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+        opf_key = next(name for name in members if name.endswith('.opf'))
+        nav_key = next(name for name in members if 'nav' in name)
+        prefix = opf_key.rsplit('/', 1)[0] + '/' if '/' in opf_key else ''
+
+        for target in ('META-INF/container.xml', opf_key, nav_key):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, 'w') as archive:
+                for name, data in members.items():
+                    info = zipfile.ZipInfo(name)
+                    info.external_attr = (0o120777 if name == target else 0o100644) << 16
+                    archive.writestr(info, data)
+            with self.subTest(symlink=target), self.assertRaisesRegex(ValueError, 'symlink'):
+                try:
+                    extract_epub_text('linked.epub', archive_bytes=buf.getvalue())
+                except ValueError as error:
+                    self.assertTrue(fuzz_common.is_expected_epub_extract_value_error(error))
+                    raise
+
+        # Symlinked non-linear spine item and unused secondary NCX must never be read via zf.read.
+        gbk_nav = (
+            '<?xml version="1.0" encoding="GBK"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+            '<body><nav epub:type="toc"><ol><li><a href="ch2.xhtml">尴尬</a></li></ol></nav></body></html>'
+        ).encode('utf-8')
+        opf_ext = members[opf_key].decode('utf-8').replace(
+            '</manifest>',
+            '<item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>',
+        ).replace('</spine>', '<itemref idref="ch2" linear="no"/></spine>')
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as archive:
+            for name, data in members.items():
+                info = zipfile.ZipInfo(name)
+                info.external_attr = 0o100644 << 16
+                if name == opf_key:
+                    archive.writestr(info, opf_ext.encode('utf-8'))
+                elif name == nav_key:
+                    archive.writestr(info, gbk_nav)
+                else:
+                    archive.writestr(info, data)
+            for sym_name, sym_data in (
+                (prefix + 'ch2.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><body><h2>尴尬</h2></body></html>'.encode('utf-8')),
+                (prefix + 'toc.ncx', b'<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap/></ncx>'),
+            ):
+                info = zipfile.ZipInfo(sym_name)
+                info.external_attr = 0o120777 << 16
+                archive.writestr(info, sym_data)
+        read_members = []
+        orig_read = zipfile.ZipFile.read
+
+        def tracking_read(self_zf, name, *args, **kwargs):
+            read_members.append(name.filename if isinstance(name, zipfile.ZipInfo) else name)
+            return orig_read(self_zf, name, *args, **kwargs)
+
+        with patch.object(zipfile.ZipFile, 'read', tracking_read):
+            text, report = extract_epub_text('linked.epub', archive_bytes=buf.getvalue(), include_report=True)
+        self.assertEqual('Chapter One\n\nHello synthetic world.', text)
+        self.assertIn('symlink', report.get('readaloud_warning', ''))
+        self.assertNotIn(prefix + 'ch2.xhtml', read_members)
+        self.assertNotIn(prefix + 'toc.ncx', read_members)
+
     def test_strict_archive_members_and_tolerant_double_slash(self):
         self.assertFalse(alignment.is_safe_epub_member_name('//', strict=False))
         for name in ('a\\b', 'a\x00b', '/a', 'C:/a', 'a/../b', 'a/./b', 'a//b', 'a/'):

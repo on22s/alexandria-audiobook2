@@ -200,6 +200,7 @@ from norn_readaloud_navigation import (
     _stepped_path,
     get_ncx_points,
     get_readaloud_navigation_points,
+    get_serialized_xml,
     validate_epub_readaloud,
     validate_readaloud_link,
     validate_readaloud_spine,
@@ -476,7 +477,8 @@ def _get_xhtml_book(archive_bytes, cancel_check=None, on_warning=None):
                 items[item['idref']].set('media-type', XHTML_MEDIA_TYPE)
         if not written:
             return None
-        written[opf_path] = ET.tostring(package, encoding='utf-8', xml_declaration=True)
+        written[opf_path] = (b"<?xml version='1.0' encoding='utf-8'?>\n"
+                             + get_serialized_xml(package).encode('utf-8'))
         for path, data in written.items():
             if path in member_index:
                 archive.filelist.remove(archive.NameToInfo.pop(path))
@@ -1046,7 +1048,7 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                 if key.startswith(f"{{{XHTML_NS}}}"):
                     root.set("xmlns:aa2x", XHTML_NS)
                     el.set("aa2x:" + _local(key), el.attrib.pop(key))
-        xml_body = _normalize_meta_charset_to_utf8(ET.tostring(root, encoding="unicode"))
+        xml_body = _normalize_meta_charset_to_utf8(get_serialized_xml(root))
         xhtml_bytes = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + xml_body).encode("utf-8")
         modified_xhtml[spine_item["path"]] = xhtml_bytes
         smil_name = PurePosixPath(spine_item["path"]).with_suffix('.smil').as_posix()
@@ -1212,7 +1214,9 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                             {'{%s}type' % OPS_NS: 'toc'})
         ol = ET.SubElement(nav, f"{{{XHTML_NS}}}ol")
 
-        def _add_points(parent_ol, pts):
+        pending_points = [(ol, points)]
+        while pending_points:
+            parent_ol, pts = pending_points.pop()
             for pt in pts:
                 li = ET.SubElement(parent_ol, f"{{{XHTML_NS}}}li")
                 a = ET.SubElement(li, f"{{{XHTML_NS}}}a",
@@ -1220,11 +1224,9 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                 a.text = pt["label"]
                 if pt["children"]:
                     sub = ET.SubElement(li, f"{{{XHTML_NS}}}ol")
-                    _add_points(sub, pt["children"])
-
-        _add_points(ol, points)
+                    pending_points.append((sub, pt["children"]))
     if not nav_items or replacement:
-        nav_xml = ET.tostring(html, encoding="unicode")
+        nav_xml = get_serialized_xml(html)
         nav_bytes = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + nav_xml).encode("utf-8")
         output_members[nav_path] = nav_bytes
     if not nav_items:
@@ -1293,7 +1295,8 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             del itemref.attrib['media-overlay']
     ET.register_namespace('opf', OPF_NS)
     ET.register_namespace('dc', DC_NS)
-    new_opf = ET.tostring(package, encoding="utf-8", xml_declaration=True)
+    new_opf = (b"<?xml version='1.0' encoding='utf-8'?>\n"
+               + get_serialized_xml(package).encode("utf-8"))
     output_members[opf_path] = new_opf
     # Container: ensure the EPUB 3 rootfile media type.
     with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as source:
@@ -1314,8 +1317,9 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
     for rootfile in container.findall(container_ns + 'rootfiles/' + container_ns + 'rootfile'):
         rootfile.set('media-type', EPUB3_MEDIA_TYPE)
     ET.register_namespace('', CONTAINER_NS)
-    output_members['META-INF/container.xml'] = ET.tostring(
-        container, encoding="utf-8", xml_declaration=True)
+    output_members['META-INF/container.xml'] = (
+        b"<?xml version='1.0' encoding='utf-8'?>\n"
+        + get_serialized_xml(container).encode("utf-8"))
     # Never copy skipped navigation resources.
     retained_stream = []
     with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as source:
@@ -1383,7 +1387,8 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                     _repair_toc_list(toc, repair_leaf_spans=False, keep_empty_list=True)
                 _prepare_fallback_toc_list(toc).extend(ol)
             ET.register_namespace('', XHTML_NS)
-            output_members[path] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+            output_members[path] = (b"<?xml version='1.0' encoding='utf-8'?>\n"
+                                    + get_serialized_xml(root).encode("utf-8"))
         output_members[nav_item_info["path"]] = _repair_recovered_nav_links(
             output_members[nav_item_info["path"]], nav_item_info["path"], nav_resolver,
             retained_names=set(output_members).union(retained_stream),

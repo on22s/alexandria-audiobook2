@@ -122,7 +122,7 @@ def _validate_epub_bytes(raw):
     """
     from alexandria_alignment import validate_epub_archive
     try:
-        validate_epub_archive("", archive_bytes=raw)
+        validate_epub_archive("", archive_bytes=raw, allow_links=True)
     except (ValueError, OSError, zipfile.BadZipFile, RuntimeError) as exc:
         raise ImportRefused(f"EPUB archive refused: {exc}", 400) from None
     try:

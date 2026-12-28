@@ -534,6 +534,58 @@ class NavigationTextBoundsTests(unittest.TestCase):
         _, links = nanahoshi_epub_navigation_text._get_navigation_headings_and_labels(inside, optional_headings=True)
         self.assertEqual([('尴尬', 'one.xhtml', True), ('River', 'two.xhtml', True)], links)
 
+    def test_link_repair_beside_deep_markup_does_not_stop_the_import(self):
+        # #4238: a heading in the list needs a repair, which writes the whole page.
+        for encoding in ('GBK', 'UTF-8'):
+            for tag in ('h2', 'div'):
+                nav = (f'<?xml version="1.0" encoding="{encoding}"?>'
+                       '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+                       '<head><title>Contents</title></head><body>'
+                       + f'<{tag}>' * 2000 + 'Edition' + f'</{tag}>' * 2000 + '<nav epub:type="toc">'
+                       '<ol><li><h2><a href="one.xhtml">尴尬</a></h2></li><li><a href="two.xhtml">River</a></li></ol>'
+                       '</nav></body></html>')
+                raw = _put_member(navigation_epub(nav_body=nav.encode(encoding)), 'one.xhtml',
+                                  '<html xmlns="http://www.w3.org/1999/xhtml"><body><h2>尴尬</h2></body></html>')
+                with self.subTest(encoding=encoding, tag=tag):
+                    text, report = extract(raw)
+                    self.assertEqual('尴尬\n\nRiver\n\nStory ends.', text)
+                    self.assertEqual(['尴尬', 'River'], [row['label'] for row in report['rows']
+                                                       if row['kind'] == 'navigation_target'])
+
+    def test_contents_with_a_long_namespace_are_reported_and_the_text_kept(self):
+        # #4192: only the contents page is refused, as for any malformed contents page.
+        uri = 'u' * 1001
+        nav = ('<?xml version="1.0" encoding="%s"?><html xmlns="http://www.w3.org/1999/xhtml" '
+               f'xmlns:p="{uri}" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc">'
+               '<ol><li><a href="one.xhtml">A Cold Morning</a></li></ol></nav></body></html>')
+        ncx = (f'<ncx xmlns:p="{uri}"><navMap><navPoint><navLabel><text>A Cold Morning</text></navLabel>'
+               '<content src="one.xhtml"/></navPoint></navMap></ncx>')
+        books = {
+            'UTF-8': ('nav.xhtml', navigation_epub(nav_body=(nav % 'UTF-8').encode())),
+            'GBK': ('nav.xhtml', navigation_epub(nav_body=(nav % 'GBK').encode())),
+            'NCX': ('toc.ncx', _put_member(navigation_epub(
+                version='2.0', nav_properties=None, nav_in_spine=False, omit_nav_member=True,
+                include_ncx=True), 'toc.ncx', ncx)),
+        }
+        for case, (member, raw) in books.items():
+            with self.subTest(case=case):
+                text, report = extract(raw)
+                self.assertEqual('Story begins.\n\nStory ends.', text)
+                self.assertIn((member, 'missing_or_malformed_navigation'), navigation_sources(report))
+
+    def test_label_evidence_never_builds_a_tree_with_a_long_namespace(self):
+        # #4192: a contents label with two readings makes the import look for the chapter's heading.
+        nav = ('<?xml version="1.0" encoding="GBK"?>'
+               '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+               '<nav epub:type="toc"><ol><li><a href="one.xhtml">尴尬</a></li></ol></nav></body></html>').encode()
+        for length in (1000, 1001):
+            uri = 'u' * length
+            raw = _put_member(navigation_epub(nav_body=nav), 'one.xhtml',
+                              f'<html xmlns="{uri}"><body><h2>尴尬</h2></body></html>')
+            with self.subTest(length=length), patch.object(ET, 'fromstring', wraps=ET.fromstring) as build:
+                extract(raw)
+                self.assertEqual(length == 1000, any(uri in str(call.args[0]) for call in build.call_args_list))
+
     def test_legacy_encoding_checks_contents_limits_before_using_label_evidence(self):
         nav = ('<?xml version="1.0" encoding="GBK"?>'
                '<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">'
