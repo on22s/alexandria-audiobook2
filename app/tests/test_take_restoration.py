@@ -4,6 +4,7 @@ No native model, GPU, ASR or listening claim follows from these CPU fixtures.
 """
 from contextlib import contextmanager, ExitStack
 import copy
+from functools import partial
 import hashlib
 import json
 import os
@@ -48,8 +49,11 @@ class TakeRestorationTests(unittest.TestCase):
     render=publication_cases.TakePublicationTests.render
 
     @contextmanager
-    def prepared(self,journal=False,encoded_suffix=None,before_retake=None,category='custom',chunk_changes=None,batch_seed=None,reproducible_take=None):
-        with self.fixture(journal) as (root,manager,_,fresh),self.owner():
+    def prepared(self,journal=False,encoded_suffix=None,before_retake=None,category='custom',chunk_changes=None,batch_seed=None,reproducible_take=None,first_take=False):
+        with self.fixture(journal,prior=not first_take) as (root,manager,_,fresh),self.owner():
+            if first_take:
+                # A new book's line has no audio and no counter until a second take is asked for.
+                rows=manager.load_chunks();del rows[0]['take'];manager.save_chunks(rows)
             if chunk_changes:
                 rows=manager.load_chunks()
                 rows[0].update(copy.deepcopy(chunk_changes))
@@ -102,7 +106,7 @@ class TakeRestorationTests(unittest.TestCase):
                     str(pcm),'NARRATOR',recovery_parent=parent,publication_admission=admitted)
             origin=copy.deepcopy(manager.load_chunks()[0]);original=(root/origin['audio_path']).read_bytes()
             if before_retake:before_retake(root,manager,origin)
-            manager.update_chunk(0,{'take':3})
+            manager.update_chunk(0,{'take':1 if first_take else 3})
             manager._publish_generated_chunk_audio(manager.load_chunks()[0],str(fresh),'NARRATOR')
             current=copy.deepcopy(manager.load_chunks()[0]);displaced=(root/current['audio_path']).read_bytes()
             self.assertNotEqual(original,displaced)
@@ -141,6 +145,163 @@ class TakeRestorationTests(unittest.TestCase):
                         if record['version']==saved['version']),saved)
                 from synthesis_workspace import SynthesisWorkspaceRegistry
                 with SynthesisWorkspaceRegistry(root) as registry:self.assertEqual(registry.body['rows'],{})
+
+    def edit_saved_take(self,root,saved,edit):
+        history=AudioTakeHistory(root)
+        with history._locked() as document:
+            record=next(row for row in document['records'] if row['version']==saved['version'])
+            edit(record['captured'])
+            history._save(document)
+
+    @unittest.skipUnless(is_synthesis_workspace_supported(), 'Registered restore staging requires durable directory storage')
+    def test_first_take_without_a_counter_restores_and_keeps_matching_its_receipt(self):
+        """#3924: the counter appears with the second take, so the first receipt hashed a line without one."""
+        from project import ProjectManager, get_chunk_generation_inputs
+        from publication_chunks import _matches_publication
+        for journal in (False,True):
+            with self.subTest(journal=journal),self.prepared(journal,first_take=True) as args:
+                root,manager,_,request,origin,original,current,displaced,saved=args
+                self.assertNotIn('take',origin)
+                self.assertNotIn('take',saved['captured']['generation_inputs'])
+                self.assertEqual(current['take'],1)
+                returned=restore_editor_take(manager,0,request,capture_restore_target(manager,0,request))
+                # A manager that did not write the restore reads the same row from disk.
+                for row in (returned,manager.load_chunks()[0],ProjectManager(str(root)).load_chunks()[0]):
+                    self.assertNotIn('take',row)
+                    self.assertEqual(get_chunk_generation_inputs(row),get_chunk_generation_inputs(origin))
+                    for field in ('audio_revision','synthesis_receipt','status',KEY):
+                        self.assertEqual(row[field],origin[field])
+                    self.assertEqual((root/row['audio_path']).read_bytes(),original)
+                    self.assertTrue(_matches_publication(
+                        manager,row,0,manager.get_voice_config_for_update(),row[KEY]))
+                with AudioTakeHistory(root)._locked() as document:
+                    held=next(row for row in document['records'] if row['audio_revision']==current['audio_revision'])
+                    self.assertEqual(held['captured']['take'],1)
+                    self.assertEqual((root/'take_history'/f"{held['version']}{held['suffix']}").read_bytes(),displaced)
+                    self.assertIn(saved,document['records'])
+
+    @unittest.skipUnless(is_synthesis_workspace_supported(), 'Registered restore staging requires durable directory storage')
+    def test_restored_first_take_is_archived_and_restored_again(self):
+        """The counter may or may not return before the next render; every saved copy stays usable."""
+        for journal in (False,True):
+            for counter in (1,None):
+                with self.subTest(journal=journal,counter=counter),self.prepared(journal,first_take=True) as args:
+                    root,manager,_,request,origin,original,_,displaced,_=args
+                    restore_editor_take(manager,0,request,capture_restore_target(manager,0,request))
+                    again=root/'again.wav'
+                    for _ in range(2):
+                        if counter is not None:manager.update_chunk(0,{'take':counter})
+                        again.write_bytes(displaced)
+                        manager._publish_generated_chunk_audio(manager.load_chunks()[0],str(again),'NARRATOR')
+                        current=manager.load_chunks()[0]
+                        self.assertEqual(current.get('take'),counter)
+                        self.assertEqual((root/current['audio_path']).read_bytes(),displaced)
+                        with AudioTakeHistory(root)._locked() as document:
+                            records=[row for row in document['records'] if row['audio_revision']==origin['audio_revision']]
+                        retry=SimpleNamespace(**{**vars(request),'version':records[-1]['version'],
+                            'expected_audio_path':current['audio_path'],'expected_take':counter,
+                            'expected_audio_revision':current['audio_revision']})
+                        for record in records:
+                            capture_restore_target(manager,0,SimpleNamespace(**{**vars(retry),'version':record['version']}))
+                        row=restore_editor_take(manager,0,retry,capture_restore_target(manager,0,retry))
+                        self.assertNotIn('take',row)
+                        self.assertEqual(row[KEY],origin[KEY])
+                        self.assertEqual((root/row['audio_path']).read_bytes(),original)
+
+    @unittest.skipUnless(is_synthesis_workspace_supported(), 'Registered restore staging requires durable directory storage')
+    def test_first_take_keeps_its_speech_check_and_seed(self):
+        """The speech receipt hashes the same inputs; numbered seeds count a missing counter as take 0."""
+        from speech_verification_receipt import get_speech_verification_chunk_digest
+        from take_publication import validate_take_publication
+        from tts import get_chunk_seed
+        with self.prepared(first_take=True,reproducible_take=0) as args:
+            root,manager,_,request,origin,original,_,_,_=args
+            self.assertTrue(manager._load_tts_config()['reproducible_takes'])
+            self.assertEqual(origin[KEY]['seed'],42)
+            row=restore_editor_take(manager,0,request,capture_restore_target(manager,0,request))
+            self.assertEqual(validate_take_publication(row),origin[KEY])
+            self.assertEqual(get_speech_verification_chunk_digest(row),get_speech_verification_chunk_digest(origin))
+            self.assertEqual(get_chunk_seed(row['text'],row.get('take',0)),get_chunk_seed(origin['text']))
+            self.assertEqual((root/row['audio_path']).read_bytes(),original)
+
+    @unittest.skipUnless(is_synthesis_workspace_supported(), 'Registered restore staging requires durable directory storage')
+    def test_damaged_counters_are_refused_and_never_read_as_a_first_take(self):
+        unknown='saved take counter is unknown'
+        differs='Saved inputs or audio evidence differ'
+        absent=object()
+        damaged=(True,False,-1,'0','',0.0,1.0,[],[0],{},{'take':0})
+        cases=[(value,value,unknown) for value in (*damaged,None)]
+        # The two saved copies of the counter disagree, or only the hash still knows it.
+        cases+=[(value,absent,unknown) for value in damaged]
+        cases+=[(None,0,unknown),(0,absent,differs),(0,None,differs)]
+        with self.prepared(first_take=True) as args:
+            root,manager,_,request,_,_,current,displaced,saved=args
+            before=(root/'chunks.json').read_bytes()
+            def refuse(counter,recorded,message):
+                def edit(captured):
+                    captured['take']=counter
+                    captured['generation_inputs'].pop('take',None)
+                    if recorded is not absent:captured['generation_inputs']['take']=recorded
+                self.edit_saved_take(root,saved,edit)
+                with self.subTest(counter=counter,recorded=recorded), \
+                        self.assertRaisesRegex(ValueError,message):
+                    capture_restore_target(manager,0,request)
+            with patch.object(manager,'get_engine',side_effect=AssertionError('damaged counter loaded engine')):
+                for case in cases:refuse(*case)
+                for inputs in (None,[],'take'):
+                    self.edit_saved_take(root,saved,partial(dict.update,take=None,generation_inputs=inputs))
+                    with self.subTest(inputs=inputs),self.assertRaisesRegex(ValueError,unknown):
+                        capture_restore_target(manager,0,request)
+            self.assertEqual((root/'chunks.json').read_bytes(),before)
+            self.assertEqual((root/current['audio_path']).read_bytes(),displaced)
+        with self.prepared() as args:
+            # A numbered take whose counter was erased still fails its receipt hash.
+            root,manager,_,request,origin,_,_,_,saved=args
+            self.assertEqual(origin['take'],2)
+            def erase(captured):
+                captured['take']=None;del captured['generation_inputs']['take']
+            self.edit_saved_take(root,saved,erase)
+            with self.assertRaisesRegex(ValueError,differs):capture_restore_target(manager,0,request)
+
+    @unittest.skipUnless(is_synthesis_workspace_supported(), 'Registered restore staging requires durable directory storage')
+    def test_a_restorable_counter_is_absent_or_a_whole_number_and_returns_as_recorded(self):
+        from hypothesis import example, given, strategies as st
+        from chunk_status_journal import ChunkStatusJournal
+        from project import get_chunk_generation_inputs
+        from synthesis_recovery_identity import get_recovery_digest
+        from take_restoration import _get_candidate
+        from tests import hypothesis_profile
+        absent=object()
+        counters=st.one_of(st.just(absent),st.none(),st.booleans(),st.integers(),st.text(max_size=4),
+            st.floats(allow_nan=False,allow_infinity=False),st.lists(st.integers(),max_size=2),
+            st.dictionaries(st.text(max_size=4),st.integers(),max_size=2))
+        with self.prepared(first_take=True) as args:
+            _,_,_,_,_,_,current,_,saved=args
+
+            @hypothesis_profile.ACTIVE_SETTINGS
+            @given(counters,st.one_of(st.just(absent),st.none(),st.integers(min_value=0)))
+            @example(absent,1)
+            @example(None,1)
+            @example(False,absent)
+            @example(0,1)
+            def check(counter,selected):
+                # The take was rendered, hashed and archived with this counter.
+                record=copy.deepcopy(saved)
+                captured=record['captured'];inputs=captured['generation_inputs']
+                captured['take']=None if counter is absent else counter
+                if counter is not absent:inputs['take']=counter
+                captured[KEY]['dependencies']['inputs_sha256']=get_recovery_digest(inputs)
+                row={**current,'take':selected}
+                if selected is absent:del row['take']
+                if not (counter is absent or type(counter) is int and counter>=0):
+                    with self.assertRaisesRegex(ValueError,'counter is unknown'):_get_candidate(row,record)
+                    return
+                candidate,proof=_get_candidate(row,record)
+                restored=ChunkStatusJournal.get_row_for_save({**row,'take':candidate.get('take'),KEY:proof})
+                self.assertEqual(get_chunk_generation_inputs(restored),inputs)
+                self.assertEqual(get_recovery_digest(get_chunk_generation_inputs(restored)),
+                    proof['dependencies']['inputs_sha256'])
+            check()
 
     @unittest.skipUnless(is_synthesis_workspace_supported(), 'Registered restore staging requires durable directory storage')
     def test_restore_refuses_stop_before_final_journal_append(self):

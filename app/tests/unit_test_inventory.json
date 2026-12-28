@@ -5155,7 +5155,8 @@
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_tiny_leading_sentence_uses_the_bounded_fallback"
   ]
   , "test_chunk_status_journal": [
-    "tests.test_chunk_status_journal.ChunkStatusJournalTests.test_audio_references_follow_aliases_replay_and_compaction"
+    "tests.test_chunk_status_journal.ChunkStatusJournalTests.test_a_null_counter_is_dropped_only_when_the_receipt_was_made_without_one"
+    , "tests.test_chunk_status_journal.ChunkStatusJournalTests.test_audio_references_follow_aliases_replay_and_compaction"
     , "tests.test_chunk_status_journal.ChunkStatusJournalTests.test_cached_audio_reference_updates_do_not_scan_the_book_or_accumulate_old_keys"
     , "tests.test_chunk_status_journal.ChunkStatusJournalTests.test_compaction_interrupted_after_snapshot_is_not_replayed_twice"
     , "tests.test_chunk_status_journal.ChunkStatusJournalTests.test_compaction_interrupted_before_snapshot_can_retry_without_losing_updates"
@@ -8264,6 +8265,7 @@
   , "test_editor_take_restoration": [
     "tests.test_editor_take_restoration.EditorTakeRestorationTests.test_a_take_that_is_made_again_and_restored_does_not_revive_an_old_undo"
     , "tests.test_editor_take_restoration.EditorTakeRestorationTests.test_cancel_during_final_native_check_retains_lease_until_worker_cleanup"
+    , "tests.test_editor_take_restoration.EditorTakeRestorationTests.test_first_take_restores_through_the_editor_again_after_a_new_take"
     , "tests.test_editor_take_restoration.EditorTakeRestorationTests.test_queued_restore_excludes_other_audio_then_acknowledged_cancel_avoids_engine"
     , "tests.test_editor_take_restoration.EditorTakeRestorationTests.test_real_route_selects_proven_bytes_and_releases_its_audio_lease"
     , "tests.test_editor_take_restoration.EditorTakeRestorationTests.test_request_refusal_rolls_back_reservation_without_loading_engine_or_repairing_rows"
@@ -28036,6 +28038,7 @@
   , "test_take_restoration": [
     "tests.test_take_restoration.TakeRestorationTests.test_a_line_of_a_third_spelling_restores_when_its_shared_voice_changes_later"
     , "tests.test_take_restoration.TakeRestorationTests.test_a_release_stops_a_restore_only_when_it_changes_audio_code"
+    , "tests.test_take_restoration.TakeRestorationTests.test_a_restorable_counter_is_absent_or_a_whole_number_and_returns_as_recorded"
     , "tests.test_take_restoration.TakeRestorationTests.test_actual_process_death_during_restore_keeps_one_coherent_selection_and_retries"
     , "tests.test_take_restoration.TakeRestorationTests.test_cancelled_or_replaced_owner_at_final_capture_cannot_select"
     , "tests.test_take_restoration.TakeRestorationTests.test_capacity_refuses_before_loading_engine"
@@ -28043,8 +28046,11 @@
     , "tests.test_take_restoration.TakeRestorationTests.test_changed_dependencies_and_corrupt_saved_bindings_never_replace_selected_audio"
     , "tests.test_take_restoration.TakeRestorationTests.test_clone_and_lora_publication_kind_restore_and_cross_kind_refusal"
     , "tests.test_take_restoration.TakeRestorationTests.test_clone_reference_and_lora_adapter_mismatch_refuse"
+    , "tests.test_take_restoration.TakeRestorationTests.test_damaged_counters_are_refused_and_never_read_as_a_first_take"
     , "tests.test_take_restoration.TakeRestorationTests.test_edits_during_native_initialization_are_preserved"
     , "tests.test_take_restoration.TakeRestorationTests.test_failed_final_metadata_keeps_displaced_bytes_revision_and_take"
+    , "tests.test_take_restoration.TakeRestorationTests.test_first_take_keeps_its_speech_check_and_seed"
+    , "tests.test_take_restoration.TakeRestorationTests.test_first_take_without_a_counter_restores_and_keeps_matching_its_receipt"
     , "tests.test_take_restoration.TakeRestorationTests.test_late_original_timing_result_cannot_attach_after_distinct_take_and_restore"
     , "tests.test_take_restoration.TakeRestorationTests.test_later_shared_pronunciation_saver_waits_for_selection_without_holding_owner"
     , "tests.test_take_restoration.TakeRestorationTests.test_legacy_v1_take_restores_when_current_evidence_matches"
@@ -28057,6 +28063,7 @@
     , "tests.test_take_restoration.TakeRestorationTests.test_restore_refuses_stop_before_final_journal_append"
     , "tests.test_take_restoration.TakeRestorationTests.test_restore_request_matches_generation_with_delivery_cues_and_style"
     , "tests.test_take_restoration.TakeRestorationTests.test_restore_selects_original_bytes_counter_and_complete_proof_in_both_stores"
+    , "tests.test_take_restoration.TakeRestorationTests.test_restored_first_take_is_archived_and_restored_again"
     , "tests.test_take_restoration.TakeRestorationTests.test_saved_speech_evidence_rebinds_only_verified_installed_file_version"
     , "tests.test_take_restoration.TakeRestorationTests.test_shared_pronunciation_save_before_final_admission_refuses_even_with_inherited_snapshot"
     , "tests.test_take_restoration.TakeRestorationTests.test_source_replacement_links_and_stage_aliases_refuse_without_overwriting_current_or_outside_bytes"
