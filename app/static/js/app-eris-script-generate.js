@@ -323,7 +323,8 @@
             _scriptStartOver = false;
             window._scriptStartOver = false;
             window._scriptRestartFromClaimId = null;
-            if (document.getElementById('script-batch-mode').checked) {
+            const batchMode = document.getElementById('script-batch-mode');
+            if (batchMode.checked) {
                 return _startBatchScript();
             }
 
@@ -394,7 +395,7 @@
                     const isCurrent = () => isCurrentScriptRecoveryRun(runToken)
                         && scriptRecoverySelectionMatches(submittedSelection)
                         && confirmedEpoch === window._bookSelectionEpoch
-                        && !document.getElementById('script-batch-mode').checked;
+                        && !batchMode.checked;
                     if (startOver || error?.status !== 409
                         || error.messageKey !== 'safety.generation.recovery_evidence_refusal'
                         || !/^[0-9a-f]{64}$/.test(proof?.checkpoint_token)
@@ -463,15 +464,15 @@
                 window._scriptGeneratePending = false;
                 const queued = window._scriptQueuedRestart;
                 window._scriptQueuedRestart = null;
-                if (queued && !_scriptStartOverInFlight && scriptRecoverySelectionMatches(queued.selection)
-                    && queued.epoch === window._bookSelectionEpoch) {
+                const isCurrent = () => !batchMode.checked
+                    && scriptRecoverySelectionMatches(queued.selection)
+                    && queued.epoch === window._bookSelectionEpoch;
+                if (queued && !_scriptStartOverInFlight && isCurrent()) {
                     _scriptStartOverInFlight = true;
                     _scriptStartOverDispatch++;
                     window._scriptGeneratePending = true;
                     try {
                         const target = getQueuedScriptRestartTarget(queued);
-                        const isCurrent = () => scriptRecoverySelectionMatches(queued.selection)
-                            && queued.epoch === window._bookSelectionEpoch;
                         let stopped = false;
                         if (target?.state === 'accepted') {
                             stopped = await stopScriptForRestart(target.claimId,
@@ -484,11 +485,13 @@
                         }
                         if (isCurrent()) { launchQueuedScriptRestart(target, stopped); }
                     } catch (e) {
-                        reportScriptRestartFailure(e);
-                        if (!window._scriptRecoveryRunActive) {
-                            genBtn.disabled = false;
-                            cancelBtn.style.display = 'none';
-                            pauseBtn.style.display = 'none';
+                        if (isCurrent()) {
+                            reportScriptRestartFailure(e);
+                            if (!window._scriptRecoveryRunActive) {
+                                genBtn.disabled = false;
+                                cancelBtn.style.display = 'none';
+                                pauseBtn.style.display = 'none';
+                            }
                         }
                     } finally {
                         window._scriptGeneratePending = false;

@@ -1029,6 +1029,7 @@ main().catch(function(e) { console.error(e && e.stack || e); process.exit(1); })
 async function main() {
   var audioBytes = 'kbd-bytes';
   var doc = makeSidecar(audioBytes, { includes_text: true });
+  doc.entries[1].text = ' \t\n  ';
   await loadPair(audioBytes, doc, 'sidecar-first');
   ok(window.AA2Readalong.isVerified() === true, 'pair verifies');
   var a = document.getElementById('audio');
@@ -1038,6 +1039,8 @@ async function main() {
   ok(!entries[0].getAttribute('aria-label') && entryText(entries[0]) === doc.entries[0].text,
      'the visible line names the button');
   ok(entries[0].getAttribute('aria-description') === 'Line 1, missing', 'line number and timing status remain available');
+  ok(entries[1].getAttribute('role') === 'button' && entries[1].getAttribute('aria-label') === 'Line 2 (missing)',
+     'a whitespace-only line still names its seek button');
   a.currentTime = 5;
   entries[0].onclick();
   ok(Math.abs(a.currentTime - 0) < 1e-9, 'entry click seeks to entry start, got ' + a.currentTime);

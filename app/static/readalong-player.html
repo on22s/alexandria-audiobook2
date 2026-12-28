@@ -11,7 +11,7 @@ body{font-family:system-ui,sans-serif;max-width:60rem;margin:1rem auto;padding:0
 .word.active{background:#ffe69c}
 .section-nav,.bookmark-nav{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0}
 button{padding:.3rem .6rem}
-:focus{outline:3px solid #1a73e8}
+:focus,.entry:focus{outline:3px solid #1a73e8}
 </style></head>
 <body>
 <main>
@@ -240,7 +240,7 @@ function render(){
    if(typeof event.preventDefault==='function'){ event.preventDefault(); }
    seekToFrame(entry.start_frame,'entry');
   };
-  if(sidecar.includes_text&&entry.text){
+  if(sidecar.includes_text&&entry.text.trim()){
    div.setAttribute('aria-description','Line '+(i+1)+', '+entry.status);
    var text=entry.text;
    var words=entry.words||[];

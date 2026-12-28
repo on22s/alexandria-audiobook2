@@ -21946,6 +21946,7 @@
     , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_overlapping_confirmations_send_one_cancel_and_one_replacement"
     , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_pre_ack_observer_cannot_finish_acknowledged_generate"
     , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_queued_restart_cannot_replace_a_new_run_during_stop_check"
+    , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_queued_restart_does_not_start_a_batch_after_mode_switch"
     , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_queued_restart_rechecks_the_identity_of_a_saved_stop"
     , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_queued_start_over_cannot_cancel_an_unproven_owner"
     , "tests.test_rescore9_replays.ScriptRunOwnershipTests.test_queued_start_over_keeps_controls_if_stop_is_unconfirmed"
