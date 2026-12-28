@@ -497,8 +497,9 @@ async def restore_take_snapshot(index: int, request: TakeRestoreRequest, backgro
             state.update(start_time=time.time(), logs=[f'Checking saved take for line {index}...'],
                          status='running', error=None)
             try:
-                with ensure_audio_generation_book_work(project_manager.root_dir):
-                    expire_stale_undos()
+                if _has_live_undo_receipts():
+                    with ensure_audio_generation_book_work(project_manager.root_dir):
+                        expire_stale_undos()
                 restore_editor_take(project_manager, index, request, expected)
                 state['status'] = 'done'
                 state['logs'].append('Restore complete. Original saved bytes selected; displaced take retained.')
@@ -911,6 +912,11 @@ def _get_undo_take_rows():
         receipts = [dict(receipt) for receipt in _deleted_chunk_receipts.values()]
     return [receipt['chunk'] for receipt in receipts
             if receipt['book'] == book and now - receipt['created'] <= _DELETED_CHUNK_UNDO_TTL_SECONDS]
+
+
+def _has_live_undo_receipts():
+    with _deleted_chunk_receipts_lock:
+        return any(receipt.get('revision') for receipt in _deleted_chunk_receipts.values())
 
 
 def expire_stale_undos():
