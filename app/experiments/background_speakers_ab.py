@@ -42,6 +42,7 @@ APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, APP)
 
 import pass_quality                                           # noqa: E402
+import roxy_alias_identity                                    # noqa: E402
 import sylphiette_cast_context                                # noqa: E402
 import three_pass_generate                                    # noqa: E402
 from experiments.background_speakers import (                # noqa: E402
@@ -105,6 +106,7 @@ def install_arm(arm):
             is_described_in_source if arm == "admit_descriptive"
             else is_common_phrase_in_source)
         pass_quality.get_name_attestation_verdict = gate
+        roxy_alias_identity.get_name_attestation_verdict = gate
         three_pass_generate.get_name_attestation_verdict = gate
         sylphiette_cast_context.get_name_attestation_verdict = gate
 

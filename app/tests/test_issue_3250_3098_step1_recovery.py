@@ -21,10 +21,11 @@ from fastapi import HTTPException
 from generation_completion import get_generation_completion_error
 from pass_quality import split_outer_quote_regions
 from routers import script
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 from utils import atomic_json_write
 import ruijerd_script_recovery_admission
 import ruijerd_skip_source_check
-from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 from tests.three_pass_family import THREE_PASS_FAMILY
 import badigadi_artifacts
@@ -690,7 +691,7 @@ class Step1RecoveryEvidenceTests(unittest.TestCase):
             out["auto_quote_unverified"] = True
             return out
 
-        with patch.object(pass_quality, "_get_auto_quote_reading", side_effect=old_reading):
+        with patch_family(PASS_QUALITY_FAMILY, "_get_auto_quote_reading", side_effect=old_reading):
             receipt, checkpoint, cancelled = harness.run_and_cancel(_exact_regions, cancel_after_chunks=3)
         self.assertTrue(cancelled)
         self.assertEqual(3, checkpoint["chunks_done"])
@@ -1065,7 +1066,7 @@ class Step1SystemBracketHolderGateTests(unittest.TestCase):
                     f"validate_segment_for_controls called {calls[0]} times for one refused chunk")
             return real_gate(*args, **kwargs)
 
-        with patch.object(pass_quality, "validate_segment_for_controls", side_effect=counting_gate):
+        with patch_family(PASS_QUALITY_FAMILY, "validate_segment_for_controls", side_effect=counting_gate):
             offered = pass_quality.is_completed_prefix_matching(
                 rows, chunks, 1, auto_quote_roles=False, bracket_roles=roles, model_system=True,
                 segment_controls=controls, quote_resolutions=quote_resolutions,
@@ -1223,7 +1224,7 @@ class Step1SystemBracketHolderGateTests(unittest.TestCase):
         analysis = next(pass_quality.iter_chunk_quote_analyses([chunk], bracket_roles=roles))
         rows = _exact_paragraph_rows(chunk)
         rows[1]["type"] = "SPOKEN"
-        with patch.object(pass_quality, "get_segment_chunk_quality",
+        with patch_family(PASS_QUALITY_FAMILY, "get_segment_chunk_quality",
                           wraps=pass_quality.get_segment_chunk_quality) as gate:
             self.assertTrue(pass_quality._matches_accepted_segment_chunk(
                 rows, chunk, analysis, quote_settled=False, bracket_roles=roles, model_system=True))
@@ -1729,7 +1730,7 @@ class LegacyPartitionTests(unittest.TestCase):
             calls.append(1)
             return real_gate(*args, **kwargs)
 
-        with patch.object(pass_quality, "validate_segment_for_controls", side_effect=counting):
+        with patch_family(PASS_QUALITY_FAMILY, "validate_segment_for_controls", side_effect=counting):
             fields = _refusal_fields(harness, checkpoint)
         return fields, len(calls)
 

@@ -10,6 +10,8 @@ import pass_quality as pq
 import three_pass_generate as tp
 from generate_script import LLMGenParams
 from routers import script
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
 import ruijerd_script_recovery_admission
 import sylphiette_segment_step
@@ -171,7 +173,7 @@ class UnpairedQuoteAutoRolesTests(unittest.TestCase):
                 self.assertTrue(analysis["auto_quote_unverified"])
                 self.assertEqual((None, None, "auto_quote_unverified"), decide(text, analysis))
                 # The gate keeps the spans the strict pairing gave before #2735.
-                with patch.object(pq, "_get_auto_quote_reading", side_effect=get_main_reading):
+                with patch_family(PASS_QUALITY_FAMILY, "_get_auto_quote_reading", side_effect=get_main_reading):
                     main = analyze(text)
                 self.assertEqual(main.get("auto_quote_spans"), analysis.get("auto_quote_spans"))
 
@@ -187,7 +189,7 @@ class UnpairedQuoteAutoRolesTests(unittest.TestCase):
                 analysis = analyze(text)
                 self.assertNotIn("auto_quote_unverified", analysis)
                 self.assertNotIn("auto_quote_strict_unbalanced", analysis)
-                with patch.object(pq, "_get_auto_quote_reading", side_effect=get_main_reading):
+                with patch_family(PASS_QUALITY_FAMILY, "_get_auto_quote_reading", side_effect=get_main_reading):
                     main = analyze(text)
                 if text.startswith('"'):
                     self.assertEqual({**main, "auto_quote_straight_defaults": [(0, text.rindex('"'), "SPOKEN")]},
@@ -570,7 +572,7 @@ class CheckpointBeforeUpgradeTests(unittest.TestCase):
     def test_saved_prefix_with_the_old_split_still_matches(self):
         # Built by the code before #2735: the repro chunk had no spans, so it
         # was certified with the marks' split, and the next chunk was the model's.
-        with patch.object(pq, "_get_auto_quote_reading", side_effect=get_main_reading):
+        with patch_family(PASS_QUALITY_FAMILY, "_get_auto_quote_reading", side_effect=get_main_reading):
             old_rows = pq.analyze_outer_quote_regions(REPRO_LONG, auto_quote_roles=POLICY)["regions"]
             self.assertEqual("quote_presegmented", decide(REPRO_LONG, analyze(REPRO_LONG))[1])
         self.assertEqual([spoken("We walked for days."), spoken("Then we stopped,"),
@@ -604,7 +606,7 @@ class CheckpointBeforeUpgradeTests(unittest.TestCase):
         # code before #2735 certified the marks' split with no spans. The
         # reading must say so even though no reopening mark was skipped.
         inch = 'The board was 6” wide. “Run,” She inspected the term “North”.'
-        with patch.object(pq, "_get_auto_quote_reading", side_effect=get_main_reading):
+        with patch_family(PASS_QUALITY_FAMILY, "_get_auto_quote_reading", side_effect=get_main_reading):
             old_rows = pq.analyze_outer_quote_regions(inch, auto_quote_roles=POLICY)["regions"]
             self.assertEqual("quote_presegmented", decide(inch, analyze(inch))[1])
         analysis = analyze(inch)
@@ -625,7 +627,7 @@ class CheckpointBeforeUpgradeTests(unittest.TestCase):
         harness = _Harness({}, config=_config(custom_prompts=True), source_text=source)
         self.addCleanup(harness.close)
         calls = []
-        with patch.object(pq, "_get_auto_quote_reading", side_effect=get_main_reading):
+        with patch_family(PASS_QUALITY_FAMILY, "_get_auto_quote_reading", side_effect=get_main_reading):
             command, _, _, receipt = harness.admit()
             self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=("attribute",), calls=calls),
                                                policy="fail"))

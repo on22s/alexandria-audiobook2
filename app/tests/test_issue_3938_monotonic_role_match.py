@@ -11,11 +11,12 @@ import itertools
 import json
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
 
 import generate_script as gs
 import pass_quality as pq
 import three_pass_generate as tp
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 
 
 PLAN = "parse_agreement_quote_roles_bounded_splits"
@@ -575,7 +576,7 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
 
         source = "“Stay here.” Mira said. Tom said: ‘Stay here.’"
         analysis = pq.analyze_outer_quote_regions(source)
-        with patch.object(pq, "_get_grounded_auto_quote_role", side_effect=pq.AutoQuoteRoleAbstention("uncertain")):
+        with patch_family(PASS_QUALITY_FAMILY, "_get_grounded_auto_quote_role", side_effect=pq.AutoQuoteRoleAbstention("uncertain")):
             self.assertTrue(pq.validate_segment_quality(source, rows, quote_analysis=analysis)["passed"])
             self.assertIn(("quote_region_misclassified", 3),
                           _codes(pq.validate_segment_quality(source, wrong, quote_analysis=analysis)))
@@ -902,7 +903,7 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
     def test_ambiguous_join_checks_legacy_evidence_once_per_run(self):
         text = " ".join(["blue.net"] * 40)
         run = pq._build_region_run([0], [text])
-        with patch.object(pq, "_region_contains_entry", wraps=pq._region_contains_entry) as check:
+        with patch_family(PASS_QUALITY_FAMILY, "_region_contains_entry", wraps=pq._region_contains_entry) as check:
             contains = pq._make_region_check([text])
             self.assertIsNone(pq._find_earliest_run_place(run, "blue", (0, 0), contains=contains))
         check.assert_called_once()
@@ -935,9 +936,9 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
     def test_a_looped_row_is_looked_up_once_per_role(self):
         source = " ".join(["“It’s late.” He’s here."] * 100)
         rows = _rows(*[("SPOKEN", "It"), ("NARRATOR", "He")] * 100)
-        with (patch.object(pq, "_region_contains_entry", wraps=pq._region_contains_entry) as contains,
-              patch.object(pq, "_find_earliest_run_place", wraps=pq._find_earliest_run_place) as places,
-              patch.object(pq, "_index_region_tokens", wraps=pq._index_region_tokens) as indexes):
+        with (patch_family(PASS_QUALITY_FAMILY, "_region_contains_entry", wraps=pq._region_contains_entry) as contains,
+              patch_family(PASS_QUALITY_FAMILY, "_find_earliest_run_place", wraps=pq._find_earliest_run_place) as places,
+              patch_family(PASS_QUALITY_FAMILY, "_index_region_tokens", wraps=pq._index_region_tokens) as indexes):
             findings, _ = pq._quote_region_findings(source, rows)
         self.assertEqual(list(range(1, 201)), [finding["entry_number"] for finding in findings])
         # Two distinct rows, two roles each, including the diagnostic pass.

@@ -18,6 +18,7 @@ import bracket_roles as br
 import cliff_review_checkpoint
 import review_script as rs
 import cliff_speaker_dedupe
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
 from tests.refactor_patch_helpers import patch_family
 import three_pass_generate as tp
 from generate_script import LLMGenParams
@@ -929,7 +930,7 @@ class ExcludedBracketParagraphCountTests(unittest.TestCase):
             seen_calls.append((entries, auto_quote_roles))
             return orig_sqa(source, entries, base_analysis, auto_quote_roles=auto_quote_roles, first=first)
 
-        with patch.object(pass_quality, "get_system_quote_analysis", side_effect=spy_sqa):
+        with patch_family(PASS_QUALITY_FAMILY, "get_system_quote_analysis", side_effect=spy_sqa):
             with_sys = br.get_excluded_bracket_paragraph_counts(
                 chunk, analysis, roles, system_rows=system_rows, auto_quote_roles=True)
         self.assertEqual(0, with_sys["inside_quotation"])
