@@ -126,6 +126,10 @@
             --accent-strong:  #9ec5fe;
             --accent-soft:    rgba(110,168,254,0.14);
             --focus-ring:     rgba(110,168,254,0.34);
+            /* .bg-body-secondary / .bg-body-tertiary (the batch-review totals box)
+               read only these triplets: --bg-card-header and --bg-card as RGB. */
+            --bs-secondary-bg-rgb: 44, 48, 64;
+            --bs-tertiary-bg-rgb: 37, 42, 53;
         }
 
         /* ── Super Night mode ─────────────────────────────────────────── */
@@ -154,6 +158,8 @@
             --accent-strong:  #aecbfa;
             --accent-soft:    rgba(138,180,248,0.14);
             --focus-ring:     rgba(138,180,248,0.38);
+            --bs-secondary-bg-rgb: 24, 24, 24;
+            --bs-tertiary-bg-rgb: 17, 17, 17;
         }
 
         /* ── Cyberpunk mode ───────────────────────────────────────────── */
@@ -184,6 +190,8 @@
             --accent-strong:  #7df9ff;
             --accent-soft:    rgba(0,240,255,0.14);
             --focus-ring:     rgba(252,238,84,0.38);
+            --bs-secondary-bg-rgb: 23, 29, 44;
+            --bs-tertiary-bg-rgb: 17, 21, 34;
         }
 
         html[data-theme="cyberpunk"] body {
@@ -799,9 +807,9 @@
             --bs-card-bg: var(--bg-card);
             --bs-card-cap-bg: var(--bg-card-header);
             --bs-modal-bg: var(--bg-modal);
-            /* Surface tokens Bootstrap leaves light by default — without these,
-               .bg-body-tertiary / .bg-body-secondary (e.g. the batch-review
-               totals box) render as a near-white box with unreadable text. */
+            /* Surface tokens Bootstrap leaves light by default (disabled fields,
+               input group labels, file buttons). The .bg-body-* classes read the
+               -rgb triplets in each theme block instead. */
             --bs-secondary-bg: var(--bg-card-header);
             --bs-tertiary-bg: var(--bg-card);
             --bs-secondary-color: var(--text-muted);
@@ -839,6 +847,12 @@
         html[data-theme="super-night"] .bg-light.text-dark,
         html[data-theme="bread"] .bg-light.text-dark,
         html[data-theme="cyberpunk"] .bg-light.text-dark { color: var(--text-primary) !important; }
+        /* Bootstrap gives every .badge white text: 1.63:1 on warning yellow and
+           1.96:1 on info cyan. Use the .text-dark ink. PC-98 sets its own ink. */
+        .badge:is(.bg-warning, .bg-info) { --bs-badge-color: var(--bs-dark); }
+        /* Leek's primary is a light teal. !important beats .text-white, which
+           the blue casting tags carry. */
+        html[data-theme="leek"] .badge.bg-primary { color: var(--accent-ink) !important; }
         /* Bootstrap's warning yellow fails AA on light surfaces (1.63:1), but
            the navbar is dark in light/bread themes: keep the bright warning
            there or #sys-status-error would drop to ~2.5:1. */
@@ -931,6 +945,16 @@
         html[data-theme="cyberpunk"] .btn-outline-info {
             --bs-btn-color: #6edff6; --bs-btn-border-color: #6edff6;
         }
+        /* Bootstrap draws .btn-outline-dark in #212529, near-invisible on a dark
+           card. Swap ink and surface: a light outline that fills light. */
+        html[data-theme="night"] .btn-outline-dark,
+        html[data-theme="leek"] .btn-outline-dark,
+        html[data-theme="super-night"] .btn-outline-dark,
+        html[data-theme="cyberpunk"] .btn-outline-dark {
+            --bs-btn-color: var(--text-primary); --bs-btn-border-color: var(--text-primary);
+            --bs-btn-hover-color: var(--bg-page); --bs-btn-hover-bg: var(--text-primary); --bs-btn-hover-border-color: var(--text-primary);
+            --bs-btn-active-color: var(--bg-page); --bs-btn-active-bg: var(--text-primary); --bs-btn-active-border-color: var(--text-primary);
+        }
 
         /* ── Voice card left accent ────────────────────────────────────── */
         html[data-theme="leek"] .voice-card,
@@ -997,6 +1021,8 @@
             --secondary-accent: #f4a9cb;
             --focus-ring: rgba(57,197,187,0.5);
             --bs-primary-rgb: 57,197,187;
+            --bs-secondary-bg-rgb: 36, 54, 61;
+            --bs-tertiary-bg-rgb: 27, 42, 48;
         }
 
         /* PC-98 Light: 16-colour 12-bit GUI desktop (#3490). */
@@ -1154,6 +1180,8 @@
             --bs-tertiary-bg:        var(--bg-card);
             --bs-secondary-color:    var(--text-muted);
             --bs-tertiary-color:     var(--text-muted);
+            --bs-secondary-bg-rgb:   0,51,136;
+            --bs-tertiary-bg-rgb:    0,34,102;
             --bs-primary-rgb:        102,238,255;
             --bs-link-color:         var(--accent-strong);
             --bs-link-hover-color:   var(--accent-strong);
