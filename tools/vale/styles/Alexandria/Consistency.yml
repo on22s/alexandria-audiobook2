@@ -1,0 +1,11 @@
+# A dialog is a window. Dialogue is speech. Both occur in the same guide.
+extends: consistency
+message: "Use one spelling throughout the file. Check '%s'."
+level: error
+ignorecase: true
+first: true
+either:
+  e-book: ebook
+  gray: grey
+  canceled: cancelled
+  voice-over: voiceover

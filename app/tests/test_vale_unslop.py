@@ -1,4 +1,4 @@
-"""Unit tests for tools/vale/check.py, the agent-side unslop prose check.
+"""Unit tests for tools/vale/check.py, the agent-side prose check.
 
 Tests pin which files are checked (translated, archived, generated and vendored
 docs are not), which lines count as changed in a `git diff -U0`, how a document
@@ -1070,6 +1070,7 @@ class StubbedValeTests(unittest.TestCase):
         seen = []
 
         def fake_run_vale(binary, files, cwd):
+            files = [name for name in files if name.endswith(".block")]
             seen.extend(Path(name).read_text(encoding="utf-8") for name in files)
             return [(files[-1], 3, 5, "Unslop.Dashes", "unslop 13: dash.")]
 
@@ -1082,6 +1083,7 @@ class StubbedValeTests(unittest.TestCase):
         text = "Old — dash.\n\nNew line.\n"
 
         def fake_run_vale(binary, files, cwd):
+            files = [name for name in files if name.endswith(".block")]
             return [(files[0], 1, 5, "Unslop.Dashes", "unslop 13: dash."),
                     (files[-1], 2, 1, "Unslop.AIWords", "unslop 7: word.")]
 
@@ -1095,6 +1097,7 @@ class StubbedValeTests(unittest.TestCase):
         text = "Intro.\n\nThis file serves\nas the index.\n\n- Item one serves\n- Item two.\n"
 
         def fake_run_vale(binary, files, cwd):
+            files = [name for name in files if name.endswith(".block")]
             return [(files[0], 2, 11, "Unslop.ServesAs", "unslop 23: phrase."),
                     (files[-1], 2, 3, "Unslop.ServesAs", "unslop 23: phrase.")]  # line 6, its own item
 
@@ -1711,6 +1714,103 @@ class ValeCanaryTests(unittest.TestCase):
 
     def test_clean_canary_gives_no_alert(self):
         self.assertEqual(self._lint((CANARY / "clean.md").read_text(encoding="utf-8")), [])
+
+    def test_alexandria_canary_reports_each_check_at_its_source(self):
+        canary = CANARY / "alexandria.md"
+        alerts = self._lint(canary.read_text(encoding="utf-8"))
+        self.assertEqual([a[1:4] for a in alerts], [
+            (5, 18, "Alexandria.Consistency"), (7, 10, "Alexandria.Terms"),
+            (9, 8, "Alexandria.DoubledWord"), (11, 8, "Alexandria.Redundancy"),
+            (13, 11, "Alexandria.Acronyms"), (15, 10, "Vale.Terms"), (17, 7, "Vale.Avoid"),
+        ])
+        for alert in alerts:
+            self.assertEqual(tool.format_alert(*alert),
+                             f"t.md:{alert[1]}:{alert[2]}: {alert[3]}: {alert[4]}")
+        # The config also works on ordinary Markdown outside the grouped runner.
+        direct = tool.run_vale(VALE, [str(canary), str(CANARY / "hits.md")], REPO)
+        self.assertEqual(sorted(a[3] for a in direct),
+                         sorted([a[3] for a in alerts] + [f"Unslop.{rule}" for rule in _rules()]))
+
+    def test_alexandria_terms_and_suggestions(self):
+        cases = {
+            "Terms": {"take-code identity": "audio-take fingerprint", "take code identity": "audio-take fingerprint",
+                      "take code hash": "audio-take fingerprint", "take-code SHA-256": "audio-take fingerprint",
+                      "Readalong": "read-along"},
+            "Redundancy": {"revert back": "revert", "past history": "history",
+                           "end result": "result", "free gift": "gift"},
+            "Acronyms": {"ISBN number": "ISBN", "PIN number": "PIN", "RAM memory": "RAM", "URL locator": "URL"},
+        }
+        for rule, swaps in cases.items():
+            text = "\n\n".join(f"Check {word}." for word in swaps)
+            alerts = self._lint(text)
+            self.assertEqual([a[1:4] for a in alerts],
+                             [(i * 2 + 1, 7, f"Alexandria.{rule}") for i in range(len(swaps))])
+            for alert, (word, replacement) in zip(alerts, swaps.items(), strict=True):
+                self.assertIn(f"Use '{replacement}' instead of '{word}'.", alert[4])
+        self.assertEqual(self._lint("Keep myreadalong, readalongs and take_code_identity."), [])
+
+    def test_alexandria_vocabulary_checks_case_including_phrases(self):
+        names = ["Alexandria Audiobook", "Qwen3-TTS", "LM Studio", "VoiceLab", "Pinokio",
+                 "EPUB", "M4B", "LoRA", "WAV", "FFmpeg"]
+        self.assertEqual(self._lint(", ".join(names)), [])
+        alerts = self._lint("\n\n".join(name.lower() for name in names))
+        self.assertEqual([a[3:] for a in alerts],
+                         [("Vale.Terms", f"Use '{name}' instead of '{name.lower()}'.") for name in names])
+
+    def test_alexandria_repetition_stops_at_punctuation_code_links_and_block_boundaries(self):
+        text = ("The the book and and its cover belong to\nto you.\n\n"
+                "We had had a note that that was true. Go, go. First. First again.\n\n"
+                "Word\n\nWord\n\nThe `name` the, the https://example.test the, the <https://x.test> the.\n\n"
+                "| Title | Title |\n|---|---|\n| Side | Side |\n")
+        self.assertEqual([a[1:4] for a in self._lint(text)],
+                         [(1, col, "Alexandria.DoubledWord") for col in (1, 14, 39)])
+        self.assertEqual([a[1:4] for a in self._lint("The&nbsp;the.\n\nGo&#10;go.")],
+                         [(1, 1, "Alexandria.DoubledWord"), (3, 1, "Alexandria.DoubledWord")])
+
+    def test_alexandria_spelling_compares_paragraphs_in_each_file(self):
+        pairs = [("Gray", "grey"), ("e-book", "ebook"), ("canceled", "cancelled"), ("voice-over", "voiceover")]
+        for first, second in pairs:
+            with self.subTest(first):
+                book = f"{first}.\n\nOther text.\n\n{second}.\n"
+                for changed, number in ((None, 5), ({1, 5}, 5), ({1}, 1), ({5}, 5)):
+                    alerts = self._lint(book, changed)
+                    self.assertEqual([a[1:4] for a in alerts], [(number, 1, "Alexandria.Consistency")])
+                self.assertEqual(self._lint(book, {3}), [])
+                self.assertEqual(tool.lint_documents(VALE, {"a.md": (first, None), "b.md": (second, None)}), [])
+        repeated = "Gray.\n\nGrey. Grey again.\n\nGray.\n\nGrey.\n"
+        self.assertEqual([a[1:4] for a in self._lint(repeated)],
+                         [(3, 1, "Alexandria.Consistency"), (3, 7, "Alexandria.Consistency"),
+                          (7, 1, "Alexandria.Consistency")])
+
+    def test_alexandria_maps_wrapped_and_marked_up_prose_to_markdown(self):
+        text = ("# Gray\n\n- Use **take code**\n  hash.\n\n"
+                "[link](path \"A grey box\")\n\n"
+                "See [readalong](readalong.md) &amp; **epub**.\n\n"
+                "[^n]: A readalong.\n")
+        self.assertEqual([a[1:4] for a in self._lint(text)],
+                         [(3, 9, "Alexandria.Terms"), (6, 16, "Alexandria.Consistency"),
+                          (8, 6, "Alexandria.Terms"), (8, 39, "Vale.Terms"), (10, 9, "Alexandria.Terms")])
+        self.assertEqual([a[1:4] for a in self._lint(text, {4})], [(3, 9, "Alexandria.Terms")])
+
+    def test_alexandria_paths_and_generated_api_names_do_not_set_spelling(self):
+        text = ("See readalong/, ./readalong, readalong.md, .epub, report.m4b and C:\\grey\\readalong.js.\n\n"
+                "The ffmpeg executable is missing from PATH. Run ffmpeg -version. Use --lora male-lora-01.\n\n"
+                "<!-- api-reference-start -->\n\n"
+                "Additionally, readalong sidecar and grey voicelab.\n\n"
+                "<!-- api-reference-end -->\n\nGray.\n\nReadalong.\n")
+        self.assertEqual([a[1:4] for a in self._lint(text)],
+                         [(7, 1, "Unslop.AIWords"), (13, 1, "Alexandria.Terms")])
+        for sample in ("<!-- api-reference-start -->\n\nReadalong.\n",
+                       "```\n<!-- api-reference-start -->\n```\n\nReadalong.\n\n<!-- api-reference-end -->\n"):
+            self.assertEqual([a[3] for a in self._lint(sample)], ["Alexandria.Terms"])
+
+    def test_alexandria_changed_mode_uses_unchanged_spelling_and_skips_untouched_errors(self):
+        old = "A gray page.\n\nOld readalong.\n\nA gray cover.\n"
+        root = _make_repo(self, {"book.md": old})
+        Path(root, "book.md").write_text(old.replace("gray page", "grey page"), encoding="utf-8")
+        Path(root, "new.md").write_text("A grey page.\n\nA gray cover.\n", encoding="utf-8")
+        self.assertEqual([a[:4] for a in tool.check_changed(root, "HEAD")],
+                         [("book.md", 1, 3, "Alexandria.Consistency"), ("new.md", 3, 3, "Alexandria.Consistency")])
 
     def test_numeric_ranges_and_minus_signs_are_not_dashes(self):
         for text in ("Runs take 30–60 s.\n", "Pages 3 – 5.\n", "Use 1—2 ms.\n", "It is `5 - 3`.\n",

@@ -1,0 +1,11 @@
+# Count punctuation as a token so it breaks a pair, but flag only letters.
+extends: repetition
+message: "Remove the extra '%s'."
+level: error
+ignorecase: true
+alpha: true
+tokens:
+  - '[\p{L}\p{M}\d_]+|[^\s]'
+exceptions:
+  - had
+  - that
