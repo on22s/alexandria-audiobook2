@@ -37,6 +37,8 @@ FILLER = 'The quiet river moved past the old stone bridge. Nothing else happened
 FRONT_MATTER = ('Manifesto.\nTranslator introduction.\nContents.\n'
                 'Original Web Novel Chapter ― Complete.\n'
                 'Original Translation by A. Translator.\n\n')
+MODEL_ROLES = {'segment_controls': {'segmentation': 'llm', 'quoted_must_be_spoken': False, 'unquoted_must_be_narrator': True},
+               'quote_resolutions': [None], 'resolutions': ['clean']}  # A run that lets the model narrate a quotation.
 ATTESTED = ['Holmes watched the door.', 'Holmes looked at the window.',
             'Watson waited outside.', 'Watson closed the door.']
 
@@ -117,7 +119,7 @@ def _write_fingerprinted_attribute_run(tmp, source_text, entries, roster=('HOLME
         fingerprint['source_sha256'] = source_digest
     remainder = ' '.join(prepared.split()[len(prefix_rows.split()):])
     segmented = ([{'type': 'NARRATOR', 'text': 'Prelude.'}] + list(entries)
-                 + [{'type': 'NARRATOR', 'text': remainder}])
+                 + (split_outer_quote_regions(remainder) or [{'type': 'NARRATOR', 'text': remainder}]))
     done = receipt['chunk_count']
     chunk_texts = [row['text'] for row in script_module._get_admitted_chunk_records(prepared, receipt['spec'])]
     resolutions = [
@@ -1796,12 +1798,14 @@ class PairedQuoteCheckpointTests(unittest.TestCase):
                 rows = split_outer_quote_regions(text)
                 self.assertIn('SPOKEN', [row['type'] for row in rows])
                 self.assertTrue(is_completed_prefix_matching(rows, [text], 1))
-        # A span typed NARRATOR keeps its marks. The rows take a boundary at them too.
+        # The model can narrate the second quote when its controls permit it.
         text = '「走れ」。彼は「待て」と言った。'
         rows = [{'type': 'SPOKEN', 'text': '走れ'}, {'type': 'NARRATOR', 'text': '。彼は「待て」と言った。'}]
-        self.assertTrue(is_completed_prefix_matching(rows, [text], 1))
+        self.assertTrue(is_completed_prefix_matching(rows, [text], 1, **MODEL_ROLES))
+        self.assertFalse(is_completed_prefix_matching(rows, [text], 1))  # The marks alone make 待て speech (#4321).
         rows[1]['text'] = '。彼は「待つ」と言った。'
         self.assertFalse(is_completed_prefix_matching(rows, [text], 1))
+        self.assertFalse(is_completed_prefix_matching(rows, [text], 1, **MODEL_ROLES))
 
     def test_rows_that_drop_an_unspaced_mark_and_join_its_words_still_match(self):
         # #2741: a row may drop a closer before punctuation and join the
@@ -1822,9 +1826,11 @@ class PairedQuoteCheckpointTests(unittest.TestCase):
                 ('He cast 「Ice」Bolt. “Run”. Go.',
                  [narrator('He cast IceBolt.'), spoken('Run'), narrator('. Go.')])):
             with self.subTest(text=text):
-                self.assertTrue(is_completed_prefix_matching(rows, [text], 1))
+                self.assertTrue(is_completed_prefix_matching(rows, [text], 1, **MODEL_ROLES))
+                self.assertFalse(is_completed_prefix_matching(rows, [text], 1))
                 changed = rows[:-1] + [narrator(rows[-1]['text'].replace('Go', 'Went'))]
                 self.assertFalse(is_completed_prefix_matching(changed, [text], 1))
+                self.assertFalse(is_completed_prefix_matching(changed, [text], 1, **MODEL_ROLES))
 
     def test_unspaced_changes_are_still_refused(self):
         from pass_quality import is_completed_prefix_matching
@@ -1850,7 +1856,8 @@ class PairedQuoteCheckpointTests(unittest.TestCase):
                               ('He cast IceBolt. Then he ran.', False)):
             with self.subTest(row=row):
                 self.assertEqual(accepted, is_completed_prefix_matching(
-                    [{'type': 'NARRATOR', 'text': row}], [text], 1))
+                    [{'type': 'NARRATOR', 'text': row}], [text], 1, **MODEL_ROLES))
+                self.assertFalse(is_completed_prefix_matching([{'type': 'NARRATOR', 'text': row}], [text], 1))
         # Where words split is compared even when no mark sits between them.
         text = 'The ice bolt hit. 「Run」。'
         rows = split_outer_quote_regions(text)

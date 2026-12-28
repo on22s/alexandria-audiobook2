@@ -66,21 +66,26 @@ class CheckpointPrefixTests(unittest.TestCase):
         expected = worker.get_step1_quote_resolutions(chunks, params)
         self.assertEqual([None] * len(chunks), expected)
 
-        def matches(rows, first):
+        def matches(rows, first, row_counts=counts):
             return pq.is_completed_prefix_matching(
                 rows, chunks, len(chunks), auto_quote_roles=True, segment_controls=params,
                 quote_resolutions=expected, resolutions=[first, "clean"] if tail else [first],
-                segment_chunk_counts=counts if counted else None)
+                segment_chunk_counts=row_counts if counted else None)
 
         narrated = [spoken[0], dict(spoken[1], type="NARRATOR"), *spoken[2:]]
         self.assertTrue(matches(narrated, "clean"))
         self.assertFalse(matches(narrated, label))
         self.assertEqual(label == "quote_presegmented", matches(spoken, label))
+        if term:
+            # The old reading does not let the plain split turn the named word into speech.
+            plain_rows = pq.split_outer_quote_regions(chunks[0])
+            self.assertFalse(matches([*plain_rows, *spoken[5:]], label, [len(plain_rows), *counts[1:]]))
         self.assertFalse(matches([*spoken[:3], dict(spoken[3], type="NARRATOR"), *spoken[4:]], "clean"))
 
     def test_one_word_after_a_comma_can_already_be_a_model_hint(self):
         params = LLMGenParams(segmentation="auto")
-        for paragraph in ("The board read, “Welcome” in blue.", "门上写着旧的格言，「永不打烊」，用蓝色的字。"):
+        for paragraph, undecided in (("The board read, “Welcome” in blue.", True),
+                                     ("门上写着旧的格言，「永不打烊」，用蓝色的字。", False)):
             chunks = [paragraph + "\n\n" + TAG]
             rows = split_rows(paragraph, "NARRATOR") + TAIL
             expected = worker.get_step1_quote_resolutions(chunks, params)
@@ -90,6 +95,11 @@ class CheckpointPrefixTests(unittest.TestCase):
                     self.assertEqual(label == "clean", pq.is_completed_prefix_matching(
                         rows, chunks, 1, auto_quote_roles=True, segment_controls=params,
                         quote_resolutions=expected, resolutions=[label]))
+                    if undecided:
+                        # Bare "read" already left this to the model in December.
+                        self.assertEqual(label == "clean", pq.is_completed_prefix_matching(
+                            split_rows(paragraph, "SPOKEN") + TAIL, chunks, 1, auto_quote_roles=True,
+                            segment_controls=params, quote_resolutions=expected, resolutions=[label]))
 
     def test_an_older_dash_reply_does_not_settle_a_separate_motto(self):
         params = LLMGenParams(segmentation="auto")
@@ -126,6 +136,45 @@ class CheckpointPrefixTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as caught:
             script._get_verified_checkpoint_cut(checkpoint, records, spec)
         self.assertEqual(409, caught.exception.status_code)
+
+    def test_a_split_that_the_marks_settled_before_still_resumes(self):
+        # Actual Auto splits from December 7 and 11. On December 21 the
+        # model decided the title, but the dash turn still had this split.
+        plain = "Rain fell on the harbor all night."
+        turn = "Αργήσατε, είπεν ο 'γούμενος. Ελάτε."
+        after = "Ο 'γούμενος έκλεισε την πόρτα, άναψ' ένα φανάρι κ' επήγε στο μαγαζί."
+        params = LLMGenParams(segmentation="auto")
+        for text, rows in (
+                ("She sat in the inn called “The Bell Arms,” making plans. “Go home!” he said.",
+                 [dict(type="NARRATOR", text="She sat in the inn called"), dict(type="SPOKEN", text="The Bell Arms,"),
+                  dict(type="NARRATOR", text="making plans."), dict(type="SPOKEN", text="Go home!"),
+                  dict(type="NARRATOR", text="he said.")]),
+                (f"— {turn}\n\n{after}", [dict(type="SPOKEN", text=turn), dict(type="NARRATOR", text=after)])):
+            other = {"SPOKEN": "NARRATOR", "NARRATOR": "SPOKEN"}
+            changed = [[*rows[:i], dict(row, type=other[row["type"]]), *rows[i + 1:]] for i, row in enumerate(rows)]
+            changed += [[*rows[:-2], dict(type=role, text=rows[-2]["text"] + " " + rows[-1]["text"])] for role in other]
+            changed += [[dict(type=role, text=text)] for role in other]  # Retaining the marks cannot excuse a join.
+            changed.append([*rows[:-1], dict(rows[-1], text=rows[-1]["text"].split(" ", 1)[1])])
+            changed.append([dict(rows[0], source_label="INVENTED"), *rows[1:]])
+            for saved, expected in [(rows, True), *((wrong, False) for wrong in changed)]:
+                for chunks, entries, labels, counts in (
+                        ([text], saved, [], [len(saved)]),
+                        ([text, plain], [*saved, dict(type="NARRATOR", text=plain)], ["clean"], [len(saved), 1])):
+                    for segment_chunk_counts in (counts, None):
+                        with self.subTest(text=text[:12], saved=saved, counts=segment_chunk_counts):
+                            now = worker.get_step1_quote_resolutions(chunks, params, len(chunks))
+                            self.assertIsNone(now[0])
+                            self.assertEqual(expected, pq.is_completed_prefix_matching(
+                                entries, chunks, len(chunks), auto_quote_roles=True, segment_controls=params,
+                                quote_resolutions=now, resolutions=["quote_presegmented", *labels],
+                                segment_chunk_counts=segment_chunk_counts))
+            # The current model can narrate the whole dash passage. Its
+            # decision cannot stand in for a split certified by the marks.
+            if text.startswith("—"):
+                for label in ["clean", *sorted(STEP1_QUOTE_MARK_RESOLUTIONS)]:
+                    self.assertEqual(label == "clean", pq.is_completed_prefix_matching(
+                        [dict(type="NARRATOR", text=text)], [text], 1, auto_quote_roles=True,
+                        segment_controls=params, quote_resolutions=[None], resolutions=[label]))
 
 
 class ProfileTests(unittest.TestCase):

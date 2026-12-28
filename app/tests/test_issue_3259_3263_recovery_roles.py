@@ -93,9 +93,12 @@ class RecoveryRolesTests(unittest.TestCase):
                             self.assertFalse(matches(_flip(rows, offset + (len(batches[0]) if index else 0))))
 
     def test_quotes_only_and_lexical_use_the_worker_split(self):
+        pause = "“…” Lena said nothing."
         for mode, text in (("quotes", "No speech here."),
                            ("quotes", "‘He said “run” to me,’ she said. Then she left."),
-                           ("lexical", "The word “pause” means a break. “Go!” she said.")):
+                           ("lexical", "The word “pause” means a break. “Go!” she said."),
+                           ("quotes", pause),
+                           ("lexical", pause)):
             options = _options([text], mode)
             rows, label, _ = worker.get_step1_quote_decisions([text], options["segment_controls"])[0]
             self.assertIsNotNone(label)
@@ -103,6 +106,16 @@ class RecoveryRolesTests(unittest.TestCase):
                 self.assertTrue(pq.is_completed_prefix_matching(rows, [text], 1, **options))
                 for i in range(len(rows)):
                     self.assertFalse(pq.is_completed_prefix_matching(_flip(rows, i), [text], 1, **options))
+                if text == pause:
+                    self.assertEqual([dict(type="SPOKEN", text="…"), dict(type="NARRATOR", text="Lena said nothing.")], rows)
+                    for counted in (False, True):
+                        self.assertTrue(pq.is_completed_prefix_matching(
+                            rows, [text], 1, segment_chunk_counts=[2] if counted else None, **options))
+                        for merged in (pause, " ".join(row["text"] for row in rows)):
+                            with self.subTest(counted=counted, merged=merged):
+                                self.assertFalse(pq.is_completed_prefix_matching(
+                                    [dict(type="NARRATOR", text=merged)], [text], 1,
+                                    segment_chunk_counts=[1] if counted else None, **options))
 
     def test_pause_and_model_continuation_do_not_hide_other_type_edits(self):
         for chunks in (["“Go!” she said. “…” he added."], ["“We left", "the pier,” she said."],

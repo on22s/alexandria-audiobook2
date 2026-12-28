@@ -19272,7 +19272,8 @@
     , "tests.test_property_review_keeps_audio.ReviewKeepsAudioPropertyTests.test_a_join_keeps_chosen_voices_and_the_audio_of_every_line_that_sounds_the_same"
   ]
   , "test_property_roxy_checkpoint_prefix": [
-    "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_an_older_dash_reply_does_not_settle_a_separate_motto"
+    "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_a_split_that_the_marks_settled_before_still_resumes"
+    , "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_an_older_dash_reply_does_not_settle_a_separate_motto"
     , "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_joining_speech_to_a_tag_loses_a_required_role"
     , "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_long_legacy_retry_refuses_a_role_swap_without_recursion"
     , "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_one_word_after_a_comma_can_already_be_a_model_hint"
