@@ -5,7 +5,9 @@ from types import ModuleType
 import unittest
 from unittest.mock import call, patch
 
-from tests.refactor_patch_helpers import find_dead_patches, patch_family
+import ariel_editor_views
+from routers import editor
+from tests.refactor_patch_helpers import find_dead_patches, patch_family, patch_target
 
 
 class PatchFamilyTests(unittest.TestCase):
@@ -40,6 +42,20 @@ class PatchFamilyTests(unittest.TestCase):
         self.assertEqual((1, 2), (first.setting, second.setting))
         with self.assertRaisesRegex(AttributeError, 'missing'), patch_family([first], 'missing', create=True):
             self.fail('invented a patch target')
+
+    def test_editor_patch_reaches_the_passed_facade_and_not_its_twin(self):
+        qualified = ModuleType('app.routers.editor')
+        qualified.SCRIPT_PATH = 'qualified'
+        original = editor.SCRIPT_PATH
+        self.assertEqual(original, ariel_editor_views.SCRIPT_PATH)
+        for target, twin, kept in ((qualified, editor, original), (editor, qualified, 'qualified')):
+            before = target.SCRIPT_PATH
+            with self.subTest(target=target.__name__):
+                with patch_target(target, 'SCRIPT_PATH', 'mock'):
+                    self.assertEqual('mock', target.SCRIPT_PATH)
+                    self.assertEqual('mock', ariel_editor_views.SCRIPT_PATH)
+                    self.assertEqual(kept, twin.SCRIPT_PATH)
+                self.assertEqual((before, original), (target.SCRIPT_PATH, ariel_editor_views.SCRIPT_PATH))
 
     def test_reexport_does_not_keep_a_patch_alive(self):
         original = 'def helper(): return 1\ndef run(): return helper()\n'

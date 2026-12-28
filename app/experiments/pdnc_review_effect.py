@@ -293,7 +293,10 @@ def get_review_effect(novel, manifest_path, baseline_path, arms, profile):
                 baseline_predictions, predictions, groups, common_coverage=True)}
         arm_hashes[name] = get_sha256(data)
     app = Path(__file__).resolve().parent.parent
-    helpers = ['dialogue_spans.py', 'apostrophe_repair.py', 'experiments/scoring.py',
+    # Text comparison runs through dialogue_spans, so hash each project module it imports.
+    helpers = ['dialogue_spans.py', 'aisha_dash_dialogue.py', 'aisha_quote_conventions.py',
+               'lazy_regex.py', 'silent_word_characters.py', 'source_normalization.py',
+               'speaker_identity.py', 'apostrophe_repair.py', 'experiments/scoring.py',
                'experiments/stats.py', 'experiments/pdnc_fixture.py', 'experiments/provenance.py']
     input_hashes = {'raw_source': get_sha256(source),
                     'prepared_source': get_sha256(prepared.encode('utf-8')),

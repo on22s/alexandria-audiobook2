@@ -1,14 +1,21 @@
 """When the active LLM profile gives up - retries exhausted, or a content-policy
 refusal - a run can switch to the other profile for the rest of the run."""
+import contextlib
 import json
+import os
+from pathlib import Path
 import tempfile
 import unittest
+import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import badigadi_artifacts
+import badigadi_llm
 import generate_script as gs
 from llm_provider import FailoverClient, make_run_client
 from lmstudio_settings import TokenBudgetError, get_failover_llm_config
+from tests.refactor_patch_helpers import patch_family
 
 
 def _fake(script, seen):
@@ -89,15 +96,30 @@ class FailoverClientTests(unittest.TestCase):
 
 
 class RetryLoopFailoverTests(unittest.TestCase):
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.logs = stack.enter_context(tempfile.TemporaryDirectory())
+        stack.enter_context(patch_family(
+            (badigadi_artifacts, badigadi_llm, gs), "get_response_log_path",
+            side_effect=lambda name: os.path.join(self.logs, name)))
+
     def _params(self, api_retry_limit=0):
         return gs.LLMGenParams(system_prompt="s", user_prompt_template="{batch}", temperature=0.0,
                                max_tokens=64, api_retry_limit=api_retry_limit,
                                retry_initial_delay_seconds=0)
 
     def _call(self, client, params=None):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(gs, "REPO", tmp, create=True):
-            return gs.call_llm_for_entries(client, "local-model", "sys", "user", params or self._params(),
-                                           log_name="t.log", label="T", max_retries=0)
+        return gs.call_llm_for_entries(client, "local-model", "sys", "user", params or self._params(),
+                                       log_name="t.log", label="T", max_retries=0)
+
+    def test_response_logs_stay_out_of_the_checkout(self):
+        run_id = uuid.uuid4().hex
+        with patch.dict(os.environ, {"ALEXANDRIA_RUN_ID": run_id}):
+            self.assertEqual(GOOD, self._call(_fake([GOOD], [])))
+        self.assertLessEqual({"t.log", "t.requests.log"}, set(os.listdir(self.logs)))
+        checkout = Path(gs.__file__).resolve().parent.parent
+        self.assertFalse((checkout / "logs" / "responses" / run_id).exists())
 
     def test_rate_limit_exhaustion_switches_and_the_request_completes_on_the_other_profile(self):
         seen_p, seen_s = [], []
@@ -145,9 +167,8 @@ class RetryLoopFailoverTests(unittest.TestCase):
             client = make_run_client(cfg, cfg['llm_local'], 30)
         params = self._params(api_retry_limit=3)
         params.context_length = 1
-        with tempfile.TemporaryDirectory() as tmp, patch.object(gs, 'REPO', tmp, create=True):
-            out = gs.call_llm_for_entries(client, 'primary', 'sys', 'user', params,
-                                          log_name='t.log', label='T', max_retries=0)
+        out = gs.call_llm_for_entries(client, 'primary', 'sys', 'user', params,
+                                      log_name='t.log', label='T', max_retries=0)
         self.assertEqual([], out)
         self.assertEqual([], seen_primary, "the primary must not be called before sizing")
         self.assertEqual([], seen_secondary, "a local sizing failure must not reach a billed provider")

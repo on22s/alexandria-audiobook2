@@ -61,9 +61,14 @@ def get_editor_family():
 
 
 def patch_target(target, name, new=DEFAULT, **options):
-    """Patch a module attribute, or the Ariel family when target is routers.editor."""
+    """Patch a module attribute, and the Ariel modules when target is the editor facade.
+
+    One process can load the facade as both routers.editor and
+    app.routers.editor. Patch the object the caller passed, not its twin.
+    """
     if isinstance(target, ModuleType) and target.__name__ in ('routers.editor', 'app.routers.editor'):
-        return patch_family(get_editor_family(), name, new, **options)
+        _, *ariel_modules = get_editor_family()
+        return patch_family((target, *ariel_modules), name, new, **options)
     return patch.object(target, name, new, **options)
 
 
