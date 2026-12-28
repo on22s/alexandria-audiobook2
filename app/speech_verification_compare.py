@@ -124,6 +124,8 @@ _DIRECTION_SPAN_END = {
 }
 _ATTACHED_REFERENCE_MARK = re.compile(r'(?<=\w)[†‡]+(?=[\s,，、،()\[\]（）［］])')
 _ELONGATION = re.compile(r'(?<=\w)[' + re.escape(''.join(sorted(ELONGATION_CHARS))) + r']+')
+# "3.50～4.50" is a range like "3.50-4.50", and not a drawn-out word.
+_RANGE_TILDE = re.compile(r'(?<=\d)' + _ELONGATION.pattern + r'(?=\d)')
 _NUMBER_WORDS = frozenset(('zero one two three four five six seven eight nine ten eleven twelve '
     'thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty '
     'seventy eighty ninety hundred thousand million billion first second third fourth fifth sixth '
@@ -369,7 +371,7 @@ def _get_reading_text(text):
             paired.update((start, match.start()))
     if paired:
         text = ''.join(char for index, char in enumerate(text) if index not in paired)
-    return _ATTACHED_REFERENCE_MARK.sub('', _ELONGATION.sub('', text))
+    return _ATTACHED_REFERENCE_MARK.sub('', _ELONGATION.sub('', _RANGE_TILDE.sub('-', text)))
 
 
 def _get_signed_range_signs(text):

@@ -3484,6 +3484,24 @@ class SpeechVerificationNumberAndSignTests(unittest.TestCase):
             ('1' * 23 + '.50人', '1' * 23 + '.5人'), ('1' * 25 + '千克', '1' * 24 + '2千克'),
         ), 'review', (self.CHINESE_LINE,))
 
+    def test_4393_a_tilde_between_figures_is_a_range(self):
+        self._assert_outcomes((
+            ('3.50～4.50', '3.5～4.5'), ('3.50~4.50', '3.5~4.5'), ('3.50～4.50元', '3.5～4.5元'), ('3.5～4', '3.50～4'),
+            ('3.50～4.50', '3.500～4.500'), ('3.50～4.50', '3.5~4.5'), ('3.50～4.50', '3.5-4.5'),
+            ('10～20人', '10-20人'), ('10～～20人', '10~20人'), ('３～５天', '３-５天'),
+        ), 'clean', (self.CHINESE_LINE,))
+        self._assert_outcomes((('3.50～4.50', '3.50～5.50'), ('10～20人', '10～30人')), 'material', (self.CHINESE_LINE,))
+        self._assert_outcomes((('10～20', '1020'), ('3～5天', '35天')), 'review', (self.CHINESE_LINE,))
+        self._assert_outcomes((('10~20', '10-20'), ('$10~20', '$10-20'), ('5:30~6:30', '5:30-6:30')), 'clean')
+        self._assert_outcomes((('10~20', '10~30'), ('5:30~6:30', '5:30~7:30')), 'material')
+        self._assert_outcomes((('10~20', '1020'), ('$10~20', '$1020')), 'review')
+
+    def test_4393_a_tilde_beside_a_word_still_draws_it_out(self):
+        for drawn, plain in (('Oh~', 'Oh'), ('No～～ wait~', 'No wait'), ('嗯～好', '嗯好'), ('嗯～', '嗯'), ('さあ～～行こう', 'さあ行こう'),
+                             ('room 5~', 'room 5'), ('5～ men', '5 men'), ('3～个', '3个'), ('a~5', 'a5'), ('~5', '5')):
+            self.assertEqual(comparison_module.get_comparison_tokens(plain), comparison_module.get_comparison_tokens(drawn))
+        self._assert_outcomes((('oh~ five', 'oh five'), ('five~', 'five')), 'clean')
+
     def test_4393_two_changed_times_keep_their_colons(self):
         for heard in ('11:20 5:31', '10:20 6:31'):
             regions = get_material_regions(get_speech_comparison(
@@ -3625,6 +3643,18 @@ class SpeechVerificationNumberPropertyTests(unittest.TestCase):
             result = get_speech_comparison(*(sides[::-1] if swap else sides))
             self.assertEqual(change > 0, bool(result['differences']))
             self.assertEqual(change > 0, len(get_material_regions(result)) == 1)
+
+    @given(low=st.integers(0, 9999), high=st.integers(0, 9999), change=st.integers(0, 99), zeros=st.integers(0, 2),
+           tilde=st.sampled_from(('~', '～')), heard_mark=st.sampled_from(('~', '～', '-')), unit=st.sampled_from(('', '元', '千克')))
+    @example(low=35, high=45, change=0, zeros=1, tilde='～', heard_mark='～', unit='')
+    @example(low=35, high=45, change=10, zeros=0, tilde='~', heard_mark='-', unit='元')
+    def test_4393_tilde_ranges_agree_exactly_when_both_values_do(self, low, high, change, zeros, tilde, heard_mark, unit):
+        line = '他们说{}' + unit + '，今天，明天，后天，这里，大家都会记得。'
+        written = f'{low / 10:.1f}{tilde}{high / 10:.1f}'
+        heard = f'{low / 10:.1f}{"0" * zeros}{heard_mark}{(high + change) / 10:.1f}{"0" * zeros}'
+        result = get_speech_comparison(line.format(written), line.format(heard))
+        self.assertEqual(change > 0, bool(result['differences']))
+        self.assertEqual(change > 0, len(get_material_regions(result)) == 1)
 
     @given(parts=st.lists(st.integers(0, 2100), min_size=3, max_size=4), index=st.integers(0, 2), value=st.integers(0, 2100))
     @example(parts=[3, 10, 2], index=1, value=1)
