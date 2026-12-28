@@ -1,6 +1,8 @@
 """Local readiness keeps dirty-source fidelity, ownership and exact coverage."""
 from tests.test_support import get_isolated_git_environment, isolate_git_environment
+import contextlib
 import importlib
+import io
 import json
 import os
 from pathlib import Path
@@ -38,6 +40,35 @@ class LocalAggregationTests(unittest.TestCase):
 
     def aggregate(self, reports):
         return self.local.aggregate_unit_reports(reports, self.identifiers, 2)
+
+    def test_ci_requires_the_exact_union_and_one_finite_timing_per_module(self):
+        first, second = self.identifiers
+        one = receipt('1/2', [first], module_duration_seconds={'test_first': 1.234})
+        two = receipt('2/2', [second], module_duration_seconds={'test_second': 0.0})
+
+        def merge(*reports):
+            return self.local.aggregate_unit_reports(reports, self.identifiers, 2, ci=True)
+
+        result = merge(two, one)
+        self.assertEqual('passed', result['status'], result['problems'])
+        self.assertEqual({'test_first': 1.234, 'test_second': 0.0}, result['module_duration_seconds'])
+        self.assertEqual(2, result['tests_ran'])
+        self.assertCountEqual(self.identifiers, result['test_ids'])
+        for change, expected in (
+                ({'test_ids': [first]}, 'more than once'),
+                ({'test_ids': ['tests.test_second.Example.test_other']}, 'not executed'),
+                ({'tests_completed': 0}, 'counts are incomplete'),
+                ({'skips': 1, 'skip_ids': [second]}, 'zero skips'),
+                ({'module_duration_seconds': {}}, 'Missing module timings'),
+                ({'module_duration_seconds': {'test_first': 2}}, 'duplicate module timing'),
+                ({'module_duration_seconds': {'test_other': 2}}, 'do not match'),
+                ({'module_duration_seconds': {'test_second': float('inf')}}, 'Invalid'),
+                ({'module_duration_seconds': {'test_second': True}}, 'Invalid')):
+            with self.subTest(change=change):
+                bad = merge(one, {**two, **change})
+                self.assertEqual('failed', bad['status'])
+                self.assertIn(expected, ' '.join(bad['problems']))
+        self.assertEqual('failed', merge(one)['status'])
 
     def test_missing_test_dependencies_are_named_before_shards_start(self):
         with patch.object(self.local.metadata, 'version',
@@ -916,6 +947,84 @@ class LocalWorktreeTests(unittest.TestCase):
         return self.local.run_local_unit_tests(
             self.repo, workers=options.pop('workers', 2), shard_count=2,
             report_dir=self.root / 'reports', timeout=options.pop('timeout', 60), **options)
+
+    def test_ci_workers_isolate_writes_and_match_the_serial_outer_shard(self):
+        import verify_release
+        tests = self.repo / 'app/tests'
+        names = ['first', 'second', 'third', 'zero']
+        for name in names:
+            self.write_test(name,
+                "import tempfile, json\n"
+                "        file = Path(__file__).with_suffix('.worker')\n"
+                "        with file.open('x') as stream: stream.write('mine')\n"
+                "        print('ISOLATION', json.dumps([os.getcwd(), tempfile.gettempdir(), "
+                "os.environ['ALEXANDRIA_DATA_DIR'], os.environ['GPU_LOCK'], "
+                "os.environ.get('NUMBA_CACHE_DIR')]), flush=True)")
+        (tests / 'unit_test_inventory.json').write_text(json.dumps({
+            f'test_{name}': [f'tests.test_{name}.Example.test_value'] for name in names}), encoding='utf-8')
+        (tests / 'module_durations.json').write_text(json.dumps({
+            f'test_{name}': FIXTURE_WEIGHT for name in names}), encoding='utf-8')
+        with patch.object(verify_release, 'MINIMUM_UNIT_TESTS', 4), \
+                patch.object(self.local, 'get_artifact_root', return_value=self.root / 'runs'):
+            result = verify_release.run_unit_test_report(
+                'CI', [], tests.parent, workers=2, timeout=60, shard=(2, 2))
+        self.assertEqual({'tests_ran', 'test_ids', 'module_duration_seconds'}, set(result))
+        self.assertEqual(2, result['tests_ran'])
+        self.assertEqual({'test_first', 'test_third'}, set(result['module_duration_seconds']))
+        self.assertFalse(list(tests.glob('*.worker')))
+        paths = [json.loads(line.split('ISOLATION ', 1)[1])
+                 for log in (self.root / 'runs').rglob('output.log')
+                 for line in log.read_text(encoding='utf-8').splitlines() if 'ISOLATION ' in line]
+        self.assertEqual(2, len(paths))
+        for pair in zip(*paths, strict=True):
+            self.assertNotEqual(*pair)
+        self.assertEqual(1, self.registered().count('worktree '))
+
+        # Asking for more workers than modules must still run a singleton shard.
+        with patch.object(verify_release, 'MINIMUM_UNIT_TESTS', 4), \
+                patch.object(self.local, 'get_artifact_root', return_value=self.root / 'runs'):
+            sparse = verify_release.run_unit_test_report(
+                'CI', [], tests.parent, workers=2, timeout=60, shard=(2, 4))
+        self.assertEqual(1, sparse['tests_ran'])
+        self.assertEqual(['tests.test_first.Example.test_value'], sparse['test_ids'])
+        self.assertEqual({'test_first'}, set(sparse['module_duration_seconds']))
+        self.assertEqual(1, self.registered().count('worktree '))
+
+        # A real serial discovery of the same shard.
+        serial = subprocess.run(
+            [sys.executable, '-m', 'ci_env', 'discover', '--shard', '2/2', '--test-report', str(self.root / 'serial')],
+            cwd=tests.parent, env={**get_isolated_git_environment(), 'PYTHONPATH': str(tests.parent)},
+            capture_output=True, check=True, timeout=60)
+        self.assertIn(b'Ran 2 tests', serial.stderr)
+        self.assertCountEqual(json.loads((self.root / 'serial').read_text(encoding='utf-8'))['test_ids'],
+                              result['test_ids'])
+
+    def test_ci_worker_failures_and_skips_reach_the_console_with_tracebacks(self):
+        import verify_release
+        self.write_test('first', "self.fail('synthetic failure')")
+        self.write_test('second', "raise ValueError('synthetic error')")
+        console = io.StringIO()
+        root = patch.object(self.local, 'get_artifact_root', return_value=self.root / 'runs')
+        root.start()
+        self.addCleanup(root.stop)
+        with patch.object(verify_release, 'MINIMUM_UNIT_TESTS', 2), \
+                contextlib.redirect_stdout(console), contextlib.redirect_stderr(console), \
+                self.assertRaisesRegex(RuntimeError, 'failures=1, errors=1'):
+            verify_release.run_ci_workers(self.repo / 'app', (1, 1), 2, 60)
+        for text in ('FAIL: test_value', 'ERROR: test_value', 'test_first', 'test_second', 'failure_ids', 'error_ids',
+                     'Traceback', 'AssertionError: synthetic failure', 'ValueError: synthetic error'):
+            self.assertIn(text, console.getvalue())
+        self.write_test('first', "self.skipTest('synthetic skip')")
+        self.write_test('second', 'pass')
+        with patch.object(verify_release, 'MINIMUM_UNIT_TESTS', 1), \
+                patch.object(self.local.shutil, 'disk_usage', return_value=SimpleNamespace(free=0)), \
+                contextlib.redirect_stdout(console), contextlib.redirect_stderr(console), \
+                self.assertRaisesRegex(RuntimeError, 'skips=1'):
+            verify_release.run_ci_workers(self.repo / 'app', (2, 2), 2, 60)
+        self.assertIn('Falling back to serial', console.getvalue())
+        self.assertIn('synthetic skip', console.getvalue())
+        self.assertIn('Ran 1 test', console.getvalue())
+        self.assertNotIn('test_second', console.getvalue().split('Falling back to serial')[-1])
 
     def test_empty_inventory_module_does_not_change_discovery_assignment(self):
         tests = self.repo / 'app/tests'

@@ -20,11 +20,11 @@ from pathlib import Path
 DURATIONS_PATH = Path(__file__).parent / "tests" / "module_durations.json"
 # A module with no recorded time (a new test file) counts as this many seconds.
 DEFAULT_WEIGHT_SECONDS = 1.0
-# Shard 1 also does work the other shards don't, counted here in CI seconds
-# like the weights. Measured in main run 48504981373 (2026-12-10): 88.1 s of
-# non-unit verifier gates, 16 s for "Verify timeout contracts" and 1 s for
-# ty, about 105 s in all. Weights affect balance only.
-SHARD_HEAD_START_SECONDS = {1: 105.0}
+# Run 52260457855: 61.4 s of non-unit gates after moving 46.5 s of audits
+# to derived-files. Allow another 17 s for timeout contracts and ty (run
+# 48504981373). Two workers could do 156 s of unit work in those 78 s.
+# Keep this assignment identical for serial retries and parallel CI.
+SHARD_HEAD_START_SECONDS = {1: 156.0}
 _SPEC = re.compile(r"(\d+)/(\d+)")
 
 
@@ -98,9 +98,20 @@ def get_leaf_tests(suite):
             yield item
 
 
-def get_sharded_suite(suite, index, count, durations):
+def get_worker_shards(modules, durations, shard, workers):
+    """Partition just one CI shard. Its non-unit gates have already been charged."""
+    index, count = shard
+    chosen = get_test_shards(modules, durations, count)[index]
+    return get_test_shards(chosen, durations, workers, head_start={})
+
+
+def get_sharded_suite(suite, index, count, durations, worker=None):
     """Return a suite holding only shard `index` of `count`; same tests, same order."""
     leaves = list(get_leaf_tests(suite))
     modules = {get_test_module_key(test) for test in leaves}
-    chosen = set(get_test_shards(modules, durations, count)[index])
+    if worker is None:
+        chosen = set(get_test_shards(modules, durations, count)[index])
+    else:
+        number, workers = worker
+        chosen = set(get_worker_shards(modules, durations, (index, count), workers)[number])
     return unittest.TestSuite(test for test in leaves if get_test_module_key(test) in chosen)

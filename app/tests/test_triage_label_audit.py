@@ -518,7 +518,7 @@ class WorkflowConfigTests(unittest.TestCase):
         self.assertNotIn("env", audit_job)
         steps = audit_job["steps"]
         checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
-        self.assertEqual("actions/checkout@v6", checkout["uses"])
+        self.assertEqual("actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803", checkout["uses"])
         self.assertEqual({"persist-credentials": "false"}, checkout["with"])
         self.assertNotIn("env", checkout)
 

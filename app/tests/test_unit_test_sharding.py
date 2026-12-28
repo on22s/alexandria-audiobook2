@@ -45,6 +45,14 @@ class ShardSpecTests(unittest.TestCase):
 class AssignmentTests(unittest.TestCase):
     durations = sharding.get_module_durations()
 
+    def test_inner_workers_split_only_their_outer_shard_without_a_second_head_start(self):
+        outer = sharding.get_test_shards(MODULES, self.durations, 6)
+        for number, modules in outer.items():
+            workers = sharding.get_worker_shards(MODULES, self.durations, (number, 6), 2)
+            self.assertEqual(sharding.get_test_shards(modules, self.durations, 2, head_start={}), workers)
+            self.assertCountEqual(modules, workers[1] + workers[2])
+            self.assertTrue(workers[1] and workers[2])
+
     def test_real_modules_are_covered_exactly_once_for_every_shard_count(self):
         for count in (1, 2, 3, 4, 7, 20):
             with self.subTest(count=count):
@@ -164,6 +172,17 @@ class SuiteFilteringTests(unittest.TestCase):
 
 
 class CiEnvCommandLineTests(unittest.TestCase):
+    def test_worker_requires_a_shard_and_a_valid_worker_number(self):
+        receipt = self.root / "worker.json"
+        valid = self.run_ci_env("--shard", "2/2", "--worker", "1/2", "--test-report", str(receipt))
+        self.assertEqual(0, valid.returncode, valid.stderr)
+        self.assertEqual(1, self.ran(valid))
+        self.assertEqual("1/2", json.loads(receipt.read_text())["worker"])
+        for options in (("--worker", "1/2"), ("--shard", "1/2", "--worker=0/2"),
+                        ("--shard", "1/2", "--worker", "3/2"), ("--shard", "1/2", "--worker")):
+            with self.subTest(options=options):
+                self.assertNotEqual(0, self.run_ci_env(*options).returncode)
+
     def test_receipt_records_only_executed_shard_tests(self):
         unsharded = self.root / "all.json"
         result = self.run_ci_env("--test-report", str(unsharded))
@@ -282,6 +301,46 @@ class CiEnvCommandLineTests(unittest.TestCase):
 
 
 class VerifierShardTests(unittest.TestCase):
+    def test_parallel_ci_uses_the_shard_deadline_and_publishes_the_serial_schema(self):
+        result = {"tests_ran": 1, "test_ids": ["tests.test_a.A.test_it"],
+                  "module_duration_seconds": {"test_a": 0.125}}
+        with patch.object(verify_release, "run_ci_workers", return_value=result) as run:
+            code, names, commands, report = self.run_main("--shard", "2/6", "--workers", "2")
+            run.assert_called_once_with(APP, (2, 6), 2, verify_release.CI_UNIT_SHARD_TIMEOUT_SECONDS)
+        self.assertEqual((0, ["unit_tests"], [], "2/6"), (code, names, commands, report["shard"]))
+        self.assertEqual(result, checker.get_unit_gate(report)["result"])
+        self.assertEqual(0, self.run_main("--shard", "2/6", "--workers", "1")[0])
+        for args in (["--workers", "2"], ["--shard", "2/6", "--workers", "0"],
+                     ["--shard", "2/6", "--workers", "-1"],
+                     ["--shard", "2/6", "--workers", "2", "--local-units"]):
+            with self.subTest(args=args), patch.object(sys, "stderr", io.StringIO()), self.assertRaises(SystemExit):
+                self.run_main(*args)
+
+    def test_worker_summary_cannot_hide_skips_or_contradict_a_passing_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "worker.log"
+            worker = dict(shard="1/2", status="passed", log_path=str(log), tests_ran=100)
+            sibling = Path(directory) / "sibling.log"
+            sibling.write_text("passing sibling\nRan 100 tests in 1s\nOK\n", encoding="utf-8")
+            other = dict(worker, shard="2/2", log_path=str(sibling))
+            ids = [f"tests.test_{name}.Example.test_{i}" for name in ("a", "b") for i in range(100)]
+            passed = dict(status="passed", shards=[worker, other], problems=[], failures=0, errors=0, skips=0,
+                          tests_ran=len(ids), test_ids=ids, module_duration_seconds={"test_a": 1, "test_b": 1})
+            for summary, reason in (("Ran 100 tests in 1s\nOK (skipped=1)", "skipped"),
+                                    ("Ran 99 tests in 1s\nOK", "disagrees"),
+                                    ("Ran 100 tests in 1s", "successful summary")):
+                log.write_text(summary, encoding="utf-8")
+                with self.subTest(summary=summary), patch("local_unit_shards.run_local_unit_tests",
+                                                         return_value=passed) as run, \
+                        patch.object(sys, "stdout", io.StringIO()) as out, patch.object(sys, "stderr", io.StringIO()) as err:
+                    with self.assertRaises(RuntimeError):
+                        verify_release.run_ci_workers(APP, (2, 6), 2, 2400)
+                    self.assertIn(reason, err.getvalue())
+                    self.assertIn(summary, out.getvalue())
+                    self.assertNotIn("passing sibling", out.getvalue())
+                    self.assertEqual(84, run.call_args.kwargs["minimum_tests"])
+                    self.assertTrue(run.call_args.kwargs["serial_on_low_disk"])
+
     def test_validator_returns_the_count_and_keeps_its_floor_and_skip_rule(self):
         self.assertEqual(600, verify_release.validate_unittest_output("Ran 600 tests in 1.0s\n\nOK\n"))
         with self.assertRaisesRegex(ValueError, "floor"):

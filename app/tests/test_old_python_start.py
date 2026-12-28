@@ -110,15 +110,21 @@ class OldPythonStartTests(unittest.TestCase):
                               cwd=old_python_start.APP, capture_output=True, text=True, timeout=60, check=True)
         promise, _, hint = done.stdout.rstrip('\n').partition('%0A')
         self.assertEqual(f'::error title=The app must start on Python 3.10::{old_python_start.OLD_PYTHON_PROMISE}', promise)
-        for fact in ('If this pull request changes nothing of that kind', '"Successfully installed"', 'the last green run'):
+        for fact in ('If this pull request changes nothing of that kind', 'uv pip freeze', 'the last green run'):
             self.assertIn(fact, hint)
         # A pull request that changes one of these files cannot skip the job. PyYAML reads the key "on" as True.
         paths = yaml.safe_load(path.read_text(encoding='utf-8'))[True]['pull_request']['paths']
         self.assertLessEqual({'**.py', 'app/tests/old_python_start.py', 'app/requirements.txt', 'app/constraints-fastapi.txt',
                               '.github/workflows/old-python-start.yml'}, set(paths))
         self.assertEqual(['!app/tests/**'], [name for name in paths if name.startswith('!')])
-        # pip prints that line only without --quiet.
-        self.assertNotRegex(steps[0]['run'], r'(?m)pip install.* (-q|--quiet)')
+        install = steps[0]['run'].splitlines()
+        self.assertEqual('uv venv --python "$(command -v python)" --seed env', install[0])
+        self.assertEqual('uv pip install --python env/bin/python torch==2.14.1 torchvision==0.29.1 '
+                         'torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cpu', install[1])
+        self.assertEqual(['uv pip install --python env/bin/python -r requirements.txt',
+                          'uv pip install --python env/bin/python --no-deps qwen-tts==0.1.1',
+                          'uv pip freeze --python env/bin/python',
+                          'env/bin/python ../tools/prepare_librosa_cache.py'], install[2:])
         # tests.yml pins the same ty.
         versions = {version for file in path.parent.glob('*.yml')
                     for version in re.findall(r'\bty(?:@|==)([\d.]+)', file.read_text(encoding='utf-8'))}
