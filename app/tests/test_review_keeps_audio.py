@@ -39,6 +39,7 @@ from routers import voices as voice_routes
 import script_selection_binding as binding
 from speech_policy import SIGNS_OF_3768
 from speech_verification_receipt import get_speech_verification_chunk_digest
+from take_publication import get_receipt_voice_digest
 from take_retention import make_retained_take
 from tests import hypothesis_profile  # noqa: F401 - activates deterministic CI profile
 from tests.test_generation_model_binding import config as gen_config
@@ -575,6 +576,108 @@ class ReviewMergePositiveTests(ReviewKeepsAudioCase):
                 voice_mapping={"Cy": "Dee", "Al": "Alice"}, remap_voice_config=review_script._remapped_voice_config)
             self.assertEqual([("Dee", "pending"), ("Bob", "done"), ("Alice", "pending")],
                              [(row["speaker"], row["status"]) for row in manager.load_chunks()])
+
+    def test_a_speech_check_follows_a_line_whose_old_name_was_a_link(self):
+        """Both names read one card, so the voice inputs are the same. The check still has to name the new speaker."""
+        before = [{"speaker": "Bob", "text": "Pause here."}, {"speaker": "Al", "text": "Seven eight nine."}]
+        after = [before[0], {**before[1], "speaker": "Alice"}]
+
+        def add_check(_root, rows, token):
+            rows[1]["speech_verification"] = {"book_token": token, "uid": rows[1]["uid"],
+                                              "input_digest": get_speech_verification_chunk_digest(rows[1])}
+
+        book = self.seed_book(before, {"Alice": dict(CLONE), "Al": {"alias_of": "Alice"}, "Bob": dict(SERENA)}, modify_rows=add_check)
+        row = self.publish_review(book, after, {"Al": "Alice"})[1]
+        self.assert_kept(book, row, book.rows[1], "Alice")
+        self.assertEqual(get_speech_verification_chunk_digest(row), row["speech_verification"]["input_digest"])
+
+    def test_an_old_receipt_does_not_cost_a_line_its_audio_when_a_change_gets_another_line(self):
+        """Receipts of version 1 and 2 also cover where the changes of the voice card stand (#4230)."""
+        from tests.test_take_publication import TakePublicationTests
+        lines = [("Carol", "Look over there at the station."), ("Bob", "A brief pause."), ("Al", "One more word."),
+                 ("Dan", "The train arrived on time."), ("Carol", "It left again.")]
+        young = {**SERENA, "voice": "Vivian"}
+
+        def check(case, version):
+            fixture = TakePublicationTests()
+            with fixture.fixture() as (root, manager, _, _), fixture.owner():
+                engine = fixture.engine()
+                before = [{"speaker": speaker, "text": text} for speaker, text in lines]
+                after = [{**entry, "speaker": "Alice" if entry["speaker"] == "Al" else entry["speaker"]} for entry in before]
+                if case != "Al's own line":
+                    after[3]["text"] = "The train arrived in time."
+                if case == "a line is removed too":
+                    del after[1]
+                Path(manager.config_path).write_bytes(encode({"tts": engine.get_model_settings()}))
+                Path(manager.script_path).write_bytes(encode(before))
+                Path(manager.chunks_path).unlink(missing_ok=True)
+                source = root / "source.txt"
+                source.write_bytes(" ".join(entry["text"] for entry in before).encode("utf-8"))
+                state = root / "state.json"
+                state.write_bytes(encode({**json.loads(state.read_bytes()), "input_file_path": str(source)}))
+                selection = binding.capture_generation_selection(str(root), str(source))
+                (root / binding.BINDING_NAME).write_bytes(encode(binding.make_script_selection_binding(
+                    selection["book_token"], selection["source_sha256"], encode(before), source_path=str(source))))
+                rows = manager.load_chunks()
+                place = 2 if case == "Al's own line" else 3
+                changes = [{"from_index": index, "from_uid": rows[index]["uid"], "version_id": name}
+                           for index, name in ((0, "young"), (place, "old"))]
+                voices = {"Al": dict(SERENA), "Alice": young, "Bob": dict(SERENA), "Dan": dict(SERENA),
+                          "Carol": {**PRESET, "versions": {"young": young, "old": dict(SERENA)}, "version_timeline": changes}}
+                Path(manager.voice_config_path).write_bytes(encode(voices))
+                resolved = resolve_timeline_anchors(voices, rows)
+                for index in (0, 2, 4):  # Carol, Al and Carol
+                    row = rows[index]
+                    parent = manager._capture_synthesis_recovery_parent(engine, index, row)
+                    spoken = manager.get_chunk_render_voice_config(resolved, row["speaker"], row, index)
+                    admission = manager._capture_take_publication_admission(engine, parent, index, row, spoken, row["speaker"])
+                    pcm, _, synthesis, observed = fixture.render(root, engine, parent, row)
+                    manager._publish_generated_chunk_audio(
+                        {**row, "_synthesis_receipt": synthesis, "_speech_input": observed}, str(pcm), row["speaker"],
+                        recovery_parent=parent, publication_admission=admission)
+                rows = manager.load_chunks()
+                for index in (0, 4):
+                    proof = copy.deepcopy(rows[index]["take_publication"])
+                    self.assertEqual(3, proof["version"])
+                    if version < 3:
+                        card = manager.get_chunk_render_voice_config(resolved, "Carol", rows[index], index, finalize=False)["Carol"]
+                        proof["version"] = version
+                        proof["dependencies"]["voice_sha256"] = get_receipt_voice_digest(version, card, proof["seed"])
+                        if version == 1:
+                            proof["dependencies"]["voice_sha256"] = get_receipt_voice_digest(version, card)
+                            del proof["seed"]
+                    if index == 4 and case == "a damaged receipt":
+                        proof["dependencies"]["voice_sha256"] = "0" * 64
+                    rows[index]["take_publication"] = proof
+                manager.save_chunks(rows)
+
+                def publish(old, new, mapping):
+                    binding.publish_controlled_script_edit(
+                        str(root), encode(old), encode(new), voice_config_path=str(manager.voice_config_path),
+                        voice_mapping=mapping, remap_voice_config=review_script._remapped_voice_config)
+                    return manager.load_chunks()
+
+                published = publish(before, after, {"Al": "Alice"})
+                saved = json.loads(Path(manager.voice_config_path).read_bytes())["Carol"]["version_timeline"]
+                there = place - (len(before) - len(after))
+                self.assertEqual([published[0]["uid"], published[there]["uid"]], [point["from_uid"] for point in saved])
+                self.assertNotIn(published[there]["uid"], [row["uid"] for row in rows])
+                last = len(published) - 1
+                kept = [0] if case == "a damaged receipt" else [0, last]
+                self.assertEqual(kept, [index for index in (0, last) if published[index]["status"] == "done"])
+                for index, old in zip(kept, (rows[0], rows[4]), strict=False):
+                    self.assertEqual(old, {**published[index], "id": old["id"],
+                                           "take_publication": old["take_publication"]})
+                    # A receipt that no longer describes the card would cost the line its audio in the next review.
+                    self.assertIs(version == 3, "take_publication" in published[index])
+                again = publish(after, after, {"Al": "Alice"})
+                self.assertEqual([published[index] for index in kept], [again[index] for index in kept])
+
+        for case, versions in (("Al's own line", (1, 2, 3)), ("an edited line", (2,)),
+                               ("a line is removed too", (1, 3)), ("a damaged receipt", (2, 3))):
+            for version in versions:
+                with self.subTest(case, version=version):
+                    check(case, version)
 
     def test_real_take_proof_survives_rename_and_rejects_tampered_proof(self):
         from tests.test_take_publication import TakePublicationTests
@@ -1132,6 +1235,10 @@ class LinkedVoiceTests(ReviewKeepsAudioCase):
                     saved = json.loads(book.voices_path.read_bytes())
                     self.assertEqual(PRESET, saved.get(source))
                     by_text = {row["text"]: (index, row) for index, row in enumerate(new)}
+                    new_uids = {row["uid"] for row in new}
+                    for key in TIMELINE_KEYS:
+                        for point in saved[target][key]:
+                            self.assertIn(point["from_uid"], new_uids)
                     old_voices, new_voices = resolve_timeline_anchors(cards, rows), resolve_timeline_anchors(saved, new)
                     for old_index, old_row in enumerate(rows):
                         if old_row["speaker"] != "Alice":
@@ -1145,6 +1252,62 @@ class LinkedVoiceTests(ReviewKeepsAudioCase):
                     key, effective, _ = get_chunk_render_voice_selection(new_voices, "Alice", *by_text[texts[2]][::-1])
                     self.assertEqual([source, "Bob"], resolve_flat_ensemble_members(effective, effective[key]))
                     self.assertEqual(group_style, effective[key]["character_style"])
+                    # Inserting earlier lines in Editor must move the rebound solo anchor too, never colliding with the group.
+                    for _ in range(2):
+                        book.manager.insert_chunk(0)
+                    shifted = book.manager.load_chunks()
+                    shifted_voices = resolve_timeline_anchors(saved, shifted)
+                    alice_index, alice_row = next((i, r) for i, r in enumerate(shifted) if r["text"] == texts[2])
+                    self.assertEqual("done", alice_row["status"])
+                    self.assertIsNotNone(alice_row["audio_path"])
+                    key, effective, _ = get_chunk_render_voice_selection(shifted_voices, "Alice", alice_row, alice_index)
+                    self.assertEqual([source, "Bob"], resolve_flat_ensemble_members(effective, effective[key]))
+                    self.assertEqual(group_style, effective[key]["character_style"])
+
+    def test_a_followed_change_keeps_a_live_uid_when_an_anchor_line_is_reset_in_place(self):
+        """Even without prior deletions, resetting or editing an anchor line must rebind from_uid (#4230)."""
+        texts = ("The gate was open.", "Nobody was home.", "We should all go.", "Then we walk.",
+                 "Fine by me.", "See you there.", "Good night.", "Sleep well.")
+        for label, speakers, edit in (
+            ("Al's own line", "Carol Bob Alice Bob Al Carol Bob Alice", None),
+            ("edited line", "Carol Bob Alice Bob Carol Al Bob Alice", "Fine by me!"),
+        ):
+            with self.subTest(label):
+                before = [{"speaker": name, "text": text} for name, text in zip(speakers.split(), texts, strict=True)]
+                book = self.seed_book(before, {"Bob": SERENA, "Carol": SERENA})
+                group = {"type": "ensemble", "members": ["Al", "Bob"]}
+                card = {
+                    **CLONE,
+                    "versions": {"group": group, "solo": CLONE},
+                    "version_timeline": [
+                        {"from_index": 2, "from_uid": book.rows[2]["uid"], "version_id": "group"},
+                        {"from_index": 4, "from_uid": book.rows[4]["uid"], "version_id": "solo"},
+                    ],
+                    "style_timeline": [
+                        {"from_index": 2, "from_uid": book.rows[2]["uid"], "character_style": "loud"},
+                        {"from_index": 4, "from_uid": book.rows[4]["uid"], "character_style": "calm"},
+                    ],
+                }
+                book.voices_path.write_bytes(encode({"Alice": card, "Al": PRESET, "Bob": SERENA, "Carol": SERENA}))
+                after = [{**row, "speaker": "Alice" if row["speaker"] == "Al" else row["speaker"]} for row in before]
+                if edit is not None:
+                    after[4]["text"] = edit
+                new = self.publish_review(book, after, {"Al": "Alice"})
+                saved = json.loads(book.voices_path.read_bytes())
+                new_uids = {row["uid"] for row in new}
+                for key in TIMELINE_KEYS:
+                    self.assertEqual([new[2]["uid"], new[4]["uid"]], [point["from_uid"] for point in saved["Alice"][key]])
+                    for point in saved["Alice"][key]:
+                        self.assertIn(point["from_uid"], new_uids)
+                for _ in range(2):
+                    book.manager.insert_chunk(0)
+                shifted = book.manager.load_chunks()
+                alice_index, alice_row = next((i, r) for i, r in enumerate(shifted) if r["text"] == texts[2])
+                self.assertEqual("done", alice_row["status"])
+                self.assertIsNotNone(alice_row["audio_path"])
+                shifted_voices = resolve_timeline_anchors(saved, shifted)
+                key, effective, _ = get_chunk_render_voice_selection(shifted_voices, "Alice", alice_row, alice_index)
+                self.assertEqual(["Al", "Bob"], resolve_flat_ensemble_members(effective, effective[key]))
 
     def test_two_changes_on_lines_that_the_join_resets_stay_apart(self):
         texts = ("The gate was open.", "Nobody was home.", "We should all go.", "Then we walk.",
@@ -1354,9 +1517,44 @@ class FollowedChangeTests(unittest.TestCase):
         kept, there = {**saved, "from_index": 2}, {"from_index": 3, "from_uid": "n3", "version_id": "y"}
         self.assertEqual([kept, there], self.get_card([saved, lost]))
         self.assertEqual([kept, there], self.get_card([lost, saved]))
-        in_place = [{"from_index": 3, "from_uid": "b"}, kept, {"from_index": "5", "from_uid": "d"}]
+        in_place = [kept, {"from_index": "5", "from_uid": "d"}]
         self.assertEqual(in_place, self.get_card(in_place))
+        # A live UID that disappeared in result is rebound even when its fallback index already matches.
+        self.assertEqual([kept, {"from_index": 3, "from_uid": "n3"}, {"from_index": "5", "from_uid": "d"}],
+                         self.get_card([{"from_index": 3, "from_uid": "b"}, kept, {"from_index": "5", "from_uid": "d"}]))
         self.assertEqual([kept, {"from_index": 4, "from_uid": "c"}], self.get_card([kept, {"from_index": 2}]))
+
+    def test_rebind_replaces_lost_uids_without_recomputing_positions(self):
+        voices = {
+            "Alice": {
+                "version_timeline": [{"from_index": 2, "from_uid": "a"}, {"from_index": 4, "from_uid": "b"}],
+                "style_timeline": [{"from_index": 2, "from_uid": "a"}, {"from_index": 4, "from_uid": "b"}],
+            },
+            "Single": {"version_timeline": [{"from_index": 4, "from_uid": "b"}]},
+        }
+        before = copy.deepcopy(voices)
+        rebound = publication_chunks._get_rebound_change_uids(voices, {"b": "fresh-b"})
+        self.assertEqual(before, voices)
+        self.assertEqual([{"from_index": 2, "from_uid": "a"}, {"from_index": 4, "from_uid": "fresh-b"}],
+                         rebound["Alice"]["version_timeline"])
+        self.assertEqual([{"from_index": 2, "from_uid": "a"}, {"from_index": 4, "from_uid": "fresh-b"}],
+                         rebound["Alice"]["style_timeline"])
+        self.assertEqual([{"from_index": 4, "from_uid": "b"}], rebound["Single"]["version_timeline"])
+
+    def test_only_an_id_that_this_review_took_away_is_replaced(self):
+        for first in ("a", ["odd"]):
+            for uid, expected in (("b", "n1"), ("gone before", "gone before"), (None, None)):
+                with self.subTest(first=first, uid=uid):
+                    self.assertEqual([{"from_index": 0, "from_uid": first}, {"from_index": 1, "from_uid": expected}], self.get_card(
+                        [{"from_index": 0, "from_uid": first}, {"from_index": 1, "from_uid": uid}],
+                        rows=self.ROWS[:2], result=[{"uid": "a"}, {"uid": "n1"}], matched={0: 0}))
+
+    def test_a_damaged_change_does_not_stop_the_rebind_of_the_others(self):
+        lost, live, damaged = {"from_uid": "b", "version_id": "v"}, {"from_uid": "a"}, ["odd", {"from_uid": ["b"]}, {"from_index": 1}]
+        voices = {"Alice": {"seed": 3, "version_timeline": [lost, *damaged, live], "style_timeline": "odd"}, "Bob": "odd",
+                  "Carol": {"version_timeline": [lost]}}
+        self.assertEqual({**voices, "Alice": {**voices["Alice"], "version_timeline": [{**lost, "from_uid": "new"}, *damaged, live]}},
+                         publication_chunks._get_rebound_change_uids(voices, {"b": "new"}))
 
     def test_a_change_behind_the_last_line_names_no_line(self):
         kept, lost = {"from_index": 0, "from_uid": "a"}, {"from_index": 0, "from_uid": "b"}

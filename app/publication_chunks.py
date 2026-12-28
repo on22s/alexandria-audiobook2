@@ -223,7 +223,9 @@ def _get_followed_changes(voices, rows, result, matched):
                 for index, point in ordered:
                     if index < len(rows):
                         place = places[index]
-                        if resolve_timeline_index(point, new_index) != place and place < len(result):
+                        uid = point.get('from_uid')
+                        lost_uid = isinstance(uid, str) and uid in old_index and uid not in new_index
+                        if (resolve_timeline_index(point, new_index) != place or lost_uid) and place < len(result):
                             point = {**point, 'from_uid': result[place]['uid']}
                         if get_style_timeline_index(point) != place:  # a line that is kept so far can still lose its UID
                             point = {**point, 'from_index': place}
@@ -233,6 +235,23 @@ def _get_followed_changes(voices, rows, result, matched):
             if moved != [point for _, point in ordered]:
                 followed[name] = {**followed.get(name, card), key: moved}
     return {**voices, **followed}
+
+
+def _get_rebound_change_uids(voices, replaced_uids):
+    """-> `voices` with UIDs lost when retained rows were rejected rebound to their fresh UIDs."""
+    rebound = {}
+    for name, card in voices.items():
+        for key in TIMELINE_KEYS if isinstance(card, dict) else ():
+            points = card.get(key)
+            if not isinstance(points, list) or len(points) < 2:
+                continue
+            rebound[name] = {**rebound.get(name, card), key: [
+                {**point, 'from_uid': replaced_uids[point['from_uid']]}
+                if isinstance(point, dict) and isinstance(point.get('from_uid'), str) and point['from_uid'] in replaced_uids
+                else point
+                for point in points
+            ]}
+    return {**voices, **rebound}
 
 
 def get_publication_plan(manager, rows, before, after, token, new_voices, *, speaker_mapping=None,
@@ -246,7 +265,9 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
     that a join reaches is Al's own line, or its way to a voice passes the card
     of Al or Alice, or its speaker now finds the voice under another spelling. It
     keeps its audio only if the engine would be asked for the same as before.
-    Every other line must have the voice inputs that it had.
+    Every other line must have the voice inputs that it had. An old receipt
+    also covers where the changes of a card stand. If a join moves one, the
+    line keeps its audio and loses the receipt, like a line that it reaches.
     The new script is cut the way the saved rows were, so an unchanged line
     keeps its audio when it was cut before #2491 or #3768.
     For an active review, the publisher stages the voice companion against
@@ -327,11 +348,12 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
     def can_keep_audio(row, index, voices, old_row, old_index):
         proof = row.get('take_publication')
         renamed = row['speaker'] != old_row['speaker']
-        if not renamed and (manager.get_chunk_voice_inputs(old_voices, old_row, old_index)
-                            == manager.get_chunk_voice_inputs(voices, row, index)):
-            return not proof or _matches_publication(manager, row, index, voices, proof)
+        same_inputs = not renamed and (manager.get_chunk_voice_inputs(old_voices, old_row, old_index)
+                                       == manager.get_chunk_voice_inputs(voices, row, index))
+        if same_inputs and (not proof or _matches_publication(manager, row, index, voices, proof)):
+            return True
         # A join can also give an untouched speaker the same card under the exact name.
-        if not joined or not (renamed or _reads_card_of(joined_cards, old_row, old_index, old_voices)
+        if not joined or not (renamed or same_inputs or _reads_card_of(joined_cards, old_row, old_index, old_voices)
                               or get_voice_config_key(old_row['speaker'], old_voices) != get_voice_config_key(row['speaker'], voices)):
             return False
         if ((proof and not _matches_publication(manager, old_row, old_index, old_voices, proof))
@@ -344,6 +366,7 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
     # Losing a UID can move a timeline point to its fallback index. Resolve
     # again after each round of removals until the actual output is stable.
     proposed = resolve_timeline_anchors(voices if new_voices is None else new_voices, result)
+    replaced_uids = {}
     while retained:
         rejected = []
         for index, (old_index, _) in retained.items():
@@ -355,7 +378,9 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
         if not rejected:
             break
         for index in rejected:
+            old_uid = result[index]['uid']
             _, result[index] = retained.pop(index)
+            replaced_uids[old_uid] = result[index]['uid']
         previous_voices = proposed
         proposed = resolve_timeline_anchors(voices if new_voices is None else new_voices, result)
         if joined and stage_review_voices is not None and proposed != previous_voices:
@@ -375,6 +400,11 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
                 new_voices = stage_review_voices(result, follow)
                 proposed = resolve_timeline_anchors(voices if new_voices is None else new_voices, result)
                 break
+        if stage_review_voices is not None:
+            # The fresh line stands where the change does, so this moves no change and joins nothing again.
+            new_voices = stage_review_voices(
+                result, lambda cards: _get_rebound_change_uids(cards, replaced_uids), rebind=True)
+            proposed = resolve_timeline_anchors(voices if new_voices is None else new_voices, result)
     for index, proof_is_valid in reached.items():
         if index not in retained:
             continue

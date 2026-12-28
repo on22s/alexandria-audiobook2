@@ -289,6 +289,11 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
         self.assertEqual(RYAN, saved.get("Al", RYAN))
         self.assertEqual(sorted(version for _, _, version in points),
                          sorted(point["version_id"] for point in saved["Alice"]["version_timeline"]))
+        new_uids = {row["uid"] for row in new_rows}
+        if any(row["status"] == "done" for row in new_rows):
+            for point in saved["Alice"]["version_timeline"]:
+                if point["from_index"] < len(new_rows):
+                    self.assertIn(point["from_uid"], new_uids)
         places = {row["uid"]: index for index, row in enumerate(new_rows) if row["status"] == "done"}
         old_card, new_card = (resolve_timeline_anchors(voices, lines)["Alice"] for voices, lines in ((cards, rows), (saved, new_rows)))
         for index, row in enumerate(rows):

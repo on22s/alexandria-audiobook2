@@ -394,6 +394,8 @@ def _is_voice_usable(card, config, busy_folders=None):
         if not path:
             return True
         path = path if os.path.isabs(path) else _resolve_asset_path(path)
+        if kind == "lora":
+            path = os.path.abspath(path)
         if kind == "lora" and os.path.basename(path).startswith("builtin_"):  # downloaded when a line needs it
             return True
         # On Python 3.10 even manifest discovery can time out. Never repeat it in the timeout handler.

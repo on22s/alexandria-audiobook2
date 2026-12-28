@@ -872,7 +872,7 @@ def _get_voice_remap(root, name, mapping, remap, expected_sha256):
     _, raw = capture_scope_file(root, name, limit=16 * 1024**2, include_bytes=True)
     if raw is None:
         if not mapping and expected_sha256 is None:
-            return lambda follow=None: (None, 0)
+            return lambda follow=None, *, rebind=False: (None, 0)
         raise ValueError('Voice configuration disappeared during review; edits were preserved')
     def reject_constant(value):
         raise ValueError('Nonfinite value in voice configuration')
@@ -884,13 +884,19 @@ def _get_voice_remap(root, name, mapping, remap, expected_sha256):
     if not isinstance(config, dict):
         raise ValueError('Invalid voice configuration; review was not published')
 
-    def get_bytes(follow=None):
+    joined = config, 0
+
+    def get_bytes(follow=None, *, rebind=False):
+        """Join the saved cards, or with `rebind` only pass the cards of the last join through `follow`."""
+        nonlocal joined
         if not mapping or not callable(remap):
             return raw, 0
-        cards = follow(config) if follow else config
-        updated, moved = remap(cards, mapping)
-        if cards != config:
+        before, moved = joined if rebind else (config, 0)
+        cards = follow(before) if follow else before
+        updated, moved = (cards, moved) if rebind else remap(cards, mapping)
+        if cards != before:
             moved = moved or 1  # a voice change went with its line, even if no card moved
+        joined = updated, moved
         return (json.dumps(updated, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
                 if moved else raw), moved
     return get_bytes
@@ -1289,13 +1295,13 @@ def publish_controlled_script_edit(data_dir, old_script, new_script, *,
             get_voice_bytes = _get_voice_remap(data_dir, voice.name, voice_mapping,
                                                remap_voice_config, expected_voice_sha256)
 
-        def stage_review_voices(rows, follow=None):
+        def stage_review_voices(rows, follow=None, *, rebind=False):
             # Use the same proposed rows as the take checks, under the same
             # book and file locks. The proof must describe these exact bytes.
             from timeline_anchors import build_uid_index, full_uid_index_context
             nonlocal voice_committed, moved
             with full_uid_index_context(build_uid_index(rows)):
-                voice_committed, moved = get_voice_bytes(follow)
+                voice_committed, moved = get_voice_bytes(follow, rebind=rebind)
             if moved:
                 replacements[voice.name] = voice_committed
                 return loads_bounded(voice_committed)

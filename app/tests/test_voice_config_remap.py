@@ -1029,6 +1029,10 @@ class ChosenVoiceTests(unittest.TestCase):
                 with self.subTest(path):
                     self.assertEqual(usable, review._is_voice_usable({**self.CLONE, "ref_audio": str(Path(folder, path))}, {}))
             self.assertTrue(review._is_voice_usable({"type": "lora", "adapter_path": str(Path(folder, "before"))}, {}))
+            loose = Path(folder, "loose.wav")
+            loose.write_bytes(b"RIFF")
+            for path, usable in ((str(loose), True), (str(loose) + os.sep, False)):  # the engine cannot open the second one
+                self.assertEqual(usable, review._is_voice_usable({**self.CLONE, "ref_audio": path}, {}))
             with unittest.mock.patch.dict("os.environ", ALEXANDRIA_DATA_DIR=folder):  # the form in which the app saves a path
                 for path, usable in (("a/ref_sample.wav", True), ("a/gone.wav", False)):
                     self.assertEqual(usable, review._is_voice_usable({**self.CLONE, "ref_audio": path}, {}))
@@ -1620,6 +1624,7 @@ class ChosenVoiceTests(unittest.TestCase):
                     if journal == "a damaged list":
                         expected = False  # no recovery is waiting, so the voice stays refused
                     self.assertIs(expected, is_usable(adapter))
+                    self.assertIs(expected, is_usable({**adapter, "adapter_path": path + os.sep}))
                     kept = expected is not False
                     self.assertEqual("lora" if kept else "custom",
                                      self.join({"Alice": dict(self.UNSET), "Al": adapter}, is_usable=is_usable)["Alice"]["type"])
