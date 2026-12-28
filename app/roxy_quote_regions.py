@@ -54,6 +54,7 @@ from roxy_quote_vocabulary import (
     _SENTENCE_END,
     _SIGN_BEHIND_CLOSER,
     _SINGLE_LINE_BREAK,
+    _SINGLE_QUOTE_MARKS,
     _SINGLE_QUOTE_OPEN_CLOSE,
     _STRAIGHT_SINGLE_ELISION,
     _TRAILING_PAUSE_HALF,
@@ -573,9 +574,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             return defer_paragraph_role(index, end, keep_open=reopen)
         if _is_straight_opener_shaped(text, index):
             return True
+        # A continued speech can print a space before the quotation inside it (`" ‘Let them wait,’ he said.`).
+        end = paragraph_end_after(index + 1)
+        if (inner := _NON_WHITESPACE.search(text, index + 1, end)) and inner[0] in _SINGLE_QUOTE_MARKS:
+            return True
         # In a spaced pair like " Bonjour " the next mark has inner padding
         # too. Leave later pairs intact if they already balance without this mark.
-        end = paragraph_end_after(index + 1)
         following = [at for at in range(index + 1, end) if text[at] == mark and not _is_inch_mark(text, at, mark)]
         if not following and (body := text[index + 1:end].strip()):
             # A padded dialogue can reopen in consecutive paragraphs before

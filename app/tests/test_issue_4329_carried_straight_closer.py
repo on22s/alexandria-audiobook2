@@ -15,6 +15,24 @@ PADDED = ['" Wait,', '" Before leaving, remember the key.', '" And come straight
 
 
 class CarriedStraightCloserTests(unittest.TestCase):
+    def test_a_space_before_a_nested_single_quote_keeps_the_continued_speech_open(self):
+        for space in (" ", "\u00a0", "\u2009", "\u200a"):
+            for left, right in (("‘", "’"), ("'", "'")):
+                inner = f"{left}Let them wait outside,{right} he said, and I sat down again."
+                chunks = ['"He began to get up, and I pulled him down.', f'"{space}{inner}',
+                          '"It was four in the morning by then," she said.']
+                rows = read_rows("+" + inner)
+                for mode in MODES:
+                    with self.subTest(space=space, left=left, mode=mode):
+                        params = LLMGenParams(segmentation=mode)
+                        policy = worker.get_segment_auto_quote_policy(params)
+                        analyses = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy))
+                        self.assertEqual(["SPOKEN"], [row["type"] for row in analyses[1]["regions"]])
+                        self.assertTrue(worker.validate_segment_for_params(chunks[1], rows, params, analyses[1])["passed"])
+                        narrated = [{**row, "speaker": "NARRATOR", "type": "NARRATOR"} for row in rows]
+                        self.assertFalse(
+                            worker.validate_segment_for_params(chunks[1], narrated, params, analyses[1])["passed"])
+
     def test_an_ellipsis_between_turns_preserves_narration_and_continued_speech_on_resume(self):
         for first, row in (('"Please wait,', "-. . . Mira hesitated, then put the key back."),
                            ('"Wait', "+. . . I am still here.")):
