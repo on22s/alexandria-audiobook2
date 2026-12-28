@@ -16805,8 +16805,10 @@
   , "test_nul_path_refusals": [
     "tests.test_nul_path_refusals.NulPathRefusalTests.test_dataset_and_preview_routes_refuse_nul"
     , "tests.test_nul_path_refusals.NulPathRefusalTests.test_dataset_upload_refuses_nul_in_metadata_and_publishes_nothing"
+    , "tests.test_nul_path_refusals.NulPathRefusalTests.test_every_name_with_a_nul_is_refused_by_each_path_guard"
     , "tests.test_nul_path_refusals.NulPathRefusalTests.test_report_routes_refuse_nul_and_still_serve_a_report"
     , "tests.test_nul_path_refusals.NulPathRefusalTests.test_safe_subpath_refuses_nul_and_still_resolves_a_plain_name"
+    , "tests.test_nul_path_refusals.NulPathRefusalTests.test_safe_subpath_refuses_nul_in_a_path_object"
     , "tests.test_nul_path_refusals.NulPathRefusalTests.test_voicelab_deny_list_never_treats_nul_as_outside_it"
     , "tests.test_nul_path_refusals.NulPathRefusalTests.test_voicelab_routes_refuse_nul_before_saving_or_starting"
   ]

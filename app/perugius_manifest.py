@@ -111,7 +111,7 @@ def _safe_subpath(base_dir: str, name: str) -> str:
     then delete/extract it, so a value like '..' can't reach outside base_dir.
     """
     # realpath raises ValueError on a NUL byte, so refuse one before resolving.
-    target = None if "\0" in name else os.path.realpath(os.path.join(base_dir, name))
+    target = None if "\0" in os.fspath(name) else os.path.realpath(os.path.join(base_dir, name))
     if target is None or target == os.path.realpath(base_dir) or not is_path_inside(target, base_dir):
         raise HTTPException(status_code=400, detail="Invalid name.")
     return target

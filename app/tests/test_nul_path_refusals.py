@@ -11,6 +11,8 @@ import zipfile
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+import tests.hypothesis_profile  # noqa: F401 - use the deterministic CI settings
+from hypothesis import example, given, strategies as st
 
 import core
 import pursena_lora_catalog
@@ -136,6 +138,34 @@ class NulPathRefusalTests(unittest.TestCase):
                 self.assertFalse((self.datasets / "bad").exists())
         self.assertEqual(200, upload("good.zip", [good]).status_code)
         self.assertTrue((self.datasets / "good" / "ok.wav").is_file())
+
+    def test_safe_subpath_refuses_nul_in_a_path_object(self):
+        with self.assertRaises(HTTPException) as refusal:
+            core._safe_subpath(str(self.root), Path("a\0b"))
+        self.assertEqual((400, "Invalid name."), (refusal.exception.status_code, refusal.exception.detail))
+        self.assertEqual(str((self.root / "child").resolve()), core._safe_subpath(str(self.root), Path("child")))
+
+    @given(name=st.builds("{}\0{}".format, st.text(), st.text()))
+    @example(name="\0")
+    @example(name="a\0b")
+    @example(name="a\0/../../b")
+    @example(name="../a\0")
+    @example(name="/a\0.md")
+    @example(name="\ud800\0")
+    def test_every_name_with_a_nul_is_refused_by_each_path_guard(self, name):
+        def assert_guard_refuses(detail, guard, *args):
+            with self.assertRaises(HTTPException) as refusal:
+                guard(*args)
+            self.assertEqual((400, detail), (refusal.exception.status_code, refusal.exception.detail))
+
+        assert_guard_refuses("Invalid name.", core._safe_subpath, str(self.root), name)
+        # Only the NUL is wrong with the second name. The first can also fail the suffix check.
+        for filename in (name, name.replace("/", "_").replace("\\", "_") + ".md"):
+            assert_guard_refuses("Invalid report filename.", ariel_reports._get_report_path, filename)
+        label = "zips_dir must not contain a NUL character."
+        assert_guard_refuses(label, core._validate_voicelab_path, name, "zips_dir")
+        with patch.object(core, "is_path_inside", return_value=False):
+            assert_guard_refuses(label, core._validate_voicelab_path, name, "zips_dir")
 
 
 if __name__ == "__main__":
