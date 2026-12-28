@@ -29994,6 +29994,27 @@
     , "tests.test_ux_fixes_from_fork.MergeCancelTests.test_cancel_mid_load_stops_at_the_flag"
     , "tests.test_ux_fixes_from_fork.MergeCancelTests.test_no_cancel_check_keeps_old_behaviour"
   ]
+  , "test_vale_ui_copy": [
+    "tests.test_vale_ui_copy.UiModeTests.test_a_file_type_vale_would_skip_silently_is_exit_2"
+    , "tests.test_vale_ui_copy.UiModeTests.test_a_source_that_matches_nothing_is_an_error"
+    , "tests.test_vale_ui_copy.UiModeTests.test_default_files_are_the_english_catalog_the_pages_and_the_english_guides"
+    , "tests.test_vale_ui_copy.UiModeTests.test_every_default_file_of_this_repo_has_a_config_section"
+    , "tests.test_vale_ui_copy.UiModeTests.test_the_default_modes_run_vale_with_the_same_arguments_as_before"
+    , "tests.test_vale_ui_copy.UiModeTests.test_the_licence_names_the_source_of_every_rule"
+    , "tests.test_vale_ui_copy.UiModeTests.test_the_two_configs_share_no_style_and_download_nothing"
+    , "tests.test_vale_ui_copy.UiModeTests.test_ui_excludes_the_other_modes"
+    , "tests.test_vale_ui_copy.UiValeTests.test_a_users_own_vale_config_cannot_silence_the_check"
+    , "tests.test_vale_ui_copy.UiValeTests.test_clean_canaries_give_no_alert"
+    , "tests.test_vale_ui_copy.UiValeTests.test_each_branch_of_the_copy_rules"
+    , "tests.test_vale_ui_copy.UiValeTests.test_each_branch_of_the_page_rules"
+    , "tests.test_vale_ui_copy.UiValeTests.test_each_skipped_heading_level"
+    , "tests.test_vale_ui_copy.UiValeTests.test_every_string_of_the_real_catalog_is_read_at_its_line"
+    , "tests.test_vale_ui_copy.UiValeTests.test_exit_codes_and_output"
+    , "tests.test_vale_ui_copy.UiValeTests.test_hit_canaries_give_one_alert_per_defect_at_its_source"
+    , "tests.test_vale_ui_copy.UiValeTests.test_the_text_mode_never_reports_a_ui_rule"
+    , "tests.test_vale_ui_copy.UiValeTests.test_translated_text_nodes_of_the_real_page_are_read"
+    , "tests.test_vale_ui_copy.UiValeTests.test_without_files_the_repos_own_sources_are_read"
+  ]
   , "test_vale_unslop": [
     "tests.test_vale_unslop.AddedLineTests.test_hunks_give_new_side_line_numbers"
     , "tests.test_vale_unslop.AddedLineTests.test_selection_drops_unchecked_paths"

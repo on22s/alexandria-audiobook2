@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Check prose against the Unslop and Alexandria rules with a pinned Vale.
 
-This is an agent-side check, not a CI gate. Two modes:
+This is an agent-side check, not a CI gate. Three modes:
 
   check.py --changed <base-ref>   lines added since the merge base of <base-ref>
                                   and HEAD, in tracked Markdown files, including
                                   uncommitted edits, plus every line of untracked
                                   (not ignored) Markdown files
   check.py --text <file>          a PR, issue or comment body; "-" reads stdin
+  check.py --ui [<file> ...]      UI copy and user guides, whole files, with the
+                                  AlexandriaUI rules only (see "UI mode" below)
 
 Exit 0: no alert. Exit 1: at least one alert, each printed as
 "<path>:<line>:<col>: <rule>: <message>". Unslop rules include their number.
@@ -69,6 +71,15 @@ Vale 3.32 can move an alert to another line or drop it, so two safeguards run:
 
 Alexandria checks the visible prose of a document together, so a spelling
 in one paragraph can conflict with a spelling in another (build_prose_rows).
+
+UI mode reads UI_SOURCES when no file is given: the English UI catalog, the
+pages in app/static, README.md and the English guides. It has its own config,
+vale-ui.ini, and none of its rules run in the other two modes. Guides get the
+link, image, heading, position and spelling rules, not the button and message
+rules. The catalog is generated, so change a string where it is written, then
+run tools/regen_derived.sh. Not read: title, placeholder and aria-label
+attributes and <pre> text in a page (the catalog holds the translated ones),
+and text that JavaScript builds without the catalog.
 """
 import argparse
 import hashlib
@@ -102,6 +113,10 @@ MARKDOWN_IT_WHEELS = (
 _MARKDOWN_PARSER = None
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE / "vale.ini"
+UI_CONFIG = HERE / "vale-ui.ini"
+UI_SOURCES = ("app/static/i18n/ui.en.json", "app/static/*.html", "README.md", "docs/guides/*.md", "docs/wiki/*.md")
+# The sections of vale-ui.ini. Vale skips any other file and reports no alert.
+UI_SUFFIXES = (".json", ".html", ".md")
 
 ARCHIVED_PREFIXES = ("docs/history/", "docs/audits/")
 # Vendored text, and the canaries that break every rule on purpose.
@@ -1401,11 +1416,11 @@ def mask_block_quotes(text):
     ) + "\n"
 
 
-def run_vale(binary, files, cwd):
+def run_vale(binary, files, cwd, options=(f"--config={CONFIG}",)):
     """Run Vale on files and return (path, line, column, check, message) tuples."""
     if not files:
         return []
-    result = subprocess.run([str(binary), f"--config={CONFIG}", "--output=JSON", "--no-exit", *files],
+    result = subprocess.run([str(binary), *options, "--output=JSON", "--no-exit", *files],
                             cwd=cwd, capture_output=True, text=True, encoding="utf-8")
     if result.returncode != 0:
         raise CheckError(f"vale exited {result.returncode}: {result.stderr.strip()}")
@@ -1570,17 +1585,49 @@ def check_text(text, label):
     return lint_documents(get_vale_binary(), {label: (mask_block_quotes(text), None)})
 
 
+def get_ui_files(repo):
+    """Return the repo-relative files of UI_SOURCES, without translated guides."""
+    repo = Path(repo)
+    files = []
+    for pattern in UI_SOURCES:
+        found = [path.relative_to(repo).as_posix() for path in repo.glob(pattern)]
+        if not found:
+            raise CheckError(f"no file matches {pattern} in {repo}")
+        files += [path for path in found
+                  if not path.endswith(".md") or is_checked_path(path, lambda base: (repo / base).is_file())]
+    return files
+
+
+def check_ui(cwd, files):
+    """Lint whole UI and guide files with vale-ui.ini.
+
+    --no-global keeps a user's own Vale config from switching these rules off.
+    """
+    for path in files:
+        if Path(path).suffix not in UI_SUFFIXES:
+            raise CheckError(f"--ui reads {', '.join(UI_SUFFIXES)} files, not {path!r}")
+    return run_vale(get_vale_binary(), files, cwd, (f"--config={UI_CONFIG}", "--no-global"))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--changed", metavar="BASE_REF", help="check lines added since BASE_REF")
     mode.add_argument("--text", metavar="FILE", help='check a PR, issue or comment body ("-" for stdin)')
-    parser.add_argument("--repo", default=".", help="repository for --changed (default: current directory)")
+    mode.add_argument("--ui", nargs="*", metavar="FILE",
+                      help="check UI copy and guides (default: the UI catalog, the pages and the English guides)")
+    parser.add_argument("--repo", default=".",
+                        help="repository for --changed, and for --ui without files (default: current directory)")
     args = parser.parse_args(argv)
     try:
         if args.changed is not None:
             repo = _git(args.repo, "rev-parse", "--show-toplevel").strip()
             alerts = check_changed(repo, args.changed)
+        elif args.ui:
+            alerts = check_ui(".", args.ui)
+        elif args.ui is not None:
+            repo = _git(args.repo, "rev-parse", "--show-toplevel").strip()
+            alerts = check_ui(repo, get_ui_files(repo))
         elif args.text == "-":
             alerts = check_text(sys.stdin.buffer.read().decode("utf-8"), "<stdin>")
         else:

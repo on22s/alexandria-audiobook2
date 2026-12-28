@@ -1,0 +1,24 @@
+{
+  "_meta": {
+    "note": "Canary: one string per copy rule."
+  },
+  "a.sure": "Are you sure?",
+  "a.blame": "You entered an invalid date.",
+  "a.here": "No key yet? Click here.",
+  "a.to": "Click to download the file.",
+  "a.please": "Please enter a name.",
+  "a.done": "The voice was saved successfully.",
+  "a.vague": "Something went wrong.",
+  "a.spelling": "Pick a colour.",
+  "nested": {
+    "buttons": {
+      "ok": "Please confirm"
+    },
+    "steps": [
+      "Open the file.",
+      "Please wait."
+    ]
+  },
+  "z.same": "Please enter a name.",
+  "z.escaped": "Say \"hi\".\nThen please wait."
+}

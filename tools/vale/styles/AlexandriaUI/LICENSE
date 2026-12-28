@@ -1,0 +1,38 @@
+The rules in this folder are cut down from three MIT-licensed Vale packs.
+They are copies, not a synced package: tools/vale never downloads a style.
+
+jdkato/microcopy at f3590535b865c8ee9f7dbb54ff1a23e419afd2f1
+  AreYouSure, Blame, ClickHere, ClickTo, Please, Successfully, Vague
+  and the idea of ../config/views/I18n.yml
+jdkato/a11y at 507e521f566aa658cb434c6f4b13e120a8fce1b2
+  AltEmpty, HeadingSkip, LinkGeneric, Sensory, TableHeader
+vale-cli/Google at 06890a39cc06abf03cfd05546e8a5ce7faa00bdb
+  LinkText, Spelling
+
+Changed here: links, inline tests and settings without effect are left out.
+LinkGeneric has no "click here" and LinkText keeps two phrases, so one link
+gives one alert. LinkText reads the link scope, not the raw source. Spelling
+also takes a plural s.
+
+MIT License
+
+Copyright (c) 2026 Joseph Kato
+Copyright (c) 2018 - 2019 Joseph Kato
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

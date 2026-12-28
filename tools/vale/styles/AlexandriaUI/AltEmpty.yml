@@ -1,0 +1,7 @@
+# WCAG 1.1.1. Markdown only: an HTML img may be decorative with alt="".
+extends: existence
+message: "An image with no alt text. Describe what it shows, or, if it's decorative, write it as an HTML img with alt=\"\"."
+level: warning
+scope: raw.md
+raw:
+  - '!\[\s*\]\('

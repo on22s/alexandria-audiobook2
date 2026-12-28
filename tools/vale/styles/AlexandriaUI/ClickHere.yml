@@ -1,0 +1,7 @@
+# "Click here to ..." is ClickTo's.
+extends: existence
+message: "'%s' says where to click, not what happens. Name the action in the link or button."
+level: warning
+ignorecase: true
+tokens:
+  - '(?:click|tap) here(?! to\b)'
