@@ -6,7 +6,7 @@ deterministic in CI via ``tests.hypothesis_profile``.
 import sys
 import unittest
 
-from hypothesis import example, given, strategies as st
+from hypothesis import example, given, settings, strategies as st
 
 import epub_readaloud as er
 import project
@@ -34,7 +34,8 @@ JA_PARAS = st.sampled_from((
     "三○一号室で待っている。",
 ))
 ANY_PARA = st.one_of(EN_PARAS, ZH_PARAS, JA_PARAS)
-WORDS = st.sampled_from(("Milk", "Eggs", "Bread", "He drank", "the milk", "and left.", "3 lamps", "牛乳", "パン", "молоко", "“No”", "the end"))
+CJK_WORDS = ("牛乳", "パン")
+WORDS = st.sampled_from(("Milk", "Eggs", "Bread", "He drank", "the milk", "and left.", "3 lamps", *CJK_WORDS, "молоко", "“No”", "the end"))
 
 ORNAMENT_LINES = st.sampled_from((
     "———", "—————", "--------", "- - -", "–––",
@@ -137,7 +138,7 @@ class SpokenSignPropertyTests(unittest.TestCase):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
         self.assertEqual(5, len(configured))
         for name, active in configured.items():
-            self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
+            self.assertIs(settings.default, active, name)
 
     @example(sentence="Mr. *** was old.")
     @example(sentence="Agent ███ was here.")
@@ -214,15 +215,23 @@ class SpokenSignPropertyTests(unittest.TestCase):
 
     @example(before="Milk", sign="●", after="Eggs")
     @example(before="Home", sign="·", after="About")
+    @example(before="牛乳", sign="·", after="牛乳")
+    @example(before="牛乳", sign="·", after="パン")
+    @example(before="牛乳", sign="·", after="Milk")
     @example(before="He drank", sign="―", after="and left.")
     @given(before=WORDS, sign=st.sampled_from("●○◆■□•·☆★♥▲※✦*_~|─—"), after=WORDS)
     def test_a_sign_between_words_is_read_as_before(self, before, sign, after):
-        """No issue asks for another reading of one sign between two words, as in a list."""
+        """Only a CJK name dot joins these word pairs under the current policy (#3833)."""
         text = f"{before} {sign} {after}"
-        self.assertEqual(*(
+        saved, current = (
             [(row["text"], row.get("pause_after"), stext.get_speech_normalization(row["text"], policy)["text"])
              for row in project.group_into_chunks([{"speaker": "NARRATOR", "text": text}], contextual_breaks=policy)]
-            for policy in (sp.SIGNS_OF_3768, True)))
+            for policy in (sp.SIGNS_OF_3768, True))
+        if sign == "·" and before in CJK_WORDS and after in CJK_WORDS:
+            self.assertEqual([(before, 1000, f"{before}."), (after, None, f"{after}.")], saved)
+            self.assertEqual([(f"{before} {after}", None, f"{before} {after}.")], current)
+        else:
+            self.assertEqual(saved, current)
 
 
 if __name__ == "__main__":

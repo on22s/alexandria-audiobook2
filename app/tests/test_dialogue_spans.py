@@ -11,6 +11,7 @@ import json
 import random
 import re
 import signal
+import sys
 import threading
 import time
 import unicodedata
@@ -10030,6 +10031,12 @@ class CjkKoreanStraightCloserTests(unittest.TestCase):
         en_qa = analyze_outer_quote_regions('"Wait," said Jim.', auto_quote_roles=True, earlier_reading=False)
         self.assertEqual("quote_presegmented", quote_regions_decision("auto", '"Wait," said Jim.', en_qa)[1])
 
+    def test_uses_shared_hypothesis_profile(self):
+        # The nightly runner loads its own profile before importing this module.
+        configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        name = "CjkKoreanStraightCloserTests.test_cjk_korean_glued_closer_property"
+        self.assertIs(hypothesis_settings.default, configured[name])
+
     @given(
         lead=st.sampled_from(["", "王明说:", "王明说：", "太郎は言った:", "민수가 말했다. "]),
         body=st.sampled_from(["快走吧", "すぐ行こう", "지금 출발해야 해", "好"]),
@@ -10044,7 +10051,6 @@ class CjkKoreanStraightCloserTests(unittest.TestCase):
     def test_cjk_korean_glued_closer_property(self, lead, body, stop, cjk_follow, non_cjk_follow, non_stop):
         from three_pass_generate import quote_regions_decision
 
-        self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, hypothesis_settings.default)
         clean = f'{lead}"{body}{stop}"{cjk_follow}点了点头。'
         close_pos = len(lead) + 1 + len(body) + len(stop)
         self.assertTrue(dialogue_spans.is_glued_cjk_closer(clean, close_pos))
