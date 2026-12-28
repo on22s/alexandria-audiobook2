@@ -907,7 +907,8 @@ def _is_source_label(text, opener, close, name, raw, speech, previous_tail, next
     if text[opener] in "「『":
         return True
     if (speech[:1].islower() or close >= len(text) or text[close].isspace()
-            or not speech.endswith((".", "!", "?", "…", "—", "–", "--"))):
+            or not speech.endswith((".", "!", "?", "…", "—", "–", "--"))
+            or not any(char.isalnum() for char in speech)):
         return False
     word = _NEXT_LABEL_WORD.search(text, close + 1)
     if word:
@@ -1458,9 +1459,11 @@ def _get_same_mark_terms_end(text, index, end, *, stop_at_speech=False):
     mark = text[index]
     while index >= 0 and _is_straight_opener_shaped(text, index) and not _is_straight_closer_shaped(text, index):
         close = _get_straight_term_close(text, index, end)
-        if close is None or (stop_at_speech and _is_straight_utterance(text, close, end)):
+        if close is None:
             return None
         index = text.find(mark, close + 1, end)
+        if stop_at_speech and _is_straight_utterance(text, close, end if index < 0 else index):
+            return None
         if index >= 0 and _is_straight_closer_shaped(text, index):
             return close + 1
     return None

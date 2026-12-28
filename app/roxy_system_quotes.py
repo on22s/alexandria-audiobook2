@@ -23,9 +23,11 @@ from bracket_roles import is_model_system_row
 from dialogue_spans import (
     BLANK_LINE as _BLANK_LINE,
     PAIRED as _PAIRED,
+    _PAIRED_MARK_RE,
     is_inch_mark as _is_inch_mark,
     is_measurement_continuation as _is_measurement_continuation,
     is_number_char as _is_number_char,
+    is_quote_reporting_tag as _is_quote_reporting_tag,
     is_speech_opener_shaped as _is_straight_opener_shaped,
 )
 
@@ -39,7 +41,9 @@ from roxy_quote_vocabulary import (
     _DEFER_UNMARKED_QUOTE_PARAGRAPHS,
     _LEADING_PAUSE_HALF,
     _PAIRED_QUOTE_CHARS,
+    _QUOTED_CLAUSE_END,
     _SELF_PAIRED,
+    _SENTENCE_END,
     _SINGLE_QUOTE_MARKS,
     _SINGLE_QUOTE_OPEN_CLOSE,
     _SYSTEM_WORDS,
@@ -48,6 +52,7 @@ from roxy_quote_vocabulary import (
 from roxy_quote_marks import _is_single_quote_opener, _iter_single_quote_paragraph_ends
 from roxy_auto_quote_roles import classify_lexical_quote_regions
 from roxy_single_quote_spans import (
+    _AUTO_HINT_SPEECH_VERB,
     _follows_sentence_end,
     _get_chunk_turns,
     _get_double_quoted_ranges,
@@ -348,7 +353,9 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
                        next_head=chunks[index + 1] if index + 1 < len(chunks) else "",
                        enclosing_speech=enclosing,
                        carried_cut_word_roles=carry_cut_roles, single_turns=chunk_turns,
-                       closes_later=closes_later, earlier_reading=earlier_reading, is_copy=bool(marks and marks[index]))
+                       closes_later=closes_later, earlier_reading=earlier_reading, is_copy=bool(marks and marks[index]),
+                       straight_close_ahead=(outer_opener in _SELF_PAIRED and outer_opener in chunk
+                                             and _has_straight_closer_ahead(chunks, index + 1, outer_opener)))
         analysis = None
         if unverified_parent and not unverified and auto_quote_roles is True and not earlier_reading:
             # The model decides each part of a split chunk, but single-quoted speech still needs the check of every
@@ -371,6 +378,47 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
         outer_opener = analysis.get("final_outer_opener")
         carry_cut_roles = bool(analysis.get("carry_cut_word_roles"))
         offset += len(chunk) + 1
+
+
+def _has_straight_closer_ahead(chunks, start, opener):
+    """Can the first marked chunk close the pause before a paragraph break?"""
+    for index in range(start, len(chunks)):
+        chunk = chunks[index]
+        blank = _BLANK_LINE.search(chunk)
+        end = blank.start() if blank else len(chunk)
+        first = _PAIRED_MARK_RE.search(chunk, 0, end)
+        if first:
+            if first[0] != opener:
+                return False
+            if _get_straight_term_close(opener + chunk, 0, end + 1) is not None:
+                return True
+            if _is_straight_opener_shaped(chunk, first.start()):
+                # A quoted term needs its own pair and a separate outer closer.
+                inner = _get_same_mark_terms_end(chunk, first.start(), end, stop_at_speech=True)
+                return inner is not None and _get_straight_term_close(chunk, inner - 1, end) is not None
+            before = chunk[:first.start()].rstrip()
+            following = _PAIRED_MARK_RE.search(chunk, first.end(), end)
+            tail = chunk[first.end():following.start() if following else end].lstrip()
+            # A padded opener after a reporting lead can start with words
+            # that look like a tag when the rest of the speech is cut away.
+            if (tail.rstrip()[-1:] not in _SENTENCE_END and before.endswith((",", ":"))
+                    and _AUTO_HINT_SPEECH_VERB.search(before)):
+                return False
+            # A complete tag before a new turn settles the earlier end,
+            # even when both turns share the same chunk.
+            if ((first.start() or tail[:1].islower()) and _is_quote_reporting_tag(tail)
+                    and (following is None or (
+                        following[0] == opener and _is_straight_opener_shaped(chunk, following.start())
+                        and _QUOTED_CLAUSE_END.search(tail)
+                        and _get_straight_term_close(chunk, following.start(), end) is not None))):
+                return True
+            if following or blank or index + 1 < len(chunks):
+                return False
+            before = before or chunks[index - 1]
+            return _QUOTED_CLAUSE_END.search(before) is not None
+        if blank:
+            break
+    return False
 
 
 def _analyze_chunk_quotes(chunk, context, auto_quote_roles, lines, bracket_roles):
