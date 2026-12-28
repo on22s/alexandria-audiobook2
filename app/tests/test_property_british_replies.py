@@ -60,15 +60,23 @@ def interrupted_speeches(draw):
 @st.composite
 def continued_speeches(draw):
     """-> (text, rows) of a speech whose middle paragraph holds a tag and then opens a second speech"""
-    first, second, third, last = (draw(sentences) for _ in range(4))
-    tag = draw(st.sampled_from(("he went on.", "said Mara.")))
-    return (f"‘{first}.\n\n‘{second},’ {tag} ‘{third}.\n\n‘{last}.’",
-            [("SPOKEN", first + "."), ("SPOKEN", second + ","), ("NARRATOR", tag), ("SPOKEN", third + "."), ("SPOKEN", last + ".")])
+    return get_continued(*(draw(sentences) for _ in range(4)), draw(st.sampled_from(("he went on.", "said Mara."))))
 
 
 narration = st.sampled_from(NARRATION).map(lambda text: (text, [("NARRATOR", text)]))
 mentions = st.sampled_from(("The ‘Swallow’ was an old boat.", "It was the ‘Swallow’—an old boat.")).map(
     lambda text: (text, [("NARRATOR", text)]))
+
+
+def get_continued(first, second, third, last="Now Mara again", tag="he went on."):
+    """-> (text, rows) of a speech over three paragraphs, with a tag in the second"""
+    return (f"‘{first}.\n\n‘{second},’ {tag} ‘{third}.\n\n‘{last}.’",
+            [("SPOKEN", first + "."), ("SPOKEN", second + ","), ("NARRATOR", tag), ("SPOKEN", third + "."), ("SPOKEN", last + ".")])
+
+
+# With `’em` turned round, each of these was refused, or the name of the boat was split off as speech (#4250).
+TOLD = ("‘Now Mara went home,’ said Mara.", [("SPOKEN", "Now Mara went home,"), ("NARRATOR", "said Mara.")])
+SWALLOW = ("The ‘Swallow’ was an old boat.", [("NARRATOR", "The ‘Swallow’ was an old boat.")])
 
 
 def run_step1(cases, rows, spell=str, spell_reply=None):
@@ -121,6 +129,8 @@ def get_rows(cases):
 
 class BritishReplyPropertyTests(unittest.TestCase):
     @given(st.lists(st.one_of(told_speeches(), interrupted_speeches(), continued_speeches(), narration, mentions), min_size=1, max_size=7), spells)
+    @example([TOLD, SWALLOW, get_continued("Now Mara again", "Now Mara ’em again", "Now Mara the boys’ again")], turn)
+    @example([SWALLOW, get_continued("Now Mara again", "Now Mara ’em again", "Now Mara the boys’ again"), SWALLOW], turn)
     def test_right_rows_pass_and_are_saved_whole(self, cases, spell):
         rows = get_rows(cases)
         self.assertEqual(spell_rows(rows, spell), run_step1(cases, rows, spell))
@@ -133,6 +143,10 @@ class BritishReplyPropertyTests(unittest.TestCase):
              str, lambda text: re.sub("[“”]", "", text).replace("—", "--"))
     @example([("‘Well… the boys’ boat is gone,’ said Mara.", [("SPOKEN", "Well… the boys’ boat is gone,"), ("NARRATOR", "said Mara.")])],
              str, lambda text: text.replace("…", "..."))
+    @example([TOLD, get_continued("Now Mara the boys’ again", "Now ’em the boys’ Mara ’em again", "Now the boys’ the boys’ again")],
+             turn, straighten)
+    @example([TOLD, TOLD, get_continued("Now Mara the boys’ again", "Now ’em ’em the boys’ again", "Now the boys’ the boys’ again")],
+             turn, str)
     def test_right_rows_in_another_spelling_save_the_text_of_the_book(self, cases, spell, respell):
         rows = spell_rows(get_rows(cases), spell)
         reply = spell_rows(rows, respell)

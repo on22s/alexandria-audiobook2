@@ -13857,6 +13857,17 @@
     , "tests.test_issue_3958_damaged_export_record.WorkspaceTests.test_every_language_and_its_guide_say_the_same_steps"
     , "tests.test_issue_3958_damaged_export_record.WorkspaceTests.test_the_page_names_the_record_and_the_next_step"
   ]
+  , "test_issue_4250_elision_marks": [
+    "tests.test_issue_4250_elision_marks.ElisionInBritishSpeechTests.test_a_quoted_name_in_narration_is_not_split_off_beside_an_elision"
+    , "tests.test_issue_4250_elision_marks.ElisionInBritishSpeechTests.test_an_opener_that_its_closer_asks_for_stays_one"
+    , "tests.test_issue_4250_elision_marks.ElisionInBritishSpeechTests.test_right_rows_pass_where_an_elision_stands_behind_a_possessive"
+    , "tests.test_issue_4250_elision_marks.ElisionInBritishSpeechTests.test_wrong_rows_beside_an_elision_are_not_saved"
+    , "tests.test_issue_4250_elision_marks.ElisionMarkTests.test_the_earlier_reading_of_a_saved_book_stays"
+    , "tests.test_issue_4250_elision_marks.ElisionMarkTests.test_the_marks_of_a_copy_that_are_apostrophes"
+    , "tests.test_issue_4250_elision_marks.ElisionMarkTests.test_the_marks_that_the_search_for_a_closer_leaves_out"
+    , "tests.test_issue_4250_elision_marks.NarratorRowInAnUncertainChunkTests.test_a_narrator_row_is_not_split_by_guess"
+    , "tests.test_issue_4250_elision_marks.NarratorRowInAnUncertainChunkTests.test_marks_that_are_sure_or_that_the_user_calls_speech_still_split_a_row"
+  ]
   , "test_issue_4324_cancel_audio_claim": [
     "tests.test_issue_4324_cancel_audio_claim.BatchCancelClaimTests.test_batch_history_evicts_oldest_on_release_and_distinguishes_pending"
     , "tests.test_issue_4324_cancel_audio_claim.BatchCancelClaimTests.test_finished_or_failed_batch_cannot_stop_its_successor"
