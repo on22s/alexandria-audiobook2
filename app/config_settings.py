@@ -320,6 +320,14 @@ class PromptConfig(BaseModel):
     persona_system_prompt: Optional[str] = None
     persona_user_prompt: Optional[str] = None
     persona_advanced_prompt: Optional[str] = None
+    # Added after persona_system_prompt in Advanced (Voice Design) requests.
+    # None or blank means the shipped text (#3608).
+    voice_design_system_prompt: Optional[str] = Field(default=None, max_length=100_000)
+    persona_preset: str = Field(default="default", min_length=1, max_length=80)
+    persona_prompt_presets: List[TextPromptPreset] = Field(default_factory=list, max_length=50)
+    # user_prompt of a Voice Design preset is the persona_advanced_prompt text.
+    voice_design_preset: str = Field(default="default", min_length=1, max_length=80)
+    voice_design_prompt_presets: List[TextPromptPreset] = Field(default_factory=list, max_length=50)
     persona_reference_chars: int = Field(default=12000, ge=12000, le=1_000_000)
     persona_allow_unknown_network_context: bool = False
     prompt_language: PromptLanguage = "off"

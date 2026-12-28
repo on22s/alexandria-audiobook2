@@ -296,6 +296,7 @@ def main():
     prompts_cfg = config.get("prompts") or {}
     args.persona_reference_chars = prompts_cfg.get("persona_reference_chars", 12000)
     args.persona_allow_unknown_network_context = prompts_cfg.get("persona_allow_unknown_network_context", False)
+    args.voice_design_system_prompt = prompts_cfg.get("voice_design_system_prompt")
     args.llm_mode = llm_mode
     args.design_text_range = get_design_text_range(config)
     persona_system, _ = resolve_persona_system_prompt(

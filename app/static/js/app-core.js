@@ -231,6 +231,8 @@
                 'Step 2': () => t('error.prompts.step.step2', 'Step 2'),
                 'Step 3': () => t('error.prompts.step.step3', 'Step 3'),
                 'Single-pass': () => t('error.prompts.step.single_pass', 'Single-pass'),
+                Persona: () => t('error.prompts.step.persona', 'Persona'),
+                'Voice Design': () => t('error.prompts.step.voice_design', 'Voice Design'),
             };
             return Object.hasOwn(labels, step) ? labels[step]() : step;
         }
@@ -250,7 +252,8 @@
             if (key === 'error.generation.delivery_clips_unusable' && error?.data?.delivery_problems) {
                 values = {...values, lines: formatDeliveryProblems(error.data.delivery_problems, values.lines)};
             }
-            if ((key === 'error.prompts.unescaped_braces' || key === 'error.prompts.saved_unescaped_braces')
+            if ((key === 'error.prompts.unescaped_braces' || key === 'error.prompts.saved_unescaped_braces'
+                    || key === 'error.prompts.missing_evidence')
                     && typeof values.step === 'string') {
                 values = {...values, step: formatPromptStepLabel(values.step)};
             }
