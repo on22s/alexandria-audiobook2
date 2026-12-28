@@ -1284,6 +1284,8 @@
                 const err = new Error(typeof detail === 'string' ? detail : (detail.message || JSON.stringify(detail)));
                 err.status = res.status;
                 err.detail = detail; // structured 422 bodies (e.g. gate findings) stay readable
+                const ingestState = res.headers?.get?.('x-alexandria-ingest-state');
+                if (ingestState) { err.ingestState = ingestState; }
                 if (body && typeof body.message_key === 'string') { err.messageKey = body.message_key; }
                 if (body && body.message_values && typeof body.message_values === 'object') {
                     err.messageValues = body.message_values;

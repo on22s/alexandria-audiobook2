@@ -123,8 +123,8 @@ KEEP_ENGLISH = frozenset({
     # Locale tags are identifiers, not copy: the counter sees several of them
     # in app-i18n.js and would read a new one as a display literal.
     'zh-CN', 'ja',
-    # HTTP header names are identifiers too (app-core.js checked downloads).
-    'content-length',
+    # HTTP header names are identifiers too (app-core.js checked downloads and #4350 ingest probes).
+    'content-length', 'x-alexandria-ingest-state',
     # Local browser-failure reports: fixed stage/error vocabulary and fetch
     # protocol identifiers, never rendered as UI text (#1972).
     'save_flush_timer', 'save_pagehide',

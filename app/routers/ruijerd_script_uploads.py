@@ -87,7 +87,7 @@ async def select_existing_upload(request: ExistingUploadRequest):
 SINGLE_NARRATOR_PREVIEW_CHARS = 4000
 
 
-def _get_single_narrator_source_preview(*, include_metrics=False, probe=False):
+def _get_single_narrator_source_preview(*, include_metrics=False, probe=False, expected_book_token=None):
     """Bounded, book-bound source preview for the single-narrator guide (#1724).
 
     Read-only: takes no path input, reads only the active book's recorded
@@ -187,12 +187,20 @@ def _get_single_narrator_source_preview(*, include_metrics=False, probe=False):
                 # verified prose link survives as readable original text,
                 # and the annotated JSON is not original prose. No
                 # provenance read is attempted here (DS3077).
+                if (expected_book_token is not None
+                        and get_book_operation_token(DATA_DIR, state=state) != expected_book_token):
+                    raise HTTPException(409, 'Selected book changed; refresh ingest status.')
                 with mark_expected_probe_response(expected=probe):
-                    raise HTTPException(status_code=409, detail=(
-                        "Source preview is unavailable for this saved book: no retained "
-                        "original prose is linked to its saved script, and the annotated "
-                        "JSON is not original prose. Inspect the saved script in Script "
-                        "instead."))
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(
+                            "Source preview is unavailable for this saved book: no retained "
+                            "original prose is linked to its saved script, and the annotated "
+                            "JSON is not original prose. Inspect the saved script in Script "
+                            "instead."
+                        ),
+                        headers={"X-Alexandria-Ingest-State": "saved"} if probe else None,
+                    )
             if extension not in SELECTABLE_SOURCE_EXTENSIONS:
                 raise HTTPException(status_code=409, detail=(
                     "Source preview is unavailable for this file format; inspect the "
@@ -299,7 +307,8 @@ def _get_script_ingest_status(expected_book_token=None):
     source comparison, not proof that any particular model task ran.
     """
     from three_pass_generate import get_cast_from_data
-    source = _get_single_narrator_source_preview(include_metrics=True, probe=True)
+    source = _get_single_narrator_source_preview(
+        include_metrics=True, probe=True, expected_book_token=expected_book_token)
     if expected_book_token is not None and source['book_token'] != expected_book_token:
         raise HTTPException(409, 'Selected book changed; refresh ingest status.')
     cast = {'status': 'not_built', 'count': 0}
