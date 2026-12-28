@@ -8,6 +8,8 @@ from pass_quality import validate_instruct, index_head_check
 from validation_reporting import format_validation_findings
 from dialogue_spans import spoken_spans
 import default_prompts
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 
 
 def _seg(text, type_="NARRATOR"):
@@ -2202,7 +2204,6 @@ class ConcurrentQuoteTelemetryTests(unittest.TestCase):
         import json, tempfile, threading
         from concurrent.futures import ThreadPoolExecutor
         from pathlib import Path
-        from unittest.mock import patch
         import pass_quality
         plain = 'The room was quiet and the door remained closed.'
         quoted = '“Come here.” She stopped.'
@@ -2219,7 +2220,7 @@ class ConcurrentQuoteTelemetryTests(unittest.TestCase):
                         if not release.wait(5):
                             raise RuntimeError('first validation was not released')
                     return original(source, *args, **kwargs)
-                with patch.object(pass_quality, '_introduced_character_findings', side_effect=hold_first), ThreadPoolExecutor(max_workers=2) as pool:
+                with patch_family(PASS_QUALITY_FAMILY, '_introduced_character_findings', side_effect=hold_first), ThreadPoolExecutor(max_workers=2) as pool:
                     first = pool.submit(validate_segment_quality, plain, [_seg(plain)])
                     try:
                         self.assertTrue(paused.wait(5))

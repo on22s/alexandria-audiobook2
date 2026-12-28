@@ -10,6 +10,8 @@ from unittest.mock import patch
 import cast_list
 import paul_cast_parts
 from tests import test_incremental_cast as inc_fixtures
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 from tests.test_incremental_cast import Client
 
 
@@ -84,8 +86,8 @@ class CastAttestationTests(unittest.TestCase):
         # Reuses Pass 2's get_name_attestation_verdict (Russian inflection attested via Pass 2).
         cyrillic_source = "С Александрой поговорили. С Александрой согласились. С Александрой ушли."
         cyrillic_reply = [{"name": "АЛЕКСАНДРА", "aliases": []}]
-        with patch("pass_quality.get_name_attestation_verdict",
-                   wraps=__import__("pass_quality").get_name_attestation_verdict) as spy:
+        with patch_family(PASS_QUALITY_FAMILY, "get_name_attestation_verdict",
+                          wraps=__import__("pass_quality").get_name_attestation_verdict) as spy:
             kept_ru, _, refused_ru = cast_list.get_cast_attested_in_source(cyrillic_reply, cyrillic_source)
         self.assertGreaterEqual(spy.call_count, 1)
         self.assertEqual([{"name": "АЛЕКСАНДРА", "aliases": []}], kept_ru)

@@ -19,6 +19,8 @@ import three_pass_run_spec
 from pass_quality import get_system_quote_analysis, is_completed_prefix_matching
 from routers import script, scripts_library, voices
 from tests import bracket_roles_support as support
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 from tests import hypothesis_profile  # noqa: F401 - use the bounded CI profile
 from tests import test_bracket_roles as brackets
 from tests import test_bracket_setup_js as setup
@@ -26,7 +28,6 @@ from tests import test_ui_api_error_js as ui
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
 from utils import atomic_json_write
 import ruijerd_script_recovery_admission
-from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 from tests.three_pass_family import THREE_PASS_FAMILY
 
@@ -635,7 +636,7 @@ class ModelSystemTests(unittest.TestCase):
                                                 bracket_roles={"square": "speech", "angle": "speech"})
                     analysis = tp.get_segment_analysis(source, params)
                     with self.subTest(mode=mode, source=source):
-                        with patch("pass_quality.analyze_outer_quote_regions", wraps=tp.analyze_outer_quote_regions) as read:
+                        with patch_family(PASS_QUALITY_FAMILY, "analyze_outer_quote_regions", wraps=tp.analyze_outer_quote_regions) as read:
                             report = tp.validate_segment_for_params(source, rows, params, analysis)
                         self.assertTrue(report["passed"], report["findings"])
                         calls = [c for c in read.call_args_list if c.args[0] == source.replace("Skill “", "Skill  ")]
@@ -1476,7 +1477,7 @@ class ModelSystemTests(unittest.TestCase):
                 with self.subTest(mode=mode, message=message):
                     params = support.get_params(mode, model_system=True, bracket_roles=roles)
                     analysis = tp.get_segment_analysis(source, params)
-                    with patch("pass_quality.analyze_outer_quote_regions", wraps=tp.analyze_outer_quote_regions) as parse:
+                    with patch_family(PASS_QUALITY_FAMILY, "analyze_outer_quote_regions", wraps=tp.analyze_outer_quote_regions) as parse:
                         report = tp.validate_segment_for_params(source, reply, params, analysis)
                     self.assertTrue(report["passed"], report["findings"])
                     self.assertTrue(any(call.args[0] == source.replace("“", " ") for call in parse.call_args_list))
@@ -1501,7 +1502,7 @@ class ModelSystemTests(unittest.TestCase):
                     analysis = list(tp.iter_chunk_quote_analyses(
                         chunks, auto_quote_roles=tp.get_segment_auto_quote_policy(params)))[index]
                     self.assertEqual(1, analysis["initial_depth" if index else "final_depth"])
-                    with patch("pass_quality.analyze_outer_quote_regions", wraps=tp.analyze_outer_quote_regions) as parse:
+                    with patch_family(PASS_QUALITY_FAMILY, "analyze_outer_quote_regions", wraps=tp.analyze_outer_quote_regions) as parse:
                         report = tp.validate_segment_for_params(chunks[index], reply, params, analysis)
                     self.assertTrue(report["passed"], report["findings"])
                     masked = chunks[index].replace(message, "Skill  Dash acquired.")
@@ -2441,7 +2442,7 @@ class ModelSystemTests(unittest.TestCase):
         for text, expected in cases:
             with self.subTest(text=text):
                 self.assertEqual(expected, search(text))
-                with patch.object(pass_quality, "_get_system_forced_marks", return_value=()):
+                with patch_family(PASS_QUALITY_FAMILY, "_get_system_forced_marks", return_value=()):
                     self.assertEqual(expected, search(text))
         self.assertTrue(pass_quality.is_system_reading_consistent("Notice mornin’ sign"))
         # No set of the candidates fits: nothing is masked.
@@ -2450,30 +2451,30 @@ class ModelSystemTests(unittest.TestCase):
         text = 'Quest " “Find the key” » ” now'
         reads = []
         real = pass_quality.is_system_reading_consistent
-        with patch.object(pass_quality, "is_system_reading_consistent",
+        with patch_family(PASS_QUALITY_FAMILY, "is_system_reading_consistent",
                           side_effect=lambda t, **k: reads.append(t) or real(t, **k)):
             self.assertEqual([{6, 21, 23}, {6, 23, 25}], search(text))
         needed = len(text) * (len(reads) + 1)
-        with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", needed):
+        with patch_family(PASS_QUALITY_FAMILY, "_SYSTEM_MASK_SEARCH_BUDGET", needed):
             self.assertEqual([{6, 21, 23}, {6, 23, 25}], search(text))
         # The forced marks are charged one read, and each set tried one read
         # (#3130 round 18: no seed walk).
-        with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", needed - 1):
+        with patch_family(PASS_QUALITY_FAMILY, "_SYSTEM_MASK_SEARCH_BUDGET", needed - 1):
             self.assertIsNone(search(text))
-        with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", len(text) * 4):
+        with patch_family(PASS_QUALITY_FAMILY, "_SYSTEM_MASK_SEARCH_BUDGET", len(text) * 4):
             self.assertIsNone(search(text))
         # One read for the unmasked text and one per set tried.
         reads.clear()
-        with patch.object(pass_quality, "is_system_reading_consistent",
+        with patch_family(PASS_QUALITY_FAMILY, "is_system_reading_consistent",
                           side_effect=lambda t, **k: reads.append(t) or real(t, **k)):
             self.assertEqual([{6}], search("Quest “ now"))
         self.assertEqual(2, len(reads))
         # Past the tie limit the marks are unverifiable (fail closed).
         self.assertEqual(8, pass_quality._SYSTEM_MASK_TIE_LIMIT)
         ties = "Quest „“ ring ring“ now"
-        with patch.object(pass_quality, "_SYSTEM_MASK_TIE_LIMIT", 1):
+        with patch_family(PASS_QUALITY_FAMILY, "_SYSTEM_MASK_TIE_LIMIT", 1):
             self.assertIsNone(search(ties))
-        with patch.object(pass_quality, "_SYSTEM_MASK_TIE_LIMIT", 2):
+        with patch_family(PASS_QUALITY_FAMILY, "_SYSTEM_MASK_TIE_LIMIT", 2):
             self.assertEqual([{7}, {18}], search(ties))
 
     def test_forced_marks_are_masked_before_the_search(self):
@@ -2491,7 +2492,7 @@ class ModelSystemTests(unittest.TestCase):
         self.assertEqual(tuple(range(6, 66, 3)), forced(many))
         reads = []
         real = pass_quality.is_system_reading_consistent
-        with patch.object(pass_quality, "is_system_reading_consistent",
+        with patch_family(PASS_QUALITY_FAMILY, "is_system_reading_consistent",
                           side_effect=lambda t, **k: reads.append(t) or real(t, **k)):
             self.assertEqual([set(range(6, 66, 3))], pass_quality.get_system_stray_marks(many, forced(many)))
         self.assertEqual(2, len(reads))
@@ -2516,13 +2517,13 @@ class ModelSystemTests(unittest.TestCase):
                      "Quest ‘’em’„»‘ now"):
             candidates = [i for i, char in enumerate(text) if char in pass_quality._SYSTEM_PAIR_MARKS]
             with self.subTest(text=text):
-                with patch.object(pass_quality, "_get_system_forced_marks", return_value=()):
+                with patch_family(PASS_QUALITY_FAMILY, "_get_system_forced_marks", return_value=()):
                     plain = pass_quality.get_system_stray_marks(text, candidates)
                 self.assertEqual(plain, pass_quality.get_system_stray_marks(text, candidates))
         # The forced marks are part of every set tried, so a forced mark that
         # needs other marks with it is never returned alone.
         text = "Quest “a” „b now"
-        with patch.object(pass_quality, "_get_system_forced_marks", return_value=(6,)):
+        with patch_family(PASS_QUALITY_FAMILY, "_get_system_forced_marks", return_value=(6,)):
             self.assertEqual([{6, 8, 10}], pass_quality.get_system_stray_marks(text, [6, 8, 10]))
 
     def test_tied_rows_combine_up_to_the_tie_limit(self):
@@ -2540,7 +2541,7 @@ class ModelSystemTests(unittest.TestCase):
         report = tp.validate_segment_for_params(source, rows, params)
         self.assertEqual([2, 3], [finding["entry_number"] for finding in report["findings"]
                                   if finding["code"] == "system_marks_unverified"])
-        with patch.object(pass_quality, "_SYSTEM_MASK_TIE_LIMIT", 9):
+        with patch_family(PASS_QUALITY_FAMILY, "_SYSTEM_MASK_TIE_LIMIT", 9):
             view = get_system_quote_analysis(source, rows, pass_quality.analyze_outer_quote_regions(source))
         self.assertNotIn("system_unverified_rows", view)
         self.assertEqual(8, len(view["system_mask_alternatives"]))
@@ -2560,7 +2561,7 @@ class ModelSystemTests(unittest.TestCase):
         candidates = [i for i, char in enumerate(row) if char == "“"]
         self.assertEqual((), pass_quality._get_system_forced_marks(row, tuple(candidates)))
         self.assertIsNone(pass_quality.get_system_stray_marks(row, candidates))
-        with patch.object(pass_quality, "_SYSTEM_MASK_SEARCH_BUDGET", 10_000_000):
+        with patch_family(PASS_QUALITY_FAMILY, "_SYSTEM_MASK_SEARCH_BUDGET", 10_000_000):
             self.assertEqual([set(candidates)], pass_quality.get_system_stray_marks(row, candidates))
         # Every quote mark is a candidate (#3130 round 16): forced strays among
         # twenty elisions are masked before combinations, and three unforced `“`
@@ -2592,8 +2593,8 @@ class ModelSystemTests(unittest.TestCase):
                         [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
                     reads = []
                     real = pass_quality.is_system_reading_consistent
-                    with patch.object(
-                            pass_quality, "is_system_reading_consistent",
+                    with patch_family(
+                            PASS_QUALITY_FAMILY, "is_system_reading_consistent",
                             side_effect=lambda t, reads=reads, real=real, **k: reads.append(t) or real(t, **k)):
                         report = tp.validate_segment_for_params(source, rows, params, analysis)
                     with self.subTest(count=count, message=message, mode=mode):

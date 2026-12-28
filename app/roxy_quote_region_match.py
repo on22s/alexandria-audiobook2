@@ -1,0 +1,1232 @@
+"""Matching model entries against analyzed source quote regions."""
+
+import bisect
+import re
+from collections import defaultdict, deque
+from functools import lru_cache
+from typing import NamedTuple
+from lazy_regex import lazy_compile
+from review_script import normalize_text
+from silent_word_characters import remove_silent_word_characters
+from zenith_text_normalization import _APOSTROPHE_FOLD
+from bracket_roles import is_model_system_row
+from dialogue_spans import (
+    BLANK_LINE as _BLANK_LINE,
+    classify_german_high_marks as _classify_german_high_marks,
+    dash_line_opening_prefixes as _dash_openings,
+    dash_line_unverified_prefixes as _dash_prefixes,
+    dash_line_unverified_ranges as _dash_ranges,
+    has_strong_dash_line as _has_strong_dash_line,
+    is_inch_mark as _is_inch_mark,
+    is_number_char as _is_number_char,
+)
+
+from roxy_quote_vocabulary import (
+    QUOTE_MARKS,
+    _PAIR_OPENERS,
+    _QUOTE_CHARS,
+    _ROW_PLACEMENT_WORDS,
+    _SENTENCE_END,
+    _SINGLE_QUOTE_OPEN_CLOSE,
+)
+from roxy_single_quote_spans import (
+    _get_outer_quote_intervals,
+    _get_undecided_nested_openers,
+    _is_paragraph_continuation_opener,
+    _is_quoted_letter_span,
+    _matches_displayed_object_entries,
+    _matches_region_partition,
+    _paired_quote_intervals,
+    _paired_quote_ranges,
+    get_range_reach,
+    matches_auto_quote_roles,
+)
+from roxy_quote_regions import _iter_single_quote_regions, analyze_outer_quote_regions
+from roxy_system_quotes import _get_carried_paragraph_reading
+
+
+
+def _split_quote_regions(source_text):
+    """Return (analysis, outside, inside) for outer dialogue quotes."""
+    # Without a supplied analysis the chunk may end mid-speech. Do not
+    # infer a missing closer and exempt the speech as unpaired (#2815).
+    analysis = analyze_outer_quote_regions(source_text, allow_open_end=True)
+    outside = [entry["text"] for entry in analysis["regions"]
+               if entry["type"] == "NARRATOR"]
+    inside = [entry["text"] for entry in analysis["regions"]
+              if entry["type"] == "SPOKEN"]
+    return analysis, outside, inside
+
+
+def _number_mark_token(text, position):
+    """-> the number and mark ending at `position`, e.g. `12"` or `8.5”`."""
+    start = position
+    while start > 0 and (_is_number_char(text[start - 1])
+                         or text[start - 1] in ".,"):
+        start -= 1
+    return text[start:position + 1]
+
+
+def _region_has_number_mark(region, token):
+    """Does `region` hold `token` as a whole number and mark?
+
+    A plain substring test matched `5"` inside `15"`, so an inch-mark row was
+    treated as still present only because a longer measurement elsewhere
+    contained the same digits, and the finding became crosses_quote_boundary
+    instead of mixed_quote_region (#2318). The boundary is the one
+    `_number_mark_token` uses to extend a number: another digit or `.`/`,`
+    directly before the match makes it part of that longer number.
+    """
+    start = region.find(token)
+    while start != -1:
+        before = region[start - 1] if start else ""
+        if not before or (before not in ".," and not _is_number_char(before)):
+            return True
+        start = region.find(token, start + 1)
+    return False
+
+
+def _get_allowed_nested_quote_positions(text, content_ranges, source_text, row_start):
+    """-> positions in `text` of quote marks that are content, not delimiters.
+
+    Match adopted speech (#2331) or an inner term (#3023, #3017) in a
+    row, including a split row within that content (#2862). Other marks
+    still trigger `mixed_quote_region`.
+    """
+    allowed = set()
+    for content_start, content_end in content_ranges:
+        content = source_text[content_start:content_end]
+        leading = len(content) - len(content.lstrip())
+        content = content.strip()
+        if not content:
+            continue
+        base = content_start + leading
+        if 0 < len(text) < len(content) and text in content:
+            # A fragment repeated outside the speech might carry real
+            # delimiters. The fragment alone cannot identify that copy.
+            if (row_start is not None and base <= row_start and row_start + len(text) <= base + len(content)
+                    and source_text.startswith(text, row_start)):
+                return {i for i, char in enumerate(text) if char in _QUOTE_CHARS}
+        offset = text.find(content)
+        while offset != -1:
+            for position in range(base, base + len(content)):
+                if source_text[position] in _QUOTE_CHARS:
+                    allowed.add(offset + position - base)
+            offset = text.find(content, offset + 1)
+    return allowed
+
+
+def _has_quote_delimiter(text, region_texts, allowed_positions=frozenset(), german_inches=()):
+    """True unless every quote character in `text` is content, not a delimiter.
+
+    An inch mark after a number (`6" wide`, `6” wide`) is speakable text, so
+    a row carrying only those is not mixed (#2314). It counts as text only
+    when the same number+mark appears in the analyzed region, which keeps
+    measurements and drops delimiters: a row that kept a real closer after a
+    digit has no such counterpart and stays mixed, as it was before #2314.
+
+    `allowed_positions` names marks that are content because the row is
+    reproducing an adopted single-quoted span that nests a quote (#2331). It
+    is positional on purpose: the same character elsewhere in the row is still
+    a delimiter.
+    """
+    for position, char in enumerate(text):
+        if char not in _QUOTE_CHARS or position in allowed_positions:
+            continue
+        token = _number_mark_token(text, position)
+        # The row lacks the source's outer German delimiters, so its
+        # classifier alone cannot recognize the measurement (#2984).
+        if ((_is_inch_mark(text, position, char) or token in german_inches)
+                and any(_region_has_number_mark(region, token)
+                        for region in region_texts)):
+            continue
+        return True
+    return False
+
+
+_ROW_END_PUNCTUATION = _SENTENCE_END | set("—–")
+
+
+def _region_contains_entry(regions, entry_text):
+    needle = normalize_text(entry_text).split()
+    if not needle:
+        return True
+    part = " ".join(entry_text.split())
+    for region in regions:
+        haystack = normalize_text(region).split()
+        if any(haystack[i:i + len(needle)] == needle
+               for i in range(len(haystack) - len(needle) + 1)):
+            return True
+        # A row can end at punctuation without a space (#2991). Require
+        # its literal text within one region, allowing whitespace changes.
+        source = " ".join(region.split())
+        at = source.find(part)
+        while at >= 0:
+            end = at + len(part)
+            if ((not at or source[at - 1] == " " or source[at - 1] in _ROW_END_PUNCTUATION)
+                    and (end == len(source) or source[end] == " " or source[end - 1] in _ROW_END_PUNCTUATION)):
+                return True
+            at = source.find(part, at + 1)
+    return False
+
+
+def _nested_pair_only_entries(entries, adopted_spans, source_text):
+    """-> entry numbers whose SPOKEN text is only a nested pair, inside out.
+
+    In a targeted chunk the single-quote delimiters are real delimiters even
+    though `_QUOTE_CHARS` cannot see them. A row whose SPOKEN text is only the
+    paired phrase inside an adopted span, while a NARRATOR row reproduces text
+    from that span, is main's inside-out split: the nested phrase is not the
+    speech (#2331 review 4 finding 3).
+    """
+    narrator_words = [normalize_text(str(entry.get("text") or "")).split()
+                      for entry in entries
+                      if isinstance(entry, dict)
+                      and entry.get("type") == "NARRATOR"]
+    flagged = set()
+    for _opener, content_start, content_end, _closer in adopted_spans:
+        for nested_start, nested_end in _paired_quote_ranges(
+                source_text, content_start, content_end):
+            nested = normalize_text(
+                source_text[nested_start + 1:nested_end]).split()
+            if not nested:
+                continue
+            inside_fragments = [
+                words for words in (
+                    normalize_text(source_text[content_start:nested_start]).split(),
+                    normalize_text(source_text[nested_end + 1:content_end]).split())
+                if words]
+            if not inside_fragments:
+                continue
+            reproduced = any(
+                any(narrator[i:i + len(fragment)] == fragment
+                    for i in range(len(narrator) - len(fragment) + 1))
+                for narrator in narrator_words
+                for fragment in inside_fragments)
+            if not reproduced:
+                continue
+            for number, entry in enumerate(entries, 1):
+                if (isinstance(entry, dict)
+                        and entry.get("type") == "SPOKEN"
+                        and normalize_text(
+                            str(entry.get("text") or "")).split() == nested):
+                    flagged.add(number)
+    return flagged
+
+
+def _matches_unadopted_single_quote_span(text, spans, source_text):
+    """Is this row one complete single-quoted speech span the analysis did not
+    adopt?
+
+    The analyzer certifies only spans that nest a paired quote, so sibling
+    plain single-quoted speeches stay in its NARRATOR text; a model that splits
+    them as SPOKEN is right about the source and was rejected
+    `quote_region_misclassified` (#2331 review 2). Exact normalized equality
+    keeps a partial row or a delimiter-keeping row out.
+    """
+    target = normalize_text(text)
+    if not target:
+        return False
+    return any(normalize_text(source_text[start:end]) == target
+               for _opener, start, end, _closer in spans)
+
+
+def _contiguous_spoken_groups(entries, model_system=False):
+    """-> runs of consecutive SPOKEN entries as one text per run.
+
+    A NARRATOR entry between two SPOKEN ones breaks the run: the model put
+    narration there, so the words are no longer contiguous dialogue.
+    """
+    groups, current = [], []
+    for entry in entries:
+        if isinstance(entry, dict) and (entry.get("type") == "SPOKEN"
+                                       or is_model_system_row(entry, model_system)):
+            current.append(str(entry.get("text") or ""))
+        elif current:
+            groups.append(" ".join(current))
+            current = []
+    if current:
+        groups.append(" ".join(current))
+    return groups
+
+
+def _iter_entry_places(source_text, entries):
+    """Yield (number, entry, (begin, end)) per entry with a place in the source, and None as the place of one with no words.
+
+    Each entry's words are placed in the source in reply order, each search
+    starting after the previous entry's words (#2807). Matching its words
+    anywhere in a tail exempted a row outside it whose words a tail also held,
+    such as `No,` beside a tail that says "nothing".
+
+    A word is a run of word characters, joined across an apostrophe of any
+    form in `_APOSTROPHE_VARIANTS` or a hyphen. Its key is `normalize_text`
+    after every apostrophe form becomes `'`: lowercased (not casefolded, so
+    `STRASSE` is not `Straße`), with the apostrophes and hyphens dropped
+    (`don‘t`, `donʼt` and `dont` are one word). Inside a row, the gap between
+    two words must match the source's: glued by punctuation alone
+    (`она.Пойдём`), or holding whitespace, since `normalize_text` joins the
+    first kind into one word.
+    """
+    def words(text):
+        found, previous = [], None
+        for match in _ROW_PLACEMENT_WORDS.finditer(text):
+            glued = previous is not None and not any(
+                char.isspace() for char in text[previous:match.start()])
+            found.append((match.start(), match.end(),
+                          normalize_text(match.group().translate(_APOSTROPHE_FOLD)), glued))
+            previous = match.end()
+        return found
+
+    source = words(source_text)
+    starts = defaultdict(deque)
+    for index, (_start, _end, word, _glued) in enumerate(source):
+        starts[word].append(index)
+    cursor = 0
+    for number, entry in enumerate(entries, 1):
+        row = [(word, glued) for _start, _end, word, glued in words(
+            str(entry.get("text") or "") if isinstance(entry, dict) else "")]
+        if not row:
+            yield number, entry, None
+            continue
+        candidates = starts[row[0][0]]
+        while candidates and candidates[0] < cursor:
+            candidates.popleft()
+        for index in candidates:
+            # The gap before the row's first word lies outside the row. The
+            # words are compared one at a time, so a row that does not fit
+            # stops at its first unequal word (#2825).
+            if index + len(row) <= len(source) and all(
+                    source[index + offset][2:] == row[offset] for offset in range(1, len(row))):
+                cursor = index + len(row)
+                yield number, entry, (source[index][0], source[cursor - 1][1])
+                break
+
+
+def _get_unverified_entry_numbers(source_text, entries, ranges, *, speech_starts=(), narrated_ranges=(), spoken_ranges=()):
+    """-> the numbers of the entries that lie inside text the segmenter could not vouch for.
+
+    Only containment of the ENTRY inside the tail is left to the model: a
+    model may sentence-split an unverified tail, and each piece is unchecked.
+    A tail inside the entry is not skipped (#2390 review 4 finding 1): an
+    entry that merges a confident line with an unverified tail still contains
+    vouched text, so the quote-region gate must validate it, or a confident
+    tag in the merged entry would escape validation. That is the same class as
+    the rev3 chunk-wide downgrade, one entry narrower.
+
+    An entry with no words is exempt, as before.
+    """
+    # Each positioned row starts later than the preceding one. Advance
+    # through the source once, even for many identical interrupted turns.
+    # `narrated_ranges` count only for a NARRATOR row, `spoken_ranges` for the others.
+    ends = ({}, {})
+    for is_narrated, extra in ((False, spoken_ranges), (True, narrated_ranges)):
+        for low, high in (*ranges, *extra):
+            ends[is_narrated][low] = max(ends[is_narrated].get(low, 0), high)
+    scanned, reach = 0, [0, 0]
+    numbers = set()
+    for number, entry, place in _iter_entry_places(source_text, entries):
+        if place is None:
+            numbers.add(number)
+            continue
+        begin, end = place
+        # A missing final closer leaves the tag unsettled. Repeated
+        # paragraph openers still establish the start of speech.
+        if (entry.get("type") == "NARRATOR" and speech_starts
+                and any(begin <= at < end for at in speech_starts)):
+            continue
+        while scanned <= begin:
+            reach = [max(far, high.get(scanned, 0)) for far, high in zip(reach, ends, strict=True)]
+            scanned += 1
+        if end <= reach[entry.get("type") == "NARRATOR"]:
+            numbers.add(number)
+    return numbers
+
+
+def _get_single_role_findings(source_text, entries, roles, *, quoted_must_be_spoken, unquoted_must_be_narrator):
+    """-> the rows that contradict the settled `roles` in a chunk whose only marks are single quotes (#3215).
+
+    A narrator row may hold no word of a tagged speech, and no spoken row may be a narrated term. A longer spoken row
+    around the term is the model's own reading of the sentence.
+    """
+    findings = []
+    for number, entry, place in _iter_entry_places(source_text, entries):
+        if place is None:
+            continue
+        begin, end = place
+        kind = entry.get("type")
+        if (kind == "NARRATOR" and quoted_must_be_spoken
+                and any(role == "SPOKEN" and begin < last and first < end for first, last, role in roles)
+                or kind == "SPOKEN" and unquoted_must_be_narrator
+                and any(role == "NARRATOR" and first <= begin and end <= last for first, last, role in roles)):
+            findings.append({
+                "code": "quote_region_misclassified", "entry_number": number, "rule": "settled_single_quote",
+                "message": "SPOKEN text must originate inside quotes and NARRATOR text outside quotes."})
+    return findings
+
+
+def _matches_nested_narration_reading(text, entries, adopted):
+    """Match by position so the inner phrase cannot trade roles with a separate
+    speech, even if both have the same words. Keep explicit speech tags.
+    """
+    undecided = _get_undecided_nested_openers(text, adopted)
+    if not undecided:
+        return False
+    paired = _paired_quote_intervals(text, 0, len(text))
+    outer = _get_outer_quote_intervals(paired, adopted) if paired else None
+    if not outer:
+        return False
+    spans = [(start, end, None if start in undecided else "SPOKEN") for start, end in outer]
+    if matches_auto_quote_roles(text, entries, spans):
+        return True
+    # The marks-only split also omits inner delimiters. Skip just those
+    # positions, never the words inside them or a neighbouring speech.
+    inner_marks = {pos for pair in set(paired).difference(outer) for pos in pair}
+    return matches_auto_quote_roles(text, entries, spans, inner_marks)
+
+
+def _get_reopened_letter_ranges(source_text):
+    """Return [(start, end + 1), ...] for quoted letters after a reading/writing lead (#3482)."""
+    continuations = []
+    paired = _paired_quote_intervals(source_text, 0, len(source_text), continuations)
+    if not paired:
+        return []
+    cont_set = set(continuations)
+    return [
+        (start, end + 1)
+        for start, end in paired
+        if _is_quoted_letter_span(source_text, start, end, cont_set)
+    ]
+
+
+_NON_SPACE = lazy_compile(r"\S+")
+
+
+class _RegionTokens(NamedTuple):
+    words: list
+    spans: list
+    span_starts: tuple
+    word_index: dict
+
+
+class _RegionRun(NamedTuple):
+    first_region: int
+    last_region: int
+    raw: str
+    tokens: _RegionTokens | None
+    word_chars: str
+    word_char_offsets: list
+    ambiguous_edges: frozenset
+    offsets: tuple
+    offset_regions: tuple
+    offset_ends: tuple
+
+
+def _get_letter_region_indices(source_text, source_regions, letter_ranges):
+    """-> indices of `SPOKEN` regions in `source_regions` contained inside `letter_ranges` (#3482)."""
+    if not letter_ranges:
+        return set()
+    indices = set()
+    cursor = 0
+    for idx, region in enumerate(source_regions):
+        text = str(region.get("text") or "")
+        placed = _place_row(source_text, text, cursor)
+        region_span = None
+        if placed is not None:
+            end = placed[1]
+            if "\n" in text and end - placed[0] < len(text.strip()):
+                for line in text.splitlines()[1:]:
+                    line_text = line.strip()
+                    line_placed = _place_row(source_text, line_text, end) if line_text else None
+                    if line_placed is not None:
+                        end = line_placed[1]
+            cursor = end
+            region_span = (placed[0], end)
+        if (
+            region.get("type") == "SPOKEN"
+            and region_span is not None
+            and any(l_start <= region_span[0] and region_span[1] <= l_end for l_start, l_end in letter_ranges)
+        ):
+            indices.add(idx)
+    return indices
+
+
+def _get_narrator_outside_with_letters(source_text, source_regions, letter_ranges):
+    """Return narration runs merging `NARRATOR` regions with `SPOKEN` regions inside `letter_ranges`."""
+    letter_indices = _get_letter_region_indices(source_text, source_regions, letter_ranges)
+    merged = []
+    run = []
+    for idx, region in enumerate(source_regions):
+        text = str(region.get("text") or "")
+        is_allowed = region.get("type") == "NARRATOR" or idx in letter_indices
+        if is_allowed:
+            if text:
+                run.append(text)
+        elif run:
+            merged.append(" ".join(run))
+            run = []
+    if run:
+        merged.append(" ".join(run))
+    return merged
+
+
+def _index_region_tokens(text):
+    words = []
+    spans = []
+    word_index = {}
+    for match in _NON_SPACE.finditer(text):
+        word = normalize_text(match.group())
+        if word:
+            word_index.setdefault(word, []).append(len(words))
+            words.append(word)
+            spans.append(match.span())
+    return _RegionTokens(words, spans, tuple(start for start, _ in spans), word_index)
+
+
+# The characters that `normalize_text` keeps. Combining marks are not among them.
+_ROW_WORD_CHAR = lazy_compile(r"\w")
+_ROW_OPENING_MARKS = _PAIR_OPENERS | frozenset(_SINGLE_QUOTE_OPEN_CLOSE)
+# Protect a whole whitespace token with path, mailbox, fragment, query
+# or port syntax. A path needs no host, and a time like 10:30 is prose.
+_ROW_ADDRESS_MARKER = lazy_compile(
+    r"[/\\@#]|\bmailto:|\bwww\.|\?[^?]*[=&]|(?<!\d):\d", re.IGNORECASE)
+_ROW_INTERNAL_DOT = lazy_compile(r"\w\.\w")
+
+
+def _is_address_token(token):
+    if _ROW_ADDRESS_MARKER.search(token):
+        return True
+    # In a dotted name a double hyphen can be part of a label on
+    # either side of the dot, even without a path or query.
+    name, _, query = token.partition("?")
+    if not _ROW_INTERNAL_DOT.search(name):
+        return False
+    if "--" in name:
+        return True
+    # A lone query flag has no separator. Two capitalized sentence
+    # starts ("left.Why?Go!") still suggest joined prose.
+    return bool(query) and not (name.rpartition(".")[2].istitle() and query[0].isupper())
+
+
+def _get_word_chars(text):
+    """-> (the word characters of `text` without case, spaces or marks, their offsets in `text`)."""
+    chars = []
+    offsets = []
+    for at, char in enumerate(text):
+        for folded in char.casefold():
+            if _ROW_WORD_CHAR.match(folded):
+                chars.append(folded)
+                offsets.append(at)
+    return "".join(chars), offsets
+
+
+def _get_ambiguous_row_edges(raw, offsets):
+    """Index word-character boundaries that need the original role check."""
+    edges = set()
+    token_end = 0
+    in_address = False
+    for edge in range(1, len(offsets)):
+        left, right = offsets[edge - 1] + 1, offsets[edge]
+        if left >= right or raw[left] == " ":
+            continue
+        marks = remove_silent_word_characters(raw[left:right])
+        if " " in marks:
+            continue
+        # Check the whole token once. A break can come before its address
+        # marker (a double hyphen in a mailbox name) or after it (a query).
+        if left >= token_end:
+            token_start = raw.rfind(" ", 0, left) + 1
+            token_end = raw.find(" ", right)
+            if token_end == -1:
+                token_end = len(raw)
+            token = remove_silent_word_characters(raw[token_start:token_end])
+            in_address = _is_address_token(token)
+        # A lone dot or a mark between digits may belong to a number.
+        # An opening quote still matters after a dash or sentence ending.
+        if (in_address or marks == "." or (raw[left - 1].isdigit() and raw[right].isdigit())
+                or not _ROW_OPENING_MARKS.isdisjoint(marks)
+                or ("--" not in marks and _ROW_END_PUNCTUATION.isdisjoint(marks))):
+            edges.add(edge)
+    return frozenset(edges)
+
+
+def _index_run_text(raw):
+    chars, offsets = _get_word_chars(raw)
+    return _index_region_tokens(raw), chars, offsets, _get_ambiguous_row_edges(raw, offsets)
+
+
+def _build_region_run(region_indices, raw_texts, *, index_text=_index_run_text):
+    """Build a searchable token/char run over ordered `region_indices`, or None if empty."""
+    parts = []
+    offsets = []
+    pos = 0
+    for r_idx in region_indices:
+        raw = raw_texts[r_idx]
+        if not raw:
+            continue
+        if parts:
+            pos += 1
+        parts.append(raw)
+        end = pos + len(raw)
+        offsets.append((pos, end, r_idx))
+        pos = end
+    if not offsets:
+        return None
+    run_raw = " ".join(parts)
+    if index_text is None:
+        chars, char_offsets = _get_word_chars(run_raw)
+        tokens, edges = None, frozenset()
+    else:
+        tokens, chars, char_offsets, edges = index_text(run_raw)
+    return _RegionRun(
+        offsets[0][2],
+        offsets[-1][2],
+        run_raw,
+        tokens,
+        chars,
+        char_offsets,
+        edges,
+        tuple(offsets),
+        tuple(item[2] for item in offsets),
+        tuple(item[1] for item in offsets),
+    )
+
+
+def _run_min_char(run, min_pos):
+    """-> minimum local character offset in `run` at or after global `min_pos`, or None."""
+    cur_r, cur_c = min_pos
+    idx = bisect.bisect_left(run.offset_regions, cur_r)
+    if idx >= len(run.offsets):
+        return None
+    base, end, r_idx = run.offsets[idx]
+    if r_idx == cur_r:
+        target = base + cur_c
+        if target < end:
+            return target
+        if idx + 1 < len(run.offsets):
+            return run.offsets[idx + 1][0]
+        return None
+    return base
+
+
+def _run_char_to_pos(run, char_at, *, is_end=False):
+    """Map a local character offset in `run.raw` back to `(region_idx, local_offset)`."""
+    idx = (
+        bisect.bisect_left(run.offset_ends, char_at)
+        if is_end
+        else bisect.bisect_right(run.offset_ends, char_at)
+    )
+    base, _end, r_idx = run.offsets[idx]
+    # A start on the space between two regions belongs to the next region.
+    return r_idx, max(0, char_at - base)
+
+
+def _find_earliest_token_span(tokens, needle, min_char):
+    positions = tokens.word_index.get(needle[0])
+    if positions:
+        k = len(needle)
+        lo = bisect.bisect_left(tokens.span_starts, min_char)
+        p_idx = bisect.bisect_left(positions, lo)
+        limit = len(tokens.words) - k
+        while p_idx < len(positions):
+            idx = positions[p_idx]
+            if idx > limit:
+                break
+            if tokens.words[idx:idx + k] == needle:
+                return tokens.spans[idx][0], tokens.spans[idx + k - 1][1]
+            p_idx += 1
+    return None
+
+
+def _find_earliest_run_match(run, needle, part, min_pos):
+    """-> earliest-ending `(start_pos, end_pos)` match in `run` with `start_pos >= min_pos`, or None."""
+    min_char = _run_min_char(run, min_pos)
+    if min_char is None:
+        return None
+    found = _find_earliest_token_span(run.tokens, needle, min_char)
+    best_start, best_end = found if found is not None else (None, None)
+    # A row can end at punctuation without a space (#2991).
+    if part:
+        raw = run.raw
+        at = raw.find(part, min_char)
+        while at >= 0:
+            end = at + len(part)
+            if best_end is not None and end >= best_end:
+                break
+            if ((not at or raw[at - 1] == " " or raw[at - 1] in _ROW_END_PUNCTUATION)
+                    and (end == len(raw) or raw[end] == " " or raw[end - 1] in _ROW_END_PUNCTUATION)):
+                best_start, best_end = at, end
+                break
+            at = raw.find(part, at + 1)
+    if best_end is None:
+        return None
+    return (
+        _run_char_to_pos(run, best_start, is_end=False),
+        _run_char_to_pos(run, best_end, is_end=True),
+    )
+
+
+def _make_region_check(regions):
+    """Share each row's evidence across occurrences, runs and both passes of this chunk."""
+    @lru_cache(maxsize=None)
+    def contains(text):
+        return _region_contains_entry(regions, text)
+
+    return contains
+
+
+def _matches_row_joins(run, start, end, words):
+    """Allow spaces around a dash only where it could also separate rows."""
+    source = run.raw[start:end]
+    if normalize_text(source) == words:
+        return True
+
+    def space_word_dash(match):
+        # Use the same edge as the row search, including inside a range or URL.
+        edge = bisect.bisect_left(run.word_char_offsets, start + match.start())
+        return match[0] if edge in run.ambiguous_edges else " "
+
+    return normalize_text(re.sub("[—–]", space_word_dash, source)) == words
+
+
+def _find_earliest_run_place(run, text, min_pos, *, contains=None):
+    """-> the first `(start_pos, end_pos)` in `run` at `>= min_pos` with the word characters of `text`, or None.
+
+    Only the edges have to fall between words. This finds a row after any joined
+    break (`Wait...go`, `Wait--go`, `(Wait.)go`), however the row spells its marks.
+    For a role match, also check the joins. Exempt rows and the diagnostic
+    walk only need the position.
+    """
+    needle, _ = _get_word_chars(text)
+    min_char = _run_min_char(run, min_pos)
+    if min_char is None or not needle:
+        return None
+    raw, offsets = run.raw, run.word_char_offsets
+    words = normalize_text(text) if contains is not None else None
+    at = run.word_chars.find(needle, bisect.bisect_left(offsets, min_char))
+    while at >= 0:
+        after = at + len(needle)
+        start, end = offsets[at], offsets[after - 1] + 1
+        ambiguous = at in run.ambiguous_edges or after in run.ambiguous_edges
+        if (not (start and _ROW_WORD_CHAR.match(raw[start - 1])) and not _ROW_WORD_CHAR.match(raw, end)
+                and (contains is None or ((not ambiguous or contains(text))
+                                          and _matches_row_joins(run, start, end, words)))):
+            return _run_char_to_pos(run, start, is_end=False), _run_char_to_pos(run, end, is_end=True)
+        at = run.word_chars.find(needle, at + 1)
+    return None
+
+
+def _find_earliest_match_in_runs(runs, item, min_pos, contains):
+    """-> earliest-ending `(start_pos, end_pos)` across disjoint ordered `runs` at `>= min_pos`."""
+    for run in runs:
+        if run.last_region < min_pos[0]:
+            continue
+        found = _find_earliest_run_match(run, item.needle, item.part, min_pos)
+        place = _find_earliest_run_place(run, item.part, min_pos, contains=contains)
+        if place is not None and (found is None or place[1] < found[1]):
+            found = place
+        if found is not None:
+            return found
+    return None
+
+
+def _make_run_matcher(runs, contains):
+    """Reuse a row's failed search at or beyond the position where it failed."""
+    missed_from = {}
+
+    def find(item, min_pos):
+        if item.part in missed_from and missed_from[item.part] <= min_pos:
+            return None
+        span = _find_earliest_match_in_runs(runs, item, min_pos, contains)
+        if span is None:
+            missed_from[item.part] = min_pos
+        return span
+
+    return find
+
+
+class _RoleMatchItem(NamedTuple):
+    number: int
+    text: str
+    needle: list
+    part: str
+    is_spoken: bool
+    enforced: bool
+    is_unadopted_single: bool
+
+
+def _match_quote_region_roles(source_text, source_regions, letter_ranges, items, outside, inside, narrator_outside):
+    """Match entry texts to ordered `source_regions` in monotonic token order (#3938).
+
+    Phase 1 runs an earliest-end greedy scan over role-compatible runs, which is
+    exact for existence of a non-overlapping monotonic alignment. When no valid
+    alignment exists, Phase 2 aligns entries by earliest monotonic text position
+    across both roles to pinpoint the misclassified or boundary-crossing rows.
+    """
+    letter_indices = _get_letter_region_indices(source_text, source_regions, letter_ranges)
+    in_speech = _make_region_check(inside)
+    placed_regions = []
+    for idx, region in _iter_single_quote_regions(source_text, source_regions, in_speech):
+        if region.get("source_label"):
+            # The analysis removes printed names from the text. Keep their
+            # positions so a label row cannot consume a later mention.
+            placed_regions.append(({"type": "LABEL", "text": region["source_label"]}, False))
+        placed_regions.append((region, idx in letter_indices and region["type"] == "SPOKEN"))
+    source_regions = [region for region, _is_letter in placed_regions]
+    letter_indices = {idx for idx, (_region, is_letter) in enumerate(placed_regions) if is_letter}
+    raw_texts = [" ".join(str(region.get("text") or "").split()) for region in source_regions]
+    # Identical lines share the read-only text index, never their positions.
+    index_text = lru_cache(maxsize=None)(_index_run_text)
+
+    def build_run(indices):
+        return _build_region_run(indices, raw_texts, index_text=index_text)
+
+    label_runs = [
+        run for idx, region in enumerate(source_regions)
+        if region.get("type") == "LABEL"
+        and (run := build_run((idx,))) is not None
+    ]
+    spoken_runs = [
+        run for idx, region in enumerate(source_regions)
+        if region.get("type") == "SPOKEN"
+        and (run := build_run((idx,))) is not None
+    ]
+    outside_runs = [
+        run for idx, region in enumerate(source_regions)
+        if region.get("type") == "NARRATOR"
+        and (run := build_run((idx,))) is not None
+    ]
+    if letter_ranges:
+        narrator_runs = []
+        group = []
+        for idx, region in enumerate(source_regions):
+            if region.get("type") == "NARRATOR" or idx in letter_indices:
+                group.append(idx)
+            elif group:
+                run = build_run(group)
+                if run is not None:
+                    narrator_runs.append(run)
+                group = []
+        if group:
+            run = build_run(group)
+            if run is not None:
+                narrator_runs.append(run)
+    else:
+        narrator_runs = outside_runs
+    # Exempt rows and diagnostics only use character positions across roles.
+    all_run = _build_region_run(range(len(source_regions)), raw_texts, index_text=None)
+    in_prose = _make_region_check(outside)
+    in_narration = _make_region_check(narrator_outside) if letter_ranges else in_prose
+
+    find_spoken = _make_run_matcher(spoken_runs, in_speech)
+    find_outside = _make_run_matcher(outside_runs, in_prose)
+    find_narrator = _make_run_matcher(narrator_runs, in_narration) if letter_ranges else find_outside
+    find_label = _make_run_matcher(label_runs, in_narration)
+
+    def find_expected(item, cur):
+        if item.is_spoken:
+            found = find_spoken(item, cur)
+            if item.is_unadopted_single:
+                alt = find_outside(item, cur)
+                if alt is not None and (found is None or alt[1] < found[1]):
+                    found = alt
+            return found
+        found = find_narrator(item, cur)
+        # Preserve the existing requirement for a label read as narration.
+        if label_runs and in_narration(item.part):
+            label = find_label(item, cur)
+            if label is not None and (found is None or label[1] < found[1]):
+                return label
+        return found
+
+    def advance_exempt(item, cur):
+        if not item.needle or all_run is None:
+            return cur
+        found = _find_earliest_run_place(all_run, item.text, cur)
+        return found[1] if found is not None else cur
+
+    cur = (0, 0)
+    all_matched = True
+    for item in items:
+        if not item.enforced:
+            cur = advance_exempt(item, cur)
+            continue
+        if not item.needle:
+            continue
+        found = find_expected(item, cur)
+        if found is not None:
+            cur = found[1]
+        elif item.is_unadopted_single:
+            continue
+        else:
+            all_matched = False
+            break
+    if all_matched:
+        return {}
+
+    role_findings = {}
+    cur = (0, 0)
+    for item in items:
+        if not item.enforced:
+            cur = advance_exempt(item, cur)
+            continue
+        if not item.needle:
+            continue
+        exp_span = find_expected(item, cur)
+        find_other = find_outside if item.is_spoken else find_spoken
+        in_other = in_prose if item.is_spoken else in_speech
+        oth_span = find_other(item, cur)
+        any_span = _find_earliest_run_place(all_run, item.text, cur) if all_run is not None else None
+        # A row that lost a quoted pause can also occur intact later. Report
+        # the earlier crossing and leave the later copy for its own row.
+        if any_span is not None and all(
+                span is None or any_span[1] < span[1] for span in (exp_span, oth_span)) and (exp_span or oth_span):
+            role_findings[item.number] = {
+                "code": "quote_region_misclassified",
+                "entry_number": item.number,
+                "message": "SPOKEN text must originate inside quotes and NARRATOR text outside quotes.",
+            }
+            cur = any_span[1]
+        elif exp_span is not None and (oth_span is None or exp_span[1] <= oth_span[1]):
+            cur = exp_span[1]
+        elif oth_span is not None:
+            role_findings[item.number] = {
+                "code": "quote_region_misclassified",
+                "entry_number": item.number,
+                "message": "SPOKEN text must originate inside quotes and NARRATOR text outside quotes.",
+            }
+            cur = oth_span[1]
+        elif item.is_unadopted_single:
+            continue
+        else:
+            if any_span is not None:
+                cur = any_span[1]
+            in_expected = in_speech if item.is_spoken else in_narration
+            if not in_expected(item.part) and in_other(item.part):
+                role_findings[item.number] = {
+                    "code": "quote_region_misclassified",
+                    "entry_number": item.number,
+                    "message": "SPOKEN text must originate inside quotes and NARRATOR text outside quotes.",
+                }
+            else:
+                role_findings[item.number] = {
+                    "code": "crosses_quote_boundary",
+                    "entry_number": item.number,
+                    "message": "Entry text crosses a dialogue quote boundary; split narration and spoken text.",
+                }
+    return role_findings
+
+
+def _is_local_dash_paste_candidate(source_text):
+    """True when a paste without saved analysis may hold #3067/#3069 dash or guillemet turns."""
+    return (("—" in source_text or "–" in source_text)
+            and ("«" in source_text or _has_strong_dash_line(source_text)
+                 and (any(mark in source_text for mark in QUOTE_MARKS)
+                      or any(mark in source_text for mark in _SINGLE_QUOTE_OPEN_CLOSE))))
+
+
+def _quote_region_findings(source_text, entries, quote_analysis=None,
+                           quoted_must_be_spoken=True,
+                           unquoted_must_be_narrator=True, *, model_system=False):
+    """Return (findings, quote_gate) with telemetry local to this validation.
+
+    NOT A FINDING - TELEMETRY. A narration-only chunk legitimately contains no
+    quotes and must still pass, so the skip cannot block. It is recorded in the
+    report as `quote_gate` instead, which is the difference between "checked
+    and clean" and "did not check".
+
+    THE EARLY RETURN USED TO BE SILENT. A source with no quote characters got
+    `[]`, which every caller reads as "no problems found" - indistinguishable
+    from a book that passed. This gate only understands paired quotes, but
+    `dialogue_spans` knows two other conventions a novel can use (a leading
+    em-dash, and a script-style `NAME:` label), and on such a book the gate
+    would quietly check nothing at all.
+
+    Measured 2026-08-20 over all 85 sources on this machine - the light
+    novels, the saved library and PDNC - every one uses paired quotes, so this
+    is latent rather than live. It is fixed anyway because a guard that
+    disables itself without saying so is the shape that has already cost this
+    project three separate measurements ([[Rule 8]]).
+    """
+    unverified_prefixes = None
+    unverified_ranges = []
+    if quote_analysis is None and _is_local_dash_paste_candidate(source_text):
+        # A paste without a saved analysis needs the same line boundaries.
+        local = analyze_outer_quote_regions(source_text, allow_open_end=True, auto_quote_roles=False)
+        if local.get("dash_quote_marks") or local.get("unverified_quote_ranges") or local.get("reply_ranges"):
+            quote_analysis = local
+    single_roles = (quote_analysis or {}).get("single_quote_roles")
+    if single_roles and (wrong := _get_single_role_findings(
+            source_text, entries, single_roles, quoted_must_be_spoken=quoted_must_be_spoken,
+            unquoted_must_be_narrator=unquoted_must_be_narrator)):
+        return wrong, "ran"
+    if quote_analysis and quote_analysis.get("unverified_dash"):
+        unverified_prefixes = (quote_analysis.get("unverified_dash_prefixes")
+                               or _dash_prefixes(source_text))
+        # The downgrade is per LINE, not per chunk: only the ambiguous line's
+        # unverified tail is unchecked, and every confident line in the same
+        # chunk keeps full region validation (#2390 review 3 finding 3).
+        unverified_ranges = _dash_ranges(source_text)
+        # A deferred turn with a quotation has its own reply range, without its reporting clause. A pause dash in
+        # another line of the chunk must not hand that clause back to the reply.
+        decided = get_range_reach((start, end) for start, end, _ in (quote_analysis or {}).get("reply_ranges", ()))
+        unverified_ranges = [(start, end) for start, end in unverified_ranges if decided(end) <= start]
+    # Keep the supplied depth and pairing evidence even when it has no regions.
+    if quote_analysis and quote_analysis.get("unverified_carried_ranges"):
+        quote_analysis = _get_carried_paragraph_reading(
+            source_text, quote_analysis, model_system=model_system and any(is_model_system_row(r, True) for r in entries))
+    range_analysis = quote_analysis
+    if quote_analysis and not quote_analysis.get("regions"):
+        quote_analysis = None
+    if not quote_analysis and unverified_prefixes is None and \
+            not any(char in source_text for char in _QUOTE_CHARS):
+        # Without analysis, protect the opening speech even when a known
+        # tag made the split confident. Leave the rest to the model.
+        unverified_prefixes = _dash_openings(source_text) or None
+        if unverified_prefixes is None:
+            try:
+                from dialogue_spans import detect_convention
+                convention = detect_convention(source_text)
+                if (convention == "dash_lines"
+                        and not _has_strong_dash_line(source_text)):
+                    # The gate only checks strong dashes. Preserve the
+                    # no-convention result for weak ASCII `--` (#2447).
+                    convention = None
+                if (convention in (None, "paired_quotes")
+                        and any(opener in source_text
+                                for opener in _SINGLE_QUOTE_OPEN_CLOSE)):
+                    # Nested guillemets can establish a paired-quote
+                    # convention inside an outer single-quoted speech.
+                    single_analysis = analyze_outer_quote_regions(source_text)
+                    if (single_analysis.get("adopted_single_quote_spans")
+                            or single_analysis.get("unresolved_single_boundary")
+                            or (single_analysis.get("uncertain_single_quoted_speech")
+                                and single_analysis.get("regions"))):
+                        quote_analysis = single_analysis
+            except Exception as exc:                        # noqa: BLE001
+                return [], "skipped:error:" + type(exc).__name__
+            if not quote_analysis:
+                return [], "skipped:" + (convention or "none_detected")
+    findings = []
+    if unverified_prefixes is not None:
+        # Only the text before the first interior break is unambiguous; the
+        # model owns the rest of an unverified line (#2329 finding 5). A model
+        # may split that opening speech into consecutive SPOKEN entries, so the
+        # prefix passes when its words lie in order across them (#2390 review 2).
+        for prefix in unverified_prefixes:
+            if not prefix or any(_region_contains_entry([group], prefix)
+                                 for group in _contiguous_spoken_groups(entries, model_system)):
+                continue
+            entry_number = next(
+                (number for number, entry in enumerate(entries, 1)
+                 if isinstance(entry, dict)
+                 and _region_contains_entry([str(entry.get("text") or "")],
+                                            prefix)), 1)
+            findings.append({
+                "code": "quote_region_misclassified", "entry_number": entry_number,
+                "rule": "unverified_dash_speech",
+                "message": "The opening speech of a dash line must be SPOKEN."})
+    if not quote_analysis:
+        if unverified_prefixes is not None:
+            return findings, "ran"
+        source_analysis, outside, inside = _split_quote_regions(source_text)
+        adopted_spans = None
+    else:
+        source_regions = quote_analysis["regions"]
+        outside = [entry["text"] for entry in source_regions
+                   if entry["type"] == "NARRATOR"]
+        inside = [entry["text"] for entry in source_regions
+                  if entry["type"] == "SPOKEN"]
+        adopted_spans = quote_analysis.get("adopted_single_quote_spans")
+        source_analysis = quote_analysis
+    enforce_both = quoted_must_be_spoken and unquoted_must_be_narrator
+    if enforce_both and source_analysis.get("unresolved_single_boundary"):
+        return [{"code": "mixed_quote_region", "entry_number": 1, "rule": "unresolved_single_boundary",
+                 "message": "The source does not establish where the single-quoted speech ends."}], "ran"
+    if source_analysis.get("exact_displayed_object"):
+        if _matches_displayed_object_entries(source_text, entries, model_system=model_system):
+            return [], "ran"
+        if enforce_both:
+            return [{"code": "quote_region_misclassified", "entry_number": 1, "rule": "displayed_object",
+                     "message": "Keep the displayed quotation in the attribution following the speech."}], "ran"
+    if source_analysis.get("exact_sibling_regions") and enforce_both:
+        if _matches_region_partition(source_analysis["regions"], entries, model_system=model_system):
+            return [], "ran"
+        return [{"code": "quote_region_misclassified", "entry_number": 1, "rule": "sibling_regions",
+                 "message": "Preserve the text and roles of the separate quoted speeches."}], "ran"
+    if adopted_spans is None:
+        # The spans the analyzer actually adopted (Rule 15): a span it could
+        # not open is not speech, so its marks are not content either.
+        adopted_spans = source_analysis.get("adopted_single_quote_spans", [])
+    if (adopted_spans and enforce_both
+            and _matches_nested_narration_reading(source_text, entries, adopted_spans)):
+        return findings, "ran"
+    # Complete single-quoted speeches the analysis did not adopt (#2331
+    # review 2). Only a targeted chunk reports them.
+    unadopted_spans = source_analysis.get("unadopted_single_quote_spans") or []
+    # In a targeted chunk the adopted span's single-quote delimiters are real
+    # delimiters. A row that keeps only the nested pair as SPOKEN and puts the
+    # span's own words in NARRATOR is inside out (#2331 review 4 finding 3).
+    nested_pair_only = (_nested_pair_only_entries(
+        entries, adopted_spans, source_text) if adopted_spans else set())
+    # Only the supplied analysis knows the run's Auto policy. The fallback
+    # walk cannot grant Auto exemptions to a legacy paste (#2993).
+    # A narrated row can begin above the dash of such a turn. A spoken one cannot.
+    quote_ranges = source_analysis.get("unverified_quote_ranges", ())
+    if range_analysis:
+        unverified_ranges = [*unverified_ranges, *range_analysis.get("unverified_carried_ranges", ()),
+                             *((start, stop) for start, stop, *_ in (*range_analysis.get("single_speeches", ()),
+                                                                     *range_analysis.get("open_single_ranges", ())))]
+    speech_starts = {word.start() for start, end, _ in (range_analysis or {}).get("single_speeches", ())
+                     for word in _ROW_PLACEMENT_WORDS.finditer(source_text, start, end)}
+    # A remark can interrupt a speech in guillemets, and a quotation with a stop
+    # inside that opens a deferred dash turn cannot become narration.
+    reply_ranges = source_analysis.get("reply_ranges", ())
+    for start, end, speech_first in reply_ranges:
+        if speech_first and 0 <= start < end <= len(source_text):
+            word = _ROW_PLACEMENT_WORDS.search(source_text, start, end)
+            if word:
+                speech_starts.add(word.start())
+    if range_analysis and range_analysis.get("auto_quote_unpaired_ranges"):
+        stretches = range_analysis["auto_quote_unpaired_ranges"]
+        unverified_ranges = [*unverified_ranges, *stretches]
+        for (first, stop), (second, end) in zip(stretches, stretches[1:], strict=False):
+            if (stop == second and source_text[first] == source_text[second] == "“"
+                    and _is_paragraph_continuation_opener(source_text, second)):
+                for start, limit in ((first, stop), (second, end)):
+                    word = _ROW_PLACEMENT_WORDS.search(source_text, start, limit)
+                    # A misprinted closer at the end of a paragraph cannot
+                    # establish speech in the next plain paragraph (#2901).
+                    if word and not _BLANK_LINE.search(source_text, start, word.start()):
+                        speech_starts.add(word.start())
+    if range_analysis and range_analysis.get("unverified_quote_split") and range_analysis.get("unverified_carried_ranges") and not range_analysis.get("auto_quote_unpaired_ranges"):
+        paired_marks = {start for start, _end, _conts in range_analysis.get("outer_quote_pairs", ())}
+        paired_marks.update(range_analysis.get("outer_quote_closers", ()))
+        for carried_start, _carried_end in range_analysis["unverified_carried_ranges"]:
+            if carried_start <= 0:
+                continue
+            para_end = carried_start
+            while para_end > 0 and source_text[para_end - 1] in "\r\n \t":
+                para_end -= 1
+            blank = None
+            for match in _BLANK_LINE.finditer(source_text, 0, para_end):
+                blank = match
+            para_start = blank.end() if blank else 0
+            for rev_open, unclosed_open in (("»", "«"), ("«", "»")):
+                rev_pos = source_text.find(rev_open, para_start, para_end)
+                while rev_pos != -1 and rev_pos in paired_marks:
+                    rev_pos = source_text.find(rev_open, rev_pos + 1, para_end)
+                if rev_pos == -1:
+                    continue
+                unclosed_pos = source_text.find(unclosed_open, rev_pos + 1, para_end)
+                while unclosed_pos != -1 and unclosed_pos in paired_marks:
+                    unclosed_pos = source_text.find(unclosed_open, unclosed_pos + 1, para_end)
+                if unclosed_pos != -1:
+                    unverified_ranges = [*unverified_ranges, (rev_pos, carried_start)]
+                    break
+    letter_ranges = (
+        _get_reopened_letter_ranges(source_text) if quoted_must_be_spoken else []
+    )
+    if letter_ranges:
+        unverified_ranges = [*unverified_ranges, *letter_ranges]
+    unverified_numbers = (_get_unverified_entry_numbers(source_text, entries, unverified_ranges,
+                                                         speech_starts=speech_starts, narrated_ranges=quote_ranges,
+                                                         spoken_ranges=[span[:2] for span in reply_ranges])
+                          if unverified_ranges or quote_ranges or reply_ranges else set())
+    german_inches = {_number_mark_token(source_text, at)
+                     for at in source_analysis.get("carried_german_inches", _classify_german_high_marks(source_text)[2])}
+    content_ranges = [(start, end) for _, start, end, _ in adopted_spans]
+    content_ranges.extend(source_analysis.get("quoted_term_ranges", ()))
+    for start in source_analysis.get("html_lines", ()):
+        end = source_text.find("\n", start)
+        content_ranges.append((start, len(source_text) if end < 0 else end))
+    spoken_ranges = content_ranges
+    narrator_ranges = [*content_ranges, *letter_ranges] if letter_ranges else content_ranges
+    narrator_outside = (
+        [*outside, *_get_narrator_outside_with_letters(source_text, source_analysis["regions"], letter_ranges)]
+        if letter_ranges else outside
+    )
+    dash_marks = set(source_analysis.get("dash_quote_marks", ()))
+    inner_terms = source_analysis.get("inner_quote_terms")
+    if inner_terms and _matches_region_partition(source_analysis["regions"], entries, model_system=model_system):
+        # An identical term elsewhere may carry real outer delimiters.
+        # The partition vouches only for the marks, never for other roles.
+        spoken_ranges = [*content_ranges, *inner_terms]
+    cursor = 0
+    role_items = []
+    pre_findings = {}
+    for number, entry in enumerate(entries, 1):
+        if not isinstance(entry, dict):
+            continue
+        text = str(entry.get("text") or "")
+        placed = _place_row(source_text, text, cursor) if spoken_ranges or dash_marks else None
+        if placed:
+            cursor = placed[1]
+        entry_type = entry.get("type")
+        is_spoken = entry_type == "SPOKEN"
+        needle = normalize_text(text).split()
+        part = " ".join(text.split())
+        if is_model_system_row(entry, model_system):
+            role_items.append(_RoleMatchItem(number, text, needle, part, is_spoken, False, False))
+            continue
+        enforce_entry = (quoted_must_be_spoken if entry_type == "NARRATOR"
+                         else unquoted_must_be_narrator)
+        if not enforce_entry or number in unverified_numbers:
+            role_items.append(_RoleMatchItem(number, text, needle, part, is_spoken, False, False))
+            continue
+        if number in nested_pair_only:
+            pre_findings[number] = {
+                "code": "quote_region_misclassified", "entry_number": number,
+                "rule": "nested_pair_only",
+                "message": "SPOKEN text is only the phrase quoted inside single-quoted speech; the surrounding words are the speech.",
+            }
+            role_items.append(_RoleMatchItem(number, text, needle, part, is_spoken, False, False))
+            continue
+        expected = inside if is_spoken else narrator_outside
+        other = outside if is_spoken else inside
+        ranges = spoken_ranges if is_spoken else narrator_ranges
+        allowed = _get_allowed_nested_quote_positions(text, ranges, source_text, placed[0] if placed else None)
+        if dash_marks and placed and source_text.startswith(text, placed[0]):
+            allowed.update(i for i, char in enumerate(text) if char in _QUOTE_CHARS and placed[0] + i in dash_marks)
+        if _has_quote_delimiter(text, expected + other, allowed, german_inches):
+            pre_findings[number] = {
+                "code": "mixed_quote_region", "entry_number": number,
+                "message": "An entry combines quote delimiters with narration or dialogue; split at the quote boundary.",
+            }
+            role_items.append(_RoleMatchItem(number, text, needle, part, is_spoken, False, False))
+            continue
+        is_unadopted = bool(
+            is_spoken and adopted_spans and unadopted_spans
+            and _matches_unadopted_single_quote_span(text, unadopted_spans, source_text)
+        )
+        role_items.append(_RoleMatchItem(number, text, needle, part, is_spoken, True, is_unadopted))
+    role_findings = (
+        _match_quote_region_roles(
+            source_text, source_analysis["regions"], letter_ranges, role_items,
+            outside, inside, narrator_outside,
+        )
+        if any(item.enforced for item in role_items)
+        else {}
+    )
+    for item in role_items:
+        finding = pre_findings.get(item.number) or role_findings.get(item.number)
+        if finding is not None:
+            findings.append(finding)
+    return findings, "ran"
+
+
+def _place_row(source_text, text, start=0):
+    """-> (offset, end) of `_find_row_offset`'s placement, or None."""
+    for candidate in (text.strip(), text.strip().strip("".join(_QUOTE_CHARS)).strip()):
+        if candidate:
+            offset = source_text.find(candidate, start)
+            if offset != -1:
+                return offset, offset + len(candidate)
+    words = _ROW_WORDS.findall(text)[:6]
+    for count in range(len(words), 1, -1):
+        match = re.compile(r"(?<!\w)" + r"\W+".join(map(re.escape, words[:count]))).search(source_text, start)
+        if match:
+            return match.start(), match.end()
+    return None
+
+
+_ROW_WORDS = lazy_compile(r"\w+(?:['’-]\w+)*")

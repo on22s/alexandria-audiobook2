@@ -11,6 +11,7 @@ import pass_quality as pq
 import three_pass_generate as tp
 from generate_script import LLMGenParams
 import ruijerd_script_recovery_admission
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -353,7 +354,7 @@ class HintShapeTests(unittest.TestCase):
             rows = [{"type": "NARRATOR", "text": text.split("\n\n")[0]}] + TAIL_CORRECT
             with self.subTest(middle):
                 self.assertTrue(validate(text, rows)["passed"])
-                with patch.object(pq, "_is_auto_quoted_noun_modifier", return_value=False):
+                with patch_family(PASS_QUALITY_FAMILY, "_is_auto_quoted_noun_modifier", return_value=False):
                     self.assertEqual(hint, validate(text, rows)["passed"])
 
     def assert_hints(self, cases):

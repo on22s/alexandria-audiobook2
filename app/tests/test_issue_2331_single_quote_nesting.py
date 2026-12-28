@@ -136,6 +136,8 @@ try:  # Importable on the pre-fix tree, so the differential digest can be checke
 except ImportError:  # pragma: no cover - only on origin/main before #2331
     get_single_quoted_speech_spans = None
 import pass_quality as pq
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 from dialogue_spans import PAIRED
 import three_pass_generate as tp
 
@@ -1084,7 +1086,7 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     return self.pattern.search(text, pos)
                 return self.pattern.search(text, pos, endpos)
 
-        with mock.patch.object(pq, "_BLANK_LINE", Spy(pq._BLANK_LINE)):
+        with patch_family(PASS_QUALITY_FAMILY, "_BLANK_LINE", Spy(pq._BLANK_LINE)):
             spans = get_single_quoted_speech_spans("\u2018a " * 2000)
         self.assertEqual([], spans)
         self.assertLess(len(searched), 50,
@@ -1228,7 +1230,7 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     return self.pattern.search(text, pos)
                 return self.pattern.search(text, pos, endpos)
 
-        with mock.patch.object(pq, "_BLANK_LINE", Spy(pq._BLANK_LINE)):
+        with patch_family(PASS_QUALITY_FAMILY, "_BLANK_LINE", Spy(pq._BLANK_LINE)):
             spans = get_single_quoted_speech_spans(chunk)
         self.assertTrue(spans)
         self.assertTrue(bounded)

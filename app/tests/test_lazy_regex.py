@@ -26,6 +26,7 @@ import linia_token_windows
 import luke_group_labels
 import pass_quality
 from tests import hypothesis_profile  # noqa: F401  (registers the profile)
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app"
@@ -208,6 +209,7 @@ class LazyRegexTests(unittest.TestCase):
         self.assertTrue(_is_compiled(p4))
 
     def test_g1_compile_all_verifies_deferred_modules_and_metadata(self):
+        roxy_unique: set[int] = set()
         for mod, expected_min in (
             (aisha_quote_conventions, 20),
             (aisha_dash_dialogue, 35),
@@ -215,19 +217,22 @@ class LazyRegexTests(unittest.TestCase):
             (linia_sentence_boundaries, 60),
             (linia_token_windows, 1),
             (luke_group_labels, 35),
-            (pass_quality, 600),
+            *((family_mod, 1) for family_mod in PASS_QUALITY_FAMILY),
         ):
             with self.subTest(module=mod.__name__):
                 patterns = _collect_lazy_patterns(mod)
                 self.assertGreaterEqual(len(patterns), expected_min)
                 compiled = lazy_regex.compile_all(mod)
                 self.assertEqual(len(patterns), compiled)
+                if mod in PASS_QUALITY_FAMILY:
+                    roxy_unique.update(id(pat) for pat in patterns)
                 for pat in patterns:
                     self.assertTrue(_is_compiled(pat), repr(pat))
                     eager = re.compile(pat.pattern, pat._flags)
                     self.assertEqual(eager.flags, pat.flags)
                     self.assertEqual(eager.groups, pat.groups)
                     self.assertEqual(dict(eager.groupindex), dict(pat.groupindex))
+        self.assertGreaterEqual(len(roxy_unique), 600)
 
         # Keep _TITLE_FRAME_STARTS flags in sync with its four source frames.
         frames = (
@@ -274,9 +279,11 @@ class LazyRegexTests(unittest.TestCase):
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
         env.pop("PYTHONPATH", None)
         env.pop("PYTHONOPTIMIZE", None)
-        probe = """
-import json, types
-import app, aisha_dash_dialogue, aisha_quote_conventions, dialogue_spans, lazy_regex, linia_sentence_boundaries, linia_token_windows, luke_group_labels, pass_quality
+        roxy_names = [mod.__name__ for mod in PASS_QUALITY_FAMILY]
+        probe = f"""
+import importlib, json, types
+import app, aisha_dash_dialogue, aisha_quote_conventions, dialogue_spans, lazy_regex, linia_sentence_boundaries, linia_token_windows, luke_group_labels
+pq_family = [importlib.import_module(name) for name in {roxy_names!r}]
 
 def find_lazy(mod):
     found, seen, stack = [], set(), [mod]
@@ -301,13 +308,17 @@ def find_lazy(mod):
             stack.extend(cur)
     return found
 
-stats = {}
-for mod in (aisha_quote_conventions, aisha_dash_dialogue, dialogue_spans, linia_sentence_boundaries, linia_token_windows, luke_group_labels, pass_quality):
+stats = {{}}
+pq_unique = set()
+for mod in (aisha_quote_conventions, aisha_dash_dialogue, dialogue_spans, linia_sentence_boundaries, linia_token_windows, luke_group_labels, *pq_family):
     pats = find_lazy(mod)
-    stats[mod.__name__] = {
+    if mod.__name__ in {roxy_names!r}:
+        pq_unique.update(id(p) for p in pats)
+    stats[mod.__name__] = {{
         'total': len(pats),
         'compiled': sum('search' in p.__dict__ for p in pats),
-    }
+    }}
+stats['_pass_quality_family_unique'] = len(pq_unique)
 print(json.dumps(stats))
 """
         done = subprocess.run(
@@ -329,11 +340,12 @@ print(json.dumps(stats))
             ("linia_sentence_boundaries", 60),
             ("linia_token_windows", 1),
             ("luke_group_labels", 35),
-            ("pass_quality", 600),
+            *((family_name, 1) for family_name in roxy_names),
         ):
             with self.subTest(module=name):
                 self.assertGreaterEqual(stats[name]["total"], expected_min)
                 self.assertEqual(0, stats[name]["compiled"])
+        self.assertGreaterEqual(stats["_pass_quality_family_unique"], 600)
 
     def test_fresh_no_site_import_stays_lazy_and_reloads_cleanly(self):
         env = dict(os.environ, PYTHONIOENCODING="utf-8")

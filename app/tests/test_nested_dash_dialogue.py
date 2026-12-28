@@ -13,6 +13,8 @@ import generate_script as gs
 import pass_quality as pq
 import three_pass_generate as tp
 from tests import hypothesis_profile  # noqa: F401
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 from tests.test_issue_3938_monotonic_role_match import _auto_params, _llm_params, _stub_client
 from tests.test_text_check_growth import count_reads
 
@@ -3154,7 +3156,7 @@ class ContextualDashResumeTests(unittest.TestCase):
         chunks = ["—“Go!” Tom said."] * 24
         params = _auto_params()
         rows = _rows(("S", "Go!"), ("N", "Tom said.")) * 23 + _rows(("N", "Go!"), ("S", "Tom said."))
-        with mock.patch.object(pq, "get_segment_chunk_quality", wraps=pq.get_segment_chunk_quality) as gate:
+        with patch_family(PASS_QUALITY_FAMILY, "get_segment_chunk_quality", wraps=pq.get_segment_chunk_quality) as gate:
             self.assertFalse(pq.is_completed_prefix_matching(
                 rows, chunks, len(chunks), auto_quote_roles=tp.get_segment_auto_quote_policy(params),
                 segment_controls=params, quote_resolutions=tp.get_step1_quote_resolutions(chunks, params),

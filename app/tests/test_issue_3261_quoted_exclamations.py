@@ -9,6 +9,7 @@ from hypothesis import example, given, strategies as st
 import pass_quality as pq
 from quotation_style import get_book_style
 from tests import hypothesis_profile  # noqa: F401 - install the shared test profile
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
 from tests.test_issue_2928_comma_quotes import get_client
 import three_pass_generate as tp
 
@@ -535,7 +536,7 @@ class QuotedExclamationTests(unittest.TestCase):
 
     def test_older_auto_policies_keep_their_reading(self):
         policies = sorted({
-            value for name, value in vars(pq).items()
+            value for mod in PASS_QUALITY_FAMILY for name, value in vars(mod).items()
             if name.endswith("_AUTO_QUOTE_ROLES") and isinstance(value, str)
         })
         self.assertGreaterEqual(len(policies), 26)

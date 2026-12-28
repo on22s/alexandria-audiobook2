@@ -11,6 +11,7 @@ import quotation_style as qs
 import three_pass_generate as worker
 from generate_script import LLMGenParams
 from tests import hypothesis_profile  # noqa: F401 - use the bounded CI profile
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
 from tests.test_issue_2928_comma_quotes import get_client
 from tests.test_issue_3784_long_single_quotes import read_rows
 from tests.test_quote_role_parse_gate import CARD, HEARD, UNPARSED
@@ -33,7 +34,7 @@ RESTART = f"“Come,” {MIDDLE} "
 STOP = "‘Stop!’ Bob said."
 SIGN = "The sign read ‘Closed’."
 MODES = ("auto", "llm", "lexical", "quotes")
-POLICIES = sorted({value for name, value in vars(pq).items()
+POLICIES = sorted({value for mod in PASS_QUALITY_FAMILY for name, value in vars(mod).items()
                    if name.endswith("_AUTO_QUOTE_ROLES") and isinstance(value, str)})
 # A single-quoted part, its rows, and whether its marks or its tag settle it.
 SINGLE_PARTS = (

@@ -2,7 +2,6 @@
 
 import json
 import unittest
-from unittest.mock import patch
 
 import bracket_roles
 import pass_quality as pq
@@ -10,6 +9,7 @@ import three_pass_generate as worker
 from tests.test_issue_3250_3098_step1_recovery import (
     CHUNK1_QUOTED, PARA_A, PARA_B, _Step1CancelHarness, _drop_comma, _exact_regions, _refusal_fields,
 )
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -522,7 +522,7 @@ class RecoveryBoundaryTests(unittest.TestCase):
         analyses = [dict(analysis, checkpoint_regions=regions)]
         self.assertTrue(analysis["auto_quote_pauses"])
         wrong = [dict(type="NARRATOR", text="Missing.")]
-        with patch.object(pq, "_are_legacy_region_roles_matching",
+        with patch_family(PASS_QUALITY_FAMILY, "_are_legacy_region_roles_matching",
                           wraps=pq._are_legacy_region_roles_matching) as walk:
             self.assertIsNone(pq._get_exact_chunk_end(wrong, 0, chunk, analysis, segmentation="auto"))
             self.assertIsNone(pq._check_legacy_range(wrong, 0, None, [chunk], analyses))
@@ -542,14 +542,14 @@ class RecoveryBoundaryTests(unittest.TestCase):
         # infer a cross-chunk continuation from a standalone string.
         for start, end in ((-1, 17), (9, len(text)), (9, 9), (17, 9), (9, len(text) + 1)):
             analysis = dict(regions=[], auto_quote_spans=[(start, end, "SPOKEN")])
-            with self.subTest(start=start, end=end), patch.object(pq, "analyze_outer_quote_regions",
+            with self.subTest(start=start, end=end), patch_family(PASS_QUALITY_FAMILY, "analyze_outer_quote_regions",
                                                                  return_value=analysis):
                 self.assertEqual([], pq.split_outer_quote_regions(text))
         for extra, result in (({}, expected), (dict(auto_quote_unverified=True), []),
                               (dict(auto_quote_defaults=[span]), []),
                               (dict(regions=[dict(type="NARRATOR", text=text)]), [dict(type="NARRATOR", text=text)])):
             analysis = {"regions": [], "auto_quote_spans": [span], **extra}
-            with self.subTest(extra=extra), patch.object(pq, "analyze_outer_quote_regions", return_value=analysis):
+            with self.subTest(extra=extra), patch_family(PASS_QUALITY_FAMILY, "analyze_outer_quote_regions", return_value=analysis):
                 self.assertEqual(result, pq.split_outer_quote_regions(text))
 
     def test_lexical_and_carried_roles_use_the_saved_mode_and_depth(self):
@@ -887,8 +887,8 @@ class RecoveryBoundaryTests(unittest.TestCase):
                                        (json.loads('"quotes"'), True, True), ("auto", False, False)):
             options = dict(model_system=enabled, auto_quote_roles=not enabled, segment_controls=dict(segmentation=mode),
                            quote_resolutions=[pq.QUOTE_FORCED if settled else None])
-            with self.subTest(mode=mode, enabled=enabled), patch.object(
-                    pq, "get_system_quote_analysis", wraps=pq.get_system_quote_analysis) as mask:
+            with self.subTest(mode=mode, enabled=enabled), patch_family(
+                    PASS_QUALITY_FAMILY, "get_system_quote_analysis", wraps=pq.get_system_quote_analysis) as mask:
                 result = pq.is_completed_prefix_matching([row], [text], 1, **options)
                 self.assertEqual(not settled, result)
                 self.assertEqual(enabled and not settled, mask.called)
@@ -908,7 +908,7 @@ class RecoveryBoundaryTests(unittest.TestCase):
         changed = _flip(pq.split_outer_quote_regions(chunk), 0)
         self.assertFalse(pq.is_completed_prefix_matching(changed, [chunk], 1, quote_resolutions=[None]))
         self.assertFalse(pq._matches_exact_completed_prefix(changed, [chunk], 1))
-        with patch.object(pq, "split_outer_quote_regions", wraps=pq.split_outer_quote_regions) as split:
+        with patch_family(PASS_QUALITY_FAMILY, "split_outer_quote_regions", wraps=pq.split_outer_quote_regions) as split:
             for text in ("She paused.", "‘He said “go” now,’ she said."):
                 rows = pq.analyze_outer_quote_regions(text)["regions"] or [dict(type="NARRATOR", text=text)]
                 self.assertTrue(pq.is_completed_prefix_matching(rows, [text], 1))
@@ -923,15 +923,15 @@ class RecoveryBoundaryTests(unittest.TestCase):
         text = "“Go!” she said."
         rows = pq.split_outer_quote_regions(text)
         roles = bracket_roles.get_bracket_roles({"square": "speech"})
-        with patch.object(pq, "iter_chunk_quote_analyses", wraps=pq.iter_chunk_quote_analyses) as reader, \
-                patch.object(pq, "_get_checkpoint_regions", wraps=pq._get_checkpoint_regions) as regions:
+        with patch_family(PASS_QUALITY_FAMILY, "iter_chunk_quote_analyses", wraps=pq.iter_chunk_quote_analyses) as reader, \
+                patch_family(PASS_QUALITY_FAMILY, "_get_checkpoint_regions", wraps=pq._get_checkpoint_regions) as regions:
             self.assertTrue(pq.is_completed_prefix_matching(rows, [text], 1, bracket_roles=roles,
                                                            segment_controls={}, quote_resolutions=[pq.QUOTE_PRESEGMENTED]))
             self.assertEqual(roles, reader.call_args.kwargs["bracket_roles"])
             self.assertEqual("auto", regions.call_args.args[2])
         for counts in (None, [2, 2]):
-            with self.subTest(counts=counts), patch.object(
-                    pq, "_get_exact_chunk_end", wraps=pq._get_exact_chunk_end) as read:
+            with self.subTest(counts=counts), patch_family(
+                    PASS_QUALITY_FAMILY, "_get_exact_chunk_end", wraps=pq._get_exact_chunk_end) as read:
                 self.assertTrue(pq._matches_accepted_completed_prefix(
                     rows * 2, [text] * 2, 2, auto_quote_roles=True, model_system=True,
                     quote_resolutions=[pq.QUOTE_PRESEGMENTED] * 2, resolutions=[pq.QUOTE_PRESEGMENTED] * 2,

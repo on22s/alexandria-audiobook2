@@ -12,9 +12,10 @@ import pass_quality
 import three_pass_generate as worker
 from generate_script import LLMGenParams
 from routers import script
+from tests.pass_quality_family import PASS_QUALITY_FAMILY
+from tests.refactor_patch_helpers import patch_family
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads, _prompt_batch
 from tests.test_support import HANG_SECONDS
-from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 from tests.three_pass_family import THREE_PASS_FAMILY
 
@@ -72,7 +73,7 @@ class AutoQuoteRoleTests(unittest.TestCase):
         self.assertEqual(["quote_region_misclassified"], [f["code"] for f in pq.validate_segment_quality(
             SOURCE, wrong, analysis, auto_quote_roles=True)["findings"]])
         with patch_family(THREE_PASS_FAMILY, "get_auto_quote_gate_policy", return_value=False), \
-                patch.object(pq, "get_auto_quote_gate_policy", return_value=False):
+                patch_family(PASS_QUALITY_FAMILY, "get_auto_quote_gate_policy", return_value=False):
             self.assertEqual("segment_gate_passed", worker.quote_regions_decision(
                 "auto", SOURCE, analysis, auto_quote_roles=True, with_reason=True)[2])
             self.assertIs(False, worker.get_segment_auto_quote_policy(params))
@@ -938,7 +939,7 @@ class AutoQuoteRoleTests(unittest.TestCase):
         self.assertEqual([source], worker.get_three_pass_planning_entries(
             source, dict(settings, relocate_source_cuts=True), params)[2])
         calls = []
-        with patch.object(pass_quality, "_iter_single_quote_regions", reading):
+        with patch_family(PASS_QUALITY_FAMILY, "_iter_single_quote_regions", reading):
             self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=("attribute",), calls=calls),
                                                policy="fail"))
         self.assertNotIn("segment", calls)

@@ -10,6 +10,7 @@ and marked "THE PRIEST" wrong for gold "A PRIEST".
 import unittest
 
 import pass_quality
+import roxy_alias_identity
 import sylphiette_cast_context
 import three_pass_generate
 from pass_quality import (NAME_ATTESTATION_UNATTESTED,
@@ -180,6 +181,7 @@ class BackgroundSpeakingArmGateTest(unittest.TestCase):
 
     def setUp(self):
         self._verdicts = (pass_quality.get_name_attestation_verdict,
+                          roxy_alias_identity.get_name_attestation_verdict,
                           three_pass_generate.get_name_attestation_verdict,
                           sylphiette_cast_context.get_name_attestation_verdict)
         self._admits = ab.is_described_in_source
@@ -187,12 +189,14 @@ class BackgroundSpeakingArmGateTest(unittest.TestCase):
 
     def _restore(self):
         (pass_quality.get_name_attestation_verdict,
+         roxy_alias_identity.get_name_attestation_verdict,
          three_pass_generate.get_name_attestation_verdict,
          sylphiette_cast_context.get_name_attestation_verdict) = self._verdicts
         ab.is_described_in_source = self._admits
 
     def _assert_control_rejects(self):
         frozen = [{"type": "SPOKEN", "text": "Hello."}]
+        self.assertFalse(pass_quality.is_attested_name("GHOST", self.SOURCE))
         self.assertEqual([], three_pass_generate.build_roster(
             [{"speaker": "GHOST"}], self.SOURCE))
         self.assertEqual([], three_pass_generate.attested_new_speakers(
@@ -206,6 +210,7 @@ class BackgroundSpeakingArmGateTest(unittest.TestCase):
         ab.is_described_in_source = lambda name, source: name == "GHOST"
         ab.install_arm("admit_descriptive")
         frozen = [{"type": "SPOKEN", "text": "Hello."}]
+        self.assertTrue(pass_quality.is_attested_name("GHOST", self.SOURCE))
         self.assertEqual(["GHOST"], three_pass_generate.build_roster(
             [{"speaker": "GHOST"}], self.SOURCE))
         self.assertEqual(["GHOST"], three_pass_generate.attested_new_speakers(
