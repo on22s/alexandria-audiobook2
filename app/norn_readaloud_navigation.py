@@ -960,6 +960,37 @@ def _prepare_fallback_toc_list(toc):
     return ordered
 
 
+def get_serialized_xml(root):
+    """Return exactly ``ET.tostring(root, encoding="unicode")`` at any depth (#4238).
+
+    ElementTree calls itself for each level, so a page with 1,000 nested
+    elements raised ``RecursionError``. ``root`` is a parsed page: it holds
+    elements only, no comments or processing instructions.
+    """
+    qnames, namespaces = ET._namespaces(root)
+    declarations = ''.join(
+        f' xmlns{":" + prefix if prefix else ""}="{ET._escape_attrib(uri)}"'
+        for uri, prefix in sorted(namespaces.items(), key=lambda item: item[1]))
+    parts = []
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, str):
+            parts.append(node)
+            continue
+        tag = qnames[node.tag]
+        parts.append(f'<{tag}{declarations if node is root else ""}')
+        parts.extend(f' {qnames[key]}="{ET._escape_attrib(value)}"' for key, value in node.items())
+        tail = ET._escape_cdata(node.tail) if node.tail else ''
+        if node.text or len(node):
+            parts.append('>' + ET._escape_cdata(node.text or ''))
+            pending.append(f'</{tag}>{tail}')
+            pending.extend(reversed(node))
+        else:
+            parts.append(' />' + tail)
+    return ''.join(parts)
+
+
 def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names=None,
                                 fallback_chapters=()):
     """Repair paths, keep usable groups and drop links to missing files."""
@@ -1078,5 +1109,5 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names
         return nav_bytes
     ET.register_namespace('', XHTML_NS)
     ET.register_namespace('epub', OPS_NS)
-    nav_xml = ET.tostring(root, encoding="unicode")
+    nav_xml = get_serialized_xml(root)
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + nav_xml).encode("utf-8")

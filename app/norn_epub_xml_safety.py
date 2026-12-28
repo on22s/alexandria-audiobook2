@@ -9,7 +9,6 @@ import math
 import os
 import re
 import stat
-import sys
 import zipfile
 import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
@@ -70,7 +69,6 @@ _XML_ATTLIST_FREE_NAME_BYTES = 16
 # One name letter for each byte above 7F: Cyrillic, then phonetic letters.
 _XML_BYTE_VIEW = ''.join(map(chr, (*range(0x80), *range(0x410, 0x450), *range(0x250, 0x290))))
 _XML_BYTE_VIEW_HIGH = frozenset(_XML_BYTE_VIEW[0x80:])
-_DEFAULT_MAX_RETAINED_EPUB_BYTES = 2 * 1024**3
 _XML_GENERAL_ENTITY_REF_RE = re.compile(r'&([^#\s&;<>][^\s&;<>]*);')
 _XML_GENERAL_ENTITY_REF_BYTES_RE = re.compile(rb'&([^#\s&;<>][^\s&;<>]*);')
 _XML_DTD_TOKEN_BYTES_RE = re.compile(rb'<!--|<\?|<!ATTLIST\b|["\'>\]]')
@@ -831,9 +829,8 @@ def _get_validated_epub_language(metadata):
 
 def _validate_open_epub_stream(stream):
     """Reject non-regular file descriptors (FIFOs/devices) and oversized streams."""
-    readalong_export = sys.modules.get("readalong_export")
-    max_retained_bytes = getattr(
-        readalong_export, "MAX_RETAINED_EPUB_BYTES", _DEFAULT_MAX_RETAINED_EPUB_BYTES)
+    # Lazy import, as for a path below. Both reads use this one limit (#4365).
+    from talhand_bounded_io import MAX_RETAINED_EPUB_BYTES as max_retained_bytes
     fileno = getattr(stream, "fileno", None)
     if callable(fileno):
         try:

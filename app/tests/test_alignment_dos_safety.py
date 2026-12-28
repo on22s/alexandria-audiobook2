@@ -3,6 +3,7 @@
 All fixtures are synthetic. This module intentionally does not import Hypothesis
 so bare Python CI runs it without optional property-testing dependencies.
 """
+import io
 import sys
 import time
 import tracemalloc
@@ -14,6 +15,7 @@ import alexandria_alignment as alignment
 import nanahoshi_epub_html_flow
 import nanahoshi_epub_markup_cleanup
 import nanahoshi_epub_navigation_text
+import nanahoshi_epub_text_decode
 
 
 def _make_exponential_entity_doc(depth, leaf_value='x', fanout=2):
@@ -304,6 +306,143 @@ class NamespaceStackDosTests(unittest.TestCase):
         cut_no_ns = alignment.cut_xml_subtrees(xhtml_ns_doc, skip_tags=('script',))
         self.assertNotIn('drop-me', cut_no_ns.visible)
         self.assertIn('<p>ok</p>', cut_no_ns.visible)
+
+
+class NamespaceExpansionDosTests(unittest.TestCase):
+    """Issue #4192: a long namespace URI multiplied by many short names."""
+
+    LONG = 'u' * 1001
+
+    def assert_refused(self, markup, **options):
+        with self.assertRaisesRegex(alignment.EpubMarkupRefusal, "namespace names.*'a.opf'"):
+            alignment.parse_epub_tree(markup, 'a.opf', **options)
+
+    def test_every_way_to_declare_a_long_uri_is_refused(self):
+        half = 'u' * 501
+        cases = {
+            'default': f'<r xmlns="{self.LONG}"/>',
+            'prefix': f'<p:r xmlns:p="{self.LONG}"/>',
+            'attribute': f'<r p:a="" xmlns:p="{self.LONG}"/>',
+            'nested': f'<r xmlns="u"><b/><c><d xmlns="{self.LONG}"/></c></r>',
+            'entity': f'<!DOCTYPE r [<!ENTITY u "{half}">]><r xmlns="&u;&u;"/>',
+            'dtd_default': f'<!DOCTYPE r [<!ATTLIST r xmlns CDATA "{self.LONG}">]><r/>',
+            'inside_entity': f"<!DOCTYPE r [<!ENTITY e '<b xmlns=\"{self.LONG}\"/>'>]><r>&e;</r>",
+        }
+        for label, markup in cases.items():
+            for encoding in ('utf-8', 'utf-8-sig', 'utf-16'):
+                with self.subTest(case=label, encoding=encoding):
+                    self.assert_refused(markup.encode(encoding))
+            with self.subTest(case=label, encoding='text'):
+                self.assert_refused(markup)
+        with self.subTest(case='explicit encoding'):
+            self.assert_refused(f'<r a="\xe9" xmlns="{self.LONG}"/>'.encode('iso-8859-1'), encoding='iso-8859-1')
+
+    def test_a_uri_at_the_limit_is_read(self):
+        uri = self.LONG[1:]
+        root = alignment.parse_epub_tree(f'<r xmlns="{uri}"/>')
+        self.assertEqual(f'{{{uri}}}r', root.tag)
+        # This attribute only looks like a declaration.
+        self.assertEqual(['xmlnsa'], list(alignment.parse_epub_tree(f'<r xmlnsa="{self.LONG}"/>').attrib))
+        # The caller's encoding reaches both parsers.
+        root = alignment.parse_epub_tree('<r a="\xe9"/>'.encode('iso-8859-1'), encoding='iso-8859-1')
+        self.assertEqual('\xe9', root.get('a'))
+
+    def test_different_expanded_names_share_one_limit(self):
+        # {u}r, {u}b, {u}ccc and {vv}x take 2 + 2 + 4 + 3 characters. The
+        # repeated b, the plain attribute and the unbound d add nothing.
+        markup = ('<r xmlns="u"><b/><b plain=""/><ccc xmlns:p="vv" p:x=""><p:x p:x=""/></ccc>'
+                  '<d xmlns=""/><b/></r>')
+        with patch.object(nanahoshi_epub_text_decode, 'EPUB_MAX_EXPANDED_NAME_CHARS', 11):
+            self.assertEqual(7, len(list(alignment.parse_epub_tree(markup).iter())))
+        with patch.object(nanahoshi_epub_text_decode, 'EPUB_MAX_EXPANDED_NAME_CHARS', 10):
+            self.assert_refused(markup)
+        # xml:lang always has a namespace, also without a declaration.
+        with patch.object(nanahoshi_epub_text_decode, 'EPUB_MAX_EXPANDED_NAME_CHARS', 39):
+            self.assert_refused('<r xml:lang="en"/>')
+            self.assertEqual('r', alignment.parse_epub_tree('<r lang="en"/>').tag)
+
+    def test_short_uris_cannot_add_up_without_a_limit(self):
+        uri = 'u' * 1000
+        tags = ''.join(f'<n{i}/>' for i in range(4200))
+        attributes = ' '.join(f'p:n{i}=""' for i in range(4200))
+        self.assert_refused(f'<r xmlns="{uri}">{tags}</r>')
+        self.assert_refused(f'<r xmlns:p="{uri}" {attributes}/>')
+        # The names alone never count: this page has no namespace.
+        self.assertEqual(4200, len(alignment.parse_epub_tree(f'<r>{tags}</r>')))
+
+    def test_standard_namespaces_build_the_same_tree_as_elementtree(self):
+        page = (
+            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en">'
+            '<head><title>T</title></head><body epub:type="bodymatter"><p class="x">One &amp; two</p>'
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+            '<image xlink:href="a.png"/></svg>'
+            '<m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mi>x</m:mi></m:math><p/></body></html>')
+        package = (
+            '<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            'xmlns:opf="http://www.idpf.org/2007/opf"><dc:creator opf:role="aut">A</dc:creator></metadata></package>')
+        ncx = '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap><navPoint id="a"/></navMap></ncx>'
+        for markup in (page, package, ncx, page.encode('utf-16'), b'<?xml version="1.0" encoding="iso-8859-1"?>'
+                       + page.replace('two', 'caf\xe9').encode('iso-8859-1')):
+            with self.subTest(markup=markup[:40]):
+                self.assertEqual(ET.tostring(ET.fromstring(markup)),
+                                 ET.tostring(alignment.parse_epub_tree(markup)))
+
+    def test_parse_errors_stay_the_same(self):
+        for markup in ('', '<r>', '<r><p:a/></r>', '<r a="" a=""/>', '<a:b:c xmlns:a="u"/>', '<r>\ud800</r>',
+                       b'<?xml version="1.0" encoding="x-unknown"?><r/>',
+                       b'<?xml version="1.0" encoding="shift_jis"?><r/>',
+                       b'<?xml version="1.0" encoding="ascii"?><r>\xe9</r>'):
+            with self.subTest(markup=markup):
+                with self.assertRaises(Exception) as expected:
+                    ET.fromstring(markup)
+                with self.assertRaises(type(expected.exception)) as actual:
+                    alignment.parse_epub_tree(markup)
+                self.assertEqual(str(expected.exception), str(actual.exception))
+
+    def test_finished_guard_is_freed_without_the_cycle_collector(self):
+        # A book has hundreds of members, and each parser keeps its last buffer.
+        import gc
+        import weakref
+        import norn_readaloud_markup
+        made = []
+
+        class RecordedGuard(alignment.EpubNamespaceGuard):
+            def __init__(self, *args):
+                super().__init__(*args)
+                made.append(weakref.ref(self))
+
+        gc.disable()
+        self.addCleanup(gc.enable)
+        with patch.object(nanahoshi_epub_text_decode, 'EpubNamespaceGuard', RecordedGuard), \
+                patch.object(norn_readaloud_markup, 'EpubNamespaceGuard', RecordedGuard):
+            alignment.parse_epub_tree('<r/>')
+            norn_readaloud_markup._svg_has_text(io.BytesIO(b'<svg/>'))
+        self.assertEqual([None, None], [guard() for guard in made])
+
+    def test_every_epub_tree_reader_applies_the_limit(self):
+        import epub_package
+        page = f'<html xmlns="{self.LONG}"><body><nav/></body></html>'
+        navigation = nanahoshi_epub_navigation_text
+        gbk = b'<?xml version="1.0" encoding="gbk"?>' + page.encode()
+        readers = {
+            'package': lambda: epub_package.parse_epub_xml(page.encode(), 'a.opf', package=True),
+            'utf-8 mark': lambda: epub_package.parse_epub_xml(page.encode('utf-8-sig'), 'a.opf', package=True),
+            'utf-16 mark': lambda: epub_package.parse_epub_xml(page.encode('utf-16'), 'a.opf', package=True),
+            'chapter': lambda: epub_package.parse_epub_xhtml_chapter(page.encode(), 'a.opf'),
+            'multibyte chapter': lambda: epub_package.parse_epub_xhtml_chapter(gbk, 'a.opf'),
+            'legacy navigation': lambda: navigation._is_legacy_navigation_structure_readable(gbk),
+            'visible navigation': lambda: navigation._get_visible_navigation_root(page),
+        }
+        for label, read in readers.items():
+            with self.subTest(reader=label), self.assertRaisesRegex(
+                    alignment.EpubMarkupRefusal, 'namespace names'):
+                read()
+        # A decoded retry keeps its first parse error, and never builds the tree.
+        retried = (b'<?xml version="1.0" encoding="iso-2022-jp"?><!-- '
+                   + '\u5c3e'.encode('iso-2022-jp') + b' -->' + page.encode())
+        with patch.object(ET, 'fromstring', wraps=ET.fromstring) as build, self.assertRaises(ET.ParseError):
+            epub_package.parse_epub_xhtml_chapter(retried, 'a.opf')
+        self.assertEqual(1, build.call_count)
 
 
 class NavigationRecursionDosTests(unittest.TestCase):

@@ -12,7 +12,6 @@ import tempfile
 import threading
 import time
 import tracemalloc
-import types
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -23,6 +22,7 @@ import norn_epub_structure
 import norn_epub_xml_safety
 import norn_readaloud_markup
 import norn_readaloud_navigation
+import talhand_bounded_io
 from tests.refactor_patch_helpers import patch_family
 
 
@@ -943,10 +943,10 @@ class EntityExpansionAndShiftedEncodingTests(unittest.TestCase):
         valid_epub = _make_epub()
         with patch.dict(sys.modules, {"readalong_export": None}):
             self.assertEqual("en", er.get_epub_language_from_path(io.BytesIO(valid_epub)))
-            with patch.object(norn_epub_xml_safety, "_DEFAULT_MAX_RETAINED_EPUB_BYTES", 64):
+            with patch.object(talhand_bounded_io, "MAX_RETAINED_EPUB_BYTES", 64):
                 with self.assertRaisesRegex(ValueError, "size bound"):
                     er.get_epub_language_from_path(io.BytesIO(valid_epub))
-        with patch.dict(sys.modules, {"readalong_export": types.SimpleNamespace(MAX_RETAINED_EPUB_BYTES=64)}):
+        with patch.object(talhand_bounded_io, "MAX_RETAINED_EPUB_BYTES", 64):
             with self.assertRaisesRegex(ValueError, "size bound"):
                 er.get_epub_language_from_path(io.BytesIO(valid_epub))
 
@@ -1010,11 +1010,17 @@ class PathAndStreamSafetyTests(unittest.TestCase):
 
             if hasattr(os, "symlink"):
                 sym_path = Path(tmp) / "link.epub"
-                os.symlink(real_path, sym_path)
-                with self.assertRaises(ValueError):
-                    er.get_epub_language_from_path(sym_path)
-                with self.assertRaises(ValueError):
-                    er.get_epub_language_from_path(os.fsencode(sym_path))
+                try:
+                    os.symlink(real_path, sym_path)
+                except OSError as error:
+                    # Windows needs Developer Mode or admin rights for a link (#4365).
+                    if getattr(error, "winerror", None) != 1314:
+                        raise
+                else:
+                    with self.assertRaises(ValueError):
+                        er.get_epub_language_from_path(sym_path)
+                    with self.assertRaises(ValueError):
+                        er.get_epub_language_from_path(os.fsencode(sym_path))
 
             if hasattr(os, "mkfifo") and sys.platform != "win32":
                 fifo_path = Path(tmp) / "pipe.epub"
@@ -1053,9 +1059,42 @@ class PathAndStreamSafetyTests(unittest.TestCase):
                 for fd in (r_fd, w_fd):
                     if fd >= 0:
                         os.close(fd)
-        with patch.dict(sys.modules, {"readalong_export": types.SimpleNamespace(MAX_RETAINED_EPUB_BYTES=64)}):
+        with patch.object(talhand_bounded_io, "MAX_RETAINED_EPUB_BYTES", 64):
             with self.assertRaisesRegex(ValueError, "size bound"):
                 er.get_epub_language_from_path(io.BytesIO(valid_epub))
+
+    def test_a_refused_windows_symlink_keeps_the_other_path_checks(self):
+        refused = OSError(22, "A required privilege is not held by the client")
+        refused.winerror = 1314
+        with patch.object(os, "symlink", side_effect=refused) as link, patch.object(
+                er, "get_epub_language_from_path", wraps=er.get_epub_language_from_path) as read:
+            self.test_get_epub_language_from_path_rejects_bytes_symlink_and_fifo()
+        link.assert_called_once()
+        sources = [call.args[0] for call in read.call_args_list]
+        names = [Path(os.fsdecode(source)).name for source in sources if isinstance(source, (str, bytes, Path))]
+        self.assertEqual(3, names.count("book.epub"))
+        self.assertNotIn("link.epub", names)
+        self.assertIsInstance(sources[-1], io.BytesIO)
+        # Any other failure to make the link is still an error.
+        with patch.object(os, "symlink", side_effect=PermissionError(13, "denied")), \
+                self.assertRaises(PermissionError):
+            self.test_get_epub_language_from_path_rejects_bytes_symlink_and_fifo()
+
+    def test_paths_and_streams_use_the_same_size_limit(self):
+        raw = _make_epub()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "book.epub"
+            path.write_bytes(raw)
+            for limit, accepted in ((len(raw), True), (len(raw) - 1, False)):
+                with patch.object(talhand_bounded_io, "MAX_RETAINED_EPUB_BYTES", limit), \
+                        path.open("rb") as opened:
+                    for source in (path, opened, io.BytesIO(raw)):
+                        with self.subTest(source=type(source).__name__, accepted=accepted):
+                            if accepted:
+                                self.assertEqual("en", er.get_epub_language_from_path(source))
+                            else:
+                                with self.assertRaisesRegex(ValueError, "bound"):
+                                    er.get_epub_language_from_path(source)
 
     def test_valid_epub_readaloud_roundtrip_and_benign_entities_preserved(self):
         # Benign DTD entities must keep working end-to-end with literal semantics.
@@ -1956,7 +1995,7 @@ class ParserOutputLimitTests(unittest.TestCase):
         with tempfile.TemporaryFile() as fh:
             fh.write(_make_epub())
             fh.seek(0)
-            with patch.dict(sys.modules, {"readalong_export": types.SimpleNamespace(MAX_RETAINED_EPUB_BYTES=64)}):
+            with patch.object(talhand_bounded_io, "MAX_RETAINED_EPUB_BYTES", 64):
                 with self.assertRaisesRegex(ValueError, "regular-file size bound"):
                     er.get_epub_language_from_path(fh)
 
@@ -2120,6 +2159,148 @@ class ParserOutputLimitTests(unittest.TestCase):
             '<![CDATA[<!ATTLIST p d CDATA "&greet;">]]>',
         ).encode("utf-8")
         self.assertIsNotNone(er._parse_safe_epub_xml(body_cdata_attlist, "OEBPS/cdata_att.xhtml"))
+
+
+
+class NamespaceExpansionAndDepthTests(unittest.TestCase):
+    """Long namespace URIs (#4192) and deep markup beside a repaired list (#4238)."""
+
+    LONG = "u" * 1001
+    PAGE = (
+        '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" '
+        'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>T</title></head><body>%s</body></html>'
+    )
+
+    def test_svg_probe_refuses_namespace_expansion(self):
+        lead = f"<!--{' ' * 70 * 1024}-->"
+        names = "".join(f"<n{i}/>" for i in range(4200))
+        attributes = " ".join(f'p:n{i}=""' for i in range(4200))
+        cases = {
+            "tag": f'<svg xmlns="{self.LONG}"/>',
+            "attribute": f'<svg xmlns:p="{self.LONG}" p:a=""/>',
+            "after the first read": f'<svg>{lead}<g xmlns="{self.LONG}"/></svg>',
+            "total of tags": f'<svg xmlns="{"u" * 1000}">{lead}{names}</svg>',
+            "total of attributes": f'<svg>{lead}<g xmlns:p="{"u" * 1000}" {attributes}/></svg>',
+        }
+        for case, svg in cases.items():
+            for encoding in ("utf-8", "utf-16"):
+                with self.subTest(case=case, encoding=encoding), self.assertRaisesRegex(
+                        ValueError, "namespace names.*'pic.svg'"):
+                    er._svg_has_text(io.BytesIO(svg.encode(encoding)), resource="pic.svg")
+        # The byte order mark wins over the declaration for both parsers.
+        marked = '<?xml version="1.0" encoding="windows-1252"?><svg><é/><g xmlns="%s"/><text>A</text></svg>'
+        self.assertTrue(er._svg_has_text(io.BytesIO((marked % "u").encode("utf-8-sig"))))
+        with self.assertRaisesRegex(ValueError, "namespace names"):
+            er._svg_has_text(io.BytesIO((marked % self.LONG).encode("utf-8-sig")))
+        # Normal prefixes and a URI at the limit still work, and text is still found.
+        for uri in ("http://www.w3.org/2000/svg", "u" * 1000):
+            for body, found in (("<s:text>A</s:text>", True), ("<s:g/>", False),
+                                ('<s:g xmlns:x="http://www.w3.org/1999/xlink" x:href="#text"/>', False)):
+                svg = f'<s:svg xmlns:s="{uri}">{lead}{body}</s:svg>'.encode()
+                with self.subTest(uri=uri[:8], body=body):
+                    self.assertIs(found, er._svg_has_text(io.BytesIO(svg)))
+
+    def test_svg_names_never_reach_the_parser_that_expands_them(self):
+        # Each name would need 40 KB, so one tag of this 56 KB file needed 40 MB.
+        attributes = " ".join(f'p:n{i:x}=""' for i in range(1000))
+        svg = f'<svg xmlns:p="{"u" * 40_000}" {attributes}/>'.encode()
+        self.assertLess(len(svg), er.EPUB_XML_DECL_MAX_BYTES)
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        with self.assertRaisesRegex(ValueError, "namespace names"):
+            er._svg_has_text(io.BytesIO(svg))
+        self.assertLess(tracemalloc.get_traced_memory()[1], 4 * 1024 * 1024)
+
+    def test_svg_dtd_limits_hold_in_the_first_parser(self):
+        lead = f"<!--{' ' * 70 * 1024}-->"
+        long_default = 'c CDATA "%s"' % ("A" * 20_000)
+        empty_defaults = " ".join(f'a{i} CDATA ""' for i in range(2000))
+        refused = {
+            "prefixed element": f'<!DOCTYPE svg [<!ATTLIST p:b {long_default}>]><svg xmlns:p="u">{lead}{"<p:b/>" * 5}</svg>',
+            "declared and used in one read": f'{lead}<!DOCTYPE svg [<!ATTLIST b {long_default}>]><svg>{"<b/>" * 5}</svg>',
+            "entity and default in one read": (
+                f'{lead}<!DOCTYPE svg [<!ENTITY e "sixteen letters!"><!ATTLIST b c CDATA "{"A" * 60}">]>'
+                f'<svg>{"<b/>" * 1500}</svg>'),
+            "attribute count": f'<!DOCTYPE svg [<!ATTLIST b {empty_defaults}>]><svg>{lead}{"<b/>" * 12}</svg>',
+        }
+        for case, svg in refused.items():
+            with self.subTest(case=case), self.assertRaises(er.UnsafeXmlEntityError):
+                er._svg_has_text(io.BytesIO(svg.encode()))
+        # Each element has 2,000 defaults, and a file of this size may have about 21,000.
+        accepted = refused["attribute count"].replace("<b/>", "", 4)
+        self.assertFalse(er._svg_has_text(io.BytesIO(accepted.encode())))
+
+    def test_import_and_export_refuse_namespace_expansion(self):
+        from tests.test_epub_structure import _load_fuzz_common
+        from routers.script import extract_epub_text
+        fuzz_common = _load_fuzz_common()
+        package = (
+            f'<package xmlns="http://www.idpf.org/2007/opf" xmlns:p="{self.LONG}" version="3.0">'
+            '<metadata/><manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>'
+            '<spine><itemref idref="ch1"/></spine></package>'
+        ).encode()
+        container = (
+            f'<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:p="{self.LONG}"><rootfiles>'
+            '<rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>'
+            '</rootfiles></container>'
+        ).encode()
+        chapter = (self.PAGE % f'<p id="p1" xmlns:p="{self.LONG}">Hello world.</p>').encode()
+        for name, epub in (("OEBPS/content.opf", _make_epub(opf_bytes=package)),
+                           ("META-INF/container.xml", _make_epub(container_bytes=container))):
+            with self.subTest(member=name):
+                with self.assertRaisesRegex(ValueError, f"namespace names.*{name}"):
+                    try:
+                        extract_epub_text("book.epub", archive_bytes=epub)
+                    except ValueError as error:
+                        self.assertTrue(fuzz_common.is_expected_epub_extract_value_error(error))
+                        raise
+                with self.assertRaisesRegex(ValueError, "namespace names"):
+                    ParserOutputLimitTests._build(epub)
+        with self.assertRaisesRegex(ValueError, "namespace names.*OEBPS/ch1.xhtml"):
+            ParserOutputLimitTests._build(_make_epub(chapter_bytes=chapter))
+
+    def test_export_writes_a_contents_page_beside_deep_markup(self):
+        deep = "<h2>" * 2000 + "Edition" + "</h2>" * 2000
+        ncx = (b'<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap><navPoint id="a"><navLabel>'
+               b'<text>One</text></navLabel><content src="ch1.xhtml"/></navPoint></navMap></ncx>')
+        cases = {
+            "link repair": ('<?xml version="1.0" encoding="UTF-8"?>', '<ol><li><h2><a href="ch1.xhtml">One</a></h2></li></ol>', {}),
+            "list from the NCX": ("<?xml version='1.0' encoding='utf-8'?>", "<ol></ol>", {
+                "extra_manifest": '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
+                "extra_entries": [("OEBPS/toc.ncx", ncx, zipfile.ZIP_DEFLATED, 0)]}),
+        }
+        for case, (declaration, contents, options) in cases.items():
+            with self.subTest(case=case):
+                page = self.PAGE % f'{deep}<nav epub:type="toc">{contents}</nav>'
+                built = ParserOutputLimitTests._build(_make_epub(nav_bytes=page.encode(), **options))
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    written = archive.read("OEBPS/nav.xhtml").decode()
+                self.assertTrue(written.startswith(declaration + "\n<!DOCTYPE html>\n<html "), written[:90])
+                self.assertEqual(2000, written.count("<h2>"))
+                self.assertRegex(written, r'<nav epub:type="toc"><ol>\s*<li>\s*<a href="ch1.xhtml">One</a>')
+
+    def test_serialized_xml_is_what_elementtree_writes(self):
+        html = "http://www.w3.org/1999/xhtml"
+        pages = {
+            "empty": "<r/>",
+            "text": "<r>a &amp; &lt;b&gt; \"c\" 'd'</r>",
+            "blank text": "<r> <b/>\n<c></c> tail </r>",
+            "attributes": '<r b="1" a="&quot;&amp;&lt;&gt;&#10;&#13;&#9;\'é" />',
+            "default namespace": f'<r xmlns="{html}"><b c="1">x</b>y<i/>z</r>',
+            "several namespaces": f'<p:r xmlns:p="u:2" xmlns:q="u:1" q:a="1" xml:lang="en"><q:b/><c xmlns="{html}"/></p:r>',
+            "escaped namespace": '<r xmlns="u?a=1&amp;b=&quot;2&quot;"><b/></r>',
+            "siblings": "<r><a><b>1</b>2<b>3</b>4</a>5<a>6</a>7</r>",
+        }
+        for case, page in pages.items():
+            root = er.ET.fromstring(page)
+            root.tail = "after"
+            with self.subTest(case=case):
+                self.assertEqual(er.ET.tostring(root, encoding="unicode"),
+                                 norn_readaloud_navigation.get_serialized_xml(root))
+        # A repair can leave an empty string where the parser leaves None.
+        root = er.ET.fromstring("<r><b/></r>")
+        root.text = root[0].text = root[0].tail = ""
+        self.assertEqual("<r><b /></r>", norn_readaloud_navigation.get_serialized_xml(root))
 
 
 if __name__ == "__main__":

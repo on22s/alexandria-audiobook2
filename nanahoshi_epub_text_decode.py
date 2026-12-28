@@ -2,6 +2,7 @@ import re
 import codecs
 import functools
 import unicodedata
+import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
 
 from nanahoshi_alignment_text_match import (
@@ -408,6 +409,98 @@ class EpubMarkupRefusal(ValueError):
     document that starts with U+0000, or a BOM-first UTF-16 document that
     contains one, is named for what it is rather than for UTF-32.
     """
+
+
+# The JDK's XML parser has the same default limit for a name or namespace URI.
+EPUB_MAX_NAMESPACE_URI_CHARS = 1_000
+# All different ``{uri}name`` strings of one document together.
+EPUB_MAX_EXPANDED_NAME_CHARS = 4 * 1024**2
+
+
+class EpubNamespaceGuard:
+    """Refuse markup whose names grow far beyond the source (#4192).
+
+    A namespace-aware Expat parser writes the whole namespace URI into every
+    element name and prefixed attribute name. A long URI is declared once, so a
+    small file without a DTD could fill gigabytes. Expat expands all attributes
+    of a tag before it calls a handler, so that parser cannot stop itself.
+
+    This parser has namespaces off and never expands a name. Feed it all data
+    before the namespace-aware parser gets it. ``check_element`` receives each
+    raw start tag as ``(name, [attribute, value, ...])``.
+    """
+
+    def __init__(self, resource=None, encoding=None, check_element=None):
+        self._resource = resource
+        self._check_element = check_element
+        self._bindings = {'xml': 'http://www.w3.org/XML/1998/namespace'}
+        self._undo = []
+        self._names = set()
+        self._name_chars = 0
+        self.parser = expat.ParserCreate(encoding)
+        self.parser.ordered_attributes = True
+        self.parser.StartElementHandler = self._start_element
+        self.parser.EndElementHandler = self._end_element
+
+    def feed(self, data, final=False):
+        try:
+            self.parser.Parse(data, final)
+        except expat.ExpatError:
+            # The namespace-aware parser stops at the same place and reports it.
+            pass
+        finally:
+            if final:
+                # Break the parser-handler cycle so its buffers are freed now.
+                self.parser.StartElementHandler = self.parser.EndElementHandler = None
+
+    def _start_element(self, name, attributes):
+        if self._check_element is not None:
+            self._check_element(name, attributes)
+        undo = None
+        prefixed = ()
+        if attributes:
+            keys = attributes[::2]
+            for index, key in enumerate(keys):
+                if key == 'xmlns' or key.startswith('xmlns:'):
+                    uri = attributes[2 * index + 1]
+                    if len(uri) > EPUB_MAX_NAMESPACE_URI_CHARS:
+                        self._refuse()
+                    if undo is None:
+                        undo = []
+                    prefix = key[6:]
+                    undo.append((prefix, self._bindings.get(prefix)))
+                    self._bindings[prefix] = uri
+            # A declaration counts nothing here: the prefix ``xmlns`` has no URI.
+            prefixed = [key for key in keys if ':' in key]
+        self._undo.append(undo)
+        # An attribute without a prefix has no namespace. An element has the default one.
+        for qualified in (name, *prefixed):
+            prefix, _, local = qualified.rpartition(':')
+            uri = self._bindings.get(prefix)
+            if uri and (uri, local) not in self._names:
+                self._names.add((uri, local))
+                self._name_chars += len(uri) + len(local)
+                if self._name_chars > EPUB_MAX_EXPANDED_NAME_CHARS:
+                    self._refuse()
+
+    def _end_element(self, _name):
+        for prefix, previous in self._undo.pop() or ():
+            self._bindings[prefix] = previous
+
+    def _refuse(self):
+        where = f': {self._resource!r}' if self._resource else '.'
+        raise EpubMarkupRefusal(
+            f'EPUB resource has XML namespace names beyond the safe size{where}')
+
+
+def parse_epub_tree(markup, resource=None, *, encoding=None):
+    """Build the tree of one EPUB member with bounded namespace names (#4192).
+
+    Every EPUB reader that builds an ElementTree uses this function (Rule 15).
+    The caller bounds the member and owns each parse error.
+    """
+    EpubNamespaceGuard(resource, encoding).feed(markup, final=True)
+    return ET.fromstring(markup, parser=ET.XMLParser(encoding=encoding))  # nosec B314
 
 
 _UTF32_SIGNATURES = (

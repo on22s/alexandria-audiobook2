@@ -15,9 +15,11 @@ from hypothesis import example, given, strategies as st
 import epub_readaloud as er
 import norn_epub_xml_safety
 import norn_readaloud_markup
+import norn_readaloud_navigation
 from tests import hypothesis_profile as _hypothesis_profile
 from tests.refactor_patch_helpers import patch_family
 from tests.test_epub_readaloud_dos_safety import _make_epub, _shift_utf7_markup
+from tests.test_property_alignment_dos import namespaced_xml
 
 assert _hypothesis_profile.ACTIVE_SETTINGS is not None
 
@@ -256,6 +258,16 @@ class EpubReadaloudSecurityProperties(unittest.TestCase):
         """_exceeds_expansion_ratio matches exact rational math for arbitrarily large sizes."""
         expected = Fraction(expanded, max(1, compressed)) > Fraction(max_ratio)
         self.assertEqual(expected, er._exceeds_expansion_ratio(expanded, compressed, max_ratio))
+
+
+    @given(markup=namespaced_xml())
+    @example(markup='<a xmlns="u">1<p:b xmlns:p="vv" p:c="&lt;"/>2<b>3</b>4</a>')
+    def test_serialized_xml_equals_the_recursive_elementtree_writer(self, markup):
+        """The iterative writer returns the same text as ElementTree for every page."""
+        root = er.ET.fromstring(markup)
+        for node in (root, *root):
+            self.assertEqual(er.ET.tostring(node, encoding="unicode"),
+                             norn_readaloud_navigation.get_serialized_xml(node))
 
 
 if __name__ == "__main__":

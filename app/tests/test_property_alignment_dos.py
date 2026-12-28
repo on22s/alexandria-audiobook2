@@ -5,6 +5,7 @@ All inputs are synthetic. Runs under ``tests.hypothesis_profile``.
 import re
 import sys
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 from hypothesis import example, given, strategies as st
@@ -13,6 +14,7 @@ import alexandria_alignment as alignment
 import nanahoshi_epub_html_flow
 import nanahoshi_epub_markup_cleanup
 import nanahoshi_epub_navigation_text
+import nanahoshi_epub_text_decode
 from tests import hypothesis_profile
 
 _REF_UNSPOKEN_RE = re.compile(
@@ -152,6 +154,26 @@ def _entity_graph(draw):
     return entities, root, at_least
 
 
+@st.composite
+def namespaced_xml(draw, depth=3):
+    """Return one element whose tags and attributes use declared, undeclared and changed namespaces."""
+    uri = st.sampled_from(['u', 'vv', 'urn:w?a&amp;b', nanahoshi_epub_text_decode.EPUB_MAX_NAMESPACE_URI_CHARS * 'x'])
+    text = st.sampled_from(['', ' ', 'a', 'é &lt;&amp;&gt; "\n'])
+    declared = draw(st.dictionaries(st.sampled_from(['p', 'q']), uri, max_size=2))
+    if depth == 3:
+        declared = {'p': 'u', 'q': 'vv', **declared}
+    names = {f'xmlns:{prefix}': value for prefix, value in declared.items()}
+    if draw(st.booleans()):
+        names['xmlns'] = draw(st.one_of(st.just(''), uri))
+    # Each local name occurs once, so no two attributes can become the same one.
+    for local in draw(st.lists(st.sampled_from(['a', 'b', 'lang']), unique=True, max_size=3)):
+        names[draw(st.sampled_from(['', 'p:', 'q:', 'xml:'])) + local] = draw(st.sampled_from(['', '&quot;&#10;&#9;1']))
+    tag = draw(st.sampled_from(['', 'p:', 'q:'])) + draw(st.sampled_from(['a', 'b', 'cc']))
+    attributes = ''.join(f' {name}="{value}"' for name, value in names.items())
+    children = draw(st.lists(namespaced_xml(depth - 1), max_size=3)) if depth else []
+    return f'<{tag}{attributes}>{draw(text)}{"".join(children)}</{tag}>{draw(text) if depth < 3 else ""}'
+
+
 class AlignmentDosPropertyTests(unittest.TestCase):
     def test_uses_the_shared_profile(self):
         for item in hypothesis_profile.given_test_settings(sys.modules[__name__]).values():
@@ -226,6 +248,22 @@ class AlignmentDosPropertyTests(unittest.TestCase):
         self.assertEqual(
             expected,
             nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(doc, at_least=at_least))
+
+
+    @given(markup=namespaced_xml())
+    @example(markup='<p:a xmlns:p="u" p:a=""><p:a xmlns:p="vv" p:a=""/><p:b/><a a="" xmlns="u"/></p:a>')
+    def test_namespace_limit_counts_the_names_that_elementtree_builds(self, markup):
+        expected = ET.fromstring(markup)
+        names = {name for node in expected.iter() for name in (node.tag, *node.keys()) if name[0] == '{'}
+        # ``{uri}name`` has two characters that the limit does not count.
+        total = sum(len(name) - 2 for name in names)
+        limit = 'EPUB_MAX_EXPANDED_NAME_CHARS'
+        with patch.object(nanahoshi_epub_text_decode, limit, total):
+            self.assertEqual(ET.tostring(expected), ET.tostring(alignment.parse_epub_tree(markup)))
+        if total:
+            with patch.object(nanahoshi_epub_text_decode, limit, total - 1), \
+                    self.assertRaises(alignment.EpubMarkupRefusal):
+                alignment.parse_epub_tree(markup)
 
 
 if __name__ == '__main__':

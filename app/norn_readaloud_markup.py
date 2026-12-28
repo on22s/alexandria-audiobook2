@@ -36,6 +36,7 @@ from alexandria_alignment import (
     EPUB_MAX_EXPANSION_RATIO,
     EPUB_XML_DECL_MAX_BYTES,
     EpubCorruptStreamError,
+    EpubNamespaceGuard,
     ForeignLabelSpacing,
     get_epub_word_text,
     get_epub_declared_encoding,
@@ -378,14 +379,14 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
                         f"XML entity expansion exceeds the safety limit{label}.")
         entity_tail = window[-max_entity_token:] if max_entity_token else ""
 
-    def start_element(tag, attrs):
-        nonlocal text_depth, entity_growth, attlist_total_growth, attributes
-        attributes += len(attrs)
+    def check_element(name, attrs):
+        # The guard has each DTD default too, so stop its growth there.
+        nonlocal entity_growth, attlist_total_growth, attributes
+        attributes += len(attrs) // 2
         if attributes > _get_attribute_limit(total_read):
             raise UnsafeXmlEntityError(
                 f"XML ATTLIST default expansion exceeds the safety limit{label}.")
-        local = tag.rsplit("}", 1)[-1]
-        add = attlist_defaults.get(local, 0)
+        add = attlist_defaults.get(name.rsplit(":", 1)[-1], 0)
         if add:
             attlist_total_growth += add
             if any(entities.values()) or add >= _XML_ATTLIST_LITERAL_MIN_BYTES:
@@ -396,7 +397,10 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
             if attlist_total_growth > max(_MAX_XML_ENTITY_EXPANSION_BYTES, total_read * 2):
                 raise UnsafeXmlEntityError(
                     f"XML ATTLIST default expansion exceeds the safety limit{label}.")
-        if local == "text":
+
+    def start_element(tag, _attrs):
+        nonlocal text_depth
+        if tag.rsplit("}", 1)[-1] == "text":
             text_depth += 1
 
     def end_element(tag):
@@ -459,20 +463,21 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
             raise UnsafeXmlEntityError(
                 f"XML ATTLIST default expansion exceeds the safety limit{label}.")
 
-    parser = expat.ParserCreate(
-        encoding=get_epub_xml_parser_encoding(chunk),
-        namespace_separator="}",
-    )
-    _tighten_expat_amplification(parser)
-    # Expat 2.6 delays a long token. The entity handler could then run megabytes
-    # after its declaration, and the references in between would go uncounted.
-    if hasattr(parser, "SetReparseDeferralEnabled"):
-        parser.SetReparseDeferralEnabled(False)
+    encoding = get_epub_xml_parser_encoding(chunk)
+    parser = expat.ParserCreate(encoding=encoding, namespace_separator="}")
+    # The guard reads each chunk first, so it also enforces the DTD limits.
+    guard = EpubNamespaceGuard(resource, encoding, check_element)
+    for reader in (guard.parser, parser):
+        _tighten_expat_amplification(reader)
+        # Expat 2.6 delays a long token. The entity handler could then run megabytes
+        # after its declaration, and the references in between would go uncounted.
+        if hasattr(reader, "SetReparseDeferralEnabled"):
+            reader.SetReparseDeferralEnabled(False)
+    guard.parser.EntityDeclHandler = entity_decl
+    guard.parser.AttlistDeclHandler = attlist_decl
     parser.StartElementHandler = start_element
     parser.EndElementHandler = end_element
     parser.CharacterDataHandler = char_data
-    parser.EntityDeclHandler = entity_decl
-    parser.AttlistDeclHandler = attlist_decl
     parser.SkippedEntityHandler = skipped_entity
 
     # Feed the FULL document before final Parse(b"", True): an early-found text
@@ -485,6 +490,7 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
                 break
             scan_slice = chunk[scan_skip:] if chunk_start_offset == 0 and scan_skip else chunk
             _scan_entity_growth(scan_slice)
+            guard.feed(chunk)
             parser.Parse(chunk, False)
             chunk_start_offset += len(chunk)
             # Growing reads keep the time linear when one token spans many of them.
@@ -498,6 +504,7 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
                     and _exceeds_expansion_ratio(
                         total_read, compress_size, EPUB_MAX_EXPANSION_RATIO)):
                 raise ValueError(f"SVG document has an excessive expansion ratio{label}.")
+        guard.feed(b"", final=True)
         parser.Parse(b"", True)
     except expat.ExpatError as error:
         if error.code == _EXPAT_AMPLIFICATION_ERROR or 'amplification' in str(error).lower():

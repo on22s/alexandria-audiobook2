@@ -2093,6 +2093,46 @@ class EpubStructureTests(unittest.TestCase):
                     archive.writestr(info, 'second')
                 self.assert_export_warning(buffer.getvalue(), reason)
 
+    def test_import_accepts_an_unused_link_and_refuses_a_needed_one(self):
+        # #4215: the archive check refuses each link, except for the import, which has its own rule.
+        from calibre_import import _validate_epub_bytes
+        from epub_publication import get_epub_publication_candidate
+        with zipfile.ZipFile(io.BytesIO(make_epub3())) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+            chapter = next(name for name, data in members.items() if b'Hello synthetic world.' in data)
+        members['OEBPS/asset.css'] = b'target'
+
+        def link(linked):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, 'w') as archive:
+                for name, data in members.items():
+                    info = zipfile.ZipInfo(name)
+                    info.external_attr = (0o120777 if name == linked else 0o100644) << 16
+                    archive.writestr(info, data)
+            return buffer.getvalue()
+
+        for linked in ('OEBPS/asset.css', chapter):
+            raw = link(linked)
+            with self.subTest(linked=linked), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / 'linked.epub'
+                path.write_bytes(raw)
+                with self.assertRaisesRegex(ValueError, f'symbolic link: {linked!r}'):
+                    alignment.load_epub(str(path))
+                _validate_epub_bytes(raw)
+                candidate = get_epub_publication_candidate(raw, filename='linked.epub', text_sha256='a' * 64)
+                self.assertEqual('available', candidate['metadata_status'])
+                for options in ({}, {'archive_bytes': raw}):
+                    if linked == chapter:
+                        with self.assertRaisesRegex(ValueError, f'symbolic link: {linked!r}'):
+                            try:
+                                extract_epub_text(str(path), **options)
+                            except ValueError as error:
+                                self.assertTrue(_load_fuzz_common().is_expected_epub_extract_value_error(error))
+                                raise
+                    else:
+                        self.assertEqual('Chapter One\n\nHello synthetic world.',
+                                         extract_epub_text(str(path), **options))
+
     def test_strict_archive_members_and_tolerant_double_slash(self):
         self.assertFalse(alignment.is_safe_epub_member_name('//', strict=False))
         for name in ('a\\b', 'a\x00b', '/a', 'C:/a', 'a/../b', 'a/./b', 'a//b', 'a/'):

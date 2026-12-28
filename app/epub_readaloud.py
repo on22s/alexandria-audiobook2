@@ -200,6 +200,7 @@ from norn_readaloud_navigation import (
     _stepped_path,
     get_ncx_points,
     get_readaloud_navigation_points,
+    get_serialized_xml,
     validate_epub_readaloud,
     validate_readaloud_link,
     validate_readaloud_spine,
@@ -1383,7 +1384,8 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                     _repair_toc_list(toc, repair_leaf_spans=False, keep_empty_list=True)
                 _prepare_fallback_toc_list(toc).extend(ol)
             ET.register_namespace('', XHTML_NS)
-            output_members[path] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+            output_members[path] = (b"<?xml version='1.0' encoding='utf-8'?>\n"
+                                    + get_serialized_xml(root).encode("utf-8"))
         output_members[nav_item_info["path"]] = _repair_recovered_nav_links(
             output_members[nav_item_info["path"]], nav_item_info["path"], nav_resolver,
             retained_names=set(output_members).union(retained_stream),

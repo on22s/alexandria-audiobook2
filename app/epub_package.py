@@ -33,7 +33,7 @@ from alexandria_alignment import (EPUB_HEADING_TAGS, EpubMarkupRefusal, cut_xml_
                                   get_epub_utf8_recovery, get_epub_xml_parser_encoding,
                                   get_toc_navigation, is_aria_hidden, is_epub_navigation_text_bounded,
                                   is_epub_declaration_usable, is_linear_spine_value,
-                                  is_safe_epub_member_name, is_unusable_epub_codec,
+                                  is_safe_epub_member_name, is_unusable_epub_codec, parse_epub_tree,
                                   read_epub_member_chunk,
                                   repair_sigil_opf_identifier, split_xml_tokens)
 
@@ -163,9 +163,9 @@ def parse_epub_xml(raw, resource=None, *, package=False):
         encoding = get_epub_xml_parser_encoding(raw)
         if encoding:
             # The caller bounds the input. Expat honors the UTF-8 BOM.
-            return ET.fromstring(raw, parser=ET.XMLParser(encoding=encoding))  # nosec B314
+            return parse_epub_tree(raw, resource, encoding=encoding)
         # reviewed: callers bound the member read; expat is the only parser
-        return ET.fromstring(raw)  # nosec B314
+        return parse_epub_tree(raw, resource)
     except ET.ParseError as error:
         if getattr(error, 'code', None) == _XML_DECL_ERROR:
             raise EpubXmlEncodingError(_MISPLACED_DECLARATION) from error
@@ -223,7 +223,7 @@ def parse_epub_xhtml_chapter(raw, resource=None, *, errors='replace', package=Fa
                                    package=package))
             # reviewed: the caller bounds the member read; this is the same
             # XML parser as parse_epub_xml, with only the declaration rewritten.
-            return ET.fromstring(markup)  # nosec B314
+            return parse_epub_tree(markup, resource)
         except (ET.ParseError, LookupError, UnicodeError, ValueError):
             pass
         raise error
@@ -243,7 +243,7 @@ def parse_epub_xhtml_chapter(raw, resource=None, *, errors='replace', package=Fa
         try:
             # reviewed: the caller bounds the member read; this is the same
             # XML parser as parse_epub_xml, with only the declaration rewritten.
-            return ET.fromstring(markup)  # nosec B314
+            return parse_epub_tree(markup, resource)
         except ET.ParseError as parse_error:
             if getattr(parse_error, 'code', None) == _XML_DECL_ERROR:
                 raise EpubXmlEncodingError(_MISPLACED_DECLARATION) from parse_error
@@ -1103,7 +1103,7 @@ class EpubNavigationEvidence:
                 text = decode_epub_markup(self.read_member(path), resource=path, errors='strict')
                 visible = cut_xml_subtrees(text, skip_tags=('script', 'style')).visible
                 # The archive reader bounds this spine member before the XML walk.
-                root = ET.fromstring(visible)  # nosec B314
+                root = parse_epub_tree(visible, path)
             except (KeyError, ValueError, ET.ParseError, expat.ExpatError, RecursionError):
                 continue  # The chapter reader owns any refusal.
             headings = set()
