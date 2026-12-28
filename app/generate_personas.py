@@ -10,6 +10,7 @@ from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 from core import AppError, get_member_spelling_list, llm_timeout_seconds
 from book_state_transaction import ensure_book_state, get_book_snapshot, get_book_snapshot_token
 from config_settings import load_app_config
+from delivery_clips import get_spoken_version_id
 from llm_provider import get_effective_authorization, make_run_client
 from generate_script import LLMGenParams
 from tts import (
@@ -331,6 +332,7 @@ def main():
     # The spellings that get a voice in this run come first. Two of them can point at each other here, which would
     # leave a third one alone with a voice of its own (#3728).
     is_requested = get_requested_speakers(args) is not None
+    selected_states = state_targets.keys() & selected_speakers
     if is_requested:
         # A named character is one person. If another spelling without a voice stayed behind, the audio would not start.
         # But a saved link of another spelling can give the named one the voice of somebody else. Then no spelling gets one here.
@@ -344,10 +346,24 @@ def main():
     damaged = {name for name, card in voice_config.items() if not isinstance(card, dict)}  # the run names such a speaker as failed, and links nobody to it
     exact_aliases = {speaker: None if speaker in damaged else get_exact_alias_proposal(speaker, voice_config) for speaker in selected_speakers}
     designed_here = {None, *selected_speakers} - original_aliases.keys() - damaged  # a name with a saved link gets no voice of its own
-    voices = {name: end for name in selected_speakers if (end := get_speaking_name(name, voice_config)) and _is_card_voice_set(voice_config[end])}
+    # State previews go beside an existing base voice. Reserve it for the whole person before a saved
+    # link can make another spelling the representative for a new design (#4253). A partial run
+    # can leave the spelling with the voice out of the selection.
+    selected_names = set(selected_speakers)
+    state_people = set() if args.age_group else {get_person_key(name) for name in state_targets}
+    if state_people:
+        state_people.intersection_update(map(get_person_key, selected_names))
+    voices = {name: end for name in samples
+              if (name in selected_names or get_person_key(name) in state_people)
+              and (end := get_speaking_name(name, voice_config)) and _is_card_voice_set(voice_config[end])}
     own_voices = {name for name, end in voices.items() if name == end}
-    # New states go beside the voice that the person has, also if only the card of another spelling has it. A link would leave them out.
-    keep_voice = {name for name, end in voices.items() if args.advanced and state_targets.get(name) and get_person_key(name) == get_person_key(end)}
+    state_voices = {}
+    for name, end in voices.items():
+        person = get_person_key(name)
+        if person and person in state_people and person == get_person_key(end) and (name in state_targets or person not in state_voices):
+            state_voices[person] = end
+    keep_voice = {name: voices.get(name, state_voices[person]) for name in selected_speakers
+                  if (person := get_person_key(name)) in state_voices and name not in damaged}
     # A link switches a card off, with all that the user set on it. Only two kinds of cards can take one: a preset with nothing
     # set on it, and the card of a character that the user names, if it has no more than a voice or no voice.
     with_details = {name for name in selected_speakers if (name in own_voices or name not in (requested or ())) and get_speaking_name(name, voice_config) == name
@@ -359,15 +375,15 @@ def main():
         list(voice_config) + selected_speakers, original_aliases, voice_config=voice_config)
     # One refused link means a new voice for the person, and then the other spellings link to that and not to an old card.
     designed_people = {get_person_key(speaker) for speaker in selected_speakers if speaker not in accepted and speaker not in keep_voice}
-    # The last spelling with a voice speaks for the person. One that gets new states here keeps its voice, so it goes last.
     batch_spelling_aliases, protected_reps = get_batch_spelling_groups(
-        sorted((speaker for speaker in selected_speakers if get_person_key(speaker) in designed_people and speaker not in damaged),
-               key=lambda name: name in keep_voice),
+        [speaker for speaker in selected_speakers if get_person_key(speaker) in designed_people and speaker not in damaged],
         voice_config, original_aliases, requested_speaker=args.speaker.strip(),
         recovered_speaker=args.recovered_speaker or (args.speaker.strip() if args.state_version or args.age_group.strip() else ""),
     )
-    # A spelling that keeps its voice gets its own states, and never the voice of another one.
-    batch_spelling_aliases = {name: other for name, other in batch_spelling_aliases.items() if name not in keep_voice}
+    # A state belongs to the exact spelling that supplied its lines. Only a spelling without
+    # states or a voice of its own can take a link to the card it speaks with.
+    batch_spelling_aliases.update({name: end for name, end in keep_voice.items()
+                                   if name not in selected_states and name != end})
     skipped_protected_duplicates = {
         name for name in selected_speakers
         if (person := get_person_key(name)) in protected_reps and protected_reps[person] != name
@@ -375,6 +391,8 @@ def main():
     grouped = {*batch_spelling_aliases, *batch_spelling_aliases.values(), *skipped_protected_duplicates}
 
     for speaker in selected_speakers:
+        if speaker in keep_voice:
+            continue
         heuristic_alias = None if speaker in grouped or speaker in (outside.keys() | with_details) - accepted.keys() else exact_aliases[speaker]
 
         if heuristic_alias:
@@ -464,7 +482,7 @@ def main():
     unique_speakers = [
         speaker for speaker in get_unique_speakers(
             selected_speakers, resolved_aliases, voice_config, original_aliases, args.speaker.strip())
-        if speaker not in skipped_protected_duplicates
+        if speaker not in skipped_protected_duplicates and (speaker not in keep_voice or speaker in selected_states)
     ]
     # A saved link or a kept card can rule out a new link between two spellings of a person. Then a copy keeps them together.
     unlinkable = {speaker: name for speaker, name in batch_spelling_aliases.items() if speaker in unique_speakers and name in unique_speakers}
@@ -537,17 +555,69 @@ def main():
 
     print(f"Generating personas for {len(unique_speakers)} unique speakers...")
     if (asked := args.speaker.strip()) and not unique_speakers:
-        if shared := final_alias_proposals.get(asked) or get_speaking_name(asked, voice_config):
+        if asked in keep_voice:
+            print(f"[skip] {asked} keeps its voice because another spelling of the name has character states.")
+        elif shared := final_alias_proposals.get(asked) or get_speaking_name(asked, voice_config):
             print(f"No new voice was made for {asked}, because it uses the voice of {shared}. To change the voice of both, regenerate {shared}.")
 
     if args.advanced:
         publisher = StatePublisher(voice_config_path, initial_voice_config, book_snapshot, samples)
 
+        # An unset state card would adopt its first preview as a second base voice. A saved link to
+        # an exact name can also prevent that name from taking a link itself. Both need the base.
+        shared_bases = {name: end for name, end in keep_voice.items() if name != end and name not in resolved_aliases
+                        and (name not in selected_states or name not in voices) and not get_voice_alias(voice_config.get(name))}
+
+        def with_kept_voices(current):
+            if not shared_bases:
+                return current
+            updated = dict(current)
+            for name, end in shared_bases.items():
+                if current.get(name) != initial_voice_config.get(name) or end not in current:
+                    continue
+                card = get_speaking_card(end, current)
+                if current.get(name):  # a preset keeps its own settings and versions
+                    preset = current[name]
+                    card = {**preset, **{key: value for key, value in card.items()
+                                        if key in VOICE_FIELDS and key not in VERSION_OVERLAY_EXCLUDED
+                                        and (key not in ("character_style", "default_style") or key not in preset)}}
+                elif isinstance(card.get("versions"), dict):
+                    # Other spellings' states stay on their cards. Keep saved versions
+                    # that the copied card uses for playback.
+                    timeline = card.get("version_timeline")
+                    used = [card.get("active_version")]
+                    if isinstance(timeline, (list, tuple)):
+                        used.extend(get_spoken_version_id(point.get("version_id")) for point in timeline if isinstance(point, dict))
+                    versions = {key: value for key, value in card["versions"].items()
+                                if key in used or not isinstance(value, dict) or not value.get("persona_state")}
+                    card = {key: value for key, value in card.items() if key != "versions"}
+                    if versions:
+                        card["versions"] = versions
+                updated[name] = card
+            return updated
+
+        def publish_state(generated, speaker, version_id):
+            def get_current_card(current, name, card):
+                if name not in shared_bases or current.get(name):
+                    return card
+                shared = with_kept_voices(current).get(name)
+                if not _is_card_voice_set(shared):
+                    return card
+                versions = shared.get("versions")
+                versions = dict(versions) if isinstance(versions, dict) else {}
+                versions[version_id] = card["versions"][version_id]
+                return {**shared, "versions": versions}
+
+            # The source can change during the receiving card's first preview.
+            current = publisher.publish(generated, speaker, version_id, get_current_card=get_current_card)
+            # Each publication refreshes the working copy from disk. Other spellings still await their turn.
+            return with_kept_voices(current)
+
         failures, voice_config = run_advanced_persona_generation(
             script=script,
             selected_speakers=unique_speakers,
             samples=samples,
-            voice_config=voice_config,
+            voice_config=with_kept_voices(voice_config),
             client=client,
             model_name=model_name,
             engine=engine,
@@ -558,7 +628,7 @@ def main():
             context_length=lm_status.get("context_length"),
             llm_config=llm_cfg,
             book_id=book_snapshot["book_id"],
-            state_publisher=publisher.publish,
+            state_publisher=publish_state,
             state_targets=state_targets,
         )
         if args.age_group.strip():

@@ -577,6 +577,174 @@ class PersonaRunCaseTests(unittest.TestCase):
         followed = {"Pip": {"alias_of": "TOM"}, "TOM": TRAINED}  # a link to somebody else gives no states
         self.assertEqual(followed, self.check((), followed, ("PIP",), ["--advanced"], states=True))
 
+    def test_an_incoming_link_cannot_split_the_voice_of_a_character_getting_states(self):
+        """GUARD needs the exact MARIA card. Maria gets states, and all three spellings keep one base voice."""
+        names = ("Maria", "María", "MARIA")
+        other = {**TRAINED, "versions": {"old": CLONE}, "ready": True}
+        for target, reset in (({}, {"GUARD"}), ({"MARIA": TRAINED}, set()), ({"MARIA": {}}, {"MARIA", "GUARD"})):
+            for order in (names, names[::-1]):
+                with self.subTest(target=target, order=order):
+                    cards = {"Maria": TRAINED, "María": other, "GUARD": {"alias_of": "MARIA"}, **target}
+                    result = run_book(make_case(cards, (*order, "GUARD"), ["--advanced"], states="Maria"))
+                    self.assertEqual("", result["error"])
+                    self.assertEqual(["Maria", "Maria"], sorted(result["made"].values()))
+                    for written in (data for data in result["written"] if "GUARD" in data):
+                        require_one_voice_per_person(written, names, names)
+                    saved = result["saved"]
+                    self.assertEqual(cards["GUARD"], saved["GUARD"])
+                    self.assertEqual(other, saved["María"])
+                    self.assertEqual(2, len(saved["Maria"]["versions"]))
+                    self.assertNotIn("versions", saved["MARIA"])
+                    for name in (*names, "GUARD"):
+                        self.assertEqual(("lora", "oak"), tts.get_voice_sound(saved, name, 0))
+                        self.assertEqual(7, saved[get_speaking_name(name, saved)]["seed"])
+                    self.assertEqual(reset, {row["speaker"] for index, row in enumerate(result["rows"]) if index in result["reset"]})
+
+    def test_a_partial_state_run_keeps_the_base_on_an_unselected_spelling(self):
+        names = ("Jose", "JOSÉ")
+        cards = {"Jose": {}, "JOSÉ": TRAINED, "TOM": OTHER}
+        for arguments in (["--new-only"], ["--speaker", "Jose"]):
+            with self.subTest(arguments=arguments):
+                result = run_book(make_case(cards, (*names, "TOM"), ["--advanced", *arguments], states="Jose"))
+                self.assertEqual("", result["error"])
+                saved = result["saved"]
+                self.assertEqual((TRAINED, OTHER), (saved["JOSÉ"], saved["TOM"]))
+                self.assertEqual(2, len(saved["Jose"]["versions"]))
+                for written in (data for data in result["written"] if "TOM" in data):
+                    require_one_voice_per_person(written, names, names)
+                self.assertEqual(TRAINED, {key: value for key, value in saved["Jose"].items() if key != "versions"})
+                self.assertEqual({"Jose"}, {row["speaker"] for index, row in enumerate(result["rows"]) if index in result["reset"]})
+
+    def test_each_state_save_keeps_one_base_when_another_spelling_starts_empty(self):
+        cards = {"Pip": TRAINED, "PIP": {}, "GUARD": {"alias_of": "PIP"}}
+        for names in (("Pip", "PIP"), ("PIP", "Pip")):
+            with self.subTest(names=names):
+                result = run_book(make_case(cards, names, ["--advanced"], states=True))
+                self.assertEqual("", result["error"])
+                saves = [data for data in result["written"] if "GUARD" in data]
+                self.assertEqual(4, len(saves))
+                for written in saves:
+                    require_one_voice_per_person(written, names, names)
+                for name in names:
+                    card = result["saved"][name]
+                    self.assertEqual("oak", card["adapter_id"])
+                    self.assertEqual([name, name], [value["persona_state"]["speaker"] for value in card["versions"].values()])
+
+    def test_filling_a_preset_keeps_its_own_styles_and_finished_lines(self):
+        name, other = "Jose", "JOSE\u0301"
+        voice = {**PRESET, "seed": 7, "description": "Warm.", "character_style": "Firm and lively.", "default_style": "Strong."}
+        for style, default in (("Quiet and careful.", "Soft."), ("", "")):
+            with self.subTest(style=style):
+                preset = {**PRESET, "seed": 7, "ready": True, "character_style": style, "default_style": default}
+                result = run_book(make_case({name: voice, other: preset}, (name, other), ["--advanced", "--new-only"], states=name))
+                self.assertEqual("", result["error"])
+                saved = result["saved"]
+                self.assertEqual(2, len(saved[name]["versions"]))
+                self.assertEqual({**preset, "description": voice["description"]}, saved[other])
+                self.assertFalse(result["unchecked"])
+                self.assertEqual(set(), result["reset"])
+
+    def test_resuming_states_keeps_the_first_preview_on_its_original_spelling(self):
+        name, other = "Jose", "JOSE\u0301"
+        arguments = ["--advanced", "--new-only"]
+        cards = {name: TRAINED, other: {}}
+        stopped = run_book(make_case(cards, (name, other), arguments, ["works", "cancel"], states=True))
+        self.assertTrue(stopped["error"].startswith("KeyboardInterrupt"))
+        first, = stopped["saved"][name]["versions"].items()
+        self.assertEqual({}, stopped["saved"][other])
+        resumed = run_book(make_case(stopped["saved"], (name, other), arguments, states=True))
+        self.assertEqual("", resumed["error"])
+        self.assertEqual(3, resumed["previews"])
+        saved = resumed["saved"]
+        self.assertEqual(first[1], saved[name]["versions"][first[0]])
+        for speaker in (name, other):
+            self.assertEqual("oak", saved[speaker]["adapter_id"])
+            self.assertEqual([speaker, speaker], [v["persona_state"]["speaker"] for v in saved[speaker]["versions"].values()])
+        require_one_voice_per_person(saved, (name, other), (name, other))
+
+    def test_a_targeted_state_run_copies_only_manual_and_playback_versions(self):
+        name, other = "Jose", "JOSE\u0301"
+        prior = run_book(make_case({name: TRAINED}, (name,), ["--advanced"], states=True))
+        self.assertEqual("", prior["error"])
+        states = prior["saved"][name]["versions"]
+        idle, used = states
+        for playback in ({"active_version": used}, {"version_timeline": [{"from_index": 1, "version_id": used}]},
+                         {"version_timeline": [{"from_index": 1, "version_id": "delivery:whisper:" + used}]}):
+            with self.subTest(playback=playback):
+                source = {**TRAINED, "versions": {**states, "manual": CLONE}, **playback}
+                result = run_book(make_case({name: source, other: {}}, (name, other), ["--advanced", "--speaker", other], states=True))
+                self.assertEqual("", result["error"])
+                saved = result["saved"]
+                self.assertEqual(source, saved[name])
+                card = saved[other]
+                self.assertNotIn(idle, card["versions"])
+                self.assertEqual(playback, {key: card[key] for key in playback})
+                self.assertEqual(states[used], card["versions"][used])
+                self.assertEqual(CLONE, card["versions"]["manual"])
+                self.assertEqual([other, other], [v["persona_state"]["speaker"] for key, v in card["versions"].items()
+                                                 if key not in (used, "manual")])
+                require_one_voice_per_person(saved, (name, other), (name, other))
+
+    def test_a_version_saved_during_a_preview_follows_the_shared_voice(self):
+        name, other = "Jose", "JOSE\u0301"
+        voice = {**PRESET, "description": "Warm.", "seed": 7, "character_style": "Firm."}
+        soft = {**voice, "character_style": "Soft."}
+        prior = run_book(make_case({name: voice}, (name,), ["--advanced"], states=True))
+        self.assertEqual("", prior["error"])
+        source = prior["saved"][name]
+        for playback in ({}, {"version_timeline": [{"from_index": 1, "version_id": "soft"}]},
+                         {"active_version": "soft", "character_style": "Soft."}):
+            with self.subTest(playback=playback):
+                edited = {**source, "versions": {**source["versions"], "soft": soft}, **playback}
+                result = run_book(make_case({name: source, other: {}}, ("Gus", name, other),
+                                            ["--advanced", "--speakers", f"Gus,{other}"], states=True, edits=[(1, name, edited)]))
+                self.assertEqual("", result["error"])
+                self.assertEqual({name}, result["edited"])
+                saved = result["saved"]
+                self.assertEqual(edited, saved[name])
+                card = saved[other]
+                self.assertEqual(playback, {key: card[key] for key in playback})
+                self.assertEqual(soft, card["versions"].get("soft"))
+                self.assertEqual([other, other], [v["persona_state"]["speaker"] for key, v in card["versions"].items() if key != "soft"])
+                self.assertEqual("Soft." if playback else "Firm.", tts.get_materialized_voice_entry(saved, other, 1)["character_style"])
+                require_one_voice_per_person(saved, (name, other), (name, other))
+
+    def check_version_edit_during_first_preview(self, before, after, playback, styles):
+        name, other = "Amelie", "AMELIE\u0301"
+        voice = {**PRESET, "description": "Warm.", "seed": 7, "character_style": "Firm."}
+        prior = run_book(make_case({name: voice}, (name,), ["--advanced"], states=True))
+        self.assertEqual("", prior["error"])
+        source = prior["saved"][name]
+        original = {**source, "versions": {**source["versions"], **before}}
+        edited = {**source, "versions": {**source["versions"], **after}, **playback}
+        result = run_book(make_case({name: original, other: {}}, (other, name), ["--advanced", "--speaker", other],
+                                    states=True, edits=[(1, name, edited)]))
+        self.assertEqual("", result["error"])
+        self.assertEqual({name}, result["edited"])
+        first = next(cards for cards in result["written"] if other in cards)
+        for saved, count in ((first, 1), (result["saved"], 2)):
+            self.assertEqual(edited, saved[name])
+            card = saved[other]
+            versions = card["versions"]
+            self.assertEqual(after, {key: value for key, value in versions.items() if "persona_state" not in value})
+            self.assertEqual([other] * count, [v["persona_state"]["speaker"] for v in versions.values() if "persona_state" in v])
+            self.assertEqual(playback, {key: card[key] for key in playback})
+            self.assertEqual(styles, [tts.get_materialized_voice_entry(saved, other, i)["character_style"] for i in (0, 1)])
+            require_one_voice_per_person(saved, (name, other), (name, other))
+
+    def test_a_shared_voice_includes_a_version_saved_during_its_first_preview(self):
+        quiet = {"quiet": {**PRESET, "seed": 7, "character_style": "Quiet."}}
+        timeline = {"version_timeline": [{"from_index": 1, "version_id": "quiet"}]}
+        active = {"active_version": "quiet", "character_style": "Quiet."}
+        for playback, styles in (({}, ["Firm.", "Firm."]), (timeline, ["Firm.", "Quiet."]), (active, ["Quiet.", "Quiet."])):
+            with self.subTest(playback=playback):
+                self.check_version_edit_during_first_preview({}, quiet, playback, styles)
+
+    def test_a_shared_voice_omits_a_version_deleted_during_its_first_preview(self):
+        kept = {"loud": {**PRESET, "seed": 7, "character_style": "Loud."}}
+        original = {**kept, "quiet": {**PRESET, "seed": 7, "character_style": "Quiet."}}
+        self.check_version_edit_during_first_preview(original, kept, {}, ["Firm.", "Firm."])
+
     def test_new_states_are_no_reason_to_link_a_card_with_settings(self):
         """Two spellings have the same voice, and both speak at two ages. A third one can speak too."""
         for details in SETTINGS:

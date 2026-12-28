@@ -489,6 +489,8 @@ def run_random_book(seed: int, step_count: int) -> list[tuple]:
 
 
 class VoiceWorkflowPropertyTests(unittest.TestCase):
+    @example(seed=494, step_count=6)
+    @example(seed=5635, step_count=4)
     @example(seed=1, step_count=8)
     @given(seed=st.integers(min_value=0, max_value=1_000_000), step_count=st.integers(min_value=1, max_value=6))
     def test_no_step_changes_a_voice_that_it_does_not_name(self, seed, step_count):
