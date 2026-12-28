@@ -572,6 +572,71 @@ class RefusedNameTests(unittest.TestCase):
 
 
 class PartsTests(unittest.TestCase):
+    def test_description_cannot_settle_a_dispute_over_an_alias(self):
+        """A second owner, an extra name or a group still needs clarification (#4364)."""
+        first = [("MABEL", ["CLARA HART"]), ("MILES", [TALL])]
+        for lead, aliases, others in (
+                ("MILES", ["CLARA HART"], []),
+                ("NED", ["CLARA HART"], []),
+                (TALL, ["CLARA HART"], []),
+                (CROWD, ["CLARA HART"], []),
+                ("THE GUARDS", ["CLARA HART"], []),
+                (GUARD, ["CLARA HART", "MILES"], []),
+                (GUARD, ["CLARA HART", "NED"], []),
+                (GUARD, ["CLARA HART"], [("MILES", ["CLARA HART"])]),
+                (GUARD, ["CLARA HART"], [("MILES", [GUARD])]),
+                (GUARD, ["CLARA HART"], [(GUARD, ["MILES"])]),
+                (GUARD, ["CLARA HART"], [("MABEL", [])])):
+            reply = [("CLARA HART", [lead]), (lead, aliases), *others]
+            with self.subTest(reply=reply):
+                cast, _, _, report = build_parts([first, reply], ENGLISH)
+                self.assertEqual("refused", report[-1]["status"])
+                self.assertEqual(cast_list.MAX_ATTEMPTS, report[-1]["attempts"])
+                self.assertEqual({frozenset(row) for row in (("MABEL", "CLARA HART"), ("MILES", TALL))}, get_groups(cast))
+
+    def test_only_attested_labels_join_the_known_alias(self):
+        windows = [[("MABEL", ["CLARA HART"])],
+                   [("CLARA HART", [GUARD, "GHOST"]), (GUARD, ["CLARA HART", "UNSEEN"]), ("TOBY", [])]]
+        cast, dropped, _, report = build_parts(windows, [ENGLISH, ENGLISH.replace("Clara Hart", "Some woman")])
+        self.assertEqual(["completed", "completed"], [part["status"] for part in report])
+        self.assertEqual({frozenset({"MABEL", "CLARA HART", GUARD}), frozenset({"TOBY"})}, get_groups(cast))
+        self.assertEqual({("GHOST", "CLARA HART"), ("UNSEEN", GUARD)}, {drop[:2] for drop in dropped})
+
+    def test_a_later_claim_on_the_description_still_needs_an_answer(self):
+        windows = [[("MABEL", ["CLARA HART"])], [("CLARA HART", ["MABEL"]), (GUARD, ["CLARA HART"])],
+                   [("MILES", [GUARD])], [("CLARA HART", ["MILES"])]]
+        cast, dropped, model, report = build_parts(windows, ENGLISH)
+        self.assertEqual(["completed"] * 4, [part["status"] for part in report])
+        self.assertEqual([("MABEL", "MILES")], model.two_people)
+        self.assertEqual({frozenset({"MABEL", "CLARA HART"}), frozenset({GUARD}), frozenset({"MILES"})}, get_groups(cast))
+        self.assertIn(("CLARA HART", GUARD), {drop[:2] for drop in dropped})
+        self.assertNotIn((GUARD, "CLARA HART"), {drop[:2] for drop in dropped})
+
+    def test_repeated_alias_cannot_erase_an_earlier_dispute(self):
+        windows = [[("MABEL", ["CLARA HART"]), (GUARD, [])],
+                   [("CLARA HART", [GUARD]), (GUARD, ["CLARA HART"]), ("TOBY", [])]]
+        cast, _, _, report = build_parts(windows, ENGLISH)
+        self.assertEqual("completed", report[-1]["status"])
+        self.assertEqual({frozenset({"MABEL", "CLARA HART"}), frozenset({GUARD}), frozenset({"TOBY"})}, get_groups(cast))
+
+        alias, owner, guard = map(get_key, ("CLARA HART", "MABEL", GUARD))
+        prior = dict.fromkeys((alias, owner), (owner, frozenset({alias}), {"MABEL", "CLARA HART"}))
+        rows = [{"name": "CLARA HART", "aliases": [GUARD]}, {"name": GUARD, "aliases": ["CLARA HART"]}]
+        for contested, retry in (({guard}, set()), (set(), {alias})):
+            with self.subTest(contested=contested, retry=retry):
+                preview = paul_cast_parts._preview_cast_window(rows, ENGLISH, set(prior), prior, contested, retry_disputes=retry)
+                self.assertEqual(paul_cast_parsing._AMBIGUOUS_ROW_OWNER_REASON, preview[3])
+                self.assertIn(alias, preview[4])
+
+    def test_a_repeated_alias_does_not_authorize_another_name_or_a_group_owner(self):
+        for lead, extra in (("MABEL", ["MILES"]), ("THE GUARDS", [])):
+            with self.subTest(lead=lead):
+                first = [(lead, ["CLARA HART"])]
+                reply = [("CLARA HART", [GUARD, *extra]), (GUARD, ["CLARA HART"])]
+                cast, _, _, report = build_parts([first, reply], ENGLISH)
+                self.assertEqual("refused", report[-1]["status"])
+                self.assertEqual([{"name": lead, "aliases": ["CLARA HART"]}], cast)
+
     def test_each_case_of_the_issues(self):
         for case, (text, windows, people, rows, questions) in PARTS.items():
             with self.subTest(case=case):
@@ -765,6 +830,19 @@ people_strategy = st.lists(st.integers(0, 3), min_size=len(NAMES + OTHERS), max_
 
 class CastPropertyTests(unittest.TestCase):
     """Random replies. Each example is a case that failed in an earlier version."""
+
+    @given(first=st.sampled_from([TALL, "MABEL"]), description=st.sampled_from([GUARD, "THE OLD MAN", "THE FAT MAN"]),
+           echo=st.booleans(), owner=st.booleans(), order=st.permutations([0, 1, 2]))
+    @example(first=TALL, description="THE OLD MAN", echo=True, owner=False, order=[0, 1, 2])
+    def test_a_description_repeating_a_known_alias_keeps_the_window(self, first, description, echo, owner, order):
+        """#4364: two rows about Clara are one claim. Toby still gets his own voice."""
+        prior = [(first, ["MABEL", "CLARA HART"] if first == TALL else ["CLARA HART"])]
+        reply = [(COOK, ["TOBY"]), ("CLARA HART", [description if echo else "MABEL"]),
+                 (description, ["MABEL", "CLARA HART"] if owner else ["CLARA HART"])]
+        cast, dropped, model, report = build_parts([prior, [reply[i] for i in order]], ENGLISH)
+        self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+        self.assertEqual({frozenset({first, "MABEL", "CLARA HART", description}), frozenset({"TOBY"})}, get_groups(cast))
+        self.assertEqual(([], []), (model.questions, dropped))
 
     @given(windows=windows_strategy, people=st.just([]) | people_strategy, clear=st.booleans())
     @example(windows=[[("MILES", [GUARD])], [(GUARD, ["TOBY"]), (TALL, ["TOBY"])]], people=[["TOBY"], ["MILES"]], clear=True)

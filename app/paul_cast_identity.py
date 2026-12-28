@@ -349,6 +349,51 @@ def _get_answer_lookup(answers):
         answer in found for pair in itertools.product(one, other) for answer in told.get(frozenset(pair), ()))
 
 
+def _get_repeated_alias_leads(rows, prior, text, contested, retry_disputes):
+    """Map a description's key to the established alias that leads both rows (#4364).
+
+    For MABEL [CLARA HART], the attested rows CLARA HART [THE GUARD] and THE GUARD [CLARA HART]
+    give the guard one owner. Counting the second row as a rival claim would reject the whole reply.
+    Only use a direct link to one established person. Leave other claims to the dispute checks.
+    """
+    if not prior or len(rows) < 2:
+        return {}
+    mentions = collections.defaultdict(set)
+    for number, row in enumerate(rows):
+        for label in (row["name"], *row["aliases"]):
+            mentions[get_speaker_identity_key(label)].add(number)
+
+    result = {}
+    for number, row in enumerate(rows):
+        alias = get_speaker_identity_key(row["name"])
+        if alias not in prior or not row["aliases"] or len(mentions[alias]) != 2:
+            continue
+        owner, aliases, spellings = prior[alias]
+        if alias == owner or _get_label_kind(row["name"], text) != "name":
+            continue
+        other, = mentions[alias] - {number}
+        description = rows[other]["name"]
+        key = get_speaker_identity_key(description)
+        if _get_label_kind(description, text) != "words" or is_group_mention(description):
+            continue
+        # A standalone description can acquire a name. Never transfer one from another person.
+        if key in prior and (prior[key][0] != key or prior[key][1]):
+            continue
+        ours = aliases | {owner}
+        pair = ours | {key}
+        if any(_is_closed_cast_label(label) or is_group_mention(label) for label in spellings):
+            continue
+        if any(k in contested or k in retry_disputes or mentions[k] - {number, other} for k in pair):
+            continue
+        if any(get_speaker_identity_key(label) not in ours or _get_label_kind(label, text) != "name"
+               for label in rows[other]["aliases"]):
+            continue
+        if any(get_speaker_identity_key(label) not in pair for label in row["aliases"]):
+            continue
+        result[key] = row["name"]
+    return result
+
+
 def _get_reply_rows(reply, cast, people, near_names, text):
     """(rows for the merge, rows for _get_people, dropped aliases) of one reply in a build in parts.
 
@@ -469,7 +514,7 @@ def _get_cast_for_merge(cast, named, rows, answers, labels, text):
     return [item for item, _ in kept]
 
 
-def _get_people(cast, rows, answers, labels, text):
+def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None):
     """(people, doubts, names) of a build in parts: whose label is each description and title (#3796, #3799, #3827, #3850)?
 
     ``cast`` has the people that names tell apart, as the merge left them. ``people`` has the same rows plus the other
@@ -479,12 +524,16 @@ def _get_people(cast, rows, answers, labels, text):
     ``doubts`` has (label, labels of one person, labels of the other) for each question that is still open.
     ``names`` has the names of the people whom each description can be about.
     """
+    # Keep both original leads for later questions and drop reports. Only this reply says they agree.
+    repeated_leads = repeated_leads or {}
     kind = {key: _get_label_kind(label, text) for key, label in labels.items()}
     order = {key: number for number, key in enumerate(labels)}
     people = [{get_speaker_identity_key(label) for label in (item["name"], *item["aliases"])} for item in cast]
     home = {key: number for number, keys in enumerate(people) for key in keys}
     owners = {key: set() for key in labels if key not in home and kind[key] not in ("name", "closed")}
-    (near, claims), has_answer = _get_row_links(rows, labels), _get_answer_lookup(answers)
+    links = [(reply, [alias, row[0]] if (alias := repeated_leads.get((reply, row[0]))) else row)
+             for reply, row in rows] if repeated_leads else rows
+    (near, claims), has_answer = _get_row_links(links, labels), _get_answer_lookup(answers)
     led = {}        # A reply can have two rows for THE GUARD.
     for number, (reply, row) in enumerate(rows):
         led.setdefault(row[0], {}).setdefault(reply, []).append(number)
@@ -496,18 +545,19 @@ def _get_people(cast, rows, answers, labels, text):
     def fits(key, number):
         """True if nothing tells the label and the person apart. THE GUARD [TOBY] next to MILES [] says only that Toby is not Miles."""
         return not any(key != other and (has_answer({key}, {other}, "two people") or any(
-            reply in led.get(other, ()) and any(named[row] <= {number} for row in its_rows)
+            reply in led.get(other, ()) and repeated_leads.get((reply, key)) != other
+            and any(named[row] <= {number} for row in its_rows)
             for reply, its_rows in led.get(key, {}).items())) for other in people[number])
 
     # 1. The rows with a named person. The person is known by the row's own name, or by the names that a description has.
     about, loose = [], []
-    for number, (_, row) in enumerate(rows):
+    for number, (_, row) in enumerate(links):
         found = {home[key] for key in (row[:1] if row[0] in home else row) if key in home}
         about.append(found if len(found) == 1 and any(key in home and _is_proof(key, row[0], near, claims) for key in row) else set())
         if not about[-1] and len(found) < 2:    # A row with two known people is about one of them, not about a third one.
             loose.append(number)
     leads = {}      # HART [THE CAPTAIN] next to CLARA HART [HART] is another Hart, so that row is not about Clara.
-    for (reply, row), found in zip(rows, about, strict=True):
+    for (reply, row), found in zip(links, about, strict=True):
         for person in found:
             leads.setdefault((reply, person), set()).add(row[0])
     about = [{person for person in found if len(leads[reply, person]) < 2 or row[0] == get_speaker_identity_key(cast[person]["name"])}
