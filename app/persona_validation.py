@@ -7,9 +7,13 @@ Finrandojin).
 
 import re
 import unicodedata
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
+from collections import Counter
+
+import regex
 
 from audio_validation import _count_speech_units
+from linia_align_core import DOTTED_TITLE_PREFIXES
 from utils import get_unsafe_text_controls
 
 
@@ -95,26 +99,166 @@ def get_reference_samples(character_ref, max_chars=2000):
     return samples
 
 
+_SAMPLE_TITLES = "|".join(sorted(DOTTED_TITLE_PREFIXES | {
+    "prof", "mme", "mlle", "sr", "sra", "κ", "проф", "доц", "акад"}))
+_LINK_PAIRS = dict(zip(")]}>”’»」』）】］\"'", "([{<“‘«「『（【［\"'", strict=True))
+_LINK_OPENERS = re.escape("".join(_LINK_PAIRS.values()))
+_LINK_WRAPPER_CLOSE = {opener: closer for closer, opener in _LINK_PAIRS.items() if opener != closer}
+# UTS #58: punctuation belongs to a link only when more of the link follows. Searches backwards.
+_LINK_LAST = r"(?r)[^\p{Term}\p{Pe}\p{Pf}…\"'*_~]"
+_LINE = r"(?>\r\n|[\r\n\u2028\u2029])"
+_SPACES = r"[^\S\r\n\u2028\u2029]*+"
+_LABEL = r"(?:[^\W\d][\w.'’-]*+|\p{Lu}[\w.'’-]*+(?:[ \t][\w.'’-]++)?[ \t]\p{Lu}[\w.'’-]*+)[ \t]*[:：](?!//)"
+_TRANSCRIPT = r"\s*(?:\[[^\]\r\n]*\]\s*)?@?[^\W\d][\w.'’-]*+(?:[ \t][\w.'’-]++){0,2}[ \t]*[:：](?!//)"
+_ARROW = r"(?:\p{Block=Arrows}|[-=]>|>>>)"
+_EMOJI = r"(?![°©®™])\p{So}|\d\uFE0F"
+# A run of quotes or markers directly before a letter opens the next sentence.
+_CLOSERS = (r"\p{M}*+(?:[\p{Pe}\p{Pf}]|[^\S\r\n]»(?!\w)"
+            rf"|(?:(?!{_ARROW})[^\w\s\p{{SB=SContinue}}\p{{STerm}}\p{{So}}\p{{Ps}}\p{{Pe}}\p{{Pf}}…;¿¡]|_)++(?!\p{{L}}))*+")
+# The first line is the rule for book prose. After other closers a lowercase word continues the sentence.
+_AFTER = (r"(?:(?<=[.!?](?:[\"’”]|[^\S\r\n]»)?)(?=\s)"
+          rf"|(?=\s++\P{{Ll}}|\s*+$|{_ARROW}|{_EMOJI}|[\p{{Ps}}\p{{Pi}}¿¡]))")
+_NO_SPACE = (r"(?=[\p{Lu}\p{Lt}\p{Lo}]|\d++\p{Lo}|[\"'*_~]++[\p{Lu}\p{Lo}]"
+             r"|(?P<emphasis>\*{1,2}+|~~)(?=\p{Ll})[^*~\r\n]++(?P=emphasis))")
+_SAMPLE_TOKEN = rf"""(?x)
+    (?<![{_LINK_OPENERS}])[{_LINK_OPENERS}]*+(?P<link>(?i:https?://|www\.)[^\s<>]*+)
+  | (?P<title>(?<![\w.])(?i:{_SAMPLE_TITLES})\.\s++(?:\p{{L}}\.\s*+)*+[\p{{Lu}}\p{{Lo}}]\p{{L}}*+)
+  | (?P<saint>(?<![\w.])St\.(?=\s+\p{{Lu}}))
+  | (?P<abbreviation>(?<![\w.])(?:etc\.|(?:\p{{L}}\.){{2,}}+)(?=\s+\p{{Ll}}))
+  | (?P<box>[\[【［](?:[^\[\]【】［］\r\n]++|[\[【［][^\[\]【】［］\r\n]*+[\]】］])*+[\]】］])
+  | (?P<gap>\u2029|{_LINE}(?={_SPACES}(?:{_LINE}|[@\[【［])))
+  | (?P<turn>{_LINE}(?={_SPACES}{_LABEL}))
+  | (?P<stop>(?=[\p{{STerm}}…;\u037e])(?<![\p{{STerm}}…]\p{{M}}*+)
+      (?:[\p{{STerm}}…]\p{{M}}*+(?=[\p{{STerm}}…]))*+(?:
+        (?![.!?])\p{{STerm}}{_CLOSERS}
+      | \.{_CLOSERS}{_AFTER}
+      | [!?…]{_CLOSERS}(?:{_AFTER}|{_NO_SPACE}))
+      | (?<=\p{{Greek}})[;\u037e]{_CLOSERS}(?=\s++\P{{Ll}}))
+    """
+# A box ends a sample when a row or a line break follows it. A chat timestamp belongs to its message.
+_ROW_END = rf"{_SPACES}(?:[\[【［]|{_LINE}|$)"
+_TIMESTAMP = r".\d{1,2}:\d\d"
+
+
+def _get_link_wrapper_close(text, url, cap, token_end):
+    """Find the closer for the opener outside the URL, even before adjacent prose."""
+    opener = text[url - 1]
+    closer = _LINK_WRAPPER_CLOSE.get(opener)
+    if closer is None:
+        return None
+    opening, closing = re.escape(opener), re.escape(closer)
+    continuation = rf"{closing}*+[+/%&=#][^\s<>{opening}{closing}]++{closing}"
+    depth = 1
+    for bracket in regex.finditer(rf"{opening}|{closing}++", text, pos=url, endpos=cap):
+        if bracket[0] == opener:
+            depth += 1
+            continue
+        depth -= len(bracket[0])
+        if depth <= 0:
+            # A path or query continuation before a later closer keeps this run inside the link.
+            if not regex.match(continuation, text, pos=bracket.end(), endpos=token_end):
+                return bracket.end() + depth - 1
+            depth = 1
+    return None
+
+
+def _get_link_end(text, match, cap):
+    """Return the end of a link and its wrappers, without the punctuation that follows."""
+    start, end = match.span()
+    url = match.start("link")
+    if not (text[start:url].endswith("<") and text.startswith(">", end)):
+        token_end = end
+        end = regex.search(_LINK_LAST, text, pos=start, endpos=end).end()
+        if end > cap and url > start:
+            wrapper_close = _get_link_wrapper_close(text, url, cap, token_end)
+            # Prefer a trailing wrapper over an earlier closer in a query.
+            if wrapper_close is not None and text.find(text[wrapper_close], end, token_end) < 0:
+                end = wrapper_close
+        if end > cap:
+            last = max(url, *(text.rfind(mark, url, end) for mark in "/%&=#"))
+            ascii_end = regex.match(r"[!-~]*+", text, pos=last, endpos=end).end()
+            separator = regex.search(r"[^\x00-\x7f](?<=[\p{Term}\p{Pe}\p{Pf}])",
+                                     text, pos=last, endpos=min(end, cap + 1))
+            if url > start and ascii_end > last and _LINK_PAIRS.get(text[ascii_end - 1]) == text[url - 1]:
+                end = regex.search(_LINK_LAST, text, pos=start, endpos=ascii_end).end()
+            elif separator and (token_end == len(text) or regex.match(_LINE, text, pos=token_end)):
+                # At a line end, allow a mark after an ASCII segment or a sentence ending in attached prose.
+                boundary = separator.start()
+                if regex.search(r"\p{STerm}", text, pos=end, endpos=token_end) or (
+                        boundary == ascii_end and "?" not in text[url:boundary]):
+                    end = regex.search(_LINK_LAST, text, pos=start, endpos=boundary).end()
+    closed = Counter(text[url:end])
+    opened = closed.copy()
+    # Unmatched closers inside a URL cannot consume its outer wrappers.
+    for opener in text[start:url]:
+        closer = _LINK_WRAPPER_CLOSE.get(opener, opener)
+        opened[opener] = max(opened[opener], closed[closer]) + 1
+    while end < len(text) and opened[_LINK_PAIRS.get(text[end])] > closed[text[end]]:
+        closed[text[end]] += 1
+        end += 1
+    return end
+
+
+def _get_trimmed_sample(text, ends, cut):
+    index = bisect_right(ends, cut) - 1
+    while index and text[ends[index] - 1].isspace():
+        index -= 1
+    return text[:ends[index]]
+
+
 def get_bounded_sample(text, max_chars, latest_boundary=False, *, sentence_limit=None):
-    """Cut at the first sentence end, or the last one that fits when requested."""
+    """Cut at the first sentence end, or the last one that fits when requested.
+
+    A link, a title with its name and a stat box each count as one token, so a cut never falls inside one.
+    """
+    if len(text) <= max_chars and (not text or not text[-1].isspace()):
+        return text
+    # Pair flags from the left, because \X recounts the whole run at each flag.
+    clusters = regex.finditer(r"\p{RI}{2}(?=\p{RI})|\X", text, endpos=max(max_chars, 0) + 1)
+    ends = [0, *(cluster.end() for cluster in clusters if cluster.end() <= max_chars)]
+    cap = ends[-1]
     if len(text) <= max_chars:
-        return text.rstrip()
-    # Keep the character window for sentence detection when a spoken or
-    # combining-mark cut moves the output boundary earlier.
-    if sentence_limit is None:
-        sentence_limit = max_chars
-    # Keep a base character and its combining marks together on a hard cut.
-    while max_chars > 0 and unicodedata.category(text[max_chars]).startswith("M"):
-        max_chars -= 1
-    if max_chars <= 0:
-        return ""
-    prefix = text[:max_chars]
-    matches = re.finditer(r"[.!?](?:[\"’”])?(?=\s|$)|[。！？](?:[」』”])?", text[:sentence_limit])
-    ends = [min(match.end(), max_chars) for match in matches if match.start() < max_chars]
-    if ends:
-        return prefix[:ends[-1] if latest_boundary else ends[0]].rstrip()
-    complete = prefix if prefix[-1].isspace() else prefix.rsplit(" ", 1)[0]
-    return complete.rstrip()
+        return _get_trimmed_sample(text, ends, cap)
+    chosen = saint = whole = pos = 0
+    split = None  # The token that the limit falls in, when it has to stay whole.
+    # A stop right at the limit ends the sample, whatever follows it.
+    at_limit = cap == (sentence_limit or max_chars) and text[cap - 1] in ".!?" and not text[cap].isdigit()
+    while (latest_boundary or not chosen) and (match := regex.search(_SAMPLE_TOKEN, text, pos=pos)):
+        kind, start, end = match.lastgroup, match.start(), match.end()
+        if start > cap or start == cap and kind not in ("gap", "turn"):
+            break
+        if kind == "link":
+            end = _get_link_end(text, match, cap)
+        elif kind == "box" and end - start > max_chars:
+            pos = start + 1  # It can never fit whole, so read it as prose.
+            continue
+        pos = end
+        if kind in ("link", "title", "box") and end > cap:
+            split = match
+            break
+        if kind in ("link", "title"):
+            whole = end
+            at_limit = at_limit and match.end() <= cap
+        elif kind == "saint" and end <= cap:  # The text cannot tell a street from a saint, so both can end here.
+            if latest_boundary:
+                chosen = end
+            saint = saint or end  # The first sentence waits for a clear end.
+        elif kind == "stop" or (
+                kind == "box" and regex.match(_ROW_END, text, pos=end) and not regex.match(_TIMESTAMP, text, pos=start)):
+            chosen = min(end, cap)
+        elif kind == "gap" or kind == "turn" and regex.match(_TRANSCRIPT, text):
+            chosen = start
+    if at_limit and pos < cap and (latest_boundary or not chosen):
+        chosen = cap
+    cut = cap
+    if chosen := chosen or saint:
+        cut = ends[bisect_left(ends, chosen)]
+    elif split and (split.lastgroup == "link" or regex.search(r"\w", text[:split.start()])):
+        cut = split.start() if regex.search(r"\w", text[:split.start()]) else 0
+    elif not text[cap - 1].isspace() and not is_unspaced_char(text[cap - 1]):
+        words = text[:cap].rsplit(None, 1)
+        cut = max(len(words[0]) if len(words) == 2 else 0, whole) or cap
+    return _get_trimmed_sample(text, ends, cut)
 
 
 DESIGN_TEXT_MIN_CHARS = 12

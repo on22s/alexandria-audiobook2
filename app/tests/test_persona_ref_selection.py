@@ -217,6 +217,19 @@ class PersonaRefChoiceValidationTests(unittest.TestCase):
                 with self.subTest(tail=tail, advanced=advanced):
                     self.assert_preview(script, passage, {"ref_choice": 1}, advanced=advanced, config=config)
 
+    def test_preview_and_saved_reference_use_the_same_web_novel_cut(self):
+        for passage, rest, extra in (
+            ("Wait. Ready👩🏽‍🚀?", "**Next stage** starts now.", 5),
+            ("Сначала проверьте карту.", " Спросите проф. Иванова.", len(" Спросите проф. Ив")),
+            ("Check the map.", " Open <https://例.test/go?2/3> now.", len(" Open <https://例.test/go?")),
+            ("集合しました。次に進む→?", "3秒後に出発します。", 3),
+        ):
+            config = {"tts": {"design_text_max_chars": len(passage) + extra}}
+            script = [{"speaker": "ALICE", "text": passage + rest}]
+            for advanced in (False, True):
+                with self.subTest(passage=passage, advanced=advanced):
+                    self.assert_preview(script, passage, {"ref_choice": 1}, advanced=advanced, config=config)
+
     def test_request_persona_with_evidence_resolves_build_prompt_ref_candidates(self):
         def build_prompt(parts):
             return "Prompt for persona."
@@ -579,7 +592,8 @@ class PersonaRefCandidateBuildingTests(unittest.TestCase):
         self.assertEqual(500, validation.get_spoken_length(prefix))
         self.assertEqual([first], validation.get_ref_choice_candidates([decimal]))
         self.assertEqual([prefix], validation.get_ref_choice_candidates([prefix + " " + "灯" * 500]))
-        self.assertEqual([prefix], validation.get_ref_choice_candidates([decimal], max_chars=len(prefix)))
+        # A character cap at the dot must honor the same decimal as a spoken cap.
+        self.assertEqual([first], validation.get_ref_choice_candidates([decimal], max_chars=len(prefix)))
 
     def test_spoken_budget_uses_original_offsets_and_the_last_fitting_prefix(self):
         self.assertEqual(500, validation.DESIGN_TEXT_MAX_CHARS)
