@@ -2,6 +2,7 @@
 from pathlib import Path
 import tempfile
 from contextlib import ExitStack
+from tests.llm_provider_family import LLM_PROVIDER_FAMILY
 from tests.refactor_patch_helpers import patch_target
 import unittest
 from unittest.mock import patch
@@ -229,7 +230,7 @@ class ReportExplanationApiTests(unittest.TestCase):
                 with patch.object(core, '_make_llm_client', side_effect=make_client), \
                      patch.object(core, 'load_app_config', return_value={'llm':{}}), \
                      patch.object(core, 'get_current_status', return_value={}), \
-                     patch.object(llm_provider, 'is_manual_request_owner_alive', return_value=True):
+                     patch_family(LLM_PROVIDER_FAMILY, 'is_manual_request_owner_alive', return_value=True):
                     worker = threading.Thread(target=post, daemon=True);worker.start()
                     try:
                         self.assertTrue(entered.wait(2))

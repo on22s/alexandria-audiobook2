@@ -15,6 +15,7 @@ import httpx2
 import three_pass_generate as tp
 from generate_script import LLMGenParams, get_effective_max_tokens
 from llm_provider import OpenAI
+from tests.llm_provider_family import LLM_PROVIDER_FAMILY
 from tests.test_three_pass_generate import _load_orchestration_fixture_cast
 from tests.refactor_patch_helpers import patch_family
 from tests.three_pass_family import THREE_PASS_FAMILY
@@ -1526,7 +1527,7 @@ class ProviderSplitTests(unittest.TestCase):
                             )
                             return real_peek(h_stream, broken_conn)
 
-                        with patch.object(llm_provider, '_peek_http11_body', side_effect=broken_peek):
+                        with patch_family(LLM_PROVIDER_FAMILY, '_peek_http11_body', side_effect=broken_peek):
                             tcp_calls, _ = self._run_tcp_streamed_502(phase, status, [raw], once=True)
                         self.assertEqual([2, 2], tcp_calls)
                         broken.assert_called()

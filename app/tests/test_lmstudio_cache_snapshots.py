@@ -8,6 +8,8 @@ import unittest
 from unittest.mock import patch
 
 import lmstudio_settings as settings
+from tests.lmstudio_settings_family import LMSTUDIO_SETTINGS_FAMILY
+from tests.refactor_patch_helpers import patch_family
 
 
 class StatusSnapshotTests(unittest.TestCase):
@@ -63,10 +65,10 @@ class StatusSnapshotTests(unittest.TestCase):
 
     def test_local_status_parses_once_without_changing_dynamic_profile_decision(self):
         for payload,loaded in [([{'identifier':'model','contextLength':16384,'parallel':2}],True),([],False),({},False)]:
-            with self.subTest(payload=payload), patch.object(settings,'find_lms_binary',return_value='fixture-lms'), \
+            with self.subTest(payload=payload), patch_family(LMSTUDIO_SETTINGS_FAMILY,'find_lms_binary',return_value='fixture-lms'), \
                     patch.object(settings.subprocess,'run',return_value=SimpleNamespace(returncode=0,stdout=json.dumps(payload))) as cli, \
-                    patch.object(settings,'get_safe_local_settings',return_value={'context_length':16384,'parallel':2,'reason':'known fixture'}) as safe, \
-                    patch.object(settings,'_parse_lms_ps_output',wraps=settings._parse_lms_ps_output) as parse:
+                    patch_family(LMSTUDIO_SETTINGS_FAMILY,'get_safe_local_settings',return_value={'context_length':16384,'parallel':2,'reason':'known fixture'}) as safe, \
+                    patch_family(LMSTUDIO_SETTINGS_FAMILY,'_parse_lms_ps_output',wraps=settings._parse_lms_ps_output) as parse:
                 result=settings.get_lmstudio_status('model')
                 self.assertEqual(loaded,result['loaded'])
                 self.assertEqual(loaded,result['optimized'])

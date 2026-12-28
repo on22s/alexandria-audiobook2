@@ -16,6 +16,8 @@ import lmstudio_settings as lms
 from project import ProjectManager
 import review_script
 from routers import system
+from tests.lmstudio_settings_family import LMSTUDIO_SETTINGS_FAMILY
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import can_symlink
 import utils
 
@@ -95,10 +97,10 @@ class HelperReviewTests(unittest.TestCase):
 
     def test_failed_lms_commands_do_not_claim_available(self):
         failed = SimpleNamespace(returncode=1, stdout='[]', stderr='failed')
-        with patch.object(lms, 'find_lms_binary', return_value='lms'), \
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'find_lms_binary', return_value='lms'), \
                 patch.object(lms.subprocess, 'run', return_value=failed):
             self.assertFalse(lms.get_lmstudio_status('model')['available'])
-        with patch.object(lms, '_ssh_run', return_value=failed):
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, '_ssh_run', return_value=failed):
             self.assertFalse(lms.get_remote_lmstudio_status('host', 'model')['available'])
 
     def test_eta_surfaces_every_registered_task(self):

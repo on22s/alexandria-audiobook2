@@ -17,6 +17,7 @@ import core
 import llm_provider
 from llm_provider import ManualClient, make_llm_client
 from routers import script
+from tests.llm_provider_family import LLM_PROVIDER_FAMILY
 from tests.test_support import HANG_SECONDS
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
@@ -904,7 +905,7 @@ class ManualPendingOwnershipTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.write_pending(tmp, owner_pid=98765, owner_process_identity="previous-birth")
             with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), \
-                 patch.object(llm_provider, "get_manual_process_identity", return_value="new-birth"):
+                 patch_family(LLM_PROVIDER_FAMILY, "get_manual_process_identity", return_value="new-birth"):
                 self.assertIsNone(script.read_manual_pending())
 
     def test_abandoned_same_process_request_cannot_borrow_a_live_thread(self):
@@ -961,7 +962,7 @@ class ManualPendingOwnershipTests(unittest.TestCase):
             original = path.read_bytes()
             states = {"persona": {"running": True, "logs": []}}
             with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", tmp), patch_family(SCRIPT_ROUTER_FAMILY, "process_state", states), \
-                 patch.object(llm_provider, "get_manual_process_identity", side_effect=fail_probe):
+                 patch_family(LLM_PROVIDER_FAMILY, "get_manual_process_identity", side_effect=fail_probe):
                 for call in (lambda: script.get_status("persona"), script.manual_llm_pending,
                              lambda: script.manual_llm_response(script.ManualReply(id="old-casting", content="Answer"))):
                     with self.subTest(call=call), self.assertRaisesRegex(OSError, "owner probe failure"):
@@ -1248,7 +1249,7 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
             self.assertEqual(dup_payload, pending_file.read_bytes())
 
             # Size-cap boundary on pending.json (disk fstat, post-fstat UTF-8 growth, and bounded stream read).
-            with patch.object(llm_provider, "_MAX_MANUAL_JSON_BYTES", 64):
+            with patch_family(LLM_PROVIDER_FAMILY, "_MAX_MANUAL_JSON_BYTES", 64):
                 exact = '{"id":"' + "a" * 55 + '"}'
                 self.assertEqual(64, len(exact.encode("utf-8")))
                 pending_file.write_text(exact, encoding="utf-8")
@@ -1378,7 +1379,7 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
 
             def capped_for_response(path):
                 if os.fspath(path) == client.response_path:
-                    with patch.object(llm_provider, "_MAX_MANUAL_JSON_BYTES", 128):
+                    with patch_family(LLM_PROVIDER_FAMILY, "_MAX_MANUAL_JSON_BYTES", 128):
                         return real_read(path)
                 return real_read(path)
 
@@ -1397,7 +1398,7 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                     Path(client.response_path).write_text(
                         json.dumps({"id": pending_id, "content": "ok"}), encoding="utf-8")
 
-            with patch.object(llm_provider, "_read_manual_json_locked", side_effect=capped_for_response), \
+            with patch_family(LLM_PROVIDER_FAMILY, "_read_manual_json_locked", side_effect=capped_for_response), \
                  patch.object(llm_provider.time, "sleep", side_effect=step):
                 response = client.create(model="test", messages=[])
             self.assertEqual("ok", response.choices[0].message.content)
@@ -1580,7 +1581,7 @@ class ManualQueueJsonSafetyTests(unittest.TestCase):
                 return _real(path, flags)
 
             steps = [lambda: reply("kept"), lambda: self.assertTrue(os.path.exists(client.response_path))]
-            with patch.object(llm_provider, "_open_manual_json_nofollow", side_effect=swapped_once), \
+            with patch_family(LLM_PROVIDER_FAMILY, "_open_manual_json_nofollow", side_effect=swapped_once), \
                  patch.object(llm_provider.time, "sleep", side_effect=lambda _s: steps.pop(0)()):
                 answer = client.create(model="test", messages=[])
             self.assertEqual("kept", answer.choices[0].message.content)
