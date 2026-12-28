@@ -19468,6 +19468,7 @@
     "tests.test_property_review_keeps_audio.JoinAgreesWithDispatchTests.test_al_gives_his_voice_exactly_if_the_dispatch_speaks_all_his_lines"
     , "tests.test_property_review_keeps_audio.ReviewKeepsAudioPropertyTests.test_a_join_keeps_chosen_voices_and_the_audio_of_every_line_that_sounds_the_same"
     , "tests.test_property_review_keeps_audio.ReviewKeepsAudioPropertyTests.test_a_join_with_no_previous_card_still_speaks_after_the_change"
+    , "tests.test_property_review_keeps_audio.ReviewKeepsAudioPropertyTests.test_a_review_join_keeps_delivery_versions_out_of_the_saved_card"
   ]
   , "test_property_rules_jobs_machine": [
     "tests.test_property_rules_jobs_machine.JobsMachineWalkTests.test_pause_continue_old_page_and_two_stuck_lines"

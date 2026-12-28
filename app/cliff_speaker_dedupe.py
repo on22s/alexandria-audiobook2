@@ -433,6 +433,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
     A recording that might resolve later can fill an empty slot if no usable voice can be confirmed.
     A cycle in `mapping` fails loud. Rule 17: the caller owns `cfg`, and the result shares nothing with it.
     """
+    from delivery_clips import get_spoken_version_id
     from replaced_voice_lines import get_person_words, get_voice_card_entry
     from speaker_identity import get_joined_names, get_person_key
     from timeline_anchors import TIMELINE_KEYS, resolve_timeline_anchors
@@ -930,9 +931,8 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
                 state.update(alias_of="", alias="")  # A direct voice must clear both inherited links.
         return state
 
-    def get_joined_versions(voices, root, changes):
+    def get_joined_versions(card, voices, root, changes):
         """Keep each overlay, dropping only links that loop whenever the version plays."""
-        card = voices[root]
         versions = dict(card["versions"])
         lines = {}
 
@@ -950,7 +950,11 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
 
         try:
             for line in changes:
-                lines.setdefault(active_version_id(card, line), []).append(line)
+                version = active_version_id(voices[root], line)
+                # A delivery clip uses the saved version's fields for one line.
+                if version not in versions:
+                    version = get_spoken_version_id(version)
+                lines.setdefault(version, []).append(line)
         except (TypeError, ValueError):
             return versions  # Generation reports a malformed timeline.
         for version, state in versions.items():
@@ -1140,7 +1144,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
         for root in proposed.keys() - deferred - unchanged.keys():
             card = cards[root]
             if isinstance(card, dict) and isinstance(card.get("versions"), dict):
-                repaired[root] = {**card, "versions": get_joined_versions(scheduled_cards, root, changes)}
+                repaired[root] = {**card, "versions": get_joined_versions(card, scheduled_cards, root, changes)}
         cards.update(repaired)
 
         # A surviving spelling can need a copy of the old voice. When the
