@@ -18585,6 +18585,8 @@
     , "tests.test_preparer_speech_steps.SpeakerPackageTests.test_the_file_names_what_is_missing_in_the_python_that_runs_it"
     , "tests.test_preparer_speech_steps.SpeakerPackagesPageTests.test_a_start_that_must_fail_is_refused_before_an_upload_is_kept"
     , "tests.test_preparer_speech_steps.SpeakerPackagesPageTests.test_another_website_cannot_start_the_program_of_the_check"
+    , "tests.test_preparer_speech_steps.SpeakerPackagesPageTests.test_diarized_start_resolves_interpreter_once_and_launches_the_probed_one"
+    , "tests.test_preparer_speech_steps.SpeakerPackagesPageTests.test_invalid_settings_and_batch_nul_names_fail_before_probing_packages"
     , "tests.test_preparer_speech_steps.SpeakerPackagesPageTests.test_missing_packages_are_named_before_a_token_that_would_not_help"
     , "tests.test_preparer_speech_steps.SpeakerPackagesPageTests.test_the_page_and_the_server_say_the_same_in_every_language"
     , "tests.test_preparer_speech_steps.SpeakerPackagesPageTests.test_the_page_turns_the_choices_off_and_says_why"
