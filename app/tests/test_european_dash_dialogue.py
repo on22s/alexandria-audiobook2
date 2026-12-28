@@ -1,8 +1,10 @@
 """European quotation direction, source offsets and reporting clauses."""
 import unittest
 
+import aisha_dash_dialogue
 import dialogue_spans as ds
 import pass_quality as pq
+from tests.refactor_patch_helpers import patch_family
 
 
 class EuropeanDialogueTests(unittest.TestCase):
@@ -229,8 +231,7 @@ class EuropeanDialogueTests(unittest.TestCase):
         line = "— Sì, ma Luca disse."
         self.assertEqual([("SPOKEN", 2, len(line))], ds.split_dash_line(line, 1, len(line))[0])
         # Even if a later table adds the first-person form, the guard must veto it.
-        from unittest.mock import patch
-        with patch.object(ds, "_dash_tag_verb", return_value=(0, 1)):
+        with patch_family([aisha_dash_dialogue, ds], "_dash_tag_verb", return_value=(0, 1)):
             self.assertEqual(ds._DASH_NOT_TAG, ds._get_dash_tag_verdict("dissi.", 0, 6, ","))
 
     def test_auto_defers_padded_guillemet_before_dash_line_tag(self):

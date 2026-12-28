@@ -61,7 +61,7 @@ class SettingsDiscoveryTests(unittest.TestCase):
                               locale_setup+"vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),context);")
         result = subprocess.run(['node', '-e', "eval(require('fs').readFileSync(0,'utf8'));",
                                  str(STATIC/'js/app-help.js'), str(STATIC/'js/app-settings.js'),
-                                 str((build_frontend_js_dir() / 'app-core.js')), str(STATIC/'js/app-workbench.js'),
+                                 str((build_frontend_js_dir() / 'app-core.js')), str(STATIC/'js/app-kishirika-system-stats.js'),
                                  str(STATIC/'js/app-i18n.js')],
                                 input=DOM_FIXTURE+setup+script,
                                 capture_output=True, text=True, timeout=15)

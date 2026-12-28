@@ -69,7 +69,7 @@ vm.runInContext(source.slice(source.indexOf('async function loadConfig()'),sourc
         self.run_js(r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),path=require('path');
 const core=fs.readFileSync(path.join(process.argv[1],'app-core.js'),'utf8');
-const source=fs.readFileSync(path.join(process.argv[1],'app-workbench.js'),'utf8');
+const source=fs.readFileSync(path.join(process.argv[1],'app-kishirika-dataset.js'),'utf8');
 const row={text:'Original line.',emotion:'calm',seed:'',status:'pending'},toasts=[];let fail=true,stale=false;
 const ctx={window:{},dsbRows:[row],dsbCurrentProject:'fixture',dsbBatchRunning:false,
  dsbBatchStartSequence:0,dsbSaveRowsQueue:null,dsbSaveMetaQueue:null,dsbRowSaveStates:new Map(),

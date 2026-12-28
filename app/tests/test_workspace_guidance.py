@@ -112,8 +112,8 @@ for(const locale of ['en','qps-ploc','ja','es-419','zh-CN']){
         self.run_js(r'''
 run(source('app-i18n.js'));run(section('app-core.js','function getTaskLabel(','function taskStatusLabel('));
 add('sys-eta');add('sys-eta-val');
-run(section('app-workbench.js','function applySystemStatusText(','let _systemStatsPending'));
-run(section('app-workbench.js','function formatDuration(','function pollLmStudioStatus('));
+run(section('app-kishirika-system-stats.js','function applySystemStatusText(','let _systemStatsPending'));
+run(section('app-kishirika-system-stats.js','function formatDuration(','function pollLmStudioStatus('));
 let requests=0;context.API={get:async()=>{requests++;return {running:true,task:'audio',label:'Audio generation',eta_seconds:30};}};
 for(const locale of ['en','ja','es-419','zh-CN']){
  run('uiCatalogs.set('+JSON.stringify(locale)+',{messages:'+fs.readFileSync(require('path').join(process.argv[1],'../i18n/ui.'+locale+'.json'),'utf8')+'});');

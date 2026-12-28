@@ -21,6 +21,8 @@ from unittest.mock import patch
 
 from hypothesis import example, given, settings as hypothesis_settings, strategies as st
 
+import aisha_dash_dialogue
+import aisha_quote_conventions
 import dialogue_spans
 from dialogue_spans import (apply_dialogue_map, apply_source_narration, apply_source_speakers,
                             detect_convention, get_other_speech_spans, mark_entries,
@@ -28,6 +30,7 @@ from dialogue_spans import (apply_dialogue_map, apply_source_narration, apply_so
                             validate_spoken_spans)
 from pass_quality import analyze_outer_quote_regions, validate_segment_quality
 from tests import hypothesis_profile
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import HANG_SECONDS, assert_linear_time
 
 
@@ -135,7 +138,8 @@ class ScannerDeadlineTests(unittest.TestCase):
             if hasattr(signal, "setitimer"):
                 handler = signal.getsignal(signal.SIGALRM)
                 before, interval = signal.getitimer(signal.ITIMER_REAL)
-            with patch.object(dialogue_spans, "_paired_spans", side_effect=lambda text: release.wait(5)):
+            with patch_family([aisha_quote_conventions, aisha_dash_dialogue, dialogue_spans],
+                              "_paired_spans", side_effect=lambda text: release.wait(5)):
                 try:
                     with self.assertRaisesRegex(AssertionError, "stalled scan did not return"):
                         _call_with_deadline(lambda: spoken_spans('"Hello."', "paired_quotes"),
@@ -2238,7 +2242,8 @@ class SpanTest(_ScannerTestCase):
         text = 'She waited. “Get down!” he shouted.'
         for broken in ([(5, 0)], [(-1, 3)], [(0, 500)], [(1.5, 3)]):
             with self.subTest(broken=broken):
-                with patch("dialogue_spans._paired_spans", return_value=broken):
+                with patch_family([aisha_quote_conventions, aisha_dash_dialogue, dialogue_spans],
+                                  "_paired_spans", return_value=broken):
                     with self.assertRaises(ValueError):
                         spoken_spans(text, "paired_quotes")
 
@@ -3166,10 +3171,11 @@ class MarkEntriesTest(_ScannerTestCase):
               '“It came on Friday,” he admitted at last.\n')
 
     def test_dialogue_map_compiles_with_warnings_as_errors(self):
-        source = Path(dialogue_spans.__file__)
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            compile(source.read_bytes(), str(source), "exec")
+        for mod in (aisha_quote_conventions, aisha_dash_dialogue, dialogue_spans):
+            source = Path(mod.__file__)
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                compile(source.read_bytes(), str(source), "exec")
 
     def test_two_row_speech_keeps_the_original_map_and_raw_offsets(self):
         # Owner option B for #3048. The shared reader needs to distinguish
@@ -4179,7 +4185,8 @@ class SourceNarrationTest(_ScannerTestCase):
                     yield item
 
         original = dialogue_spans._paired_spans
-        with patch.object(dialogue_spans, "_paired_spans", lambda text: Counted(original(text))):
+        with patch_family([aisha_quote_conventions, aisha_dash_dialogue, dialogue_spans],
+                          "_paired_spans", lambda text: Counted(original(text))):
             for repeats in (500, 2000):
                 visits.clear()
                 dialogue_spans.get_other_speech_spans("“A.”\n\n" * repeats, "paired_quotes")
@@ -8016,7 +8023,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                     rows = [dict(text=t, speaker="ELI") for t in ("The “turnstile", "she said.", reply)]
 
                     # Keep the original pair, including the report and its gap.
-                    with patch.object(dialogue_spans, "_is_independent_quote_turn", return_value=False, create=True):
+                    with patch.object(aisha_quote_conventions, "_is_independent_quote_turn", return_value=False):
                         expected = read_map(rows, source)
                     self.assertEqual("ELI", expected[1]["entries"][1]["speaker"])
                     self.assertEqual(expected, read_map(rows, source))
@@ -8083,8 +8090,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                     for cuts in actual[-2:]:
                         self.assertEqual([65, 66] if release else [], [c for c in cuts if c in (65, 66)])
                     if not release:
-                        with patch.object(dialogue_spans, "_is_independent_quote_turn", return_value=False,
-                                          create=True):
+                        with patch.object(aisha_quote_conventions, "_is_independent_quote_turn", return_value=False):
                             self.assertEqual(read_map(rows, source), actual)
 
     def test_every_dotted_title_is_read_before_a_reply_attribution_ends(self):
@@ -8118,8 +8124,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                     for cuts in actual[-2:]:
                         self.assertEqual([65, 66] if release else [], [c for c in cuts if c in (65, 66)])
                     if not release:
-                        with patch.object(dialogue_spans, "_is_independent_quote_turn", return_value=False,
-                                          create=True):
+                        with patch.object(aisha_quote_conventions, "_is_independent_quote_turn", return_value=False):
                             self.assertEqual(read_map(rows, source), actual)
 
     def test_a_quote_that_is_the_subject_of_the_tail_keeps_the_mixed_span(self):
@@ -8164,8 +8169,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
                     for cuts in actual[-2:]:
                         self.assertEqual([65, 66] if release else [], [c for c in cuts if c in (65, 66)])
                     if not release:
-                        with patch.object(dialogue_spans, "_is_independent_quote_turn", return_value=False,
-                                          create=True):
+                        with patch.object(aisha_quote_conventions, "_is_independent_quote_turn", return_value=False):
                             self.assertEqual(read_map(rows, source), actual)
 
     # Round 15 (#3092): the release trusts only `_REPLY_ATTRIBUTIONS`, a
@@ -8264,7 +8268,7 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
         actual = self._read_split(report, reply, separator)
         self.assertEqual("MIKA", actual[0][0][1]["speaker"])
         # Main's whole result: the mixed span is not split.
-        with patch.object(dialogue_spans, "_is_mixed_reprise_close", return_value=False, create=True):
+        with patch.object(aisha_quote_conventions, "_is_mixed_reprise_close", return_value=False):
             self.assertEqual(self._read_split(report, reply, separator), actual)
 
     def _assert_releases(self, report, reply):
@@ -8897,7 +8901,8 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
             seen_merge_args.append((first, second))
             return real_merge_allowed(first, second)
 
-        with patch.object(dialogue_spans, "is_speaker_merge_allowed", side_effect=check_merge_args):
+        with patch_family([aisha_quote_conventions, dialogue_spans],
+                          "is_speaker_merge_allowed", side_effect=check_merge_args):
             self.assertEqual(
                 frozenset({"noor"}),
                 dialogue_spans._get_corroborated_names((123, "NOOR")),
@@ -9239,9 +9244,10 @@ class QuoteLineBreakRegionTests(_ScannerTestCase):
 
     def test_repeated_curly_reopenings_need_no_second_walk(self):
         source = "“para.\n" * 4096 + "x”"
-        with patch.object(dialogue_spans, "_get_unclosed_openers",
-                          side_effect=AssertionError("unneeded nesting walk")), patch.object(
-                dialogue_spans, "_PAIRED_MARK_RE", wraps=dialogue_spans._PAIRED_MARK_RE) as marks:
+        with patch.object(aisha_quote_conventions, "_get_unclosed_openers",
+                          side_effect=AssertionError("unneeded nesting walk")), patch_family(
+                [aisha_quote_conventions, dialogue_spans],
+                "_PAIRED_MARK_RE", wraps=aisha_quote_conventions._PAIRED_MARK_RE) as marks:
             self.assertEqual([source[1:-1]], _spoken_texts(source))
             marks.finditer.assert_not_called()
         # An earlier mark can pair with the apparent opener.

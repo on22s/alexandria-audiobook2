@@ -231,6 +231,9 @@ assert.strictEqual(plain.label.textContent, '', 'a plain bar still takes its lab
     def test_every_bar_in_the_app_uses_the_shared_component(self):
         core = CORE.read_text(encoding='utf-8')
         training = (CORE.parent / 'app-training.js').read_text(encoding='utf-8')
+        dataset = (CORE.parent / 'app-kishirika-dataset.js').read_text(encoding='utf-8')
+        stats = (CORE.parent / 'app-kishirika-system-stats.js').read_text(encoding='utf-8')
+        preparer = (CORE.parent / 'app-kishirika-preparer.js').read_text(encoding='utf-8')
         workbench = (CORE.parent / 'app-workbench.js').read_text(encoding='utf-8')
         voicelab = (CORE.parent / 'app-voicelab.js').read_text(encoding='utf-8')
         casting = (CORE.parent / 'app-casting.js').read_text(encoding='utf-8')
@@ -242,7 +245,11 @@ assert.strictEqual(plain.label.textContent, '', 'a plain bar still takes its lab
 
         # No Bootstrap progress markup survives anywhere.
         for name, text in (('index.html', markup), ('app-core.js', core),
-                           ('app-training.js', training), ('app-workbench.js', workbench),
+                           ('app-training.js', training),
+                           ('app-kishirika-dataset.js', dataset),
+                           ('app-kishirika-system-stats.js', stats),
+                           ('app-kishirika-preparer.js', preparer),
+                           ('app-workbench.js', workbench),
                            ('app-voicelab.js', voicelab), ('app-casting.js', casting)):
             with self.subTest(file=name):
                 # Element ids may still be called *-progress-bar; what may not
@@ -256,8 +263,8 @@ assert.strictEqual(plain.label.textContent, '', 'a plain bar still takes its lab
                 ('app-core.js', core, ['document.getElementById(\'full-progress-bar\')',
                                        'document.getElementById(\'script-progress-bar\')']),
                 ('app-training.js', training, ['renderTexturedProgress(progressBar']),
-                ('app-workbench.js', workbench, ['renderTexturedProgress(bar',
-                                                 'document.getElementById(\'preparer-progress-bar\')']),
+                ('app-kishirika-dataset.js', dataset, ['renderTexturedProgress(bar']),
+                ('app-kishirika-preparer.js', preparer, ['document.getElementById(\'preparer-progress-bar\')']),
                 ('app-voicelab.js', voicelab, ['document.getElementById(\'vl-progress-bar\')']),
                 ('app-casting.js', casting, ["el('review-progress')"])):
             with self.subTest(file=name):

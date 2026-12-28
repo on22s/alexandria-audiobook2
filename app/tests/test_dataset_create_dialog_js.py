@@ -2,7 +2,7 @@
 from pathlib import Path
 import subprocess
 import unittest
-SOURCE=Path(__file__).resolve().parent.parent/'static/js/app-workbench.js'
+SOURCE=Path(__file__).resolve().parent.parent/'static/js/app-kishirika-dataset.js'
 class DatasetCreateDialogJsTests(unittest.TestCase):
     def test_native_callback_validation_and_selection_ownership(self):
         code=r'''

@@ -108,7 +108,7 @@ Notable dependency constraints:
 - `app/requirements.txt` deliberately does **not** pin `torch`; `torch.js` installs the platform-correct build first.
 - `llama-cpp-python` is deliberately absent from `requirements.txt`; the PyPI wheel is CPU-only and would overwrite the HIP build used by Voice Lab.
 - `app/app.py` does not import `torch`; GPU code is imported lazily so startup and CI remain CPU-installable.
-- The frontend has no bundler. `app/static/index.html` loads a fixed ordered list of `app/static/js/app-*.js` files at global scope, and initialization happens at the end of `app/static/js/app-workbench.js`.
+- The frontend has no bundler. `app/static/index.html` loads a fixed ordered list of `app/static/js/app-*.js` files at global scope, and initialization happens at the end of `app/static/js/app-workbench.js` (with split siblings `app-kishirika-dataset.js`, `app-kishirika-system-stats.js`, and `app-kishirika-preparer.js` loaded immediately before it).
 
 ---
 

@@ -55,7 +55,7 @@ class CollectionOverviewJsTests(unittest.TestCase):
         script = "let finished=false;process.on('beforeExit',()=>assert(finished,'Test did not finish'));\n" + script.replace('})().catch', '})().then(()=>{finished=true;}).catch')
         result = subprocess.run(['node', '-e', DOM_FIXTURE + SETUP + script,
                                  str(STATIC / 'app-workspace.js'), str((build_frontend_js_dir() / 'app-core.js')),
-                                 str(STATIC / 'app-workbench.js')], capture_output=True, text=True, timeout=15)
+                                 str(STATIC / 'app-kishirika-system-stats.js')], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_selection_renders_distinct_rows_with_evidence_and_no_mutating_calls(self):

@@ -99,6 +99,9 @@ class FrontendGuards(unittest.TestCase):
         joined_js = build_frontend_js_dir()
         offenders = []
         for name in ("index.html", os.path.join("js", "app-core.js"), os.path.join("js", "app-scripts.js"),
+                     os.path.join("js", "app-kishirika-dataset.js"),
+                     os.path.join("js", "app-kishirika-system-stats.js"),
+                     os.path.join("js", "app-kishirika-preparer.js"),
                      os.path.join("js", "app-workbench.js"), os.path.join("js", "app-training.js"),
                      os.path.join("js", "app-reports.js"), os.path.join("js", "app-voicelab.js"),
                      os.path.join("js", "app-settings.js")):
@@ -140,7 +143,7 @@ for(const operation of ['saveVoiceDraftRecord','removeVoiceDraftRecord']){
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_dataset_delete_checks_the_response(self):
-        with open(os.path.join(STATIC, "js", "app-workbench.js"), encoding="utf-8") as handle:
+        with open(os.path.join(STATIC, "js", "app-kishirika-dataset.js"), encoding="utf-8") as handle:
             src = handle.read()
         body = src[src.index("window.dsbDeleteProject"):src.index("const dsbRowSaveStates", src.index("window.dsbDeleteProject"))]
         self.assertIn("API._handleError(res)", body)

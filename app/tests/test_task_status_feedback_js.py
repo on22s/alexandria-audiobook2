@@ -7,7 +7,7 @@ from tests.frontend_source import build_frontend_js_dir
 STATIC=Path(__file__).resolve().parent.parent/'static/js'
 class TaskStatusFeedbackJsTests(unittest.TestCase):
     def run_js(self,script):
-        result=subprocess.run(['node','-e',script,str((build_frontend_js_dir() / 'app-core.js')),str(STATIC/'app-workbench.js')],capture_output=True,text=True,timeout=15)
+        result=subprocess.run(['node','-e',script,str((build_frontend_js_dir() / 'app-core.js')),str(STATIC/'app-kishirika-system-stats.js')],capture_output=True,text=True,timeout=15)
         self.assertEqual(result.returncode,0,result.stderr)
 
     def test_failed_eta_retains_last_known_task_and_idle_requires_success(self):

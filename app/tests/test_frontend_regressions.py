@@ -34,7 +34,9 @@ _FRONTEND_JS_FILES = (
     "app-eris-editor.js", "app-eris-playback.js", "app-eris-export.js",
     "app-eris-task-polling.js",
     "app-scripts.js", "app-training.js",
-    "app-workbench.js", "app-voicelab.js", "app-reports.js", "app-help.js",
+    "app-kishirika-dataset.js", "app-kishirika-system-stats.js",
+    "app-kishirika-preparer.js", "app-workbench.js", "app-voicelab.js",
+    "app-reports.js", "app-help.js",
 )
 
 
