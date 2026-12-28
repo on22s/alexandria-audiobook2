@@ -74,6 +74,7 @@ known_first_party = [
 
 [tool.deptry.package_module_name_map]
 # The distribution name differs from the import name.
+charset-normalizer = "charset_normalizer"
 praat-parselmouth = "parselmouth"
 pyahocorasick = "ahocorasick"
 # requirements-experiments.txt is not installed for the scan, so deptry cannot

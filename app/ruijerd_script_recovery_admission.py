@@ -1,6 +1,6 @@
 from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 from script_recovery_guard import get_fenced_recovery_status
-from script_recovery_facts import get_saved_script_recovery_manifest
+from script_recovery_facts import get_saved_script_recovery_manifest, get_saved_source_proof
 from book_state_transaction import ensure_book_state, apply_book_state_locked
 import hashlib
 import json
@@ -1197,6 +1197,7 @@ def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False, nativ
     try:
         prepared_text, _ = get_prepared_source(
             source_path, options.get('strip_front_matter'), owning_root=DATA_DIR,
+            recovery_proof=get_saved_source_proof(selection, receipt, native_checkpoint),
             expected_source_sha256=source_sha256 if receipt is not None else None)
         recomputed = resolve_authoritative_run_spec(
             prepared_text, source_path, options, captured={
@@ -1544,9 +1545,14 @@ def get_pass2_recovery_source(checkpoint):
                         or not isinstance(selection.get("book_token"), str)
                         or not selection["book_token"]):
                     raise ValueError('incomplete run selection')
+            receipt = _load_recovery_receipt(state) if raw is not None else None
+            if receipt is not None and (receipt.get('source_sha256') != raw
+                                        or receipt.get('prepared_text_sha256') != expected):
+                raise ValueError('source proof differs from the admitted run')
             prepared, _report = get_prepared_source(
                 path, strip_front_matter, report=lambda message: None,
                 owning_root=DATA_DIR,
+                recovery_proof=get_saved_source_proof(state.get('script_generation_selection'), receipt, checkpoint),
                 **({'expected_source_sha256': raw} if raw is not None else {}))
             actual = hashlib.sha256(prepared.encode('utf-8')).hexdigest()
         except (ValueError, OSError, UnicodeError, RecursionError, TypeError):

@@ -28,6 +28,7 @@ from book_state_transaction import (
     SCRIPT_LAST_ADMITTED_RUN_ID,
 )
 from script_recovery_guard import RECOVERY_CAST_INVALIDATED, get_fenced_recovery_status
+from script_recovery_facts import get_saved_source_proof
 from file_access import get_task_failure_text
 from functools import partial
 from concurrent.futures import Future
@@ -797,13 +798,6 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
             capacity = get_three_pass_admission_context(config, settings)
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if require_recovery and options["first_person_narrator"]:
-        try:
-            _read_and_validate_batch_script_source({
-                "filename": os.path.basename(input_file), "input_path": input_file,
-                "first_person_narrator": options["first_person_narrator"]})
-        except (OSError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
     if request is not None and getattr(request, "literal_source_preserving", False):
         options["literal_source_preserving"] = True
     if not require_recovery:
@@ -921,8 +915,20 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                 saved_receipt = None
             saved_checkpoint = (get_current_generation_checkpoint(locked=True)
                                 if resumes_checkpoint and saved_receipt is None else None)
+            recovery_proof = get_saved_source_proof(
+                current_state.get('script_generation_selection'), saved_receipt, saved_checkpoint)
+            if require_recovery and options["first_person_narrator"]:
+                try:
+                    _read_and_validate_batch_script_source({
+                        "filename": os.path.basename(input_file), "input_path": input_file,
+                        "first_person_narrator": options["first_person_narrator"],
+                        "strip_front_matter": options["strip_front_matter"], "recovery_proof": recovery_proof})
+                except (OSError, ValueError) as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
             if not require_recovery:
                 if resumes_checkpoint:
+                    if recovery_proof is not None:
+                        job.update(strip_front_matter=options['strip_front_matter'], recovery_proof=recovery_proof)
                     _require_script_sizing(check_sizing(get_resume_sizing_settings(
                         {**settings, "saved_layout": True}, saved_receipt, saved_checkpoint)))
                 elif not sized_fresh:
@@ -1082,6 +1088,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                 try:
                     prepared_text, _ = get_prepared_source(
                         input_file, options['strip_front_matter'], owning_root=DATA_DIR,
+                        recovery_proof=recovery_proof,
                         expected_source_sha256=(captured['source_sha256']
                                                 if saved_receipt is not None else None))
                 except (OSError, ValueError, UnicodeError):
