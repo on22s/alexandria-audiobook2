@@ -116,14 +116,35 @@ def _call_with_deadline(call, label, timeout=5.0):
 
 
 class _ScannerTestCase(unittest.TestCase):
-    # Bound older scans too, including calls made indirectly by the map.
+    # End a scan that hangs, including calls made indirectly by the map. This is no
+    # limit for the speed: assert_linear_time compares growth, on any computer.
     # Keep the shorter per-call guards on individual large inputs.
     def _callTestMethod(self, method):
         invoke = super()._callTestMethod
-        _call_with_deadline(lambda: invoke(method), self.id(), timeout=15)
+        _call_with_deadline(lambda: invoke(method), self.id(), HANG_SECONDS)
 
 
 class ScannerDeadlineTests(unittest.TestCase):
+    def test_the_whole_test_gets_no_less_time_than_a_scan_in_it(self):
+        # #3694: 15 seconds for the whole test ended the growth tests on a slow computer
+        # with coverage, before they could compare the two sizes.
+        class Growth(_ScannerTestCase):
+            def runTest(self):
+                assert_linear_time(self, lambda text: _call_with_deadline(text.split, "scan", HANG_SECONDS),
+                                   "word ".__mul__, 10)
+
+        limits = {}
+
+        def note(call, label, timeout=5.0):
+            limits[label] = timeout
+            return call()
+
+        case = Growth()
+        with patch(__name__ + "._call_with_deadline", side_effect=note):
+            case.debug()
+        self.assertEqual({case.id(), "scan"}, set(limits))
+        self.assertGreaterEqual(limits[case.id()], limits["scan"])
+
     def test_a_longer_scan_deadline_cannot_postpone_the_outer_alarm(self):
         release = threading.Event()
         try:
