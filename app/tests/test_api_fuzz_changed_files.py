@@ -15,7 +15,6 @@ import tests.hypothesis_profile  # noqa: F401 - registers and loads the profile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tests.test_support import get_isolated_git_environment
-from tools.api_fuzz import hitogami_routes as routes
 
 HELPER = ROOT / "tools" / "api_fuzz" / "api_fuzz.py"
 ROUTER = ('from fastapi import APIRouter\nrouter = APIRouter()\n\n\n'
@@ -96,6 +95,7 @@ class ChangedFilesTests(unittest.TestCase):
         head = self.commit({"app/routers/books.py": ROUTER.replace("return 1", "return 3").encode(),
                             "app/a.bin": binary, "app/z.bin": binary})
         with mock.patch.dict(os.environ, get_isolated_git_environment(), clear=True):
+            from tools.api_fuzz import hitogami_routes as routes
             changed = routes.git_changed_lines(str(self.repo), self.base, head)
         self.assertEqual({"app/a.bin", "app/routers/books.py", "app/z.bin"}, set(changed))
         self.assertEqual({BOOKS_LINE}, changed["app/routers/books.py"])

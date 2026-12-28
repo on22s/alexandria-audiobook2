@@ -139,7 +139,7 @@ print(json.dumps(checks))
 """))
 
     def test_pass_quality_no_longer_reaches_for_the_review_facade(self):
-        # roxy_auto_quote_roles still imports it. Issue 4396 tracks that last import.
+        # roxy_auto_quote_roles (and its Wave 2C split lara_written_quote_roles) still imports it. Issue 4396 tracks that last import.
         importers = run_probe("""
 import builtins, json
 real, importers = builtins.__import__, set()
@@ -152,7 +152,7 @@ import pass_quality, cliff_review_source_order
 assert pass_quality.normalize_text is cliff_review_source_order.normalize_text
 print(json.dumps(sorted(importers)))
 """)
-        self.assertLessEqual(set(importers), {"roxy_auto_quote_roles"})
+        self.assertLessEqual(set(importers), {"roxy_auto_quote_roles", "lara_written_quote_roles"})
 
     def test_a_connection_error_is_a_transport_failure_only_for_a_loaded_sdk(self):
         import httpx2
