@@ -13,6 +13,61 @@ PADDED = ['" Wait,', '" Before leaving, remember the key.', '" And come straight
 
 
 class CarriedStraightCloserTests(unittest.TestCase):
+    def test_a_spaced_ellipsis_can_start_the_next_paragraph_of_a_speech(self):
+        for pause in (". . .", ".\xa0.\xa0."):
+            speech = pause + " I am still here,"
+            chunk = f'"{speech}" she said.'
+            rows = read_rows("+" + speech, "-she said.")
+            for mode in MODES:
+                with self.subTest(pause=pause, mode=mode):
+                    params = LLMGenParams(segmentation=mode)
+                    _, analysis = pq.iter_chunk_quote_analyses(
+                        ['"Wait', chunk], auto_quote_roles=worker.get_segment_auto_quote_policy(params))
+                    report = worker.validate_segment_for_params(chunk, rows, params, analysis)
+                    self.assertTrue(report["passed"], report["findings"])
+                    self.assertEqual(rows, analysis["regions"])
+                    self.assertEqual([chunk.rindex('"')], analysis.get("outer_quote_closers"))
+                    self.assertFalse(analysis["repairs"])
+
+    def test_a_reporting_tag_between_two_padded_turns_stays_with_the_narrator(self):
+        parts = ['" Wait,', '" she said.', '" Good night. "']
+        tag = read_rows("-she said.")
+        speech = read_rows("+Good night.")
+        for chunks, expected in ((parts, [tag, speech]), ([parts[0], "\n\n".join(parts[1:])], [tag + speech])):
+            for mode in MODES:
+                with self.subTest(chunks=chunks, mode=mode):
+                    params = LLMGenParams(segmentation=mode)
+                    analyses = list(pq.iter_chunk_quote_analyses(
+                        chunks, auto_quote_roles=worker.get_segment_auto_quote_policy(params)))
+                    for chunk, analysis, rows in zip(chunks[1:], analyses[1:], expected, strict=True):
+                        report = worker.validate_segment_for_params(chunk, rows, params, analysis)
+                        self.assertTrue(report["passed"], report["findings"])
+                        self.assertEqual(rows, analysis["regions"])
+                        self.assertEqual(0, analysis["final_depth"])
+                        self.assertFalse(analysis["repairs"])
+                    self.assertEqual([0], analyses[1].get("outer_quote_closers", [])[:1])
+
+    def test_a_spaced_ellipsis_without_a_later_quote_can_follow_a_closer(self):
+        _, analysis = pq.iter_chunk_quote_analyses(['"Wait', '". . . Then silence.'])
+        self.assertEqual([0], analysis.get("outer_quote_closers"))
+        self.assertEqual(read_rows("-. . . Then silence."), analysis["regions"])
+        self.assertFalse(analysis["repairs"])
+
+    def test_a_later_chunk_does_not_turn_a_single_stop_or_comma_into_a_pause(self):
+        for tail in (". She left.", ", she said."):
+            with self.subTest(tail=tail):
+                _, analysis, _ = pq.iter_chunk_quote_analyses(['"Wait', '"' + tail, "The gate swung shut."])
+                self.assertEqual([0], analysis.get("outer_quote_closers"))
+                self.assertEqual(read_rows("-" + tail), analysis["regions"])
+                self.assertEqual(0, analysis["final_depth"])
+
+    def test_a_padded_continuation_needs_a_lowercase_tag_after_a_clause_to_close(self):
+        for start, middle in (("Wait,", "She said."), ("That was what", "she said."), ("Wait,", "come back.")):
+            with self.subTest(start=start, middle=middle):
+                _, analysis, _ = pq.iter_chunk_quote_analyses([f'" {start}', f'" {middle}', '" Good night. "'])
+                self.assertEqual(read_rows("+" + middle), analysis["regions"])
+                self.assertEqual(1, analysis["final_depth"])
+
     def test_a_padded_middle_paragraph_keeps_the_turn_open_until_the_last_paragraph(self):
         middle = read_rows("+Before leaving, remember the key.")
         last = read_rows("+And come straight home.", "-she said.")

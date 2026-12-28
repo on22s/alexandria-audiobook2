@@ -22,6 +22,7 @@ from dialogue_spans import (
     is_inch_mark as _is_inch_mark,
     is_measurement_continuation as _is_measurement_continuation,
     is_number_char as _is_number_char,
+    is_quote_reporting_tag as _is_quote_reporting_tag,
     is_speech_opener_shaped as _is_straight_opener_shaped,
     iter_dash_lines as _iter_dash_lines,
 )
@@ -128,6 +129,7 @@ from roxy_single_quote_spans import (
 )
 
 _CURLY_AND_JAPANESE_OPEN = set(QUOTE_MARKS) - {'"', '＂', '«', '»'}
+_SPACED_ELLIPSIS = lazy_compile(rf"\.[{_HORIZONTAL_SPACE}]+\.[{_HORIZONTAL_SPACE}]+\.")
 
 
 def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, mixed_siblings=True,
@@ -521,21 +523,30 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         after_mark = text[index + 1:index + 3]
         if (after_mark[:1] in (",", ".")
                 and (len(after_mark) == 1 or after_mark[1].isspace())):
-            return False
+            if _SPACED_ELLIPSIS.match(text, index + 1) is None:
+                return False
+            # Three separated dots can begin a pause in continued speech.
+            # On a final chunk, look for a closer or another reopening.
+            end = paragraph_end_after(index + 1)
+            if allow_open_end or _get_straight_term_close(text, index, end) is not None:
+                return True
+            next_mark = text.find(mark, end)
+            return next_mark >= 0 and _is_paragraph_continuation_opener(text, next_mark)
         if _is_straight_opener_shaped(text, index):
             return True
         # In a spaced pair like " Bonjour " the next mark has inner padding
         # too. Leave later pairs intact if they already balance without this mark.
         end = paragraph_end_after(index + 1)
         following = [at for at in range(index + 1, end) if text[at] == mark and not _is_inch_mark(text, at, mark)]
-        if not following and text[index + 1:end].strip():
+        if not following and (body := text[index + 1:end].strip()):
             # A padded dialogue can reopen in consecutive paragraphs before
             # its final closer. Require a padded opener on both sides.
             left = previous_tail.lstrip()[:2]
             right = (text[end:] if end < len(text) else next_head).lstrip()[:2]
             if (left.startswith(mark) and left[1:].isspace()
                     and right.startswith(mark) and right[1:].isspace()):
-                return True
+                return not (body[0].islower() and _QUOTED_CLAUSE_END.search(previous_tail)
+                            and _is_quote_reporting_tag(body, inside_speech=True))
         if len(following) % 2 == 0 or not text[following[0] - 1].isspace():
             return False
         after = following[0] + 1

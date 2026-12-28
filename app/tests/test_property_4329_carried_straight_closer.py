@@ -10,6 +10,18 @@ from tests.test_issue_3784_long_single_quotes import read_rows
 
 
 class CarriedStraightCloserProperties(unittest.TestCase):
+    @given(gap=st.sampled_from((" ", "\xa0", "\u202f", "  ")), joined=st.booleans())
+    @example(gap=" ", joined=False)
+    @example(gap="\xa0", joined=True)
+    def test_a_pause_can_reopen_speech_that_closes_in_the_next_paragraph(self, gap, joined):
+        speech = gap.join("...") + " I am still here."
+        middle, last = '"' + speech, '"Stay close," she said.'
+        chunks = ['"Wait', *([middle + "\n\n" + last] if joined else [middle, last])]
+        analyses = list(pq.iter_chunk_quote_analyses(chunks))
+        self.assertEqual(read_rows("+Wait", "+" + speech, "+Stay close,", "-she said."),
+                         [row for a in analyses for row in a["regions"]])
+        self.assertFalse(any(a["repairs"] for a in analyses))
+
     @given(padding=st.sampled_from((" ", "\t", "\xa0", "\u202f")), joined=st.booleans(),
            indent=st.sampled_from(("", " ", "\t")), mark=st.sampled_from(('"', "＂")))
     @example(padding=" ", joined=False, indent="", mark='"')
