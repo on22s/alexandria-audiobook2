@@ -42,7 +42,7 @@ LOOKUPS = {"get_voice_config_key", "get_voice_card_entry", "get_speaking_name", 
 KNOWN_PLACES = {
     ("elinalise_speaker_aliases.py", "has_old_link_to_a_voice"): (1, "only the card of the name itself can have an old link of the name"),
     ("elinalise_voice_config.py", "publish"): (2, "a new card has no states from before this run"),
-    ("elinalise_advanced_personas.py", "run_advanced_persona_generation"): (1, "asks whether the card that the shared lookup found is that of the name"),
+    ("elinalise_advanced_personas.py", "get_card_for_new_states"): (1, "asks whether the card that the shared lookup found is that of the name"),
     ("elinalise_voice_config.py", "save_generated_voice_config"): (1, "compares one card before, during and after the run"),
     ("voice_library.py", "_require_undamaged_voices"): (1, "a damaged card of another spelling does not stop a cast"),
     ("rudeus_voice_save_preview.py", "build_single_voice_proposal"): (1, "refuses a damaged card that has the exact name"),

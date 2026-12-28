@@ -123,6 +123,9 @@ KEEP_ENGLISH = frozenset({
     # Drawer panel slugs are data-editor-tool values, not labels.
     'sound-cues', 'renditions',
     'aria-pressed', 'aria-expanded', 'Escape',
+    # #4307 element ids of the three persona parts and their saved results; the labels are keyed.
+    'persona-parts', 'persona-parts-status', 'persona-steps-panel', 'persona-steps-list', 'persona-steps-fields',
+    'btn-persona-part-personas', 'btn-persona-part-descriptions', 'btn-persona-part-voices',
     'Alexandria', 'Alexandria Audiobook', 'GPU', 'CPU', 'LoRA', 'M4B', 'WAV',
     'MP3', 'API', 'JSON', 'URL', 'OK', 'English', 'Qwen3-TTS', 'NFKC',
     '简体中文', '日本語', 'Español (Latinoamérica)',
@@ -269,6 +272,7 @@ JS_BASELINE = {
     'app-eris-voice-save.js': 42, 'app-eris-voice-states.js': 29, 'app-eris-voice-suggestions.js': 39,
     'app-export-quality.js': 12, 'app-guides.js': 48, 'app-help.js': 75,
     'app-i18n.js': 25, 'app-mastering.js': 11, 'app-narration-markup.js': 14,
+    'app-persona-parts.js': 7,
     'app-project-scope.js': 7, 'app-pronunciation.js': 73,
     'app-publication-validation.js': 2, 'app-publication.js': 17, 'app-readalong.js': 25,
     'app-reports.js': 55, 'app-script-recovery.js': 0, 'app-scripts.js': 215, 'app-settings.js': 51,

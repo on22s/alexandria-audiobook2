@@ -4,6 +4,7 @@
             const options = document.getElementById('advanced-persona-options');
             if (advanced && options) {
                 options.style.display = advanced.checked ? 'flex' : 'none';
+                document.getElementById('persona-parts').hidden = !advanced.checked;
             }
             if (window._voicesByName) { refreshVoicesScope(); }
         }
@@ -47,6 +48,7 @@
                 select.value = (pending.length >= 1 && have.length >= 1) ? 'new' : 'all';
             }
             onVoicesScopeChange(true);
+            if (typeof loadPersonaSteps === 'function') { loadPersonaSteps(); }
         }
 
         function _keepCastName() {
@@ -95,28 +97,41 @@
         }
 
         async function generatePersonas() {
+            await startPersonaRun('all');
+        }
+
+        // 'all' is the button for the whole run. The other stages each run one
+        // part of an advanced run, from what the part before it saved (#4307).
+        async function startPersonaRun(stage) {
             if (!claimTaskStart('persona')) { return; }
+            const isPart = stage !== 'all';
             let started = false;
             const statusSpan = document.getElementById('persona-status');
             const cancelButton = document.getElementById('btn-cancel-personas');
             const advancedToggle = document.getElementById('advanced-persona-toggle');
             const batchInput = document.getElementById('persona-batch-size');
             try {
-                if (!(await confirmIfRemote(t('core.remote.task.persona-generation', 'this persona generation'), true))) { return; }
-                const advanced = !!(advancedToggle && advancedToggle.checked);
+                if (isPart && !(await savePersonaDescriptions())) { return; }
+                // The voices of saved descriptions need no LLM, so they cost nothing on a remote one.
+                if (stage !== 'voices' && !(await confirmIfRemote(t('core.remote.task.persona-generation', 'this persona generation'), true))) { return; }
+                const advanced = isPart || !!(advancedToggle && advancedToggle.checked);
                 const batchSize = Math.max(1, Math.min(parseInt(batchInput?.value || '40', 10) || 40, 200));
                 const contextLines = getPersonaContextLines();
                 const newOnly = voicesScopeIsNew();
-                if (!newOnly && !(await keepCurrentVoicesIfAsked())) { return; }
-                statusSpan.innerHTML = `<i class="fas fa-spinner fa-spin me-1"></i>${escapeHtml(advanced ? t('voice.persona.starting-advanced', 'Starting advanced...') : t('voice.persona.starting', 'Starting...'))}`;
+                const isVoiceKept = stage === 'personas' || stage === 'descriptions';
+                if (!newOnly && !(await (isVoiceKept ? confirmDescriptionLoss(stage) : keepCurrentVoicesIfAsked()))) { return; }
+                if (isPart) { setPersonaPartsStatus(''); }
+                statusSpan.innerHTML = `<i class="fas fa-spinner fa-spin me-1"></i>${escapeHtml(isPart ? t('voices.persona-parts.starting', 'Starting "{part}"...', {part: getPersonaPartName(stage)}) : advanced ? t('voice.persona.starting-advanced', 'Starting advanced...') : t('voice.persona.starting', 'Starting...'))}`;
                 if (cancelButton) {
                     cancelButton.style.display = '';
                 }
-                await API.post('/api/generate_personas', { advanced, batch_size: batchSize, context_lines: contextLines, new_only: newOnly });
+                await API.post('/api/generate_personas', { advanced, batch_size: batchSize, context_lines: contextLines, new_only: newOnly, ...(isPart ? { stage } : {}) });
                 started = true;
                 pollPersonaStatus();
             } catch (e) {
                 showActionError(t('voice.persona.start-failed', 'Failed to start persona generation'), e, t('voice.persona.start-failed-recovery', 'Check the persona task status before starting again. For an LLM refusal, use Setup → Test Connection and review the selected model.'));
+                // This stays beside the buttons after the toast is gone, because it can name the part to run first.
+                if (isPart) { setPersonaPartsStatus(describeApiError(e)); }
                 statusSpan.innerText = '';
                 if (cancelButton) {
                     cancelButton.style.display = 'none';
@@ -276,13 +291,18 @@
             const renderLogs = createTaskLogRenderer(logEl);
             const statusSpan = document.getElementById('persona-status');
             const cancelButton = document.getElementById('btn-cancel-personas');
+            const isPart = status => !!status.stage && status.stage !== 'all';
+            let isFirstTick = true;
             _startPolling('persona', () => API.get('/api/status/persona', {timeoutMs: 10000}), {
                 intervalMs: 1500,
                 doneCheck: status => !status.running,
                 onTick: status => {
                     const advanced = !!(document.getElementById('advanced-persona-toggle')?.checked);
                     renderManualRequest(status, 'persona');
+                    if (isFirstTick && isPart(status)) { openPersonaParts(); }
+                    isFirstTick = false;
                     statusSpan.innerText = status.ownership_unconfirmed ? getTaskOwnershipMessage(status)
+                        : status.running && isPart(status) ? t('voices.persona-parts.running', 'Running "{part}"...', {part: getPersonaPartName(status.stage)})
                         : status.running ? (advanced ? t('voices.status.running-advanced', 'Advanced running...') : t('voices.status.running', 'Running...')) : t('voices.status.finished', 'Finished');
                     if (cancelButton) {
                         cancelButton.style.display = status.running ? '' : 'none';
@@ -294,9 +314,11 @@
                     notifyJobDone('persona', '', 'finished', status);
                     renderManualRequest({ running: false }, 'persona');
                     const failed = isTaskFailed(status);
+                    const partText = isPart(status) ? onPersonaPartDone(status, failed) : '';
                     const recoveryPanel = document.getElementById('persona-recovery-panel');
                     const recoveryStatus = document.getElementById('persona-recovery-status');
-                    if (failed) {
+                    // Manual recovery pastes one persona of a full run. A failed part says what is missing.
+                    if (failed && !partText) {
                         if (recoveryPanel) { recoveryPanel.open = true; }
                         const recoveryContext = document.getElementById('persona-recovery-context');
                         const lastLog = (status.logs || []).filter(Boolean).slice(-1)[0] || 'Unknown persona-generation error';
@@ -309,7 +331,8 @@
                         }
                     }
                     const refreshed = await refreshPersonaVoiceResources(true);
-                    showToast(failed ? t('voices.persona.stopped-toast', 'Persona generation stopped; manual recovery is available.')
+                    if (partText) { await loadPersonaSteps(); }
+                    showToast(partText && refreshed ? partText : failed && !partText ? t('voices.persona.stopped-toast', 'Persona generation stopped; manual recovery is available.')
                         : refreshed ? t('voices.persona.ended-refreshed', 'Persona task ended. Voices refreshed.') : t('voices.persona.ended-refresh-needed', 'Persona task ended; the Voices refresh needs attention.'), failed || !refreshed ? 'warning' : 'success');
                     statusSpan.innerText = '';
                     if (cancelButton) {

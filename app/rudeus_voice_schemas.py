@@ -10,6 +10,7 @@ from voice_config_store import ensure_voice_config_storable
 from tts import get_style_timeline_index
 from delivery_clips import DELIVERY_CLIP_NAMES
 from delivery_clip_design import get_validated_delivery_phrase
+from elinalise_persona_parts import PersonaStage
 from json_metadata import extract_bounded_json_object
 from persona_validation import DESIGN_COUNT_MAX, validate_persona_payload
 
@@ -232,6 +233,9 @@ class VoiceBookScope(BaseModel):
 
 class GeneratePersonasRequest(StateRequestScope):
     advanced: bool = False
+    # Which part of an advanced run to do (#4307). "all" is the full run. The
+    # other values run one part, from what the part before it saved.
+    stage: PersonaStage = "all"
     batch_size: int = 40
     # Sample spoken lines per character in the persona prompt (#522 12.1).
     context_lines: int = Field(default=8, ge=1, le=200)
@@ -247,6 +251,19 @@ class GeneratePersonasRequest(StateRequestScope):
     ref_text: Optional[str] = Field(default=None, min_length=1, max_length=500)
     # How many voices to design from ref_text in one task, each a saved candidate (#1313).
     design_count: Optional[int] = Field(default=None, ge=1, le=DESIGN_COUNT_MAX)
+
+
+class PersonaDescriptionRequest(BaseModel):
+    speaker: Annotated[Utf8Text, Field(min_length=1, max_length=200)]
+    version_id: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    book_token: str = Field(pattern=BOOK_TOKEN_PATTERN)
+    description: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("description")
+    @classmethod
+    def validate_description(cls, value: str) -> str:
+        # The rule for a persona that the user pastes in, so part 3 can use every saved text.
+        return validate_persona_payload({"description": value, "ref_text": "unused"})["description"]
 
 
 class PersonaRecoveryRequest(StateRequestScope):
