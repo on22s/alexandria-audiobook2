@@ -849,10 +849,11 @@
         html[data-theme="cyberpunk"] .bg-light.text-dark { color: var(--text-primary) !important; }
         /* Bootstrap gives every .badge white text: 1.63:1 on warning yellow and
            1.96:1 on info cyan. Use the .text-dark ink. PC-98 sets its own ink. */
-        .badge:is(.bg-warning, .bg-info) { --bs-badge-color: var(--bs-dark); }
-        /* Leek's primary is a light teal. !important beats .text-white, which
-           the blue casting tags carry. */
-        html[data-theme="leek"] .badge.bg-primary { color: var(--accent-ink) !important; }
+        .badge:is(.bg-warning, .bg-info):not(.bg-opacity-10) { --bs-badge-color: var(--bs-dark); }
+        /* Leek's primary is a light teal. !important beats .text-white and
+           #casting-tab .btn-link on the blue casting tags and their remove button. */
+        html[data-theme="leek"] .badge.bg-primary:not(.bg-opacity-10),
+        html[data-theme="leek"] .badge.bg-primary:not(.bg-opacity-10) :is(.text-white, .btn-link) { color: var(--accent-ink) !important; }
         /* Bootstrap's warning yellow fails AA on light surfaces (1.63:1), but
            the navbar is dark in light/bread themes: keep the bright warning
            there or #sys-status-error would drop to ~2.5:1. */
@@ -954,6 +955,7 @@
             --bs-btn-color: var(--text-primary); --bs-btn-border-color: var(--text-primary);
             --bs-btn-hover-color: var(--bg-page); --bs-btn-hover-bg: var(--text-primary); --bs-btn-hover-border-color: var(--text-primary);
             --bs-btn-active-color: var(--bg-page); --bs-btn-active-bg: var(--text-primary); --bs-btn-active-border-color: var(--text-primary);
+            --bs-btn-disabled-color: var(--text-primary); --bs-btn-disabled-border-color: var(--text-primary);
         }
 
         /* ── Voice card left accent ────────────────────────────────────── */
