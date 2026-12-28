@@ -532,16 +532,18 @@ def _iter_css_inline_declarations(style):
         yield tokens
 
 
-def _is_navigation_display_none(node):
-    """Resolve inline CSS ``display`` using CSS Syntax Level 3 tokenization."""
+def _get_inline_visibility(node, inherited=True):
+    """Return None for a suppressed subtree, else the box's inherited or explicit visibility."""
     style = node.get('style', '')
     if not style:
-        return False
-    normal = None
-    important_val = None
+        return inherited
+    normal = {}
+    priority = {}
     for tokens in _iter_css_inline_declarations(style):
-        if len(tokens) < 3 or tokens[0] != ('ident', 'display') or tokens[1][0] != 'colon':
+        if (len(tokens) < 3 or tokens[1][0] != 'colon'
+                or tokens[0] not in (('ident', 'display'), ('ident', 'visibility'))):
             continue
+        name = tokens[0][1]
         value_tokens = tokens[2:]
         important = (len(value_tokens) >= 2 and value_tokens[-2][0] == 'bang'
                      and value_tokens[-1] == ('ident', 'important'))
@@ -550,14 +552,28 @@ def _is_navigation_display_none(node):
         if not value_tokens:
             continue
         keywords = tuple(val for _, val in value_tokens)
-        if not _is_valid_css_display_value(keywords):
+        if name == 'display':
+            if not _is_valid_css_display_value(keywords):
+                continue
+        elif len(keywords) != 1 or keywords[0] not in (
+                'visible', 'hidden', 'collapse', 'initial', 'inherit', 'unset', 'revert', 'revert-layer'):
             continue
-        if important:
-            important_val = keywords[0]
-        else:
-            normal = keywords[0]
-    winner = important_val if important_val is not None else normal
-    return winner == 'none'
+        declarations = priority if important else normal
+        declarations[name] = keywords[0]
+    normal.update(priority)
+    if normal.get('display') == 'none':
+        return None
+    visibility = normal.get('visibility')
+    if visibility in ('visible', 'initial'):
+        return True
+    if visibility in ('hidden', 'collapse'):
+        return False
+    return inherited
+
+
+def _is_navigation_display_none(node):
+    """Navigation skips only subtrees suppressed by inline display."""
+    return _get_inline_visibility(node) is None
 
 
 def _iter_visible_navigation_elements(node):

@@ -4,6 +4,7 @@ from contextlib import ExitStack, contextmanager
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
+import runpy
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -138,6 +139,47 @@ class JsonDepthTests(unittest.TestCase):
             self.assertIsNone(extract_bounded_json_object(preface + raw.decode() + ' {"name":"B"}'))
         with patch("utils.EXTRACT_JSON_OBJECT_WORK_BUDGET", 30):
             self.assertIsNone(extract_bounded_json_object('text {bad} {"name":"A"}'))
+
+    def test_explicit_utf8_rejects_otherwise_detectable_utf16(self):
+        import voice_manifest
+        from project import ProjectManager
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manager = ProjectManager(tmp)
+            for name, payload, read in (
+                ("manifest.json", [{"id": "warm"}], lambda: voice_manifest.get_voice_manifest(root / "manifest.json")),
+                (voice_manifest.ADAPTER_ID_ALIASES_FILE, {"version": 1, "aliases": {}},
+                 lambda: voice_manifest.get_adapter_alias_registry(tmp)),
+                ("state.json", {"active_book_id": "book"}, manager._get_status_journal_locked),
+            ):
+                raw = json.dumps(payload).encode("utf-16")
+                (root / name).write_bytes(raw)
+                with self.subTest(name=name):
+                    self.assertEqual(payload, loads_bounded(raw))
+                    with self.assertRaises(UnicodeDecodeError):
+                        read()
+            Path(manager.script_path).write_bytes('[{"speaker":"A","text":"Hello."}]'.encode("utf-16"))
+            with self.assertLogs("project", level="WARNING"):
+                self.assertIsNone(manager._build_initial_chunks())
+
+    def test_standalone_import_only_tolerates_the_missing_identity_helper(self):
+        import json_depth
+
+        original = __import__
+
+        def missing(name, *args, **kwargs):
+            if name == "loaded_module_code":
+                raise ModuleNotFoundError(name=dependency)
+            return original(name, *args, **kwargs)
+
+        with patch("builtins.__import__", missing):
+            dependency = "loaded_module_code"
+            self.assertIsNone(runpy.run_path(json_depth.__file__)["_LOADED_RECOVERY_CODE_SHA256"])
+            dependency = "other_dependency"
+            with self.assertRaises(ModuleNotFoundError) as caught:
+                runpy.run_path(json_depth.__file__)
+            self.assertEqual(dependency, caught.exception.name)
 
     def test_extreme_depth_never_reaches_decoder(self):
         with patch.object(json, "loads", side_effect=AssertionError("decoder ran")) as decode:
@@ -488,6 +530,18 @@ class AudioFingerprintDepthTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
+    @given(depth=st.integers(min_value=100, max_value=250), tail=st.text(min_size=1, max_size=32))
+    @example(depth=100, tail="Here is the result.")
+    @example(depth=2000, tail='text {"later":true}')
+    def test_deep_array_with_trailing_prose_never_yields_an_inner_object(self, depth, tail):
+        import utils
+
+        array = "[" * depth + '{"name":"A","note":"]["}' + "]" * depth
+        with patch.object(json, "loads", side_effect=AssertionError("decoder ran")):
+            self.assertIsNone(utils.extract_json_object(" \n" + array + " " + tail))
+        # A shallow label followed by stray brackets in prose is not a deep array.
+        self.assertEqual({"ok": 1}, utils.extract_json_object('[note] ' + '[' * depth + ' {"ok":1}'))
+
     def test_utils_safe_load_json_and_extract_object_bound_depth(self):
         import utils
 
@@ -791,7 +845,7 @@ class AudioFingerprintDepthTests(unittest.TestCase):
                         resp = client.post("/api/voices/Hero/versions", json=body)
                         self.assertEqual(expected, resp.status_code, resp.text)
                         if expected == 409:
-                            self.assertEqual("error.book.chunk_snapshot_unreadable", resp.json().get("message_key"))
+                            self.assert_voice_depth_refusal(resp)
                             self.assertNotIn(str(root), resp.text)
                             self.assertEqual(before_config, config_path.read_bytes())
                     config_path.write_bytes(before_config)
@@ -824,6 +878,61 @@ class AudioFingerprintDepthTests(unittest.TestCase):
                 self.assertEqual(200, resp.status_code, resp.text)
                 config_path.write_bytes(before_config)
 
+    def assert_voice_depth_refusal(self, response):
+        error = response.json()
+        self.assertEqual("error.voice.nesting_limit", error["message_key"])
+        self.assertEqual({"character": "Hero", "limit": 100}, error["message_values"])
+        for part in ("Hero", "nesting limit", "100"):
+            self.assertIn(part, error["detail"])
+
+    def test_voice_version_accepts_null_type_and_rejects_invalid_types(self):
+        legacy = {"type": None, "voice": "Eric", "age_group": "adult"}
+        stack, _root, client, chunks, config = self._voice_route_fixture(
+            extra_voice={"versions": {"legacy": legacy}})
+        url = "/api/voices/Hero/versions"
+        with stack:
+            selected = client.post(f"{url}/legacy/select")
+            self.assertEqual(200, selected.status_code, selected.text)
+            self.assertIsNone(json.loads(config.read_bytes())["Hero"]["type"])
+            for version_id, body in (("duplicate", {}), ("duplicate2", {"config": {}}),
+                                     ("partial", {"config": {"voice": "Vivian"}}),
+                                     ("explicit_null", {"config": {"type": None}})):
+                with self.subTest(version_id=version_id):
+                    response = client.post(url, json={"version_id": version_id, **body})
+                    self.assertEqual(200, response.status_code, response.text)
+                    hero = json.loads(config.read_bytes())["Hero"]
+                    saved = hero["versions"][version_id]
+                    self.assertEqual(saved, response.json()["versions"][version_id])
+                    self.assertEqual(legacy, hero["versions"]["legacy"])
+                    self.assertEqual("legacy", hero["active_version"])
+                    if version_id == "partial":
+                        self.assertEqual("Vivian", saved["voice"])
+                        self.assertNotIn("type", saved)
+                    elif version_id == "explicit_null":
+                        self.assertIsNone(saved["type"])
+                    else:
+                        self.assertEqual("Eric", saved["voice"])
+                        self.assertIsNone(saved["type"])
+
+            before = config.read_bytes(), chunks.read_bytes()
+            for kind in ([1], {}, 123, True):
+                with self.subTest(kind=kind):
+                    response = client.post(url, json={"version_id": "bad", "config": {"type": kind}})
+                    self.assertEqual(422, response.status_code, response.text)
+                    self.assertEqual(before, (config.read_bytes(), chunks.read_bytes()))
+
+    def test_voice_version_refuses_non_string_types_without_writing(self):
+        stack, _root, client, chunks, config = self._voice_route_fixture()
+        with stack:
+            before = config.read_bytes(), chunks.read_bytes()
+            for kind in ([1], {}, [], {"type": "custom"}, True, 2, "unknown"):
+                with self.subTest(kind=kind):
+                    response = client.post("/api/voices/Hero/versions",
+                                           json={"version_id": "v2", "config": {"type": kind}})
+                    self.assertEqual(422, response.status_code, response.text)
+                    self.assertEqual("Unsupported voice version type", response.json()["detail"])
+                    self.assertEqual(before, (config.read_bytes(), chunks.read_bytes()))
+
     def test_voice_configs_refuse_invalid_json_values_before_locking(self):
         bad_configs = (
             b'{"x":NaN}', b'{"x":Infinity}', b'{"x":-Infinity}', b'{"x":1e400}',
@@ -846,6 +955,8 @@ class AudioFingerprintDepthTests(unittest.TestCase):
                         response = client.post(url, content=prefix + raw + b'}', headers=headers)
                         self.assertEqual(422, response.status_code, response.text)
                         self.assertEqual(["body", "config"], response.json()["detail"][0]["loc"])
+                        message = response.json()["detail"][0]["msg"]
+                        self.assertIn("valid UTF-8 text" if br"\uD" in raw else "finite JSON values", message)
                         self.assertEqual(before, (config.read_bytes(), chunks.read_bytes()))
                         admission.assert_not_called()
                         lock.assert_not_called()
@@ -885,7 +996,7 @@ class AudioFingerprintDepthTests(unittest.TestCase):
                                            json={"book_token": token, "version_id": version_id})
                     if depth > 100:
                         self.assertEqual(409, response.status_code, response.text)
-                        self.assertEqual("error.book.chunk_snapshot_unreadable", response.json()["message_key"])
+                        self.assert_voice_depth_refusal(response)
                         self.assertNotIn(str(root), response.text)
                         self.assertEqual(before, (config.read_bytes(), chunks.read_bytes()))
                     else:
@@ -979,7 +1090,7 @@ class AudioFingerprintDepthTests(unittest.TestCase):
                     response = client.post(url, json=body)
                     if depth > 100:
                         self.assertEqual(409, response.status_code, response.text)
-                        self.assertEqual("error.book.chunk_snapshot_unreadable", response.json()["message_key"])
+                        self.assert_voice_depth_refusal(response)
                         self.assertNotIn(str(root), response.text)
                         self.assertEqual(before, (config.read_bytes(), chunks.read_bytes()))
                     else:

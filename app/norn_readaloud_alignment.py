@@ -476,9 +476,13 @@ class _LazyWords:
             yield self[i]
 
 
+class _SynchronizationRefusal(ValueError):
+    """The script or its timing failed to match a successfully read chapter."""
+
+
 def _get_mismatch(message, chunk, words=0):
     """Return a refusal that records how many chunks, and words of the next one, fitted before it."""
-    error = ValueError(message)
+    error = _SynchronizationRefusal(message)
     error.fitted = (chunk, words)
     return error
 
@@ -774,7 +778,7 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
             cursor += 1  # Only a silent ornament follows this title in its file.
     if (cursor == start and not mapping and len(consumed) == initial_consumed_count
             and not any(is_scene_break_ornament(segment["text"]) for segment in spine_segments)):
-        raise ValueError("No spine text could be synchronized.")
+        raise _SynchronizationRefusal("No spine text could be synchronized.")
     if require_full_coverage:
         used = {index for row in mapping for index in row["chunk_indexes"]}
         first, last = min(used), max(used)

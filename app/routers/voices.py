@@ -12,8 +12,6 @@ import time
 from json_depth import (
     JSONDepthError,
     SCRIPT_MAX_JSON_DEPTH,
-    STATE_MAX_JSON_DEPTH,
-    is_json_depth_exceeded,
     loads_bounded,
 )
 from book_state_transaction import (
@@ -157,6 +155,7 @@ from rudeus_voice_common import (
     logger,
     require_chosen_design_line,
     require_current_state_target,
+    require_voice_card_depth,
 )
 from rudeus_voice_timeline import (
     _NoOpEcho,
@@ -298,15 +297,18 @@ async def save_voice_version(speaker: str, request: VoiceVersionRequest):
         config = dict(request.config or {key: value for key, value in current.items()
                                          if key not in VERSION_OVERLAY_EXCLUDED
                                          and key not in ("delivery_lines", "alias_of", "alias")})
-        if config.get("type") not in {None, "custom", "clone", "design", "lora", "builtin_lora", "ensemble"}:
+        voice_type = config.get("type")
+        if voice_type is not None and (
+            not isinstance(voice_type, str)
+            or voice_type not in {"custom", "clone", "design", "lora", "builtin_lora", "ensemble"}
+        ):
             raise HTTPException(status_code=422, detail="Unsupported voice version type")
         previous = _versions.get(request.version_id) or {}
         if "persona_state" in previous:
             # Saving over a state version keeps its server-owned state (C5).
             config["persona_state"] = previous["persona_state"]
-        if is_json_depth_exceeded(config, STATE_MAX_JSON_DEPTH - 3):
-            # A request without a config copies the saved card two levels deeper.
-            raise JSONDepthError("Saved voice is nested too deeply to copy into a version")
+        # A request without a config copies the saved card two levels deeper.
+        require_voice_card_depth(speaker, config, request.version_id)
         age = previous.get("age_group", request.age_group) if "persona_state" in previous and "age_group" not in request.model_fields_set else request.age_group
         updated = {**current, "versions": {**_versions,
                     request.version_id: {**config, "age_group": age}}}
@@ -397,7 +399,7 @@ async def select_voice_candidate(speaker: str, candidate_id: str, request: Voice
         # including voices made before every voice was saved (#1297). The voices
         # that play with the seed in use keep it when the new voice has its own.
         seed = get_version_seed(speaker, card, request.version_id) if request.version_id else get_played_seed(entry)
-        entry["candidates"] = _get_voice_with_checked_archive(entry, request.version_id)["candidates"]
+        entry["candidates"] = _get_voice_with_checked_archive(speaker, entry, request.version_id)["candidates"]
         next_seed = get_played_seed(candidate) if "seed" in candidate else seed
         entry.update(get_card_with_seeds(
             speaker, entry, next_seed, get_narrator_selection(speaker, entry), seed))

@@ -37,6 +37,7 @@ import tempfile
 REPO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(REPO, "app"))
 from adapter_artifacts import AdapterValidationError, validate_adapter_artifacts
+from adapter_checkpoint_transaction import clear_lora_preview_cache
 from adapter_publication import (
     CHECKPOINT_GENERATION_PREFIX,
     CLI_PUBLICATION_JOURNAL, is_adapter_naming_recovery_pending,
@@ -861,13 +862,13 @@ def _apply_publication(names, stamp, operation, publish_metadata, sources=None,
                 if is_adapter_checkpoint_recovery_pending(live):
                     raise ValueError(f"checkpoint recovery is required first: {name}")
                 target = os.path.join(staged, name)
-                if operation == "rollback":
-                    if is_adapter_checkpoint_recovery_pending(sources[name]):
-                        raise ValueError(f"rollback backup contains a pending checkpoint: {name}")
-                    shutil.copytree(sources[name], target, symlinks=True)
-                else:
-                    # Preserve non-owned assets and candidate/rollback history.
-                    shutil.copytree(live, target, symlinks=True)
+                # Copy the whole bundle to preserve non-owned assets and history.
+                bundle = sources[name] if operation == "rollback" else live
+                if operation == "rollback" and is_adapter_checkpoint_recovery_pending(bundle):
+                    raise ValueError(f"rollback backup contains a pending checkpoint: {name}")
+                shutil.copytree(bundle, target, symlinks=True)
+                clear_lora_preview_cache(target)
+                if operation == "promotion":
                     evidence_name = (source_names or {}).get(name, name)
                     source = sources[name] if sources is not None else get_adapter_source(evidence_name)
                     if source is None or os.path.realpath(source) != source:

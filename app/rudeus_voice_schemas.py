@@ -5,7 +5,7 @@ import re
 from json_depth import STATE_MAX_JSON_DEPTH, is_json_depth_exceeded
 from typing import Annotated, Dict, List, Optional, Literal
 from fastapi import HTTPException
-from pydantic import AfterValidator, BaseModel, Field, model_validator, field_validator
+from pydantic import AfterValidator, BaseModel, Field, ValidationInfo, model_validator, field_validator
 from voice_config_store import ensure_voice_config_storable
 from tts import get_style_timeline_index
 from delivery_clips import DELIVERY_CLIP_NAMES
@@ -269,9 +269,9 @@ def _validate_persona_recovery(value: str) -> tuple[str, str]:
     return normalized["description"], normalized["ref_text"]
 
 
-def _validate_voice_config(value: Dict) -> Dict:
-    # The book, speaker and versions map or candidate list surround the config.
-    limit = STATE_MAX_JSON_DEPTH - 3
+def _validate_voice_config(value: Dict, *, versioned_candidate: bool = False) -> Dict:
+    # A candidate within a version has both the version and its candidate list as extra parents.
+    limit = STATE_MAX_JSON_DEPTH - (5 if versioned_candidate else 3)
     if is_json_depth_exceeded(value, limit):
         raise ValueError(f"Voice config nesting exceeds maximum supported depth ({limit})")
     # Check nested numbers and UTF-8 keys and values before taking any locks.
@@ -279,27 +279,21 @@ def _validate_voice_config(value: Dict) -> Dict:
     return value
 
 
-VoiceConfigPayload = Annotated[Dict, AfterValidator(_validate_voice_config)]
-
-
 class VoiceVersionRequest(BaseModel):
     book_token: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     version_id: str = Field(min_length=1, max_length=80)
     age_group: str = Field(default="adult", max_length=40)
-    config: VoiceConfigPayload = Field(default_factory=dict)
+    config: Annotated[Dict, AfterValidator(_validate_voice_config)] = Field(default_factory=dict)
 
 
 class VoiceCandidateRequest(VoiceTargetScope):
     candidate_id: str = Field(min_length=1, max_length=80)
-    config: VoiceConfigPayload = Field(default_factory=dict)
+    config: Dict = Field(default_factory=dict)
 
-    @model_validator(mode="after")
-    def _validate_scoped_config_depth(self):
-        if self.version_id is not None:
-            limit = STATE_MAX_JSON_DEPTH - 5
-            if is_json_depth_exceeded(self.config, limit):
-                raise ValueError(f"Voice config nesting exceeds maximum supported depth ({limit})")
-        return self
+    @field_validator("config")
+    @classmethod
+    def validate_config(cls, value: Dict, info: ValidationInfo) -> Dict:
+        return _validate_voice_config(value, versioned_candidate=info.data.get("version_id") is not None)
 
 
 class VoiceCandidateFavoriteRequest(VoiceTargetScope):

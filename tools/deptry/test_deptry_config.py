@@ -32,7 +32,12 @@ MODULES = {
     # idna arrives only through requests: installed but undeclared.
     'transitive_user.py': 'import idna\n',
     'ignored_user.py': 'import torch\nimport argostranslate\n',
-    'first_party_user.py': 'import gpu_stats\n',
+    'first_party_user.py': (
+        'import gpu_stats\n'
+        'import epub_html5\n'
+        'import epub_html5_helper\n'
+        'import alexandria_run_manifest\n'
+    ),
     # Declared only in requirements-qwen.txt, a production file.
     'qwen_user.py': 'import aa2_synthetic_qwen_package\n',
     'experiment_package_user.py': 'import scipy\n',
@@ -41,6 +46,7 @@ MODULES = {
     # Excluded by deptry.toml's extend_exclude: never scanned.
     'bandit_gate.py': 'import aa2_synthetic_gate_package\n',
     'pyflakes_baseline.py': 'import aa2_synthetic_gate_package\n',
+    'local_unit_shards.py': 'import aa2_synthetic_gate_package\n',
     # Experiments: scipy is declared only in requirements-experiments.txt.
     'experiments/probe.py': 'import scipy\nimport aa2_synthetic_experiment_missing\n',
 }
@@ -51,8 +57,9 @@ CLEAN_REQUIREMENTS = {
     'requirements-test.txt': 'aa2_synthetic_dev_package==1.0\n',
 }
 # Nothing imports aa2_synthetic_unused_package: the full scan reports DEP002.
+# selectolax is imported at the repo root (epub_html5_helper.py), outside app/.
 REQUIREMENTS = {**CLEAN_REQUIREMENTS,
-                'requirements.txt': 'requests==2.34.2\naa2_synthetic_unused_package==1.0\n'}
+                'requirements.txt': 'requests==2.34.2\naa2_synthetic_unused_package==1.0\nselectolax==1.0.2\n'}
 CLEAN_MODULES = {
     'declared_user.py': 'import requests\n',
     'qwen_user.py': 'import aa2_synthetic_qwen_package\n',
@@ -128,6 +135,9 @@ class DeptryConfigTests(unittest.TestCase):
                 self.assertNotIn(('torch', 'ignored_user.py'), reported)
                 self.assertNotIn(('argostranslate', 'ignored_user.py'), reported)
                 self.assertNotIn(('gpu_stats', 'first_party_user.py'), reported)
+                self.assertNotIn(('epub_html5', 'first_party_user.py'), reported)
+                self.assertNotIn(('epub_html5_helper', 'first_party_user.py'), reported)
+                self.assertNotIn(('alexandria_run_manifest', 'first_party_user.py'), reported)
 
     def test_excluded_gate_scripts_are_not_scanned(self):
         # The production scan rebuilds the config's extend_exclude on the
@@ -137,6 +147,7 @@ class DeptryConfigTests(unittest.TestCase):
                 paths = {path for _, _, path in self._findings(scan)}
                 self.assertNotIn('bandit_gate.py', paths)
                 self.assertNotIn('pyflakes_baseline.py', paths)
+                self.assertNotIn('local_unit_shards.py', paths)
 
     def test_dev_only_package_is_reported_in_production_code(self):
         for scan in ('full', 'production'):
@@ -155,7 +166,9 @@ class DeptryConfigTests(unittest.TestCase):
         self.assertFalse([path for _, _, path in production if path.startswith('experiments/')])
 
     def test_only_full_scan_reports_unused_requirements(self):
-        self.assertIn(('DEP002', 'aa2_synthetic_unused_package', 'requirements.txt'), self._findings('full'))
+        full = self._findings('full')
+        self.assertIn(('DEP002', 'aa2_synthetic_unused_package', 'requirements.txt'), full)
+        self.assertNotIn(('DEP002', 'selectolax', 'requirements.txt'), full)
         self.assertFalse([item for item in self._findings('production') if item[0] == 'DEP002'])
         scans = deptry_check.get_scan_arguments(deptry_check.get_config(deptry_check.CONFIG))
         self.assertIn('--ignore', scans['production'])

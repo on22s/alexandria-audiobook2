@@ -104,14 +104,31 @@ def get_adapter_generation_sha256(adapter_dir):
         name: get_file_sha256(os.path.join(adapter_dir, name)) for name in GENERATION_FILES})
 
 
-def get_adapter_generation_file_identity(adapter_dir):
-    """Bound cached generation hashes to every native serving-file version."""
+def get_adapter_generation_file_identity(adapter_dir, *, for_preview=False):
+    """Bound cached generation hashes to every native serving-file version.
+
+    A preview can use fallback metadata. Record absent entries and inspect
+    links themselves, just as the preview language lookup does.
+    """
     identities = []
     for name in GENERATION_FILES:
-        stat = os.stat(os.path.join(adapter_dir, name))
+        try:
+            stat = os.stat(os.path.join(adapter_dir, name), follow_symlinks=not for_preview)
+        except FileNotFoundError:
+            if not for_preview:
+                raise
+            identities.append((name, None))
+            continue
         identities.append((name, stat.st_dev, stat.st_ino, stat.st_size,
                            stat.st_mtime_ns, stat.st_ctime_ns))
     return tuple(identities)
+
+
+def get_lora_preview_generation(adapter_dir, expected=None):
+    generation = get_adapter_generation_file_identity(adapter_dir, for_preview=True)
+    if expected is not None and generation != expected:
+        raise ValueError("The voice changed during preview generation. Try again.")
+    return generation
 
 
 def get_evaluation_spec_sha256(probes, seed: int, thresholds: dict,

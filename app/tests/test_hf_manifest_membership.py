@@ -53,6 +53,26 @@ class ManifestMembershipTests(unittest.TestCase):
                 self.assertTrue(all(repo=='fixture/repo' for repo,_ in requests))
                 self.assertEqual('manifest.json',requests[0][1])
 
+    def test_repair_replaces_previews_only_when_installing_required_files(self):
+        root, _ = self.fixture([{'id': 'voice'}])
+        builtin = root / 'builtin'
+        adapter = Path(hf_utils.download_builtin_adapter('builtin_voice', str(builtin)))
+        english = adapter / 'preview_sample.wav'
+        japanese = adapter / 'preview_sample_japanese.wav'
+        english.write_bytes(b'local')
+        japanese.write_bytes(b'local')
+        (root / 'cache' / english.name).write_bytes(b'updated')
+        hf_utils.download_builtin_adapter('builtin_voice', str(builtin))
+        self.assertEqual(b'local', english.read_bytes())
+        self.assertEqual(b'local', japanese.read_bytes())
+        weights = adapter / 'adapter_model.safetensors'
+        weights.unlink()
+        (root / 'cache' / weights.name).write_bytes(b'new weights')
+        hf_utils.download_builtin_adapter('builtin_voice', str(builtin))
+        self.assertEqual(b'new weights', weights.read_bytes())
+        self.assertEqual(b'updated', english.read_bytes())
+        self.assertFalse(japanese.exists())
+
     def test_offline_manifest_fallback_admits_known_adapter_only(self):
         root, requests = self.fixture([{'id':'unused'}])
         builtin = root/'builtin'

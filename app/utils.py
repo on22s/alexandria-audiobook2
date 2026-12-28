@@ -318,8 +318,17 @@ def _extract_json_object_with_work(text, work_budget):
         # brackets or braces in prose never balance as a JSON document and stay
         # recoverable.
         body = text.strip()
-        if body.startswith('[') and extract_balanced(body, '[', ']') == body:
-            return None, 2 * len(text)
+        if body.startswith('['):
+            array = extract_balanced(body, '[', ']')
+            if array == body:
+                return None, 2 * len(text)
+            if array is not None:
+                # Trailing prose must not expose a deep array's inner objects.
+                # Check the array alone in case only the prose exceeded the limit.
+                try:
+                    check_json_depth(array, STATE_MAX_JSON_DEPTH)
+                except JSONDepthError:
+                    return None, 2 * len(text) + len(array)
         if body.startswith('{') and body[1:].lstrip()[:1] == '"':
             balanced = extract_balanced(body, '{', '}', search_from=0)
             if balanced is None or balanced == body:

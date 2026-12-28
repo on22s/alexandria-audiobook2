@@ -235,13 +235,19 @@ def _enter_read_admission(stack, *factories):
                 "Restore the book state or try again.")) from exc
 
 
-def _get_voice_with_checked_archive(entry, version_id=None):
+def require_voice_card_depth(character, card, version_id=None):
+    """Check the finished card at its destination before any write or audio change."""
+    # The book surrounds the card. A version also sits below the speaker and versions map.
+    if is_json_depth_exceeded(card, STATE_MAX_JSON_DEPTH - (3 if version_id else 1)):
+        raise AppError(409, f'Saving the voice for "{character}" would exceed the JSON nesting limit of '
+                            f'{STATE_MAX_JSON_DEPTH} levels.',
+                       key="error.voice.nesting_limit", values={"character": character, "limit": STATE_MAX_JSON_DEPTH})
+
+
+def _get_voice_with_checked_archive(character, entry, version_id=None):
     """Archive the old voice only if its candidate list fits at the saved location."""
     archived = get_entry_with_current_candidate(entry, any_preset=has_voice_to_save(entry))
-    # A version adds the versions map and the version itself below the speaker.
-    limit = STATE_MAX_JSON_DEPTH - (4 if version_id else 2)
-    if is_json_depth_exceeded(archived.get("candidates"), limit):
-        raise JSONDepthError("Saved voice is nested too deeply to archive as a candidate")
+    require_voice_card_depth(character, archived, version_id)
     return archived
 
 

@@ -6,6 +6,9 @@ import shutil
 import tempfile
 import time
 from json_metadata import safe_load_json
+from link_check import is_link_or_junction
+from adapter_checkpoint_transaction import DEFAULT_LORA_PREVIEW, clear_lora_preview_cache, save_lora_preview_signature
+from lora_evidence import get_lora_preview_generation
 from utils import atomic_json_write as _atomic_json_write, file_lock
 
 logger = logging.getLogger("AlexandriaUI")
@@ -18,7 +21,7 @@ REQUIRED_ADAPTER_FILES = [
     "ref_sample.wav",
     "training_meta.json",
 ]
-OPTIONAL_ADAPTER_FILES = ["preview_sample.wav"]
+OPTIONAL_ADAPTER_FILES = [DEFAULT_LORA_PREVIEW]
 _DOWNLOAD_MARKER = ".download_complete.json"
 
 # In-memory manifest cache
@@ -147,13 +150,17 @@ def download_builtin_adapter(adapter_id, builtin_dir, hf_repo=BUILTIN_LORA_HF_RE
     # Strip builtin_ prefix to get HF subfolder name
     hf_name = builtin_hf_name(adapter_id)
     adapter_dir = os.path.join(builtin_dir, adapter_id)
+    if is_link_or_junction(adapter_dir):
+        raise ValueError("Cannot install files through a linked adapter directory")
     os.makedirs(adapter_dir, exist_ok=True)
     marker_path = os.path.join(adapter_dir, _DOWNLOAD_MARKER)
+    publication_lock = os.path.join(builtin_dir, 'manifest.json')
     with file_lock(marker_path):
         recorded = safe_load_json(marker_path, default={}, raise_on_recursion=True)
         if not isinstance(recorded, dict):
             recorded = {}
         sizes = {}
+        previews_cleared = False
         for filename in REQUIRED_ADAPTER_FILES + OPTIONAL_ADAPTER_FILES:
             local_path = os.path.join(adapter_dir, filename)
             if filename in REQUIRED_ADAPTER_FILES:
@@ -163,8 +170,15 @@ def download_builtin_adapter(adapter_id, builtin_dir, hf_repo=BUILTIN_LORA_HF_RE
                         and os.path.getsize(local_path) == expected_size):
                     sizes[filename] = expected_size
                     continue
-            elif os.path.isfile(local_path) and os.path.getsize(local_path) > 0:
-                continue
+            else:
+                # A render can finish between the first invalidation and the
+                # last required replacement. Clear it before installing the
+                # optional preview, sharing the renderer's publication lock.
+                if previews_cleared:
+                    with file_lock(publication_lock):
+                        clear_lora_preview_cache(adapter_dir, warn=logger.warning)
+                if not is_link_or_junction(local_path) and os.path.isfile(local_path) and os.path.getsize(local_path) > 0:
+                    continue
             staged_path = None
             try:
                 # app-owned catalog repo; a pin would freeze updates.
@@ -177,10 +191,20 @@ def download_builtin_adapter(adapter_id, builtin_dir, hf_repo=BUILTIN_LORA_HF_RE
                 size = os.path.getsize(staged_path)
                 if size == 0:
                     raise OSError("downloaded file is empty")
-                os.replace(staged_path, local_path)
-                staged_path = None
+                # Required files precede the optional preview. Invalidate before
+                # the first replacement, even if a later repair step fails.
                 if filename in REQUIRED_ADAPTER_FILES:
+                    if not previews_cleared:
+                        with file_lock(publication_lock):
+                            clear_lora_preview_cache(adapter_dir, warn=logger.warning)
+                        previews_cleared = True
+                    os.replace(staged_path, local_path)
                     sizes[filename] = size
+                else:
+                    with file_lock(publication_lock):
+                        os.replace(staged_path, local_path)
+                        save_lora_preview_signature(local_path, get_lora_preview_generation(adapter_dir))
+                staged_path = None
                 logger.info(f"Downloaded {hf_name}/{filename} -> {local_path}")
             except Exception as e:
                 if filename in REQUIRED_ADAPTER_FILES:

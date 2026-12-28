@@ -116,6 +116,12 @@ function renderScriptIngestFeedback() {
     if (node.dataset) { node.dataset.state = scriptIngestFeedback || ''; } // css/pixel-art.css reads it
 }
 
+function isSavedBookIngestProbeError(error, selection, hadFacts) {
+    return !hadFacts && !selection?.unavailable
+        && error?.status === 409
+        && error?.ingestState === 'saved';
+}
+
 function refreshScriptIngestFacts() {
     const book = currentBookFilename;
     const selection = window._selectedUploadIdentity;
@@ -142,7 +148,8 @@ function refreshScriptIngestFacts() {
         resetScriptIngestFacts();
         const empty = !book && !selection && !hadFacts && error.status === 400
             && /^error\.upload\.no_input_active$/.test(error.messageKey);
-        scriptIngestFeedback = empty ? 'empty' : 'unavailable';
+        const savedBook = !empty && isSavedBookIngestProbeError(error, selection, hadFacts);
+        scriptIngestFeedback = empty ? 'empty' : savedBook ? 'saved' : 'unavailable';
         scriptIngestDetail = empty ? '' : describeApiError(error);
         renderScriptIngestFeedback();
     } })().finally(() => { if (scriptIngestPending === pending) { scriptIngestPending = null; } });

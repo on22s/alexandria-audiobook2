@@ -1699,6 +1699,188 @@ class AutoDetectorTests(unittest.TestCase):
         phrase = "EL PARE VA ARRIBAR A CASA AMB EL NEN DEL CARRER EN UN COTXE."
         self.assertEqual("", lpp.detect_book_language((phrase + "\n") * (lpp.DETECT_SAMPLE_CHARS // len(phrase) + 2)))
 
+    def test_russian_combining_acute_stress_marks_keep_russian_pack(self):
+        # Combining acute stress marks (U+0301) must not split Cyrillic words into
+        # Bulgarian-looking fragments such as "се" and "ние" (#4330).
+        stressed_ru_samples = (
+            (
+                "Се\u0301льское у\u0301тро нача\u0301лось ти\u0301хо. Пото\u0301м они\u0301 до\u0301лго "
+                "сиде\u0301ли на скаме\u0301йке и слу\u0301шали ве\u0301чернее пе\u0301ние птиц в ста\u0301ром саду\u0301. "
+                "Реше\u0301ние было просты\u0301м, но вре\u0301мя уже\u0301 уходи\u0301ло."
+            ),
+            (
+                "В зда\u0301нии бы\u0301ло ти\u0301хо. Се\u0301льское собра\u0301ние реши\u0301ло ждать до ве\u0301чера. "
+                "Ста\u0301рое се\u0301дло лежа\u0301ло у две\u0301ри."
+            ),
+            (
+                "В ста\u0301ром до\u0301ме жи\u0301ли ти\u0301хо, т. е\u0301. почти\u0301 не выходи\u0301ли "
+                "на у\u0301лицу и чита\u0301ли до\u0301лгими вечера\u0301ми."
+            ),
+        )
+        for text in stressed_ru_samples:
+            self._assert_auto_variants("ru", text)
+
+        # Slice-boundary trimming must treat U+0301 as part of the Cyrillic word.
+        stressed_word = "се\u0301льское"
+        self.assertTrue(lpp._splits_detection_word(stressed_word, 2))
+        self.assertTrue(lpp._splits_detection_word(stressed_word, 3))
+        self.assertEqual({stressed_word}, set(lpp._get_detection_sample((stressed_word + " ") * 3000).split()))
+
+        # Unsupported Cyrillic languages stay rejected even with stress or grave marks.
+        for unsupported in (
+            "В съ\u0301щата су\u0301трин тя до\u0301йде в къ\u0301щата и ка\u0301за, че вси\u0301чки ще ча\u0301кат до вечерта\u0301.",
+            "Тя му ка\u0300за, че и\u0300ма писмо от него, но той не знаеше защо не е дошло навреме и какво трябва да направи.",
+            "У ве\u0301ликому мі\u0301сті жи\u0301ли дру\u0301зі, які що\u0301дня ходи\u0301ли до бібліоте\u0301ки і чи\u0301тали ста\u0301рі кни\u0301ги.",
+            "У ста\u0301рој ку\u0301ћи ни\u0301је би\u0301ло ни\u0301кога, а де\u0301ца су ду\u0301го седе\u0301ла и че\u0301кала у со\u0301би.",
+            "У ста\u0301рай ха\u0301це жы\u0301лі лю\u0301дзі, які\u0301я ко\u0301жны дзе\u0301нь хадзі\u0301лі ў лес па грыбы\u0301.",
+        ):
+            with self.subTest(unsupported=unsupported):
+                self.assertEqual("", lpp.detect_book_language(unsupported))
+
+    def test_whole_book_latin_threshold_recovers_literary_and_archaic_books(self):
+        # Build synthetic literary/archaic passages with density between 0.05 and 0.08
+        # (below the short-sample floor of 0.08/0.12) and >= 12 distinct stopwords.
+        # Filler words use pure letters so _WORD_RE counts one token per filler word.
+        def make_sparse_book(stops, filler_count):
+            tokens = list(stops)
+            block = []
+            for idx in range(filler_count):
+                block.append("zqxwv")
+                if idx % 15 == 0:
+                    block.append(tokens[(idx // 15) % len(tokens)])
+            return " ".join(block)
+
+        it_stops = ("il", "lo", "gli", "della", "dello", "degli", "delle", "che", "non",
+                    "sono", "era", "disse", "chiese", "rispose", "questo", "questa")
+        pt_stops = ("os", "as", "um", "uma", "do", "da", "dos", "das", "no", "na", "em",
+                    "ao", "pelo", "pela", "não", "são", "foi", "disse", "perguntou", "respondeu")
+        pl_stops = ("nie", "się", "jest", "był", "była", "było", "oraz", "jestem", "tego",
+                    "jak", "ale", "czy", "już", "tylko", "przez", "powiedział", "powiedziała", "jego")
+
+        for code, stops in (("it", it_stops), ("pt", pt_stops), ("pl", pl_stops)):
+            sparse_long = make_sparse_book(stops, 640)
+            sparse_short = make_sparse_book(stops, 240)
+            words = lpp._WORD_RE.findall(sparse_long.lower())
+            density = sum(1 for word in words if word in lpp._LATIN_STOPWORDS[code]) / len(words)
+            with self.subTest(code=code):
+                self.assertGreaterEqual(len(words), lpp.LONG_LATIN_SAMPLE_WORDS)
+                self.assertGreaterEqual(density, lpp.LONG_LATIN_MIN_STOP_RATIO)
+                self.assertLess(density, 0.08)
+                self.assertEqual(code, lpp.detect_book_language(sparse_long))
+                self.assertEqual(code, lpp.resolve_book_prompt_language("auto", sparse_long))
+                self.assertEqual("", lpp.detect_book_language(sparse_short))
+
+        # Verify exact 499-word vs 500-word boundary for the long-sample threshold.
+        def make_exact_words(stops, total_words, stop_count):
+            tokens = [stops[i % len(stops)] for i in range(stop_count)]
+            tokens += ["zqxwv"] * (total_words - stop_count)
+            return " ".join(tokens)
+
+        self.assertEqual("", lpp.detect_book_language(make_exact_words(pl_stops, 499, 30)))
+        self.assertEqual("pl", lpp.detect_book_language(make_exact_words(pl_stops, 500, 30)))
+        # Fewer than 12 distinct stopwords must still abstain on a 600-word sample.
+        self.assertEqual("", lpp.detect_book_language(make_exact_words(pl_stops[:11], 600, 40)))
+        # Weak runner-up margin (< 2.0x) must abstain on a 600-word sparse sample.
+        mixed_sparse = (
+            " ".join(pl_stops[i % len(pl_stops)] for i in range(36))
+            + " "
+            + " ".join(it_stops[i % len(it_stops)] for i in range(24))
+            + " "
+            + " ".join(["zqxwv"] * 540)
+        )
+        self.assertEqual("", lpp.detect_book_language(mixed_sparse))
+
+        # Parallel bilingual sparse books where a second supported language also reaches
+        # >= 12 distinct stopwords must abstain even when the leader holds a >= 2x margin.
+        bilingual_sparse = (
+            " ".join(pt_stops[i % len(pt_stops)] for i in range(60))
+            + " "
+            + " ".join(it_stops[i % len(it_stops)] for i in range(24))
+            + " "
+            + " ".join(["zqxwv"] * 560)
+        )
+        self.assertEqual("", lpp.detect_book_language(bilingual_sparse))
+
+        # Unsupported whole-length Catalan, Galician, Czech, and Ladino texts must still abstain.
+        unsupported_long = (
+            "Les dones de la comunitat que viuen al poble tenen el dret de triar els seus representants. "
+            * 40,
+            "Os homes da aldea que viven na praza teñen o dereito de traballar con liberdade. "
+            * 40,
+            "Když lidé přišli do města, našli starou školu u řeky a mluvili s učitelem o dětech. "
+            * 40,
+            "Kada persona tiene el derecho a la libertad i a la djustisia en su paiz kon toda la famiya, "
+            "porke dinguno no puede kitar la palavra ni las kreensias sovre el mundo. "
+            * 25,
+        )
+        for text in unsupported_long:
+            with self.subTest(unsupported=text[:40]):
+                self.assertEqual("", lpp.detect_book_language(text))
+
+    def test_asturian_aragonese_and_occitan_do_not_select_spanish_pack(self):
+        # Close Iberian and Occitan relatives must abstain instead of attaching Spanish (#4290).
+        unsupported_cases = (
+            # Asturian medium narrative & short dialogue
+            (
+                "Al amanecer, los pescadores salieron del puertu colos sos redes y los sos barcos vieyos. "
+                "La borrina cubría entá les llombes, pero el vientu empezó a soplar dende l'este. "
+                "Cuando llegaron a la bahía, el cielu abrióse y el mar rellució como un espeyu tranquilo. "
+                "Naide faluó mientres un ratu, sacante'l vieyu que recordaba otres tormentes."
+            ),
+            "—¿Ónde dexé les llaves? —preguntó Marta. —Creo que tán sobre la mesa de la cocina —respondió'l so hermanu.",
+            "El neñu abrió el llibru vieyu y atopó una carta d'un amigu que vivía nun pueblu pequeñu de la montaña. Nun sabía si dir pel camín llargu o tornar pa casa.",
+            "Dende que llegaron, nun tuvieron tiempu pa falar con naide. Los sos vecinos taben trabayando nel güertu colos fíos.",
+            # Aragonese short dialogue & unseen narrative
+            "—¿An has deixau as claus? —preguntó Marta. —Creo que son sobre a mesa d'a cocina —respondió o suyo chirmán.",
+            "A muller salió d'a suya casa cuan o sol encomenzaba a baixar por as montanyas. Os suyos fillos l'asperaban en a plaza d'o lugar.",
+            "—¿Ón has trobau o libro? —preguntó Chusé. —Yera sobre a mesa chunta d'a finestra —respondió a suya mai.",
+            # Occitan short narrative & unseen sentences
+            "Los pescadors sortiguèron del pòrt al matin, e las rets èran sobre la taula en un racant escur.",
+            "La dròlla dobriguèt la fenèstra e regardèt lo camin blanc de nèu. Son fraire èra partit abans lo jorn per trobar un mètge al vilatge vesin.",
+            "Aquel ser, los amics se trobèron dins l'ostal del vielh marin e parlèron totjorn de la mar.",
+            # Typographic curly apostrophe (U+2019) elisions in Asturian, Aragonese, and Occitan
+            "Al amanecer, los barcos salen del mar dende l\u2019este, pero ella es una amiga del sur.",
+            "El barco ye grande sobre l\u2019agua, pero ella mira al sur en el mar.",
+            "Los barcos son dins l\u2019aiga al sur, pero ella mira una nave del mar.",
+        )
+        for text in unsupported_cases:
+            for variant in (text, text.upper()):
+                with self.subTest(text=variant[:60]):
+                    self.assertEqual("", lpp.detect_book_language(variant))
+                    self.assertEqual("off", lpp.resolve_book_prompt_language("auto", variant))
+
+        # Genuine Spanish controls (including close-call pronouns, homographs, Rioplatense voseo,
+        # and isolated foreign names) must keep the Spanish pack.
+        spanish_controls = (
+            "—¿Dónde dejé las llaves? —preguntó Marta. —Creo que están sobre la mesa de la cocina —respondió su hermano.",
+            "Al amanecer, los pescadores salieron del puerto con sus redes y sus barcos viejos. La niebla cubría las colinas, pero el viento empezó a soplar.",
+            "Los padres les contaron una historia antigua sobre el viejo barco que navegaba cerca del puerto durante el invierno.",
+            "Los soldados no podían salir del campamento, so pena de recibir un castigo muy severo del capitán.",
+            "—¿Vos sos el hermano de Marta? —preguntó el hombre. —Sí, soy yo, y vos sos el vecino nuevo del barrio —respondió Carlos.",
+            "El espíritu de la tribu se sentía en el viento. Los ancianos les contaron la historia cerca de la casa de d'Artagnan.",
+            "El camarero les trajo el menú del día con una sonrisa. Todos los clientes comieron en el restaurante L'Étoile.",
+            "En la pequeña cocina de la casa, la abuela preparaba el café y un poco de crème con mucho cariño para los niños.",
+            "El mapa de Lluçà ocupa el centro del mural. El de Vallès ocupa un lateral.",
+            "El frío en los polos es extremo, pero ella les dio una manta en el barco del sur.",
+            "En el huerto, el agua riega las coles, pero ella les sirve una sopa en el plato del día.",
+            "El sudor sale por cada poro en el calor del verano, pero ella les da una toalla fresca.",
+            "El capitán encara el problema en el mar, pero ella os mira sobre la cubierta del barco.",
+            "El capitán plegó el mapa sobre la mesa, pero ella os espera en el puerto del sur.",
+            "En el libro de Rousseau sobre el contrato social, ella os explica una idea del siglo pasado.",
+            "El landau de d'Artagnan cruzó el puente al amanecer, pero ella es una dama del sur.",
+            "El doctor Moreau dejó el sobre en el bureau de la sala, pero ella es una testigo del caso.",
+            "¡Cambiá el plan y confiá en ella! El tren en el sur es lento, pero ella sale al amanecer.",
+            "El pintor Juliá y la doctora Sarriá viven en el centro, pero ella es una amiga del museo.",
+            "En el viaje a Machu Picchu, el frío es duro como en los polos, pero ella ama el cielo del sur.",
+            "Hacia la ciudad, el señor Deu y la señora Bòn miran el mar, pero el barco es viejo.",
+            "Dende el puerto, el espíritu de la tribu es fuerte, pero ella mira el mar del sur en el barco.",
+        )
+        for text in spanish_controls:
+            for variant in (text, text.upper()):
+                with self.subTest(spanish=variant[:60]):
+                    self.assertEqual("es", lpp.detect_book_language(variant))
+                    self.assertEqual("es", lpp.resolve_book_prompt_language("auto", variant))
+
 
 class BraceSafetyAndQuoteStyleTests(unittest.TestCase):
     def test_json_examples_never_break_format_or_brace_validator(self):

@@ -34,8 +34,16 @@ function getAbsBookToken() {
     return (typeof chunkSnapshotBookToken !== 'undefined' && chunkSnapshotBookToken) || '';
 }
 
-function absSetStatus(text) {
-    document.getElementById('abs-status').textContent = text;
+function setAbsStatusState(target, state = '') {
+    if (target && target.dataset) {
+        target.dataset.state = state;
+    }
+}
+
+function absSetStatus(text, state = '') {
+    const status = document.getElementById('abs-status');
+    status.textContent = text;
+    setAbsStatusState(status, state);
 }
 
 // The saved-config read has its own line so its failure can never write over
@@ -127,7 +135,9 @@ function resetAbsPreview() {
     document.getElementById('abs-send-btn').disabled = true;
     document.getElementById('abs-preview-out').textContent = '';
     if (!absSending) {
-        renderUiSafety(document.getElementById('abs-status'), 'safety.abs.preview_cleared', 'Preview cleared. Preview the destination and file again before sending.');
+        const statusTarget = document.getElementById('abs-status');
+        renderUiSafety(statusTarget, 'safety.abs.preview_cleared', 'Preview cleared. Preview the destination and file again before sending.');
+        setAbsStatusState(statusTarget, '');
     }
 }
 
@@ -217,7 +227,7 @@ async function saveAbsConfig() {
         absSetStatus(t('abs.server.saved', 'Server saved ({url}). API key {key}{store}.', {url: result.base_url, key: keyText, store: result.key_store && !readBackFailed ? ' ' + t('abs.server.key-store-name', 'in the {store}', {store: result.key_store}) : ''}));
     } catch (error) {
         if (epoch === absEpoch) {
-            absSetStatus(t('abs.error.save-server', 'Could not save the server. The API key was not stored anywhere new.'));
+            absSetStatus(t('abs.error.save-server', 'Could not save the server. The API key was not stored anywhere new.'), 'failed');
             showActionError(t('abs.error.save-server-action', 'Could not save the Audiobookshelf server'), error, t('abs.error.save-server-recovery', 'Check the URL and key, then retry.'), 'error');
         }
     }
@@ -278,7 +288,7 @@ async function loadAbsLibraries() {
         absSetStatus(absLibraries.length === 1 ? t('abs.libraries.loaded.one', 'Loaded {count} library. Choose a library and folder, then preview.', {count: absLibraries.length}) : t('abs.libraries.loaded.many', 'Loaded {count} libraries. Choose a library and folder, then preview.', {count: absLibraries.length}));
     } catch (error) {
         if (epoch === absEpoch) {
-            absSetStatus(t('safety.abs.libraries.unavailable', 'Could not load libraries. Nothing was sent anywhere.'));
+            absSetStatus(t('safety.abs.libraries.unavailable', 'Could not load libraries. Nothing was sent anywhere.'), 'failed');
             showActionError(t('abs.error.load-libraries', 'Could not load libraries'), error, t('abs.error.load-libraries-recovery', 'Check the server URL and API key, then retry.'), 'error');
         }
     }
@@ -326,7 +336,9 @@ async function previewAbsSend() {
     } catch (error) {
         if (epoch === absEpoch && book === getAbsBookToken()) {
             absPreview = null;
-            renderUiSafety(document.getElementById('abs-status'), 'safety.abs.preview_refused', 'Preview refused. The local export is unchanged.');
+            const statusTarget = document.getElementById('abs-status');
+            renderUiSafety(statusTarget, 'safety.abs.preview_refused', 'Preview refused. The local export is unchanged.');
+            setAbsStatusState(statusTarget, 'failed');
             showActionError(t('abs.error.preview-refused', 'Preview refused'), error, t('abs.error.preview-refused-recovery', 'Re-export if the book changed, then preview again.'), 'error');
         }
     }
@@ -341,7 +353,9 @@ async function sendAbsExport() {
     if (absSending) { return; }
     if (!absPreview) { return; }
     if (!document.getElementById('abs-right-to-share').checked) {
-        renderUiSafety(document.getElementById('abs-status'), 'safety.abs.rights-required', 'Confirm you have the right to share this export first.');
+        const statusTarget = document.getElementById('abs-status');
+        renderUiSafety(statusTarget, 'safety.abs.rights-required', 'Confirm you have the right to share this export first.');
+        setAbsStatusState(statusTarget, 'failed');
         return;
     }
     const epoch = ++absEpoch;
@@ -356,7 +370,9 @@ async function sendAbsExport() {
             cancelBtn.style.display = '';
         }
         const destination = getAbsDestination();
-        renderUiSafety(document.getElementById('abs-status'), 'safety.abs.sending', 'Sending… the local export stays in place. You can cancel; a cancelled send may still have arrived, so it is checked before any retry.');
+        const sendingStatus = document.getElementById('abs-status');
+        renderUiSafety(sendingStatus, 'safety.abs.sending', 'Sending… the local export stays in place. You can cancel; a cancelled send may still have arrived, so it is checked before any retry.');
+        setAbsStatusState(sendingStatus, '');
         startAbsProgressPoll(previewId, epoch);
         const entry = await API.post('/api/abs/send', {
             expected_book_token: getAbsBookToken(),
@@ -376,19 +392,25 @@ async function sendAbsExport() {
         const statusTarget = document.getElementById('abs-status');
         if (isAccepted) {
             renderUiSafety(statusTarget, 'safety.abs.send-outcome.accepted', 'Upload accepted; verify delivery. The server accepted the upload (HTTP 200) but that alone does not prove the file was stored, so delivery is not yet confirmed. Resend stays blocked until Verify delivery confirms the exact file bytes. Local export unchanged ({bytes} bytes, SHA-256 {sha}).', outcomeValues);
+            setAbsStatusState(statusTarget, '');
         } else if (entry.status === 'sent') {
             renderUiSafety(statusTarget, 'safety.abs.send-outcome.sent', 'Delivered — file bytes verified. Local export unchanged ({bytes} bytes, SHA-256 {sha}).', outcomeValues);
+            setAbsStatusState(statusTarget, '');
         } else if (entry.status === 'failed') {
             renderUiSafety(statusTarget, 'safety.abs.send-outcome.failed', 'Send refused before delivery; safe to fix and retry. Local export unchanged ({bytes} bytes, SHA-256 {sha}).', outcomeValues);
+            setAbsStatusState(statusTarget, 'failed');
         } else {
             renderUiSafety(statusTarget, 'safety.abs.send-outcome.unknown', 'Outcome unknown — verify before retrying. Resend stays blocked until byte verification confirms delivery. Local export unchanged ({bytes} bytes, SHA-256 {sha}).', outcomeValues);
+            setAbsStatusState(statusTarget, 'failed');
         }
         loadAbsDeliveries();
     } catch (error) {
         if (epoch === absEpoch) {
             absPreview = null;
             updateAbsSendEnabled();
-            renderUiSafety(document.getElementById('abs-status'), 'safety.abs.send-refused', 'Send refused. The local export is unchanged.');
+            const statusTarget = document.getElementById('abs-status');
+            renderUiSafety(statusTarget, 'safety.abs.send-refused', 'Send refused. The local export is unchanged.');
+            setAbsStatusState(statusTarget, 'failed');
             showActionError(t('abs.error.send-refused', 'Send refused'), error, t('abs.error.send-refused-recovery', 'Preview again and retry.'), 'error');
         }
     } finally {
@@ -419,7 +441,9 @@ async function cancelAbsSend() {
     try {
         await API.post('/api/abs/cancel', { preview_id: previewId });
         if (!isCurrent()) { return; }
-        renderUiSafety(document.getElementById('abs-status'), 'safety.abs.cancel-requested', 'Cancel requested. If the server already received the bytes, the outcome stays unknown until you verify delivery.');
+        const statusTarget = document.getElementById('abs-status');
+        renderUiSafety(statusTarget, 'safety.abs.cancel-requested', 'Cancel requested. If the server already received the bytes, the outcome stays unknown until you verify delivery.');
+        setAbsStatusState(statusTarget, '');
     } catch (error) {
         if (isCurrent()) {
             showActionError(t('abs.error.cancel', 'Could not cancel the send'), error, t('abs.error.cancel-recovery', 'Check delivery status, then reconcile.'), 'error');
@@ -514,12 +538,16 @@ async function reconcileAbsDelivery(deliveryId) {
         const target = document.getElementById('abs-status');
         if (isAccepted) {
             renderUiSafety(target, 'safety.abs.verify.pending', 'Still awaiting verification. The upload was accepted but byte verification did not confirm a single exact file; the ledger note explains why and resend stays blocked.');
+            setAbsStatusState(target, '');
         } else if (entry.status === 'sent') {
             renderUiSafety(target, 'safety.abs.verify.sent', 'Delivered — file bytes verified.');
+            setAbsStatusState(target, '');
         } else if (entry.status === 'unknown') {
             renderUiSafety(target, 'safety.abs.verify.unknown', 'Still unknown. Byte verification did not confirm a single exact file; the ledger note explains why and resend stays blocked.');
+            setAbsStatusState(target, 'failed');
         } else {
             renderUiSafety(target, 'safety.abs.verify.other', '{status}', {status: entry.status});
+            setAbsStatusState(target, entry.status === 'failed' ? 'failed' : '');
         }
         loadAbsDeliveries();
     } catch (error) {

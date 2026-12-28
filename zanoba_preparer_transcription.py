@@ -1,6 +1,7 @@
 """Speech-to-text, Whisper subprocess watchdog, and diarization for alexandria_preparer_rocm_compatible."""
 
 from collections import deque
+from concurrent.futures import CancelledError
 import contextlib
 import hashlib
 import inspect
@@ -28,6 +29,9 @@ from whisper_cpp_runtime import get_coalesced_whisper_cpp_segments, get_whisper_
 logger = zanoba_preparer_runtime.logger
 
 WHISPERX_REPORT_SECONDS = 60
+
+# asyncio.CancelledError, KeyboardInterrupt and SystemExit already bypass except Exception.
+_TRANSCRIPTION_INTERRUPTS = (CancelledError, InterruptedError)
 
 
 @contextlib.contextmanager
@@ -129,6 +133,56 @@ def is_english_language(language: str) -> bool:
     return language.lower().split("-", 1)[0] == "en"
 
 
+def _is_wav2vec2_available(language: str) -> bool:
+    """A broken optional pipeline must not prevent another provider from running."""
+    if not is_english_language(language):
+        return False
+    try:
+        if zanoba_preparer_runtime._is_transformers_whisper_available():
+            return True
+    except Exception as exc:
+        # Native dependencies can fail during import even when Transformers is installed.
+        if isinstance(exc, _TRANSCRIPTION_INTERRUPTS):
+            raise
+        cause = f"{type(exc).__name__}: {exc}"
+        logger.debug("Transformers pipeline import failed", exc_info=True)
+    else:
+        # An explicit availability override can skip the probe. Never import it just for a warning.
+        probe = sys.modules.get("_preparer_transformers_probe")
+        cause = getattr(probe, "PIPELINE_IMPORT_ERROR", None)
+    if cause:
+        logger.warning("Skipping Wav2Vec2. Transformers pipeline failed to load (%s).", cause)
+    else:
+        logger.warning("Skipping Wav2Vec2. The Transformers pipeline is unavailable.")
+    return False
+
+
+# Language codes from whisper.cpp's g_lang at the revision in whisper_assets.json.
+# Preflight must validate even unknown codes without importing the Transformers tokenizer.
+_WHISPER_LANGUAGES = {
+    "af": "Afrikaans", "am": "Amharic", "ar": "Arabic", "as": "Assamese", "az": "Azerbaijani",
+    "ba": "Bashkir", "be": "Belarusian", "bg": "Bulgarian", "bn": "Bengali", "bo": "Tibetan",
+    "br": "Breton", "bs": "Bosnian", "ca": "Catalan", "cs": "Czech", "cy": "Welsh",
+    "da": "Danish", "de": "German", "el": "Greek", "en": "English", "es": "Spanish",
+    "et": "Estonian", "eu": "Basque", "fa": "Persian", "fi": "Finnish", "fo": "Faroese",
+    "fr": "French", "gl": "Galician", "gu": "Gujarati", "ha": "Hausa", "haw": "Hawaiian",
+    "he": "Hebrew", "hi": "Hindi", "hr": "Croatian", "ht": "Haitian Creole", "hu": "Hungarian",
+    "hy": "Armenian", "id": "Indonesian", "is": "Icelandic", "it": "Italian", "ja": "Japanese",
+    "jw": "Javanese", "ka": "Georgian", "kk": "Kazakh", "km": "Khmer", "kn": "Kannada",
+    "ko": "Korean", "la": "Latin", "lb": "Luxembourgish", "ln": "Lingala", "lo": "Lao",
+    "lt": "Lithuanian", "lv": "Latvian", "mg": "Malagasy", "mi": "Maori", "mk": "Macedonian",
+    "ml": "Malayalam", "mn": "Mongolian", "mr": "Marathi", "ms": "Malay", "mt": "Maltese",
+    "my": "Myanmar", "ne": "Nepali", "nl": "Dutch", "nn": "Nynorsk", "no": "Norwegian",
+    "oc": "Occitan", "pa": "Punjabi", "pl": "Polish", "ps": "Pashto", "pt": "Portuguese",
+    "ro": "Romanian", "ru": "Russian", "sa": "Sanskrit", "sd": "Sindhi", "si": "Sinhala",
+    "sk": "Slovak", "sl": "Slovenian", "sn": "Shona", "so": "Somali", "sq": "Albanian",
+    "sr": "Serbian", "su": "Sundanese", "sv": "Swedish", "sw": "Swahili", "ta": "Tamil",
+    "te": "Telugu", "tg": "Tajik", "th": "Thai", "tk": "Turkmen", "tl": "Tagalog",
+    "tr": "Turkish", "tt": "Tatar", "uk": "Ukrainian", "ur": "Urdu", "uz": "Uzbek",
+    "vi": "Vietnamese", "yi": "Yiddish", "yo": "Yoruba", "yue": "Cantonese", "zh": "Chinese",
+}
+
+
 def _get_multilingual_runtime(language):
     """Only a large-v3 model (51866 tokens) knows Cantonese. An older one reads its number as "translate"."""
     cantonese = language.lower().split("-", 1)[0] == "yue"
@@ -143,29 +197,29 @@ def get_whisper_cpp_model(language):
     return runtime['model'] if runtime['available'] else None
 
 
-def get_missing_speech_model_message(language):
+def get_missing_speech_model_message(language, *, wav2vec2_available: bool | None = None):
     """Say why no installed speech model can do this language and what the user can do, or return None."""
     if zanoba_preparer_runtime.WHISPERX_AVAILABLE:
         return None
     install = ('stop Alexandria and click Reinstall in Pinokio. Without Pinokio, follow "Other languages" in '
                'docs/guides/PREPARER_GUIDE.md.')
     if is_english_language(language):
-        if zanoba_preparer_runtime._is_transformers_whisper_available() or zanoba_preparer_runtime.WHISPER_CPP_AVAILABLE:
+        if zanoba_preparer_runtime.WHISPER_CPP_AVAILABLE:
+            return None
+        # After a failed transcription, reuse the selector's result instead of retrying a broken import.
+        if wav2vec2_available is None:
+            wav2vec2_available = _is_wav2vec2_available(language)
+        if wav2vec2_available:
             return None
         return f"No speech model is installed, so nothing can transcribe the audio.\nTo install one, {install}"
     code = language.lower().split("-", 1)[0]
-    try:
-        # whisper.cpp has the same list.
-        from transformers.models.whisper.tokenization_whisper import LANGUAGES
-    except ImportError:
-        LANGUAGES = {}
-    if LANGUAGES and code not in LANGUAGES:
+    if code not in _WHISPER_LANGUAGES:
         return (f"The speech models do not know the language code '{language}'.\n"
                 "Use a code such as en, zh, fr, de, ja or es after --lang.")
     runtime = _get_multilingual_runtime(language)
     if runtime['available']:
         return None
-    name = f"{LANGUAGES[code].title()} ({code})" if LANGUAGES else f"the language '{code}'"
+    name = f"{_WHISPER_LANGUAGES[code]} ({code})"
     if runtime['model']:
         return (f"Only whisper.cpp can transcribe {name}, and this program is not installed.\n"
                 f"To install it, {install}")
@@ -221,7 +275,7 @@ def transcribe_with_wav2vec2(audio_16k: np.ndarray, language: str = "en", limit:
         raise ValueError(
             "Wav2Vec2 large-960h only supports English; "
             "falling back instead of silently using the wrong model")
-    if not zanoba_preparer_runtime._is_transformers_whisper_available():
+    if not _is_wav2vec2_available(language):
         raise ImportError("Transformers not available")
 
     logger.info("▶ Initializing Wav2Vec2 ASR (CTC-aligned word timestamps)...")
@@ -965,13 +1019,13 @@ def choose_and_transcribe(audio_16k: np.ndarray, device: str, language: str, lim
     logger.info(f"Device: {device}")
     logger.info(f"Language: {language}")
     logger.info(f"Available ASR methods:")
-    transformers_whisper_available = zanoba_preparer_runtime._is_transformers_whisper_available()
-    logger.info(f"  - Wav2Vec2 (GPU continuous): {transformers_whisper_available}")
+    wav2vec2_available = _is_wav2vec2_available(language)
+    logger.info(f"  - Wav2Vec2 (GPU continuous): {wav2vec2_available}")
     logger.info(f"  - whisper.cpp: {whisper_name or 'no model for this language'}")
     logger.info(f"  - WhisperX (CPU mode): {zanoba_preparer_runtime.WHISPERX_AVAILABLE}")
 
     # Try Wav2Vec2 first (continuous context-aware)
-    if transformers_whisper_available:
+    if wav2vec2_available:
         logger.info("-" * 70)
         logger.info("▶ Method 1: Wav2Vec2 (Continuous context-aware) [GPU accelerated, 30s chunks with overlap]")
         logger.info("-" * 70)
@@ -984,6 +1038,8 @@ def choose_and_transcribe(audio_16k: np.ndarray, device: str, language: str, lim
             logger.info(f"  ├─ Context preservation: Full audio (30s overlapping chunks)")
             logger.info(f"  └─ Language: {detected_lang} (English-only model)")
             return word_segments, detected_lang
+        except _TRANSCRIPTION_INTERRUPTS:
+            raise
         except Exception as e:
             logger.warning(f"✗ Wav2Vec2 failed: {e}")
             logger.debug(traceback.format_exc())
@@ -1003,6 +1059,8 @@ def choose_and_transcribe(audio_16k: np.ndarray, device: str, language: str, lim
             logger.info(f"  ├─ Words extracted: {len(word_segments)}")
             logger.info(f"  └─ Language: {detected_lang}")
             return word_segments, detected_lang
+        except _TRANSCRIPTION_INTERRUPTS:
+            raise
         except Exception as e:
             logger.warning(f"✗ whisper.cpp failed: {e}")
             logger.debug(traceback.format_exc())
@@ -1021,12 +1079,14 @@ def choose_and_transcribe(audio_16k: np.ndarray, device: str, language: str, lim
             logger.info(f"  ├─ Words extracted: {len(word_segments)}")
             logger.info(f"  └─ Detected language: {detected_lang}")
             return word_segments, detected_lang
+        except _TRANSCRIPTION_INTERRUPTS:
+            raise
         except Exception as e:
             logger.error(f"✗ WhisperX-CPU also failed: {e}")
             logger.debug(traceback.format_exc())
 
     logger.critical("=" * 70)
-    for line in (get_missing_speech_model_message(language)
+    for line in (get_missing_speech_model_message(language, wav2vec2_available=wav2vec2_available)
                  or "No speech model could transcribe this audio. The reasons are above, in the lines with ✗."
                  ).splitlines():
         logger.critical(line)

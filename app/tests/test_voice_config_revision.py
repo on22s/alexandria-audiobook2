@@ -165,7 +165,7 @@ class VoiceConfigRevisionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'finite JSON values'):
             ensure_voice_config_storable({1: 'a', 'b': 2})
         # Unpaired surrogates refuse via the UTF-8 encode, not just dumps str.
-        with self.assertRaisesRegex(ValueError, 'finite JSON values'):
+        with self.assertRaisesRegex(ValueError, 'valid UTF-8 text'):
             ensure_voice_config_storable({'ALICE': {'description': '\ud800'}})
         # Nested arrays and dicts beyond the bound refuse iteratively,
         # before any serialization recursion.

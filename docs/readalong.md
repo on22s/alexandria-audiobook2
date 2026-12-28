@@ -126,10 +126,14 @@ snapshot separately guards the original TXT identity.
   sub-paragraph timing is invented.
 - Ruby (`<ruby>漢字<rt>かんじ</rt></ruby>`) is narrated by one rule shared
   with script extraction (`app/ruby_text.py`): a kana reading is spoken in
-  place of its base, any other reading is dropped, `<rp>` is never spoken.
-  A paragraph whose spoken ruby differs from its characters is highlighted
-  whole in Qwen mode. Versions before #4019 spoke the base if the reading was in
-  decomposed Unicode (`か` + U+3099 for `が`). A script from one of them still exports.
+  place of its base, any other reading (including bouten emphasis dots or
+  standalone kana marks with no kana letter) is dropped, and `<rp>` is never
+  spoken. A paragraph whose spoken ruby differs from its characters is
+  highlighted whole in Qwen mode. Versions before #4019 spoke the base if the
+  reading was in decomposed Unicode (`か` + U+3099 for `が`), and a script from
+  one of them still exports. Other scripts from before #4338 where bouten dots
+  or standalone marks replaced kanji fail closed on export so you can fix those
+  chunks or import the book again.
 - Script extraction, `load_epub` and read-along share one set of rules for the
   text of a chapter. In `application/xhtml+xml`, tag names are case-sensitive, so
   `<P>` is no paragraph (#3298). Only `BR`, `SCRIPT`, `STYLE` and `TITLE` keep their

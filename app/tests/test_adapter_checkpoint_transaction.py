@@ -126,6 +126,31 @@ class AdapterCheckpointTransactionTests(unittest.TestCase):
             self.assertEqual('human auxiliary evidence',(adapter/'notes'/'keep.txt').read_text())
             self.assertFalse(get_adapter_checkpoint_journal(adapter).exists());self.assertFalse(list(adapter.parent.glob('.checkpoint-generation-*')))
 
+    def test_checkpoint_overwrite_never_traverses_preview_directories_or_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            adapter = self.fixture(root)
+            folder = adapter / 'preview_sample_archive.wav'
+            folder.mkdir()
+            (folder / 'preview_sample.wav').write_bytes(b'archive')
+            outside = root / 'other' / 'preview_sample.wav'
+            outside.parent.mkdir()
+            outside.write_bytes(b'outside')
+            link = adapter / 'preview_sample_japanese.wav'
+            if can_symlink():
+                link.symlink_to(outside)
+                (adapter / 'preview_sample_auto.wav').symlink_to(root / 'missing')
+                from adapter_checkpoint_transaction import clear_lora_preview_cache
+                linked_root = root / 'linked'
+                linked_root.symlink_to(outside.parent, target_is_directory=True)
+                with self.assertRaises(ValueError):
+                    clear_lora_preview_cache(linked_root)
+            save_adapter_checkpoint(adapter, _write)
+            self.assertEqual(b'archive', (folder / 'preview_sample.wav').read_bytes())
+            self.assertEqual(b'outside', outside.read_bytes())
+            self.assertFalse(os.path.lexists(link))
+            self.assertFalse(os.path.lexists(adapter / 'preview_sample_auto.wav'))
+
     def test_a_voice_from_another_system_is_read_as_utf8_on_every_windows_code_page(self):
         """Linux and macOS write the text itself, and Windows reads an unnamed encoding in its own code page (#3874)."""
         read = Path.read_text
@@ -164,7 +189,9 @@ class AdapterCheckpointTransactionTests(unittest.TestCase):
             with self.subTest(kind=kind),tempfile.TemporaryDirectory() as tmp:
                 if kind == 'link' and not can_symlink():
                     self.skipTest(_SYMLINK_SKIP_REASON)
-                adapter=self.fixture(Path(tmp));before=_files(adapter)
+                adapter = self.fixture(Path(tmp))
+                (adapter / 'preview_sample_japanese.wav').write_bytes(b'original preview')
+                before = _files(adapter)
                 def writer(path):
                     path=Path(path)
                     if kind=='writer':(path/'adapter_model.safetensors').write_bytes(b'partial tensor');raise RuntimeError('save interrupted')

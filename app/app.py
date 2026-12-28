@@ -27,7 +27,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import PlainTextResponse
 from review_startup import get_safe_error, record_failure
 from book_placeholder import BookSwitchPlaceholderError
-from adapter_static import AdapterStaticFiles
+from adapter_static import AdapterStaticFiles, LoraStaticFiles
 from file_access import get_data_folder_warning, get_file_refusal
 from json_depth import JSONDepthError
 from script_selection_binding import MalformedSelectionState
@@ -529,7 +529,7 @@ app.mount("/clone_voices", StaticFiles(directory=CLONE_VOICES_DIR), name="clone_
 app.mount("/lora_models", AdapterStaticFiles(directory=LORA_MODELS_DIR), name="lora_models")
 
 # Built-in LoRA adapters directory
-app.mount("/builtin_lora", StaticFiles(directory=BUILTIN_LORA_DIR), name="builtin_lora")
+app.mount("/builtin_lora", LoraStaticFiles(directory=BUILTIN_LORA_DIR), name="builtin_lora")
 
 # Dataset builder directory for preview audio
 app.mount("/dataset_builder", StaticFiles(directory=DATASET_BUILDER_DIR), name="dataset_builder")

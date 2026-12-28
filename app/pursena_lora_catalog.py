@@ -18,6 +18,7 @@ from fastapi import HTTPException
 from link_check import is_link_or_junction
 from voice_storage import _lock_voice_library, translate_book_storage_errors
 from archive_utils import validate_zip_members
+from adapter_checkpoint_transaction import save_lora_preview_signature
 from adapter_publication import (
     get_adapter_publication_owner,
     get_adapter_publication_recovery_command,
@@ -38,6 +39,7 @@ from core import (
     _safe_subpath,
 )
 from utils import file_lock
+from lora_evidence import get_lora_preview_generation
 from voicelab_language import resolve_adapter_language, resolve_dataset_language
 from voice_manifest import (
     get_adapter_identity_ids_locked,
@@ -228,7 +230,7 @@ def apply_lora_test_retention(adapter_dir, adapter_ids, newest):
         os.remove(path)
 
 
-def apply_lora_audio_publication(adapter_id, is_builtin, staged, filename):
+def apply_lora_audio_publication(adapter_id, is_builtin, staged, filename, preview_generation=None):
     """Publish outside-root staged audio to the current bundle under admission."""
     root = BUILTIN_LORA_DIR if is_builtin else LORA_MODELS_DIR
     with file_lock(os.path.join(root, 'manifest.json')):
@@ -236,7 +238,14 @@ def apply_lora_audio_publication(adapter_id, is_builtin, staged, filename):
         path, url_prefix = get_lora_adapter_location_locked(adapter_id, is_builtin)
         if not os.path.isdir(path):
             raise HTTPException(status_code=404, detail='Adapter files not found')
-        os.replace(staged, os.path.join(path, filename))
+        target = os.path.join(path, filename)
+        if preview_generation is not None:
+            # CLI promotion shares this lock. Resolve any rename first, then
+            # reject a render whose checkpoint has since been replaced.
+            _read_lora_catalog_http(lambda: get_lora_preview_generation(path, preview_generation))
+        os.replace(staged, target)
+        if preview_generation is not None:
+            save_lora_preview_signature(target, preview_generation)
         identities = ([adapter_id] if is_builtin else get_adapter_identity_ids_locked(root, adapter_id))
         try:
             apply_lora_test_retention(path, identities, filename)

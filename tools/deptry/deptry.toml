@@ -38,6 +38,9 @@ extend_exclude = [
     # requirements-lint.txt installs; they are not part of the app.
     "bandit_gate\\.py",
     "pyflakes_baseline\\.py",
+    # Local/CI unit-test shard runner (called only by verify_release.py and
+    # tests); validates test requirements with packaging.markers, not app code.
+    "local_unit_shards\\.py",
 ]
 
 # Modules that live in this repository and reach sys.path at run time (repo
@@ -45,9 +48,12 @@ extend_exclude = [
 known_first_party = [
     "alexandria_alignment",
     "alexandria_file_lock",
+    "alexandria_run_manifest",
     "alexandria_zip_publication",
     "nanahoshi_alignment_text_match",
     "app_venv",
+    "epub_html5",
+    "epub_html5_helper",
     "nanahoshi_epub_html_flow",
     "nanahoshi_epub_markup_cleanup",
     "nanahoshi_epub_navigation_text",
@@ -119,6 +125,8 @@ DEP002 = [
     "seaborn",
     "umap-learn",
     "mutagen",
+    # Used by epub_html5_helper.py at the repo root, outside app/.
+    "selectolax",
     # FastAPI imports it to parse form uploads.
     "python-multipart",
     # pydub imports it on Python 3.13 and later.

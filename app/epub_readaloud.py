@@ -57,6 +57,7 @@ from norn_epub_xml_safety import (
     UnsafeXmlEntityError,
     XHTML_NS,
     _EXPAT_AMPLIFICATION_ERROR,
+    _EXTRA_CORRUPT_ZIP_ERRORS,
     _META_OR_SKIPPED_RE,
     _XML_BYTE_VIEW,
     _exceeds_expansion_ratio,
@@ -79,6 +80,7 @@ from norn_epub_xml_safety import (
     get_epub_language_from_path,
 )
 from alexandria_alignment import (
+    EPUB_CORRUPT_ARCHIVE_ERRORS,
     EPUB_MAX_EXPANDED_BYTES,
     EPUB_MAX_EXPANSION_RATIO,
     EPUB_MAX_MEMBERS,
@@ -109,6 +111,8 @@ from epub_package import (
     split_epub_href,
 )
 
+from nanahoshi_epub_navigation_text import _get_inline_visibility
+from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, _is_kana_reading
 from norn_epub_structure import (
     DC_NS,
     EPUB3_MEDIA_TYPE,
@@ -132,15 +136,17 @@ from norn_epub_structure import (
     _get_excluded_tags,
     _get_extraction_toc_targets,
     _get_fallback_chapter_label,
+    _get_flow_exclusions,
     _get_flow_segments,
     _get_inserted_title_prefixes,
     _get_loose_flow_root,
     _get_older_ruby_segments,
     _get_optional_titles,
     _get_visible_label_text,
-    _has_decomposed_reading,
     _has_direct_text,
     _has_mixed_flow,
+    _is_excluded_tag,
+    _is_hidden_element,
     _is_skipped_title,
     _is_title_element,
     _local,
@@ -202,6 +208,7 @@ from norn_readaloud_navigation import (
 from norn_readaloud_alignment import (
     _HIDDEN_WORDS_NOTE,
     _JOINED_WORDS_NOTE,
+    _SynchronizationRefusal,
     _describe_hidden_words,
     get_former_entries,
     get_word_alignment_score,
@@ -544,6 +551,126 @@ def _build_from_either_html(*, retained_epub_bytes, cancel_check=None, **options
         raise error from None
 
 
+def _has_visible_decomposed_reading(root, segments, media_type):
+    """Only a reading in narrated flow can justify changing the whole book's ruby rule."""
+    excluded = _get_excluded_tags(media_type)
+    if not segments or not any(_flow_name(el.tag, excluded) == RUBY_READING_TAG for el in root.iter()):
+        return False
+
+    # Normal extraction keeps CSS-styled text. For retry evidence, display:none
+    # prunes a subtree but a descendant can override inherited visibility.
+    starts = {segment["element"]: segment for segment in segments}
+    pending = [(root, True)]
+    while pending:
+        element, inherited = pending.pop()
+        segment = starts.get(element)
+        if segment is None:
+            if _is_hidden_element(element, excluded):
+                continue
+            visible = _get_inline_visibility(element, inherited)
+            if visible is not None:
+                pending.extend((child, visible) for child in element)
+            continue
+        policy = _XHTML_BODY_EXCLUDE if segment.get("in_body") else excluded
+        if _has_decomposed_segment_reading(segment, policy, inherited):
+            return True
+    return False
+
+
+def _is_new_kana_reading(text):
+    # #4019 made decomposed kana readable. Bouten changed in the opposite
+    # direction, so a mere difference would admit them too.
+    return _is_kana_reading(text) and not _is_kana_reading(text, older_rule=True)
+
+
+def _has_changed_ruby_words(ruby, policy, visible_readings, *, skip_titles, in_svg):
+    """Check the same rt in the real narration, which keeps CSS-styled text."""
+    changed = False
+
+    def check_pair(element, base, reading):
+        nonlocal changed
+        if (element in visible_readings and _is_new_kana_reading(reading)
+                and get_normalized_words(base) != get_normalized_words(reading)):
+            changed = True
+
+    collect = partial(_collect_ruby_element, ruby, policy, skip_titles=skip_titles, in_svg=in_svg)
+    current = collect(on_reading=check_pair)
+    if not changed:
+        return False
+    # A nested ruby's words can themselves be replaced by an outer reading.
+    older = collect(older_ruby=True)
+    return get_normalized_words(current.get_spoken_text()) != get_normalized_words(older.get_spoken_text())
+
+
+def _has_decomposed_segment_reading(segment, excluded, inherited):
+    """Join visible text inside each rt, including tails of omitted children."""
+    skip_titles = bool(segment.get("skip_titles"))
+    reading = None
+    candidates = set()
+
+    def check(node, policy, in_svg, in_ruby, parent_visible):
+        nonlocal reading
+        policy = _get_flow_exclusions(node, policy)
+        tag = _flow_name(node.tag, policy)
+        if ((in_ruby and tag == RUBY_FALLBACK_TAG) or _is_hidden_element(node, policy)
+                or _is_excluded_tag(node.tag, policy)
+                or _is_skipped_title(node.tag, policy, skip_titles=skip_titles, in_svg=in_svg)):
+            return False
+        visible = _get_inline_visibility(node, parent_visible)
+        if visible is None:
+            return False
+        outer_ruby = tag == RUBY_TAG and not in_ruby
+        if outer_ruby:
+            candidates.clear()
+        starts_reading = in_ruby and tag == RUBY_READING_TAG and reading is None
+        if starts_reading:
+            reading = []
+        if visible and reading is not None and node.text:
+            reading.append(node.text)
+        for child in node:
+            if check(child, policy, in_svg or tag == 'svg', in_ruby or outer_ruby, visible):
+                return True
+            if visible and reading is not None and child.tail:
+                reading.append(child.tail)
+        if starts_reading:
+            if _is_new_kana_reading("".join(reading)):
+                candidates.add(node)
+            reading = None
+        if outer_ruby and candidates:
+            return _has_changed_ruby_words(node, policy, candidates, skip_titles=skip_titles, in_svg=in_svg)
+        return False
+
+    return check(segment["element"], excluded, bool(segment.get("in_svg")), False, inherited)
+
+
+_RUBY_SCAN_ERRORS = (ValueError, ET.ParseError, OSError, EOFError, RuntimeError,
+                     *EPUB_CORRUPT_ARCHIVE_ERRORS, *_EXTRA_CORRUPT_ZIP_ERRORS)
+
+
+def _has_decomposed_chapter(archive_bytes, *, seen=(), cancel_check=None, legacy_bodyless_root=False):
+    """Return whether an unread narrated chapter has a decomposed ruby reading."""
+    opf_path, _package, _namespace, manifest, spine, _meta = get_spine_documents(archive_bytes)
+    declared_paths = get_declared_manifest_paths(manifest)
+    checked = set(seen)
+    for item in spine:
+        _ensure_not_cancelled(cancel_check)
+        media_type = item.get("media_type") or ""
+        manifest_item = manifest.get(item.get("idref"), {})
+        if (item.get("linear") is False
+                or is_navigation_document(manifest_item.get("properties"))
+                or not is_html_document(media_type)
+                or (item["path"], media_type) in checked):
+            continue
+        root, segments, _full = get_xhtml_segments(
+            archive_bytes, item["path"], media_type=media_type,
+            declared_paths=declared_paths, package_path=opf_path,
+            legacy_bodyless_root=legacy_bodyless_root)
+        if _has_visible_decomposed_reading(root, segments, media_type):
+            _ensure_not_cancelled(cancel_check)
+            return True
+    return False
+
+
 def _build_by_either_ruby_rule(**options):
     """Build with today's ruby rule, then with the rule from before #4019.
 
@@ -552,24 +679,44 @@ def _build_by_either_ruby_rule(**options):
     navigation label that an older script speaks before the old words.
     """
     decomposed = []
+    checked = []
     try:
-        return _build_epub_readaloud(on_decomposed_reading=decomposed.append, **options)
+        return _build_epub_readaloud(
+            on_decomposed_reading=decomposed.append,
+            on_chapter_checked=checked.append,
+            **options)
     except _ExportCancelledError:
         raise
     except ValueError as refusal:
-        if not decomposed:
+        if not checked:
             raise
+        cancel_check = options.get("cancel_check")
+        # The first mismatch may precede the first changed reading. Treat the
+        # scan and the entire rebuild as one optional attempt: only a genuine
+        # synchronization refusal can improve on the original diagnostic.
         try:
-            return _build_epub_readaloud(older_ruby=True, **options)
+            if decomposed or _has_decomposed_chapter(
+                    options["retained_epub_bytes"],
+                    seen=checked,
+                    cancel_check=cancel_check,
+                    legacy_bodyless_root=options.get("aligned_rows") is None):
+                return _build_epub_readaloud(older_ruby=True, **options)
         except _ExportCancelledError:
             raise
-        except ValueError as older:
+        except _SynchronizationRefusal as older:
             raise _get_further_refusal(refusal, older) from None
+        except Exception as error:
+            if not isinstance(error, _RUBY_SCAN_ERRORS):
+                logger = logging.getLogger("AlexandriaUI")
+                logger.exception("Unexpected error while trying the older ruby reading.")
+        finally:
+            _ensure_not_cancelled(cancel_check)
+        raise
 
 
 def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, script_entries,
                           cancel_check=None, aligned_rows=None, source_normalizations=None,
-                          older_ruby=False, on_decomposed_reading=None):
+                          older_ruby=False, on_decomposed_reading=None, on_chapter_checked=None):
     """Build the archive from the chapters as they are.
 
     audio_bytes: exported MP3 bytes bound to the sidecar timeline.
@@ -580,6 +727,7 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
         use their recorded frame bounds. None keeps chunk timing.
     older_ruby: read every chapter by the ruby rule from before #4019.
     on_decomposed_reading: called with the path of each chapter that this rule reads differently.
+    on_chapter_checked: called with (path, media_type) after each narrated chapter is read.
     Returns (epub_bytes, report).
     """
     if not script_entries:
@@ -620,12 +768,15 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
     carry = None  # a span group the previous spine document left open
     consumed_normalizations = set()
     def read_chapter(path, *, media_type, legacy_joined=False):
-        root, segments, full = get_xhtml_segments(
-            retained_epub_bytes, path, media_type=media_type, declared_paths=declared_paths,
-            package_path=opf_path, legacy_bodyless_root=aligned_rows is None, legacy_joined=legacy_joined)
-        if older_ruby:
-            segments = _get_older_ruby_segments(segments, media_type, legacy_joined=legacy_joined)
-        return root, segments, full
+        try:
+            root, segments, full = get_xhtml_segments(
+                retained_epub_bytes, path, media_type=media_type, declared_paths=declared_paths,
+                package_path=opf_path, legacy_bodyless_root=aligned_rows is None, legacy_joined=legacy_joined)
+            if older_ruby:
+                segments = _get_older_ruby_segments(segments, media_type, legacy_joined=legacy_joined)
+            return root, segments, full
+        finally:
+            _ensure_not_cancelled(cancel_check)
 
     recent_chapters = []  # the last synchronized one and those read after it
 
@@ -652,12 +803,23 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             return ch_mapping, ch_cursor, start_carry, ch_consumed, set()
         ch_carry = get_open_group_carry(ch_mapping)
         if aligned_rows is None and any(row.get("crosses_document") for row in ch_mapping):
-            raise ValueError(
+            raise _SynchronizationRefusal(
                 f"A script chunk continues from one EPUB file into the next (a chapter split "
                 f"across files, at {spine_path!r}). Chunk-timed mode has no timing "
                 f"inside a chunk to split its audio between the files; build in Qwen mode, "
                 f"which times each file from aligned words."
                 f"{get_hidden_note(None, ch_carry['group'], ch_carry['matched_words'])}")
+        # Timing works on mapped text in memory. Its refusals describe a
+        # real match, unlike failures reading a chapter or its resources.
+        try:
+            timed, ids = _apply_chapter_timing(ch_root, ch_segments, ch_mapping, mtype, legacy_joined)
+        except _ExportCancelledError:
+            raise
+        except ValueError as error:
+            raise _SynchronizationRefusal(str(error)) from error
+        return timed, ch_cursor, ch_carry, ch_consumed, ids
+
+    def _apply_chapter_timing(ch_root, ch_segments, ch_mapping, mtype, legacy_joined):
         xml_local = '{http://www.w3.org/XML/1998/namespace}id'
         ch_existing_ids = set()
         for el in ch_root.iter():
@@ -731,7 +893,7 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                     segment["element"].set('id', frag)
                 assigned.add(frag)
                 row["fragment"] = frag
-        return ch_mapping, ch_cursor, ch_carry, ch_consumed, ch_existing_ids
+        return ch_mapping, ch_existing_ids
 
     ET.register_namespace('', XHTML_NS)
     ET.register_namespace('epub', OPS_NS)
@@ -756,8 +918,8 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             # no tree): text-free SVGs under the tight SVG byte cap and
             # archive budget are tolerated; any <text> content, oversize
             # SVG, excessive expansion ratio, or unsafe DTD entity fails
-            # closed. Malformed XML keeps the original tolerant skip;
-            # missing members likewise. An SVG spine item is never narrated
+            # closed. The primary read tolerates malformed XML and missing
+            # members. An SVG spine item is never narrated
             # (this probe only asks whether it has <text>), so a member the
             # shared decode refuses is skipped like a malformed one and
             # named in the report, instead of failing the whole export of a
@@ -767,16 +929,13 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as _src:
                 try:
                     _info = _src.getinfo(spine_item["path"])
-                except KeyError:
-                    continue
-                if _info.is_dir() or (_info.flag_bits & 0x1):
-                    continue
-                _validate_zip_member_entry(_info, allow_directory=False)
-                _svg_limit = _get_retained_svg_limit()
-                if _info.file_size > _svg_limit:
-                    raise ValueError(
-                        f"SVG spine document exceeds {_svg_limit}-byte limit: {spine_item['path']}")
-                try:
+                    if _info.is_dir() or (_info.flag_bits & 0x1):
+                        continue
+                    _validate_zip_member_entry(_info, allow_directory=False)
+                    _svg_limit = _get_retained_svg_limit()
+                    if _info.file_size > _svg_limit:
+                        raise ValueError(
+                            f"SVG spine document exceeds {_svg_limit}-byte limit: {spine_item['path']}")
                     with _src.open(_info) as _stream:
                         if _svg_has_text(_stream, cancel_check=cancel_check,
                                          resource=spine_item["path"],
@@ -785,14 +944,14 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                                          member=_info):
                             raise ValueError(
                                 "SVG spine documents with text are unsupported; failing closed.")
-                except EpubMarkupRefusal as error:
-                    skipped_spine_items.append({
-                        "resource": spine_item["path"],
-                        "reason": "refused_svg_markup",
-                        "message": str(error)})
-                    continue
-                except (KeyError, ET.ParseError, EpubXmlEncodingError):
-                    continue
+                except (KeyError, ET.ParseError, EpubXmlEncodingError, EpubMarkupRefusal) as error:
+                    if older_ruby:
+                        raise
+                    if isinstance(error, EpubMarkupRefusal):
+                        skipped_spine_items.append({
+                            "resource": spine_item["path"],
+                            "reason": "refused_svg_markup",
+                            "message": str(error)})
             continue
         if not is_html_document(mtype):
             # Cover / non-content spine items keep no overlay. The shared
@@ -814,7 +973,9 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             continue
         root, segments, _full = read_chapter(spine_item["path"], media_type=mtype)
         recent_chapters.append((spine_item["path"], mtype, False))
-        if on_decomposed_reading is not None and _has_decomposed_reading(root, _get_excluded_tags(mtype)):
+        if on_chapter_checked is not None:
+            on_chapter_checked((spine_item["path"], mtype))
+        if on_decomposed_reading is not None and _has_visible_decomposed_reading(root, segments, mtype):
             on_decomposed_reading(spine_item["path"])
         if not segments:
             # Image-only / empty XHTML (cover, title page): no narration
@@ -885,13 +1046,15 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                              "mapping": mapping, "existing_ids": existing_ids,
                              "fallback_label": fallback_label})
     if not smil_records:
-        raise ValueError("No spine document could be synchronized; refusing to substitute a text-only EPUB.")
+        raise _SynchronizationRefusal(
+            "No spine document could be synchronized; refusing to substitute a text-only EPUB.")
     if carry is not None:
-        raise ValueError("The book ends inside a script chunk that has more words than the EPUB text; failing closed."
-                         f"{get_hidden_note(None, carry['group'], carry['matched_words'])}")
+        raise _SynchronizationRefusal(
+            "The book ends inside a script chunk that has more words than the EPUB text; failing closed."
+            f"{get_hidden_note(None, carry['group'], carry['matched_words'])}")
     if cursor != len(script_entries):
         entry = script_entries[cursor]
-        raise ValueError(
+        raise _SynchronizationRefusal(
             f"Script entries outside spine coverage ([0..{cursor-1}] mapped of {len(script_entries)}); "
             f"failing closed. The first uncovered entry is audio chunk {entry['index'] + 1} in book order: "
             f"{entry['prepared_text'][:80]!r}.{get_hidden_note(None, cursor, 0)}")

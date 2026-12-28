@@ -24,6 +24,7 @@ def main(data_dir):
     import numpy as np
     import soundfile as sf
     from project import ProjectManager
+    from utils import character_voice_seed
     entries, chunks = [], []
     os.makedirs(os.path.join(data_dir, "voicelines"), exist_ok=True)
     for index, (speaker, text, pause, tone, seconds) in enumerate(ROWS):
@@ -38,10 +39,18 @@ def main(data_dir):
         if pause is not None:
             chunk["pause_after"] = pause
         chunks.append(chunk)
+    voices = {
+        speaker: {"type": "custom", "voice": "Ryan", "seed": str(character_voice_seed(speaker))}
+        for speaker in dict.fromkeys(row[0] for row in ROWS)
+    }
     with open(os.path.join(data_dir, "annotated_script.json"), "w") as handle:
         json.dump(entries, handle)
     with open(os.path.join(data_dir, "state.json"), "w") as handle:
         json.dump({"active_book_id": "e2e-smoke"}, handle)
+    # Seed explicit voices so the Voices tab does not auto-save defaults and
+    # invalidate the rendered rows as pending on page load (#4355).
+    with open(os.path.join(data_dir, "voice_config.json"), "w") as handle:
+        json.dump(voices, handle)
     ProjectManager(data_dir).save_chunks(chunks)
     print(json.dumps({"rows": len(chunks), "pauses": [row[2] for row in ROWS]}))
 

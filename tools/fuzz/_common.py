@@ -420,12 +420,21 @@ _EXTRACT_RESOURCE_VALUE_ERROR_PREFIXES = (
     "EPUB resource is not valid ",
 )
 
+# Exact ValueError refusals passed by app.epub_package.get_epub_package to
+# _read_bounded_zip_member. Kept exact so an unrelated error that merely shares
+# the prefix still crashes the harness.
+_EXTRACT_VALUE_ERROR_EXACT = (
+    "EPUB package XML exceeds the review limit",
+    "EPUB package XML exceeds the review limit or changed",
+)
+
 # alexandria_alignment.load_epub: archive admission, manifest ID validation,
 # then spine and markup refusals. This reader has its own call path.
 _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     "EPUB spine references missing document: ",
     "EPUB has no readable spine documents",
     "Invalid EPUB: duplicate manifest id ",
+    "Invalid EPUB: package document is missing ",
     "EPUB resource declares ",
     # alexandria_alignment.get_epub_markup_refusal (#2448, review 6 NIT-2).
     "EPUB resource is UTF-32 encoded",
@@ -461,16 +470,19 @@ _RESOURCE_SITES = {
 }
 _EXTRACT_SITES = {
     _EPUB_TEXT_IMPORT: {"extract_epub_text"},
-    _PACKAGE: {"get_epub_package", "read_member", "parse_epub_xml", "resolve",
-               "get_epub_navigation_omissions", "validate_retained_member_name"},
+    _PACKAGE: {"get_epub_package", "read_member", "_read_bounded_zip_member",
+               "parse_epub_xml", "resolve", "get_epub_navigation_omissions",
+               "validate_retained_member_name"},
     _TEXT_DECODE: _TEXT_DECODE_SITES,
     _MARKUP_CLEANUP: _MARKUP_CLEANUP_SITES,
     _ALIGNMENT: {"validate_epub_archive", "validate_epub_manifest_ids"},
 }
+_BOUNDED_MEMBER_SITES = {_PACKAGE: {"_read_bounded_zip_member"}}
 _LOAD_SITES = {
     _TEXT_DECODE: _TEXT_DECODE_SITES,
     _MARKUP_CLEANUP: _MARKUP_CLEANUP_SITES,
-    _ALIGNMENT: {"validate_epub_archive", "validate_epub_manifest_ids", "_load_epub"},
+    _ALIGNMENT: {"validate_epub_archive", "validate_epub_manifest_ids",
+                 "_require_package_element", "_load_epub"},
 }
 
 
@@ -510,6 +522,8 @@ def is_expected_epub_extract_value_error(exc: BaseException) -> bool:
     return (
         (message.startswith(_EXTRACT_VALUE_ERROR_PREFIXES)
          and _is_epub_refusal_site(exc, _EXTRACT_SITES))
+        or (message in _EXTRACT_VALUE_ERROR_EXACT
+            and _is_epub_refusal_site(exc, _BOUNDED_MEMBER_SITES))
         or is_expected_zip_value_error(exc)
     )
 

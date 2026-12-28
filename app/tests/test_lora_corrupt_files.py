@@ -19,11 +19,13 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 import core
+from adapter_checkpoint_transaction import save_lora_preview_signature
 from lora_evidence import (
     EVALUATION_EVIDENCE_VERSION,
     get_adapter_generation_sha256,
     get_evaluation_spec_sha256,
     get_file_sha256,
+    get_lora_preview_generation,
     get_tts_model_settings,
 )
 from routers import lora
@@ -1021,6 +1023,8 @@ class LoraStoredValueRefusalTests(unittest.TestCase):
                     tmeta.unlink()
                 if setup() is False:
                     continue
+                save_lora_preview_signature(self.adapter_dir / "preview_sample_french.wav",
+                                            get_lora_preview_generation(self.adapter_dir))
                 with patch.object(pursena_lora_serving, "validate_generated_audio", return_value=None):
                     prev_resp = self.assert_response(200, "POST", "/api/lora/preview/ad1")
                 self.assertEqual("cached", prev_resp.json()["status"])

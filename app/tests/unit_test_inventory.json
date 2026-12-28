@@ -103,6 +103,7 @@
   ]
   , "test_adapter_checkpoint_transaction": [
     "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_a_voice_from_another_system_is_read_as_utf8_on_every_windows_code_page"
+    , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_checkpoint_overwrite_never_traverses_preview_directories_or_links"
     , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_corrupt_original_and_unowned_journal_paths_refuse_without_mutation"
     , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_failed_or_incomplete_staging_preserves_original_bundle_bytes"
     , "tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_generation_identity_includes_each_serving_file_and_excludes_auxiliary_notes"
@@ -3750,6 +3751,8 @@
     , "tests.test_cast_apply_keeps_voices.AliasTests.test_the_end_of_the_aliases_is_named"
     , "tests.test_cast_apply_keeps_voices.AliasTests.test_the_order_of_the_mapping_decides_nothing"
     , "tests.test_cast_apply_keeps_voices.AliasTests.test_the_voice_that_the_user_picked_is_heard"
+    , "tests.test_cast_apply_keeps_voices.CastDepthTests.test_cast_archive_must_fit_in_both_open_and_saved_books"
+    , "tests.test_cast_apply_keeps_voices.CastDepthTests.test_save_checks_the_final_library_before_publishing_any_member"
     , "tests.test_cast_apply_keeps_voices.DamagedEntryTests.test_a_damaged_cast_member_is_named"
     , "tests.test_cast_apply_keeps_voices.DamagedEntryTests.test_a_damaged_cast_voice_is_named_and_nothing_is_changed"
     , "tests.test_cast_apply_keeps_voices.DamagedEntryTests.test_a_damaged_character_is_named_and_only_its_book_is_refused"
@@ -3893,6 +3896,7 @@
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_incremental_reply_rows_keep_protected_groups_out_of_description_merges"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_individual_non_english_and_control_labels_unblocked"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_japanese_group_labels_detected_by_both_helpers"
+    , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_japanese_honorifics_mixed_katakana_and_surnames_4340"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_joined_adjectives_that_name_two_people_stay_a_group"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_listed_descriptions_need_a_person_in_the_list_to_be_a_group"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_long_multilingual_labels_finish_quickly"
@@ -7828,6 +7832,11 @@
     "tests.test_duration_outlier_analysis.DurationOutlierAnalysisTests.test_ranks_average_ties"
     , "tests.test_duration_outlier_analysis.DurationOutlierAnalysisTests.test_spearman_detects_monotonic_directions"
   ]
+  , "test_e2e_seed_book": [
+    "tests.test_e2e_seed_book.E2ESeedBookTests.test_missing_voice_config_invalidation_regression_control"
+    , "tests.test_e2e_seed_book.E2ESeedBookTests.test_seed_book_rejects_nonempty_or_symlinked_directory"
+    , "tests.test_e2e_seed_book.E2ESeedBookTests.test_seeded_book_preserves_rendered_lines_on_voice_and_status_snapshots"
+  ]
   , "test_e_row_cache_and_scoring": [
     "tests.test_e_row_cache_and_scoring.ERowCacheTests.test_failed_or_incomplete_generation_never_scores_but_attempts_other_blocks"
     , "tests.test_e_row_cache_and_scoring.ERowCacheTests.test_only_complete_successful_blocks_score_and_scoring_failure_is_not_success"
@@ -9393,7 +9402,10 @@
     , "tests.test_epub_text_readers.TextReaderTests.test_xml_graphic_names_stay_case_sensitive"
   ]
   , "test_epub_tolerant_metadata_diagnostics": [
-    "tests.test_epub_tolerant_metadata_diagnostics.NavigationWithoutOrderedListTests.test_after_read_callback_failure_is_observed_once"
+    "tests.test_epub_tolerant_metadata_diagnostics.DamagedOpfPackageElementTests.test_metadata_naming_returns_none_for_missing_manifest"
+    , "tests.test_epub_tolerant_metadata_diagnostics.DamagedOpfPackageElementTests.test_missing_or_damaged_manifest_metadata_and_spine_raise_refusal"
+    , "tests.test_epub_tolerant_metadata_diagnostics.DamagedOpfPackageElementTests.test_recover_manifest_properties_refuses_missing_manifest"
+    , "tests.test_epub_tolerant_metadata_diagnostics.NavigationWithoutOrderedListTests.test_after_read_callback_failure_is_observed_once"
     , "tests.test_epub_tolerant_metadata_diagnostics.NavigationWithoutOrderedListTests.test_alignment_reads_the_same_spine_text_as_the_valid_neighbor"
     , "tests.test_epub_tolerant_metadata_diagnostics.NavigationWithoutOrderedListTests.test_extraction_text_matches_the_valid_neighbor"
     , "tests.test_epub_tolerant_metadata_diagnostics.NavigationWithoutOrderedListTests.test_fixtures_still_break_the_plain_ebooklib_reader"
@@ -10755,6 +10767,9 @@
     , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_explicit_populated_corpus_is_left_alone"
     , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_no_positional_corpus_uses_scratch_then_seeds"
     , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_replay_file_does_not_gain_a_corpus"
+    , "tests.test_fuzz_harness_corpus.FuzzEpubPackageRefusalTests.test_changed_package_xml_size_refusal_is_expected"
+    , "tests.test_fuzz_harness_corpus.FuzzEpubPackageRefusalTests.test_negative_controls_still_crash_harness"
+    , "tests.test_fuzz_harness_corpus.FuzzEpubPackageRefusalTests.test_oversized_stored_package_xml_refusal_is_expected"
   ]
   , "test_gate_campaign": [
     "tests.test_gate_campaign.GateCampaignTests.test_campaign_writers_serialize_and_preserve_durable_results"
@@ -11459,6 +11474,7 @@
     "tests.test_hf_manifest_membership.ManifestMembershipTests.test_bare_and_prefixed_catalog_ids_admit_complete_downloads"
     , "tests.test_hf_manifest_membership.ManifestMembershipTests.test_missing_offline_catalog_cannot_authorize_cached_payload"
     , "tests.test_hf_manifest_membership.ManifestMembershipTests.test_offline_manifest_fallback_admits_known_adapter_only"
+    , "tests.test_hf_manifest_membership.ManifestMembershipTests.test_repair_replaces_previews_only_when_installing_required_files"
     , "tests.test_hf_manifest_membership.ManifestMembershipTests.test_unlisted_complete_remote_payload_is_not_installed"
   ]
   , "test_hf_purge_guards": [
@@ -13780,6 +13796,7 @@
   ]
   , "test_json_depth": [
     "tests.test_json_depth.AudioFingerprintDepthTests.test_candidate_select_refuses_only_archives_over_the_saved_depth_limit"
+    , "tests.test_json_depth.AudioFingerprintDepthTests.test_deep_array_with_trailing_prose_never_yields_an_inner_object"
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_delivery_phrase_refuses_lone_surrogates_before_preview_or_freeze"
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_project_readers_refuse_deep_script_state_and_chunks"
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_pronunciation_lexicon_and_voice_manifest_bound_depth"
@@ -13791,11 +13808,15 @@
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_voice_routes_map_deep_chunks_to_409_and_deep_bodies_to_422"
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_voice_suggestion_apply_refuses_archives_over_the_saved_depth_limit"
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_voice_suggestion_apply_refuses_lone_surrogates_before_locking"
+    , "tests.test_json_depth.AudioFingerprintDepthTests.test_voice_version_accepts_null_type_and_rejects_invalid_types"
+    , "tests.test_json_depth.AudioFingerprintDepthTests.test_voice_version_refuses_non_string_types_without_writing"
     , "tests.test_json_depth.JsonDepthTests.test_decoder_hooks_streams_and_byte_limits"
+    , "tests.test_json_depth.JsonDepthTests.test_explicit_utf8_rejects_otherwise_detectable_utf16"
     , "tests.test_json_depth.JsonDepthTests.test_extreme_depth_never_reaches_decoder"
     , "tests.test_json_depth.JsonDepthTests.test_free_form_paste_checks_each_candidate_from_its_own_opening_brace"
     , "tests.test_json_depth.JsonDepthTests.test_limits_and_fast_path"
     , "tests.test_json_depth.JsonDepthTests.test_quoted_keys_values_and_siblings_have_exact_depth"
+    , "tests.test_json_depth.JsonDepthTests.test_standalone_import_only_tolerates_the_missing_identity_helper"
     , "tests.test_json_depth.JsonDepthTests.test_wide_encodings_and_malformed_input"
     , "tests.test_json_depth.SavedDepthTests.test_a_client_that_leaves_during_the_body_is_no_server_failure"
     , "tests.test_json_depth.SavedDepthTests.test_a_deep_book_file_answers_409_and_keeps_non_depth_damage_separate"
@@ -13875,7 +13896,8 @@
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_summaries_rank_by_file_frequency_and_degree_and_skip_docstrings"
   ]
   , "test_language_prompt_packs": [
-    "tests.test_language_prompt_packs.AutoDetectorTests.test_auto_rejects_galician_and_catalan_even_when_shared_words_dominate"
+    "tests.test_language_prompt_packs.AutoDetectorTests.test_asturian_aragonese_and_occitan_do_not_select_spanish_pack"
+    , "tests.test_language_prompt_packs.AutoDetectorTests.test_auto_rejects_galician_and_catalan_even_when_shared_words_dominate"
     , "tests.test_language_prompt_packs.AutoDetectorTests.test_bare_parentheses_and_wrapped_closers_in_surnames"
     , "tests.test_language_prompt_packs.AutoDetectorTests.test_book_samples_keep_supported_languages_and_reject_rival_scripts"
     , "tests.test_language_prompt_packs.AutoDetectorTests.test_bounded_compound_names_and_adjacent_quote_openers"
@@ -13940,6 +13962,7 @@
     , "tests.test_language_prompt_packs.AutoDetectorTests.test_reporting_verbs_and_quoted_paragraphs"
     , "tests.test_language_prompt_packs.AutoDetectorTests.test_returns_empty_for_short_empty_ambiguous_or_mixed_inputs"
     , "tests.test_language_prompt_packs.AutoDetectorTests.test_russian_clause_evidence_disambiguates_shared_bulgarian_words"
+    , "tests.test_language_prompt_packs.AutoDetectorTests.test_russian_combining_acute_stress_marks_keep_russian_pack"
     , "tests.test_language_prompt_packs.AutoDetectorTests.test_russian_dialogue_can_contain_one_shared_dialect_word"
     , "tests.test_language_prompt_packs.AutoDetectorTests.test_russian_first_person_verb_can_follow_a_modifier"
     , "tests.test_language_prompt_packs.AutoDetectorTests.test_russian_inflection_supports_a_single_marked_word"
@@ -13977,6 +14000,7 @@
     , "tests.test_language_prompt_packs.AutoDetectorTests.test_surnames_and_catalan_motion_clauses"
     , "tests.test_language_prompt_packs.AutoDetectorTests.test_two_distinct_marked_words_can_support_short_russian_prose"
     , "tests.test_language_prompt_packs.AutoDetectorTests.test_well_formed_square_brackets_can_wrap_a_compound_surname"
+    , "tests.test_language_prompt_packs.AutoDetectorTests.test_whole_book_latin_threshold_recovers_literary_and_archaic_books"
     , "tests.test_language_prompt_packs.AutoDetectorTests.test_wrapped_and_parenthesized_surnames"
     , "tests.test_language_prompt_packs.AutoPlanningTests.test_admission_and_worker_cut_an_auto_book_alike"
     , "tests.test_language_prompt_packs.AutoPlanningTests.test_auto_mode_matches_concrete_code_in_chunk_plan_canonical_spec_and_preflight"
@@ -15365,9 +15389,17 @@
   ]
   , "test_lora_promotion_identity": [
     "tests.test_lora_promotion_identity.PromotionIdentityJsTests.test_confirmation_sends_exact_candidate_and_conflict_is_not_success"
+    , "tests.test_lora_promotion_identity.PromotionIdentityTests.test_builtin_repair_discards_preview_rendered_before_first_replacement"
+    , "tests.test_lora_promotion_identity.PromotionIdentityTests.test_checkpoint_overwrite_discards_only_top_level_preview_wavs"
+    , "tests.test_lora_promotion_identity.PromotionIdentityTests.test_cli_promotion_during_preview_discards_the_old_snapshot"
     , "tests.test_lora_promotion_identity.PromotionIdentityTests.test_malformed_expected_ids_fail_before_worker_claim"
     , "tests.test_lora_promotion_identity.PromotionIdentityTests.test_matching_id_promotes_exact_files_and_retains_rollback"
+    , "tests.test_lora_promotion_identity.PromotionIdentityTests.test_preview_plays_the_active_checkpoint_after_each_swap"
+    , "tests.test_lora_promotion_identity.PromotionIdentityTests.test_preview_requires_the_same_checkpoint_and_wav_even_without_cleanup"
+    , "tests.test_lora_promotion_identity.PromotionIdentityTests.test_preview_unlink_failure_does_not_block_swap_or_reuse_stale_audio"
+    , "tests.test_lora_promotion_identity.PromotionIdentityTests.test_preview_validator_tracks_generation_even_at_identical_size_and_time"
     , "tests.test_lora_promotion_identity.PromotionIdentityTests.test_recommendation_changes_after_request_before_locked_promotion"
+    , "tests.test_lora_promotion_identity.PromotionIdentityTests.test_static_preview_refuses_pending_recovery_and_keeps_other_files_playable"
   ]
   , "test_lora_review_integration": [
     "tests.test_lora_review_integration.ReviewAudioProxyTests.test_proxy_serves_distinct_blind_samples_over_http"
@@ -17889,6 +17921,20 @@
     , "tests.test_pixel_art.SlotTests.test_the_page_still_has_every_part_that_the_rules_look_at"
     , "tests.test_pixel_art.VisibilityHookJsTests.test_app_core_visibilitychange_toggles_pa_hidden"
   ]
+  , "test_pixel_art_mascot_visibility": [
+    "tests.test_pixel_art_mascot_visibility.MascotStateSignalsJsTests.test_api_errors_carry_the_ingest_state_header"
+    , "tests.test_pixel_art_mascot_visibility.MascotStateSignalsJsTests.test_audiobookshelf_status_marks_failed_only_on_refusals_and_failures"
+    , "tests.test_pixel_art_mascot_visibility.MascotStateSignalsJsTests.test_ingest_status_route_sets_saved_header_only_for_saved_book_probe"
+    , "tests.test_pixel_art_mascot_visibility.MascotStateSignalsJsTests.test_saved_book_ingest_probe_uses_saved_state_without_masking_real_errors"
+    , "tests.test_pixel_art_mascot_visibility.MascotVisibilityTests.test_all_eight_themes_show_mascot_on_script_result_and_casting"
+    , "tests.test_pixel_art_mascot_visibility.MascotVisibilityTests.test_dynamic_safety_error_containers_still_hide_mascot"
+    , "tests.test_pixel_art_mascot_visibility.MascotVisibilityTests.test_mascot_visible_across_all_tabs_with_runtime_safety_markup"
+    , "tests.test_pixel_art_mascot_visibility.MascotVisibilityTests.test_no_static_safety_node_lives_inside_a_mascot_hiding_container"
+    , "tests.test_pixel_art_mascot_visibility.MascotVisibilityTests.test_reduced_motion_keeps_mascot_and_storybook_visible_and_still"
+    , "tests.test_pixel_art_mascot_visibility.MascotVisibilityTests.test_result_and_casting_mascot_motion_and_error_hiding"
+    , "tests.test_pixel_art_mascot_visibility.MascotVisibilityTests.test_script_upload_hides_only_for_error_warning_plain_or_active_progress"
+    , "tests.test_pixel_art_mascot_visibility.MascotVisibilityTests.test_tab_switching_keeps_storybook_and_mascot_visible"
+  ]
   , "test_playback_sequence_epochs_js": [
     "tests.test_playback_sequence_epochs_js.PlaybackSequenceEpochJsTests.test_active_run_error_and_rejection_skip_once_and_complete_normally"
     , "tests.test_playback_sequence_epochs_js.PlaybackSequenceEpochJsTests.test_an_explicit_empty_trim_plan_fails_closed"
@@ -17992,7 +18038,15 @@
     , "tests.test_preparer_asr_limits.WhisperCppWatchdogAndImportTests.test_whisperx_partial_alignment_failure_resets_whisperx_asr_to_none"
   ]
   , "test_preparer_asr_validation": [
-    "tests.test_preparer_asr_validation.WhisperCppTests.test_adapter_parses_json_written_by_cli"
+    "tests.test_preparer_asr_validation.TransformersFallbackTests.test_broken_pipeline_leaves_whisper_cpp_usable"
+    , "tests.test_preparer_asr_validation.TransformersFallbackTests.test_broken_pipeline_without_fallback_still_explains_how_to_install_a_model"
+    , "tests.test_preparer_asr_validation.TransformersFallbackTests.test_english_preflight_accepts_whisper_cpp_with_a_broken_pipeline"
+    , "tests.test_preparer_asr_validation.TransformersFallbackTests.test_missing_backends_warn_with_the_pipeline_import_cause_even_when_cached"
+    , "tests.test_preparer_asr_validation.TransformersFallbackTests.test_multilingual_preflight_checks_codes_without_importing_transformers"
+    , "tests.test_preparer_asr_validation.TransformersFallbackTests.test_pipeline_probe_does_not_swallow_interrupts_or_cancellation"
+    , "tests.test_preparer_asr_validation.TransformersFallbackTests.test_whisper_cpp_stop_does_not_run_whisperx"
+    , "tests.test_preparer_asr_validation.TransformersFallbackTests.test_whisperx_stop_propagates_instead_of_exiting"
+    , "tests.test_preparer_asr_validation.WhisperCppTests.test_adapter_parses_json_written_by_cli"
     , "tests.test_preparer_asr_validation.WhisperCppTests.test_adapter_reports_cli_failure"
     , "tests.test_preparer_asr_validation.WhisperCppTests.test_english_only_model_rejects_other_languages"
     , "tests.test_preparer_asr_validation.WhisperCppTests.test_huge_int_offsets_survive_conversion_and_are_rejected_as_non_finite"
@@ -19021,6 +19075,7 @@
   , "test_promotion_publication_transaction": [
     "tests.test_promotion_publication_transaction.HttpPublicationAdmissionTests.test_actual_http_writers_refuse_pending_cli_journal_and_release_claim"
     , "tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_cli_checks_scores_only_after_shared_manifest_lock_admission"
+    , "tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_cli_swaps_drop_previews_without_editing_the_backup"
     , "tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_corrupt_snapshot_fails_before_restoring_any_live_resources"
     , "tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_dry_run_does_not_recover_and_cli_refuses_pending_http_checkpoint"
     , "tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_fresh_cli_recover_entrypoint_restores_then_is_idempotent"
@@ -20768,13 +20823,30 @@
     , "tests.test_readaloud_extraction_followups.InsertedTocTitleTests.test_title_is_spoken_but_not_highlighted"
     , "tests.test_readaloud_extraction_followups.RubyPropertyTests.test_property_nfc_nfd_kana_equivalence"
     , "tests.test_readaloud_extraction_followups.RubyPropertyTests.test_property_non_kana_readings_keep_base_and_rp_dropped"
+    , "tests.test_readaloud_extraction_followups.RubyPropertyTests.test_property_standalone_kana_marks_keep_base"
     , "tests.test_readaloud_extraction_followups.RubyPropertyTests.test_property_tests_use_the_shared_profile"
+    , "tests.test_readaloud_extraction_followups.RubyRetryTests.test_archive_failures_never_replace_a_sync_refusal"
+    , "tests.test_readaloud_extraction_followups.RubyRetryTests.test_cancel_at_end_of_last_scan_read_wins_even_on_error"
+    , "tests.test_readaloud_extraction_followups.RubyRetryTests.test_damage_after_visible_ruby_still_preserves_first_mismatch"
+    , "tests.test_readaloud_extraction_followups.RubyRetryTests.test_failed_svg_read_on_retry_preserves_mismatch_unless_cancelled"
+    , "tests.test_readaloud_extraction_followups.RubyRetryTests.test_hidden_ruby_never_authorizes_a_stale_bouten_script"
+    , "tests.test_readaloud_extraction_followups.RubyRetryTests.test_late_archive_errors_preserve_the_first_mismatch"
+    , "tests.test_readaloud_extraction_followups.RubyRetryTests.test_malformed_svg_is_tolerated_only_on_the_primary_read"
+    , "tests.test_readaloud_extraction_followups.RubyRetryTests.test_only_newly_recognized_kana_can_authorize_the_older_rule"
+    , "tests.test_readaloud_extraction_followups.RubyRetryTests.test_only_visible_parts_of_inline_readings_count"
+    , "tests.test_readaloud_extraction_followups.RubyRetryTests.test_retry_still_reports_timing_and_coverage_errors_after_matching"
+    , "tests.test_readaloud_extraction_followups.RubyRetryTests.test_unreadable_chapter_preserves_first_mismatch"
+    , "tests.test_readaloud_extraction_followups.RubyRetryTests.test_visibility_inherits_but_visible_descendants_can_restore_readings"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_an_older_script_that_does_not_fit_names_the_real_place"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_an_older_title_page_listed_by_its_reading_still_exports"
+    , "tests.test_readaloud_extraction_followups.RubyTests.test_bouten_and_standalone_marks_keep_base_and_preserve_real_furigana"
+    , "tests.test_readaloud_extraction_followups.RubyTests.test_bouten_ruby_end_to_end_across_all_epub_readers"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_extraction_reads_the_kana_once"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_nfd_kana_readings_replace_base_and_return_nfc"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_nfd_ruby_end_to_end_extraction_and_read_aloud"
+    , "tests.test_readaloud_extraction_followups.RubyTests.test_older_rule_preserves_pre_4019_bouten_and_standalone_marks"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_older_script_with_an_inserted_title_in_a_chunk_still_exports"
+    , "tests.test_readaloud_extraction_followups.RubyTests.test_older_script_with_bouten_chapter_before_nfd_chapter"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_only_the_reading_is_normalized"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_read_aloud_builds_in_both_modes"
     , "tests.test_readaloud_extraction_followups.RubyTests.test_script_saved_before_nfd_readings_still_exports"
@@ -26161,6 +26233,7 @@
   , "test_speech_verification_compare": [
     "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_a_rate_read_with_its_currency_name_is_not_a_repeated_phrase"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_a_shortened_country_name_in_front_of_the_amount_names_its_dollar"
+    , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_a_transcript_insertion_cannot_turn_matched_prose_into_a_dollar_code"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_an_amount_read_with_its_currency_word_is_never_material"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_currency_amounts_keep_their_scale_across_sound_notes"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_currency_confirmation_ignores_minor_amounts_but_keeps_the_unit"
@@ -26175,6 +26248,7 @@
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_optional_marks_may_be_missing_but_must_not_conflict"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_prepared_inline_scene_sign_keeps_the_later_unit_deletion_material"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_prepared_money_written_back_as_an_amount_is_never_material"
+    , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_prose_before_a_number_cannot_license_inserted_dollar_words"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_resplit_preserves_raw_tokens_and_never_becomes_material"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_resplit_rejects_any_character_mutation"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonPropertyTests.test_silent_marks_keep_the_same_reading_but_do_not_hide_a_period"
@@ -26270,6 +26344,17 @@
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_word_boundary_check_is_fast_on_max_bounded_input"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_word_boundary_resplits_are_tagged_without_rewriting_tokens"
     , "tests.test_speech_verification_compare.SpeechVerificationComparisonTests.test_wrapped_units_are_spoken_even_when_the_sound_notes_differ"
+    , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4297_sound_note_digits_do_not_add_numeric_ambiguity"
+    , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4323_currency_rate_shorthand_swaps_and_signed_approximate_rates"
+    , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4331_mixed_j500_repeat_is_corroborated"
+    , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4335_attached_currency_code_ranges_accept_faithful_and_refuse_wrong_currency"
+    , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4335_dotted_us_after_dollars_and_spelled_cdn_initials"
+    , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4335_missed_defect_windows_and_col_subsequence_guard"
+    , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4335_only_unmatched_prefixes_can_supply_a_spoken_dollar_name"
+    , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4335_prepared_breaks_cover_the_matched_dollar_abbreviation"
+    , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4335_prepared_dotted_prefix_keeps_the_break_before_the_amount"
+    , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4335_trailing_sign_before_parenthesized_amount_verbatim_passes"
+    , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4343_non_contiguous_insert_is_not_repeated_phrase_and_offset_zero_dups_match"
   ]
   , "test_speech_verification_cpu_admission": [
     "tests.test_speech_verification_cpu_admission.SpeechVerificationCPUAdmissionTests.test_request_cancellation_retains_cpu_claim_and_late_report_cannot_publish"
