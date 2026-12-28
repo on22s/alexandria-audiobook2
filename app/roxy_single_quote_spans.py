@@ -558,3 +558,4 @@ _forward_facade_writes(__name__, (
     'lara_pause_readings', 'lara_single_turns', 'lara_quoted_labels', 'lara_auto_quote_spans',
     'lara_auto_quote_rows',
 ))
+del _FACADE_NAMES, _forward_facade_writes

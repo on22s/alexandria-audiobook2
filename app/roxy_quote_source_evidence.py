@@ -390,3 +390,4 @@ _forward_facade_writes(__name__, (
     'lara_quote_source_patterns', 'lara_playback_devices', 'lara_quote_source_rules',
     'lara_sibling_sources',
 ))
+del _FACADE_NAMES, _forward_facade_writes

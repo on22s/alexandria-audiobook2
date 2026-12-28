@@ -14163,7 +14163,12 @@
     , "tests.test_lara_facades.LaraFacadeTests.test_a_family_patch_restores_a_facade_and_its_part_in_either_order"
     , "tests.test_lara_facades.LaraFacadeTests.test_a_mock_on_the_facade_reaches_the_moved_code"
     , "tests.test_lara_facades.LaraFacadeTests.test_a_replaced_name_reaches_every_part_that_reads_it_and_is_restored"
+    , "tests.test_lara_facades.LaraFacadeTests.test_a_second_loaded_copy_of_a_facade_keeps_its_own_parts"
+    , "tests.test_lara_facades.LaraFacadeTests.test_deleting_a_name_on_a_facade_reaches_parts_and_can_be_restored"
+    , "tests.test_lara_facades.LaraFacadeTests.test_deleting_a_name_reaches_every_part_that_still_has_it"
     , "tests.test_lara_facades.LaraFacadeTests.test_every_part_belongs_to_one_facade_and_does_not_import_it"
+    , "tests.test_lara_facades.LaraFacadeTests.test_facades_hide_internal_helpers_and_keep_compile_all_scoped"
+    , "tests.test_lara_facades.LaraFacadeTests.test_non_part_and_dunder_writes_do_not_break_or_leak_to_parts"
   ]
   , "test_launcher_lifecycle": [
     "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_all_root_writer_scripts_are_registered_and_callers_are_excluded"

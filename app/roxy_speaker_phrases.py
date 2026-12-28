@@ -516,3 +516,4 @@ _forward_facade_writes(__name__, (
     'lara_noun_phrases', 'lara_evidence_clauses', 'lara_device_labels', 'lara_depicted_roles',
     'lara_role_identity', 'lara_speech_tags',
 ))
+del _FACADE_NAMES, _forward_facade_writes
