@@ -1198,10 +1198,15 @@ def _apply_active_publication_locked(data_dir, replacements, old_script, *,
 def publish_active_cli_generation(data_dir, script_bytes, source_path, source_sha256, *,
                                   expected_token, before_replace,
                                   extra_replacements=None, extra_removals=None,
-                                  extra_locks=None):
-    """Direct CLI output can replace the active script without an app-owned run."""
+                                  extra_locks=None, bracket_choice=None):
+    """Direct CLI output can replace the active script without an app-owned run.
+
+    `bracket_choice` holds the run's own bracket choice fields (#3403). Without
+    it the replaced script's record is dropped, never kept for the new script.
+    """
     import contextlib
     from book_state_transaction import get_book_operation_token, reuse_book_state
+    from bracket_roles import SCRIPT_BRACKET_CHOICE_KEY
     from utils import file_lock
 
     root = Path(data_dir)
@@ -1230,6 +1235,12 @@ def publish_active_cli_generation(data_dir, script_bytes, source_path, source_sh
         if old_script is not None:
             replacements[BINDING_NAME] = _binding_for_controlled_edit_locked(
                 data_dir, old_script, script_bytes)
+        recorded = {key: value for key, value in state.items() if key != SCRIPT_BRACKET_CHOICE_KEY}
+        if bracket_choice or (state and bracket_choice is not None):
+            recorded[SCRIPT_BRACKET_CHOICE_KEY] = bracket_choice
+        if recorded != state:
+            replacements['state.json'] = json.dumps(recorded, ensure_ascii=False, indent=2,
+                                                    allow_nan=False).encode('utf-8')
         if extra_replacements:
             for name, payload in extra_replacements.items():
                 if name in replacements:
@@ -1467,6 +1478,7 @@ def publish_generated_script(data_dir, expected_token, expected_source_path,
     the same book lock, so either cancellation or this publication wins.
     """
     from book_state_transaction import reuse_book_state, get_book_operation_token
+    from bracket_roles import MODEL_SYSTEM_KEY, SCRIPT_BRACKET_CHOICE_KEY, get_bracket_choice_fields
     from project_scope_files import capture_scope_file
     from utils import file_lock
 
@@ -1532,6 +1544,13 @@ def publish_generated_script(data_dir, expected_token, expected_source_path,
         state.pop('script_generation_base_sha256', None)
         state['script_generation_published_run_id'] = expected_run_id
         state['script_binding_required'] = True
+        # Admission wrote these options with the run id checked above. A later
+        # run rewrites them, so keep this script's bracket choice beside it.
+        state.pop(SCRIPT_BRACKET_CHOICE_KEY, None)
+        options = state.get('script_generation_options')
+        if isinstance(options, dict):
+            state[SCRIPT_BRACKET_CHOICE_KEY] = get_bracket_choice_fields(
+                options.get('bracket_roles'), options.get(MODEL_SYSTEM_KEY))
         if is_json_depth_exceeded(state):
             raise ValueError("Selected book state is too deeply nested")
         replacements['state.json'] = json.dumps(state, ensure_ascii=False, indent=2,

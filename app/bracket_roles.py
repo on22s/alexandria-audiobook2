@@ -16,10 +16,12 @@ and punctuation, and it lies outside every quotation. Brackets inside a
 sentence or a quotation keep today's handling. The brackets stay in the text.
 """
 from itertools import pairwise
+from pathlib import Path
 import re
 
 from dialogue_spans import BLANK_LINE
 from bracket_html import get_html_lines, get_html_tag, is_damaged_html_tag
+from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 
 BRACKET_SHAPES = {
     "square": (("[", "]"), ("［", "］")),
@@ -34,6 +36,10 @@ SYSTEM_SPEAKER = "SYSTEM"
 # Present only off the default.
 BRACKET_ROLES_KEY = "three_pass_bracket_roles"
 MODEL_SYSTEM_KEY = "model_system"
+# In the active book's state.json: the same keys, for the run that wrote the
+# active script (#3403). The keys above hold Setup's choice for the next run,
+# which can change while a run is active; this one changes only with the script.
+SCRIPT_BRACKET_CHOICE_KEY = "script_bracket_choice"
 
 _MAX_SPAN_CHARS = 600
 _SPAN_PATTERNS = tuple(
@@ -113,6 +119,42 @@ def get_book_bracket_roles(state):
     if not isinstance(state, dict):
         return None
     return get_bracket_roles(state.get(BRACKET_ROLES_KEY))
+
+
+def get_bracket_choice_fields(roles, model_system):
+    """-> the keys that record a choice; none at the default."""
+    return {**({BRACKET_ROLES_KEY: roles} if roles else {}),
+            **({MODEL_SYSTEM_KEY: model_system} if model_system else {})}
+
+
+def get_script_bracket_choice(state):
+    """-> (roles, model_system) the active script was generated with (#3403).
+
+    A script published before the record existed has only Setup's choice, as
+    before. A damaged record raises ValueError, like a damaged choice.
+    """
+    choice = state.get(SCRIPT_BRACKET_CHOICE_KEY, state)
+    if not isinstance(choice, dict):
+        raise ValueError("The script's bracket choice must be an object")
+    return get_book_bracket_roles(choice), is_model_system_allowed(choice)
+
+
+def get_updated_bracket_metadata(path, roles, model_system):
+    """-> the saved book's .meta.json with this choice, or None if it needs no write.
+
+    The caller holds the file's lock. Other fields are kept, and a default
+    choice on a book without metadata needs no file. Damaged metadata raises
+    ValueError (or RecursionError when nested too deeply).
+    """
+    try:
+        meta = loads_bounded(Path(path).read_bytes(), max_depth=SCRIPT_MAX_JSON_DEPTH)
+    except FileNotFoundError:
+        meta = {}
+    if not isinstance(meta, dict):
+        raise ValueError("Saved book metadata is not an object")
+    updated = {key: value for key, value in meta.items() if key not in (BRACKET_ROLES_KEY, MODEL_SYSTEM_KEY)}
+    updated.update(get_bracket_choice_fields(roles, model_system))
+    return updated if updated != meta else None
 
 
 def _get_whole_bracket_shape_or_reason(paragraph):

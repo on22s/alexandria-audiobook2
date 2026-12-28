@@ -54,6 +54,8 @@ from bracket_roles import (
     MODEL_SYSTEM_KEY,
     get_bracket_paragraphs,
     get_bracket_role_rows,
+    get_bracket_choice_fields,
+    get_updated_bracket_metadata,
     is_bracket_system_row,
     get_model_system_prompt,
     get_model_system_rows,
@@ -2181,6 +2183,35 @@ def publish_batch_replacement(data_dir, output_path, script_bytes, manifest_byte
     return backup
 
 
+def save_batch_output(output_path, entries, *, params, before_replace):
+    """Save a new batch book with the bracket choice it ran with (#3403).
+
+    The book exists once its script is renamed into place. The choice goes in
+    just before that, so no error, cancel or crash of this child can leave a
+    saved script with a missing choice or an earlier book's. The dispatcher
+    holds the output lock. Metadata that cannot be read or written never stops
+    the script from being saved; it is left as found and reported (#2987).
+    """
+    meta = str(Path(output_path).with_suffix(".meta.json"))
+
+    def save_choice_first():
+        before_replace()
+        try:
+            with file_lock(meta):
+                updated = get_updated_bracket_metadata(
+                    meta, params.bracket_roles, is_model_system_allowed(params))
+                if updated is not None:
+                    atomic_json_write(updated, meta, allow_nonatomic_fallback=False)
+        except (OSError, ValueError, RecursionError) as error:
+            print(f"The bracket choice of {get_safe_file_name(output_path)} was not recorded: "
+                  f"{get_path_free_text(error)}")
+        # Waiting for the lock takes time, so the caller's check still comes last.
+        before_replace()
+
+    atomic_json_write(entries, output_path, allow_nonatomic_fallback=False,
+                      newline="\n", before_replace=save_choice_first)
+
+
 @record_run_refusal
 def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_checkpoint=None):
     parser = argparse.ArgumentParser(description="Three-pass annotated script generation.")
@@ -2816,7 +2847,9 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
             published = publish_active_cli_generation(
                 data_dir, script_bytes, args.input_file, publish_source_sha256,
                 expected_token=cli_token, before_replace=require_source_unchanged,
-                extra_replacements={manifest_rel: manifest_bytes})
+                extra_replacements={manifest_rel: manifest_bytes},
+                bracket_choice=get_bracket_choice_fields(
+                    params.bracket_roles, is_model_system_allowed(params)))
             print_pronunciation_rule_losses(published['pronunciation_rule_losses'])
         elif args.batch_backup_output:
             # Batch recovery requires a complete manifest without an active-book receipt.
@@ -2828,6 +2861,8 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                 source_normalizations=preprocessing["source_normalizations"],
                 before_replace=require_source_unchanged)
             print(f"Backed up existing script as '{backup}'.")
+        elif args.batch_source_snapshot:
+            save_batch_output(output_path, entries, params=params, before_replace=require_source_unchanged)
         else:
             atomic_json_write(entries, output_path, allow_nonatomic_fallback=False,
                               newline="\n", before_replace=require_source_unchanged)

@@ -193,11 +193,11 @@ def get_bracket_roles_view():
 def save_bracket_roles(request):
     """Record the choice with the active book; the next run of that book uses it.
 
-    The value travels with the book: Save As writes it to the saved book's
-    .meta.json, loading a saved book restores it, and a new book starts at
-    narration. All narration removes the key, so the default book state is
-    the same as before the choice existed. A run already admitted keeps the
-    value it started with, and so does its Retry.
+    A run already admitted keeps the value it started with, and so does its
+    Retry. Save As writes the value the active script was generated with to the
+    saved book's .meta.json (#3403), loading a saved book restores it, and a
+    new book starts at narration. All narration removes the key, so the default
+    book state is the same as before the choice existed.
     """
     state_path = os.path.join(DATA_DIR, 'state.json')
     with ensure_book_state(DATA_DIR), file_lock(state_path):

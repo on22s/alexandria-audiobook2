@@ -73,7 +73,9 @@ from project_scope_files import capture_scope_file, MAX_SCOPE_METADATA_BYTES, MA
 from collection_overview import MAX_OVERVIEW_BOOKS
 from voice_storage import raise_book_fault, raise_book_record_fault, translate_voice_storage_errors
 from speech_numbers import STATE_KEY as DATE_ORDER_KEY, DATE_ORDER_CHOICES
-from bracket_roles import BRACKET_ROLES_KEY, MODEL_SYSTEM_KEY, get_book_bracket_roles, is_model_system_allowed
+from bracket_roles import (BRACKET_ROLES_KEY, MODEL_SYSTEM_KEY, SCRIPT_BRACKET_CHOICE_KEY,
+                           get_book_bracket_roles, get_bracket_choice_fields,
+                           get_script_bracket_choice, is_model_system_allowed)
 from sound_design_renditions import (ACTIVE_RENDITIONS, get_saved_sound_renditions_path,
                                      capture_sound_design_companions, MAX_RENDITION_BYTES)
 
@@ -598,8 +600,7 @@ def _save_script_sync(request):
         active_entries = validate_book_json_bytes(script_bytes, list, 422, "Active script")
         try:
             active_state = _read_selection_state(DATA_DIR, required=False)
-            bracket_roles = get_book_bracket_roles(active_state)
-            model_system = is_model_system_allowed(active_state)
+            bracket_roles, model_system = get_script_bracket_choice(active_state)
         except (OSError, ValueError, TypeError, RecursionError) as error:
             raise HTTPException(status_code=409, detail=(
                 'Book state requires inspection; existing files were preserved.')) from error
@@ -636,7 +637,8 @@ def _save_script_sync(request):
         meta = {"book_id": book_id}
         if isinstance(active_state, dict) and active_state.get(DATE_ORDER_KEY) in DATE_ORDER_CHOICES:
             meta[DATE_ORDER_KEY] = active_state[DATE_ORDER_KEY]
-        # The book's bracket choice travels with it (#2808); absent means narration.
+        # The script's own bracket choice travels with it (#2808), not a later
+        # change in Setup (#3403); absent means narration.
         if bracket_roles:
             meta[BRACKET_ROLES_KEY] = bracket_roles
         if model_system:
@@ -915,6 +917,7 @@ def _load_script_sync(request: ScriptLoadRequest):
         state.pop(MODEL_SYSTEM_KEY, None)
         if model_system:
             state[MODEL_SYSTEM_KEY] = True
+        state[SCRIPT_BRACKET_CHOICE_KEY] = get_bracket_choice_fields(bracket_roles, model_system)
         if is_json_depth_exceeded(state):
             _refuse_inspection("Active book state requires inspection; existing files were preserved.")
         replacements = {os.path.relpath(SCRIPT_PATH, DATA_DIR): script_bytes,
