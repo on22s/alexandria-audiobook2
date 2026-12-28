@@ -88,18 +88,24 @@ def _get_comparable_voices(before, after, saved):
     """-> both maps in a form whose lines can be compared, and the changed cards with a damaged timeline.
 
     A line of a damaged card has no readable voice. A card that this save keeps is compared
-    without its timelines, so its own lines stay as they are (#3949). A line that moves to it
-    or away from it still counts as changed, because the name of the voice changes.
+    without its timelines and with a shared sentinel seed, so its own lines stay as they are
+    (#3949) while lines that start or stop aliasing it still reset even if the healthy card
+    shares the same base voice fields (#3734).
     """
     before, after, changed = dict(before), dict(after), []
+    sentinel_stamp = time.time_ns()
     for name, card in saved.items():
         if not isinstance(card, dict) or not any(_is_damaged_timeline(card, key) for key in TIMELINE_KEYS):
             continue
         if after.get(name) != card:
             changed.append(name)
             continue
+        sentinel = f"__damaged_timeline_kept_{name}_{sentinel_stamp}__"
         for voices in (before, after):
-            voices[name] = {key: value for key, value in voices[name].items() if key not in TIMELINE_KEYS}
+            voices[name] = {
+                **{key: value for key, value in voices[name].items() if key not in TIMELINE_KEYS},
+                "seed": sentinel,
+            }
     return before, after, changed
 
 
