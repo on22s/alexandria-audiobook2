@@ -2113,6 +2113,90 @@ console.log('ok');
 })().catch(error=>{console.error(error);process.exit(1);});
 ''')
 
+    def test_stale_delivery_reload_cannot_overwrite_newer_list_or_suppress_summary(self):
+        self._run(_HARNESS + _DELIVERY_PANEL + r'''
+const rec=(id,status,note)=>({id,export_file:'cloned_audiobook.mp3',title:'Book',status,output_bytes:100,sha256:'s',reconciliation:note||''});
+(async()=>{
+// 1. Slow auto-reload resolving after a fast manual reload must not replace newer rows or contradict the summary count.
+{
+  const h=makeDeliveryPanel();
+  await h.run('send',{status:'failed'});
+  assert.strictEqual(h.lists.length,1,'failed send starts an auto-reload');
+  const manual=h.ctx.loadAbsDeliveries();
+  assert.strictEqual(h.lists.length,2,'manual reload starts a second request');
+  const [resolveAuto,resolveManual]=h.lists.splice(0);
+  resolveManual({deliveries:[rec('d1','failed'),rec('d2','sent')]});
+  await manual;
+  assert.strictEqual(h.el('abs-deliveries').children.length,2,'manual reload renders two rows');
+  assert.match(h.status.textContent,/^Delivery status .*: 2 records/,'manual reload updates the summary');
+  assert.strictEqual(h.status.dataset.state,'');
+  resolveAuto({deliveries:[]});
+  await tick();
+  assert.strictEqual(h.el('abs-deliveries').children.length,2,'stale auto-reload must not wipe newer rows');
+  assert.match(h.status.textContent,/^Delivery status .*: 2 records/,'summary still matches the rendered rows');
+}
+
+// 2. Slow pre-reconcile reload resolving after fresh post-reconcile reload must not overwrite the new ledger note.
+{
+  const h=makeDeliveryPanel();
+  await h.run('verify',{status:'unknown',reconciliation:'NEW NOTE'},()=>{h.ctx.loadAbsDeliveries();});
+  assert.strictEqual(h.lists.length,2,'both the older manual reload and the fresh auto-reload are pending');
+  const [resolveOld,resolveFresh]=h.lists.splice(0);
+  resolveFresh({deliveries:[rec('d1','unknown','NEW NOTE')]});
+  await tick();
+  assert.ok(h.el('abs-deliveries').children[0].children.some(c=>c.textContent==='NEW NOTE'),'fresh reload shows the new note');
+  resolveOld({deliveries:[rec('d1','unknown','OLD NOTE')]});
+  await tick();
+  assert.ok(h.el('abs-deliveries').children[0].children.some(c=>c.textContent==='NEW NOTE'),'stale pre-reconcile reload must not replace the new note');
+  assert.match(h.status.textContent,/^Still unknown/,'unconfirmed verification outcome stays on screen');
+  assert.strictEqual(h.status.dataset.state,'failed');
+}
+
+// 3. A superseded delivery reload error must not toast after a newer reload has already succeeded.
+{
+  const h=makeDeliveryPanel();
+  const errors=[];
+  h.ctx.showActionError=title=>{errors.push(title);};
+  const settled=[];
+  h.ctx.API.get=()=>new Promise((resolve,reject)=>{settled.push({resolve,reject});});
+  const first=h.ctx.loadAbsDeliveries();
+  const second=h.ctx.loadAbsDeliveries();
+  settled[1].resolve({deliveries:[rec('d1','sent')]});
+  await second;
+  settled[0].reject(new Error('stale network timeout'));
+  await first;
+  assert.deepStrictEqual(errors,[],'superseded reload error must not toast');
+  assert.strictEqual(h.el('abs-deliveries').children.length,1);
+}
+
+// 4. Empty book token during refreshAbsDeliveries must not overwrite an unconfirmed outcome, while a manual click still reports it.
+{
+  const h=makeDeliveryPanel();
+  h.ctx.chunkSnapshotBookToken='';
+  await h.run('verify',{status:'unknown'});
+  assert.match(h.status.textContent,/^Still unknown/,'empty-book auto-reload keeps the unconfirmed outcome');
+  assert.strictEqual(h.status.dataset.state,'failed');
+  await h.ctx.loadAbsDeliveries();
+  assert.match(h.status.textContent,/^Refresh Editor for the current book/,'manual reload with no book still prompts refresh');
+  assert.strictEqual(h.status.dataset.state,'');
+}
+
+// 5. Passing a non-number (such as a DOM Event) to loadAbsDeliveries still acts as a manual reload.
+{
+  const h=makeDeliveryPanel();
+  await h.run('send',{status:'failed'});
+  await h.answerLists([rec('d1','failed')]);
+  assert.strictEqual(h.status.dataset.state,'failed');
+  const eventReload=h.ctx.loadAbsDeliveries({type:'click'});
+  await h.answerLists([rec('d1','failed')]);
+  await eventReload;
+  assert.match(h.status.textContent,/^Delivery status .*: 1 records/,'event-arg reload reports the list');
+  assert.strictEqual(h.status.dataset.state,'');
+}
+console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1);});
+''')
+
     def test_load_deliveries_reports_missing_or_non_array_deliveries(self):
         self._run(_HARNESS + r'''
 async function checkRefused(payload,label){

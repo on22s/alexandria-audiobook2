@@ -11,6 +11,7 @@ let absSending = false;
 let absSendingPreviewId = null;
 let absSendToken = 0;
 let absSaveToken = 0;
+let absDeliveriesToken = 0;
 let absProgressTimer = null;
 let absSavedSelection = null;
 let absListingBaseUrl = null;
@@ -464,18 +465,20 @@ function refreshAbsDeliveries(status) {
 
 async function loadAbsDeliveries(seenOutcomes = absUnconfirmedOutcomes) {
     // The list always loads, but its summary must not hide a newer outcome.
+    const expectedOutcomes = typeof seenOutcomes === 'number' ? seenOutcomes : absUnconfirmedOutcomes;
     const setSummary = text => {
-        if (seenOutcomes === absUnconfirmedOutcomes) { absSetStatus(text); }
+        if (expectedOutcomes === absUnconfirmedOutcomes) { absSetStatus(text); }
     };
     const epoch = absEpoch;
     const book = getAbsBookToken();
+    const deliveriesToken = ++absDeliveriesToken;
     if (!book) {
-        absSetStatus(t('abs.error.refresh-delivery', 'Refresh Editor for the current book, then check delivery status.'));
+        setSummary(t('abs.error.refresh-delivery', 'Refresh Editor for the current book, then check delivery status.'));
         return;
     }
     try {
         const result = await API.get(`/api/abs/deliveries?expected_book_token=${encodeURIComponent(book)}`);
-        if (epoch !== absEpoch || book !== getAbsBookToken()) { return; }
+        if (deliveriesToken !== absDeliveriesToken || epoch !== absEpoch || book !== getAbsBookToken()) { return; }
         if (!isAbsPlainObject(result) || !Array.isArray(result.deliveries)) {
             throw invalidAbsResponseError();
         }
@@ -533,7 +536,7 @@ async function loadAbsDeliveries(seenOutcomes = absUnconfirmedOutcomes) {
         }
         setSummary(t('abs.deliveries.summary', 'Delivery status (separate from export status): {count} records for this book.', {count: deliveries.length}));
     } catch (error) {
-        if (epoch === absEpoch && book === getAbsBookToken()) {
+        if (deliveriesToken === absDeliveriesToken && epoch === absEpoch && book === getAbsBookToken()) {
             showActionError(t('abs.error.load-deliveries', 'Could not load delivery status'), error, t('abs.error.load-deliveries-recovery', 'Refresh Editor and retry.'), 'error');
         }
     }

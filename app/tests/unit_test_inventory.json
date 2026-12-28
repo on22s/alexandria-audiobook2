@@ -1534,6 +1534,7 @@
     , "tests.test_audiobookshelf_js.AudiobookshelfJsTests.test_send_double_click_disables_button_and_blocks_duplicate_post"
     , "tests.test_audiobookshelf_js.AudiobookshelfJsTests.test_sibling_json_handlers_guard_malformed_payloads_and_stale_epochs"
     , "tests.test_audiobookshelf_js.AudiobookshelfJsTests.test_stale_deliveries_ignored_and_unknown_stays_unknown"
+    , "tests.test_audiobookshelf_js.AudiobookshelfJsTests.test_stale_delivery_reload_cannot_overwrite_newer_list_or_suppress_summary"
     , "tests.test_audiobookshelf_js.AudiobookshelfJsTests.test_stale_send_after_book_switch_releases_sending_without_clobbering_new_preview"
     , "tests.test_audiobookshelf_js.AudiobookshelfJsTests.test_stale_superseded_send_does_not_clobber_new_epoch_upload"
     , "tests.test_audiobookshelf_js.AudiobookshelfJsTests.test_two_saves_remember_the_last_responding_server"
