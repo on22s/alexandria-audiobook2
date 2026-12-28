@@ -10,6 +10,7 @@ import io
 import json
 from contextlib import redirect_stdout
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from zipfile import ZipFile
@@ -335,6 +336,94 @@ class NavigationWithoutOrderedListTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(valid, extract_epub_text(
                     'book.epub', archive_bytes=nav_book(nav)))
+
+
+class DamagedOpfPackageElementTests(unittest.TestCase):
+    """#4348: missing or damaged required OPF elements refuse cleanly."""
+
+    def rewrite_opf(self, transform):
+        raw = ordinary_navigation_book()
+        with ZipFile(io.BytesIO(raw)) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+        opf_name = next(name for name in members if name.endswith('.opf'))
+        members[opf_name] = transform(members[opf_name])
+        out = io.BytesIO()
+        with ZipFile(out, 'w') as archive:
+            for name, content in members.items():
+                archive.writestr(name, content)
+        return opf_name, out.getvalue()
+
+    def test_missing_or_damaged_manifest_metadata_and_spine_raise_refusal(self):
+        import importlib.util
+        common_path = Path(__file__).parent.parent.parent / 'tools' / 'fuzz' / '_common.py'
+        spec = importlib.util.spec_from_file_location('aa2_fuzz_common_opf', common_path)
+        fuzz_common = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fuzz_common)
+
+        cases = (
+            ('missing_manifest', 'manifest',
+             lambda opf: opf.replace(b'<manifest>', b'<xmanifest>').replace(b'</manifest>', b'</xmanifest>')),
+            ('nul_in_manifest_tag', 'manifest',
+             lambda opf: opf.replace(b'<manifest>', b'<man\x00fest>', 1)),
+            ('non_utf8_in_manifest_tag', 'manifest',
+             lambda opf: opf.replace(b'<manifest>', b'<man\xe9fest>', 1)),
+            ('missing_metadata', 'metadata',
+             lambda opf: opf.replace(b'<metadata', b'<xmetadata').replace(b'</metadata>', b'</xmetadata>')),
+            ('damaged_opf_namespace', 'metadata',
+             lambda opf: opf.replace(b'2007/opf', b'2007/op\xe9', 1)),
+            ('missing_spine', 'spine',
+             lambda opf: opf.replace(b'<spine', b'<xspine').replace(b'</spine>', b'</xspine>')),
+            ('nul_before_package', 'metadata',
+             lambda opf: b'<?xml version="1.0"?>\x00' + opf.split(b'?>', 1)[-1]),
+            ('xml_declaration_only', 'metadata',
+             lambda _opf: b'<?xml version="1.0" encoding="utf-8"?>'),
+            ('comment_only_opf', 'metadata',
+             lambda _opf: b'<!-- damaged package -->'),
+        )
+        for label, missing_element, transform in cases:
+            with self.subTest(case=label):
+                opf_name, raw = self.rewrite_opf(transform)
+                expected = (
+                    rf'Invalid EPUB: package document is missing {missing_element}: '
+                    + re.escape(repr(opf_name))
+                )
+                try:
+                    alignment.read_epub_book(io.BytesIO(raw), recover_manifest_properties=True)
+                except alignment.EpubMarkupRefusal as exc:
+                    self.assertRegex(str(exc), expected)
+                    self.assertTrue(fuzz_common.is_expected_load_epub_value_error(exc))
+                else:
+                    self.fail(f'read_epub_book did not refuse {label}')
+                with tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / f'{label}.epub'
+                    path.write_bytes(raw)
+                    try:
+                        alignment.load_epub(str(path))
+                    except alignment.EpubMarkupRefusal as exc:
+                        self.assertRegex(str(exc), expected)
+                        self.assertTrue(fuzz_common.is_expected_load_epub_value_error(exc))
+                    else:
+                        self.fail(f'load_epub did not refuse {label}')
+
+    def test_recover_manifest_properties_refuses_missing_manifest(self):
+        opf_name, raw = self.rewrite_opf(lambda opf: opf)
+        reader = alignment._NavigationReader(io.BytesIO(raw))
+        reader.load()
+        opf = f"{{{alignment.epub.NAMESPACES['OPF']}}}"
+        root = reader.container.getroot()
+        root.remove(root.find(f'{opf}manifest'))
+        with self.assertRaisesRegex(
+                alignment.EpubMarkupRefusal,
+                rf'Invalid EPUB: package document is missing manifest: {opf_name!r}'):
+            reader.recover_manifest_properties()
+
+    def test_metadata_naming_returns_none_for_missing_manifest(self):
+        _opf_name, raw = self.rewrite_opf(
+            lambda opf: opf.replace(b'<manifest>', b'<man\x00fest>', 1))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'damaged.epub'
+            path.write_bytes(raw)
+            self.assertEqual((None, None), preparer.extract_metadata_for_naming(str(path)))
 
 
 if __name__ == '__main__':

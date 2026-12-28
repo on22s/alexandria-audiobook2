@@ -324,6 +324,19 @@ if EPUB_AVAILABLE:
                     path = resolved
             return super().read_file(path)
 
+        def _require_package_element(self, parent, name):
+            opf = f"{{{epub.NAMESPACES['OPF']}}}"
+            root = parent.getroot() if hasattr(parent, 'getroot') else parent
+            element = root.find(opf + name) if root is not None else None
+            if element is None:
+                raise EpubMarkupRefusal(
+                    f'Invalid EPUB: package document is missing {name}: {self.opf_file!r}')
+            return element
+
+        def _load_metadata(self):
+            self._require_package_element(self.container, 'metadata')
+            super()._load_metadata()
+
         def _load_manifest(self):
             # Import lazily: the CLI starts with only the root on sys.path,
             # and epub_package imports this module's decoder.
@@ -335,7 +348,8 @@ if EPUB_AVAILABLE:
                 from app import epub_package
             self.package_reader = epub_package
             self.namespace = f"{{{epub.NAMESPACES['OPF']}}}"
-            items = self.container.find(self.namespace + 'manifest').iterfind(self.namespace + 'item')
+            manifest = self._require_package_element(self.container, 'manifest')
+            items = manifest.iterfind(self.namespace + 'item')
             self.manifest, _ = epub_package.get_epub_manifest(self.opf_file, items)
             self.resolver = epub_package.EpubResourceResolver(
                 self.zf.namelist(), epub_package.get_declared_manifest_paths(self.manifest),
@@ -361,9 +375,9 @@ if EPUB_AVAILABLE:
 
         def _load_spine(self):
             package = self.container.getroot()
-            spine = package.find(self.namespace + 'spine')
+            spine = self._require_package_element(package, 'spine')
             ncx_id = None
-            if spine is not None and spine.get('toc'):
+            if spine.get('toc'):
                 # EbookLib dereferences this ID before it calls _parse_ncx.
                 ncx_id = self.package_reader.get_ncx_id(self.manifest, spine)
                 if ncx_id is None or self.book.get_item_with_id(ncx_id) is None:
@@ -416,7 +430,7 @@ if EPUB_AVAILABLE:
             # generic HTML items. Metadata and foreign elements are outside
             # this manifest and must not supply navigation flags.
             opf = f"{{{epub.NAMESPACES['OPF']}}}"
-            manifest = self.container.find(f"{opf}manifest")
+            manifest = self._require_package_element(self.container, 'manifest')
             for element, item in zip(manifest.iterfind(f"{opf}item"),
                                      self.book.get_items(), strict=True):
                 declared_media_type = element.get('media-type')
@@ -534,6 +548,8 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
     try:
         with zipfile.ZipFile(path) as archive:
             container = parse_string(archive.read('META-INF/container.xml'))
+            if container.getroot() is None:
+                return
             container_ns = epub.NAMESPACES['CONTAINERNS']
             rootfiles = container.findall(
                 f'.//{{{container_ns}}}rootfile'
@@ -555,7 +571,8 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
             package = parse_string(xml)
         except (XMLSyntaxError, LookupError, ValueError):
             continue
-        manifest = package.find(f'{opf}manifest')
+        root = package.getroot()
+        manifest = root.find(f'{opf}manifest') if root is not None else None
         if manifest is not None:
             validate_epub_manifest_ids(item.get('id')
                                        for item in manifest.iterfind(f'{opf}item'))
