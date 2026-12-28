@@ -94,8 +94,8 @@
                 };
                 await Promise.all(Array.from({ length: Math.min(4, candidates.length) }, saveCandidates));
                 if (!context.isCurrent()) { return; }
-                // Read the final pool after all writes; update only candidate UI
-                // so edits made while suggestions ran remain in the existing cards.
+                // Read the final pool after all writes. The refresh also
+                // reconciles the cards if the saved revision changed.
                 await refreshVoiceMetadata();
                 if (!context.isCurrent()) { return; }
                 document.querySelectorAll('.voice-card').forEach(card => {

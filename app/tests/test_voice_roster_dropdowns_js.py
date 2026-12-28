@@ -142,7 +142,7 @@ Object.assign(context,{showConfirm:async()=>true,flushVoiceSaves:async()=>{},ens
  loadChunks:async force=>{if(force){const html=context.buildSpeakerSelect({id:0,speaker:'New'});editorSelect=select('speaker','New');editorSelect.dataset.rosterBook=html.match(/data-roster-book="([^"]+)"/)[1];}}
 });
 const queueStart=source.indexOf('function enqueueBookSelection(');vm.runInContext(source.slice(queueStart,source.indexOf('function getCurrentBookName(',queueStart)),context);
-vm.runInContext(extract(source,'refreshVoiceMetadata'),context);
+vm.runInContext(source.slice(source.indexOf('async function refreshVoiceMetadata()'),source.indexOf('let _voiceResourcesRefreshedAt')),context);
 context.loadVoices=async()=>context.refreshVoiceMetadata();
 vm.runInContext(extract(scripts,'loadScript'),context);
 (async()=>{await context.loadScript('new');assert.equal(errors.length,0);assert(editorSelect);assert.equal(ensure(editorSelect),true);
