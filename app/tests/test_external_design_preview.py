@@ -177,7 +177,9 @@ def _worker_parameter(name, kind="str", default=None, use_default=False, enum=No
 def _gradio_design_endpoint(extra_component, handler):
     """Design parameters exactly as Gradio's own Blocks.get_api_info() reports them (no server), and the inputs."""
     import gradio as gr
-    with gr.Blocks(analytics_enabled=False) as demo:
+    # Gradio sets HF_HUB_DISABLE_TELEMETRY='True' when analytics_enabled=False;
+    # keep that mutation local so later forkserver tests see the worker env.
+    with patch.dict(os.environ), gr.Blocks(analytics_enabled=False) as demo:
         inputs = [gr.Textbox(), gr.Textbox(), extra_component()]
         gr.Button("Preview").click(handler, inputs, gr.File(), api_name="generate_voice_design")
     return demo.get_api_info()["named_endpoints"]["/generate_voice_design"]["parameters"], inputs
@@ -822,7 +824,7 @@ class ExternalDesignPreviewTests(unittest.TestCase):
 
         def without_language(description, sample_text):
             received.append(_NO_LANGUAGE)
-        with gr.Blocks(analytics_enabled=False) as demo:
+        with patch.dict(os.environ), gr.Blocks(analytics_enabled=False) as demo:
             inputs = [gr.Textbox(), gr.Textbox()]
             handler = without_language
             if choices is not None:

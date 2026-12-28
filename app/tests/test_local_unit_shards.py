@@ -978,6 +978,8 @@ class LocalWorktreeTests(unittest.TestCase):
         self.assertEqual(2, len(paths))
         for pair in zip(*paths, strict=True):
             self.assertNotEqual(*pair)
+        for worker_paths in paths:
+            self.assertTrue(Path(worker_paths[3]).parent.name.startswith('aa2-test-gpu-lock-'), worker_paths[3])
         self.assertEqual(1, self.registered().count('worktree '))
 
         # Asking for more workers than modules must still run a singleton shard.

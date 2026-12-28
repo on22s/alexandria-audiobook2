@@ -767,13 +767,15 @@ def prepare_worker_environment(app, directory, protected_common, temporary):
     """Keep child processes and tests that write outside the checkout isolated too."""
     data = directory / 'data'
     data.mkdir()
+    gpu_lock_dir = directory / 'aa2-test-gpu-lock-worker'
+    gpu_lock_dir.mkdir()
     return {**get_git_environment(), 'PYTHONPATH': str(app),
             'PATH': str(Path(sys.executable).parent) + os.pathsep + os.environ.get('PATH', ''),
             'AA2_LOCAL_UNIT_COMMON_DIR': protected_common, **CPU_DEVICE_MASK,
             'TMPDIR': str(temporary), 'TEMP': str(temporary), 'TMP': str(temporary),
             # Concurrent cold librosa imports can race on numba's on-disk index.
             'NUMBA_CACHE_DIR': str(Path(temporary) / 'numba'),
-            'ALEXANDRIA_DATA_DIR': str(data), 'GPU_LOCK': str(directory / 'gpu.lock'),
+            'ALEXANDRIA_DATA_DIR': str(data), 'GPU_LOCK': str(gpu_lock_dir / 'gpu.lock'),
             'AA2_TEST_GPU_LOCK_SET': '1'}
 
 
