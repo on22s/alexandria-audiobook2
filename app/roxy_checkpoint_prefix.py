@@ -1440,6 +1440,10 @@ def _get_split_checkpoint_rows(rows, cursor, source):
     return None
 
 
+def _has_settled_single_speech(analysis):
+    return any(role == "SPOKEN" for _, _, role in analysis.get("single_quote_roles", ()))
+
+
 def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
                                     bracket_roles=None, model_system=False, expected=None, segmentation="auto",
                                     earlier_reading=False, marks=None, before_post_carry=False,
@@ -1461,10 +1465,13 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
         analyses = iter_chunk_quote_analyses(admitted_chunks, auto_quote_roles=auto_quote_roles,
                                              bracket_roles=bracket_roles, earlier_reading=earlier_reading,
                                              style="", marks=marks)
-        if before_post_carry:
-            analyses = [_get_pre_carry_analysis(chunk, analysis, auto_quote_roles) or analysis
-                        for chunk, analysis in zip(admitted_chunks[:chunks_done], analyses, strict=False)]
         for index, (chunk, analysis) in enumerate(zip(admitted_chunks[:chunks_done], analyses)):
+            # A tag can settle just one speech with no full set of regions.
+            # Let Step 1 check its position and leave other replies to the model.
+            if check_llm_roles and _has_settled_single_speech(analysis):
+                return False
+            if before_post_carry:
+                analysis = _get_pre_carry_analysis(chunk, analysis, auto_quote_roles) or analysis
             start = cursor
             settled = expected is not None and expected[index] is not None
             if settled:
@@ -1834,7 +1841,7 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
                                        auto_quote_roles=False, bracket_roles=None,
                                        model_system=False, segment_controls=None,
                                        quote_resolutions=None, resolutions=None,
-                                       segment_chunk_counts=None, marks=None):
+                                       segment_chunk_counts=None, marks=None, check_llm_roles=False):
     if chunks_done < 0 or chunks_done > len(admitted_chunks):
         return False
     if chunks_done == 0:
@@ -1861,8 +1868,10 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     literal = bool(_get_control_value(segment_controls, "literal_source_preserving", False))
     analyses = list(itertools.islice(iter_chunk_quote_analyses(
         admitted_chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style="", marks=marks), chunks_done))
-    # Rows saved before #3787 and #3215 have to match the reading that accepted them, in every mode.
-    pre_carry = [_get_pre_carry_analysis(chunk, analysis, auto_quote_roles)
+    # The reading before #3215 drops single-quote tags. It cannot vouch
+    # for a narrator row that fails the run's required speech check.
+    pre_carry = [None if check_llm_roles and _has_settled_single_speech(analysis)
+                 else _get_pre_carry_analysis(chunk, analysis, auto_quote_roles)
                  for chunk, analysis in zip(admitted_chunks, analyses, strict=False)]
     # Compare `earlier` against the pre-#3787/#3215 reading so post-carry Auto chunks do not
     # fall into the pre-#2928/#3784/#3803 branch and bypass `pre_carry`'s resolution check.
@@ -2141,7 +2150,7 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
         return False
     return _matches_accepted_completed_prefix(
         segmented, admitted_chunks, chunks_done, **options, segment_controls=segment_controls, quote_resolutions=quote_resolutions,
-        resolutions=resolutions, segment_chunk_counts=segment_chunk_counts)
+        resolutions=resolutions, segment_chunk_counts=segment_chunk_counts, check_llm_roles=check_llm_roles)
 
 
 def get_checkpoint_segment_cut(records, chunks_done, stage, *, failed_quote_controls=None, **quote_controls):

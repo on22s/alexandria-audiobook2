@@ -13,6 +13,28 @@ from tests.test_issue_2928_comma_quotes import TAG, TAIL, split_rows
 
 
 class CheckpointPrefixTests(unittest.TestCase):
+    @example(marks="‘’", body="Stop now!", retain=True, counted=True, system=False)
+    @example(marks="''", body="Stop now!", retain=False, counted=False, system=True)
+    @given(marks=st.sampled_from(("‘’", "''")), body=st.sampled_from(("Stop now!", "Keep going,", "Wait here.")),
+           retain=st.booleans(), counted=st.booleans(), system=st.booleans())
+    def test_a_tagged_single_quote_does_not_settle_the_next_reply(self, marks, body, retain, counted, system):
+        params = LLMGenParams(segmentation="llm", model_system=system)
+        speech = f"{marks[0]}{body}{marks[1]}"
+        reply = f"{marks[0]}All right.{marks[1]}"
+        chunk = f"{speech} Inez said. {reply}"
+        analysis = next(pq.iter_chunk_quote_analyses([chunk], auto_quote_roles=False))
+        first = speech if retain else body
+        for role in ("SPOKEN", "NARRATOR"):
+            tail = [dict(type="NARRATOR", text="Inez said."), dict(type=role, text=reply)]
+            for kind in ("SPOKEN", "NARRATOR"):
+                rows = [dict(type=kind, text=first), *tail]
+                live = worker.validate_segment_for_params(chunk, rows, params, analysis)
+                self.assertEqual(kind == "SPOKEN", live["passed"], live["findings"])
+                self.assertEqual(live["passed"], pq.is_completed_prefix_matching(
+                    rows, [chunk], 1, segment_controls=params, model_system=system,
+                    quote_resolutions=worker.get_step1_quote_resolutions([chunk], params),
+                    resolutions=["clean"], segment_chunk_counts=[len(rows)] if counted else None))
+
     @example(text="“Go!” Tom said.", mode="auto", retain=True, counted=True, role="SPOKEN")
     @example(text="« Va ! » dit Paul.", mode="auto", retain=False, counted=False, role="SPOKEN")
     @example(text="— “Go!” said Jo. “Never!” was the reply.", mode="lexical", retain=True,
@@ -236,6 +258,6 @@ class CheckpointPrefixTests(unittest.TestCase):
 class ProfileTests(unittest.TestCase):
     def test_this_modules_property_tests_use_the_bounded_profile(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(2, len(configured))
+        self.assertEqual(3, len(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)

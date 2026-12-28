@@ -108,6 +108,73 @@ class RecoveryRolesTests(unittest.TestCase):
                                 [dict(type=role, text=body)], [text], 1,
                                 segment_chunk_counts=[1] if counted else None, **options))
 
+    def test_llm_retry_and_interrupted_worker_keep_tagged_single_speech(self):
+        from itertools import product
+
+        from fastapi import HTTPException
+        from generate_script import LLMGenParams
+        from routers import script
+        from tests.test_recovery_validation_matrix import ReviewRegressionTests
+
+        # An unresolved cut after the saved speech makes the interrupted
+        # worker check the prefix before reporting the cut.
+        helper = ReviewRegressionTests()
+        lead = helper.PLAQUE.format("Cade") + " " + helper.LEAD
+        suffix = helper._records(lead + " Cade, who had brought the records.", len(lead))
+        tag = "Inez said. Then she waited."
+        flags = (False, True)
+        for marks, retain, system, strict, joined in product(("‘’", "''"), flags, flags, flags, flags):
+            quote = f"{marks[0]}Stop now!{marks[1]}"
+            text = f"{quote} {tag}"
+            records = [dict(text=text, continues_paragraph_to_next=False), *suffix]
+            analysis = next(pq.iter_chunk_quote_analyses([r["text"] for r in records], auto_quote_roles=False))
+            params = LLMGenParams(segmentation="llm", model_system=system, quoted_must_be_spoken=strict)
+            spec = dict(params=vars(params), chunk_digests=worker.get_segment_chunk_digests(records))
+            body = quote if retain else "Stop now!"
+            rows = ([dict(type="NARRATOR", text=f"{body} {tag}")] if joined else
+                    [dict(type="SPOKEN", text=body), dict(type="NARRATOR", text=tag)])
+            live = worker.validate_segment_for_params(text, rows, params, analysis)
+            self.assertEqual(not (joined and strict), live["passed"], live["findings"])
+            if not live["passed"]:
+                self.assertIn(("quote_region_misclassified", "settled_single_quote"),
+                              [(f["code"], f.get("rule")) for f in live["findings"]])
+            for counted in flags:
+                saved = dict(stage="segment", chunks_done=2, resolutions=["clean", "clean"],
+                             segmented=[*rows, dict(type="NARRATOR", text=suffix[0]["text"])])
+                if counted:
+                    saved["segment_chunk_counts"] = [len(rows), 1]
+                case = dict(marks=marks, retain=retain, joined=joined, system=system, strict=strict, counted=counted)
+                with self.subTest(path="retry", **case):
+                    if live["passed"]:
+                        cut = script._get_verified_checkpoint_cut(saved, records, spec)
+                        self.assertEqual("unresolved_source_cut", cut["code"])
+                    else:
+                        with self.assertRaises(HTTPException) as err:
+                            script._get_verified_checkpoint_cut(saved, records, spec)
+                        self.assertEqual(409, err.exception.status_code)
+                with self.subTest(path="worker", **case):
+                    if live["passed"]:
+                        cut = worker.get_interrupted_checkpoint_cut(records, saved, vars(params))
+                        self.assertEqual("unresolved_source_cut", cut["code"])
+                    else:
+                        with self.assertRaisesRegex(ValueError, "interrupted source prefix"):
+                            worker.get_interrupted_checkpoint_cut(records, saved, vars(params))
+
+    def test_cancelled_llm_run_cannot_resume_a_narrated_single_quote(self):
+        tag = "Inez said. Then she waited. " + PARA_A
+        text = "‘Stop now!’ " + tag
+        harness = _Step1CancelHarness(text + "\n\n" + PARA_B,
+                                      config_overrides={"three_pass_segmentation": "llm"})
+        self.addCleanup(harness.close)
+        split = [dict(type="SPOKEN", text="Stop now!"), dict(type="NARRATOR", text=tag)]
+        receipt, checkpoint, cancelled = harness.run_and_cancel(lambda _: split)
+        self.assertTrue(cancelled)
+        self.assertEqual("llm", receipt["spec"]["params"]["segmentation"])
+        self.assertEqual(split, checkpoint["segmented"])
+        self.assertEqual([], _refusal_fields(harness, checkpoint))
+        joined = dict(checkpoint, segmented=[dict(type="NARRATOR", text=text)], segment_chunk_counts=[1])
+        self.assertEqual(["checkpoint.segmented"], _refusal_fields(harness, joined))
+
     def test_quotes_only_and_lexical_use_the_worker_split(self):
         pause = "“…” Lena said nothing."
         for mode, text in (("quotes", "No speech here."),
