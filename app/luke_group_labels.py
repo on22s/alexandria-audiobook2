@@ -97,12 +97,17 @@ _JA_STANDALONE_SURNAMES = frozenset(
      # These end like a given name: 松平・太郎 is one person.
      "松平 相馬 有馬 但馬 対馬 朝比奈 庄司 中里 大平 小平 安里 古里 尼子 益子 佐治 高平 富平 永里 吉里 米里 庄子 "
      "織田 豊臣 徳川 武田 上杉 明智 真田 伊達 毛利 島津 宮本 工藤 斎木 竹内 森田 柴田 酒井 横山 内田 高木 安藤 丸山 今井 "
-     "河野 大野 菅原 千葉 野口 松井 渡部 服部 福島 星野 桜井 新井 上田 杉山 大塚 平野 増田 小島 坂田 志村").split()
+     "河野 大野 菅原 千葉 野口 松井 渡部 服部 福島 星野 桜井 新井 上田 杉山 大塚 平野 増田 小島 坂田 志村 "
+     "中山 宮崎 谷口 高田 藤本 村田 上野 松浦 平塚 吉村 野村 大西 杉本 古川 市川 小松 島田 高野 水野 吉川 "
+     "山内 西田 菊地 西川 北村 浜田 安田 川口 平田 田村 小田 森下 石橋 中田 小池 浅野 大久保 熊谷 荒木 野田 "
+     "川村 広瀬 大谷 尾崎 田辺 永田 松村 望月 内藤 菅野 久保田 河村 北川 吉岡 小山 大島 田口 三好 早川 岩田").split()
 )
 # A title can stand before the dot: 課長補佐・鈴木一郎, 大学教授・张爱玲. A long label is therefore no evidence of a name.
 # Ask for a known family name in front. 石川県知事 and 山口組長 are titles.
+# Exclude ヵ/ヶ (U+30F5/U+30F6) so place-name suffixes do not look like katakana given names (#4340).
 _JA_FULL_NAME_RE = lazy_compile(
-    f"(?!伊達[男女者])(?:{'|'.join(sorted(_JA_STANDALONE_SURNAMES))})(?![県市町村区城組家藩])[一-龯々ぁ-ん]{{1,3}}"
+    f"(?!伊達[男女者])(?:{'|'.join(sorted(_JA_STANDALONE_SURNAMES, key=lambda s: (-len(s), s)))})"
+    r"(?![県市町村区城組家藩])(?:[一-龯々ぁ-ん]{1,3}|[\u30a1-\u30f4\u30f7-\u30fa\u30fc]{2,6})"
 )
 _ZH_COMPOUND_SURNAME = "欧阳|歐陽|司马|司馬|诸葛|諸葛|上官"
 # 程序员, 史学家 and 万事通 start with a rare family name too. So a full name must start with one of these.
@@ -137,7 +142,7 @@ _ZH_PERSON_NOUN_RE = lazy_compile(
     "|[一-龯]{2}[家者子员員匠兵贼賊]|[一-龯][^夫大树樹]人|[一-龯][^大]夫|[一-龯]帮主|曾祖[父母]|王太[后妃]|林务官|黄[花脸][女婆]"
 )
 _INDEXED_SPEAKER_RE = lazy_compile(r"[一-龯々]+(?:[A-Za-zＡ-Ｚａ-ｚ]|\d+)|[一-龯々]{2,}[甲乙丙丁]")      # Not 园丁 or 马丁.
-_JA_HONORIFIC_ENDINGS = ("さん", "さま", "ちゃん", "くん", "様", "君", "氏")
+_JA_HONORIFIC_ENDINGS = ("さん", "さま", "ちゃん", "くん", "様", "君", "氏", "先輩", "せんぱい", "先生", "せんせい", "殿")
 _JA_EXPLICIT_SINGLE_COUNT_RE = lazy_compile(r"(?<![0-9一二三四五六七八九十百千])(?:ひとり|[一1][人名])$")
 _HAS_CJK_OR_KANA_RE = lazy_compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
 _HAS_LATIN_OR_CYRILLIC_RE = lazy_compile(r"[A-Za-z\u00c0-\u024f\u0400-\u04ff]")
@@ -198,6 +203,9 @@ _JA_SPOKEN_ROLES = _CJK_DOT_ROLES | _CJK_DOT_JOBS | frozenset("嬢 奥 神 客 �
 # 美つ子 is a name.
 _JA_CLAUSE_NOUN_RE = lazy_compile(
     "(?![一-龯々][ぁ-ん][子枝江美代]$)[一-龯々][ぁ-ん]*[うくぐすつぬふぶむるただ][一-龯々ァ-ヺー]+$")
+# Standalone honorifics (先生/先輩/せんせい/せんぱい/殿) can also head a relative clause: 花子と話していた先生.
+_JA_STANDALONE_HONORIFICS = frozenset(("先輩", "せんぱい", "先生", "せんせい", "殿"))
+_JA_CLAUSE_VERB_END_RE = lazy_compile(r"[一-龯々][ぁ-ん]*[うくぐすつぬふぶむるただ]$")
 _JA_HIRAGANA_NAMES = frozenset("さくら ひなた たろう はなこ じろう みさき あかり あおい ゆき はるか まこと 赤ずきん".split())
 _JA_MAX_HIRAGANA_NAME = max(map(len, _JA_HIRAGANA_NAMES))
 _JA_HIRAGANA_RA_PLURALS = frozenset(
@@ -430,13 +438,26 @@ _EU_GROUP_STARTS = (_EU_LEADING_WORDS | _DE_PLURAL_DETERMINERS | _FR_PLURAL_DETE
                     | _ES_PLURAL_DETERMINERS | _RU_PLURAL_DETERMINERS)
 
 
+def _get_ja_honorific_ending(text, end=None, start=0):
+    """Return the Japanese honorific suffix in ``text[start:end]`` when a valid stem precedes it."""
+    stop = len(text) if end is None else end
+    for ending in _JA_HONORIFIC_ENDINGS:
+        # Two-character compounds ending in 殿 (神殿, 宮殿, 御殿, 高殿) are buildings or surnames, not -dono.
+        min_stem = 2 if ending == "殿" else 1
+        if stop - start >= len(ending) + min_stem and text.endswith(ending, start, stop):
+            return ending
+    return ""
+
+
 def _get_dot_speaker_kind(part):
     """Require the same kind of speaker on both sides of an ambiguous dot."""
-    honorific = next((ending for ending in _JA_HONORIFIC_ENDINGS if part.endswith(ending)), "")
+    honorific = _get_ja_honorific_ending(part)
     if honorific:
-        # お母さん・花子さん is a role and a name.
+        # お母さん・花子さん is a role and a name; 王 takes 様/さま as a king (王様) and other honorifics as a surname (王先生).
         stem = part.removesuffix(honorific).removeprefix("お")
-        return "role" if stem in _JA_SPOKEN_ROLES else "marked"
+        if stem in _JA_SPOKEN_ROLES and not (stem == "王" and honorific not in ("様", "さま")):
+            return "role"
+        return "marked"
     if part in _CJK_DOT_JOBS:
         return "job"
     if part in _CJK_DOT_ROLES:
@@ -499,7 +520,13 @@ def has_group_speaker_separator(name):
         return False
     if all(part in _ZH_DOT_SURNAMES for part in parts):
         return True
-    if any(_FOREIGN_NAME_PART_RE.search(part) and part not in _CJK_DOT_ROLES for part in parts):
+    if any(
+        _FOREIGN_NAME_PART_RE.search(part)
+        and part not in _CJK_DOT_ROLES
+        and not _get_ja_honorific_ending(part)
+        and not _JA_FULL_NAME_RE.fullmatch(part)
+        for part in parts
+    ):
         return False
     if all(_HAN_NAME_PART_RE.fullmatch(part) for part in parts):
         if any(len(_ZH_TRANSCRIPTION_SYLLABLES.intersection(part)) >= 2
@@ -520,8 +547,11 @@ def _has_cjk_top_level_conjunction(text):
     # Only inspect the neighbors of each conjunction. A long label can contain many of them.
     first_owner = max(text.find("的"), text.find("の"))
     person_noun = _ZH_PERSON_END_RE.search(text)
-    honorific = next((ending for ending in _JA_HONORIFIC_ENDINGS if text.endswith(ending)), "")
-    clause = _JA_CLAUSE_NOUN_RE.search(text.removesuffix(honorific))
+    honorific = _get_ja_honorific_ending(text)
+    clause_text = text.removesuffix(honorific) if honorific else text
+    clause = _JA_CLAUSE_NOUN_RE.search(clause_text)
+    if clause is None and honorific in _JA_STANDALONE_HONORIFICS:
+        clause = _JA_CLAUSE_VERB_END_RE.search(clause_text)
     for match in _CJK_CONJUNCTION_RE.finditer(text):
         conj = match.group(0)
         start, end = match.span()
@@ -540,8 +570,8 @@ def _has_cjk_top_level_conjunction(text):
                 continue
             if spaced:
                 return True
-            if (text.endswith(_JA_HONORIFIC_ENDINGS, 0, left)
-                    and text.endswith(_JA_HONORIFIC_ENDINGS, right)):
+            if (_get_ja_honorific_ending(text, left)
+                    and _get_ja_honorific_ending(text, start=right)):
                 return True
             # An internal と is common in one name. Require a known name on each hiragana side.
             left_name = left <= _JA_MAX_HIRAGANA_NAME and text[:left] in _JA_HIRAGANA_NAMES

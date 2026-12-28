@@ -790,6 +790,167 @@ class MultilingualCastGroupGuardTests(unittest.TestCase):
         self.assertIs(True, speaker_identity.is_group_speaker_label(long_eu + " und Peter"))
         self.assertLess(time.perf_counter() - started, 5.0)
 
+    def test_japanese_honorifics_mixed_katakana_and_surnames_4340(self):
+        # Positive cases: honorifics (including kana), mixed kanji+katakana names, and common surnames (#4340).
+        blocked = (
+            ("佐藤先輩・鈴木先輩", "佐藤"),
+            ("高橋先生・田中先生", "高橋"),
+            ("佐藤殿・田中殿", "佐藤"),
+            ("田中メメ・田中蓮", "田中"),
+            ("佐藤・田中", "佐藤"),
+            ("佐藤さん・田中さん", "佐藤"),
+            ("佐藤せんぱい・鈴木せんぱい", "佐藤"),
+            ("高橋せんせい・田中せんせい", "高橋"),
+            ("佐藤先輩・鈴木さん", "佐藤"),
+            ("高橋先生・田中さん", "高橋"),
+            ("佐藤殿・田中様", "佐藤"),
+            ("佐藤先輩・田中君", "佐藤"),
+            ("あかり先輩・みさき先輩", "あかり"),
+            ("あかりせんぱい・みさきせんぱい", "あかり"),
+            ("アリス先輩・ボブ先輩", "アリス"),
+            ("アリスせんぱい・ボブせんぱい", "アリス"),
+            ("アリス先生・ボブ先生", "アリス"),
+            ("アリス殿・ボブ殿", "アリス"),
+            ("アリスさん・ボブさん", "アリス"),
+            ("佐藤先輩・アリス先輩", "佐藤"),
+            ("佐藤せんぱいと鈴木せんぱい", "佐藤"),
+            ("高橋せんせいと田中せんせい", "高橋"),
+            ("あかり先輩とみさき先輩", "あかり"),
+            ("みなとせんぱいとみさとせんせい", "みなと"),
+            ("佐藤先輩と鈴木さん", "佐藤"),
+            ("花子先生と太郎くん", "花子"),
+            ("佐藤殿と田中殿", "佐藤"),
+            ("田中メメ・佐藤ハナ", "田中メメ"),
+            ("田中メメ・佐藤太郎", "田中メメ"),
+            ("山田ジョン・鈴木メアリー", "山田ジョン"),
+            ("中村・松村", "中村"),
+            ("平田・増田", "増田"),
+            ("松村・木村", "木村"),
+            ("高田・田村", "高田"),
+            ("野村・吉村", "野村"),
+            ("川口・谷口", "川口"),
+            ("北川・吉川", "北川"),
+            ("久保田・大久保", "久保田"),
+            ("久保田メメ・大久保ハナ", "久保田"),
+            ("先生・生徒", "先生"),
+            ("王先生・李先生", "王先生"),
+            ("张先生・王先生", "王先生"),
+            ("王先輩・佐藤先輩", "王先輩"),
+            ("王さん・李さん", "王さん"),
+            ("太郎と美つ子先生", "太郎"),
+            ("太郎と美つ子先輩", "太郎"),
+            ("太郎と美つ子殿", "太郎"),
+        )
+        for label, alias in blocked:
+            with self.subTest(blocked=label):
+                self.assertIs(True, speaker_identity.is_group_speaker_label(label))
+                self.assertIs(True, paul_cast_parsing._is_cast_group_or_plural_label(label))
+                with self.assertRaises(ValueError):
+                    three_pass_generate.get_cast_from_data(
+                        [{"name": label, "aliases": [alias]}], saved=False,
+                    )
+                with self.assertRaises(ValueError):
+                    three_pass_generate.get_cast_from_data(
+                        [{"name": alias, "aliases": [label]}], saved=False,
+                    )
+
+        # Negative cases: single speakers, foreign names, titles, bare honorifics, and relative clauses.
+        allowed = (
+            "ジョン・スミス",
+            "ノラ・ベルク",
+            "ジョン・H・ワトソン",
+            "ジョン・スミスさん",
+            "ジョン・スミス先輩",
+            "メアリー・アン・エヴァンス先生",
+            "サン・テグジュペリ",
+            "怪盗アルセーヌ・ルパン",
+            "佐藤・メメ",
+            "メメ・田中",
+            "田中・ジョン",
+            "田中メメ・スミス",
+            "田中メメ・佐藤",
+            "佐藤・田中メメ",
+            "アリス先輩・ボブ",
+            "アリス・ボブさん",
+            "アリス先輩・山田太郎",
+            "カレン・ちゃん",
+            "あかり・せんせい",
+            "田中・先生",
+            "田中・先輩",
+            "田中・殿",
+            "課長・田中先生",
+            "部長・佐藤先輩",
+            "部長・田中メメ",
+            "課長補佐・鈴木",
+            "課長補佐・田中メメ",
+            "佐藤先生・鈴木",
+            "佐藤先輩・花子",
+            "先生・花子さん",
+            "先輩・太郎さん",
+            "お母さん・花子先輩",
+            "お母さん・花子さん",
+            "佐藤・花子",
+            "松村・太郎",
+            "平田・花子",
+            "宮沢・賢治",
+            "川端・康成",
+            "与謝野・晶子",
+            "芥川・龍之介",
+            "白石・しのぶ",
+            "田中ノ・佐藤ノ",
+            "田中ヶ丘・佐藤ヶ丘",
+            "田中ヶノ・佐藤ヶノ",
+            "佐藤メメ・H",
+            "佐藤さん・H",
+            "A・B",
+            "王先生・王",
+            "王先生・先生",
+            "王様・李様",
+            "神殿・姫",
+            "神殿・少女",
+            "王殿・公主",
+            "奥殿・女",
+            "宮殿・佐藤殿",
+            "御殿・織田殿",
+            "宮殿・御殿",
+            "貴殿・佐藤殿",
+            "高殿ともこさん",
+            "高殿ともこ先輩",
+            "さんと花子さん",
+            "佐藤ともこせんせい",
+            "みさとせんぱい",
+            "たかとせんせい",
+            "佐藤殿ともこ",
+            "佐藤せんぱいと話した男",
+            "高橋先生と呼ばれた男",
+            "花子と話していた鈴木せんせい",
+            "花子と話していた佐藤せんぱい",
+            "花子と話していた先生",
+            "花子と話していた先輩",
+            "花子と話していたせんせい",
+            "花子と話していたせんぱい",
+            "花子と話していた殿",
+            "太郎と喧嘩した先生",
+            "原田と呼ばれた先輩",
+            "犬と暮らす先生",
+            "佐藤先生",
+            "田中先輩",
+            "織田殿",
+            "先生",
+            "先輩",
+            "殿",
+            "作家・詩人",
+            "俳優・歌手",
+        )
+        for label in allowed:
+            with self.subTest(allowed=label):
+                self.assertIs(False, speaker_identity.is_group_speaker_label(label))
+                self.assertIs(False, paul_cast_parsing._is_cast_group_or_plural_label(label))
+                loaded = three_pass_generate.get_cast_from_data(
+                    [{"name": label, "aliases": ["ALIAS"]}], saved=False,
+                )
+                self.assertEqual([label.upper()], loaded["names"])
+
 
 if __name__ == "__main__":
     unittest.main()
