@@ -244,6 +244,19 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
         starts = [self.engine.get_requests(manager, voices, [{"speaker": name, "text": "Probe.", "uid": "probe"}])[0] for name in NAMES]
         return self.engine.get_requests(manager, voices, rows), dict(zip(NAMES, starts, strict=True))
 
+    def test_a_join_with_no_previous_card_still_speaks_after_the_change(self):
+        point = {"from_index": 1, "from_uid": "@1", "version_id": "old"}
+        al = {**RYAN, "versions": {"old": {"alias_of": "Alice"}}, "version_timeline": [point]}
+        saved, _ = review_script._remapped_voice_config({"Al": al}, {"Al": "Alice"})
+        rows = [{"speaker": "Alice", "text": f"Line {i}.", "uid": f"@{i}"} for i in range(5)]
+        with tempfile.TemporaryDirectory() as folder:
+            manager = ProjectManager(folder)
+            expected = self.engine.get_requests(manager, {"Alice": RYAN}, rows)
+            self.assertNotIn(REFUSED, expected)
+            self.assertEqual(expected, self.engine.get_requests(manager, resolve_timeline_anchors(saved, rows), rows))
+        self.assertEqual([point], saved["Alice"]["version_timeline"])
+        self.assertIsNone(tts.get_voice_alias(saved["Alice"]["versions"]["old"]))
+
     # The bug that this feature repairs: one voice, stored in two forms.
     @example(get_example({"Al": VOICES[4]}))
     # Five faults of the first version. 1: the card is linked to the joined name, as the Voices page saves it.
@@ -272,6 +285,14 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
     @example(get_example({"Alice": dict(UNSET), "Al": dict(CLONE)}))
     @example(get_example({"Alice": {"description": "A note."}, "Al": dict(CLONE)}))
     @example(get_example({"Carol": {"type": "ensemble", "members": ["Bob", "Al", "Bob"]}}))
+    # #4248: Al borrows Alice on later lines. Ally supplies an independent voice.
+    @example(([
+        ("Alice", f"The train number {i} came.", "", "keep") for i in range(5)
+    ], {"Al": "Alice", "Ally": "Alice"}, {
+        "Alice": UNSET, "Ally": SERENA, "Bob": RYAN, "Carol": RYAN, "Dora": RYAN,
+        "Al": {**RYAN, "versions": {"old": {"alias_of": "Alice"}},
+               "version_timeline": [{"from_index": 1, "from_uid": "@1", "version_id": "old"}]},
+    }, None))
     @given(get_book())
     def test_a_join_keeps_chosen_voices_and_the_audio_of_every_line_that_sounds_the_same(self, book):
         lines, mapping, cards, scope = copy.deepcopy(book)

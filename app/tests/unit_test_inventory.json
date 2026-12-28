@@ -19467,6 +19467,7 @@
   , "test_property_review_keeps_audio": [
     "tests.test_property_review_keeps_audio.JoinAgreesWithDispatchTests.test_al_gives_his_voice_exactly_if_the_dispatch_speaks_all_his_lines"
     , "tests.test_property_review_keeps_audio.ReviewKeepsAudioPropertyTests.test_a_join_keeps_chosen_voices_and_the_audio_of_every_line_that_sounds_the_same"
+    , "tests.test_property_review_keeps_audio.ReviewKeepsAudioPropertyTests.test_a_join_with_no_previous_card_still_speaks_after_the_change"
   ]
   , "test_property_rules_jobs_machine": [
     "tests.test_property_rules_jobs_machine.JobsMachineWalkTests.test_pause_continue_old_page_and_two_stuck_lines"
@@ -30406,12 +30407,15 @@
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_change_that_spoke_as_alice_keeps_her_voice_when_she_takes_the_card"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_cycle_can_take_a_default_but_prefers_a_chosen_working_source"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_damaged_or_waiting_adapter_list_does_not_cost_a_voice_its_recording"
+    , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_damaged_preset_cannot_hide_a_separate_loop"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_dead_link_cannot_silence_a_default_on_another_joined_name"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_description_stays_as_a_note_but_never_changes_a_designed_voice"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_donor_can_borrow_the_repaired_voice_after_the_cycle_ends"
+    , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_join_breaks_only_the_circular_version_link"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_join_keeps_each_speakers_own_saved_versions"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_join_keeps_the_first_unresolved_voice_only_if_every_member_can_still_speak"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_join_keeps_the_path_to_a_timed_voice_through_another_join"
+    , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_join_prefers_a_voice_independent_of_every_saved_change"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_join_repairs_a_cycle_at_or_beyond_the_destination"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_join_repairs_a_live_cycle_despite_saved_changes"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_join_repairs_an_alias_loop_but_does_not_replace_a_group"
@@ -30447,6 +30451,7 @@
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_surviving_source_spelling_does_not_split_from_its_other_voice"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_surviving_spelling_without_a_voice_shares_the_new_card"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_transferred_preset_only_replaces_an_effective_link"
+    , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_version_chain_uses_the_changes_that_play_together"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_versioned_join_does_not_exceed_the_alias_limit_for_an_indirect_borrower"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_versioned_join_respects_other_uses_of_the_source"
     , "tests.test_voice_config_remap.ChosenVoiceTests.test_a_voice_that_cannot_speak_does_not_replace_one_that_does"
