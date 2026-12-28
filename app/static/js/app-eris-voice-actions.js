@@ -84,7 +84,7 @@
             }
             // A refresh deferred the saved selection to this request. Read
             // it after releasing the slot, without flushing unsaved edits.
-            if (request.refreshSkipped && isLatest() && !voiceSaveQueue.isDirty()) {
+            if (request.refreshSkipped && isLatest() && !voiceSaveQueue.isDirty() && !window._voiceCollectError) {
                 try {
                     await refreshVoiceMetadata({refreshNarrator: true});
                 } catch (error) {

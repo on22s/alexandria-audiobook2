@@ -435,7 +435,7 @@
             const changeCount = states.length > 1 ? states.length - 1
                 : Math.max(Array.isArray(savedChanges) ? savedChanges.length : 0, damagedChanges ? 1 : 0);
             const label = voice.display_name || voice.name;
-            const voiceType = config.type || 'custom';
+            const voiceType = (config.type === undefined || config.type === null || config.type === '') ? 'custom' : config.type;
             const unknownType = typeof voiceType !== 'string' ? JSON.stringify(voiceType)
                 : /^(?:custom|builtin_lora|clone|lora|design|ensemble)$/.test(voiceType) ? null : voiceType;
             const reference = getLibraryVoiceReference(config.ref_audio);
@@ -741,7 +741,7 @@
             }
             // Genuine queue errors stay visible when the local context
             // is stable (filename is owned by the local rule above).
-            if (voiceSaveQueue.isDirty() || localRevision !== voiceSaveQueue.getRevision()) {
+            if (voiceSaveQueue.isDirty() || window._voiceCollectError || localRevision !== voiceSaveQueue.getRevision()) {
                 throw new Error(t('safety.voice.edits_changed_refresh', 'Voice edits changed while refreshing. Your edits are still pending; try again.'));
             }
             // CRM1402 stale-read check: a newer ACK/refresh intervened
@@ -996,7 +996,7 @@
                 const displayedSeedRevision = (_voiceSeedRepairBannerBookToken === snapshot.book_token
                         && _voiceSeedRepairBannerRevision)
                     ? _voiceSeedRepairBannerRevision : _voiceCardsRevision;
-                if (voiceSaveQueue.isDirty() || snapshot.revision !== displayedSeedRevision
+                if (voiceSaveQueue.isDirty() || window._voiceCollectError || snapshot.revision !== displayedSeedRevision
                         || snapshot.book_token !== _voiceCardsBookToken
                         || JSON.stringify(changes) !== shownSeedChanges) {
                     throw new Error(t('safety.voice.seed_changed', 'Voice settings changed; reload voices to review the new seed suggestions.'));
@@ -1133,6 +1133,7 @@
             // adoption sites below use this one predicate.
             function isPendingWriteStale() {
                 return voiceSaveQueue.isDirty()
+                    || !!window._voiceCollectError
                     || (loadVoices.pendingQueueRevision !== undefined
                         && voiceSaveQueue.getRevision() !== loadVoices.pendingQueueRevision)
                     || (loadVoices.pendingOwnRevision !== undefined
@@ -1185,7 +1186,7 @@
                 // longer the current global snapshot) or an incompatible
                 // skipDefaultSave policy (read-only guide vs ordinary).
                 const publishedStillCurrent = loadVoices.publishedSnapshot === _voiceSaveSnapshot
-                    && !voiceSaveQueue.isDirty();
+                    && !voiceSaveQueue.isDirty() && !window._voiceCollectError;
                 const publishedPolicyMatches = !!loadVoices.publishedSkipDefault === !!opts.skipDefaultSave;
                 // The secondary pending return must apply the SAME
                 // write-provenance check as the early return above: a
@@ -1289,7 +1290,7 @@
                         || _voiceSaveSnapshot?.revision !== expectedRevision
                         || _voiceSaveSnapshot?.book_token !== expectedBookToken
                         || ownSnapshot.revision !== ownRevision || ownSnapshot.book_token !== ownBookToken
-                        || voiceSaveQueue.isDirty() || voiceSaveQueue.getRevision() !== queueRevision) {
+                        || voiceSaveQueue.isDirty() || window._voiceCollectError || voiceSaveQueue.getRevision() !== queueRevision) {
                     throw obsoleteVoiceLoadError('A newer voice load superseded this request; existing edits were preserved.');
                 }
                 if (!isOwner()) {

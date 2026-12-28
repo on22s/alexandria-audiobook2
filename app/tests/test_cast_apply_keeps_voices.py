@@ -595,6 +595,15 @@ class DamagedEntryTests(ApplyCase):
         self.assert_row_refused(row, "one", ENTRY_DAMAGED, characters='"BEN"', file="one.voice_config.json")
         self.assertEqual(before, self.saved_file().read_bytes())
 
+    def test_a_change_with_no_readable_value_on_another_character_is_named(self):
+        self.write_library(anna=TENOR)
+        for damage in ({"version_timeline": [{"from_index": 0, "version_id": ["x"]}]},
+                       {"version_timeline": [{"from_index": 0, "version_id": {"a": 1}}]},
+                       {"style_timeline": [{"from_index": 0, "character_style": 7}]}):
+            with self.subTest(damage):
+                self.assert_open_book_refused({"ANNA": ERIC, "BEN": {**ERIC, "versions": {"x": ERIC}, **damage}}, ["ANNA", "BEN"],
+                                              {"ANNA": "anna"}, ENTRY_DAMAGED, characters='"BEN"', file="voice_config.json")
+
     def test_other_damage_on_another_character_does_not_stop_the_cast(self):
         self.write_library(anna=TENOR)
         broken = {**ERIC, "version_timeline": 5, "candidates": 5}

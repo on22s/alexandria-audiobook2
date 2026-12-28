@@ -111,7 +111,7 @@
                 // metadata P must not be sent on a true replacement
                 // either, hence the delete (not a null assignment).
                 // Same type+id keeps the preserved pin byte-identically.
-                { const oldType = metadata.type || 'custom';
+                { const oldType = (metadata.type === undefined || metadata.type === null || metadata.type === '') ? 'custom' : metadata.type;
                   const newType = config[name].type || '';
                   const isLoRA = t => t === 'lora' || t === 'builtin_lora';
                   if ((isLoRA(oldType) || isLoRA(newType)) && (oldType !== newType || (metadata.adapter_id || '') !== (config[name].adapter_id || ''))) {
@@ -245,27 +245,38 @@
         }
 
         // Damage that no edit can read: the rule of _get_stored_timeline in rudeus_voice_timeline.py.
-        // Python's int() reads the line numbers there.
+        // Python's int() reads the line numbers there. It takes U+0085 as a space but not U+FEFF, and
+        // 4300 digits at most.
         function hasDamagedVoiceTimeline(entry, key) {
             const points = entry?.[key] ?? [];
             const {field} = getVoiceTimelineRules()[key];
-            const isLineNumber = value => typeof value === 'string'
-                ? /^(?:\+?\p{Nd}+(?:_\p{Nd}+)*|-0+(?:_0+)*)$/u.test(value.trim())
-                : Number.isInteger(value) && value >= 0;
+            // Unicode lists the ten digits of a script in a row and starts with the zero.
+            const isZeroDigit = digit => {
+                let before = 0;
+                while (/\p{Nd}/u.test(String.fromCodePoint(digit.codePointAt(0) - before - 1))) { before += 1; }
+                return before % 10 === 0;
+            };
+            const isLineNumber = value => {
+                if (typeof value !== 'string') { return Number.isInteger(value) && value >= 0; }
+                const [, sign, number] = /^(?:[^\S\ufeff]|\x85)*([+-]?)(\p{Nd}+(?:_\p{Nd}+)*)(?:[^\S\ufeff]|\x85)*$/u.exec(value) ?? [];
+                const digits = Array.from((number ?? '').replaceAll('_', ''));
+                return digits.length > 0 && digits.length <= 4300 && (sign !== '-' || digits.every(isZeroDigit));
+            };
             return !Array.isArray(points) || points.some(point => point !== null
                 && (typeof point !== 'object' || Array.isArray(point) || typeof (point[field] ?? '') !== 'string'
                     || !isLineNumber(point.from_index === undefined ? 0 : point.from_index)));
         }
 
         // The route also refuses these in a request: VoiceVersionPoint in rudeus_voice_schemas.py and
-        // normalize_anchor_uid in timeline_anchors.py. A card that is saved with them is not damaged.
+        // normalize_anchor_uid in timeline_anchors.py, whose str.strip() also drops U+001C to U+001F.
+        // A card that is saved with them is not damaged.
         function isVoiceTimelineSendable(entry, key) {
             const {field, limit} = getVoiceTimelineRules()[key];
             const isText = (value, most) => typeof value === 'string' && value !== '' && Array.from(value).length <= most;
-            return !hasDamagedVoiceTimeline(entry, key) && (entry[key] ?? []).every(point => {
+            return !hasDamagedVoiceTimeline(entry, key) && (entry?.[key] ?? []).every(point => {
                 const {[field]: value, from_uid: uid} = point ?? {};
                 return (!limit || (value ?? null) === null || isText(value, limit))
-                    && ((uid ?? null) === null || (isText(uid, 128) && uid === uid.trim()));
+                    && ((uid ?? null) === null || (isText(uid, 128) && !/^(?:[^\S\ufeff]|[\x1c-\x1f\x85])|(?:[^\S\ufeff]|[\x1c-\x1f\x85])$/.test(uid)));
             });
         }
 
@@ -339,7 +350,7 @@
         function isSavedVoiceShown(saved, shown) {
             const getText = value => String(value ?? '').replace(/[\r\n]/g, '');
             const getMembers = value => JSON.stringify([...new Set(value)].sort());
-            const voice = {...saved, type: saved.type || 'custom'};
+            const voice = {...saved, type: (saved.type === undefined || saved.type === null || saved.type === '') ? 'custom' : saved.type};
             if (voice.type === 'custom') { voice.character_style ||= voice.default_style; }
             return getVoiceFormKeys(shown.type).filter(key => key in shown).every(key => {
                 if (key === 'seed') { return String(voice.seed === undefined ? -1 : voice.seed) === shown.seed; }
@@ -543,6 +554,7 @@
                 }
             },
             onError: error => {
+                if (window._voiceCollectError) { return; }  // keep the no-draft collect failure visible
                 showVoiceSaveFailure(error, t('safety.voice.save_recovery', 'Your edits are retained in this browser. Use Discard edits and reload in Voices to reconcile; do not retry blindly.'));
             },
         });

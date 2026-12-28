@@ -183,7 +183,7 @@ def _apply_book_voice_update(transform, expected_revision=None, config_path=None
             if not timeline_edit:
                 try:
                     manager._apply_voice_timeline_audio_invalidation_locked(before_for_invalidation, after_for_invalidation)
-                except (AttributeError, ValueError) as exc:
+                except (AttributeError, TypeError, ValueError) as exc:
                     if not damaged_edits or isinstance(exc, VoiceAliasResolutionError):
                         raise
                     _refuse_damaged_timeline(damaged_edits[0], exc)

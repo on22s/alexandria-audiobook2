@@ -98,10 +98,20 @@
             const el = document.getElementById(id);
             const toast = new bootstrap.Toast(el, { delay: duration, autohide: !lasting });
             toast.show();
-            el.addEventListener('hidden.bs.toast', () => el.remove());
+            el.addEventListener('hidden.bs.toast', () => {
+                if (lastingToasts.get(message) === el) { lastingToasts.delete(message); }
+                el.remove();
+                // A second close or a fade-in can still wait for the event that ends this fade,
+                // and Bootstrap reads the toast there. So free it once, after the event.
+                if (toast.dispose) { setTimeout(() => toast.dispose(), 0); }
+            }, {once: true});
             if (lasting) {
-                lastingToasts.get(message)?.remove();
+                const previous = lastingToasts.get(message);
                 lastingToasts.set(message, el);
+                if (previous) {
+                    previous.remove();
+                    bootstrap.Toast.getInstance?.(previous)?.hide();  // frees it as above
+                }
             }
             container.scrollTop = container.scrollHeight;
             return el;

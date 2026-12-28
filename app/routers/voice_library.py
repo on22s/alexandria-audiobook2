@@ -770,7 +770,7 @@ def _apply_cast_to_current_book(cast_name, mapping, book_token):
             _apply_book_voice_update(transform, config_path=VOICE_CONFIG_PATH, keep_damaged=False)
         except InvalidVoiceConfigError:
             _refuse_damaged_voice_file(VOICE_CONFIG_PATH)
-        except ValueError as error:
+        except (AttributeError, TypeError, ValueError) as error:
             if get_book_fault_response(error) is None:
                 # The open book is saved as a whole, so damage on any character stops it.
                 _require_undamaged_voices(saved, saved, VOICE_CONFIG_PATH)

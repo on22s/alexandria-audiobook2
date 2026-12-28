@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from core import AppError, handle_app_error
 from rudeus_voice_schemas import VoiceConfigItem
 from rudeus_voice_timeline import _get_version_timeline_revision, _is_damaged_timeline
-from tests import hypothesis_profile
+from tests import hypothesis_profile, test_single_voice_js, test_voice_load_requests_js
 from tests.frontend_source import build_frontend_js_dir
 from tests.test_voice_design_text_range import state_book
 from tests.test_voice_page_unedited_save import FinishedBookCase, PRESET
@@ -28,7 +28,7 @@ OLDER = {"older": {"type": "custom", "voice": "Vivian"}}
 SOFT = {"BOB": {"character-style": "Soft"}}
 MALFORMED = "error.voice.timeline_malformed"
 
-UNKNOWN_TYPES = ("bark", 5, True, 1.5, ["custom"], {"custom": 1}, "Custom", " ")
+UNKNOWN_TYPES = ("bark", 5, 0, False, True, 1.5, ["custom"], {"custom": 1}, "Custom", " ")
 
 # Damage that no edit can read. The server refuses an edit of a character that has it.
 DAMAGED = (
@@ -39,6 +39,8 @@ DAMAGED = (
     {"version_timeline": [{"from_index": 0.5, "version_id": "older"}]},
     {"version_timeline": [{"from_index": 0, "version_id": 7}]},
     {"version_timeline": [{"from_index": 0, "version_id": []}]},
+    {"version_timeline": [{"from_index": 0, "version_id": ["x"]}]},
+    {"version_timeline": [{"from_index": 0, "version_id": {"a": 1}}]},
     {"version_timeline": [{"from_index": 0, "version_id": "older"}, "x"]},
     {"version_timeline": [[]]},
     {"version_timeline": "damaged"},
@@ -131,6 +133,24 @@ class UnknownVoiceTypeTests(DamagedCardCase):
                     {"ANNA": {"voice-type": "custom", "voice-select": "Serena"}})])
                 self.assertEqual(("custom", "Serena"), tuple(self.get_saved()["ANNA"][key] for key in ("type", "voice")))
                 self.assertEqual({"ANNA"}, self.get_reset_speakers())
+
+    def test_the_standard_type_chosen_beside_the_same_voice_is_saved(self):
+        for kind in (0, False, "bark"):
+            with self.subTest(kind):
+                self.open_cards({"type": kind, "voice": "Ryan"})
+                self.assertEqual([200], [answer.status_code for answer in self.send_steps(
+                    {"ANNA": {"voice-type": "custom", "voice-select": "Ryan"}})])
+                self.assertEqual("custom", self.get_saved()["ANNA"]["type"])
+
+    def test_an_empty_type_is_the_standard_type_and_an_unedited_card_keeps_it(self):
+        for empty in ({}, {"type": None}, {"type": ""}):
+            with self.subTest(empty):
+                anna = {"voice": "Ryan", **empty}
+                self.open_cards(anna)
+                self.assertEqual([200], [answer.status_code for answer in self.send_steps(SOFT)])
+                saved = self.get_saved()
+                self.assertEqual((anna, "Soft"), (saved["ANNA"], saved["BOB"]["character_style"]))
+                self.assertEqual({"BOB"}, self.get_reset_speakers())
 
     def test_a_state_with_an_unknown_type_keeps_its_voice(self):
         for kind in ("bark", 5):
@@ -257,7 +277,7 @@ class DamagedTimelineTests(DamagedCardCase):
                     self.assertEqual(anna, self.get_saved()["ANNA"])
 
     def test_a_voice_button_of_the_damaged_character_works_or_names_it(self):
-        for path, body, refused in (("approval", {"voice_status": "approved"}, 7), ("versions/older/select", {}, 10)):
+        for path, body, refused in (("approval", {"voice_status": "approved"}, 9), ("versions/older/select", {}, 12)):
             for damage in DAMAGED:
                 with self.subTest(damage=damage, path=path):
                     anna = {**PRESET, "versions": OLDER, **damage}
@@ -272,6 +292,24 @@ class DamagedTimelineTests(DamagedCardCase):
                         self.assert_names("ANNA", answer)
                         self.assertEqual((anna, set()), (saved, self.get_reset_speakers()))
             self.assertEqual(0, refused, path)
+
+    def test_unhashable_version_id_on_candidate_audit_and_narrator_buttons_refuses_by_name(self):
+        cands = [{"candidate_id": "c1", "type": "custom", "voice": "Serena"}]
+        for bad_vid in (["x"], {"a": 1}):
+            damage = {"version_timeline": [{"from_index": 0, "version_id": bad_vid}]}
+            with self.subTest(bad_vid=bad_vid):
+                self.open_cards({**PRESET, "versions": OLDER, "candidates": cands, **damage},
+                                NARRATOR={**PRESET, "versions": OLDER, **damage})
+                token = self.client.get("/api/voice_config/snapshot").json()["book_token"]
+                for method, url, payload in (
+                    ("POST", "/api/voices/ANNA/candidates/c1/favorite", {"favorite": True, "book_token": token}),
+                    ("DELETE", f"/api/voices/ANNA/candidates/c1?book_token={token}", None),
+                    ("POST", "/api/voices/ANNA/persona-voice-audit", {"persona_ref": "p1", "book_token": token}),
+                ):
+                    answer = self.client.delete(url) if method == "DELETE" else self.client.post(url, json=payload)
+                    self.assert_names("ANNA", answer)
+                narr = self.client.post("/api/narrator/strategy", json={"strategy": "focus", "book_token": token})
+                self.assert_names("NARRATOR", narr)
 
     def test_a_refusal_for_another_reason_does_not_blame_the_damage(self):
         self.open_cards({**PRESET, "version_timeline": ""}, CARL={**PRESET, "alias_of": "DORA"}, DORA={**PRESET, "alias_of": "CARL"})
@@ -423,19 +461,21 @@ load('function collectVoiceConfig()', 'function onVoiceReadyChange(');
 
 class CardTests(unittest.TestCase):
     def test_the_card_names_an_unknown_type(self):
-        shown = ["bark", 5, True, ["custom"], {"custom": 1}, "customs", '"><img src=x onerror=alert(1)>', "custom", "builtin_lora",
+        shown = ["bark", 5, 0, False, True, ["custom"], {"custom": 1}, "customs", '"><img src=x onerror=alert(1)>', "custom", "builtin_lora",
                  "clone", "lora", "design", "ensemble", None, "", "absent"]
         cards = run_page(CARDS + "print(input.map(config => context.createVoiceCard({name: 'ANNA', config}, 0)));",
                          [{} if kind == "absent" else {"type": kind} for kind in shown])
-        for kind, html in zip(shown, cards, strict=True):
-            with self.subTest(kind):
-                unknown = kind in shown[:7]
+        for idx, (kind, html) in enumerate(zip(shown, cards, strict=True)):
+            with self.subTest(kind=kind):
+                unknown = idx < 9
                 self.assertEqual((1, not unknown), (html.count("voice-type-unknown"), 'voice-type-unknown" role="status" hidden>' in html))
                 self.assertEqual(0 if unknown else 1, len([row for row in html.split("<input") if "voice-type" in row and " checked " in row.split(">")[0]]))
                 self.assertNotIn("<img", html)
         self.assertIn('Unknown voice type &quot;bark&quot;.', cards[0])
         self.assertIn('Unknown voice type &quot;5&quot;.', cards[1])
-        self.assertIn('Unknown voice type &quot;{&quot;custom&quot;:1}&quot;.', cards[4])
+        self.assertIn('Unknown voice type &quot;0&quot;.', cards[2])
+        self.assertIn('Unknown voice type &quot;false&quot;.', cards[3])
+        self.assertIn('Unknown voice type &quot;{&quot;custom&quot;:1}&quot;.', cards[6])
 
     def test_choosing_a_type_hides_the_warning(self):
         warning = run_page(CARDS + r"""
@@ -549,6 +589,41 @@ class SaveStatusTests(unittest.TestCase):
 })().catch(error => { console.error(error); process.exit(1); });""")
         self.assertEqual([[], []], shown)
 
+    def test_a_prior_save_error_does_not_overwrite_the_collect_failure(self):
+        shown = run_page(SAVES + r"""
+(async () => {
+    context.API.post = async () => { throw Object.assign(new Error('refused'), {status: 409}); };
+    context.saveVoicesDebounced();
+    cardsFail = true;
+    context.saveVoicesDebounced();
+    await assert.rejects(context.flushVoiceSaves(), /refused/);
+    print(status.innerHTML);
+})().catch(error => { console.error(error); process.exit(1); });""")
+        self.assertIn("Your latest edits are not saved, and no draft holds them.", shown)
+        self.assertNotIn("Your edits are retained in this browser.", shown)
+
+    def test_single_voice_apply_refuses_when_cards_cannot_be_read(self):
+        err = run_page(SAVES + r"""
+(async () => {
+    const single = fs.readFileSync(path.join(path.dirname(process.argv[1]), 'app-single-voice.js'), 'utf8');
+    const start = single.indexOf('async function applySingleVoicePreview(');
+    const end = single.indexOf('// A literal-mode change invalidates', start);
+    assert(start >= 0 && end > start);
+    vm.runInContext(single.slice(start, end), context);
+    context.singleVoiceIdentityCurrent = () => true;
+    cardsFail = true;
+    context.saveVoicesDebounced();
+    try {
+        await context.applySingleVoicePreview({
+            book_token: 'b'.repeat(64), revision: 'a'.repeat(64), source_speaker: 'BOB', voices: {BOB: {ready: false}},
+        }, {generation: 1}, 'BOB');
+        print('ALLOWED');
+    } catch (error) {
+        print(error.message);
+    }
+})().catch(error => { console.error(error); process.exit(1); });""")
+        self.assertIn("unsaved voice edits", err.lower())
+
     def test_a_refused_save_still_says_that_the_draft_is_kept(self):
         shown = run_page(SAVES + r"""
 (async () => {
@@ -587,14 +662,132 @@ class SaveStatusTests(unittest.TestCase):
         self.assertEqual({**voices, "ANNA": {"ready": True, "style_timeline": [{"from_index": 1}]}}, sent)
 
 
+class UnreadableCardsRefreshTests(unittest.TestCase):
+    """No refresh replaces the cards while they hold edits that no save and no draft has (#3947)."""
+
+    def run_load(self, code):
+        code = (test_voice_load_requests_js.SETUP + "const failure = Error('the cards cannot be read');\n(async () => {\n" + code
+                + "\nconsole.log('finished');\n})().catch(error => { console.error(error); process.exit(1); });")
+        result = subprocess.run(["node", "-e", code, str(CORE_JS)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual((0, "finished\n"), (result.returncode, result.stdout), result.stderr)
+
+    def test_a_load_in_progress_keeps_the_cards(self):
+        for when, message in (("before", "Voice edits changed while refreshing"), ("after", "A newer voice load superseded")):
+            with self.subTest(when + " the voices arrive"):
+                self.run_load(r"""
+const c = client(), when = '""" + when + r"""';
+c.saveGate.resolve();
+const loading = assert.rejects(c.ctx.loadVoices(), /""" + message + r"""/);
+await turn();
+if (when === 'before') { c.ctx._voiceCollectError = failure; }
+c.gates.get('/api/voice_config/snapshot').resolve(c.snapshot);
+await turn();
+c.ctx._voiceCollectError = failure;
+c.resolveAll();
+await loading;
+assert.deepStrictEqual([c.el('voices-list').innerHTML, c.draws.length], ['old cards', 0]);""")
+
+    def test_a_second_load_does_not_take_the_result_of_the_first(self):
+        self.run_load(r"""
+const c = client();
+c.saveGate.resolve();
+const first = assert.rejects(c.ctx.loadVoices(), /Voice edits changed/);
+await turn();
+c.ctx._voiceCollectError = failure;
+const second = assert.rejects(c.ctx.loadVoices(false), error => error === failure);
+c.resolveAll();
+await first;
+await second;""")
+
+    def test_a_waiting_load_does_not_take_the_result_of_a_newer_one(self):
+        self.run_load(r"""
+const c = client();
+c.saveGate.resolve();
+const first = assert.rejects(c.ctx.loadVoices(true, {skipDefaultSave: true}));
+await turn();
+const old = [...c.gates];
+const waiting = assert.rejects(c.ctx.loadVoices(false), error => error === failure);
+const newer = c.ctx.loadVoices();
+await turn();
+c.resolveAll();
+await newer;
+c.ctx._voiceCollectError = failure;
+for (const [url, gate] of old) { gate.resolve(url === '/api/voice_config/snapshot' ? c.snapshot : []); }
+await first;
+await waiting;""")
+
+    def test_seeds_are_not_repaired_over_edits_that_cannot_be_read(self):
+        self.run_load(r"""
+for (const fails of [false, true]) {
+    const c = client(), posts = [], shown = [];
+    vm.runInContext('_voiceSaveSnapshot = {revision: "0".repeat(64), book_token: "b".repeat(64), seed_changes: [{name: "Alice", seed: "7"}]};'
+        + '_voiceCardsRevision = "0".repeat(64); _voiceCardsBookToken = "b".repeat(64);', c.ctx);
+    Object.assign(c.ctx, {flushVoiceSaves: async () => {}, loadVoices: async () => {}, showToast() {}, showActionError: (_, error) => shown.push(error.message)});
+    c.ctx.API.post = async url => { posts.push(url); return {changes: [1]}; };
+    c.ctx._narratorStrategySave = turn().then(() => { c.ctx._voiceCollectError = fails ? failure : null; });
+    await c.ctx.applyStableVoiceSeeds();
+    assert.deepStrictEqual([posts.length, shown.length], fails ? [0, 1] : [1, 0]);
+}""")
+
+    def test_a_refused_narrator_strategy_does_not_refresh_over_the_edits(self):
+        self.run_load(r"""
+for (const fails of [false, true]) {
+    const c = client();
+    let refreshed = 0;
+    vm.runInContext(source.slice(source.indexOf('window.saveNarratorStrategy ='), source.indexOf('window.updateNarratorPreviewFields =')), c.ctx);
+    vm.runInContext('_voiceSaveSnapshot = {revision: "0".repeat(64), book_token: "b".repeat(64)};', c.ctx);
+    Object.assign(c.ctx, {flushVoiceSaves: async () => {}, showActionError() {}, refreshVoiceMetadata: async () => { refreshed += 1; }});
+    c.ctx.API.post = async () => {
+        c.ctx._narratorStrategyRequest.refreshSkipped = true;
+        c.ctx._voiceCollectError = fails ? failure : null;
+        throw Error('refused');
+    };
+    await c.ctx.saveNarratorStrategy('focus');
+    assert.strictEqual(refreshed, fails ? 0 : 1);
+}""")
+
+    def test_one_voice_for_the_book_waits_for_the_edits(self):
+        for fails, pending in ((False, False), (True, False), (False, True)):
+            with self.subTest(fails=fails, pending=pending):
+                test_single_voice_js.SingleVoiceJsTests().run_node(r"""
+const fails = """ + json.dumps(fails) + ", pending = " + json.dumps(pending) + r""";
+await context.refreshVoiceMetadata();
+context.elements['single-voice-source'].value = 'ALICE';
+let painted = 0;
+context.showConfirm = async () => {
+    context.refreshSingleVoiceSpeakers = () => { painted += 1; };
+    context.window._voiceCollectError = fails ? Error('the cards cannot be read') : null;
+    context.voiceSaveQueue.isDirty = () => pending;
+    return fails;
+};
+await context.previewSingleVoiceBook();
+assert.deepStrictEqual([writes.length, painted, context.actionErrors.length], [0, fails || pending ? 0 : 1, fails ? 1 : 0]);
+""")
+
+
 TOASTS = r"""
 const shown = new Map(), options = [], box = {scrollTop: 0, scrollHeight: 500, insertAdjacentHTML(place, html) {
-    const el = {html, listeners: {}, addEventListener(name, run) { this.listeners[name] = run; }, remove() { shown.delete(this.id); }};
+    const el = {html, listeners: {}, addEventListener(name, run, {once} = {}) {
+        this.listeners[name] = () => { if (once) { delete this.listeners[name]; } run(); };
+    }, remove() { shown.delete(this.id); }};
     el.id = /id="([^"]+)"/.exec(html)[1];
     shown.set(el.id, el);
 }};
 context.document = {getElementById: id => id === 'toast-container' ? box : shown.get(id)};
-context.bootstrap = {Toast: class { constructor(el, given) { options.push(given); } show() {} }};
+// Bootstrap keeps every toast until dispose(). One event ends all fades of a toast, also after dispose().
+const kept = new Map(), toasts = [], timers = [];
+context.setTimeout = run => timers.push(run);
+context.bootstrap = {Toast: class {
+    constructor(el, given) { options.push(given); this.el = el; this.fades = []; kept.set(el, this); toasts.push(this); }
+    static getInstance(el) { return kept.get(el) ?? null; }
+    show() { this.fades.push(() => this.el.id); }
+    hide() { this.fades.push(() => this.el.listeners['hidden.bs.toast']?.(this.el.id)); }
+    dispose() { this.el.listeners = {}; kept.delete(this.el); this.el = null; }
+}};
+const endFades = () => {
+    for (const toast of toasts) { for (const run of toast.fades.splice(0)) { run(); } }
+    for (const run of timers.splice(0)) { run(); }
+};
 load('function escapeHtml(', '// Parse a numeric input');
 load('let toastSequence =', 'function getBracketRoleLabels(');
 load('function describeApiError(', 'function setFieldFeedback(');
@@ -625,7 +818,7 @@ print([[...shown.values()][0].html, options[0]]);""", text)
         self.assertIn('data-bs-dismiss="toast"', html)
 
     def test_the_same_error_is_on_the_page_once(self):
-        first, second, closed, notes, scrolled = run_page(TOASTS + r"""
+        first, second, closed, notes, scrolled, map_size = run_page(TOASTS + r"""
 const count = text => [...shown.values()].filter(el => el.html.includes('>' + text + '<')).length;
 context.showToast('busy', 'error');
 context.showToast('other', 'error');
@@ -633,11 +826,28 @@ const last = context.showToast('busy', 'error');
 const first = [count('busy'), count('other'), shown.has(last.id)];
 last.listeners['hidden.bs.toast']();
 const closed = count('busy');
+const remaining = vm.runInContext('lastingToasts.size', context);
 context.showToast('busy', 'error');
 const second = count('busy');
 context.showToast('note'); context.showToast('note');
-print([first, second, closed, count('note'), box.scrollTop]);""")
-        self.assertEqual(([1, 1, True], 1, 0, 2, 500), (first, second, closed, notes, scrolled))
+print([first, second, closed, count('note'), box.scrollTop, remaining]);""")
+        self.assertEqual(([1, 1, True], 1, 0, 2, 500, 1), (first, second, closed, notes, scrolled, map_size))
+
+    def test_a_closed_toast_is_freed_and_no_running_fade_breaks(self):
+        steps = {
+            "closed": "close(show()); endFades();",
+            "closed twice": "const el = show(); endFades(); close(el); close(el); endFades();",
+            "closed while it appears": "const el = show(); close(el); endFades();",
+            "a note": "close(context.showToast('note')); endFades();",
+            "same error at once": "show(); show(); show(); endFades();",
+            "same error later": "show(); endFades(); show(); endFades();",
+            "same error while the first closes": "const el = show(); endFades(); close(el); show(); endFades();",
+        }
+        for name, code in steps.items():
+            with self.subTest(name):
+                left = run_page(TOASTS + "const show = () => context.showToast('busy', 'error'), close = el => kept.get(el).hide();\n"
+                                + code + "\nprint([shown.size, kept.size, vm.runInContext('lastingToasts.size', context)]);")
+                self.assertEqual([int(name.startswith("same"))] * 3, left)
 
     def test_a_pile_of_errors_stays_inside_the_window(self):
         page = (I18N.parent / "index.html").read_text(encoding="utf-8")
@@ -676,8 +886,9 @@ class TimelineRulePropertyTests(unittest.TestCase):
     @given(timelines=st.lists(TIMELINES, min_size=1, max_size=12))
     @example(timelines=[[{"from_index": "x", "version_id": "older"}], "damaged", 5, {}, 0, "", False, None, []])
     @example(timelines=[[{"from_index": value}] for value in
-                        ("3", " 3 ", "+3", "1_0", "1__0", "_1", "-0", "-0_0", "-1", "- 0", "٣", "3.0", "", 3.0, 2.5, -1, True, None, 0)] + [[{}]])
-    @example(timelines=[[{"from_uid": value}] for value in ("", "u", " u", "u\n", "u" * 128, "u" * 129, 3, None)])
+                        ("3", " 3 ", "+3", "1_0", "1__0", "_1", "-0", "-0_0", "-\u0660", "-\u0660_\u0660", "-\uff10", "-\u0661", "-\U0001d7d8", "-\U0001d7d9",
+                         "\ufeff3", "\x1c3", "\x853", "3\x85", "1" * 4300, "1_" * 4299 + "1", "1" * 4301, "0" * 4301, "-1", "-10", "-01", "- 0", "٣", "3.0", "", 3.0, 2.5, -1, True, None, 0)] + [[{}]])
+    @example(timelines=[[{"from_uid": value}] for value in ("", "u", " u", "u\n", "\ufeffu", "\x1cu", "\x85u", "u\x1f", "u\x85", "u\u3000", "u\ufeff", "u" * 128, "u" * 129, 3, None)])
     @example(timelines=[[{"version_id": value}] for value in ("", "v" * 80, "v" * 81, "😀" * 80, "😀" * 81, 3, None)])
     @example(timelines=[[{"character_style": value}] for value in ("", "v" * 81, 3, None)] + [["x"], [7], [True], [[]], [None]])
     def test_the_page_and_the_server_agree_on_every_timeline(self, timelines):
@@ -693,6 +904,24 @@ class TimelineRulePropertyTests(unittest.TestCase):
                 self.assertEqual(is_sendable(key, value), sendable, (key, value))
             else:
                 self.assertFalse(sendable)
+
+    def test_a_long_run_of_spaces_does_not_stop_the_page(self):
+        damaged, milliseconds = run_page(
+            "load('function getVoiceCardMetadata(', 'function createVoiceCard(');\n"
+            "load('function collectVoiceConfig()', 'function onVoiceReadyChange(');\n"
+            "const start = performance.now(), entry = {style_timeline: [{from_index: 'x' + ' '.repeat(200000) + 'x'}]};\n"
+            "print([context.hasDamagedVoiceTimeline(entry, 'style_timeline'), performance.now() - start]);")
+        self.assertTrue(damaged)
+        self.assertLess(milliseconds, 5000)  # a search for spaces at the end from every space takes 30 seconds
+
+    def test_null_timeline_entry_is_sendable_without_throwing(self):
+        res = run_page(
+            "load('function getVoiceCardMetadata(', 'function createVoiceCard(');\n"
+            "load('function collectVoiceConfig()', 'function onVoiceReadyChange(');\n"
+            "print([context.hasDamagedVoiceTimeline(null, 'version_timeline'),"
+            " context.isVoiceTimelineSendable(null, 'version_timeline'),"
+            " context.isVoiceTimelineSendable(undefined, 'style_timeline')]);")
+        self.assertEqual([False, True, True], res)
 
 
 if __name__ == "__main__":
