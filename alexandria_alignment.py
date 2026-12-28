@@ -247,8 +247,12 @@ def _get_open_file_size(source):
     try:
         return os.fstat(source.fileno()).st_size
     except (AttributeError, io.UnsupportedOperation):
-        source.seek(0, os.SEEK_END)
-        return source.tell()
+        pos = source.tell()
+        try:
+            source.seek(0, os.SEEK_END)
+            return source.tell()
+        finally:
+            source.seek(pos)
 
 
 def validate_epub_archive(path: str | BinaryIO, *, archive_bytes: bytes | None = None,

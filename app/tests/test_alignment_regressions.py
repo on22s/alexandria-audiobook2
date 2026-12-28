@@ -161,6 +161,12 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                 self.seekable = source.seekable
 
         alignment.validate_epub_archive(WithoutDescriptor(plain))
+        stream = io.BytesIO(plain)
+        stream.seek(7)
+        with patch.object(alignment, "EPUB_MAX_ARCHIVE_BYTES", len(plain) - 1), \
+                self.assertRaisesRegex(ValueError, "input limit"):
+            alignment.validate_epub_archive(stream)
+        self.assertEqual(7, stream.tell())
         # Python can be built without a codec. zipfile then raises a plain RuntimeError.
         raw = io.BytesIO()
         with zipfile.ZipFile(raw, "w", zipfile.ZIP_LZMA) as archive:

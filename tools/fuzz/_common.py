@@ -477,8 +477,8 @@ _RESOURCE_SITES = {
 _EXTRACT_SITES = {
     _EPUB_TEXT_IMPORT: {"extract_epub_text"},
     _PACKAGE: {"get_epub_package", "read_member", "_read_bounded_zip_member",
-               "parse_epub_xml", "resolve", "get_epub_navigation_omissions",
-               "validate_retained_member_name"},
+               "_validate_zip_member_entry", "parse_epub_xml", "resolve",
+               "get_epub_navigation_omissions", "validate_retained_member_name"},
     _TEXT_DECODE: _TEXT_DECODE_SITES | {"_refuse"},
     _MARKUP_CLEANUP: _MARKUP_CLEANUP_SITES,
     _ALIGNMENT: {"validate_epub_archive", "validate_epub_manifest_ids"},

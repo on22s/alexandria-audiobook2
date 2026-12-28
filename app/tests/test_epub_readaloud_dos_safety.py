@@ -7,6 +7,7 @@ import io
 import os
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -17,6 +18,7 @@ from unittest.mock import patch
 import zipfile
 
 import archive_utils
+import epub_package
 import epub_readaloud as er
 import norn_epub_structure
 import norn_epub_xml_safety
@@ -2301,6 +2303,162 @@ class NamespaceExpansionAndDepthTests(unittest.TestCase):
         root = er.ET.fromstring("<r><b/></r>")
         root.text = root[0].text = root[0].tail = ""
         self.assertEqual("<r><b /></r>", norn_readaloud_navigation.get_serialized_xml(root))
+        # Comments, processing instructions, QName tags/attrs, and None-tag fragments match ET.tostring.
+        rich = er.ET.Element(f"{{{html}}}html")
+        body = er.ET.SubElement(rich, f"{{{html}}}body")
+        comment = er.ET.Comment(" note & <tag> ")
+        comment.tail = "after & <"
+        body.append(comment)
+        pi = er.ET.ProcessingInstruction("target", "data")
+        pi.tail = "after-pi"
+        body.append(pi)
+        qnode = er.ET.SubElement(
+            body, er.ET.QName(html, "span"), {er.ET.QName("urn:a", "k"): er.ET.QName("urn:a", "v")}
+        )
+        qnode.text = "q"
+        frag = er.ET.Element(None)
+        frag.text = "lead"
+        frag.tail = "end"
+        er.ET.SubElement(frag, "i").text = "mid"
+        body.append(frag)
+        self.assertEqual(er.ET.tostring(rich, encoding="unicode"),
+                         norn_readaloud_navigation.get_serialized_xml(rich))
+
+    def test_export_writes_deep_ncx_opf_and_container_without_recursion_error(self):
+        # 500 nested NCX navPoints produce >1,000 nested <li><ol> elements in the generated nav.
+        depth = 500
+        open_np = "".join(
+            f'<navPoint id="p{i}"><navLabel><text>L{i}</text></navLabel><content src="ch1.xhtml"/>'
+            for i in range(depth)
+        )
+        ncx = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>'
+            + open_np + "</navPoint>" * depth + "</navMap></ncx>"
+        ).encode("utf-8")
+        opf2 = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<dc:title>T</dc:title><dc:language>en</dc:language><dc:identifier id="uid">id</dc:identifier>'
+            "</metadata><manifest>"
+            '<item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
+            '</manifest><spine toc="ncx"><itemref idref="ch1"/></spine></package>'
+        ).encode("utf-8")
+        epub2_raw = _make_epub(
+            opf_bytes=opf2,
+            extra_entries=[("OEBPS/toc.ncx", ncx, zipfile.ZIP_DEFLATED, 0)],
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(epub2_raw)) as zin, zipfile.ZipFile(buf, "w") as zout:
+            for info in zin.infolist():
+                if info.filename != "OEBPS/nav.xhtml":
+                    zout.writestr(info, zin.read(info.filename))
+        built = ParserOutputLimitTests._build(buf.getvalue())
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            written_nav = archive.read("OEBPS/nav.xhtml").decode("utf-8")
+        self.assertEqual(depth, written_nav.count("<li"))
+
+        deep_opf = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<dc:title>T</dc:title><dc:language>en</dc:language><dc:identifier id="uid">id</dc:identifier>'
+            + "<x>" * 1500 + "hi" + "</x>" * 1500
+            + "</metadata><manifest>"
+            '<item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+            '</manifest><spine><itemref idref="ch1"/></spine></package>'
+        ).encode("utf-8")
+        deep_container = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">'
+            '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>'
+            "</rootfiles>" + "<x>" * 1500 + "</x>" * 1500 + "</container>"
+        ).encode("utf-8")
+        self.assertTrue(ParserOutputLimitTests._build(_make_epub(opf_bytes=deep_opf)))
+        self.assertTrue(ParserOutputLimitTests._build(_make_epub(container_bytes=deep_container)))
+        deep_html_opf = deep_opf.replace(b'media-type="application/xhtml+xml"/>', b'media-type="text/html"/>', 1)
+        html_chapter = b"<!DOCTYPE html><html><head><title>T</title></head><body><p>Hello world.</p></body></html>"
+        self.assertIsNotNone(er._get_xhtml_book(_make_epub(opf_bytes=deep_html_opf, chapter_bytes=html_chapter)))
+
+    def test_export_of_the_deepest_markup_does_not_end_the_process(self):
+        # copy.deepcopy(element) overflowed the C stack here. No test can catch
+        # that, so each export runs in its own process.
+        code = (
+            "import sys\n"
+            "from tests.test_epub_readaloud_dos_safety import NamespaceExpansionAndDepthTests as Tests\n"
+            "print(*Tests.export_deepest_markup(sys.argv[1]))\n"
+        )
+        for case in ("package", "heading"):
+            with self.subTest(case=case):
+                child = subprocess.run(
+                    [sys.executable, "-c", code, case], cwd=Path(__file__).parent.parent,
+                    capture_output=True, text=True, timeout=300)
+                self.assertEqual((0, "290000 False"), (child.returncode, child.stdout.strip()), child.stderr[-2000:])
+
+    def test_copies_for_navigation_and_labels_leave_the_source_unchanged(self):
+        package = ('<package xmlns="u" version="3.0"><metadata><x>a</x></metadata><manifest a="1"><item id="keep" />'
+                   '<item id="drop" /></manifest>%s</package>')
+        spine = '<spine toc="drop"><itemref idref="keep" /><itemref idref="drop" /></spine>'
+        for case, kept in ((spine, spine.replace('<itemref idref="drop" />', "")), ("", "")):
+            with self.subTest(spine=bool(case)):
+                source = er.ET.fromstring(package % case)
+                before = er.ET.tostring(source)
+                expected = er.ET.fromstring((package % kept).replace('<item id="drop" />', ""))
+                written = er.ET.tostring(epub_package.get_package_without_nav(source, "{u}", {"drop"}))
+                self.assertEqual(er.ET.tostring(expected), written)
+                self.assertEqual(before, er.ET.tostring(source))
+        heading = er.ET.fromstring("<h1>A <em>big <ruby>base<rt>reading</rt></ruby> day</em> out<b>side</b></h1>")
+        before = er.ET.tostring(heading)
+        self.assertEqual("A big base day outside", norn_epub_structure._get_visible_label_text(
+            {"element": heading, "text": "unused"}, "application/xhtml+xml"))
+        self.assertEqual(before, er.ET.tostring(heading))
+
+    def test_written_package_and_container_keep_the_declaration_and_utf8_text(self):
+        with zipfile.ZipFile(io.BytesIO(_make_epub())) as archive:
+            package = archive.read("OEBPS/content.opf").replace(b"Synthetic Book", "Élan 本".encode())
+            container = archive.read("META-INF/container.xml").replace(b"</rootfiles>", "</rootfiles><x>Élan 本</x>".encode())
+        built = ParserOutputLimitTests._build(_make_epub(opf_bytes=package, container_bytes=container))
+        html_book = er._get_xhtml_book(_make_epub(
+            opf_bytes=package.replace(b'media-type="application/xhtml+xml"', b'media-type="text/html"', 1),
+            chapter_bytes=b"<!DOCTYPE html><title>T</title><p>Hello world.</p>"))
+        for case, book, name in (("export", built, "OEBPS/content.opf"), ("export", built, "META-INF/container.xml"),
+                                 ("HTML book", html_book, "OEBPS/content.opf")):
+            with self.subTest(case=case, name=name), zipfile.ZipFile(io.BytesIO(book)) as archive:
+                written = archive.read(name).decode("utf-8")
+                self.assertTrue(written.startswith("<?xml version='1.0' encoding='utf-8'?>\n<"), written[:90])
+                self.assertIn(">Élan 本</", written)
+
+    def test_serialized_fragment_escapes_text_and_keeps_the_order(self):
+        root = er.ET.Element(None)
+        root.text = "a & <"
+        for tag in ("b", None, "i"):
+            child = er.ET.SubElement(root, tag)
+            child.text, child.tail = "x & y", "z & "
+        self.assertEqual("a &amp; &lt;<b>x &amp; y</b>z &amp; x &amp; yz &amp; <i>x &amp; y</i>z &amp; ",
+                         norn_readaloud_navigation.get_serialized_xml(root))
+        self.assertEqual(er.ET.tostring(root, encoding="unicode"), norn_readaloud_navigation.get_serialized_xml(root))
+
+    @classmethod
+    def export_deepest_markup(cls, case):
+        """Export nearly 2 MiB of nested elements. Return the depth written and if the NCX was kept."""
+        deep = '<x xmlns="">' + "<x>" * 289_999 + "</x>" * 290_000
+        options = {
+            "extra_manifest": '<item id="ncx" href="t\\oc.ncx" media-type="application/x-dtbncx+xml"/>',
+            "extra_entries": [("OEBPS/t\\oc.ncx", b"<ncx/>", zipfile.ZIP_DEFLATED, 0)],
+        }
+        if case == "package":
+            with zipfile.ZipFile(io.BytesIO(_make_epub(**options))) as archive:
+                package = archive.read("OEBPS/content.opf").decode()
+            options["opf_bytes"] = package.replace("</metadata>", deep + "</metadata>").encode()
+        else:
+            options["chapter_bytes"] = (
+                cls.PAGE % f"<h1><ruby>Hello<rt>r</rt></ruby> world.<script>{deep}</script></h1>").encode()
+        with zipfile.ZipFile(io.BytesIO(ParserOutputLimitTests._build(_make_epub(**options)))) as archive:
+            written = archive.read("OEBPS/content.opf" if case == "package" else "OEBPS/ch1.xhtml")
+            return written.count(b"<x"), any(name.endswith("oc.ncx") for name in archive.namelist())
 
 
 if __name__ == "__main__":

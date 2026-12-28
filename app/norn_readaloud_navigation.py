@@ -964,8 +964,7 @@ def get_serialized_xml(root):
     """Return exactly ``ET.tostring(root, encoding="unicode")`` at any depth (#4238).
 
     ElementTree calls itself for each level, so a page with 1,000 nested
-    elements raised ``RecursionError``. ``root`` is a parsed page: it holds
-    elements only, no comments or processing instructions.
+    elements raised ``RecursionError``.
     """
     qnames, namespaces = ET._namespaces(root)
     declarations = ''.join(
@@ -978,10 +977,28 @@ def get_serialized_xml(root):
         if isinstance(node, str):
             parts.append(node)
             continue
-        tag = qnames[node.tag]
-        parts.append(f'<{tag}{declarations if node is root else ""}')
-        parts.extend(f' {qnames[key]}="{ET._escape_attrib(value)}"' for key, value in node.items())
         tail = ET._escape_cdata(node.tail) if node.tail else ''
+        raw_tag = node.tag
+        if raw_tag is ET.Comment:
+            parts.append(f'<!--{node.text}-->{tail}')
+            continue
+        if raw_tag is ET.ProcessingInstruction:
+            parts.append(f'<?{node.text}?>{tail}')
+            continue
+        tag = qnames[raw_tag.text if isinstance(raw_tag, ET.QName) else raw_tag]
+        if tag is None:
+            if node.text:
+                parts.append(ET._escape_cdata(node.text))
+            if tail:
+                pending.append(tail)
+            pending.extend(reversed(node))
+            continue
+        parts.append(f'<{tag}{declarations if node is root else ""}')
+        for key, value in node.items():
+            if isinstance(key, ET.QName):
+                key = key.text
+            escaped = qnames[value.text] if isinstance(value, ET.QName) else ET._escape_attrib(value)
+            parts.append(f' {qnames[key]}="{escaped}"')
         if node.text or len(node):
             parts.append('>' + ET._escape_cdata(node.text or ''))
             pending.append(f'</{tag}>{tail}')

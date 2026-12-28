@@ -1113,9 +1113,14 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 except ValueError as error:
                     blocker = error
 
+        def read_evidence_member(name):
+            if stat.S_ISLNK(zf.getinfo(name).external_attr >> 16):
+                raise ValueError(f"EPUB archive entry is a symbolic link: {name!r}")
+            return zf.read(name)
+
         tocs = []
         encoding_notices = []
-        evidence = EpubNavigationEvidence(zf.read, resolver, toc_manifest, opf.find(opf_ns + 'spine'),
+        evidence = EpubNavigationEvidence(read_evidence_member, resolver, toc_manifest, opf.find(opf_ns + 'spine'),
                                           on_warning=encoding_notices.append)
         toc_entries, navigation = get_epub_toc_entries(
             zf, opf, opf_ns, toc_manifest, resolver=resolver, report=report, evidence=evidence,
@@ -1154,6 +1159,8 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     continue
                 if member and member not in checked and is_safe_epub_member_name(member):
                     checked.add(member)
+                    if stat.S_ISLNK(zf.getinfo(member).external_attr >> 16):
+                        continue
                     if blocker is not None and member in reported:
                         continue
                     raw = zf.read(member)
