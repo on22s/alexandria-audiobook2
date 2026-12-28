@@ -6469,6 +6469,28 @@
     , "tests.test_deferred_failure_logging.DeferredFailureLoggingTests.test_optional_evaluation_missing_is_normal_but_corruption_is_recorded"
     , "tests.test_deferred_failure_logging.DeferredFailureLoggingTests.test_retry_persistence_and_restore_preserve_return_and_cleanup"
   ]
+  , "test_deleted_line_voice_change": [
+    "tests.test_deleted_line_voice_change.DeletedLineTests.test_a_change_of_the_last_line_never_reaches_another_line"
+    , "tests.test_deleted_line_voice_change.DeletedLineTests.test_a_change_on_another_characters_line_moves_too"
+    , "tests.test_deleted_line_voice_change.DeletedLineTests.test_a_failed_save_changes_neither_file"
+    , "tests.test_deleted_line_voice_change.DeletedLineTests.test_a_line_restored_somewhere_else_resets_the_lines_that_change_voice"
+    , "tests.test_deleted_line_voice_change.DeletedLineTests.test_a_line_without_a_change_leaves_the_voice_file_alone"
+    , "tests.test_deleted_line_voice_change.DeletedLineTests.test_a_restored_row_without_saved_points_changes_no_voice"
+    , "tests.test_deleted_line_voice_change.DeletedLineTests.test_no_other_program_saves_voices_between_the_read_and_the_write"
+    , "tests.test_deleted_line_voice_change.DeletedLineTests.test_rows_that_cannot_be_saved_never_touch_the_voice_file"
+    , "tests.test_deleted_line_voice_change.DeletedLineTests.test_the_change_of_the_next_line_wins_in_any_saved_order"
+    , "tests.test_deleted_line_voice_change.DeletedLineTests.test_the_change_starts_at_the_next_line_after_any_earlier_edit"
+    , "tests.test_deleted_line_voice_change.DeletedLineTests.test_the_editor_routes_move_the_change_and_undo_moves_it_back"
+    , "tests.test_deleted_line_voice_change.DeletedLineTests.test_the_saved_rows_need_no_second_identity_check"
+    , "tests.test_deleted_line_voice_change.DeletedLineTests.test_undo_brings_back_the_voices_and_the_audio"
+    , "tests.test_deleted_line_voice_change.EveryOtherLineKeepsItsVoiceTests.test_inserting_deleting_and_undoing_lines"
+    , "tests.test_deleted_line_voice_change.SavedPointTests.test_a_point_without_an_identity_gets_one_and_undo_restores_it_exactly"
+    , "tests.test_deleted_line_voice_change.SavedPointTests.test_a_removed_change_comes_back_beside_an_empty_saved_point"
+    , "tests.test_deleted_line_voice_change.SavedPointTests.test_a_shared_identity_is_never_written"
+    , "tests.test_deleted_line_voice_change.SavedPointTests.test_damaged_and_unrelated_entries_stay_as_they_are"
+    , "tests.test_deleted_line_voice_change.SavedPointTests.test_undo_keeps_what_the_user_changed_since"
+    , "tests.test_deleted_line_voice_change.SavedPointTests.test_undo_never_names_a_voice_version_that_is_gone"
+  ]
   , "test_delivery_clip_design": [
     "tests.test_delivery_clip_design.AvailabilityTests.test_availability_reasons"
     , "tests.test_delivery_clip_design.AvailabilityTests.test_book_token_and_version_are_checked_before_rendering"
@@ -14300,6 +14322,17 @@
   , "test_line_traits_hook": [
     "tests.test_line_traits_hook.LineTraitsHookTests.test_accepted_answer_keeps_experiment_traits_and_product_alias_fields"
     , "tests.test_line_traits_hook.LineTraitsHookTests.test_kept_answer_preserves_frozen_text_traits_and_unchecked_reason"
+  ]
+  , "test_linked_spelling_keeps_audio": [
+    "tests.test_linked_spelling_keeps_audio.LinkedSpellingTests.test_a_group_keeps_its_audio_while_the_same_voices_speak"
+    , "tests.test_linked_spelling_keeps_audio.LinkedSpellingTests.test_a_line_that_moves_into_a_linked_version_keeps_its_audio"
+    , "tests.test_linked_spelling_keeps_audio.LinkedSpellingTests.test_a_link_on_the_voices_page_keeps_every_finished_line"
+    , "tests.test_linked_spelling_keeps_audio.LinkedSpellingTests.test_a_link_to_a_name_without_a_voice_resets_the_lines"
+    , "tests.test_linked_spelling_keeps_audio.LinkedSpellingTests.test_a_link_to_another_voice_resets_the_linked_lines"
+    , "tests.test_linked_spelling_keeps_audio.LinkedSpellingTests.test_a_voice_change_on_the_linked_card_counts_from_its_line"
+    , "tests.test_linked_spelling_keeps_audio.LinkedSpellingTests.test_every_field_of_the_voice_still_counts"
+    , "tests.test_linked_spelling_keeps_audio.LinkedSpellingTests.test_only_an_external_server_hears_the_name_of_a_cloned_voice"
+    , "tests.test_linked_spelling_keeps_audio.LinkedSpellingTests.test_undo_after_a_link_brings_the_audio_back"
   ]
   , "test_linux_termination_grace": [
     "tests.test_linux_termination_grace.ClosedOwnerChannelTest.test_a_command_that_ends_at_its_limit_is_a_timeout"

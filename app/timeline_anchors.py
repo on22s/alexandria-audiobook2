@@ -9,8 +9,11 @@ copy of the voice config for reads; the persisted config is never rewritten.
 Policy for the cases the old index-only timeline could not express:
 
 * a uid that resolves in the supplied rows wins over the recorded index;
-* an unknown uid (removed anchor, regenerated chunk, anchor outside a sparse
-  batch) keeps its recorded index - legacy semantics, never a dropped point;
+* an unknown uid (regenerated chunk, anchor outside a sparse batch) keeps its
+  recorded index - legacy semantics, never a dropped point;
+* the Editor's delete moves the points of the deleted line to the next line, and
+  Undo moves them back, because the recorded index is stale after any earlier
+  insert or delete (#3921);
 * duplicate uids at different positions are ambiguous and are not resolved;
 * a malformed legacy point is left untouched, so the existing per-chunk
   validator still reports it for the affected speaker only.
@@ -281,6 +284,78 @@ def resolve_timeline_anchors(voice_config, chunks=None, uid_index=None, *, spars
             resolved[name].update(changes)
     from delivery_clips import resolve_delivery_clips
     return resolve_delivery_clips(voice_config if resolved is None else resolved, mapping)
+
+
+def _get_change_starts(points, uid_index):
+    """-> the line where each point starts, or None for a point that cannot be read."""
+    starts = []
+    for point in points:
+        try:
+            starts.append(resolve_timeline_index(point, uid_index) if isinstance(point, dict) else None)
+        except ValueError:
+            starts.append(None)
+    return starts
+
+
+def get_voices_without_line(voice_config, before, after, index):
+    """-> (voices, moves) for a book that loses the line at ``index`` of ``before``.
+
+    A change that starts at that line starts at the next line instead. If the
+    next line starts a change of its own, or there is no next line, the change
+    has no line left and is removed. ``moves`` is what Undo needs for both.
+    """
+    uid_index = build_uid_index(before)
+    uid = get_anchor_uid(after, index)
+    if build_uid_index(after).get(uid) != index:
+        uid = None  # two lines share it, so it cannot anchor a point
+    voices, moves = dict(voice_config), []
+    for name, entry in voice_config.items():
+        for key in TIMELINE_KEYS:
+            points = entry.get(key) if isinstance(entry, dict) else None
+            starts = _get_change_starts(points, uid_index) if isinstance(points, list) else []
+            if index not in starts:
+                continue
+            is_kept = index < len(after) and index + 1 not in starts
+            remaining = []
+            for ordinal, (point, start) in enumerate(zip(points, starts, strict=True)):
+                if start != index:
+                    remaining.append(point)
+                    continue
+                moved = None
+                if is_kept:
+                    moved = {**point, "from_index": index, "from_uid": uid}
+                    if uid is None:
+                        del moved["from_uid"]
+                    remaining.append(moved)
+                moves.append({"speaker": name, "timeline": key, "ordinal": ordinal, "before": point, "after": moved})
+            voices[name] = {**voices[name], key: remaining}
+    return voices, moves
+
+
+def get_voices_with_line(voice_config, moves, chunks, index):
+    """-> the voices after Undo put a line back at ``index`` of ``chunks``.
+
+    A moved change goes back to the line. If the user edited or removed it since,
+    the line gets its change back only while no other line would follow it.
+    """
+    uid_index = build_uid_index(chunks)
+    voices = dict(voice_config)
+    for move in moves:
+        name, key, point = move["speaker"], move["timeline"], move["before"]
+        entry = voices.get(name)
+        if not isinstance(entry, dict):
+            continue
+        points, versions = list(entry.get(key) or []), entry.get("versions")
+        if move["after"] is not None and move["after"] in points:
+            points[points.index(move["after"])] = point
+        elif index + 1 < len(chunks) and index + 1 not in _get_change_starts(points, uid_index):
+            continue
+        elif point.get("version_id") and not (isinstance(versions, dict) and point["version_id"] in versions):
+            continue  # the user could remove the voice version while no line used it
+        else:
+            points.insert(move["ordinal"], point)
+        voices[name] = {**entry, key: points}
+    return voices
 
 
 from loaded_module_code import save_loaded_module_code as _save_loaded_module_code
