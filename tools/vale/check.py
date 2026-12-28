@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check prose against the mechanical unslop rules with a pinned Vale.
+"""Check prose against the Unslop and Alexandria rules with a pinned Vale.
 
 This is an agent-side check, not a CI gate. Two modes:
 
@@ -10,8 +10,9 @@ This is an agent-side check, not a CI gate. Two modes:
   check.py --text <file>          a PR, issue or comment body; "-" reads stdin
 
 Exit 0: no alert. Exit 1: at least one alert, each printed as
-"<path>:<line>:<col>: <rule> (unslop <n>): <message>". Exit 2: the check could
-not run (Vale missing or the wrong version, a git error, bad arguments).
+"<path>:<line>:<col>: <rule>: <message>". Unslop rules include their number.
+Exit 2: the check could not run (Vale missing or the wrong version, a git
+error, bad arguments).
 
 An alert counts as changed when any line of its paragraph changed, so a
 phrase that wraps onto a changed line is reported (on the line it starts).
@@ -60,11 +61,14 @@ group with an empty HTML comment, so Vale never reads a "---" block as front
 matter.
 
 Vale 3.32 can move an alert to another line or drop it, so two safeguards run:
-- Each changed block is linted in a file of its own with no padding, and the
+- Unslop checks each changed block in a file of its own with no padding. The
   block's line offset is added to Vale's line number (see build_group_text).
 - For dashes, arrows and curly quotes, an independent scanner (scan_lines)
   reads the same lines, and the two results are merged. An alert only one of
   them found is still reported, marked "[scanner only]" or "[Vale only]".
+
+Alexandria checks the visible prose of a document together, so a spelling
+in one paragraph can conflict with a spelling in another (build_prose_rows).
 """
 import argparse
 import hashlib
@@ -222,9 +226,10 @@ def split_lines(text):
 
 def format_alert(path, line, column, check, message):
     match = UNSLOP_NUMBER.match(message)
-    number = match.group(1) if match else "?"
-    text = message[match.end():].lstrip(": ") if match else message
-    return f"{path}:{line}:{column}: {check} (unslop {number}): {text}"
+    if match:
+        check += f" (unslop {match.group(1)})"
+        message = message[match.end():].lstrip(": ")
+    return f"{path}:{line}:{column}: {check}: {message}"
 
 
 def _git(repo, *args):
@@ -818,7 +823,8 @@ def _split_title_lines(source, title_start, title, line_col):
     return result
 
 
-def _extract_inline(inline_token, clean_lines, shifts, is_heading=False, is_table_cell=False, row_cursor=0):
+def _extract_inline(inline_token, clean_lines, shifts, is_heading=False, is_table_cell=False, row_cursor=0,
+                    mark_urls=False):
     """Walk one markdown-it-py inline token; return (visible_by_line, code_spans, link_titles, next_cursor)."""
     start_line, end_line = inline_token.map
     source = inline_token.content
@@ -865,6 +871,9 @@ def _extract_inline(inline_token, clean_lines, shifts, is_heading=False, is_tabl
                 if child.markup == "autolink":
                     autolink_depth += 1
                     link_stack.append(("autolink", ""))
+                    if mark_urls and pos < len(line_col):
+                        line_idx, col = line_col[pos]
+                        visible.setdefault(line_idx, []).append((CODE_MARK, col))
                     gt = source.find(">", pos)
                     if gt >= 0:
                         pos = gt + 1
@@ -924,7 +933,11 @@ def _extract_inline(inline_token, clean_lines, shifts, is_heading=False, is_tabl
                     while url_idx < len(url_ranges) and c_idx >= url_ranges[url_idx][1]:
                         url_idx += 1
                     in_url = url_idx < len(url_ranges) and url_ranges[url_idx][0] <= c_idx < url_ranges[url_idx][1]
-                    if not in_url and place is not None:
+                    if in_url and mark_urls and c_idx == url_ranges[url_idx][0]:
+                        ch = CODE_MARK
+                    elif in_url:
+                        continue
+                    if place is not None:
                         line_idx, col = place
                         visible.setdefault(line_idx, []).append((ch, col))
 
@@ -932,8 +945,11 @@ def _extract_inline(inline_token, clean_lines, shifts, is_heading=False, is_tabl
     return visible, code_spans, link_titles, next_cursor
 
 
-def parse_document(lines):
+def parse_document(lines, *, mark_urls=False):
     """Parse lines once with markdown-it-py (CommonMark + GFM tables).
+
+    With mark_urls, a URL leaves a code marker so the words around it do
+    not become neighbors in the plain text.
 
     Returns a dict with:
       - lines: [(kind, paragraph_id, quoted, alert), ...] per line
@@ -1034,7 +1050,7 @@ def parse_document(lines):
                 paragraphs[idx] = current_para
             visible, spans, titles, row_cursor = _extract_inline(
                 token, clean_lines, shifts,
-                is_heading=in_heading, is_table_cell=in_table_cell, row_cursor=row_cursor,
+                is_heading=in_heading, is_table_cell=in_table_cell, row_cursor=row_cursor, mark_urls=mark_urls,
             )
             units.append(visible)
             code_spans.extend(spans)
@@ -1132,11 +1148,6 @@ def get_visible_chars(run_lines):
 def get_code_spans(run_lines):
     """Return [(text, [(row, 1-based column), ...])] for each code span in run_lines."""
     return parse_document(run_lines)["code_spans"]
-
-
-def get_link_titles(lines):
-    """Return [(1-based line, 1-based col, title_text, title_cols), ...] for inline and reference link titles."""
-    return parse_document(lines)["link_titles"]
 
 
 def _nearest(chars, position, step, beyond=()):
@@ -1334,10 +1345,56 @@ def merge_alerts(vale_alerts, scanned_alerts, lines=None, shifts=None):
     return sorted(merged)
 
 
+CONFLICT_PREFIX = re.compile(r"^ {0,3}(<{7,}|>{7,}|={7,}(?=[ \t]*$))(?=[ \t]|$)")
+
+
+def get_ignored_marker_lines(lines, parsed, shifts=None):
+    """Protect code examples, HTML, link titles and Setext headings from the raw Vale rule.
+
+    A separator under a line of prose looks like a heading underline, even
+    inside a real conflict. Check the surrounding document, since either edge
+    can be outside the block that changed.
+    """
+    shifts = shifts or [0] * len(lines)
+    ignored = {
+        row + 1 for _, places in parsed["code_spans"]
+        for row, col in places if col - shifts[row] <= 4
+    }
+    ignored.update(
+        line_number for line_number, col, _, _ in parsed["link_titles"]
+        if col - shifts[line_number - 1] <= 4
+    )
+    opening = None
+    underlines = set()
+    for number, (kind, *_) in enumerate(parsed["lines"], 1):
+        if kind in ("fence", "code", "html") or number in ignored:
+            ignored.add(number)
+            continue
+        match = CONFLICT_PREFIX.match(lines[number - 1])
+        if not match:
+            continue
+        marker = match[1]
+        if marker.startswith("<"):
+            opening = len(marker)
+            underlines.clear()
+        elif marker.startswith(">"):
+            if opening == len(marker):
+                ignored.difference_update(underlines)
+            opening = None
+        elif kind == "rule":
+            ignored.add(number)
+            if opening == len(marker):
+                underlines.add(number)
+    return ignored
+
+
 def mask_block_quotes(text):
     """Return text with block-quote lines (and their lazy continuations) blanked."""
     lines = split_lines(text)
-    reading = read_markdown(lines)
+    # Markers interrupt quoted text. A closing marker would otherwise start
+    # seven nested quotes and swallow the next paragraph. Classify the lines
+    # with a heading in each marker's place, but give Vale the source.
+    reading = read_markdown([CONFLICT_PREFIX.sub("# marker", line) for line in lines])
     return "\n".join(
         "" if quoted and not alert and kind in ("prose", "definition") else line
         for line, (kind, _, quoted, alert) in zip(lines, reading, strict=True)
@@ -1375,6 +1432,56 @@ def get_paragraph_lines(lines, changed):
     return kept
 
 
+# Skip paths, filenames, flags and numbered adapter IDs such as male-lora-01.
+# The executable is spelled ffmpeg in a command or a PATH diagnostic.
+PROSE_LITERAL = re.compile(
+    r"(?i:\b(?:https?://|www\.)\S+)|(?<![\w.-])(?:[\w.-]*[/\\][\w./\\-]*(?:[?#][\w.&=%/#+-]+)?|"
+    r"[\w-]*\.[\w.-]*\w|--[\w-]+|(?:\w+-){2,}\d+\b)|"
+    r"\bffmpeg\b(?=\s+-|[^.!?]*\bPATH\b)"
+)
+
+
+def build_prose_rows(lines, parsed, wanted):
+    """Return one plain-text row and its source positions per prose unit.
+
+    Vale keeps the first spelling it sees in a file. Put unchanged paragraphs
+    first, even for an edit at the top, then report only changed paragraphs.
+    A bar keeps repetition and phrase matches from crossing code, paths,
+    paragraphs or table cells. Soft wraps within a paragraph become spaces.
+    """
+    # The API table copies operation names from the contract. Its generated
+    # labels are not house terminology. Unslop still checks the original rows.
+    generated = range(0)
+    start = None
+    for index, (kind, *_) in enumerate(parsed["lines"]):
+        if kind == "html":
+            if lines[index] == "<!-- api-reference-start -->":
+                start = index
+            elif start is not None and lines[index] == "<!-- api-reference-end -->":
+                generated = range(start, index + 1)
+                break
+    units = list(parsed["units"])
+    for number, _, title, columns in parsed["link_titles"]:
+        units.append({number - 1: list(zip(title, columns, strict=True))})
+    rows = []
+    for unit in units:
+        chars, places = [], []
+        for index, visible in unit.items():
+            if index in generated:
+                continue
+            for char, column in visible:
+                chars.append("|" if char == CODE_MARK else char)
+                places.append((index + 1, column))
+            chars.append(" ")
+            places.append((index + 1, 1))
+        if places:
+            chars[-1] = "|"
+            text = re.sub(r"\s", " ", "".join(chars))
+            text = PROSE_LITERAL.sub(lambda m: "|" * len(m.group()), text)
+            rows.append((text, places))
+    return sorted(rows, key=lambda row: (row[1][0][0] in wanted, row[1][0]))
+
+
 def lint_documents(binary, documents, scan=True):
     """Lint {label: (text, changed line numbers or None for all)}; return alerts on changed paragraphs.
 
@@ -1385,8 +1492,10 @@ def lint_documents(binary, documents, scan=True):
     """
     by_label = {label: [] for label in documents}
     wanted_by_label = {}
+    ignored_markers = {}
     with tempfile.TemporaryDirectory(prefix="aa2-vale.") as scratch:
         owners = {}
+        prose = {}
         for label, (text, changed) in documents.items():
             lines = split_lines(text)
             if changed is None:
@@ -1394,24 +1503,40 @@ def lint_documents(binary, documents, scan=True):
             wanted = get_paragraph_lines(lines, changed)
             vale_lines, shifts = get_footnotes_as_paragraphs(lines)
             wanted_by_label[label] = (lines, wanted, shifts)
+            parsed = parse_document(lines, mark_urls=True)
+            ignored_markers[label] = get_ignored_marker_lines(vale_lines, parsed, shifts)
+            rows = build_prose_rows(lines, parsed, wanted)
+            if rows:
+                shadow = Path(scratch) / f"p{len(prose):05d}.txt"
+                shadow.write_text("\n".join(text for text, _ in rows), encoding="utf-8")
+                prose[str(shadow)] = (label, rows)
             for group in select_groups(vale_lines, set(changed)):
-                shadow = Path(scratch) / f"g{len(owners):05d}.md"
+                shadow = Path(scratch) / f"g{len(owners):05d}.block"
                 group_text, offset = build_group_text(vale_lines, group)
                 shadow.write_text(group_text, encoding="utf-8")
                 owners[str(shadow)] = (label, offset, None, None)
-            for line_number, col, title_text, title_cols in get_link_titles(lines):
+            for line_number, col, title_text, title_cols in parsed["link_titles"]:
                 if line_number not in wanted:
                     continue
-                shadow = Path(scratch) / f"g{len(owners):05d}.md"
+                shadow = Path(scratch) / f"g{len(owners):05d}.block"
                 clean_title = LONG_BACKTICKS.sub(lambda m: "C" * len(m.group()),
                                                  OTHER_LINE_BREAKS.sub(" ", title_text))
                 shadow.write_text(GROUP_GUARD + "\n" + clean_title + "\n", encoding="utf-8")
                 owners[str(shadow)] = (label, line_number - 2, col - 1, title_cols)
-        alerts = run_vale(binary, sorted(owners), scratch) if owners else []
+        alerts = run_vale(binary, sorted(owners.keys() | prose.keys()), scratch)
     for path, line, column, check, message in alerts:
+        if path in prose:
+            label, rows = prose[path]
+            actual_line, actual_col = rows[line - 1][1][column - 1]
+            if actual_line in wanted_by_label[label][1]:
+                by_label[label].append((actual_line, actual_col, check, message))
+            continue
         label, offset, col_offset, title_cols = owners[path]
         lines, wanted, shifts = wanted_by_label[label]
         actual_line = line + offset
+        if check == "Alexandria.MergeConflictMarkers" and (
+                col_offset is not None or actual_line in ignored_markers[label]):
+            continue
         if actual_line in wanted:
             if title_cols is not None and 1 <= column <= len(title_cols):
                 actual_col = title_cols[column - 1]

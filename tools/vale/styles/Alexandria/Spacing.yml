@@ -1,0 +1,20 @@
+extends: existence
+message: "Use one space between sentences."
+level: error
+nonword: true
+tokens:
+  # Question marks and exclamation marks rarely end abbreviations.
+  - '(?<=[\p{L}\d])(?<!(?:://|www\.)\S*)[?!](?= {2,}\p{L}|[A-Z][a-z]|[AI]\b)'
+  # Check extra spaces after a period, except after titles or initials.
+  - '(?<=[\p{L}\d])(?<!(?:://|www\.)\S*)(?<!\b(?i:Mr|Mrs|Ms|Dr|Prof|Jr|Sr|etc|vs|[a-z]))\.(?= {2,}\p{L})'
+  # A missing space needs a capitalized next word. Skip paths, common
+  # file extensions, dotted names, and the inside of a URL.
+  - |-
+    (?x:
+      (?<=(?<![\w./\\-])[A-Za-z][a-z]+)
+      (?<!(?:://|www\.)\S*)
+      (?<!\b(?i:Mr|Mrs|Ms|Dr|Prof|Jr|Sr|etc|vs))
+      \.
+      (?!(?:Epub|Pdf|Txt|Exe|Docx|Wav|Zip)\b)
+      (?=(?:[A-Z][a-z]+|[AI])(?:\s+(?!(?:and|or)\b)\p{L}|[!?]|\.(?!\w)|$))
+    )
