@@ -1,5 +1,6 @@
 """Durable per-UID render updates; callers hold the chunks-file lock."""
-from json_depth import JSONDepthError, SCRIPT_MAX_JSON_DEPTH, loads_bounded
+from chunk_json import decode_script_json, encode_compact_json as _get_json_bytes
+from json_depth import JSONDepthError
 import copy
 from collections import Counter
 import hashlib
@@ -66,10 +67,6 @@ def get_chunk_state_file_version(path):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def _get_json_bytes(value):
-    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
-
-
 def _decode_json(raw, what):
     """One decoder boundary: malformed or deeply nested data is a ValueError.
 
@@ -80,7 +77,7 @@ def _decode_json(raw, what):
     startup or a route.
     """
     try:
-        return loads_bounded(raw, max_depth=SCRIPT_MAX_JSON_DEPTH)
+        return decode_script_json(raw)
     except RecursionError as error:
         raise JSONDepthError(f"Chunk status {what} is too deeply nested; saved progress was preserved") from error
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
