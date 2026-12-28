@@ -1455,6 +1455,7 @@
   "error.voice.lora_references_unavailable": "无法检查 LoRA 适配器的引用情况。请检查服务器日志后重试。",
   "error.voice.persona_script_unavailable": "当前脚本不可用。请检查服务器日志后重试。",
   "error.voice.persona_description_busy": "人物设定任务正在运行。请等待其完成后，再重新保存描述。",
+  "error.voice.persona_part_needs_advanced": "分步执行人物设定需要开启高级选项，且不能同时指定选定台词或年龄组。",
   "error.voice.persona_part_needs_descriptions": "所选角色还没有已保存的声音描述。请先运行“2. 声音描述”。",
   "error.voice.persona_part_needs_personas": "所选角色还没有已保存的人物设定。请先运行“1. 人物设定”。",
   "error.voice.design.inputs_changed": "生成预览后，描述或示例文本已更改。请使用当前内容重新生成预览。",

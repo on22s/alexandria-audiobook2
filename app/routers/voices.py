@@ -1009,7 +1009,8 @@ async def generate_personas(background_tasks: BackgroundTasks, request: Generate
     await asyncio.to_thread(_require_script_speaker, request.speaker)
     if request.stage != "all" and (not (request.advanced or request.state_version)
                                    or request.ref_text is not None or request.age_group):
-        raise HTTPException(status_code=422, detail="A separate persona part needs the advanced option, without a chosen line or an age group")
+        raise AppError(422, "A separate persona part needs the advanced option, without a chosen line or an age group",
+                       key="error.voice.persona_part_needs_advanced")
     if request.design_count is not None and request.ref_text is None:
         raise HTTPException(status_code=422, detail="A design count needs a chosen line")
     if request.ref_text is not None:
@@ -1047,6 +1048,8 @@ async def generate_personas(background_tasks: BackgroundTasks, request: Generate
     persona_state = process_state["persona"]
     had_manual_flag = "accepts_manual_requests" in persona_state
     prior_manual_flag = persona_state.get("accepts_manual_requests")
+    had_stage = "stage" in persona_state
+    prior_stage = persona_state.get("stage")
     try:
         # Chosen-line design and the voices of saved descriptions skip the LLM, including any unrelated manual request.
         persona_state["accepts_manual_requests"] = request.ref_text is None and request.stage != "voices"
@@ -1062,6 +1065,10 @@ async def generate_personas(background_tasks: BackgroundTasks, request: Generate
                 persona_state["accepts_manual_requests"] = prior_manual_flag
             else:
                 persona_state.pop("accepts_manual_requests", None)
+            if had_stage:
+                persona_state["stage"] = prior_stage
+            else:
+                persona_state.pop("stage", None)
         raise
     return {"status": "started", "advanced": bool((request.advanced or request.state_version) and request.ref_text is None)}
 

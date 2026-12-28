@@ -349,8 +349,9 @@ def _refuse_split_persona_run(request):
         # The run names each character that lacks something. Only the clear case is refused here,
         # because the run can also link two of the selected spellings to one voice.
         targets = get_run_targets(script, selected, snapshot["voices"], request, state_targets)
-        if targets and len(get_targets_without_input(
-                _get_persona_steps(data_dir, snapshot), request.stage, targets)) == len(targets):
+        with translate_voice_storage_errors(book=True):
+            missing = get_targets_without_input(_get_persona_steps(data_dir, snapshot), request.stage, targets)
+        if targets and len(missing) == len(targets):
             if request.stage == "descriptions":
                 _refuse_missing_personas()
             raise AppError(409, 'No selected character has a saved voice description yet. Run "2. Voice descriptions" first.',
@@ -372,16 +373,17 @@ def get_persona_steps_view():
     with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
         snapshot = get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False)
         script = _get_voice_json_or_default(SCRIPT_PATH, [])
-    everyone = GeneratePersonasRequest(advanced=True)
-    state_targets = get_persona_state_targets(script)
-    targets = get_run_targets(script, get_selected_speakers(script, {}, everyone, state_targets), {}, everyone, state_targets)
-    steps = _get_persona_steps(data_dir, snapshot)
-    return {"book_token": get_book_snapshot_token(snapshot), "characters": [
-        {"speaker": speaker, "version_id": target["version_id"] if target else None,
-         "state": {field: target[field] for field in ("gender", "age_group", "state_number")} if target else None,
-         "traits": steps.get_traits(record), "description": record["description"], "ref_text": record["ref_text"],
-         "outdated": steps.is_outdated(record)}
-        for (speaker, target), record in zip(targets, steps.get_records(targets), strict=True) if record is not None]}
+        everyone = GeneratePersonasRequest(advanced=True)
+        state_targets = get_persona_state_targets(script)
+        targets = get_run_targets(script, get_selected_speakers(script, {}, everyone, state_targets), {}, everyone, state_targets)
+        steps = _get_persona_steps(data_dir, snapshot)
+        characters = [
+            {"speaker": speaker, "version_id": target["version_id"] if target else None,
+             "state": {field: target[field] for field in ("gender", "age_group", "state_number")} if target else None,
+             "traits": steps.get_traits(record), "description": record["description"], "ref_text": record["ref_text"],
+             "outdated": steps.is_outdated(record)}
+            for (speaker, target), record in zip(targets, steps.get_records(targets), strict=True) if record is not None]
+    return {"book_token": get_book_snapshot_token(snapshot), "characters": characters}
 
 
 def save_persona_description(request):
@@ -396,9 +398,10 @@ def save_persona_description(request):
             raise AppError(409, 'Active book changed; reload voices', key='safety.voice.book_changed')
         target = get_current_persona_state(request.speaker, request.version_id) if request.version_id else None
         steps = _get_persona_steps(data_dir, snapshot)
-        if steps.get_record(request.speaker, target) is None:
+        try:
+            steps.save_description(request.speaker, target, request.description)
+        except LookupError:
             _refuse_missing_personas()
-        steps.save_description(request.speaker, target, request.description)
 
 
 def _read_voice_json(path, *, max_depth=STATE_MAX_JSON_DEPTH):

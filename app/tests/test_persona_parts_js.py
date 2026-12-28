@@ -4,6 +4,7 @@ Node runs the real scripts of the page. Only the server, the dialogs and the
 document are stand-ins.
 """
 from html.parser import HTMLParser
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -297,6 +298,86 @@ posts.length=0;field.value='  ';assert.strictEqual(await ctx.savePersonaDescript
 assert(status().includes('A voice description cannot be empty.'));
 field.value='Mine.';answers.post=async()=>({});await ctx.startPersonaRun('voices');
 assert.deepStrictEqual(posts.map(([url])=>url),['/api/persona/steps','/api/generate_personas']);assert(!('aria-invalid' in field.attrs));
+''')
+
+    def test_book_switch_clears_stale_hidden_edits_and_drops_inflight_loads(self):
+        self.run_js(r'''
+ctx.currentBookFilename='book-a.epub';ctx.window._bookSelectionEpoch=1;
+const [field]=await openList([row('BETH','Old.')]);field.value='Unsaved from A.';
+el('persona-steps-panel').open=false;ctx.currentBookFilename='book-b.epub';ctx.window._bookSelectionEpoch=2;
+ctx.window.resetPersonaPartsBook();
+assert.deepStrictEqual(el('persona-steps-list').fields,[]);assert.strictEqual(status(),'');
+await ctx.startPersonaRun('personas');
+assert.deepStrictEqual(posts.map(([url])=>url),['/api/generate_personas']);ctx.releaseTaskStart('persona');
+
+el('persona-steps-panel').open=true;
+let resolveA;answers.steps=new Promise(resolve=>{resolveA=resolve;});
+const staleLoad=ctx.loadPersonaSteps();
+el('persona-steps-panel').open=false;ctx.currentBookFilename='book-c.epub';ctx.window._bookSelectionEpoch=3;
+ctx.window.resetPersonaPartsBook();
+resolveA({book_token:'book-B',characters:[row('STALE','From B.')]});
+await staleLoad;
+assert.deepStrictEqual(el('persona-steps-list').fields,[]);
+assert.strictEqual(el('persona-steps-list').dataset.bookToken,undefined);
+''')
+
+    def test_the_book_switch_of_the_page_empties_the_list(self):
+        self.run_js(r'''
+run(read('app-eris-book-state.js'));run("applyCurrentBookFilename('a.epub')");
+const characters=[row('BETH','Old.')],list=el('persona-steps-list');const [field]=await openList(characters);
+field.value='Mine.';ctx.setPersonaPartsStatus('About the first book.');
+run("applyCurrentBookFilename('b.epub')");
+assert.deepStrictEqual([list.fields,{...list.dataset},status()],[[],{},'']);
+await openList(characters);assert.strictEqual(list.fields[0].value,'Old.','the same list can be shown again');
+''')
+
+    def test_an_answer_for_another_book_is_dropped(self):
+        self.run_js(r'''
+el('advanced-persona-toggle').checked=true;el('persona-steps-panel').open=true;ctx.currentBookFilename='a.epub';ctx.window._bookSelectionEpoch=1;
+const changes={none(){},file(){ctx.currentBookFilename+='x';},epoch(){ctx.window._bookSelectionEpoch++;},reset(){ctx.window.resetPersonaPartsBook();}};
+for(const [name,change] of Object.entries(changes)){for(const isError of [false,true]){
+ ctx.window.resetPersonaPartsBook();let finish;
+ answers.steps=new Promise((resolve,reject)=>{finish=isError?()=>reject(Error('late')):()=>resolve({book_token:'book-1',characters:[row('BETH','Old.')]});});
+ const loading=ctx.loadPersonaSteps();change();finish();await loading;
+ assert.strictEqual(el('persona-steps-list').fields.length,name==='none'&&!isError?1:0,name);
+ assert.strictEqual(status()!=='',name==='none'&&isError,name);
+}}
+''')
+
+    def test_a_book_switch_during_a_save_starts_no_part_on_the_new_book(self):
+        # The fake server knows one active book, and refuses a text of the book before it like the real one does.
+        # A click can come before the save that the edited field itself started has finished.
+        for edits, is_saving, is_reloaded in ((1, False, False), (2, False, False), (1, True, False), (2, True, True)):
+            with self.subTest(edits=edits, is_saving=is_saving, is_reloaded=is_reloaded):
+                self.run_js(f'const edits={edits},isSaving={json.dumps(is_saving)},isReloaded={json.dumps(is_reloaded)};' + r'''
+let active='book-1';const gates=[];
+answers.post=async(url,body)=>{if(url!=='/api/persona/steps'){return {};}
+ const isRefused=body.book_token!==active;await new Promise(done=>gates.push(done));if(isRefused){throw refusal(409,'The open book changed.');}return {};};
+const fields=await openList([row('BETH','Old.'),row('CARL','Old.')]);fields.slice(0,edits).forEach(field=>{field.value='Mine.';});
+const saving=isSaving?ctx.savePersonaDescriptions():null,starting=ctx.startPersonaRun('personas');await new Promise(setImmediate);
+active='book-2';ctx.window.resetPersonaPartsBook();
+if(isReloaded){answers.steps={book_token:'book-2',characters:[row('DORA','Other.')]};await ctx.loadPersonaSteps();el('persona-steps-list').fields[0].value='Of book 2.';}
+for(let turn=0;turn<5;turn++){gates.shift()?.();await new Promise(setImmediate);}
+await starting;await saving;
+assert.deepStrictEqual(posts.map(([url,body])=>[url,body.speaker,body.book_token]),[['/api/persona/steps','BETH','book-1']]);
+assert.strictEqual(status(),'','no message about the other book');assert(areDisabled(false));
+if(isReloaded){assert(el('persona-steps-list').dataset.content,'the list of the new book stays as it was loaded');}
+''')
+
+    def test_a_refused_save_of_the_book_before_says_nothing_about_the_new_book(self):
+        self.run_js(r'''
+const [field]=await openList([row('BETH','Old.')]);field.value='Mine.';
+answers.post=async()=>{ctx.window.resetPersonaPartsBook();throw refusal(409,'The open book changed.');};
+assert.strictEqual(await ctx.savePersonaDescriptions(),false);assert.strictEqual(status(),'');
+''')
+
+    def test_saved_edit_invalidates_content_cache_for_later_refreshes(self):
+        self.run_js(r'''
+const [field]=await openList([row('BETH','Old.')]);field.value='Edited.';
+assert.strictEqual(await ctx.savePersonaDescriptions(),true);
+answers.steps={book_token:'book-1',characters:[row('BETH','Old.')]};
+await ctx.loadPersonaSteps();
+assert.strictEqual(el('persona-steps-list').fields[0].value,'Old.');
 ''')
 
 

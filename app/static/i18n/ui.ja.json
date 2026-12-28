@@ -1420,6 +1420,7 @@
   "error.voice.lora_references_unavailable": "LoRA アダプターの使用状況を確認できませんでした。サーバーログを確認してから、もう一度お試しください。",
   "error.voice.persona_script_unavailable": "現在の台本を利用できません。サーバーログを確認してから、もう一度お試しください。",
   "error.voice.persona_description_busy": "ペルソナのタスクを実行中です。終了してから、説明をもう一度保存してください。",
+  "error.voice.persona_part_needs_advanced": "ペルソナの分割実行には詳細オプションが必要で、選択したセリフや年齢グループとは併用できません。",
   "error.voice.persona_part_needs_descriptions": "選択中の登場人物には、保存済みの声の説明がまだありません。先に「2. 声の説明」を実行してください。",
   "error.voice.persona_part_needs_personas": "選択中の登場人物には、保存済みのペルソナがまだありません。先に「1. ペルソナ」を実行してください。",
   "error.voice.design.inputs_changed": "プレビューの作成後に説明またはサンプルテキストが変更されました。現在の内容でプレビューを作成してください。",

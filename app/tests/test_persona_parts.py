@@ -402,6 +402,65 @@ class FailureTests(PersonaPartsCase):
         self.assertEqual((1, own), (code, book.get_voices()['BETH']))
         self.assertEqual('clone', book.get_voices()['CARL']['type'])
 
+    def test_part_3_skips_a_damaged_voice_card_and_keeps_the_other_voices(self):
+        book = self.get_book_after('personas', 'descriptions', voices={'CARL': 'damaged'})
+        code, log = book.run('voices')
+        self.assertEqual(1, code)
+        self.assertIn('Skipping damaged voice entry for CARL: expected object, got str', log)
+        self.assertEqual('damaged', book.get_voices()['CARL'])
+        self.assertEqual('clone', book.get_voices()['BETH']['type'])
+
+    def get_changing_answer(self, book, change, answer):
+        """`answer`, which first changes what is saved for CARL, the last character of the run."""
+        def change_first(*args, **options):
+            characters = book.get_saved_steps()
+            if 'CARL' in characters:
+                change(characters)
+                book.get_steps_path().write_text(json.dumps({'version': 1, 'characters': characters}), encoding='utf-8')
+            return answer(*args, **options)
+        return change_first
+
+    def test_a_result_that_disappears_during_a_run_fails_only_its_character(self):
+        def drop_record(characters):
+            del characters['CARL']
+        def drop_text(characters):
+            characters['CARL']['']['description'] = ''
+        for stage, change, message in (
+                ('descriptions', drop_record, 'Voice description failed for CARL: missing saved persona'),
+                ('voices', drop_record, 'Voice generation failed for CARL: missing saved voice description'),
+                ('voices', drop_text, 'Voice generation failed for CARL: missing saved voice description')):
+            with self.subTest(stage=stage, change=change.__name__):
+                book = self.get_book_after(*{'descriptions': ['personas'], 'voices': ['personas', 'descriptions']}[stage],
+                                           name=f'{stage} {change.__name__}')
+                option, answer = {'descriptions': ('compile_text', book._compile), 'voices': ('design', book._design)}[stage]
+                code, log = book.run(stage, **{option: self.get_changing_answer(book, change, answer)})
+                self.assertEqual(1, code)
+                self.assertIn(message, log)
+                self.assertEqual(4, len(book.compile_calls if stage == 'descriptions' else book.voice_calls))
+
+    def get_failing_save(self, save, error):
+        """`save`, which fails for BETH, or for the batch that BETH is in."""
+        def fail_beth(*args, **options):
+            if 'BETH' in args or ['NARRATOR', 'BETH', 'CARL'] in args:
+                raise error
+            return save(*args, **options)
+        return fail_beth
+
+    def test_an_error_of_one_character_is_reported_and_does_not_end_the_part(self):
+        for stage, owner, name, message in (
+                ('personas', PersonaSteps, 'save_personas', 'Personas failed for NARRATOR, BETH, CARL: '),
+                ('descriptions', PersonaSteps, 'save_description', 'Voice description failed for BETH: '),
+                ('voices', elinalise_advanced_personas, 'save_persona_voice', 'Unhandled error for BETH: ')):
+            book = self.get_book_after(*{'personas': [], 'descriptions': ['personas'], 'voices': ['personas', 'descriptions']}[stage],
+                                       name=stage)
+            for error in (OSError('fixture'), KeyError('fixture'), ValueError('fixture'), RuntimeError('fixture')):
+                fail_beth = self.get_failing_save(getattr(owner, name), error)
+                with self.subTest(stage=stage, error=error), patch.object(owner, name, fail_beth):
+                    code, log = book.run(stage)
+                    self.assertEqual(1, code)
+                    self.assertIn(message + type(error).__name__, log)
+                    self.assertIn('BETH', log.strip().splitlines()[-1], 'the last line names what failed')
+
     def test_a_damaged_file_of_saved_parts_counts_as_nothing_saved_and_can_be_replaced(self):
         book = self.get_book_after('personas', 'descriptions')
         good = json.loads(book.get_steps_path().read_text())

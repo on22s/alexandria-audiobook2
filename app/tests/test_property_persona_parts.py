@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from hypothesis import given, strategies as st
+from hypothesis import example, given, strategies as st
 
 from elinalise_persona_parts import (
     PersonaSteps,
@@ -31,6 +31,26 @@ STEPS = st.lists(st.tuples(st.sampled_from(["persona", "description", "edit"]), 
 
 
 class PersonaStepsPropertyTests(unittest.TestCase):
+    @example([
+        ("persona", ("BETH", None), ""),
+        ("description", ("BETH", None), "Warm."),
+        ("edit", ("BETH", None), "Bright."),
+        ("persona", ("BETH", None), ""),
+    ])
+    @example([
+        ("persona", ("BETH", STATES[0]), ""),
+        ("description", ("BETH", STATES[0]), "Young."),
+        ("edit", ("BETH", STATES[0]), "Older."),
+        ("persona", ("BETH", STATES[0]), ""),
+    ])
+    @example([
+        ("persona", ("BETH", None), ""),
+        ("persona", ("Beth", None), ""),
+        ("persona", ("..", None), ""),
+        ("persona", ("a/b", None), ""),
+        ("description", ("..", None), "Dots."),
+        ("edit", ("..", None), "Edited dots."),
+    ])
     @given(STEPS)
     def test_every_target_keeps_exactly_its_last_results(self, actions):
         # Every save waits for the disk. This test reads the file back at once, so it needs no such wait.

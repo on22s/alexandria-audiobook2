@@ -66,8 +66,15 @@ class PersonaSteps:
         if not isinstance(record, dict) or record.get("persona_state") != state_target:
             return None
         ref = record.get("persona_ref")
-        path = os.path.join(self.root, ref) if isinstance(ref, str) else ""
-        if not path or not is_path_inside(path, self.dir) or not isinstance(safe_load_json(path), dict):
+        if not isinstance(ref, str) or not ref:
+            return None
+        path = os.path.join(self.root, ref)
+        try:
+            if (not is_path_inside(path, self.dir)
+                    or os.path.realpath(path) == os.path.realpath(self.path)
+                    or not isinstance(safe_load_json(path), dict)):
+                return None
+        except ValueError:  # no file can have this name: it holds a NUL byte or half a surrogate pair
             return None
         return {**record, **{field: record[field] if isinstance(record.get(field), str) else ""
                              for field in ("description", "ref_text")}}
@@ -105,7 +112,10 @@ class PersonaSteps:
     def save_description(self, speaker, state_target, description, ref_text=None):
         """Save the text of a voice beside its persona. Without `ref_text` the voice keeps the line that it speaks."""
         def replace(_speaker, records):
-            record = records[_get_record_key(state_target)]
+            key = _get_record_key(state_target)
+            if self._get_valid_record(records, state_target) is None:
+                raise KeyError(key)
+            record = records[key]
             record["description"] = description
             if ref_text is not None:
                 record["ref_text"] = ref_text
@@ -195,7 +205,7 @@ def _make_personas(script, targets, samples, steps, client, model_name, root, ar
                 ensure_character_ref_lines(ref_dir, speaker, lines, get_compile_options(args)["context_lines"])
             steps.save_personas(speakers, state_target, ref_dir)
             print(f"Personas saved: {get_short_list(labels)}")
-        except Exception as error:
+        except (OSError, LookupError, ValueError, RuntimeError, RecursionError) as error:
             print(f"Personas failed for {get_short_list(labels)}: {_get_error_name(error)}")
             failures.extend(labels)
     return failures
@@ -210,6 +220,10 @@ def _write_descriptions(script, targets, samples, steps, client, model_name, arg
         print(f"Voice description {number}/{len(targets)}: {label}")
         try:
             record = steps.get_record(speaker, state_target)
+            if record is None:
+                print(f"Voice description failed for {label}: missing saved persona")
+                failures.append(label)
+                continue
             if steps.is_outdated(record):
                 print(f'The script changed after the persona of {label} was made. Run "1. Personas" to read it again.')
             entries, lines, prompt = script, samples, advanced_prompt
@@ -225,7 +239,7 @@ def _write_descriptions(script, targets, samples, steps, client, model_name, arg
                 continue
             steps.save_description(speaker, state_target, description, ref_text)
             print(f"Voice description saved for {label}")
-        except Exception as error:
+        except (OSError, LookupError, ValueError, RuntimeError, RecursionError) as error:
             print(f"Voice description failed for {label}: {_get_error_name(error)}")
             failures.append(label)
     return failures

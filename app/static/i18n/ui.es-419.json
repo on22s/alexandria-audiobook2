@@ -1420,6 +1420,7 @@
   "error.voice.lora_references_unavailable": "No se pudo comprobar si el adaptador LoRA está en uso. Revisa el registro del servidor y vuelve a intentarlo.",
   "error.voice.persona_script_unavailable": "El guion activo no está disponible. Revisa el registro del servidor y vuelve a intentarlo.",
   "error.voice.persona_description_busy": "Hay una tarea de personas en curso. Espera a que termine y vuelve a guardar la descripción.",
+  "error.voice.persona_part_needs_advanced": "Una parte de personas por separado requiere la opción Avanzado, sin una línea elegida ni un grupo de edad.",
   "error.voice.persona_part_needs_descriptions": "Ningún personaje seleccionado tiene todavía una descripción de voz guardada. Ejecuta primero \"2. Descripciones de voz\".",
   "error.voice.persona_part_needs_personas": "Ningún personaje seleccionado tiene todavía una persona guardada. Ejecuta primero \"1. Personas de los personajes\".",
   "error.voice.design.inputs_changed": "La descripción o el texto de muestra cambió desde la vista previa. Genera una vista previa que coincida.",

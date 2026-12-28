@@ -850,17 +850,26 @@ def _generate_saved_voices(selected_speakers, samples, voice_config, engine, roo
     for speaker in selected_speakers:
         try:
             record = steps.get_record(speaker, state_target)
+            if record is None or not record["description"]:
+                print(f"Voice generation failed for {speaker}: missing saved voice description")
+                failures.append(speaker)
+                continue
+            existing = voice_config.get(speaker, {})
+            if not isinstance(existing, dict):
+                print(f"Skipping damaged voice entry for {speaker}: expected object, got {type(existing).__name__}")
+                failures.append(speaker)
+                continue
             print(f"Generating the voice of {speaker} from the saved description")
             ref_text = record["ref_text"] or get_script_design_text(
                 speaker, samples, get_compile_options(args)["design_text_range"])
             # A failed voice leaves the card as it was, so the character still counts as one without a voice.
-            trial = {**voice_config, speaker: copy.deepcopy(voice_config.get(speaker, {}))}
+            trial = {**voice_config, speaker: copy.deepcopy(existing)}
             if save_persona_voice(engine, trial, root, steps.get_ref_dir(record), speaker,
                                   record["description"], ref_text, book_id):
                 voice_config[speaker] = trial[speaker]
             else:
                 failures.append(speaker)
-        except Exception as error:
+        except (OSError, LookupError, ValueError, RuntimeError, RecursionError) as error:
             print(f"Unhandled error for {speaker}: {type(error).__name__}")
             failures.append(speaker)
     return failures

@@ -31,15 +31,32 @@ function getChangedDescriptionFields() {
         .filter(field => field.value.trim() !== field.dataset.saved);
 }
 
+window.resetPersonaPartsBook = function resetPersonaPartsBook() {
+    personaStepsRequest++;
+    const list = document.getElementById('persona-steps-list');
+    if (list) {
+        list.innerHTML = '';
+        delete list.dataset.bookToken;
+        delete list.dataset.content;
+    }
+    const status = document.getElementById('persona-parts-status');
+    if (status) { status.textContent = ''; }
+};
+
 async function loadPersonaSteps() {
     const advanced = document.getElementById('advanced-persona-toggle');
     if (!advanced.checked || !document.getElementById('persona-steps-panel').open) { return; }
     const request = ++personaStepsRequest;
+    const book = typeof currentBookFilename === 'undefined' ? '' : currentBookFilename;
+    const epoch = window._bookSelectionEpoch;
+    const isCurrent = () => request === personaStepsRequest
+        && (typeof currentBookFilename === 'undefined' || book === currentBookFilename)
+        && epoch === window._bookSelectionEpoch;
     try {
         const saved = await API.get('/api/persona/steps');
-        if (request === personaStepsRequest) { renderPersonaSteps(saved); }
+        if (isCurrent()) { renderPersonaSteps(saved); }
     } catch (e) {
-        if (request === personaStepsRequest) {
+        if (isCurrent()) {
             setPersonaPartsStatus(getActionErrorMessage(t('voices.persona-parts.load-failed', 'Could not load the saved personas'), e, t('voices.persona-parts.load-failed-recovery', 'Close this list and open it again.')));
         }
     }
@@ -84,28 +101,35 @@ function renderPersonaSteps(saved) {
     list.dataset.content = content;
 }
 
-// Save every changed description, one after another. -> false when one of them is not saved.
+// Save every changed description, one after another. -> false when one of them is not saved, or when the
+// book changed since the call. A part that waits for this save must not start on the other book.
 function savePersonaDescriptions() {
+    const list = document.getElementById('persona-steps-list');
+    const bookToken = list.dataset.bookToken;
+    const isCurrent = () => list.dataset.bookToken === bookToken;
     personaDescriptionSave = personaDescriptionSave.then(async () => {
-        const list = document.getElementById('persona-steps-list');
         let isComplete = true;
         for (const field of getChangedDescriptionFields()) {
+            if (!isCurrent()) { break; }
             const description = field.value.trim();
             try {
                 if (!description) { throw new Error(t('voices.persona-parts.description-empty', 'A voice description cannot be empty.')); }
                 await API.post('/api/persona/steps', {speaker: field.dataset.speaker,
-                    version_id: field.dataset.version || null, book_token: list.dataset.bookToken, description});
+                    version_id: field.dataset.version || null, book_token: bookToken, description});
+                if (!isCurrent()) { break; }
                 field.dataset.saved = description;
+                delete list.dataset.content;
                 field.removeAttribute('aria-invalid');
                 setPersonaPartsStatus(t('voices.persona-parts.description-saved', 'Voice description saved for {speaker}.', {speaker: field.dataset.speaker}));
             } catch (e) {
+                if (!isCurrent()) { break; }
                 isComplete = false;
                 field.setAttribute('aria-invalid', 'true');
                 setPersonaPartsStatus(getActionErrorMessage(t('voices.persona-parts.save-failed', 'The voice description for {speaker} is not saved', {speaker: field.dataset.speaker}), e, t('voices.persona-parts.save-failed-recovery', 'Your text is still in the field. Correct it, or copy it and reload Voices.')));
                 break;
             }
         }
-        return isComplete;
+        return isComplete && isCurrent();
     });
     return personaDescriptionSave;
 }

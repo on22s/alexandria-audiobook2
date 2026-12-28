@@ -16,8 +16,11 @@ from fastapi.testclient import TestClient
 import app as app_module
 from book_state_transaction import get_book_snapshot, get_book_snapshot_token
 import core
-from elinalise_persona_parts import PERSONA_STAGES
+import elinalise_persona_parts
+from elinalise_persona_parts import PERSONA_STAGES, PersonaSteps
+from perugius_http_errors import AppError, handle_app_error
 from routers import voices
+import rudeus_voice_common
 from speaker_traits import get_persona_state_targets
 from tests.persona_parts_fixture import PersonaBook
 from tests.refactor_patch_helpers import patch_family
@@ -49,6 +52,7 @@ class PersonaPartRouteTests(unittest.TestCase):
             application = FastAPI()
             application.add_exception_handler(
                 RequestValidationError, app_module.app.exception_handlers[RequestValidationError])
+            application.add_exception_handler(AppError, handle_app_error)
             application.include_router(voices.router)
             try:
                 with TestClient(application) as client:
@@ -104,6 +108,7 @@ class PersonaPartRouteTests(unittest.TestCase):
                     self.assertEqual((422, None), (response.status_code, command), response.text)
                     if body['stage'] in PERSONA_STAGES:
                         self.assertIn('A separate persona part needs the advanced option', response.json()['detail'])
+                        self.assertEqual('error.voice.persona_part_needs_advanced', response.json()['message_key'])
             self.assertNotIn('stage', state)
             self.assertFalse(state['running'])
 
@@ -117,6 +122,7 @@ class PersonaPartRouteTests(unittest.TestCase):
                         response, command = self.start(client, advanced=True, stage=stage)
                         self.assertEqual((409, None), (response.status_code, command), response.text)
                         self.assertIn(needs[stage][1], response.json()['detail'])
+                        self.assertEqual(needs[stage][0], response.json()['message_key'])
                         self.assertEqual({}, core._task_claims)
                         self.assertFalse(state['running'])
                 response, command = self.start(client, advanced=True, stage='personas')
@@ -217,6 +223,90 @@ class PersonaPartRouteTests(unittest.TestCase):
             self.assertEqual(200, response.status_code, response.text)
             self.assertTrue(run.called)
             self.assertEqual('all', state['stage'])
+
+    def test_deep_json_and_unsafe_refs_in_steps_file_never_return_500(self):
+        with self.get_client('personas', 'descriptions') as (client, book, _state):
+            token = client.get('/api/persona/steps').json()['book_token']
+            deep = '{"characters": ' + '[' * 5000 + ']' * 5000 + '}'
+            book.get_steps_path().write_text(deep, encoding='utf-8')
+            self.assertEqual(409, client.get('/api/persona/steps').status_code)
+            self.assertEqual(409, client.post('/api/persona/steps', json={
+                'speaker': 'BETH', 'book_token': token, 'description': 'Calm.'}).status_code)
+            for stage in ('descriptions', 'voices'):
+                response, command = self.start(client, advanced=True, stage=stage)
+                self.assertEqual((409, None), (response.status_code, command))
+            self.assertEqual(deep, book.get_steps_path().read_text(encoding='utf-8'))
+
+            rel_self = book.get_steps_path().relative_to(book.root).as_posix()
+            for bad_ref in ('a\x00b', 'a\ud800b', rel_self):
+                book.get_steps_path().write_text(json.dumps({
+                    'version': 1,
+                    'characters': {'BETH': {'': {'persona_ref': bad_ref, 'persona_state': None, 'script_sha256': 'x'}}},
+                }), encoding='utf-8')
+                listed = client.get('/api/persona/steps')
+                self.assertEqual((200, []), (listed.status_code, listed.json()['characters']))
+                self.assertEqual(409, client.post('/api/persona/steps', json={
+                    'speaker': 'BETH', 'book_token': token, 'description': 'Calm.'}).status_code)
+                response, command = self.start(client, advanced=True, stage='descriptions')
+                self.assertEqual((409, None), (response.status_code, command))
+
+    def test_save_description_revalidates_inside_the_file_lock(self):
+        with self.get_client('personas') as (client, book, _state):
+            token = client.get('/api/persona/steps').json()['book_token']
+            book.get_steps_path().write_text(json.dumps({'version': 1, 'characters': {'BETH': {'': 5}}}), encoding='utf-8')
+            response = client.post('/api/persona/steps', json={
+                'speaker': 'BETH', 'book_token': token, 'description': 'Calm.'})
+            self.assertEqual(409, response.status_code)
+            self.assertIn('saved persona', response.json()['detail'])
+
+    def test_a_record_that_changes_just_before_the_lock_is_not_written(self):
+        with self.get_client('personas') as (client, book, _state):
+            token = client.get('/api/persona/steps').json()['book_token']
+            saved, characters = book.get_steps_path().read_text(encoding='utf-8'), book.get_saved_steps()
+            lock = elinalise_persona_parts.file_lock
+            @contextmanager
+            def change_then_lock(path):
+                book.get_steps_path().write_text(changed, encoding='utf-8')
+                with lock(path):
+                    yield
+            for name, records in (('gone', {}), ('damaged', {'': 5}),
+                                  ('of a state', {'': {**characters['BETH'][''], 'persona_state': {'version_id': 'other'}}})):
+                changed = json.dumps({'version': 1, 'characters': {**characters, 'BETH': records}})
+                book.get_steps_path().write_text(saved, encoding='utf-8')
+                with self.subTest(name), patch.object(elinalise_persona_parts, 'file_lock', change_then_lock):
+                    response = client.post('/api/persona/steps', json={
+                        'speaker': 'BETH', 'book_token': token, 'description': 'Calm.'})
+                    self.assertEqual((409, 'error.voice.persona_part_needs_personas'),
+                                     (response.status_code, response.json()['message_key']))
+                    self.assertEqual(changed, book.get_steps_path().read_text(encoding='utf-8'))
+
+    def test_the_list_is_read_while_the_book_is_locked(self):
+        with self.get_client('personas') as (client, _book, _state):
+            lock, get_traits, held, seen = rudeus_voice_common.ensure_book_state, PersonaSteps.get_traits, [], []
+            @contextmanager
+            def note_lock(*args, **options):
+                with lock(*args, **options) as value:
+                    held.append(True)
+                    yield value
+                held.clear()
+            def note_read(steps, record):
+                seen.append(bool(held))
+                return get_traits(steps, record)
+            with patch.object(rudeus_voice_common, 'ensure_book_state', note_lock), \
+                    patch.object(PersonaSteps, 'get_traits', note_read):
+                self.assertEqual(200, client.get('/api/persona/steps').status_code)
+            self.assertEqual([True] * 5, seen)
+
+    def test_stage_rolls_back_when_engine_unload_raises(self):
+        for before in ({}, {'stage': 'all'}):
+            with self.subTest(before), self.get_client('personas') as (client, _book, state):
+                state.update(before)
+                voices.project_manager.engine = object()
+                with patch.object(voices.gc, 'collect', side_effect=RuntimeError('unload failed')):
+                    with self.assertRaises(RuntimeError):
+                        client.post('/api/generate_personas', json={'advanced': True, 'stage': 'descriptions'})
+                self.assertEqual(before, {key: state[key] for key in ('stage',) if key in state})
+                self.assertEqual({}, core._task_claims)
 
 
 if __name__ == '__main__':

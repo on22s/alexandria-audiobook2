@@ -1890,6 +1890,7 @@
   "error.voice.nesting_limit": "Saving the voice for \"{character}\" would exceed the JSON nesting limit of {limit} levels.",
   "error.voice.person_voices_differ": "Names that differ only by capital letters or accents are one person, but these do not have the same saved voice: {people}. On the Voices tab, keep one spelling and set its \"Alias of\" to None. On the others, set \"Alias of\" to that spelling and clear their saved voice changes. Or choose the same voice for every spelling, set \"Alias of\" to None, and clear all their saved voice changes. Then try again.",
   "error.voice.persona_description_busy": "A persona task is running. Wait until it has finished, then save the description again.",
+  "error.voice.persona_part_needs_advanced": "A separate persona part needs the advanced option, without a chosen line or an age group",
   "error.voice.persona_part_needs_descriptions": "No selected character has a saved voice description yet. Run \"2. Voice descriptions\" first.",
   "error.voice.persona_part_needs_personas": "No selected character has a saved persona yet. Run \"1. Personas\" first.",
   "error.voice.persona_script_unavailable": "The active script is unavailable. Check the server log and try again.",
