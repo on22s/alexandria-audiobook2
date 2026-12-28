@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import importlib.util
 import json
+import logging
 import os
 from pathlib import Path
 import struct
@@ -58,7 +59,22 @@ class PreparerRF64ScratchTests(unittest.TestCase):
     def setUpClass(cls):
         cls.preparer = _load_script("rf64_preparer", "alexandria_preparer_rocm_compatible.py")
         cls.manifest_mod = _load_script("rf64_manifest", "alexandria_run_manifest.py")
-        cls.batch_proc = _load_script("rf64_batch_proc", "alexandria_batch_processor.py")
+        # The batch script appends to sys.path and installs two handlers on every load.
+        logger = logging.getLogger("alexandria_batch")
+        level = logger.level
+        with patch.object(sys, "path", sys.path.copy()), patch.object(logger, "handlers", []):
+            try:
+                cls.batch_proc = _load_script("rf64_batch_proc", "alexandria_batch_processor.py")
+            finally:
+                logger.setLevel(level)
+                for handler in logger.handlers:
+                    handler.close()
+
+    def test_batch_import_releases_its_log_handlers(self):
+        batch = self.batch_proc
+        self.assertNotIn(batch.fh, batch.logger.handlers)
+        self.assertNotIn(batch.ch, batch.logger.handlers)
+        self.assertIsNone(batch.fh.stream)
 
     def test_threshold_decision_and_byte_identity_under_limit(self):
         p = self.preparer
