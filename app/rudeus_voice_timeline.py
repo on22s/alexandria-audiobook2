@@ -24,7 +24,10 @@ from rudeus_voice_common import _get_lora_adapter_id, _require_versions_dict
 
 
 def _get_version_timeline_revision(entry):
-    return get_snapshot_digest(entry.get("version_timeline", []))
+    points = entry.get("version_timeline", [])
+    if _is_damaged_timeline(entry, "style_timeline"):
+        points = [points, entry["style_timeline"]]  # Clear removes both
+    return get_snapshot_digest(points)
 
 
 def _require_version_timeline_capacity(points, stored, *, new=0):
@@ -70,7 +73,7 @@ def _refuse_new_null_timeline_point():
                    key='error.voice.timeline_point_object')
 
 
-def _get_stored_timeline(entry, key):
+def _get_stored_timeline(speaker, entry, key):
     """Admit an editable timeline without discarding malformed legacy history."""
     points = entry.get(key)
     if points is None:
@@ -87,9 +90,32 @@ def _get_stored_timeline(entry, key):
                 raise ValueError
             get_style_timeline_index(point)
     except ValueError as exc:
-        raise AppError(409, 'The saved timeline is malformed. Restore the voice configuration before editing.',
-                       key='error.voice.timeline_malformed') from exc
+        _refuse_damaged_timeline(speaker, exc)
     return points
+
+
+def _refuse_damaged_timeline(speaker, cause):
+    raise AppError(409, f'The saved voice changes of "{speaker}" are damaged. Undo any unsaved edits of this '
+                        "character. Then open Voice changes on its card and press Clear, or restore "
+                        "voice_config.json from a backup.",
+                   key="error.voice.timeline_malformed", values={"character": speaker}) from cause
+
+
+def _is_damaged_timeline(entry, key):
+    """Whether a saved card holds a timeline that no edit can read."""
+    try:
+        _get_stored_timeline("", entry, key)
+    except AppError:
+        return True
+    return False
+
+
+def _require_editable_timelines(voices):
+    """Refuse an edit that needs a damaged timeline, and name its character (#3949)."""
+    for speaker, entry in voices.items():
+        if isinstance(entry, dict):
+            for key in TIMELINE_KEYS:
+                _get_stored_timeline(speaker, entry, key)
 
 
 def _validate_timeline_voice_document(data):
@@ -99,7 +125,8 @@ def _validate_timeline_voice_document(data):
         _refuse_invalid_timeline_voice_document(exc)
 
 
-def _validate_editable_timeline_document(data, *, skip_version_timeline_for=None):
+def _validate_editable_timeline_document(data):
+    """Validate what every timeline edit reads. `_require_editable_timelines` checks the timelines."""
     _validate_timeline_voice_document(data)
     for name, entry in data.items():
         versions = _require_versions_dict(name, entry)
@@ -108,18 +135,19 @@ def _validate_editable_timeline_document(data, *, skip_version_timeline_for=None
             for version_id, version in versions.items():
                 if isinstance(version, dict):
                     _get_lora_adapter_id(get_voice_config_for_version(entry, version_id), status_code=400)
-            for key in TIMELINE_KEYS:
-                if key == "version_timeline" and name == skip_version_timeline_for:
-                    continue
-                _get_stored_timeline(entry, key)
 
 
-def _is_damaged_version_timeline(entry):
-    """Whether a speaker entry holds a version_timeline that fails replay validation."""
-    if not isinstance(entry, dict) or "version_timeline" not in entry:
+def _validate_voice_changes(speaker, entry):
+    """Refuse a card whose saved voice changes only Clear or a backup can repair."""
+    _get_replayable_version_timeline(speaker, entry)
+    _get_stored_timeline(speaker, entry, "style_timeline")
+
+
+def _has_damaged_voice_changes(entry):
+    if not isinstance(entry, dict):
         return False
     try:
-        _get_replayable_version_timeline(entry)
+        _validate_voice_changes("", entry)
     except AppError:
         return True
     return False
@@ -132,8 +160,8 @@ def _get_timeline_voice_entry(data, speaker):
     return entry
 
 
-def _get_replayable_version_timeline(entry):
-    stored = _get_stored_timeline(entry, "version_timeline")
+def _get_replayable_version_timeline(speaker, entry):
+    stored = _get_stored_timeline(speaker, entry, "version_timeline")
     try:
         for point in stored:
             if point is not None:

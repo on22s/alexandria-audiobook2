@@ -429,10 +429,15 @@
             // Saved changes outlive the detected states when the script changes, and
             // this panel is the only place to clear them (#3413).
             const states = voice.traits?.states || [];
-            const savedChanges = Array.isArray(config.version_timeline) ? config.version_timeline : [];
-            const changeCount = states.length > 1 ? states.length - 1 : savedChanges.length;
+            const savedChanges = config.version_timeline ?? [];
+            // A damaged value has nothing to count, but only this panel can clear it (#3950).
+            const damagedChanges = !voice.version_id && (!Array.isArray(savedChanges) || window.hasDamagedVoiceTimelines?.(config));
+            const changeCount = states.length > 1 ? states.length - 1
+                : Math.max(Array.isArray(savedChanges) ? savedChanges.length : 0, damagedChanges ? 1 : 0);
             const label = voice.display_name || voice.name;
             const voiceType = config.type || 'custom';
+            const unknownType = typeof voiceType !== 'string' ? JSON.stringify(voiceType)
+                : /^(?:custom|builtin_lora|clone|lora|design|ensemble)$/.test(voiceType) ? null : voiceType;
             const reference = getLibraryVoiceReference(config.ref_audio);
             const customVoices = config.voice && !AVAILABLE_VOICES.includes(config.voice)
                 ? [config.voice, ...AVAILABLE_VOICES] : AVAILABLE_VOICES;
@@ -511,6 +516,7 @@
                                         <label class="form-check-label" for="voice-type-${index}-ensemble">${uiMessageMarkup('voice.card.type.ensemble', 'Character ensemble')}</label>
                                     </div>
                                 </div>
+                                <div class="small text-warning mb-2 voice-type-unknown" role="status" ${unknownType === null ? 'hidden' : ''}>${uiMessageMarkup('voice.card.type.unknown', 'Unknown voice type "{type}". The saved voice stays as it is until you choose a voice type here.', {type: unknownType ?? ''})}</div>
 
                                 <!-- Custom Options -->
                                 <div class="custom-opts" style="display: ${voiceType === 'custom' ? 'block' : 'none'}">
@@ -679,6 +685,8 @@
             card.querySelector('.lora-opts').style.display = radio.value === 'lora' ? 'block' : 'none';
             card.querySelector('.design-opts').style.display = radio.value === 'design' ? 'block' : 'none';
             card.querySelector('.ensemble-opts').style.display = radio.value === 'ensemble' ? 'block' : 'none';
+            const unknownType = card.querySelector('.voice-type-unknown');
+            if (unknownType) { unknownType.hidden = true; }
             window.applyTtsCapabilityGuidance?.();
         }
 

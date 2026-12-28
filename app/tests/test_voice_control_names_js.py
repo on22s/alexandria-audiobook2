@@ -41,7 +41,7 @@ console.log(JSON.stringify(JSON.parse(process.argv[3]).map(card)));'''
                  ({'traits': None, 'config': {'version_timeline': [point]}}, 1),
                  ({'traits': {'states': [{}]}, 'config': {'version_timeline': [point, point]}}, 2),
                  ({'traits': {'states': [{}]}}, 0), ({'traits': None, 'config': {'version_timeline': []}}, 0),
-                 ({'config': {'version_timeline': 'damaged'}}, 0), ({'config': None}, 0),
+                 ({'config': {'version_timeline': 'damaged'}}, 1), ({'config': None}, 0),
                  ({'traits': None, 'version_id': 'state-2', 'persona_states': [{}, {}]}, 0)]
         result = subprocess.run(['node', '-e', script, str(SOURCE), json.dumps(name), json.dumps([card for card, _ in cards])],
                                 text=True, capture_output=True, encoding='utf-8', errors='replace', timeout=15)

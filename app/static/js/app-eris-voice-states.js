@@ -156,7 +156,7 @@
                         damaged: true,
                     };
                     message = t('voice.states.load-damaged-clearable', 'Saved voice changes for {speaker} are damaged. Clear them to reset voice changes (a backup copy is saved first), or restore voice_config.json.', {speaker});
-                } else if (isDamaged) {
+                } else if (isDamaged && (e.messageValues?.character ?? speaker) === speaker) {
                     message = t('voice.states.load-damaged', 'Saved voice changes could not be read because voice_config.json is damaged. Restore voice_config.json from a backup, then retry.');
                 } else if (typeof e?.status === 'number') {
                     const described = (typeof e.messageKey === 'string' && e.messageKey && typeof describeApiError === 'function')

@@ -42,7 +42,9 @@ from rudeus_voice_common import (
 from rudeus_voice_timeline import (
     _NoOpEcho,
     _get_authoritative_chunks_locked,
+    _is_damaged_timeline,
     _normalize_submitted_timeline,
+    _require_editable_timelines,
     _with_display_index,
 )
 from rudeus_voice_mutations import _apply_book_voice_update, get_validated_voice_changes, get_voice_rows
@@ -91,6 +93,10 @@ def _apply_voice_save(config_data, expected_revision=None, book_token=None):
                                         f"Undo the edits of this character to save the others, or restore {file} "
                                         "from a backup and make the edits again.",
                                    key="error.voice.candidates_damaged_save", values={"character": voice_name, "file": file})
+                if any(_is_damaged_timeline(metadata, key) for key in TIMELINE_KEYS):
+                    if _is_unchanged_voice_echo(metadata, fields):
+                        continue  # nobody edited this card, so it stays as it is and the others are saved
+                    _require_editable_timelines({voice_name: metadata})
                 for key in TIMELINE_KEYS:
                     if key in fields:
                         points = getattr(config, key)

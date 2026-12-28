@@ -74,8 +74,11 @@
 
         // --- Toast & Confirm utilities ---
         let toastSequence = 0;
+        const lastingToasts = new Map();
         let confirmQueue = Promise.resolve();
-        function showToast(message, type = 'info', duration = type === 'error' ? 10000 : 4000) {
+        // An error stays until the user closes it, because its text can have steps to follow (#3730).
+        // The same error again takes the place of the one on the page.
+        function showToast(message, type = 'info', duration = type === 'error' ? 10000 : 4000, lasting = type === 'error') {
             const container = document.getElementById('toast-container');
             const bgClass = type === 'success' ? 'bg-success' :
                            type === 'error' ? 'bg-danger' :
@@ -93,9 +96,14 @@
                 </div>`;
             container.insertAdjacentHTML('beforeend', html);
             const el = document.getElementById(id);
-            const toast = new bootstrap.Toast(el, { delay: duration });
+            const toast = new bootstrap.Toast(el, { delay: duration, autohide: !lasting });
             toast.show();
             el.addEventListener('hidden.bs.toast', () => el.remove());
+            if (lasting) {
+                lastingToasts.get(message)?.remove();
+                lastingToasts.set(message, el);
+            }
+            container.scrollTop = container.scrollHeight;
             return el;
         }
 
@@ -104,7 +112,7 @@
                 showToast(getActionErrorMessage(action, error, recovery), 'warning', 10000);
                 return;
             }
-            showToast(getActionErrorMessage(action, error, recovery), type, 10000);
+            showToast(getActionErrorMessage(action, error, recovery), type, 10000, true);
         }
 
         // One shared owned-local-obsolete classification for every
