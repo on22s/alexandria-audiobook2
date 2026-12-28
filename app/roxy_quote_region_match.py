@@ -1,12 +1,15 @@
 """Matching model entries against analyzed source quote regions."""
 
 import bisect
+import operator
 import re
+import unicodedata
 from collections import defaultdict, deque
 from functools import lru_cache
 from typing import NamedTuple
 from lazy_regex import lazy_compile
 from cliff_review_source_order import normalize_text
+from literal_fidelity import _normalized_with_offsets
 from silent_word_characters import remove_silent_word_characters
 from zenith_text_normalization import _APOSTROPHE_FOLD
 from bracket_roles import is_model_system_row
@@ -715,6 +718,47 @@ def _find_earliest_run_place(run, text, min_pos, *, contains=None):
     return None
 
 
+def _get_source_spelled_rows(source_text, entries):
+    """-> `entries` with each letter encoded as the source encodes it, or `entries` itself if no letter differs (#3246).
+
+    `á` can be one character, or `a` and a combining mark. They are the same letter, but the checks of this module compare
+    raw characters and raw offsets. A book can hold either form, or both, and a model mostly replies with the first.
+    Each row is placed in the source by its word characters, in reply order. A letter that is not canonically equal to
+    the one at its place stays as it is, so a wrong accent is still wrong.
+    """
+    texts = [row["text"] if isinstance(row, dict) and isinstance(row.get("text"), str) else "" for row in entries]
+    if all(unicodedata.is_normalized("NFC", text) for text in (source_text, *texts)):
+        return entries
+    composed_source, source_spans = _normalized_with_offsets(source_text)
+    run = _build_region_run((0,), (composed_source,), index_text=None)
+    if run is None:
+        return entries
+    rows, cursor = [], (0, 0)
+    for entry, text in zip(entries, texts, strict=True):
+        composed, spans = _normalized_with_offsets(text)
+        place = _find_earliest_run_place(run, composed, cursor)
+        if place is not None:
+            (_, start), cursor = place
+            offsets = _get_word_chars(composed)[1]
+            first = bisect.bisect_left(run.word_char_offsets, start)
+            parts, copied = [], 0
+            for at, source_at in zip(offsets, run.word_char_offsets[first:first + len(offsets)], strict=False):
+                (begin, end), (low, high) = spans[at], source_spans[source_at]
+                letter, source_letter = text[begin:end], source_text[low:high]
+                if begin < copied or letter == source_letter:
+                    continue
+                own, expected = (unicodedata.normalize("NFC", part) for part in (letter, source_letter))
+                if own.casefold() == expected.casefold():
+                    # The gate accepts `É` for `é`, so a letter in another case keeps it and takes only the encoding.
+                    parts += text[copied:begin], (source_letter if own == expected else own if source_letter == expected
+                                                  else unicodedata.normalize("NFD", letter))
+                    copied = end
+            if parts:
+                entry = {**entry, "text": "".join(parts) + text[copied:]}
+        rows.append(entry)
+    return entries if all(map(operator.is_, rows, entries)) else rows
+
+
 def _find_earliest_match_in_runs(runs, item, min_pos, contains):
     """-> earliest-ending `(start_pos, end_pos)` across disjoint ordered `runs` at `>= min_pos`."""
     for run in runs:
@@ -924,9 +968,9 @@ def _is_local_dash_paste_candidate(source_text):
                       or any(mark in source_text for mark in _SINGLE_QUOTE_OPEN_CLOSE))))
 
 
-def _quote_region_findings(source_text, entries, quote_analysis=None,
-                           quoted_must_be_spoken=True,
-                           unquoted_must_be_narrator=True, *, model_system=False):
+def _get_typed_quote_region_findings(source_text, entries, quote_analysis=None,
+                                     quoted_must_be_spoken=True,
+                                     unquoted_must_be_narrator=True, *, model_system=False):
     """Return (findings, quote_gate) with telemetry local to this validation.
 
     NOT A FINDING - TELEMETRY. A narration-only chunk legitimately contains no
@@ -1212,6 +1256,22 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         if finding is not None:
             findings.append(finding)
     return findings, "ran"
+
+
+def _quote_region_findings(source_text, entries, quote_analysis=None,
+                           quoted_must_be_spoken=True,
+                           unquoted_must_be_narrator=True, *, model_system=False):
+    """Judge the rows in the character encoding of the source, and if they fail as they are typed (#3246)."""
+    options = dict(quoted_must_be_spoken=quoted_must_be_spoken,
+                   unquoted_must_be_narrator=unquoted_must_be_narrator, model_system=model_system)
+    spelled = _get_source_spelled_rows(source_text, entries)
+    findings, quote_gate = _get_typed_quote_region_findings(source_text, spelled, quote_analysis, **options)
+    if findings and spelled is not entries:
+        # Where a source holds a word in both encodings, a row can take the one of another copy.
+        typed = _get_typed_quote_region_findings(source_text, entries, quote_analysis, **options)
+        if not typed[0]:
+            return typed
+    return findings, quote_gate
 
 
 def _place_row(source_text, text, start=0):

@@ -12950,6 +12950,20 @@
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_worded_ellipsis_tokenizer_calls_stay_flat"
     , "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_worker_retries_an_edited_neighbour_only_after_a_pause_changes_routing"
   ]
+  , "test_issue_3246_letter_encoding": [
+    "tests.test_issue_3246_letter_encoding.LetterEncodingPropertyTests.test_the_encoding_never_changes_the_verdict"
+    , "tests.test_issue_3246_letter_encoding.LetterEncodingTests.test_a_faithful_reply_passes_in_every_encoding"
+    , "tests.test_issue_3246_letter_encoding.LetterEncodingTests.test_a_reply_copied_from_a_source_with_both_encodings_passes_as_typed"
+    , "tests.test_issue_3246_letter_encoding.LetterEncodingTests.test_a_reply_in_another_case_takes_the_encoding_and_keeps_its_case"
+    , "tests.test_issue_3246_letter_encoding.LetterEncodingTests.test_a_wrong_accent_that_case_folds_into_marks_is_still_wrong"
+    , "tests.test_issue_3246_letter_encoding.LetterEncodingTests.test_a_wrong_or_missing_accent_is_not_an_encoding"
+    , "tests.test_issue_3246_letter_encoding.LetterEncodingTests.test_a_wrong_split_is_refused_with_the_same_row_in_every_encoding"
+    , "tests.test_issue_3246_letter_encoding.LetterEncodingTests.test_nfc_text_never_pays_for_an_offset_map"
+    , "tests.test_issue_3246_letter_encoding.LetterEncodingTests.test_only_letters_that_differ_change_and_the_reply_is_left_alone"
+    , "tests.test_issue_3246_letter_encoding.LetterEncodingTests.test_rows_that_need_no_change_are_returned_as_they_are"
+    , "tests.test_issue_3246_letter_encoding.LetterEncodingTests.test_step1_accepts_the_first_reply_and_the_saved_rows_resume"
+    , "tests.test_issue_3246_letter_encoding.LetterEncodingTests.test_the_controls_and_the_analysis_of_the_caller_still_apply"
+  ]
   , "test_issue_3250_3098_step1_recovery": [
     "tests.test_issue_3250_3098_step1_recovery.CliCompletionBoundaryTests.test_active_cli_publication_locks_and_journals_its_extras"
     , "tests.test_issue_3250_3098_step1_recovery.CliCompletionBoundaryTests.test_single_pass_cli_interrupted_between_each_write_never_reports_wrong_completion"
