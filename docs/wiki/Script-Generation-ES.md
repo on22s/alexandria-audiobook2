@@ -35,7 +35,7 @@ Admite reconciliación explícita de importaciones, decisiones de combinar/divid
 exacto. Consulta la [guía del reparto de personajes](../character-roster.md) para el flujo de trabajo,
 las coordenadas de origen y el comportamiento de recuperación.
 
-Para seguir una ejecución, empieza por la [ruta de generación](../../app/routers/ruijerd_script_generation.py). El [programa que coordina las tres pasadas](../../app/three_pass_generate.py) usa `app/sylphiette_*.py` para planificar el trabajo y guardar el progreso. Si no puedes reanudar una revisión, consulta los [puntos de control de la revisión](../../app/cliff_review_checkpoint.py).
+Para seguir una ejecución, empieza por la [generación de guion](../../app/routers/ruijerd_script_generation.py). El [programa que coordina las tres pasadas](../../app/three_pass_generate.py) usa `app/sylphiette_*.py` para planificar el trabajo y guardar el progreso. Si no puedes reanudar una revisión, consulta los [puntos de control de la revisión](../../app/cliff_review_checkpoint.py).
 
 ## Finalización y recuperación de subidas
 

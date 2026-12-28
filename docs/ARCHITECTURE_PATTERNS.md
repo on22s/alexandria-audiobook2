@@ -16,7 +16,7 @@ For a test double, patch the name where the caller looks it up.
 | `app/routers/script.py` | The router includes `app/routers/ruijerd_script_*.py`. Uploads and generation have separate handlers. The shared helpers in `app/ruijerd_*.py` handle source import, recovery, and batch jobs. |
 | `app/three_pass_generate.py` | `app/sylphiette_*.py` plans and runs the passes. `app/pass_quality.py` imports `app/roxy_*.py` for checks. `app/dialogue_spans.py` imports `app/aisha_*.py` for quote and dash conventions. |
 | `app/routers/editor.py` | Chunk edits stay here. The included `app/routers/ariel_*.py` routers handle batch audio, exports, reports, and delivery. Their shared helpers live in `app/ariel_*.py`. |
-| `app/book_state_transaction.py` | The caller holds the book lock. The `app/ghislaine_*.py` modules check file identity, record the journal, exchange files, recover, and clean up. |
+| `app/book_state_transaction.py` | `ensure_book_state` takes the book lock. The `app/ghislaine_*.py` modules check file identity, record the journal, exchange files, recover, and clean up. |
 | `app/static/index.html` | The browser runs classic scripts in order. Load `app-core.js` before `app-eris-*.js` and `app-kishirika-*.js` before `app-workbench.js`. |
 
 The [full module map](../codebase-analysis-docs/CODEBASE_KNOWLEDGE.md#split-modules)

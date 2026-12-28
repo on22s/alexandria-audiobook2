@@ -571,9 +571,11 @@ Distinct from "Troubleshooting with logs" near the bottom of this file (that
 section is about *launcher* script runs: `install.js`/`start.js`). These are
 the app's own runtime logs, for review/script-gen/concurrency issues:
 
-- `logs/api/*-latest.log`: per-task logs (`batch_review-latest.log`,
-  `llm_test_*.log`, `llm_optimize_*.log`, ...) written by the background
-  task helpers in `app/core.py`. Check these first.
+- For a background task, check `logs/api/<task>-latest.log` first.
+  `app/core.py` creates task logs such as `batch_review-latest.log`.
+  For LLM test or optimization failures, see `llm_test-latest.log` and
+  `llm_optimize-latest.log` in the same directory. The failure diagnostics
+  in `app/julie_llm_diagnostics.py` write those logs.
 - `logs/review_responses.log` (+ `.bak` rotation): every LLM request/response
   for review and script generation, written by `call_llm_for_entries` in
   `app/badigadi_llm.py`: `finish_reason`, token counts, and elapsed time

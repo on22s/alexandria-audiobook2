@@ -4,7 +4,7 @@
 
 用一条命令把一本有声书处理成带标注的 TTS 训练数据集。
 
-请在仓库根目录运行 `alexandria_preparer_rocm_compatible.py`，并保留完整的仓库目录结构。同目录下的五个 `zanoba_*.py` 文件分别负责运行环境设置、音频解码、转录、标注和 ZIP 打包。原文对齐还会用到同目录下的 `alexandria_alignment.py` 和五个 `nanahoshi_*.py` 文件。
+请在仓库根目录运行 `alexandria_preparer_rocm_compatible.py`，并保留完整的仓库目录结构。同目录下的五个 `zanoba_*.py` 文件分别负责运行环境设置、音频解码、转写、标注和 ZIP 打包。原文对齐还会用到同目录下的 `alexandria_alignment.py` 和五个 `nanahoshi_*.py` 文件。
 
 ## 概览
 

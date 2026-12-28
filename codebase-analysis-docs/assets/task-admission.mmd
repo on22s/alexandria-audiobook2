@@ -4,16 +4,17 @@ flowchart TD
     Book --> Reserve["reserve_background_task in core.py"]
     Reserve --> Claim["claim_gpu_task takes the GPU mutex<br/>Check active claims and placement"]
     Claim -->|conflict| Refuse["Refuse the start"]
-    Claim -->|eligible| Lease["task_ownership.py<br/>Acquire task and requested resource leases"]
+    Claim -->|eligible| Lease["task_ownership.py<br/>Check requested resource locks and hold the task lease"]
     Lease -->|busy| Refuse
     Lease --> GPU{"Needs the local GPU?"}
     GPU -->|yes| Lock["Acquire the shared GPU lock"]
-    Lock -->|busy| Undo["Release acquired leases"]
+    Lock -->|busy| Undo["Release the task lease and any GPU lock"]
     Undo --> Refuse
     Lock -->|acquired| Pending["Record pending ownership<br/>Bind the claim to the request"]
     GPU -->|no| Pending
-    Pending -->|request ends before adoption| Release["Release the matching claim and leases"]
-    Pending -->|dispatch| Worker["_run_owned_background_task<br/>Check ownership before the callback"]
+    Pending -->|request ends before adoption| Release["Release the matching claim, task lease, and any GPU lock"]
+    Pending -->|continue admission| Publish["Commit script run state under the book lock"]
+    Publish -->|run is admitted| Worker["_run_owned_background_task<br/>Check ownership before the callback"]
     Worker -->|success, cancellation or error| Cleanup{"Owner cleanup complete?"}
     Cleanup -->|yes| Release
     Cleanup -->|Windows cleanup failed| Keep["Retain ownership to block a conflicting start"]

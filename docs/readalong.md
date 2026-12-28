@@ -294,7 +294,8 @@ and the approval callback in `app/static/js/app-eris-editor-integrity.js`.
 
 | Operation | Entry point | Implementation |
 |---|---|---|
-| Build the sidecar and player | `app/readalong_export.py` | `app/talhand_*.py` reads retained sources, bounds file access, and assembles the export. |
+| Build the sidecar | `app/readalong_export.py` | `app/talhand_*.py` reads retained sources, bounds file access, and assembles the export. |
+| Download the player | `app/routers/ariel_readalong.py` | The route serves `app/static/readalong-player.html`. |
 | Build a read-aloud EPUB | `app/epub_readaloud.py` | `app/norn_*.py` checks XML and EPUB structure, aligns text, and builds markup and navigation. |
 | Plan Qwen alignment | `app/qwen_align.py` | `app/linia_*.py` handles language selection, sentence boundaries, and token windows. |
 | Check export scope | `app/project_scope_exports.py` | `app/geese_*.py` handles the export ledger, publication journals, and checks for historical files. |

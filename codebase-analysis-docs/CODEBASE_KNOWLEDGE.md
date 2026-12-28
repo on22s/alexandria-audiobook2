@@ -166,16 +166,17 @@ flowchart TD
     Book --> Reserve["reserve_background_task in core.py"]
     Reserve --> Claim["claim_gpu_task takes the GPU mutex<br/>Check active claims and placement"]
     Claim -->|conflict| Refuse["Refuse the start"]
-    Claim -->|eligible| Lease["task_ownership.py<br/>Acquire task and requested resource leases"]
+    Claim -->|eligible| Lease["task_ownership.py<br/>Check requested resource locks and hold the task lease"]
     Lease -->|busy| Refuse
     Lease --> GPU{"Needs the local GPU?"}
     GPU -->|yes| Lock["Acquire the shared GPU lock"]
-    Lock -->|busy| Undo["Release acquired leases"]
+    Lock -->|busy| Undo["Release the task lease and any GPU lock"]
     Undo --> Refuse
     Lock -->|acquired| Pending["Record pending ownership<br/>Bind the claim to the request"]
     GPU -->|no| Pending
-    Pending -->|request ends before adoption| Release["Release the matching claim and leases"]
-    Pending -->|dispatch| Worker["_run_owned_background_task<br/>Check ownership before the callback"]
+    Pending -->|request ends before adoption| Release["Release the matching claim, task lease, and any GPU lock"]
+    Pending -->|continue admission| Publish["Commit script run state under the book lock"]
+    Publish -->|run is admitted| Worker["_run_owned_background_task<br/>Check ownership before the callback"]
     Worker -->|success, cancellation or error| Cleanup{"Owner cleanup complete?"}
     Cleanup -->|yes| Release
     Cleanup -->|Windows cleanup failed| Keep["Retain ownership to block a conflicting start"]
@@ -183,7 +184,8 @@ flowchart TD
 
 *Editable source: [`assets/task-admission.mmd`](assets/task-admission.mmd).*
 
-The diagram follows a script start. Other requests can use different admission paths.
+The diagram follows an ordinary script start. Other requests can use different
+admission paths.
 
 1. In `app/app.py`, `_request_origin_gate` checks the request. HTTP Basic Auth
    applies when `ALEXANDRIA_AUTH_PASSWORD` is set. `TaskClaimMiddleware` in
@@ -192,12 +194,15 @@ The diagram follows a script start. Other requests can use different admission p
    holds the book transaction lock while reserving the task. Always take
    that lock before the GPU mutex when a path needs both.
 3. In `app/core.py`, `reserve_background_task` calls `claim_gpu_task`.
-   Admission checks conflicts, acquires the task and any resource leases,
-   and takes the shared GPU lock if needed. A pending claim blocks a second
-   start even when the route defers the update to `process_state`.
-4. The route registers work with `register_claimed_background_task` or starts
-   an owned thread with `start_claimed_task_thread`. If the request ends
-   before adoption, its pending reservation can be released.
+   Admission checks conflicts, holds the task lease, and takes the shared GPU
+   lock if needed. With requested resources, it probes their locks and records
+   the paths on the task lease. A pending claim blocks a second start even when
+   the route defers the update to `process_state`.
+4. The route commits the run state under the book lock before the generator
+   runs. It registers a background callback for an ordinary start.
+   Start Over can start an owned thread first. The thread waits for admission
+   before launching the generator. If the request ends before adoption, its
+   pending reservation can be released.
 5. `_run_owned_background_task` checks ownership and runs the callback.
    It calls `release_gpu_task_claim` on exit. A Windows worker that fails
    cleanup keeps its claim until cleanup succeeds.
@@ -407,7 +412,8 @@ This is the most important architectural subsystem to understand before changing
 
 1. **Request claim** — binds a pending task reservation to the HTTP request (`TaskClaimMiddleware`). Prevents a client disconnect from leaking a reservation.
 2. **Task lease.** In `app/task_ownership.py`, `acquire_task_lease` checks for conflicting tasks and resources under the admission lock. An exclusive kernel lock in `.task_ownership/` prevents duplicate starts across processes.
-3. **Resource leases** — per-path hash locks, used when two operations must not mutate the same saved book or artifact.
+3. **Resource leases.** `ensure_task_resources_available` checks the paths
+   declared by active tasks and holds per-path locks for the protected operation.
 4. **GPU flock** — the shared lock used by both the app and `gpu_job.sh`/experiments. `app/experiments/gpu_guard.py` deliberately refuses to run beside a queue job unless the caller inherited the lease or sets `ALEXANDRIA_ALLOW_CONTENTION=1`.
 5. **Book transaction** — `.active_book_transaction.json` serializes whole-book switches and provides crash recovery.
 6. **Per-file locks** — `utils.file_lock`, with timeout and stale handling, for JSON read-modify-write operations.

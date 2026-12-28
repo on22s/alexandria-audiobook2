@@ -23,7 +23,7 @@
 
 生成の前に**人物の同一性とソースの引用を確認**を使うと、この本の配役について安定した人物 ID、別名、本文中の根拠を事前に承認できます。明示的な取り込み照合、統合・分割の判断、正確な取り消しにも対応します。手順、原文座標、復旧の挙動は[キャラクターロスターガイド（英語）](../character-roster.md)を参照してください。
 
-生成処理を追うには、[台本生成の入口](../../app/routers/ruijerd_script_generation.py)から確認してください。[3 段階の処理を制御するプログラム](../../app/three_pass_generate.py)は `app/sylphiette_*.py` を使って処理を計画し、進捗を保存します。レビューを再開できない場合は、[レビューのチェックポイント](../../app/cliff_review_checkpoint.py)を確認してください。
+実行を追うには、[台本生成の入口](../../app/routers/ruijerd_script_generation.py)から確認してください。[3 パスを制御するプログラム](../../app/three_pass_generate.py)は `app/sylphiette_*.py` を使って処理を計画し、進捗を保存します。レビューを再開できない場合は、[レビューのチェックポイント](../../app/cliff_review_checkpoint.py)を確認してください。
 
 ## アップロードの完了と復旧
 
