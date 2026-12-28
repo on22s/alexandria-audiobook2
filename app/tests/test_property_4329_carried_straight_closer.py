@@ -5,11 +5,29 @@ from hypothesis import example, given, strategies as st
 
 import pass_quality as pq
 import three_pass_generate as worker
+from generate_script import LLMGenParams
 from tests import hypothesis_profile  # noqa: F401 - use the bounded CI profile
 from tests.test_issue_3784_long_single_quotes import read_rows
 
 
 class CarriedStraightCloserProperties(unittest.TestCase):
+    @given(gap=st.sampled_from((" ", "\xa0", "\u202f", "  ")), joined=st.booleans(),
+           first=st.sampled_from(('"Wait', '"Please wait,')))
+    @example(gap=" ", joined=False, first='"Please wait,')
+    @example(gap=" ", joined=True, first='"Please wait,')
+    def test_an_unpaired_pause_leaves_only_its_own_paragraph_to_the_reply(self, gap, joined, first):
+        body = gap.join("...") + " Mira hesitated, then put the key back."
+        middle, last = '"' + body, '"On second thought, go ahead," she said.'
+        chunks = [first, *([middle + "\n\n" + last] if joined else [middle, last])]
+        analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        params = LLMGenParams(segmentation="auto")
+        for role in ("-", "+"):
+            rows = read_rows(role + body)
+            if joined:
+                rows += read_rows("+On second thought, go ahead,", "-she said.")
+            report = worker.validate_segment_for_params(chunks[1], rows, params, analysis)
+            self.assertTrue(report["passed"], report["findings"])
+
     @given(gap=st.sampled_from((" ", "\xa0", "\u202f", "  ")), joined=st.booleans())
     @example(gap=" ", joined=False)
     @example(gap="\xa0", joined=True)

@@ -13,6 +13,101 @@ PADDED = ['" Wait,', '" Before leaving, remember the key.', '" And come straight
 
 
 class CarriedStraightCloserTests(unittest.TestCase):
+    def test_an_ellipsis_between_turns_preserves_narration_and_continued_speech_on_resume(self):
+        for first, row in (('"Please wait,', "-. . . Mira hesitated, then put the key back."),
+                           ('"Wait', "+. . . I am still here.")):
+            self.check_pause_across_cuts(first, row)
+
+    def check_pause_across_cuts(self, first, row):
+        parts = [first, '"' + row[1:], '"On second thought, go ahead," she said.']
+        middle = read_rows(row)
+        last = read_rows("+On second thought, go ahead,", "-she said.")
+        for chunks, expected in ((parts, [middle, last]), ([parts[0], "\n\n".join(parts[1:])], [middle + last])):
+            for mode in MODES:
+                with self.subTest(mode=mode, chunks=chunks):
+                    params = LLMGenParams(segmentation=mode)
+                    policy = worker.get_segment_auto_quote_policy(params)
+                    analyses = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy))
+                    report = worker.validate_segment_for_params(chunks[1], expected[0], params, analyses[1])
+                    self.assertTrue(report["passed"], report["findings"])
+                    marks = worker.get_step1_quote_resolutions(chunks, params)
+                    self.assertEqual("quote_forced" if mode == "quotes" else None, marks[1])
+                    saved, labels = [], []
+                    groups = [read_rows("+" + first[1:]), *expected]
+                    for chunk, analysis, rows in zip(chunks, analyses, groups, strict=True):
+                        self.assertFalse(analysis["repairs"])
+                        actual = worker.segment_chunk_adaptively(get_client(rows), "stub", chunk, params,
+                                                                 quote_analysis=analysis, resolution_sink=labels)
+                        self.assertEqual(rows, actual)
+                        saved.extend(actual)
+                    for counts in (None, list(map(len, groups))):
+                        self.assertTrue(pq.is_completed_prefix_matching(
+                            saved, chunks, len(chunks), auto_quote_roles=policy, segment_controls=params,
+                            quote_resolutions=marks, resolutions=labels, segment_chunk_counts=counts))
+                    for wrong in (read_rows("-On second thought, go ahead,", "-she said."),
+                                  read_rows("+On second thought, go ahead,", "+she said.")):
+                        reply = middle + wrong if len(chunks) == 2 else wrong
+                        report = worker.validate_segment_for_params(chunks[-1], reply, params, analyses[-1])
+                        self.assertFalse(report["passed"])
+
+    def test_an_ellipsis_at_a_cut_can_close_in_the_next_chunk(self):
+        chunks = ['"Wait,', '". . . I am', 'still here," she said.']
+        _, middle, last = pq.iter_chunk_quote_analyses(chunks)
+        self.assertTrue(worker.is_marks_split_unvouched(middle))
+        self.assertEqual(read_rows("+. . . I am"), middle["regions"])
+        self.assertEqual(read_rows("+still here,", "-she said."), last["regions"])
+        self.assertFalse(last["repairs"])
+
+    def test_a_saved_spoken_pause_after_a_comma_can_resume_without_freeing_the_next_tag(self):
+        parts = ['"Wait,', '". . . I am still here.', '"Stay," he said.']
+        rows = read_rows("+Wait,", "+. . . I am still here.", "+Stay,", "-he said.")
+        for chunks, counts in ((parts, [1, 1, 2]), ([parts[0], "\n\n".join(parts[1:])], [1, 3])):
+            for mode in MODES:
+                params = LLMGenParams(segmentation=mode)
+                marks = worker.get_step1_quote_resolutions(chunks, params)
+                saved = ["clean" if mode == "llm" else "quote_presegmented_continuation"] * len(chunks)
+                if mode == "auto":
+                    saved[-1] = "clean"
+                for stored in (None, counts):
+                    with self.subTest(chunks=chunks, mode=mode, counts=stored):
+                        options = dict(auto_quote_roles=worker.get_segment_auto_quote_policy(params),
+                                       segment_controls=params, quote_resolutions=marks, resolutions=saved,
+                                       segment_chunk_counts=stored)
+                        self.assertTrue(pq.is_completed_prefix_matching(rows, chunks, len(chunks), **options))
+                        if mode != "llm":
+                            wrong = rows[:-1] + read_rows("+he said.")
+                            self.assertFalse(pq.is_completed_prefix_matching(wrong, chunks, len(chunks), **options))
+
+    def test_an_ellipsis_does_not_free_a_separate_pair_in_the_same_paragraph(self):
+        for pair in ('"Stay,"', '“Stay,”'):
+            with self.subTest(pair=pair):
+                chunk = f'". . . Mira waited. {pair} he said.'
+                _, analysis, _ = pq.iter_chunk_quote_analyses(['"Wait,', chunk, "The gate swung shut."])
+                rows = read_rows("-. . . Mira waited.", "+Stay,", "-he said.")
+                wrong = read_rows("-. . . Mira waited.", "-Stay,", "-he said.")
+                self.assertTrue(pq.validate_segment_quality(chunk, rows, analysis)["passed"])
+                self.assertFalse(pq.validate_segment_quality(chunk, wrong, analysis)["passed"])
+
+    def test_an_inch_mark_is_neither_a_second_turn_nor_a_closer_after_a_pause(self):
+        body = '. . . I am still 6" taller.'
+        chunk = '"' + body
+        _, analysis, _ = pq.iter_chunk_quote_analyses(['"Wait', chunk, '"Stay," he said.'])
+        self.assertEqual([body], [row["text"] for row in analysis["regions"]])
+        for role in ("+", "-"):
+            with self.subTest(role=role):
+                self.assertTrue(pq.validate_segment_quality(chunk, read_rows(role + body), analysis)["passed"])
+
+    def test_a_padded_opener_after_prose_allows_a_spoken_middle_paragraph(self):
+        parts = ['Mira reached the gate. " Wait,', *PADDED[1:]]
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                params = LLMGenParams(segmentation=mode)
+                _, analysis, _ = pq.iter_chunk_quote_analyses(
+                    parts, auto_quote_roles=worker.get_segment_auto_quote_policy(params))
+                rows = read_rows("+Before leaving, remember the key.")
+                report = worker.validate_segment_for_params(parts[1], rows, params, analysis)
+                self.assertTrue(report["passed"], report["findings"])
+
     def test_a_spaced_ellipsis_can_start_the_next_paragraph_of_a_speech(self):
         for pause in (". . .", ".\xa0.\xa0."):
             speech = pause + " I am still here,"

@@ -9,6 +9,8 @@ from dialogue_spans import (
     BLANK_LINE as _BLANK_LINE,
     HORIZONTAL_SPACE as _HORIZONTAL_SPACE,
     PAIRED as _PAIRED,
+    _NON_WHITESPACE,
+    _PAIRED_MARK_RE,
     _is_closer_shaped as _is_straight_closer_shaped,
     classify_german_high_marks as _classify_german_high_marks,
     dash_line_opening_prefixes as _dash_openings,
@@ -514,7 +516,30 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         at = bisect.bisect_right(positions, index)
         return [pos for pos in positions[at:at + count] if pos < end]
 
-    def is_straight_reopening(index, mark):
+    deferred_reopening = False
+
+    def defer_paragraph_role(index, end, *, keep_open=False):
+        nonlocal deferred_reopening
+        # Only the unmarked words can take either role. An independent
+        # turn or its tag must still pass the ordinary quote checks.
+        if single_openers and any(at in single_openers for at in range(index + 1, end)):
+            return False
+        for found in _PAIRED_MARK_RE.finditer(text, index + 1, end):
+            if not _is_inch_mark(text, found.start(), found[0]):
+                return False
+            # At depth one the walk would consume the inch mark as a closer.
+            keep_open = False
+        if not keep_open:
+            # A saved run could have kept this paragraph in the carried
+            # speech. Only the checkpoint reader asks for that older split.
+            deferred_reopening = True
+            if before_post_carry:
+                return True
+        unverified_quote_ranges.append((index + 1, end))
+        reply_ranges.append((index + 1, end, False))
+        return keep_open
+
+    def check_straight_reopening(index, mark):
         if not _is_paragraph_continuation_opener(text, index):
             return False
         if outer_opener is not None or initial_outer_opener not in (None, mark):
@@ -525,13 +550,24 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 and (len(after_mark) == 1 or after_mark[1].isspace())):
             if _SPACED_ELLIPSIS.match(text, index + 1) is None:
                 return False
-            # Three separated dots can begin a pause in continued speech.
-            # On a final chunk, look for a closer or another reopening.
             end = paragraph_end_after(index + 1)
-            if allow_open_end or _get_straight_term_close(text, index, end) is not None:
+            if _get_straight_term_close(text, index, end) is not None:
                 return True
-            next_mark = text.find(mark, end)
-            return next_mark >= 0 and _is_paragraph_continuation_opener(text, next_mark)
+            # A later opener cannot prove that this paragraph is speech.
+            if end == len(text) and not allow_open_end:
+                return False
+            # Keep the depth for a closer just beyond a cut. With another
+            # opener, only the fallback for an unfinished clause stays open.
+            if end == len(text):
+                tail = mark + next_head
+                blank = _BLANK_LINE.search(tail)
+                if _get_straight_term_close(tail, 0, blank.start() if blank else len(tail)) is not None:
+                    return defer_paragraph_role(index, end, keep_open=True)
+                following = _NON_WHITESPACE.search(next_head)
+            else:
+                following = _NON_WHITESPACE.search(text, end)
+            reopen = following is not None and following[0] == mark and not _QUOTED_CLAUSE_END.search(previous_tail)
+            return defer_paragraph_role(index, end, keep_open=reopen)
         if _is_straight_opener_shaped(text, index):
             return True
         # In a spaced pair like " Bonjour " the next mark has inner padding
@@ -543,10 +579,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             # its final closer. Require a padded opener on both sides.
             left = previous_tail.lstrip()[:2]
             right = (text[end:] if end < len(text) else next_head).lstrip()[:2]
-            if (left.startswith(mark) and left[1:].isspace()
-                    and right.startswith(mark) and right[1:].isspace()):
-                return not (body[0].islower() and _QUOTED_CLAUSE_END.search(previous_tail)
-                            and _is_quote_reporting_tag(body, inside_speech=True))
+            if right.startswith(mark) and right[1:].isspace():
+                if left.startswith(mark) and left[1:].isspace():
+                    return not (body[0].islower() and _QUOTED_CLAUSE_END.search(previous_tail)
+                                and _is_quote_reporting_tag(body, inside_speech=True))
+                if (at := previous_tail.rfind(mark)) >= 0 and previous_tail[at + 1:at + 2].isspace():
+                    return defer_paragraph_role(index, end)
         if len(following) % 2 == 0 or not text[following[0] - 1].isspace():
             return False
         after = following[0] + 1
@@ -1248,7 +1286,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if depth == 0 and _is_metadata_paragraph(current):
                 saw_quote = True
                 continue
-            if depth and is_straight_reopening(index, char):
+            if depth and check_straight_reopening(index, char):
                 if depth == 1 and outer_continuations is not None:
                     outer_continuations.append(index)
                 saw_quote = True
@@ -1571,6 +1609,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     if outer_closers:
         result["outer_quote_closers"] = outer_closers
     reads_post_carry = not earlier_reading and not before_post_carry
+    if deferred_reopening:
+        if before_post_carry:
+            # Compare the saved roles too, including any later turn and tag.
+            result["check_cut_word_roles"] = True
+        elif reads_post_carry:
+            result["reads_post_carry"] = True
     if reads_post_carry and auto_quote_roles is False:
         if "carried_speech_restart" in result:
             result["reads_post_carry"] = True
