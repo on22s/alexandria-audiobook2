@@ -179,10 +179,13 @@ def _get_number_pattern():
 _NUMBER_PART = re.compile(_get_number_pattern(), re.IGNORECASE)
 _NUMBER_SEPARATOR = re.compile(rf'(?:,?{_NUMBER_JOINER}(?:and{_NUMBER_JOINER})?)?', re.IGNORECASE)
 _FIGURE_GAP = re.compile('[0-9][.,:][0-9]')
+_POINTED_FIGURES = re.compile(r'(?<![0-9])[0-9]+(?:\.[0-9]+)+')
 _MONTH_NAMES = frozenset(month.casefold() for month in MONTHS if month)
 _MONTH_DAYS = frozenset(map(str, range(1, 32)))
 _CHINESE_FIGURES = str.maketrans('零〇一二两兩三四五六七八九萬億', '0012223456789万亿')
 _CHINESE_UNITS = {'亿': 10**8, '万': 10**4, '千': 1000, '百': 100, '十': 10}
+_CHINESE_DECIMAL_EXPONENTS = {'亿': 8, '万': 4, '千': 3, '百': 2}
+_CHINESE_KILO_UNITS = '克米瓦伏安赫焦卡升帕欧吨牛字元'  # 15千克, 150千字 and 38千元
 _CHINESE_NUMERAL = '[0-9零〇一二两兩三四五六七八九十百千万萬亿億]'
 
 
@@ -190,20 +193,27 @@ def _get_chinese_number_pattern():
     """Match a whole run of numerals that spells one number.
 
     Estimates such as 三四十 and words such as 万一 are not numbers. The last 两
-    or 千 can be a unit instead, as in 五十两 (taels) and 十五千克 (kilograms).
+    can be the unit tael (五十两), and a trailing 千 before a metric base unit
+    acts as the kilo prefix (十五千克, 1.5千克) for both small and large values.
     """
     steps, zero, two = '一二三四五六七八九', '[零〇]?', '[两兩]'
     digit, lead, code = f'[{steps}]', f'[1-9{steps}两兩]', f'[零〇{steps}]'
+    kilo = rf'千(?=[{_CHINESE_KILO_UNITS}])'
     small = (rf'{zero}(?:(?:{lead}千)?(?:{lead}百)?(?:{zero}{digit}?十{digit}?|{zero}{digit})?'
              rf'|[0-9]{{1,24}})')
-    times = rf'(?!{zero}[万萬亿億])(?:{zero}{two}|{small})'
+    times = rf'(?![零〇0]*[万萬亿億])(?:{zero}{two}|{small})'
     number = (rf'(?=[1-9{steps}十]|{two}[百千万萬亿億])'
               rf'(?:{times}(?:[万萬]{small})?[亿億])?(?:{times}[万萬])?{small}')
     # 二〇二五, 九一一 and 九零 are read digit by digit. 三五 and 三四五 are estimates.
     estimates = '|'.join(steps[i:j] for i in range(7) for j in range(i + 3, 10))
     digits = rf'(?!(?:{estimates})(?!{code}))(?:[零〇]{code}?|{code}[零〇]|{code}{{3,}})'
-    return (rf'(?<!{_CHINESE_NUMERAL})(?:{number}|[0-9]+|{digits}|{two}(?!{_CHINESE_NUMERAL}))'
-            rf'(?=[两兩千]?(?!{_CHINESE_NUMERAL}))')
+    # 3.5百万, 3.5万亿 and 1.5万千瓦 are one number each.
+    decimal = (r'(?=[0-9.]{3,25}(?![0-9.]))[0-9]{1,24}\.[0-9]{1,24}'
+               rf'[百千]?[万萬]?[亿億]?(?:{kilo})?')
+    integer = rf'(?:{number}|[0-9]{{1,24}}|{digits}|{two}(?!{_CHINESE_NUMERAL}))(?P<kilo>{kilo})?'
+    return (rf'(?<!{_CHINESE_NUMERAL})(?<![0-9]\.)'
+            rf'(?:{decimal}|(?:{integer}|[0-9]{{25,}})(?!\.[0-9]))'
+            rf'(?=[两兩]?(?!{_CHINESE_NUMERAL}))')
 
 
 _CHINESE_NUMBER = re.compile(_get_chinese_number_pattern())
@@ -474,6 +484,7 @@ class _ReadingSide(NamedTuple):
     suffixes: dict[int, tuple[int, int, str | None]]
     code_indices: frozenset[int]
     prepared_prefixes: dict[int, int]
+    decimal_points: frozenset[int]
 
 
 _SIGNED_SYMBOL = re.compile(
@@ -482,19 +493,33 @@ _SIGNED_SYMBOL = re.compile(
     rf'|\d+(?:[.,]\d+)*\s*[$£€])')
 
 
+def _get_decimal_points(text):
+    """Find the point in 3.50. The points in 12.10.1999 and 3.10.2 separate whole numbers."""
+    return frozenset(match.start() + match[0].index('.') for match in _POINTED_FIGURES.finditer(text)
+                     if match[0].count('.') == 1)
+
+
 def _get_prepared_money_prefixes(text, rows):
-    """Map the amount of prepared money to the first token of the currency code before it."""
+    """Map the amount of prepared money to the first token of a written dollar code before it."""
+    if 'dollar' not in text and 'cent' not in text:
+        return {}
     starts = {start: i for i, (_, start, _) in enumerate(rows)}
     found = {}
     for money in _PREPARED_MONEY.finditer(text):
+        amount = starts.get(money.start())
+        if amount is None:
+            continue
         match = _WRITTEN_DOLLAR_CODE.search(text, max(0, money.start() - 40), money.start())
-        code = match and _get_spaced_dollar_code(match[1])
-        if code and len(code) > 1 and match.start(1) in starts:
-            found[starts[money.start()]] = starts[match.start(1)]
+        if not match or not ('.' in match[1] or match[1].isupper()):
+            continue
+        code = _get_spaced_dollar_code(match[1])
+        first = starts.get(match.start(1))
+        if code and len(code) > 1 and code in _DOLLAR_PREFIX_NAMES and first is not None and first < amount:
+            found[amount] = first
     return found
 
 
-def _get_reading_side(text, rows, notes):
+def _get_reading_side(text, rows, notes, *, prepared=False):
     """Keep comparison offsets while excluding punctuation inside silent cues."""
     def mask_note(match):
         # A transcript can wrap the entire denomination, as in "(U.S. dollars)".
@@ -511,11 +536,12 @@ def _get_reading_side(text, rows, notes):
     flags = [masked[start] == ' ' for _, start, _ in rows]
     prefixes = _get_dollar_prefixes(masked, rows, flags)
     suffixes = _get_dollar_suffixes(masked, rows)
-    prepared_prefixes = _get_prepared_money_prefixes(masked, rows)
+    prepared_prefixes = _get_prepared_money_prefixes(masked, rows) if prepared else {}
     codes = {i for end, (first, _) in prefixes.items() for i in range(first, end)}
     codes.update(i for end, first in prepared_prefixes.items() for i in range(first, end))
     codes.update(i for first, end, _ in suffixes.values() for i in range(first, end))
-    return _ReadingSide(masked, rows, flags, prefixes, suffixes, frozenset(codes), prepared_prefixes)
+    return _ReadingSide(masked, rows, flags, prefixes, suffixes, frozenset(codes), prepared_prefixes,
+                        _get_decimal_points(masked))
 
 
 def _is_amount_start(rows, index):
@@ -926,6 +952,8 @@ def _read_number(side, index, stop):
         match = _NUMBER_PART.match(text, _NUMBER_SEPARATOR.match(text, end).end() if limit else start, last)
         if not match:
             break
+        if match['decimals'] and match.start('decimals') not in side.decimal_points:
+            match = _NUMBER_PART.match(text, match.start(), match.start('decimals'))
         part = {name: (value or '').casefold() for name, value in match.groupdict().items()}
         if part['clock'] or part['zero_unit']:
             # "5:30" and "oh five" are complete numbers, and never the rest of a longer one.
@@ -991,8 +1019,8 @@ def _is_month_day(side, number):
 
 def _get_clock_times(group):
     """List the times in a group. "five thirty" and "five oh five" are times too."""
-    if (len(group) == 2 and group[0].digits.isdigit() and len(group[1].digits) == 2
-            and not any(n.ordinal for n in group)):
+    if (len(group) == 2 and group[0].digits.isdigit() and group[1].digits.isdigit()
+            and len(group[1].digits) == 2 and not any(n.ordinal for n in group)):
         return [':'.join(n.digits for n in group)]
     return [n.digits for n in group] if all(n.clock for n in group) else []
 
@@ -1007,7 +1035,9 @@ def _is_same_number(authored, written, spoken):
         if wanted == observed:
             return True
         # "05:30" is the same time as "5:30", but not the same reading.
-        return None if [time.zfill(5) for time in wanted] == [time.zfill(5) for time in observed] else False
+        same_time = ([[part.lstrip('0') for part in time.split(':')] for time in wanted]
+                     == [[part.lstrip('0') for part in time.split(':')] for time in observed])
+        return None if same_time else False
     if wanted == observed:
         forms, heard_forms = [n.ordinal for n in written], [n.ordinal for n in spoken]
         dated = forms[1:] == heard_forms[1:] and _is_month_day(authored, written[0])
@@ -1043,15 +1073,16 @@ def _get_chinese_value(text):
     for unit, size in _CHINESE_UNITS.items():
         head, found, tail = text.rpartition(unit)
         if found:
-            # 一百五 is 150, 一百零五 is 105 and 一千零十五 is 1015.
+            # 一百五 is 150, 一百零五 is 105, 一百十 is 110, 一千零十五 is 1015.
             rest = _get_chinese_value(tail) * (size // 10 if len(tail) == 1 and tail.isdecimal() else 1)
-            return (_get_chinese_value(head) or 1) * size + rest
+            lead = _get_chinese_value(head) if head.lstrip('0') else (1 if not head or unit == '十' else 0)
+            return lead * size + rest
     return int(text or 0)
 
 
 def _get_chinese_text(side, first, stop):
     """Join tokens with spaces, but keep the point of a decimal such as 3.5万."""
-    return ''.join(('.' if re.fullmatch(r'[0-9]\.', side.text[start - 2:start]) else ' ') + word
+    return ''.join(('.' if start - 1 in side.decimal_points else ' ') + word
                    for word, start, _ in side.rows[first:stop])
 
 
@@ -1059,10 +1090,22 @@ def _get_chinese_mismatches(authored, heard, left, right, start, end):
     """Compare Chinese numbers inside otherwise identical text."""
     def read(match):
         text = match[0].translate(_CHINESE_FIGURES)
-        if match.string[match.start() - 1] == '.':
-            text = re.sub('0+(?![0-9])', '', text)  # 3.50 is 3.5
+        if '.' in text:
+            num = text.rstrip('百千万亿')
+            exp = sum(_CHINESE_DECIMAL_EXPONENTS[unit] for unit in text[len(num):])
+            int_part = num.partition('.')[0]
+            extra = len(int_part) - len(int_part.lstrip('0') or '0')
+            value = Decimal(num) * Decimal(f'1e{exp}') if exp else Decimal(num)
+            return '0' * extra + format(value.normalize(), 'f')
+        if match.group('kilo'):
+            base = text[:-1]
+            if base.isdecimal():
+                return base + '000' if base.strip('0') else base
+            return str(_get_chinese_value(base) * 1000)
         return text if text.isdecimal() else str(_get_chinese_value(text))
 
+    if left >= right or start >= end:
+        return None
     written, spoken = _get_chinese_text(authored, left, right), _get_chinese_text(heard, start, end)
     if (_CHINESE_NUMBER.sub('0', written) != _CHINESE_NUMBER.sub('0', spoken)
             or _get_number_marks(authored, left, right) != _get_number_marks(heard, start, end)
@@ -1099,8 +1142,11 @@ def _get_number_mismatches(authored, heard, left, right, start, end):
                                      != _get_number_marks(heard, observed[0].first, observed[-1].stop)):
             return None
         if not same:
-            # "6:30" and "six thirty" are the same evidence.
-            observed_value = ''.join(n.digits for n in observed).replace(':', '')
+            # Keep clock separators so distinct ranges ("11:20-5:31" vs "1:12-05:31") never collide,
+            # while "6:30" and "six thirty" still produce identical evidence.
+            observed_value = (' '.join(_get_clock_times(observed))
+                              if any(n.clock for n in wanted + observed)
+                              else ''.join(n.digits for n in observed))
             mismatches.append(dict(kind='replace', expected_from=first, expected_to=stop,
                                    expected_tokens=[row[0] for row in authored.rows[first:stop]],
                                    observed_tokens=[observed_value]))
@@ -1118,7 +1164,13 @@ def _get_number_edges(side):
     """Token boundaries inside numbers said together, and those inside figures such as "1,500"."""
     rows = side.rows
     edges = {i for group in _get_numbers(side, 0, len(rows)) for i in range(group[0].first + 1, group[-1].stop)}
-    return edges, {i for i in edges if _FIGURE_GAP.fullmatch(side.text, rows[i - 1][2] - 1, rows[i][1] + 1)}
+    figures = {i for i in edges if _FIGURE_GAP.fullmatch(side.text, rows[i - 1][2] - 1, rows[i][1] + 1)}
+    # "他们说3.50，" and "3.50元" split at the point. Keep both parts of the decimal together.
+    for i in range(1, len(rows)):
+        if rows[i][1] - 1 in side.decimal_points and _CHINESE_TEXT.search(rows[i - 1][0] + rows[i][0]):
+            edges.add(i)
+            figures.add(i)
+    return edges, figures
 
 
 def _get_number_opcodes(opcodes, authored, heard):
@@ -1400,7 +1452,10 @@ def _get_prepared_money_reading(authored, left, heard, spoken_indices, *, unmatc
     if name_start is None or len(authored.text[authored.rows[name_start][1]:money.start()].strip()) == 1:
         # "us" can also be the pronoun.
         return None if qualifier == 'us' else 'unverified_dollar_qualifier'
-    gap = heard.text[heard.rows[_get_boundary_before_cues(heard, first) - 1][2]:start]
+    prior = _get_boundary_before_cues(heard, first) - 1
+    if prior < 0 or heard.rows[prior][0] != authored.rows[boundary - 1][0]:
+        return None
+    gap = heard.text[heard.rows[prior][2]:start]
     broken = _has_reading_break(gap, 0, len(gap)) or heard.text.startswith('..', stop)
     if offset < money.end():
         # The rest of the amount must follow the name without a break. "C.A.D." ends in a dot of its own.
@@ -1889,7 +1944,7 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
                 any(first < stop and begin < last for begin, stop in ambiguous_expected_regions))
 
     function_words = _get_function_words(language)
-    authored = _get_reading_side(wanted_text, wanted_rows, _STAGE_CUE)
+    authored = _get_reading_side(wanted_text, wanted_rows, _STAGE_CUE, prepared=True)
     heard = _get_reading_side(observed_text, observed_rows, _SOUND_NOTE)
     expected_counts, observed_counts = Counter(wanted), Counter(observed)
     check_symbols = all(any(sign in side.text for sign in _CURRENCY_SIGNS) for side in (authored, heard))
