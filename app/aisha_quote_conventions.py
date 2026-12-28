@@ -7,8 +7,8 @@ from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from itertools import accumulate
 import re
-import sys
-from types import ModuleType
+import sys as _sys
+from types import ModuleType as _ModuleType
 import unicodedata
 
 from lazy_regex import lazy_compile
@@ -176,16 +176,24 @@ _paired_spans = _scan._paired_spans
 
 _PARTS = (_marks, _shapes, _inches, _pairing, _replies, _scan)
 # The functions rebind these, so a copy here would go stale. Read and write them in their module.
-_CACHE_OWNERS: dict[str, ModuleType] = {
+_CACHE_OWNERS: dict[str, _ModuleType] = {
     "_blank_line_cache": _marks,
     "_german_high_mark_cache": _inches,
     "_low_high_convention_cache": _inches,
     "_mark_index_cache": _marks,
 }
+# Every name that a part binds, with the parts that bind it. Fixed at import, so a name that
+# was deleted here can be set again. A reload sets __spec__ and __file__ here, and those must
+# not reach the parts.
+_FORWARDED_OWNERS: dict[str, tuple[_ModuleType, ...]] = {
+    name: tuple(part for part in _PARTS if name in vars(part))
+    for name in {name for part in _PARTS for name in vars(part)}
+    if not name.startswith("__")
+}
 
 
-class _QuoteConventionsFacade(ModuleType):
-    """Send a name replaced here on to the lucy_* modules.
+class _QuoteConventionsFacade(_ModuleType):
+    """Send a name replaced or deleted here on to the lucy_* modules.
 
     Their functions look names up in their own module. Without this, a mock or a cache
     reset on this module would change nothing.
@@ -201,24 +209,19 @@ class _QuoteConventionsFacade(ModuleType):
         return getattr(owner, name)
 
     def __setattr__(self, name, value):
-        owner = _CACHE_OWNERS.get(name)
-        if owner is not None:
-            setattr(owner, name, value)
-            return
-        # A reload sets __spec__ and __file__ here. They must not reach the parts.
-        if not name.startswith("__"):
-            for part in _PARTS:
-                if name in vars(part):
-                    setattr(part, name, value)
-        super().__setattr__(name, value)
+        for part in _FORWARDED_OWNERS.get(name, ()):
+            setattr(part, name, value)
+        if name not in _CACHE_OWNERS:
+            super().__setattr__(name, value)
 
     def __delattr__(self, name):
-        owner = _CACHE_OWNERS.get(name)
-        if owner is None:
+        if name not in _CACHE_OWNERS:
             super().__delattr__(name)
-        else:
-            delattr(owner, name)
+        for part in _FORWARDED_OWNERS.get(name, ()):
+            delattr(part, name)
 
 
-_facade = sys.modules[__name__]
-_facade.__class__ = _QuoteConventionsFacade
+# None when the file is run from a spec that nobody registered.
+_mod = _sys.modules.get(__name__)
+if _mod is not None:
+    _mod.__class__ = _QuoteConventionsFacade

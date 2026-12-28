@@ -20142,11 +20142,17 @@
     , "tests.test_quotation_style.SpeedTests.test_twice_the_book_takes_twice_the_steps"
   ]
   , "test_quote_conventions_facade": [
-    "tests.test_quote_conventions_facade.QuoteConventionsFacadeTest.test_a_mock_on_the_facade_changes_what_a_moved_function_answers"
+    "tests.test_quote_conventions_facade.QuoteConventionsFacadeTest.test_a_deleted_name_leaves_every_part_until_it_is_set_again"
+    , "tests.test_quote_conventions_facade.QuoteConventionsFacadeTest.test_a_mock_on_the_facade_changes_what_a_moved_function_answers"
+    , "tests.test_quote_conventions_facade.QuoteConventionsFacadeTest.test_a_moved_function_misses_a_deleted_name"
+    , "tests.test_quote_conventions_facade.QuoteConventionsFacadeTest.test_a_name_that_no_part_binds_stays_on_the_facade"
     , "tests.test_quote_conventions_facade.QuoteConventionsFacadeTest.test_a_replaced_name_reaches_every_part_and_comes_back"
     , "tests.test_quote_conventions_facade.QuoteConventionsFacadeTest.test_an_unknown_name_is_still_an_error"
+    , "tests.test_quote_conventions_facade.QuoteConventionsFacadeTest.test_dir_shows_the_public_names_from_before_the_split"
     , "tests.test_quote_conventions_facade.QuoteConventionsFacadeTest.test_module_metadata_stays_with_its_own_module"
+    , "tests.test_quote_conventions_facade.QuoteConventionsFacadeTest.test_nested_mocks_unwind_in_order"
     , "tests.test_quote_conventions_facade.QuoteConventionsFacadeTest.test_the_facade_shows_and_resets_the_live_cache"
+    , "tests.test_quote_conventions_facade.QuoteConventionsFacadeTest.test_the_file_runs_from_a_spec_that_nobody_registered"
   ]
   , "test_quote_gate_telemetry": [
     "tests.test_quote_gate_telemetry.QuoteGateTelemetryTest.test_a_quoted_source_reports_the_gate_ran"
