@@ -192,11 +192,11 @@ const Environment = require(process.argv[1] + '/python_environment.js');
 const fs = require('fs');
 let log = '', shown = '';
 const stopped = [], api = {stop: async ({params}) => { stopped.push(require('path').relative(process.argv[1], params.uri)) }};
-const local = {}, installer = process.argv[1] + '/install.js';
+const local = {}, running = {}, installer = process.argv[1] + '/install.js';
 %s
 new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part, type) => {
   if (type === 'notify') { shown += part.html } else { log += part.raw }
-}, {platform: 'linux', gpu: process.argv[4], arch: 'x64', api, memory: {local}}).then(value => console.log(JSON.stringify({value, log, shown, stopped})),
+}, {platform: 'linux', gpu: process.argv[4], arch: 'x64', api, memory: {local}, running: uri => running[uri]}).then(value => console.log(JSON.stringify({value, log, shown, stopped})),
         error => console.log(JSON.stringify({error: error.message, log, shown, stopped})));
 ''' % before
         params = {'environment': self.environment_name, **(params or {})}
@@ -246,12 +246,12 @@ const util = require('util');
 const root = process.argv[1];
 const appDir = path.join(root, 'app');
 const installer = path.join(root, 'install.js');
-const local = {{}};
+const local = {{}}, running = {{}};
 let log = '', shown = '';
 const stopped = [], extra = {{}};
 const api = {{stop: async ({{params}}) => {{ stopped.push(path.relative(root, params.uri)); }}}};
 const ondata = (part, type) => {{ if (type === 'notify') {{ shown += part.html; }} else {{ log += part.raw; }} }};
-const kernel = {{platform: 'linux', gpu: process.argv[4], arch: 'x64', api, memory: {{local}}}};
+const kernel = {{platform: 'linux', gpu: process.argv[4], arch: 'x64', api, memory: {{local}}, running: uri => running[uri]}};
 const origExecCustom = cp.execFile[util.promisify.custom];
 let onProbe = null;
 const wrappedExec = function(...args) {{ return origExecCustom(...args); }};
@@ -273,6 +273,13 @@ const Environment = require(path.join(root, 'python_environment.js'));
         answer = json.loads(report.read_text(encoding='utf-8'))
         self.stopped = answer.pop('stopped')
         return answer
+
+    def assert_stopped(self, done, why):
+        """After Stop, update.js needs an answer to end (#3894). Beside a new run, Pinokio would go on with it."""
+        if why == 'Stop':
+            self.assertEqual((True, None, None), (done['settled'], done.get('value'), done.get('error')))
+        else:
+            self.assertEqual('no answer', done['value'])
 
     def versions(self):
         return {folder.name: (folder / 'version').read_text() for folder in self.app.iterdir() if folder.is_dir()}
@@ -495,25 +502,109 @@ class PythonEnvironmentMoveTests(EnvironmentCase):
 
     def test_stopped_run_changes_nothing_and_never_goes_on(self):
         """Stop cannot end a method. Its answer would go on beside the next run, and a swap would hit a running app."""
-        for why, stop in (('Stop', 'delete local[installer]'), ('Stop, then a new run', 'local[installer] = {}')):
+        for why, stop, value in (
+                ('Stop', 'delete local[installer]', None),
+                ('Stop, then a new run', 'local[installer] = {}', 'no answer'),
+                ('Stop, then a new run before its select()', 'delete local[installer]; running[installer] = true', 'no answer')):
             for method, new in (('select', ()), ('confirm', ('.env-next',)), ('activate', ('.env-next',))):
                 with self.subTest(why=why, method=method):
+                    self._reset_app_envs()
                     self.environment('env', '3.10')
                     for name in new:
                         self.environment(name, '3.14')
                     there = self.versions()
                     done = self.call(method, {'venv': '.env-next', 'python': '3.14', 'fallback': True},
                                      f'setImmediate(() => {{ {stop} }});')
-                    self.assertEqual(('no answer', there), (done.get('value'), self.versions()))
-                    for name in there:
-                        shutil.rmtree(self.app / name)
+                    self.assertEqual((value, None, there), (done.get('value'), done.get('error'), self.versions()))
 
     def test_error_of_a_stopped_run_does_not_end_the_next_one(self):
         """Pinokio shows an error on the page of the new run, and the page then stops that run."""
-        self.environment('.env-next', '3.10')
-        done = self.call('confirm', {'venv': '.env-next', 'python': '3.14', 'fallback': False},
-                         'setImmediate(() => { local[installer] = {} });')
-        self.assertEqual('no answer', done.get('value', done.get('error')))
+        for stop, value in (('local[installer] = {}', 'no answer'), ('delete local[installer]', None)):
+            with self.subTest(stop=stop):
+                self._reset_app_envs()
+                self.environment('.env-next', '3.10')
+                done = self.call('confirm', {'venv': '.env-next', 'python': '3.14', 'fallback': False},
+                                 f'setImmediate(() => {{ {stop} }});')
+                self.assertEqual(value, done.get('value', done.get('error')))
+                # A step can also fail because of the Stop itself.
+                done = self.call('select', before=f"api.stop = async () => {{ {stop}; throw new Error('in use'); }};")
+                self.assertEqual(value, done.get('value', done.get('error')))
+
+    def test_stop_in_a_check_ends_the_update_and_nothing_else(self):
+        """The same three scripts as in Pinokio: update.js waits for install.js, and install.js for the check (#3894)."""
+        model = """
+const update = path.join(root, 'update.js'), waits = {};
+const stop = async uri => { delete running[uri]; delete local[uri]; };
+// Pinokio goes on after a step only if it counts the script as running. It does not see which run that is.
+const start = async (script, steps) => {
+  running[script] = true;
+  for (const step of steps) {
+    await step();
+    if (!running[script]) { return; }
+  }
+  await stop(script);
+};
+const pause = name => new Promise(resolve => { waits[name] = resolve; });
+let probed;
+const inCheck = new Promise(resolve => { probed = resolve; });
+onProbe = async callIndex => { if (callIndex === 1) { probed(); await pause('check'); } };
+const steps = extra.steps = [];
+const check = (name, caller) => async () => {
+  await target[process.argv[2]]({params: JSON.parse(process.argv[3]), parent: {path: installer, caller}}, ondata, kernel);
+  steps.push(name);
+};
+const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+const runDirect = async () => {
+  start(update, [() => start(installer, [check('old check', update), async () => { steps.push('old install goes on'); }])]);
+  await inCheck;
+  %s
+  extra.menu = Object.keys(running).map(uri => path.basename(uri));
+};
+"""
+        cases = {
+            'Stop on the page of the installer': (
+                "await stop(installer); waits.check(); await settle();", ['old check'], []),
+            'Stop on the page of the update': (
+                "await stop(update); await stop(installer); waits.check(); await settle();", ['old check'], []),
+            # The new run is at "uv cache clean" when the old check ends.
+            'Stop, then Install again': (
+                "await stop(installer); start(installer, [() => pause('new'), async () => { steps.push('new install'); }]);"
+                "waits.check(); await settle(); extra.during = [...steps]; waits.new(); await settle();",
+                ['new install'], ['update.js']),
+            # The new run is at "git pull" when the old check ends.
+            'Stop, then Update again': (
+                "await stop(update); await stop(installer);"
+                "start(update, [() => pause('new'), async () => { steps.push('new update'); }]);"
+                "waits.check(); await settle(); extra.during = [...steps]; waits.new(); await settle();",
+                ['new update'], []),
+        }
+        for why, (story, steps, menu) in cases.items():
+            for method in ('select', 'confirm', 'activate'):
+                with self.subTest(why=why, method=method):
+                    self._reset_app_envs()
+                    self.environment('env', '3.10')
+                    self.environment('.env-next', '3.14')
+                    done = self.call_race(method, {'venv': '.env-next', 'python': '3.14', 'fallback': True},
+                                          setup=model % story, direct=True)
+                    self.assertIsNone(done.get('error'))
+                    self.assertEqual([], done['extra'].get('during', []))
+                    self.assertEqual((steps, menu), (done['extra']['steps'], done['extra']['menu']))
+                    self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
+
+    def test_stop_in_a_long_check_is_answered_at_once(self):
+        """The menu shows only "Updating" until the answer, and a check can take ten minutes."""
+        for method in ('select', 'confirm', 'activate'):
+            with self.subTest(method=method):
+                self._reset_app_envs()
+                self.environment('env', '3.10')
+                self.environment('.env-next', '3.14')
+                for name in ('env', '.env-next'):
+                    (self.app / name / 'bin' / 'python').write_text('#!/bin/sh\nexec sleep 60\n')
+                # call_race() waits 30 seconds for the end.
+                done = self.call_race(method, {'venv': '.env-next', 'python': '3.14', 'fallback': True},
+                                      setup='setTimeout(() => { delete local[installer]; }, 100);')
+                self.assert_stopped(done, 'Stop')
+                self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
 
     def _reset_app_envs(self):
         for entry in list(self.app.iterdir()):
@@ -546,7 +637,7 @@ api.stop = async arg => {{
 }};
 '''
                 done = self.call_race('select', setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual(['torch.js'], self.stopped)
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
                 self.assertEqual('', done['shown'])
@@ -563,7 +654,7 @@ onProbe = async () => {{
 }};
 '''
                 done = self.call_race('select', setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual({'env': '3.10', '.env-next': '3.14', '.env-previous': '3.9'}, self.versions())
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
                 self.assertEqual('', done['shown'])
@@ -581,7 +672,7 @@ onProbe = async () => {{
 }};
 '''
                 done = self.call_race('select', setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual({'env': '3.14', '.env-previous': '3.10', '.env-next': '3.14'}, self.versions())
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
                 self.assertEqual('', done['shown'])
@@ -604,7 +695,7 @@ fs.promises.rm = async (target, opts) => {{
 }};
 '''
                     done = self.call_race('select', setup=setup)
-                    self.assertEqual('no answer', done['value'])
+                    self.assert_stopped(done, why)
                     self.assertEqual('3.10', (self.app / '.env-previous' / 'version').read_text())
                     self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
                     self.assertEqual('', done['shown'])
@@ -630,7 +721,7 @@ fs.promises.rename = async (from, to) => {{
 }};
 '''
                 done = self.call_race('select', setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual(1, done['extra'].get('renameTries'))
                 self.assertEqual('3.10', (self.app / '.env-previous' / 'version').read_text())
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
@@ -649,7 +740,7 @@ onProbe = async callIndex => {{
 }};
 '''
                 done = self.call_race('select', setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
                 self.assertEqual('', done['shown'])
@@ -671,7 +762,7 @@ fs.promises.rm = async (target, opts) => {{
 }};
 '''
                     done = self.call_race('select', setup=setup)
-                    self.assertEqual('no answer', done['value'])
+                    self.assert_stopped(done, why)
                     self.assertEqual({'env': live_version, '.env-previous': '3.9'}, self.versions())
                     self.assertEqual('', done['shown'])
 
@@ -690,7 +781,7 @@ fs.promises.rm = async (target, opts) => {{
 }};
 '''
                 done = self.call_race('select', setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual('', done['shown'])
 
             # (i) Synchronous Stop inside ondata before fs.promises.rm leaves .env-next intact.
@@ -708,7 +799,7 @@ const runDirect = (target, k, cb) => target.select({{params: {{environment: 'app
 }}, k);
 '''
                 done = self.call_race('select', setup=setup, direct=True)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
 
             # (j) Dropping kernel.memory.local during await stops cleanly without throwing.
@@ -726,7 +817,7 @@ api.stop = async arg => {
 };
 '''
                     done = self.call_race('select', setup=setup)
-                    self.assertEqual('no answer', done['value'])
+                    self.assert_stopped(done, why)
                     self.assertIsNone(done.get('error'))
                     self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
 
@@ -745,7 +836,7 @@ onProbe = async () => {{
 }};
 '''
                 done = self.call_race('confirm', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual({'env': '3.10', '.env-next': '3.10'}, self.versions())
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
                 self.assertEqual('', done['shown'])
@@ -841,7 +932,7 @@ api.stop = async arg => {{
 }};
 '''
                 done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual(['torch.js'], self.stopped)
                 self.assertEqual(0, done['extra'].get('probeCalls', 0))
                 self.assertEqual('', done['log'])
@@ -858,7 +949,7 @@ onProbe = async callIndex => {{
 }};
 '''
                 done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual(1, done['extra'].get('probeCalls'))
                 self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
 
@@ -873,7 +964,7 @@ onProbe = async callIndex => {{
 }};
 '''
                 done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertNotIn('a package printed this', done['log'])
                 self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
 
@@ -890,7 +981,7 @@ fs.promises.rm = async (target, opts) => {{
 }};
 '''
                 done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual({'.env-next': '3.14'}, self.versions())
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
 
@@ -909,7 +1000,7 @@ fs.promises.rename = async (from, to) => {{
 }};
 '''
                 done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual(1, done['extra'].get('renameTries'))
                 self.assertEqual({'.env-next': '3.14'}, self.versions())
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
@@ -933,7 +1024,7 @@ fs.promises.rm = async (target, opts) => {{
 }};
 '''
                     done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
-                    self.assertEqual('no answer', done['value'])
+                    self.assert_stopped(done, why)
                     self.assertEqual('3.10', (self.app / 'env' / 'version').read_text())
                     self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
                     self.assertEqual('', done['shown'])
@@ -960,7 +1051,7 @@ fs.promises.rename = async (from, to) => {{
 }};
 '''
                 done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual(1, done['extra'].get('renameTries'))
                 self.assertEqual(0, done['extra'].get('sleepCalls', 0))
                 self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
@@ -982,7 +1073,7 @@ fs.promises.rename = async (from, to) => {{
 }};
 '''
                 done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual(1, done['extra'].get('renameTries'))
                 self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
@@ -1003,7 +1094,7 @@ fs.promises.rename = async (from, to) => {{
 }};
 '''
                 done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual({old: '3.10', '.env-next': '3.14'}, self.versions())
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
                 self.assertEqual('', done['shown'])
@@ -1026,7 +1117,7 @@ fs.promises.rename = async (from, to) => {{
 }};
 '''
                 done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual(1, done['extra'].get('nextRenameTries'))
                 self.assertEqual({old: '3.10', '.env-next': '3.14'}, self.versions())
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
@@ -1046,7 +1137,7 @@ fs.promises.rename = async (from, to) => {{
 }};
 '''
                 done = self.call_race('activate', {'venv': '.env-next', 'python': '3.12', 'fallback': True}, setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual('3.14 12345', (self.app / '.env-wait').read_text())
                 self.assertEqual('', done['shown'])
 
@@ -1069,7 +1160,7 @@ fs.promises.rename = async (from, to) => {{
 }};
 '''
                 done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup)
-                self.assertEqual('no answer', done['value'])
+                self.assert_stopped(done, why)
                 self.assertEqual(3 if why == 'Stop' else 1, done['extra'].get('rollbackTries'))
                 self.assertEqual({old: '3.10', '.env-next': '3.14'}, self.versions())
                 self.assertEqual('run2', (self.app / '.env-next' / 'marker.txt').read_text())
@@ -1189,7 +1280,7 @@ const [root, started, ended] = process.argv.slice(1), fs = require('fs'), local 
 Object.defineProperty(process, 'platform', {value: 'win32'});
 const kill = require('child_process').ChildProcess.prototype.kill, killed = [];
 require('child_process').ChildProcess.prototype.kill = function (signal) { killed.push(signal); return kill.call(this, 'SIGKILL'); };
-const kernel = {platform: 'win32', gpu: 'none', arch: 'x64', api: {stop: async () => {}}, memory: {local}};
+const kernel = {platform: 'win32', gpu: 'none', arch: 'x64', api: {stop: async () => {}}, memory: {local}, running: () => false};
 new (require(root + '/python_environment.js'))().activate(
   {params: {environment: 'app', venv: '.env-next', python: '3.14', fallback: true}}, () => {}, kernel);
 const end = Date.now() + 10000;

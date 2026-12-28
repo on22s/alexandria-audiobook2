@@ -331,12 +331,16 @@ async function run_probe(folder, probe, args, ondata, run, kernel) {
 // Stop cannot end a method of this file. Pinokio drops this object at Stop, and
 // the next run of install.js gets another one. So a method sees that its run is over.
 const installer = path.join(__dirname, "install.js")
-function ensure_run(kernel) {
+function ensure_run(kernel, script = installer) {
   const { local } = kernel.memory
-  local[installer] = local[installer] || {}
-  return local[installer]
+  local[script] = local[script] || {}
+  return local[script]
 }
-const is_over = (run, kernel) => Boolean(kernel) && kernel.memory?.local?.[installer] !== run
+const is_over = (run, kernel, script = installer) => Boolean(kernel) && kernel.memory?.local?.[script] !== run
+// Another run of the script has started. Pinokio counts it as running at once, but
+// install.js has no object until its first select(), and "uv cache clean" comes before.
+const is_replaced = (run, kernel, script = installer) => is_over(run, kernel, script) &&
+  Boolean(kernel.memory?.local?.[script] || kernel.running(script))
 
 const get_state = async ({ folder, renewed }, environment, run, kernel) => {
   const state = await run_probe(environment, environmentProbe, [folder, environment, ...renewed], null, run, kernel)
@@ -723,13 +727,30 @@ class PythonEnvironment {
   }
 }
 
-// Pinokio goes on with the answer of a stopped run if another run has started
-// meanwhile. The two would then write to the same folders, so there is no answer.
+// After Stop, a method answers without a plan, as a stopped shell does: update.js waits
+// for that answer, and until then the menu shows only "Updating" (#3894). But Pinokio
+// goes on with a stopped run if another run of the same script has started meanwhile.
+// Two runs of install.js would then write to the same folders, and the stopped run of
+// update.js (the caller) would end the new one. So in both cases there is no answer.
 for (const name of ["select", "confirm", "activate"]) {
   const method = PythonEnvironment.prototype[name]
-  PythonEnvironment.prototype[name] = function (req, ondata, kernel) {
+  PythonEnvironment.prototype[name] = async function (req, ondata, kernel) {
     const run = ensure_run(kernel)
-    return method.call(this, req, ondata, kernel).finally(() => is_over(run, kernel) && new Promise(() => {}))
+    const caller = req.parent?.caller
+    const callerRun = caller && ensure_run(kernel, caller)
+    try {
+      const plan = await method.call(this, req, ondata, kernel)
+      if (!is_over(run, kernel)) {
+        return plan
+      }
+    } catch (error) {
+      if (!is_over(run, kernel)) {
+        throw error
+      }
+    }
+    if (is_replaced(run, kernel) || (caller && is_replaced(callerRun, kernel, caller))) {
+      return new Promise(() => {})
+    }
   }
 }
 
