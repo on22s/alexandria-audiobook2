@@ -287,7 +287,7 @@ class AggregateCLITests(unittest.TestCase):
         self.assertEqual(0, self.run_cli()[0])
         hashes = json.loads(self.output.read_text())['code_sha256']
         self.assertIn('aisha_quote_conventions.py', hashes)
-        for name in ['dialogue_spans.py', *sorted(name for name in hashes if name.startswith('aisha_'))]:
+        for name in ['dialogue_spans.py', *sorted(name for name in hashes if name.startswith(('aisha_', 'lucy_')))]:
             # A split adds a load-time import here. Its rules must reach the digest too.
             for node in ast.parse((APP / name).read_text(encoding='utf-8')).body:
                 modules = ([node.module] if isinstance(node, ast.ImportFrom) else
@@ -318,14 +318,14 @@ class AggregateCLITests(unittest.TestCase):
 
         correct, before = score()
         self.assertEqual(1, correct)
-        rules = copy / 'aisha_quote_conventions.py'
+        rules = copy / 'lucy_quote_marks.py'
         source = rules.read_text(encoding='utf-8')
         changed = source.replace("QUOTE_MARKS = '\"“", "QUOTE_MARKS = '\"", 1)
         self.assertNotEqual(source, changed)
         rules.write_text(changed, encoding='utf-8')
         correct, after = score()
         self.assertEqual(0, correct)
-        self.assertEqual({'aisha_quote_conventions.py'},
+        self.assertEqual({'lucy_quote_marks.py'},
                          {name for name in after if before[name] != after[name]})
 
     def test_input_failure_preserves_previous_result_without_private_error_text(self):

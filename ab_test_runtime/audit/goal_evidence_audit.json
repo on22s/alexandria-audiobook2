@@ -1051,28 +1051,20 @@
  ],
  "provenance": {
   "script": "goal_evidence_audit.py",
-  "written": "2026-12-28T09:40:12",
+  "written": "2026-12-28T14:03:05",
   "host": "mitch-linux",
   "git": {
-   "commit": "0bcefd699322ce9fcb6bf3f7be022f48dc00b53b",
-   "branch": "fix/4375-4376-4380-test-audit",
+   "commit": "bf9065fe4559a65d09ef2184b0c652c7f9f511e4",
+   "branch": "pub/mega-bundle-4-ready-go",
    "dirty": true,
-   "source_state": "dirty:18e20774b6d6",
+   "source_state": "dirty:9be18db70ab4",
    "source_state_detail": null,
    "modified_tracked_files": [
     "M  app/experiments/pdnc_review_effect.py",
-    "M  app/tests/refactor_patch_helpers.py",
-    "M  app/tests/test_auto_pause_on_api_exhaustion.py",
-    "M  app/tests/test_chapter_export.py",
-    "M  app/tests/test_chunk_outlier_routes.py",
-    "M  app/tests/test_exact_attribution_shift.py",
-    "M  app/tests/test_pdnc_review_effect.py",
-    "M  app/tests/test_profile_failover.py",
-    "M  app/tests/test_refactor_patch_helpers.py",
-    "M  app/tests/unit_test_inventory.json"
+    "M  app/tests/test_pdnc_review_effect.py"
    ],
    "untracked_harness_files": null,
-   "harness_sha256": "1a7795f2154396ef858c58be2aad8a61b55f8ea69976d1f82d08741d616f8628",
+   "harness_sha256": "55cecbeea1df8880c77e679d112bf07efedfb14a557f12b89516cc23c2a6c8ff",
    "harness_sha256_scheme": "sha256-lf-v1"
   },
   "args": {

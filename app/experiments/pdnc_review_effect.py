@@ -295,6 +295,8 @@ def get_review_effect(novel, manifest_path, baseline_path, arms, profile):
     app = Path(__file__).resolve().parent.parent
     # Text comparison runs through dialogue_spans, so hash each project module it imports.
     helpers = ['dialogue_spans.py', 'aisha_dash_dialogue.py', 'aisha_quote_conventions.py',
+               'lucy_quote_marks.py', 'lucy_quote_shapes.py', 'lucy_inch_marks.py',
+               'lucy_quote_pairing.py', 'lucy_reply_attribution.py', 'lucy_paired_spans.py',
                'lazy_regex.py', 'silent_word_characters.py', 'source_normalization.py',
                'speaker_identity.py', 'apostrophe_repair.py', 'experiments/scoring.py',
                'experiments/stats.py', 'experiments/pdnc_fixture.py', 'experiments/provenance.py']
