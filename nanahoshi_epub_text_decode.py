@@ -509,9 +509,10 @@ def check_epub_package_namespaces(raw, resource=None):
     """Refuse a container or package document with huge names before lxml reads it (#4430).
 
     EbookLib reads both with lxml, which repairs markup and reads encodings that
-    stop Expat. So this check can end early, and :func:`check_epub_metadata_names`
-    checks what lxml built. A DTD of the document itself also ends it: Expat would
-    expand entities and attribute defaults here, and libxml2 limits them itself.
+    stop Expat. So this check can end early, and :func:`check_epub_element_namespaces`
+    and :func:`check_epub_metadata_names` check what lxml built. A DTD of the
+    document itself also ends it: Expat would expand entities and attribute
+    defaults here, and libxml2 limits them itself.
     """
     guard = EpubNamespaceGuard(resource, get_epub_xml_parser_encoding(raw))
     guard.parser.StartDoctypeDeclHandler = _skip_internal_subset
@@ -524,20 +525,42 @@ def check_epub_package_namespaces(raw, resource=None):
         return
 
 
+def check_epub_element_namespaces(element, resource=None):
+    """Refuse an lxml element in the scope of a very long prefix or namespace URI (#4430).
+
+    lxml stores each one once, but writes the URI again into every name, and copies
+    every prefix and URI in scope each time that a reader asks for ``nsmap``. Return
+    the number of characters in one such copy, and the length of the longest URI.
+    """
+    copied = longest = 0
+    for prefix, uri in element.nsmap.items():
+        prefix_size, uri_size = len(prefix or ''), len(uri)
+        if max(prefix_size, uri_size) > EPUB_MAX_NAMESPACE_URI_CHARS:
+            raise _get_namespace_refusal(resource)
+        longest = max(longest, uri_size)
+        copied += prefix_size + uri_size + 1
+    return copied, longest
+
+
 def check_epub_metadata_names(metadata, resource=None):
     """Refuse the lxml ``metadata`` element before EbookLib expands its names (#4430).
 
     For every child, EbookLib copies the map of all namespaces in scope and keeps
     one ``{uri}name`` string for each attribute, also when the names repeat. Count
-    the longest URI in scope for each name, so that nothing is expanded here.
+    that copy, and the longest URI for each name, so that nothing is expanded here.
     """
     total = 0
     for child in metadata:
-        namespaces = child.nsmap
-        longest = max(map(len, namespaces.values()), default=0)
-        total += len(namespaces) + longest * (1 + len(child.attrib))
+        copied, longest = check_epub_element_namespaces(child, resource)
+        total += copied + longest * (1 + len(child.attrib))
         if total > EPUB_MAX_EXPANDED_NAME_CHARS:
             raise _get_namespace_refusal(resource)
+
+
+def has_long_epub_element_name(tree):
+    """Whether the name of an element in an lxml tree has a very long namespace URI (#4430)."""
+    # The URI is between the braces of ``{uri}name``.
+    return any(element.tag.rfind('}') - 1 > EPUB_MAX_NAMESPACE_URI_CHARS for element in tree.iter('*'))
 
 
 def parse_epub_tree(markup, resource=None, *, encoding=None):

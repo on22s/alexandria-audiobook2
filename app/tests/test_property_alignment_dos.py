@@ -182,9 +182,11 @@ _EXPAT_STOPS = ['<dc:rights>&nope;</dc:rights>', '<dc:rights id="r" id="r"/>', '
 
 @st.composite
 def package_metadata(draw):
-    """Return ``(package attributes, metadata children)`` with short and long namespace URIs."""
+    """Return ``(package attributes, metadata children)`` with short and long prefixes and URIs."""
     size = st.sampled_from([1, 40, 400, 1000, 1001, 5000])
     declared = f' xmlns:p="{"u" * draw(size)}"'
+    if draw(st.booleans()):
+        declared += f' xmlns:{"r" * draw(size)}="w"'
     children = []
     for _ in range(draw(st.integers(0, 4))):
         prefix, own = 'p', ''
@@ -312,6 +314,9 @@ class AlignmentDosPropertyTests(unittest.TestCase):
     @example(package=(f' xmlns:p="{"u" * 1000}"', '<dc:creator p:a="" p:b="" p:c=""/>' * 20))
     @example(package=(f' xmlns:p="{"u" * 400}"', _EXPAT_STOPS[2] + '<dc:creator p:a=""/>' * 20))
     @example(package=(f' xmlns:p="{"u" * 1000}"', _EXPAT_STOPS[1] + '<dc:creator p:a=""/>' * 14))
+    @example(package=(f' xmlns:p="u" xmlns:{"r" * 5000}="w"', ''))
+    @example(package=(f' xmlns:p="{"u" * 5000}"', _EXPAT_STOPS[0]))
+    @example(package=(f' xmlns:p="u" xmlns:{"r" * 1000}="w"', _EXPAT_STOPS[1] + '<meta plain=""/>' * 30))
     def test_package_metadata_is_read_like_ebooklib_or_refused(self, package):
         limit = 30_000
         raw = _make_package_epub(*package)
@@ -319,18 +324,23 @@ class AlignmentDosPropertyTests(unittest.TestCase):
         # EbookLib keeps these strings, one for each attribute of each child.
         kept = [name for tags in expected.values() for rows in tags.values() for _, others in rows for name in others]
         longest = max(map(len, re.findall('"([uv]+)"', ''.join(package))), default=0)
+        extra_prefix = max(map(len, re.findall('xmlns:(r+)=', package[0])), default=0)
+        max_length = nanahoshi_epub_text_decode.EPUB_MAX_NAMESPACE_URI_CHARS
         with patch.object(nanahoshi_epub_text_decode, 'EPUB_MAX_EXPANDED_NAME_CHARS', limit):
             try:
                 book = alignment.read_epub_book(io.BytesIO(raw))
                 text = alignment.load_epub(io.BytesIO(raw))
             except alignment.EpubMarkupRefusal:
-                # Every child counts the longest URI once more than its attributes. lxml keeps
-                # both copies of a repeated attribute, so count them in the markup.
+                # Every child counts the namespaces in scope: opf 29, dc 35, p, q and the extra
+                # prefix. It also counts the longest URI once more than its attributes. lxml
+                # keeps both copies of a repeated attribute, so count them in the markup.
                 children = sum(len(rows) for tags in expected.values() for rows in tags.values())
                 attributes = package[1].count('="') - package[1].count(' xmlns:')
-                bound = children * 5 + max(longest, 32) * (children + attributes)
-                self.assertTrue(longest > nanahoshi_epub_text_decode.EPUB_MAX_NAMESPACE_URI_CHARS or bound > limit)
+                in_scope = 29 + 35 + 2 * (longest + 2) + extra_prefix + 2
+                bound = children * in_scope + max(longest, 32) * (children + attributes)
+                self.assertTrue(max(longest, extra_prefix) > max_length or bound > limit)
             else:
+                self.assertLessEqual(max(longest, extra_prefix), max_length)
                 self.assertEqual(expected, book.metadata)
                 self.assertEqual('Prose.', text.strip())
                 self.assertLessEqual(sum(map(len, kept)), limit + 10 * len(kept))
