@@ -138,7 +138,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                                 unverified_continuation=False, initial_outer_opener=None, unmarked_start=False,
                                 auto_quote_roles=True, previous_tail="", next_head="", enclosing_speech=None,
                                 carried_cut_word_roles=False, single_turns=None, closes_later=True,
-                                earlier_reading=True, is_copy=False, before_post_carry=False):
+                                earlier_reading=True, is_copy=False, before_post_carry=False,
+                                straight_close_ahead=False):
     """Split source into narrator/spoken regions using outer quote boundaries.
 
     Curly quotes may be nested. Some source dialogue also uses an inner opening
@@ -157,7 +158,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                    mixed_siblings=mixed_siblings, previous_tail=previous_tail, next_head=next_head,
                    unmarked_start=unmarked_start, enclosing_speech=bool(enclosing_speech),
                    carried_cut_word_roles=carried_cut_word_roles, single_turns=single_turns,
-                   closes_later=closes_later, earlier_reading=earlier_reading, is_copy=is_copy)
+                   closes_later=closes_later, earlier_reading=earlier_reading, is_copy=is_copy,
+                   straight_close_ahead=straight_close_ahead)
     if before_post_carry:
         context["before_post_carry"] = True
     cut_prefix = cut_leading = ""
@@ -556,12 +558,13 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             # A later opener cannot prove that this paragraph is speech.
             if end == len(text) and not allow_open_end:
                 return False
-            # Keep the depth for a closer just beyond a cut. With another
+            # Keep the depth for a closer beyond a cut. With another
             # opener, only the fallback for an unfinished clause stays open.
             if end == len(text):
                 tail = mark + next_head
                 blank = _BLANK_LINE.search(tail)
-                if _get_straight_term_close(tail, 0, blank.start() if blank else len(tail)) is not None:
+                if (straight_close_ahead
+                        or _get_straight_term_close(tail, 0, blank.start() if blank else len(tail)) is not None):
                     return defer_paragraph_role(index, end, keep_open=True)
                 following = _NON_WHITESPACE.search(next_head)
             else:

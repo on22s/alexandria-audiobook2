@@ -58,6 +58,75 @@ class CarriedStraightCloserTests(unittest.TestCase):
         self.assertEqual(read_rows("+still here,", "-she said."), last["regions"])
         self.assertFalse(last["repairs"])
 
+    def test_a_spoken_pause_stays_open_until_a_closer_beyond_unmarked_cuts(self):
+        chunks = ['"I asked you,', '". . . to watch', 'for the gate', 'and keep it shut," he said.']
+        rows = [read_rows("+I asked you,"), read_rows("+. . . to watch"), read_rows("+for the gate"),
+                read_rows("+and keep it shut,", "-he said.")]
+        self.check_spoken_pause(chunks, rows)
+
+    def test_a_pause_can_close_after_padding_or_a_number_across_unmarked_cuts(self):
+        chunks = ['"I asked you,', '". . . to watch for', 'the gate and keep']
+        rows = [read_rows("+I asked you,"), read_rows("+. . . to watch for"), read_rows("+the gate and keep")]
+        for tail, last in ((['it shut, " he said.'], [read_rows("+it shut,", "-he said.")]),
+                           (['it shut,', '" he said.'], [read_rows("+it shut,"), read_rows("-he said.")]),
+                           (['it shut.', '" She left.'], [read_rows("+it shut."), read_rows("-She left.")]),
+                           (['it until 5" Tom said.'], [read_rows("+it until 5", "-Tom said.")]),
+                           (['it until 5" he said.', 'She left.'],
+                            [read_rows("+it until 5", "-he said."), read_rows("-She left.")])):
+            with self.subTest(tail=tail):
+                self.check_spoken_pause(chunks + tail, rows + last)
+
+    def check_spoken_pause(self, chunks, rows):
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                params = LLMGenParams(segmentation=mode)
+                policy = worker.get_segment_auto_quote_policy(params)
+                analyses = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy))
+                marks = worker.get_step1_quote_resolutions(chunks, params)
+                saved, labels = [], []
+                for chunk, entries, analysis in zip(chunks, rows, analyses, strict=True):
+                    report = worker.validate_segment_for_params(chunk, entries, params, analysis)
+                    self.assertTrue(report["passed"], report["findings"])
+                    if '"' in chunk and entries[-1]["type"] == "NARRATOR":
+                        wrong = entries[:-1] + read_rows("+" + entries[-1]["text"])
+                        self.assertFalse(worker.validate_segment_for_params(chunk, wrong, params, analysis)["passed"])
+                    actual = worker.segment_chunk_adaptively(
+                        get_client(entries), "stub", chunk, params, quote_analysis=analysis, resolution_sink=labels)
+                    self.assertEqual(entries, actual)
+                    saved.extend(actual)
+                for counts in (None, list(map(len, rows))):
+                    self.assertTrue(pq.is_completed_prefix_matching(
+                        saved, chunks, len(chunks), auto_quote_roles=policy, segment_controls=params,
+                        quote_resolutions=marks, resolutions=labels, segment_chunk_counts=counts))
+
+    def test_a_quoted_term_can_precede_the_outer_closer_beyond_an_unmarked_cut(self):
+        chunks = ['"I asked you,', '". . . to watch', 'for the gate', 'they call "home" by the door," he said.']
+        rows = read_rows('+they call "home" by the door,', "-he said.")
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                params = LLMGenParams(segmentation=mode)
+                policy = worker.get_segment_auto_quote_policy(params)
+                last = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy))[-1]
+                report = worker.validate_segment_for_params(chunks[-1], rows, params, last)
+                self.assertTrue(report["passed"], report["findings"])
+
+    def test_a_pause_cannot_borrow_a_closer_across_a_paragraph_or_another_turn(self):
+        for tail in (['Then she waited.\n\nThe bell rang,', 'once," he said.'],
+                     ['Then she waited.', 'The bell rang.\u2029Once," he said.'],
+                     ['Then she waited.', '"Stay," he said.'],
+                     ['Then she waited.', '" He said. " she repeated.'],
+                     ['Then she waited.', '" Listen to me.', '" Go home. " he said.'],
+                     ['Then she waited.', '" Listen to me.\n\n" Go home. " he said.'],
+                     ['Then she waited.', '“Stay,” he said.', 'once," he said.'],
+                     ['Then she waited.', '“Stay,” he said. “Wait," she answered.'],
+                     ['Then she waited.', 'The sign read "Closed". "Stay," he said.'],
+                     ['Then she waited.', 'The sign read "Closed" in 6" letters.'],
+                     ['Then she waited.', 'The frame was 6" wide.', 'once," he said.']):
+            with self.subTest(tail=tail):
+                pause = list(pq.iter_chunk_quote_analyses(['"Wait,', '". . . Mira stopped.', *tail]))[1]
+                self.assertEqual(0, pause["final_depth"])
+                self.assertEqual(read_rows("-. . . Mira stopped."), pause["regions"])
+
     def test_a_saved_spoken_pause_after_a_comma_can_resume_without_freeing_the_next_tag(self):
         parts = ['"Wait,', '". . . I am still here.', '"Stay," he said.']
         rows = read_rows("+Wait,", "+. . . I am still here.", "+Stay,", "-he said.")
