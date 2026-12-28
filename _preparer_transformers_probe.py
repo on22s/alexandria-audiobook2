@@ -10,6 +10,7 @@ logger = logging.getLogger("alexandria")
 
 TRANSFORMERS_WHISPER_AVAILABLE = False
 HAS_PIPELINE = False
+PIPELINE_IMPORT_ERROR: str | None = None
 
 try:
     from transformers import pipeline as _pipeline
@@ -18,4 +19,5 @@ try:
     HAS_PIPELINE = True
     logger.info("✓ Transformers available")
 except ImportError as e:
+    PIPELINE_IMPORT_ERROR = f"{type(e).__name__}: {e}"
     logger.debug(f"Transformers not available: {e}")

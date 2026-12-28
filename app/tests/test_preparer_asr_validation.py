@@ -1,3 +1,7 @@
+import asyncio
+import builtins
+from concurrent.futures import CancelledError
+from contextlib import contextmanager
 import io
 import math
 import json
@@ -189,6 +193,149 @@ class WordSegmentValidationTests(unittest.TestCase):
         primary.assert_called_once()
         fallback.assert_called_once()
         final.assert_not_called()
+
+
+@contextmanager
+def _broken_transformers(error, message="broken native dependency"):
+    """Exercise the real lazy probe even if a previous test has already loaded it."""
+    real_import = builtins.__import__
+    imports = []
+
+    def broken_import(name, *args, **kwargs):
+        if name == "transformers" or name.startswith("transformers."):
+            imports.append(name)
+            raise error(message)
+        return real_import(name, *args, **kwargs)
+
+    with patch.dict(sys.modules), patch.dict(vars(zanoba_preparer_runtime), WHISPERX_AVAILABLE=False), \
+            patch.object(builtins, "__import__", broken_import):
+        sys.modules.pop("_preparer_transformers_probe", None)
+        vars(zanoba_preparer_runtime).pop("TRANSFORMERS_WHISPER_AVAILABLE", None)
+        yield imports
+
+
+class TransformersFallbackTests(unittest.TestCase):
+    stop_errors = (KeyboardInterrupt, SystemExit, asyncio.CancelledError, CancelledError, InterruptedError)
+
+    @given(st.sampled_from(("en", "EN-gb", "es", "ja-JP", "fr", "yue-HK")),
+           st.sampled_from((RuntimeError, ImportError, ModuleNotFoundError, OSError, AttributeError, ValueError, TypeError)))
+    @example("en", RuntimeError)
+    @example("en", ImportError)
+    @example("en", ModuleNotFoundError)
+    @example("en", OSError)
+    @example("es", RuntimeError)
+    def test_broken_pipeline_leaves_whisper_cpp_usable(self, language, error):
+        segment = {"word": "ok", "start": 0.1, "end": 0.4}
+        with _broken_transformers(error) as imports, \
+                patch.object(zanoba_preparer_transcription, "get_whisper_cpp_model", return_value="model.bin"), \
+                patch.object(zanoba_preparer_transcription, "transcribe_with_wav2vec2") as primary, \
+                patch.object(zanoba_preparer_transcription, "transcribe_with_whisper_cpp",
+                             return_value=([segment], language)) as fallback, \
+                self.assertLogs(preparer.logger, "INFO") as logs:
+            result = preparer.choose_and_transcribe(np.zeros(16000), "cpu", language)
+        self.assertEqual(([segment], language), result)
+        primary.assert_not_called()
+        fallback.assert_called_once()
+        self.assertEqual(language, fallback.call_args.args[1])
+        if language in ("en", "EN-gb"):
+            self.assertEqual(["transformers"], imports)
+            cause = f"{error.__name__}: broken native dependency"
+            self.assertTrue(any(r.levelname == "WARNING" and "Transformers" in r.getMessage()
+                                and cause in r.getMessage() for r in logs.records), logs.output)
+        else:
+            self.assertEqual([], imports)
+
+    def test_english_preflight_accepts_whisper_cpp_with_a_broken_pipeline(self):
+        with _broken_transformers(RuntimeError) as imports, \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", True):
+            self.assertIsNone(preparer.get_missing_speech_model_message("en"))
+        self.assertEqual([], imports)
+
+    def test_multilingual_preflight_checks_codes_without_importing_transformers(self):
+        with _broken_transformers(RuntimeError) as imports, \
+                patch.object(zanoba_preparer_transcription, "_get_multilingual_runtime", return_value={"available": True}):
+            self.assertIsNone(preparer.get_missing_speech_model_message("es"))
+            self.assertIsNone(preparer.get_missing_speech_model_message("ja-JP"))
+            self.assertIn("language code 'xx'", preparer.get_missing_speech_model_message("xx"))
+        self.assertEqual([], imports)
+
+    def test_broken_pipeline_without_fallback_still_explains_how_to_install_a_model(self):
+        with _broken_transformers(RuntimeError) as imports, \
+                patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", False):
+            with self.assertLogs(preparer.logger, "WARNING") as warnings:
+                message = preparer.get_missing_speech_model_message("en")
+            self.assertIn("Reinstall", message)
+            self.assertIn("RuntimeError", "\n".join(warnings.output))
+            self.assertEqual(["transformers"], imports)
+            with self.assertLogs(preparer.logger, "CRITICAL") as logs, self.assertRaises(SystemExit) as stopped:
+                preparer.choose_and_transcribe(np.zeros(16000), "cpu", "en")
+        self.assertEqual(["transformers", "transformers"], imports)
+        self.assertEqual(1, stopped.exception.code)
+        self.assertIn("Reinstall", "\n".join(logs.output))
+
+    def test_missing_backends_warn_with_the_pipeline_import_cause_even_when_cached(self):
+        for error in (ImportError, ModuleNotFoundError):
+            with self.subTest(error=error), _broken_transformers(error, "synthetic broken pipeline") as imports, \
+                    patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", False):
+                with self.assertLogs(preparer.logger, "WARNING") as preflight:
+                    self.assertIn("Reinstall", preparer.get_missing_speech_model_message("en"))
+                with self.assertLogs(preparer.logger, "WARNING") as selection, self.assertRaises(SystemExit) as stopped:
+                    preparer.choose_and_transcribe(np.zeros(16000), "cpu", "en")
+                self.assertEqual(1, stopped.exception.code)
+                self.assertEqual(["transformers"], imports)
+                cause = f"{error.__name__}: synthetic broken pipeline"
+                for logs in (preflight, selection):
+                    self.assertTrue(any(r.levelname == "WARNING" and "Transformers" in r.getMessage()
+                                        and cause in r.getMessage() for r in logs.records), logs.output)
+
+    def test_pipeline_probe_does_not_swallow_interrupts_or_cancellation(self):
+        for error in self.stop_errors:
+            with self.subTest(error=error), _broken_transformers(error), \
+                    patch.object(zanoba_preparer_runtime, "WHISPER_CPP_AVAILABLE", False):
+                with self.assertRaisesRegex(error, "broken native dependency"):
+                    preparer.get_missing_speech_model_message("en")
+                with self.assertRaisesRegex(error, "broken native dependency"):
+                    preparer.choose_and_transcribe(np.zeros(16000), "cpu", "en")
+            # The primary provider checks again on entry, inside the selector's fallback handler.
+            with self.subTest(error=error, at="provider"), \
+                    patch.object(zanoba_preparer_runtime, "_is_transformers_whisper_available",
+                                 side_effect=[True, error("interrupted")]), \
+                    patch.object(zanoba_preparer_transcription, "get_whisper_cpp_model", return_value="model.bin"), \
+                    patch.object(zanoba_preparer_transcription, "transcribe_with_whisper_cpp") as fallback, \
+                    self.assertRaisesRegex(error, "interrupted"):
+                preparer.choose_and_transcribe(np.zeros(16000), "cpu", "en")
+            fallback.assert_not_called()
+
+    def test_whisper_cpp_stop_does_not_run_whisperx(self):
+        words = [{"word": "ok", "start": 0.1, "end": 0.4}]
+        for error in self.stop_errors:
+            stop = error("stop whisper.cpp")
+            with self.subTest(error=error), _broken_transformers(RuntimeError) as imports, \
+                    patch.object(zanoba_preparer_runtime, "WHISPERX_AVAILABLE", True), \
+                    patch.object(zanoba_preparer_transcription, "get_whisper_cpp_model", return_value="model.bin"), \
+                    patch.object(zanoba_preparer_transcription, "transcribe_with_whisper_cpp", side_effect=stop), \
+                    patch.object(zanoba_preparer_transcription, "transcribe_with_whisperx_cpu",
+                                 return_value=(words, "en")) as final:
+                with self.assertRaises(error) as stopped:
+                    preparer.choose_and_transcribe(np.zeros(16000), "cpu", "en")
+                self.assertIs(stop, stopped.exception)
+                self.assertEqual(["transformers"], imports)
+                final.assert_not_called()
+
+    def test_whisperx_stop_propagates_instead_of_exiting(self):
+        for error in self.stop_errors:
+            stop = error("stop WhisperX")
+            with self.subTest(error=error), _broken_transformers(RuntimeError) as imports, \
+                    patch.object(zanoba_preparer_runtime, "WHISPERX_AVAILABLE", True), \
+                    patch.object(zanoba_preparer_transcription, "get_whisper_cpp_model", return_value="model.bin"), \
+                    patch.object(zanoba_preparer_transcription, "transcribe_with_whisper_cpp",
+                                 side_effect=RuntimeError("model failed")) as fallback, \
+                    patch.object(zanoba_preparer_transcription, "transcribe_with_whisperx_cpu", side_effect=stop):
+                with self.assertRaises(error) as stopped:
+                    preparer.choose_and_transcribe(np.zeros(16000), "cpu", "en")
+                self.assertIs(stop, stopped.exception)
+                self.assertEqual(["transformers"], imports)
+                fallback.assert_called_once()
 
 
 class WhisperCppTests(unittest.TestCase):
