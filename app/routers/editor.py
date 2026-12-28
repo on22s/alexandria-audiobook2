@@ -497,7 +497,7 @@ async def restore_take_snapshot(index: int, request: TakeRestoreRequest, backgro
             state.update(start_time=time.time(), logs=[f'Checking saved take for line {index}...'],
                          status='running', error=None)
             try:
-                if _has_live_undo_receipts():
+                if _has_live_undo_receipts(project_manager.root_dir):
                     with ensure_audio_generation_book_work(project_manager.root_dir):
                         expire_stale_undos()
                 restore_editor_take(project_manager, index, request, expected)
@@ -914,9 +914,16 @@ def _get_undo_take_rows():
             if receipt['book'] == book and now - receipt['created'] <= _DELETED_CHUNK_UNDO_TTL_SECONDS]
 
 
-def _has_live_undo_receipts():
+def _has_live_undo_receipts(root_dir=None):
     with _deleted_chunk_receipts_lock:
-        return any(receipt.get('revision') for receipt in _deleted_chunk_receipts.values())
+        books = [receipt['book'] for receipt in _deleted_chunk_receipts.values() if receipt.get('revision')]
+    if not books:
+        return False
+    if root_dir is not None:
+        if not isinstance(root_dir, (str, os.PathLike)):
+            return False
+        return get_editor_book_identity(root_dir) in books
+    return True
 
 
 def expire_stale_undos():
