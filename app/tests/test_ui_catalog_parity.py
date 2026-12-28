@@ -394,6 +394,11 @@ class RealCatalogTests(unittest.TestCase):
     def test_japanese_help_keeps_the_four_examples_together(self):
         self.assertIn('[…]、<…>、《…》、【…】', self.catalogs['ja']['help.field.tp-bracket-roles.what'])
 
+    def test_zh_cn_persona_reference_help_and_label_use_the_same_term(self):
+        messages = self.catalogs['zh-CN']
+        self.assertIn('人设', messages['setup.prompts.persona-reference-chars.label'])
+        self.assertIn('人设', messages['help.field.persona-reference-chars.what'])
+
     def test_zh_cn_catalog_has_no_corner_quotes(self):
         raw = (I18N / 'ui.zh-CN.json').read_text(encoding='utf-8')
         self.assertNotIn('「', raw)

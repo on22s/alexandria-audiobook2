@@ -27,11 +27,13 @@ from norn_epub_structure import (
 from norn_readaloud_markup import _get_script_words, _get_structure_hint
 
 
-def get_former_entries(script_entries):
-    """Return the takes with the words that their texts gave before #3831."""
+def get_former_entries(script_entries, reading=None):
+    """Return the takes with a saved reading, by default the one before #3831."""
     from speech_policy import SIGNS_OF_3768
     from speech_text import get_speech_normalization
-    return [{**entry, "prepared_text": get_speech_normalization(entry["text"], SIGNS_OF_3768)["text"]}
+    if reading is None:
+        reading = SIGNS_OF_3768
+    return [{**entry, "prepared_text": get_speech_normalization(entry["text"], reading)["text"]}
             if "text" in entry else entry for entry in script_entries]
 
 

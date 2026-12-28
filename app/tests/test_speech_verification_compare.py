@@ -767,6 +767,18 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(SpeechComparisonUnavailable,'comparison_limit'):
             locate('a|b '+'c '*1024,'a b '+'d '*1024,dropped)
 
+    def test_strikethrough_removes_only_the_deleted_reading_break(self):
+        source = 'The guide ~~hated|every~~ collected five million|British pounds.'
+        prepared = get_speech_normalization(source)
+        spoken = 'The guide collected five million British pounds.'
+        self.assertEqual(spoken, prepared['text'])
+        self.assertIn({'type': 'delivery_cues', 'hints': []}, prepared['transformations'])
+        positions = comparison_module.get_reading_break_positions(
+            source, spoken, prepared['transformations'])
+        self.assertEqual((5,), positions)
+        self.assertEqual([], get_speech_comparison(
+            spoken, spoken, reading_break_positions=positions)['differences'])
+
     def test_separator_alignment_requires_a_recorded_adjacent_replacement(self):
         locate = comparison_module.get_reading_break_positions
         source = 'Five mil·British pounds, then five million British pounds.'

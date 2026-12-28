@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import stat
 import tempfile
+import unicodedata
 import unittest
 from unittest.mock import patch
 
@@ -14,6 +15,48 @@ import soundfile as sf
 import audio_validation as audio
 from tests import hypothesis_profile  # noqa: F401 - activate the shared profile
 from tests.test_support import create_test_symlink_or_skip
+
+
+class SpeechUnitTests(unittest.TestCase):
+    @given(text=st.text(alphabet=st.characters(min_codepoint=0xff61, max_codepoint=0xffdc)))
+    @example(text='ｶﾀｶﾅ')
+    @example(text='ﾡￂ')
+    @example(text='｡｢｣､･')
+    @example(text='ｽｰﾊﾟｰ')
+    @example(text='ﾊﾞﾅﾅ')
+    @example(text='ﾞﾟ\uffa0')
+    @example(text='ｰ')
+    def test_halfwidth_kana_and_hangul_count_four_units_per_letter(self, text):
+        # isalpha() also accepts voicing marks and the Hangul filler.
+        letters = sum(' LETTER ' in unicodedata.name(char, '') for char in text)
+        self.assertEqual(4 * (letters + text.count('ｰ')), audio._count_speech_units(text))
+
+    def test_voicing_marks_and_hangul_fillers_add_no_speech_units_or_duration(self):
+        for text, spoken, units in (
+            ('ｶﾞ', 'ガ', 4),
+            ('ﾊﾟ', 'パ', 4),
+            ('ﾊﾞﾅﾅ', 'バナナ', 12),
+            ('ﾊﾟﾊﾟ', 'パパ', 8),
+            ('ｶﾞ' * 10, 'ガ' * 10, 40),
+            ('ﾊﾟ' * 10, 'パ' * 10, 40),
+            ('ｶﾞ' * 20, 'ガ' * 20, 80),
+            ('안녕하세요' + '\uffa0' * 15, '안녕하세요', 20),
+            ('안녕하세요' + '\u3164' * 15, '안녕하세요', 20),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(units, audio._count_speech_units(spoken))
+                self.assertEqual(units, audio._count_speech_units(text))
+                self.assertEqual(audio.get_minimum_speech_duration(spoken),
+                                 audio.get_minimum_speech_duration(text))
+                self.assertEqual(audio.get_maximum_speech_duration(spoken),
+                                 audio.get_maximum_speech_duration(text))
+
+    def test_halfwidth_text_uses_the_same_duration_bounds_as_fullwidth_text(self):
+        halfwidth = 'ｶﾅ･ﾡￂ' * 5
+        fullwidth = 'カナ・ㄱㅏ' * 5
+        self.assertEqual(1.0, audio.get_minimum_speech_duration(halfwidth))
+        self.assertEqual(audio.get_maximum_speech_duration(fullwidth),
+                         audio.get_maximum_speech_duration(halfwidth))
 
 
 class GeneratedWavTests(unittest.TestCase):

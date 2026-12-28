@@ -65,7 +65,10 @@ class ClosingMarkTests(unittest.TestCase):
            stop=st.sampled_from(("", ".", "!", "?", "。", "！", "？", ",", ";", ":", "…")), space=st.sampled_from(("", " ", "\u202f")))
     def test_quotes_never_decide_whether_a_full_stop_is_added(self, quotes, words, stop, space):
         text = "".join(quote[0] for quote in quotes) + words + stop + "".join(space + quote[1] for quote in reversed(quotes))
-        self.assertEqual(text + ("" if stop else "."), normalize_for_speech(text))
+        cjk_bracket_omits_period = (
+            not stop and bool(quotes) and quotes[0][1] in "」』】" and words == "はい"
+        )
+        self.assertEqual(text + ("" if (stop or cjk_bracket_omits_period) else "."), normalize_for_speech(text))
 
 
 class ProfileTests(unittest.TestCase):

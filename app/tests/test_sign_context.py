@@ -660,6 +660,16 @@ class SavedBreakLayoutTests(unittest.TestCase):
                 rows[0]["text"] = edited
                 self.assertEqual({}, get_persona_state_chunk_indices(script, rows, "ANN", state_targets={}))
 
+    def test_a_persona_state_is_found_in_takes_with_struck_words(self):
+        """#4343: a book saved before it has takes that say the struck words."""
+        script = [{"speaker": "ANN", "instruct": "", "text": "I ~~hate~~ love that."},
+                  {"speaker": "ABE", "instruct": "", "text": "He slept."}, {"speaker": "ANN", "instruct": "", "text": "I am old."}]
+        for struck, text in ((True, "I love that."), (False, "I hate love that.")):
+            with self.subTest(struck=struck):
+                rows = group_into_chunks(script, strip_struck_text=struck)
+                self.assertEqual(text, rows[0]["text"])
+                self.assertEqual({0: 0, 2: 2}, get_persona_state_chunk_indices(script, rows, "ANN", state_targets={}))
+
     def test_read_along_marks_fit_the_former_and_todays_takes(self):
         texts = ["It was─a lamp in the hall.", "He read _Emma!_ and left. The last word □. Then he slept.", "She stayed."]
         spine = [{"fragment": None, "text": text} for text in texts]

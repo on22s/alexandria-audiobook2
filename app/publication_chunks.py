@@ -27,7 +27,7 @@ from pronunciation import (OccurrenceAnchorConflict, get_pronunciation_path,
 from replaced_voice_lines import get_chunk_voice_sound
 from speaker_identity import get_joined_names
 from speech_numbers import get_book_date_order
-from speech_text import get_prelexicon_speech_normalization
+from speech_text import SPEECH_BEFORE_4343, get_prelexicon_speech_normalization
 from speech_verification_receipt import get_speech_verification_chunk_digest
 from synthesis_recovery_identity import get_recovery_digest
 from synthesis_render import get_synthesis_window_plan
@@ -45,8 +45,8 @@ from voice_manifest import ADAPTER_ID_ALIASES_FILE, get_resolved_adapter_path_lo
 _SPEECH_CHECKS = ('speech_verification', 'speech_verification_failure', 'speech_verification_recheck')
 _UNCHECKED_RECORDING = object()
 _RECOVERY_ERRORS = (ArithmeticError, AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError)
-# A take from before #3831 said what the signs meant then, and stays good for a line that did not change.
-_SIGN_READINGS = (True, SIGNS_OF_3768)
+# Between #3831 and #4343 a take could say "heart" and still end a Japanese quotation with a period.
+_SIGN_READINGS = (True, SPEECH_BEFORE_4343, SIGNS_OF_3768)
 
 
 def _matches_published_synthesis(row, proof):

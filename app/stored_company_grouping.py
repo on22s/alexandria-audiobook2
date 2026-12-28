@@ -32,7 +32,7 @@ def find_stored_chunk_grouping(script, chunks, matches):
         for index, profile in enumerate(profiles):
             # These books are older than #3768, so they have its former breaks.
             profile = dict(profile, terminal_abbreviations=TTS_UNGUARDED_COMPANY_SUFFIXES,
-                           contextual_breaks=False)
+                           contextual_breaks=False, strip_struck_text=False)
             if not coalesce_breaks:
                 profile['coalesce_scene_breaks'] = False
             groups = project.group_into_chunks(script, include_source_indices=True, **profile)

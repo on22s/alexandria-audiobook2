@@ -83,6 +83,39 @@ class DeliveryCueTest(unittest.TestCase):
         self.assertEqual(text, "Yaaay")
         self.assertIn(ELONGATION_HINT, hints)
 
+    def test_paired_strikethrough_drops_span_without_elongation_hint(self):
+        for source, expected, expected_hints in (
+            ("I ~~hate~~ love that.", "I love that.", []),
+            ("~~deleted~~ kept.", "kept.", []),
+            ("kept ~~deleted~~.", "kept.", []),
+            ("kept ~~deleted~~", "kept", []),
+            ("「~~嘘~~ 本当だよ」", "「本当だよ」", []),
+            ("「~~嘘~~本当だよ」", "「本当だよ」", []),
+            ("♪ ~~nope~~ Sing ♪", "Sing", [SUNG_HINT]),
+            ("♪ ~~nope~~ ♪", "", [SUNG_HINT]),
+            ("♪ ~~nope~~ Sing~ ♪", "Sing", [SUNG_HINT, ELONGATION_HINT]),
+            ("a ~~b~~ c~~", "a c", [ELONGATION_HINT]),
+            ("I  keep  this ~~gone~~.", "I  keep  this.", []),
+            ("そ〜う", "そ〜う", []),
+            ("あ~~", "あ", [ELONGATION_HINT]),
+            ("いや~~!", "いや!", [ELONGATION_HINT]),
+            ("あ~~もう~~!", "あもう!", [ELONGATION_HINT]),
+            ("No~~ Wait~~", "No Wait", [ELONGATION_HINT]),
+            ("～～hello～～", "hello", [ELONGATION_HINT]),
+            ("~~~not a fence~~~", "not a fence", [ELONGATION_HINT]),
+            ("~~ ~~", " ", [ELONGATION_HINT]),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual((expected, expected_hints), extract_delivery_cues(source))
+                self.assertEqual((expected, []), extract_delivery_cues(expected))
+
+    def test_escaped_tildes_leave_the_words_in_speech(self):
+        for source in (r"Keep \~~literal~~ here.", r"Keep ~~literal\~~ here."):
+            with self.subTest(source=source):
+                prepared, hints = extract_delivery_cues(source)
+                self.assertEqual(source.replace("~", ""), prepared)
+                self.assertEqual([ELONGATION_HINT], hints)
+
     def test_lone_music_note_is_left_alone(self):
         # Mid-sentence, not bracketing: no safe interpretation, so don't guess.
         text, hints = extract_delivery_cues("a ♪ sound")
@@ -166,6 +199,53 @@ class EmojiDividerTest(unittest.TestCase):
 
 
 class EmojiDividerSplitTest(unittest.TestCase):
+    def test_struck_text_cannot_create_chunks_or_delivery_hints(self):
+        from project import get_speakable_entries, group_into_chunks
+
+        for hidden in ("owes 5%", "one <aside> two", "before ◆ after"):
+            with self.subTest(hidden=hidden):
+                rows = [{"speaker": "Mia", "text": f"She ~~{hidden}~~ agrees."}]
+                review = []
+                chunks = group_into_chunks(rows, review_sink=review)
+                self.assertEqual([("She agrees.", "")],
+                                 [(row["text"], row["instruct"]) for row in chunks])
+                self.assertEqual([], review)
+        rows = [{"speaker": "Mia", "text": "She agrees."},
+                {"speaker": "Mia", "text": "~~deleted~~"},
+                {"speaker": "Mia", "text": "~~◆~~"}]
+        self.assertEqual(get_speakable_entries(rows[:1]), get_speakable_entries(rows))
+
+    def test_marks_left_around_struck_words_are_a_pause_and_not_a_chunk(self):
+        from project import get_speakable_entries
+        first = {"speaker": "Mia", "text": "She agrees."}
+        for text in ('"~~I hate you.~~"', "「~~嘘だ~~」", "~~No~~!", "~~No way~~..."):
+            with self.subTest(text=text):
+                rows = get_speakable_entries([first, {"speaker": "Mia", "text": text}])
+                self.assertEqual(get_speakable_entries([first, {"speaker": "Mia", "text": "..."}]), rows)
+
+    def test_saved_strikethrough_layout_still_supports_scope_and_delivery(self):
+        from delivery_review import get_delivery_retry_chunks
+        from project import group_into_chunks
+        from project_scope_partition import get_scope_partition
+        from publication_chunks import _get_saved_layout
+
+        script = [
+            {"speaker": "Ada", "spoken": True, "text": "I ~~hate~~ love that."},
+            {"speaker": "Sam", "spoken": True, "text": "I am glad."},
+        ]
+        old_spelling = [{**script[0], "text": "I hate love that.", "instruct": ELONGATION_HINT},
+                        script[1]]
+        old_chunks = [
+            dict(row, id=index, uid=f"saved-{index}", audio_path=f"old-{index}.wav")
+            for index, row in enumerate(group_into_chunks(old_spelling))
+        ]
+        self.assertEqual("I love that.", group_into_chunks(script)[0]["text"])
+        self.assertEqual(1, get_scope_partition(script, old_chunks, 1)["chunk_start"])
+        self.assertEqual(old_chunks, get_delivery_retry_chunks(script, script, old_chunks))
+        layout, groups = _get_saved_layout(script, old_chunks)
+        self.assertFalse(layout["strip_struck_text"])
+        self.assertEqual([row["text"] for row in old_chunks], [row["text"] for row in groups])
+
     def test_a_divider_run_splits_the_entry_and_carries_a_pause(self):
         from project import split_on_unspeakable
         entry = {"speaker": "NARRATOR", "instruct": "Calm.",

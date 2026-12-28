@@ -299,7 +299,8 @@ def get_entries_to_align(*, script_entries, **inputs):
     former = get_former_entries(script_entries)
     if former != script_entries:
         try:
-            _build_from_either_html(script_entries=script_entries, **inputs)
+            _, matched = _build_matching_book(script_entries, **inputs)
+            return matched
         except (ValueError, ET.ParseError):
             return former
     return script_entries
@@ -484,33 +485,41 @@ def _get_xhtml_book(archive_bytes, cancel_check=None, on_warning=None):
 
 
 def build_epub_readaloud(*, script_entries, **inputs):
-    """Build a source-preserving EPUB 3 read-aloud archive (see _build_from_either_html).
+    """Build a source-preserving EPUB 3 read-aloud archive (see _build_from_either_html)."""
+    book, _ = _build_matching_book(script_entries, **inputs)
+    return book
 
-    A book that was cut before #3831 has takes with other words, such as
-    "star" for "――☆――". If the EPUB does not fit today's words, both are read
-    the way they were then. This takes as long again, so a book that reads the
-    same both ways is refused at once.
+
+def _build_matching_book(script_entries, **inputs):
+    """Match the whole EPUB and the takes under one reading, newest first.
+
+    Before #4343 the voice kept struck words. Before #3831 it also said
+    "star" for "――☆――". Only retry a reading that can change the words.
     """
     from speech_policy import SIGNS_OF_3768
-    from speech_text import get_speech_normalization
+    from speech_text import SPEECH_BEFORE_4343, get_speech_normalization
     texts = {}
     today = _matched_book.set((True, texts))
     try:
-        return _build_from_either_html(script_entries=script_entries, **inputs)
+        return _build_from_either_html(script_entries=script_entries, **inputs), script_entries
     except _ExportCancelledError:
         raise
-    except ValueError as refusal:
-        former = get_former_entries(script_entries)
-        former_texts = {text: get_speech_normalization(text, SIGNS_OF_3768)["text"] for text in texts}
-        if (former, former_texts) == (script_entries, texts):
-            raise
-        _matched_book.set((SIGNS_OF_3768, former_texts))
-        try:
-            return _build_from_either_html(script_entries=former, **inputs)
-        except _ExportCancelledError:
-            raise
-        except ValueError:
-            raise refusal from None
+    except ValueError:
+        for reading in (SPEECH_BEFORE_4343, SIGNS_OF_3768):
+            if reading == SPEECH_BEFORE_4343 and not any("~~" in text for text in texts):
+                continue
+            former = get_former_entries(script_entries, reading)
+            former_texts = {text: get_speech_normalization(text, reading)["text"] for text in texts}
+            if (former, former_texts) == (script_entries, texts):
+                continue
+            _matched_book.set((reading, former_texts))
+            try:
+                return _build_from_either_html(script_entries=former, **inputs), former
+            except _ExportCancelledError:
+                raise
+            except ValueError:
+                continue
+        raise
     finally:
         _matched_book.reset(today)
 

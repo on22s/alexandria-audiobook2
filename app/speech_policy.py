@@ -74,6 +74,26 @@ def is_sentence_terminated(text, also_closing=''):
     return has_trailing_punctuation(text, '.!?。！？', also_closing)
 
 
+_CJK_CLOSING_BRACKETS = "」』】"
+_CJK_LETTER_NAMES = (
+    "HIRAGANA LETTER ", "KATAKANA LETTER ", "HALFWIDTH KATAKANA LETTER ",
+    "CJK UNIFIED IDEOGRAPH-", "CJK COMPATIBILITY IDEOGRAPH-",
+)
+
+
+def has_cjk_closing_bracket(text):
+    """Recognize CJK text ending in a Japanese closing bracket without a period.
+
+    Standard Japanese light-novel punctuation omits ``。`` before ``」``, ``』``,
+    or ``】``. Pure Latin/ASCII text in those brackets still takes a terminal
+    period, and ``is_sentence_terminated`` stays unchanged for line splitting.
+    """
+    trimmed = text.rstrip()
+    return (bool(trimmed) and trimmed[-1] in _CJK_CLOSING_BRACKETS
+            and any(unicodedata.name(char, "").startswith(_CJK_LETTER_NAMES)
+                    for char in trimmed))
+
+
 UNSPEAKABLE_CATEGORIES = frozenset({"So", "Sm", "Sk", "Co", "Cn", "Cs", "Cc"})
 REPLACEMENT_CHARACTER = "�"
 
@@ -158,12 +178,66 @@ def classify(char):
     return "speakable"
 
 
-def extract_delivery_cues(text):
+# Paired ASCII markdown strikethrough (``~~text~~``). Opening ``~~`` must not
+# follow a word character or precede whitespace/tilde so paired Japanese or
+# English elongations (``あ~~もう~~!``, ``No~~ Wait~~``) are preserved. Fullwidth
+# ``～`` (U+FF5E) and wave dash ``〜`` (U+301C) are never treated as strikethrough.
+_STRIKETHROUGH_RE = re.compile(
+    r"(?<![\w~])~~(?![\s~])(?:(?!~~)[^\n])+?(?<![\s~])~~(?!~)"
+)
+_STRIKETHROUGH_OPENERS = frozenset("「『【([{“‘«\"")
+_STRIKETHROUGH_CLOSERS = frozenset(",.;:!?)]}」』】”’»\"")
+
+
+def _is_backslash_escaped(text, offset):
+    start = offset
+    while start and text[start - 1] == "\\":
+        start -= 1
+    return (offset - start) % 2 == 1
+
+
+def strip_strikethrough(text):
+    """Drop paired ASCII markdown strikethrough spans and tidy splice spacing."""
+    if "~~" not in text:
+        return text
+    parts = []
+    cursor = 0
+    for match in _STRIKETHROUGH_RE.finditer(text):
+        if (_is_backslash_escaped(text, match.start())
+                or _is_backslash_escaped(text, match.end() - 2)):
+            continue
+        chunk = text[cursor:match.start()]
+        if chunk:
+            parts.append(chunk)
+        end = match.end()
+        left_ch = parts[-1][-1] if parts else ""
+        right_ch = text[end] if end < len(text) else ""
+        left_ws = left_ch in " \t"
+        right_ws = right_ch in " \t"
+        if left_ws and (not right_ch or right_ch == "\n" or right_ch in _STRIKETHROUGH_CLOSERS):
+            while parts:
+                trimmed = parts[-1].rstrip(" \t")
+                if trimmed:
+                    parts[-1] = trimmed
+                    break
+                parts.pop()
+        elif right_ws and (left_ws or not left_ch or left_ch == "\n" or left_ch in _STRIKETHROUGH_OPENERS):
+            while end < len(text) and text[end] in " \t":
+                end += 1
+        cursor = end
+    tail = text[cursor:]
+    if tail:
+        parts.append(tail)
+    return "".join(parts)
+
+
+def extract_delivery_cues(text, *, strip_struck_text=True):
     """Strip delivery cues from text, returning (text, instruct_hints).
 
     Bracketing music notes mark sung dialogue and become a hint. A lone
     mid-sentence note has no safe interpretation, so it is left in place and
-    reported for review rather than guessed at.
+    reported for review rather than guessed at. Paired ASCII markdown
+    strikethrough (``~~text~~``) is dropped without emitting an elongation hint.
     """
     hints = []
     stripped = text.strip()
@@ -171,6 +245,8 @@ def extract_delivery_cues(text):
             and stripped[-1] in MUSIC_CHARS):
         text = stripped.strip("".join(MUSIC_CHARS)).strip()
         hints.append(SUNG_HINT)
+    if strip_struck_text:
+        text = strip_strikethrough(text)
     if any(char in ELONGATION_CHARS for char in text):
         text = "".join(c for c in text if c not in ELONGATION_CHARS)
         hints.append(ELONGATION_HINT)
