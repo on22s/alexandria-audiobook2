@@ -22,7 +22,7 @@ from lazy_regex import lazy_compile
 from recall_core import tokens
 from quotation_style import QUOTATION_STYLE_KEY, get_book_style
 from qwen_align import DOTTED_TITLE_PREFIXES, is_rank_name_join
-from review_script import normalize_text
+from cliff_review_source_order import normalize_text
 from silent_word_characters import (
     SILENT_WORD_CHARACTERS,
     remove_silent_word_characters,

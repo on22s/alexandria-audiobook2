@@ -11,6 +11,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter
 
 from audio_validation import _count_speech_units
+from lazy_regex import lazy_compile
 from linia_align_core import DOTTED_TITLE_PREFIXES
 from linia_sentence_boundaries import _get_sentence_starter, split_sentences
 from utils import get_unsafe_text_controls
@@ -378,7 +379,9 @@ REF_NARRATION_REACH = 30
 REF_CANDIDATES_NOT_LISTED = (
     "(No numbered list in this request: copy 'ref_text' exactly from one character line.)"
 )
-_LATIN = re.compile(r"[A-Za-z]")
+_LATIN = lazy_compile(r"[A-Za-z]")
+_ASCII_DIGIT = lazy_compile(r"[0-9]")
+_NON_ASCII = lazy_compile(r"[^\x00-\x7f]")
 
 
 def is_unspaced_char(char):
@@ -406,12 +409,14 @@ def is_hard_to_hear(passage):
     """True for text with digits (ASCII or Unicode) or Latin mixed with another alphabet."""
     if not isinstance(passage, str):
         return False
-    if any(char.isdigit() for char in passage):
+    # Every ASCII letter is Latin, so only the other characters need a Unicode lookup.
+    others = set(_NON_ASCII.findall(passage))
+    if _ASCII_DIGIT.search(passage) or any(char.isdigit() for char in others):
         return True
     if _LATIN.search(passage):
         # A modifier letter such as the apostrophe U+02BC belongs to the word it is in.
         return any(char.isalpha() and unicodedata.category(char) != "Lm"
-                   and "LATIN" not in unicodedata.name(char, "") for char in passage)
+                   and "LATIN" not in unicodedata.name(char, "") for char in others)
     return False
 
 

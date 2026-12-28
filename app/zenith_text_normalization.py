@@ -11,8 +11,7 @@ from collections import Counter
 from functools import lru_cache
 
 from silent_word_characters import (
-    SILENT_WORD_CHARACTERS, WORD_BOUNDARIES, ZERO_WIDTH_JOINER,
-    ZERO_WIDTH_NON_JOINER, remove_silent_word_characters)
+    WORD_BOUNDARIES, ZERO_WIDTH_NON_JOINER, remove_silent_word_characters)
 from source_normalization import iter_source_paragraph_ranges
 from utils import get_unsafe_text_controls
 
@@ -117,7 +116,8 @@ def _raw_number_gap(source_text, comparison_text, start, stop, gap,
     return raw
 
 
-_COMBINING_MARK_WORD_PATTERN = None
+# The marks seen so far in this process, and the word pattern that knows them.
+_MARKED_WORD_PATTERN = (frozenset(), None)
 # Apostrophe-like characters that are the same typography to a reader: ASCII
 # apostrophe, curly single quotes, grave/acute accents and a modifier letter.
 _APOSTROPHE_VARIANTS = "'\u2018\u2019\u0060\u00b4\u02bc"
@@ -125,101 +125,76 @@ _APOSTROPHE_FOLD = str.maketrans({character: "'" for character in _APOSTROPHE_VA
 _INTRAWORD_APOSTROPHE_RE = re.compile(r"(?<=\w)'(?=\w)")
 _INTRAWORD_APOSTROPHE_VARIANT_RE = re.compile(
     rf"(?<=\w)[{re.escape(_APOSTROPHE_VARIANTS)}](?=\w)")
-_FORMAT_TRANSLATIONS = None
 
 
-def ensure_format_translations():
-    """Build the two comparison views of Unicode format characters (category Cf).
+@lru_cache(maxsize=None)
+def _get_category_finder(category):
+    """Compile a `regex` search for one Unicode category, or None without `regex`."""
+    try:
+        import regex
+    except ImportError:  # Minimal installs start and normalize text without it.
+        return None
+    return regex.compile(rf"\p{{{category}}}")
+
+
+def _get_category_characters(text, category):
+    """Return the distinct characters of `text` in one Unicode category.
+
+    `regex` only narrows the candidates. It carries newer Unicode data than the
+    interpreter, so `unicodedata` decides and the answer does not depend on
+    whether `regex` is installed (#4396).
+    """
+    finder = _get_category_finder(category)
+    candidates = set(text if finder is None else finder.findall(text))
+    return frozenset(character for character in candidates
+                     if unicodedata.category(character).startswith(category))
+
+
+def remove_format_characters(text, *, word_boundaries="fused"):
+    """Delete the Unicode format characters (Cf) that vanish from a comparison key.
 
     ONE definition of which Cf characters break a word and which only vanish
     (#2316's ``silent_word_characters``). ``WORD_BOUNDARIES`` (U+200B) is a word
-    break: the "space" view maps it to a space, so "Go\\u200bhome" and "Go home"
-    tokenise the same way, while the "fused" view deletes it, so the same source
+    break: ``word_boundaries="space"`` maps it to a space, so "Go\\u200bhome" and
+    "Go home" tokenise the same way, while "fused" deletes it, so the same source
     also matches "Gohome". ``SILENT_WORD_CHARACTERS`` (U+00AD, U+2060) are
     deleted in both views: they sit inside a word.
 
     ZWNJ (``ZERO_WIDTH_NON_JOINER``) is lexical (#2316), so it is kept inside
-    the token rather than deleted; ZWJ (``ZERO_WIDTH_JOINER``) is a
-    glyph-joining hint and is deleted, because a Devanagari conjunct spelled
-    with and without it is the same word. The remaining Cf characters (BOM,
-    bidi controls) are in neither of #2316's sets because they are
-    directional. The duplicate key keeps its previous treatment of them -
-    deletion, which joins, never breaks, a word - so this change is only
-    about the boundary characters (#2293).
+    the token rather than deleted; ZWJ (U+200D) is a glyph-joining hint and is
+    deleted, because a Devanagari conjunct spelled with and without it is the
+    same word. The remaining Cf characters (BOM, bidi controls) are in neither
+    of #2316's sets because they are directional. The duplicate key keeps its
+    previous treatment of them - deletion, which joins, never breaks, a word
+    (#2293).
 
-    Built once, from the Unicode database, because a per-character category
-    lookup costs about 0.2 s per megabyte.
+    Comparison only; stored text, reported offsets and hashes are untouched.
     """
-    global _FORMAT_TRANSLATIONS
-    if _FORMAT_TRANSLATIONS is None:
-        spaced = {character: " " for character in WORD_BOUNDARIES}
-        fused = {character: None for character in WORD_BOUNDARIES}
-        for character in SILENT_WORD_CHARACTERS:
-            spaced[character] = None
-            fused[character] = None
-        for character in (ZERO_WIDTH_JOINER,):
-            spaced[character] = None
-            fused[character] = None
-        for code in range(0x110000):
-            character = chr(code)
-            if character in spaced or character in (
-                    ZERO_WIDTH_NON_JOINER, ZERO_WIDTH_JOINER):
-                continue
-            if unicodedata.category(character) != "Cf":
-                continue
-            spaced[character] = None
-            fused[character] = None
-        _FORMAT_TRANSLATIONS = (str.maketrans(spaced), str.maketrans(fused))
-    return _FORMAT_TRANSLATIONS
+    characters = _get_category_characters(text, "Cf") - {ZERO_WIDTH_NON_JOINER}
+    if not characters:
+        return text
+    spaces = WORD_BOUNDARIES if word_boundaries == "space" else ()
+    return text.translate({ord(character): " " if character in spaces else None
+                           for character in characters})
 
 
-def remove_format_characters(text, *, word_boundaries="fused"):
-    """Delete the Cf characters that vanish from a comparison key.
-
-    ``word_boundaries="space"`` keeps a boundary character as a word break;
-    "fused" deletes it so the two words it separated compare as one. ZWNJ is
-    lexical and kept in both views. Comparison only; stored text, reported
-    offsets and hashes are untouched.
-    """
-    spaced, fused = ensure_format_translations()
-    return text.translate(spaced if word_boundaries == "space" else fused)
-
-
-def ensure_combining_mark_word_pattern():
-    """Return a regex that treats a combining mark as part of the word it follows.
+def ensure_combining_mark_word_pattern(text):
+    """Return a regex that treats a combining mark in `text` as part of its word.
 
     _WORD_RE cannot match a mark, so Thai "แล้ว" splits into "แล" and "ว"; the
     split then lands differently in source and output and a faithful re-split
-    fuses differently. Built once from the Unicode database, because a
-    per-character category lookup costs about 0.2 s per megabyte.
+    fuses differently. The pattern lists the marks seen so far in this process and
+    is rebuilt only when `text` brings a new one, so use it on this text only.
     """
-    global _COMBINING_MARK_WORD_PATTERN
-    if _COMBINING_MARK_WORD_PATTERN is None:
-        ranges, start, previous = [], None, None
-        for code in range(0x110000):
-            if 0xD800 <= code <= 0xDFFF:
-                continue
-            if unicodedata.category(chr(code))[0] != "M":
-                if start is not None:
-                    ranges.append((start, previous))
-                    start = previous = None
-                continue
-            if start is None:
-                start = previous = code
-            elif code == previous + 1:
-                previous = code
-            else:
-                ranges.append((start, previous))
-                start = previous = code
-        if start is not None:
-            ranges.append((start, previous))
-        marks = "".join("\\U%08x" % first if first == last
-                        else "\\U%08x-\\U%08x" % (first, last)
-                        for first, last in ranges)
-        _COMBINING_MARK_WORD_PATTERN = re.compile(
-            r"[^\W_](?:[^\W_]|[%s]|%s)*"
-            % (marks, re.escape(ZERO_WIDTH_NON_JOINER)), re.UNICODE)
-    return _COMBINING_MARK_WORD_PATTERN
+    global _MARKED_WORD_PATTERN
+    known, pattern = _MARKED_WORD_PATTERN
+    marks = _get_category_characters(text, "M")
+    if pattern is None or not marks <= known:
+        known |= marks
+        pattern = re.compile(
+            rf"[^\W_](?:[^\W_]|[{ZERO_WIDTH_NON_JOINER}{''.join(sorted(known))}])*", re.UNICODE)
+        _MARKED_WORD_PATTERN = known, pattern
+    return pattern
 
 
 def _character_script(character):
@@ -392,7 +367,7 @@ def _comparison_word_pattern(text):
     # word it follows, so a mark inside a word never moves a token boundary.
     # Marks stay in the token, not dropped: Thai ก่า and ก้า are different
     # words, as are pointed and unpointed Hebrew.
-    return _WORD_RE if text.isascii() else ensure_combining_mark_word_pattern()
+    return _WORD_RE if text.isascii() else ensure_combining_mark_word_pattern(text)
 
 
 def get_comparison_word_view(text, *, word_boundaries="space"):
@@ -464,9 +439,6 @@ def get_comparison_tokens_and_gaps(text, *, word_boundaries="space",
     return tokens, fusable
 
 
-_CF_SEPARATION_TABLE = None
-
-
 def _cf_as_space(text):
     """Return the text with every invisible format character (Cf) as a space.
 
@@ -477,22 +449,11 @@ def _cf_as_space(text):
     words; copy claiming splits them on both sides. Both sides run through this
     one definition, or the verdict depends on which spelling the script
     happened to emit (#2462).
-
-    The table is reused from ensure_format_translations' cached Cf inventory
-    (plus the two characters it excludes, ZWNJ and ZWJ) rather than scanning
-    the Unicode database again; the category check keeps it exactly the Cf set.
     """
-    global _CF_SEPARATION_TABLE
     if text.isascii():
         return text
-    if _CF_SEPARATION_TABLE is None:
-        spaced, _fused = ensure_format_translations()
-        characters = {chr(code) for code in spaced}
-        characters.update((ZERO_WIDTH_NON_JOINER, ZERO_WIDTH_JOINER))
-        _CF_SEPARATION_TABLE = str.maketrans({
-            character: " " for character in characters
-            if unicodedata.category(character) == "Cf"})
-    return text.translate(_CF_SEPARATION_TABLE)
+    characters = _get_category_characters(text, "Cf")
+    return text.translate(dict.fromkeys(map(ord, characters), " ")) if characters else text
 
 
 def _boundary_insensitive_key(phrase):
