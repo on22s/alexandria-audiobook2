@@ -126,6 +126,54 @@ for(const pass of ['persona','voice_design']){
 }
 ''')
 
+    def test_blank_voice_design_system_prompt_on_default_stays_default(self):
+        self.run_case(r'''
+seedFamily('voice_design',[],'default');
+let asked=0;context.showConfirm=async()=>{asked++;return true;};
+for(const blank of ['','   \n\t']){
+ type('voice_design',blank,'checked-in user');
+ const prompts=context.buildConfigPayload(2).prompts;
+ assert.strictEqual(prompts.voice_design_preset,'default');
+ assert.deepStrictEqual([...prompts.voice_design_prompt_presets],[]);
+ assert.strictEqual(prompts.voice_design_system_prompt,blank);
+}
+const select=element('voice_design-prompt-preset-select');
+seedFamily('voice_design',[CUSTOM],'default');
+type('voice_design','','checked-in user');
+select.value='0';await select.onchange();
+assert.strictEqual(asked,0,'blank Voice Design system prompt on Default is not an unsaved edit');
+assert.deepStrictEqual(boxes('voice_design'),['custom system','custom user']);
+''')
+
+    def test_every_real_edit_counts_and_a_stored_blank_does_not(self):
+        self.run_case(r'''
+const saved=()=>JSON.parse(JSON.stringify(context.buildConfigPayload(2).prompts));
+let asked=0;context.showConfirm=async()=>{asked++;return true;};
+for(const pass of ['persona','voice_design','review']){
+ for(const text of ['checked-in system','','custom system\n']){
+  seedFamily(pass);type(pass,text,'custom user');
+  assert.strictEqual(saved()[pass+'_preset'],'Mine');
+  assert.strictEqual(saved()[pass+'_prompt_presets'][0].system_prompt,text,'an edit to a preset is never dropped');
+ }
+}
+for(const [pass,...texts] of [['persona','','checked-in user'],['review','','checked-in user'],['voice_design','checked-in system','']]){
+ seedFamily(pass,[],'default');type(pass,...texts);
+ assert.strictEqual(saved()[pass+'_preset'],'default (edited)','only the Voice Design system text may be blank on Default');
+}
+const {user_prompt,...withoutText}=CUSTOM;
+for(const preset of [{...CUSTOM,user_prompt:''},withoutText]){
+ for(const shown of ['checked-in user','']){
+  seedFamily('voice_design',[preset]);
+  assert.deepStrictEqual(boxes('voice_design'),['custom system','checked-in user']);
+  type('voice_design','custom system',shown);
+  assert.deepStrictEqual(saved().voice_design_prompt_presets,[preset],'the default text is not copied into the preset');
+  const select=element('voice_design-prompt-preset-select');select.value='-1';await select.onchange();
+  assert.strictEqual(asked,0);
+ }
+}
+assert.strictEqual(run("isPassPromptFieldUnchanged('attribution','example','',undefined,{})"),true,'a missing default is a blank');
+''')
+
     def test_preset_names_are_shown_as_text_never_as_markup(self):
         self.run_case(r'''
 const name='<img src=x onerror="boom()">';
@@ -223,6 +271,28 @@ await ctx.loadMissingPromptDefaults();
 assert.deepStrictEqual(boxes('voice_design'),['','']);
 assert.strictEqual(element('persona-system-prompt').value,'Synthetic persona system');
 ''', {})
+
+    def test_reloading_preset_with_blank_field_switches_without_false_discard(self):
+        for preset in (
+            {'name': 'RulesOnly', 'description': '', 'system_prompt': 'Custom rules.', 'user_prompt': ''},
+            {'name': 'CompileOnly', 'description': '', 'system_prompt': '', 'user_prompt': 'Custom {character_ref}'},
+        ):
+            with self.subTest(preset=preset['name']):
+                self.run_js(r'''
+let asked=0;ctx.showConfirm=async()=>{asked++;return true;};
+await ctx.loadConfig();
+const select=element('voice_design-prompt-preset-select');
+assert.strictEqual(select.value,'0');
+select.value='-1';await select.onchange();
+assert.strictEqual(asked,0,'switching away from an unmodified preset with a blank field needs no discard warning');
+assert.deepStrictEqual(boxes('voice_design'),['Synthetic voice design system','Synthetic persona advanced']);
+select.value='0';await select.onchange();
+element('voice_design-system-prompt').value='Actual unsaved edit';
+select.value='-1';await select.onchange();
+assert.strictEqual(asked,1,'a real edit still asks before discarding');
+''', {'voice_design_preset': preset['name'], 'voice_design_prompt_presets': [preset],
+      'voice_design_system_prompt': preset['system_prompt'],
+      'persona_advanced_prompt': preset['user_prompt']})
 
     def test_a_default_the_server_could_not_read_never_becomes_the_word_undefined(self):
         defaults = {key: value for key, value in loading.make_defaults().items()

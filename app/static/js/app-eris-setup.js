@@ -333,13 +333,20 @@
             if (pass === 'attribution') { document.getElementById('prompt-example').value = boxes.example; }
         }
 
+        function isPassPromptFieldUnchanged(pass, key, value, preset, defaults) {
+            const effective = preset?.[key] || defaults[key] || '';
+            if (value === effective) { return true; }
+            if (preset && value === (preset[key] ?? '')) { return true; }
+            return !preset && pass === 'voice_design' && key === 'system_prompt' && !value.trim();
+        }
+
         function getPassPromptPresetPayload(pass) {
             const own = passPromptPresets[pass].map(preset => ({...preset}));
             const active = activePassPromptPreset[pass];
             const preset = own.find(item => item.name === active);
             const defaults = passPromptDefaults[pass];
             const boxes = getPromptEditorBoxes(pass);
-            if (Object.entries(boxes).every(([key, value]) => value === (preset?.[key] || defaults[key]))) { return {active, own}; }
+            if (Object.entries(boxes).every(([key, value]) => isPassPromptFieldUnchanged(pass, key, value, preset, defaults))) { return {active, own}; }
             const name = preset?.name || 'default (edited)';
             const edited = {...preset, name, ...boxes};
             const index = own.findIndex(item => item.name === name);
@@ -366,7 +373,7 @@
             const current = presets[previousIndex];
             const defaults = attribution ? {} : passPromptDefaults[pass];
             const boxes = getPromptEditorBoxes(pass);
-            const edited = Object.entries(boxes).some(([key, value]) => value !== (current?.[key] || defaults[key] || ''));
+            const edited = Object.entries(boxes).some(([key, value]) => !isPassPromptFieldUnchanged(pass, key, value, current, defaults));
             pendingPromptPresetSwitches.add(pass);
             try {
                 if (edited) {

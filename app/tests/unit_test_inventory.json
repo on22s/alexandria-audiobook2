@@ -17728,8 +17728,10 @@
     , "tests.test_persona_prompt_presets.SystemMessageTests.test_shipped_text_is_the_old_message_byte_for_byte"
   ]
   , "test_persona_prompt_presets_js": [
-    "tests.test_persona_prompt_presets_js.PersonaPresetActionTests.test_deleting_a_review_preset_also_stops_sending_its_text"
+    "tests.test_persona_prompt_presets_js.PersonaPresetActionTests.test_blank_voice_design_system_prompt_on_default_stays_default"
+    , "tests.test_persona_prompt_presets_js.PersonaPresetActionTests.test_deleting_a_review_preset_also_stops_sending_its_text"
     , "tests.test_persona_prompt_presets_js.PersonaPresetActionTests.test_deleting_a_step_preset_sends_no_extra_fields"
+    , "tests.test_persona_prompt_presets_js.PersonaPresetActionTests.test_every_real_edit_counts_and_a_stored_blank_does_not"
     , "tests.test_persona_prompt_presets_js.PersonaPresetActionTests.test_failed_save_and_delete_keep_the_editor_and_the_list"
     , "tests.test_persona_prompt_presets_js.PersonaPresetActionTests.test_plain_save_keeps_edits_as_an_edited_default"
     , "tests.test_persona_prompt_presets_js.PersonaPresetActionTests.test_preset_names_are_shown_as_text_never_as_markup"
@@ -17743,6 +17745,7 @@
     , "tests.test_persona_prompt_presets_js.PersonaPresetLoadTests.test_custom_text_from_an_old_config_survives_load"
     , "tests.test_persona_prompt_presets_js.PersonaPresetLoadTests.test_custom_text_survives_when_the_defaults_were_loaded_first"
     , "tests.test_persona_prompt_presets_js.PersonaPresetLoadTests.test_loaded_defaults_do_not_overwrite_a_selected_presets_blank_compilation_prompt"
+    , "tests.test_persona_prompt_presets_js.PersonaPresetLoadTests.test_reloading_preset_with_blank_field_switches_without_false_discard"
     , "tests.test_persona_prompt_presets_js.PersonaPresetLoadTests.test_text_survives_when_the_selected_preset_is_no_longer_listed"
     , "tests.test_persona_prompt_presets_js.PersonaPresetMarkupTests.test_every_control_is_named_described_and_inside_prompt_studio"
     , "tests.test_persona_prompt_presets_js.PersonaPresetMarkupTests.test_every_new_message_is_translated_with_the_same_placeholders"
