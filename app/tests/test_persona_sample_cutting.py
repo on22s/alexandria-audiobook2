@@ -523,6 +523,9 @@ class PersonaProseCutTests(unittest.TestCase):
             ("“I know the route,” said I.", " He turned back to the gate."),
             ("The caretaker knows, and so do I.", " It was in yesterday's report."),
             ("So did I.", " A lamp flickered in the hall."),
+            ("“The lamps are lit,” thought I.", " But the hall stayed dark."),
+            ("“I know the route,” said I.", " “I can go alone.”"),
+            ("“I know the route,” said I.", " ‘I’ll bring a light,’ I added."),
         ):
             for cap in (len(sample), len(sample) + 5):
                 with self.subTest(sample=sample, cap=cap):
@@ -536,6 +539,8 @@ class PersonaProseCutTests(unittest.TestCase):
             ("“All clear,” said", " I. A. Reed on the radio."),
             ("The guest was", " I. He-Chen, our tutor."),
             ("The guest was", " I. Reed, our tutor."),
+            ("The guide was", " I. “The Lantern” He, our tutor."),
+            ("We thought", " I. He had locked the gate."),
         ):
             for latest in (False, True):
                 self.assertEqual(sample, validation.get_bounded_sample(

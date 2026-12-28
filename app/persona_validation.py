@@ -109,7 +109,8 @@ _LINE = r"(?>\r\n|[\r\n\u2028\u2029])"
 _SPACES = r"[^\S\r\n\u2028\u2029]*+"
 _LABEL = r"(?:[^\W\d][\w.'’-]*+|\p{Lu}[\w.'’-]*+(?:[ \t][\w.'’-]++)?[ \t]\p{Lu}[\w.'’-]*+)[ \t]*[:：](?!//)"
 _TRANSCRIPT = r"\s*(?:\[[^\]\r\n]*\]\s*)?@?[^\W\d][\w.'’-]*+(?:[ \t][\w.'’-]++){0,2}[ \t]*[:：](?!//)"
-_TERMINAL_I = r"(?<=\b(?:than|said|[Nn]or|am|was|do|did|would)\h+I)"
+_TERMINAL_I = (r"(?<=(?:\b(?:than|said|[Nn]or|am|was|do|did|would)"
+               r'''|(?:[,!?]["'”’]|["'”’],)\h+thought)\h+I)''')
 _ARROW = r"(?:\p{Block=Arrows}|[-=]>|>>>)"
 _EMOJI = r"(?![°©®™])\p{So}|\d\uFE0F"
 # A run of quotes or markers directly before a letter opens the next sentence.
@@ -209,6 +210,26 @@ def _get_trimmed_sample(text, ends, cut):
     return text[:ends[index]]
 
 
+def _is_terminal_sample_pronoun(text, start, end):
+    import regex
+
+    if not regex.match(_TERMINAL_I, text, pos=start):
+        return False
+    # A second initial or a compound surname can still belong to the name.
+    if starter := _get_sentence_starter(text, end):
+        return not regex.match(r"(?<=\b[A-Z])\.|[-‐‑]\p{L}", text, pos=starter.end())
+    # A punctuated quotation can open the next sentence. A quoted nickname
+    # can follow an initial, so require punctuation at the first quote close.
+    opening = regex.match(r'''\s+(["'“‘])(?=\p{Lu})''', text, pos=end)
+    if not opening:
+        return False
+    closer = _LINK_WRAPPER_CLOSE.get(opening[1], opening[1])
+    following = text[opening.end():opening.end() + DESIGN_TEXT_MAX_CHARS]
+    closer_pattern = regex.escape(closer) + (r"(?!\p{L})" if closer in "'’" else "")
+    close = regex.search(closer_pattern, following)
+    return close is not None and following[close.start() - 1] in ".!?…,"
+
+
 def get_bounded_sample(text, max_chars, latest_boundary=False, *, sentence_limit=None):
     """Cut at the first sentence end, or the last one that fits when requested.
 
@@ -265,13 +286,7 @@ def get_bounded_sample(text, max_chars, latest_boundary=False, *, sentence_limit
                 # Linia needs the next word for terminal uses of "etc." and "U.S.".
                 if prose_ends is None:
                     prose_ends = {right for _, right in split_sentences(text[:cap + 32], accept_ambiguous_starts=True)}
-                # In an inverted speech tag or comparison, I can be a pronoun.
-                # A second initial or a compound surname still belongs to the name.
-                if end not in prose_ends and not (
-                    regex.match(_TERMINAL_I, text, pos=start)
-                    and (starter := _get_sentence_starter(text, end))
-                    and not regex.match(r"(?<=\b[A-Z])\.|[-‐‑]\p{L}", text, pos=starter.end())
-                ):
+                if end not in prose_ends and not _is_terminal_sample_pronoun(text, start, end):
                     joins[end] = None
                     continue
             chosen = end
