@@ -10,6 +10,20 @@ from tests.test_issue_3784_long_single_quotes import read_rows
 
 
 class CarriedStraightCloserProperties(unittest.TestCase):
+    @given(padding=st.sampled_from((" ", "\t", "\xa0", "\u202f")), joined=st.booleans(),
+           indent=st.sampled_from(("", " ", "\t")), mark=st.sampled_from(('"', "＂")))
+    @example(padding=" ", joined=False, indent="", mark='"')
+    @example(padding=" ", joined=True, indent="", mark='"')
+    def test_padded_paragraphs_have_the_same_roles_across_a_cut(self, padding, joined, indent, mark):
+        opening = indent + mark + padding
+        middle = opening + "Before leaving, remember the key."
+        last = opening + "And come straight home." + padding + mark + " she said."
+        chunks = [opening + "Wait,", *([middle + "\n\n" + last] if joined else [middle, last])]
+        analyses = list(pq.iter_chunk_quote_analyses(chunks))
+        self.assertEqual(read_rows("+Wait,", "+Before leaving, remember the key.", "+And come straight home.",
+                                   "-she said."), [row for a in analyses for row in a["regions"]])
+        self.assertFalse(any(a["repairs"] for a in analyses))
+
     @given(indent=st.sampled_from(("", "  ", "\t", "\n\n")), gap=st.sampled_from((" ", "\n", "\n\n", "\xa0")),
            sign=st.sampled_from(("Closed", "Open", "Exit", "No visitors", "Keep out", " Closed ", "...Closed")))
     @example(indent="", gap=" ", sign="Closed")

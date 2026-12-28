@@ -518,12 +518,24 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         if outer_opener is not None or initial_outer_opener not in (None, mark):
             return True
         # A cut can put the carried closer at the start of the chunk (#4329).
+        after_mark = text[index + 1:index + 3]
+        if (after_mark[:1] in (",", ".")
+                and (len(after_mark) == 1 or after_mark[1].isspace())):
+            return False
         if _is_straight_opener_shaped(text, index):
             return True
         # In a spaced pair like " Bonjour " the next mark has inner padding
         # too. Leave later pairs intact if they already balance without this mark.
         end = paragraph_end_after(index + 1)
         following = [at for at in range(index + 1, end) if text[at] == mark and not _is_inch_mark(text, at, mark)]
+        if not following and text[index + 1:end].strip():
+            # A padded dialogue can reopen in consecutive paragraphs before
+            # its final closer. Require a padded opener on both sides.
+            left = previous_tail.lstrip()[:2]
+            right = (text[end:] if end < len(text) else next_head).lstrip()[:2]
+            if (left.startswith(mark) and left[1:].isspace()
+                    and right.startswith(mark) and right[1:].isspace()):
+                return True
         if len(following) % 2 == 0 or not text[following[0] - 1].isspace():
             return False
         after = following[0] + 1

@@ -8,7 +8,84 @@ from tests.test_issue_2928_comma_quotes import get_client
 from tests.test_issue_3784_long_single_quotes import read_rows
 
 
+MODES = ("auto", "llm", "lexical", "quotes")
+PADDED = ['" Wait,', '" Before leaving, remember the key.', '" And come straight home. " she said.']
+
+
 class CarriedStraightCloserTests(unittest.TestCase):
+    def test_a_padded_middle_paragraph_keeps_the_turn_open_until_the_last_paragraph(self):
+        middle = read_rows("+Before leaving, remember the key.")
+        last = read_rows("+And come straight home.", "-she said.")
+        for chunks, expected in ((PADDED, [middle, last]), ([PADDED[0], "\n\n".join(PADDED[1:])], [middle + last])):
+            for mode in MODES:
+                with self.subTest(mode=mode, chunks=chunks):
+                    params = LLMGenParams(segmentation=mode)
+                    analyses = list(pq.iter_chunk_quote_analyses(
+                        chunks, auto_quote_roles=worker.get_segment_auto_quote_policy(params)))
+                    self.assertEqual([1] * (len(chunks) - 1) + [0], [a["final_depth"] for a in analyses])
+                    for chunk, analysis, rows in zip(chunks[1:], analyses[1:], expected, strict=True):
+                        self.assertEqual(rows, analysis["regions"])
+                        self.assertFalse(analysis["repairs"])
+                        report = worker.validate_segment_for_params(chunk, rows, params, analysis)
+                        self.assertTrue(report["passed"], report["findings"])
+
+    def test_saved_padded_dialogue_resumes_with_and_without_chunk_counts(self):
+        rows = read_rows("+Wait,", "+Before leaving, remember the key.", "+And come straight home.", "-she said.")
+        # Keep the worker's saved labels independent of the new reading of the marks.
+        for chunks, counts in ((PADDED, [1, 1, 2]), ([PADDED[0], "\n\n".join(PADDED[1:])], [1, 3])):
+            for mode in MODES:
+                params = LLMGenParams(segmentation=mode)
+                marks = worker.get_step1_quote_resolutions(chunks, params)
+                saved = ["clean" if mode == "llm" else "quote_presegmented_continuation"] * len(chunks)
+                if mode == "auto":
+                    saved[-1] = "clean"
+                for stored in (None, counts):
+                    with self.subTest(mode=mode, chunks=chunks, counts=stored):
+                        self.assertTrue(pq.is_completed_prefix_matching(
+                            rows, chunks, len(chunks), auto_quote_roles=worker.get_segment_auto_quote_policy(params),
+                            segment_controls=params, quote_resolutions=marks, resolutions=saved,
+                            segment_chunk_counts=stored))
+
+    def test_a_comma_or_period_outside_a_carried_quote_stays_with_the_narrator(self):
+        for mode in MODES:
+            params = LLMGenParams(segmentation=mode)
+            for tail in (", she said.", ". Next.", ",", "."):
+                with self.subTest(mode=mode, tail=tail):
+                    chunk = '"' + tail
+                    _, analysis = pq.iter_chunk_quote_analyses(
+                        ['"Wait', chunk], auto_quote_roles=worker.get_segment_auto_quote_policy(params))
+                    self.assertEqual([0], analysis.get("outer_quote_closers"))
+                    self.assertFalse(analysis["repairs"])
+                    rows = read_rows("-" + tail)
+                    self.assertEqual(rows, analysis["regions"])
+                    report = worker.validate_segment_for_params(chunk, rows, params, analysis)
+                    self.assertTrue(report["passed"], report["findings"])
+                    if len(tail) > 1:
+                        wrong = worker.validate_segment_for_params(chunk, read_rows("+" + tail), params, analysis)
+                        self.assertFalse(wrong["passed"])
+
+    def test_a_dot_starting_an_ellipsis_or_decimal_can_still_open_speech(self):
+        for body in ("...Wait.", ".5 miles."):
+            with self.subTest(body=body):
+                _, analysis = pq.iter_chunk_quote_analyses(['"Wait', f'"{body}"'])
+                self.assertEqual(read_rows("+" + body), analysis["regions"])
+                self.assertFalse(analysis["repairs"])
+
+    def test_one_padded_neighbor_cannot_reopen_an_unpaired_closer(self):
+        for left, right in (('"Wait,', '" Good night. "'), ('" Wait,', '"Good night."'),
+                            ('A bell rang. " Wait,', '" Good night. "'), ('" Wait,', 'A bell rang.')):
+            with self.subTest(left=left, right=right):
+                _, analysis, _ = pq.iter_chunk_quote_analyses([left, '" She left.', right])
+                self.assertEqual(read_rows("-She left."), analysis["regions"])
+                self.assertEqual(0, analysis["final_depth"])
+
+    def test_padded_neighbors_do_not_override_an_empty_turn_or_a_local_pair(self):
+        for middle in ('"', '" She left. "Goodbye," he said.'):
+            with self.subTest(middle=middle):
+                _, analysis, _ = pq.iter_chunk_quote_analyses(['" Wait,', middle, '" Good night. "'])
+                self.assertEqual([0], analysis.get("outer_quote_closers", [])[:1])
+                self.assertEqual(0, analysis["final_depth"])
+
     def test_an_immediate_closer_leaves_the_sign_narrated_and_the_answer_spoken(self):
         chunk = '" She left. The sign read "Closed". "Yes" was the answer.'
         chunks = ['"Wait,', chunk]
