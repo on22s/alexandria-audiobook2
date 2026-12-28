@@ -40,7 +40,8 @@ _ABSENT = object()
 _IDENTITY_KEYS = frozenset({field.name for field in dataclasses.fields(LLMGenParams)}) | frozenset({
     'attribute_batch_size', 'attribute_context_chars', 'attribute_prompt_texts',
     'attribute_prompt_variant', 'attribute_target_chars', 'attribution', 'auto_quote_parser',
-    'base_url', 'book_token', 'cast_sha256', 'chunk_count', 'chunk_digests', 'chunk_size',
+    'auto_segment_prompt_sha256', 'base_url', 'book_token', 'cast_sha256', 'chunk_count',
+    'chunk_digests', 'chunk_size',
     'chunks_attempted', 'chunks_total', 'digest', 'failover_model', 'failover_used', 'fingerprint',
     'first_person_narrator', 'instruct_context_chars', 'instruct_system', 'instruct_target_chars',
     'instruct_user', 'keep_scope', 'literal_source_preserving', 'llm_profile', 'model_binding',
