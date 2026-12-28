@@ -4,6 +4,7 @@ import hashlib
 import io
 import logging
 import re
+import xml.parsers.expat as expat
 import zipfile
 from html import unescape
 from xml.sax.saxutils import quoteattr
@@ -204,6 +205,26 @@ class _HTMLTextExtractor(HtmlFlowParser):
         self._post_marker_valid = False
         self._post_marker_text = False
         self._post_marker_word = False
+
+    def feed_lexbor_xhtml(self, content):
+        """Read Lexbor's escaped XML after the shared visibility pass.
+
+        Lexbor has already balanced the HTML and written explicit end tags.
+        Buffer text across character references, as HTMLParser does. Leave
+        raw text, declarations and XML newline normalization to that parser.
+        """
+        if ('<!' in content or '<?' in content or '\r' in content
+                or re.search(r'<[^<>]*[\n\t]', content) or HTML_SKIP_OPEN_RE.search(content)):
+            self.feed(content)
+            return
+        parser = expat.ParserCreate(encoding='utf-8')
+        data = content.encode('utf-8')
+        parser.buffer_size = len(data) + 1
+        parser.buffer_text = True
+        parser.StartElementHandler = lambda tag, attrs: self.on_start(tag, attrs.items())
+        parser.EndElementHandler = self.on_end
+        parser.CharacterDataHandler = self.on_text
+        parser.Parse(data, True)
 
     def on_start(self, tag, attrs):
         tag = tag.lower()
@@ -888,16 +909,25 @@ def _get_new_xml_stats():
 
 
 def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids, *,
-                                        joined_tags=frozenset(), older_ruby=False):
+                                        joined_tags=frozenset(), older_ruby=False, from_html5=False):
     """Extract a spine resource and retain the positions used for TOC insertions."""
     # text/html RCDATA (<title>, <textarea>) keeps literal markup as
     # text; XHTML stays on the strict XML path with element semantics.
     def extract(content):
-        extractor = _HTMLTextExtractor(
+        new_extractor = partial(_HTMLTextExtractor,
             anchor_ids,
             html_rcdata=media_type != 'application/xhtml+xml', joined_tags=joined_tags,
             older_ruby=older_ruby)
-        extractor.feed(content)
+        extractor = new_extractor()
+        if from_html5 and xml_semantics:
+            try:
+                extractor.feed_lexbor_xhtml(content)
+            except expat.ExpatError:
+                # A cut can leave a fragment. Discard every partial event.
+                extractor = new_extractor()
+                extractor.feed(content)
+        else:
+            extractor.feed(content)
         # The text accessor validates skipped-element balance.
         # close() is deliberately not called here: it would flush
         # incomplete EOF markup (and decode buffered skipped
@@ -937,6 +967,7 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
     # report hashes) is unchanged by this.
     source = None
     omit_hidden = False
+    xml_semantics = False
     if media_type == 'application/xhtml+xml':
         has_aria = HtmlFlowParser.needs_aria_projection(html_content)
         has_hidden = _HIDDEN_MARKUP_HINT in html_content
@@ -1281,7 +1312,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             try:
                 text, anchor_positions, anchor_counts, xml_stats = get_epub_resource_text_with_anchors(
                     *((html5.xhtml, href, 'application/xhtml+xml') if html5 else (html_bytes, href, media_type)),
-                    anchor_ids)
+                    anchor_ids, from_html5=html5 is not None)
             except ValueError as error:
                 # Report and ordinary extraction share this path, so a
                 # malformed resource is an actionable error in both. The

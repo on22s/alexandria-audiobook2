@@ -21,8 +21,6 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-import alexandria_alignment as al
-
 XHTML_NS = "http://www.w3.org/1999/xhtml"
 SVG_NS = "http://www.w3.org/2000/svg"
 MATH_NS = "http://www.w3.org/1998/Math/MathML"
@@ -42,9 +40,14 @@ _INVALID_XML_NAME_CHAR_RE = re.compile(r"""[\s="'<>/\x00-\x1f\x7f-\x9f\ud800-\ud
 _TEXT_TAGS = {"xmp": "pre", "plaintext": "pre", "iframe": "span", "noembed": "span",
               "noframes": "span", "textarea": "span", "aa2-foreign": "span"}
 # The older code puts a pause around these. get_xml_text removes both marks from the page.
-PAUSE_TAGS = al.HTML_BLOCKS | al.HTML_CONTAINERS | {"br", "hr", "option"}
 PAUSE = "\0"
 STYLESHEET = "\1"  # stands before the link to a stylesheet, which the app may change
+
+
+def get_pause_tags():
+    # The XHTML tokenizer needs neither EbookLib nor BeautifulSoup.
+    import alexandria_alignment as al
+    return al.HTML_BLOCKS | al.HTML_CONTAINERS | {"br", "hr", "option"}
 
 
 def send(stream, *parts):
@@ -110,6 +113,8 @@ def get_xhtml(root, ids):
 
     ``ids`` are those that the page itself writes only once.
     """
+    import alexandria_alignment as al
+    pause_tags = get_pause_tags()
     parts, shown, seen = [], [], set()
     # (node or end tag, namespace of the parent, namespace for its children or pause, hidden)
     todo = [(root, None, XHTML_NS, False)]
@@ -156,7 +161,7 @@ def get_xhtml(root, ids):
         if scope is None:
             declared += _XML_PREFIXES
         # Nobody hears a pause in a hidden element. Labels of a graphic get a space.
-        pause = "" if silent else PAUSE if tag in PAUSE_TAGS else " " if foreign else ""
+        pause = "" if silent else PAUSE if tag in pause_tags else " " if foreign else ""
         shown.append(pause)
         parts.append(f"<{name}{declared}" + "".join(
             f' {key}="{STYLESHEET if key == link else ""}{escape(get_xml_text(value))}"'
@@ -229,9 +234,53 @@ def _apply_limits(app, memory):
         sys.exit()  # the app ended before that call
 
 
+_XML_DECL = re.compile(r"\A<\?xml\s[^<>]*\?>")
+_EMPTY_ELEMENT = re.compile(r"<([a-z][a-z0-9:._-]*)( [^<>]*)?/>")
+
+
+def _get_xhtml_events(parse, markup):
+    """Tokenize projected XHTML only when Lexbor round-trips it exactly.
+
+    Prefix every name so HTML rules cannot close a paragraph, move a table
+    cell or drop the body. A fragment keeps even the outer whitespace.
+    Expand XML empty elements because HTML ignores their closing slash.
+    """
+    markup = _XML_DECL.sub("", markup)
+    if "<!" in markup or "<?" in markup or "\r" in markup:
+        return b""
+    markup = _EMPTY_ELEMENT.sub(r"<\1\2></\1>", markup)
+    markup = markup.replace("<", "<x-").replace("<x-/", "</x-").replace("\xa0", "&nbsp;")
+    tree = parse(markup, is_fragment=True)
+    if tree.html != markup:
+        return b""
+    events = []
+    pending = [tree.root]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, str):
+            events.append((node, None))
+            continue
+        if node.next is not None:
+            pending.append(node.next)
+        if node.tag == "-text":
+            events.append(("", node.text_content))
+            continue
+        tag = node.tag[2:]
+        if not re.fullmatch("[a-z][a-z0-9:._-]*", tag):
+            return b""
+        events.append((tag, True))
+        pending.append(tag)
+        if node.child is not None:
+            pending.append(node.child)
+    return json.dumps(events, ensure_ascii=False, separators=(",", ":")).encode()
+
+
 def _get_answer(parse, ids, page):
     try:
-        tree = parse(page.decode("utf-8", "surrogatepass"), scripting=False)
+        markup = page.decode("utf-8", "surrogatepass")
+        if not ids:  # HTML requests always send a JSON list, even for zero ids.
+            return b"", _get_xhtml_events(parse, markup), b""
+        tree = parse(markup, scripting=False)
         xhtml, shown = get_xhtml(tree.root, set(json.loads(ids)))
         return b"", xhtml.encode("utf-8"), shown.encode("utf-8")
     except Exception as error:  # the app writes it into its log

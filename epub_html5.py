@@ -27,7 +27,14 @@ import threading
 import time
 
 import alexandria_alignment as al
-from epub_html5_helper import PAUSE, PAUSE_TAGS, STYLESHEET, get_xml_text, receive, send
+from epub_html5_helper import PAUSE, STYLESHEET, get_pause_tags, get_xml_text, receive, send
+
+PAUSE_TAGS = get_pause_tags()
+_SPECIAL_TEXT = al.HTML_SKIPPED_TAGS | al.HTML_RCDATA_TAGS | {
+    "pre", "xmp", "iframe", "noembed", "noframes", "plaintext", "noscript",
+}
+_SPECIAL_MARKUP = re.compile(
+    rb"<!|<(?:" + b"|".join(tag.encode() for tag in sorted(_SPECIAL_TEXT)) + rb")[\s/>]", re.I)
 
 INSTALL_SELECTOLAX_COMMAND = "pip install --force-reinstall selectolax==1.0.2"
 INSTALL_SELECTOLAX_HINT = (
@@ -224,6 +231,8 @@ class Html5Reader:
     def __init__(self):
         self.install_command = ""  # what the user must run if the package is missing
         self._helper = None
+        self._event_helper = None
+        self._event_seconds = 0.0
         self._failures = 0
         self._seconds = 0.0
         self._stopped = ""
@@ -238,6 +247,34 @@ class Html5Reader:
         if self._helper is not None:
             self._helper.close()
             self._helper = None
+        if self._event_helper is not None:
+            self._event_helper.close()
+            self._event_helper = None
+
+    def get_xhtml_events(self, page):
+        """Return lossless start, end and text events for large XHTML pages.
+
+        Keep this optional pass separate so it cannot use up the HTML
+        reader's time or retries. A failed helper retires for this book.
+        """
+        # For sparse pages the pipe costs more than parsing the tags.
+        if (len(page) < 16 * 1024 or len(page) > _MAX_PAGE_BYTES
+                or not 512 <= page.count(b"<") <= 50_000 or _SPECIAL_MARKUP.search(page)
+                or self._event_seconds >= _MAX_BOOK_SECONDS):
+            return None
+        start = time.monotonic()
+        try:
+            self._event_helper = self._event_helper or _Helper()
+            events, _ = self._event_helper.get_answer(b"", page, start + _MAX_SECONDS)
+            return json.loads(events) if events else None
+        except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            self._event_seconds = _MAX_BOOK_SECONDS
+            if self._event_helper is not None:
+                self._event_helper.close()
+                self._event_helper = None
+            return None
+        finally:
+            self._event_seconds += time.monotonic() - start
 
     def get_chapter(self, data, media_type, resource, *, on_warning=None, get_stylesheet=None):
         """Return the old reading of a ``text/html`` chapter with its ``xhtml``.
