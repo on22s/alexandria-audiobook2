@@ -4809,6 +4809,15 @@
     , "tests.test_chunk_generation_identity.ChunkGenerationIdentityTests.test_single_and_parallel_failure_do_not_reset_changed_target"
     , "tests.test_chunk_generation_identity.ChunkGenerationIdentityTests.test_unrelated_edits_survive_final_publication"
   ]
+  , "test_chunk_json": [
+    "tests.test_chunk_json.ChunkJsonTests.test_compact_bytes_and_decoded_types_match_the_original"
+    , "tests.test_chunk_json.ChunkJsonTests.test_editor_refuses_boolean_ids_and_preserves_timing_cache_errors"
+    , "tests.test_chunk_json.ChunkJsonTests.test_imports_are_lazy_and_replay_works_without_msgspec"
+    , "tests.test_chunk_json.ChunkJsonTests.test_journal_uses_the_codec_only_after_the_depth_check"
+    , "tests.test_chunk_json.ChunkJsonTests.test_legacy_documents_keep_python_decoding_and_errors"
+    , "tests.test_chunk_json.ChunkJsonTests.test_non_json_types_and_nonfinite_floats_still_fail_before_append"
+    , "tests.test_chunk_json.ChunkJsonTests.test_unusual_keys_and_cycles_use_the_original_encoder"
+  ]
   , "test_chunk_lock_journal_safety": [
     "tests.test_chunk_lock_journal_safety.CancelLocalClaimRaceTests.test_local_audio_claim_at_fence_is_cancelled_not_refused"
     , "tests.test_chunk_lock_journal_safety.CancelLocalClaimRaceTests.test_local_audio_claim_holding_admission_is_cancelled"

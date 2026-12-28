@@ -43,6 +43,8 @@ numpy==2.2.6; python_version < "3.13"
 numpy==2.3.5; python_version >= "3.13"
 # Exact word-level edit alignment without repetitive-book SequenceMatcher scans.
 rapidfuzz==3.14.5
+# Optional acceleration for bounded chunk reads and compact JSON writes.
+msgspec==0.23.0
 # UAX #29 grapheme boundaries for persona samples, also used by Transformers.
 regex>=2026.5.9
 # HTML5 (Lexbor) parser for text/html EPUB chapters across import, alignment, and read-along.
