@@ -450,8 +450,12 @@ class EpubNamespaceGuard:
             pass
         finally:
             if final:
-                # Break the parser-handler cycle so its buffers are freed now.
-                self.parser.StartElementHandler = self.parser.EndElementHandler = None
+                self.close()
+
+    def close(self):
+        """Break the parser-handler cycle so the parser's buffers are freed now."""
+        self.parser.StartElementHandler = self.parser.EndElementHandler = None
+        self.parser.EntityDeclHandler = self.parser.AttlistDeclHandler = None
 
     def _start_element(self, name, attributes):
         if self._check_element is not None:

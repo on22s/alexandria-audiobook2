@@ -34,6 +34,7 @@ from alexandria_alignment import (
 )
 from epub_package import (
     UnsafeEpubMember,
+    _copy_element_shallow,
     get_epub_manifest,
     get_epub_navigation_omissions,
     get_package_without_nav,
@@ -857,6 +858,72 @@ def _validate_open_epub_stream(stream):
             seek(pos)
         if size > max_retained_bytes:
             raise ValueError("Retained EPUB exceeds the size bound.")
+
+
+def copy_element_tree(element):
+    """Deep-copy an ElementTree element iteratively without C-stack recursion (#4238).
+
+    ``copy.deepcopy(element)`` calls itself in C for each level, which overflows
+    the C stack on deep markup in Python 3.10 and raises ``RecursionError`` in
+    Python 3.14. ``copy.copy(element)`` shares ``element.attrib``, so detach
+    each element's attribute dict too.
+    """
+    clone = _copy_element_shallow(element)
+    pending = [clone]
+    while pending:
+        parent = pending.pop()
+        for index, child in enumerate(parent):
+            parent[index] = _copy_element_shallow(child)
+        pending.extend(parent)
+    return clone
+
+
+def get_serialized_xml(root):
+    """Return exactly ``ET.tostring(root, encoding="unicode")`` at any depth (#4238).
+
+    ElementTree calls itself for each level, so a page with 1,000 nested
+    elements raised ``RecursionError``.
+    """
+    qnames, namespaces = ET._namespaces(root)
+    declarations = ''.join(
+        f' xmlns{":" + prefix if prefix else ""}="{ET._escape_attrib(uri)}"'
+        for uri, prefix in sorted(namespaces.items(), key=lambda item: item[1]))
+    parts = []
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, str):
+            parts.append(node)
+            continue
+        tail = ET._escape_cdata(node.tail) if node.tail else ''
+        raw_tag = node.tag
+        if raw_tag is ET.Comment:
+            parts.append(f'<!--{node.text}-->{tail}')
+            continue
+        if raw_tag is ET.ProcessingInstruction:
+            parts.append(f'<?{node.text}?>{tail}')
+            continue
+        tag = qnames[raw_tag.text if isinstance(raw_tag, ET.QName) else raw_tag]
+        if tag is None:
+            if node.text:
+                parts.append(ET._escape_cdata(node.text))
+            if tail:
+                pending.append(tail)
+            pending.extend(reversed(node))
+            continue
+        parts.append(f'<{tag}{declarations if node is root else ""}')
+        for key, value in node.items():
+            if isinstance(key, ET.QName):
+                key = key.text
+            escaped = qnames[value.text] if isinstance(value, ET.QName) else ET._escape_attrib(value)
+            parts.append(f' {qnames[key]}="{escaped}"')
+        if node.text or len(node):
+            parts.append('>' + ET._escape_cdata(node.text or ''))
+            pending.append(f'</{tag}>{tail}')
+            pending.extend(reversed(node))
+        else:
+            parts.append(' />' + tail)
+    return ''.join(parts)
 
 
 def get_epub_language_from_path(retained_path):

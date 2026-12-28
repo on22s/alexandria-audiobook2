@@ -3,7 +3,6 @@
 Extracted from :mod:`epub_readaloud` (#4261).
 """
 import codecs
-import copy
 import posixpath
 import re
 import zipfile
@@ -31,6 +30,8 @@ from norn_epub_xml_safety import (
     _validate_max_ratio,
     _validate_raw_xml_entities,
     _validate_zip_member_entry,
+    copy_element_tree,
+    get_serialized_xml,
 )
 from alexandria_alignment import (
     EPUB_MAX_EXPANSION_RATIO,
@@ -234,16 +235,17 @@ def build_smil_document(mapping, audio_filename, sample_rate, *, existing_ids,
 def _is_textless_element(node):
     if node.text:
         return False
-    for child in node:
-        if child.tail:
+    pending = list(node)
+    while pending:
+        child = pending.pop()
+        if child.tail or child.text:
             return False
-        if not _is_textless_element(child):
-            return False
+        pending.extend(child)
     return True
 
 
 def _clone_atom(source, emitted_ids):
-    clone = copy.deepcopy(source)
+    clone = copy_element_tree(source)
     clone.tail = None
     xml_id = "{http://www.w3.org/XML/1998/namespace}id"
     # Clone-local semantics (mirrors _inline_copy_attributes): id and
@@ -522,6 +524,10 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
         if refusal is not None:
             raise refusal from error
         raise
+    finally:
+        guard.close()
+        # A raised error that a local still names keeps this frame, and its parsers, alive.
+        parse_error = refusal = None
     return found
 
 
@@ -838,7 +844,7 @@ def _emit_sentence_span(element, events, start, end, span_id, emitted_ids,
                 source_stack.pop()
         elif kind in ("atom", "break"):
             sync()
-            charge(len(ET.tostring(value, encoding="utf-8")) + 128)
+            charge(len(get_serialized_xml(value).encode("utf-8")) + 128)
             clone = _clone_atom(value, emitted_ids)
             container().append(clone)
             output_stack.append((value, clone))

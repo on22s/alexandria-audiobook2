@@ -2407,13 +2407,23 @@ class NamespaceExpansionAndDepthTests(unittest.TestCase):
                 source = er.ET.fromstring(package % case)
                 before = er.ET.tostring(source)
                 expected = er.ET.fromstring((package % kept).replace('<item id="drop" />', ""))
-                written = er.ET.tostring(epub_package.get_package_without_nav(source, "{u}", {"drop"}))
+                result = epub_package.get_package_without_nav(source, "{u}", {"drop"})
+                written = er.ET.tostring(result)
                 self.assertEqual(er.ET.tostring(expected), written)
+                # Mutating attributes on the returned root, manifest, or spine must not mutate source.
+                result.set("version", "2.0")
+                result.find("{u}manifest").set("a", "2")
+                if result.find("{u}spine") is not None:
+                    result.find("{u}spine").attrib.pop("toc", None)
                 self.assertEqual(before, er.ET.tostring(source))
-        heading = er.ET.fromstring("<h1>A <em>big <ruby>base<rt>reading</rt></ruby> day</em> out<b>side</b></h1>")
+        heading = er.ET.fromstring('<h1 id="h">A <em class="x">big <ruby>base<rt>reading</rt></ruby> day</em> out<b>side</b></h1>')
         before = er.ET.tostring(heading)
         self.assertEqual("A big base day outside", norn_epub_structure._get_visible_label_text(
             {"element": heading, "text": "unused"}, "application/xhtml+xml"))
+        self.assertEqual(before, er.ET.tostring(heading))
+        cloned_heading = norn_epub_xml_safety.copy_element_tree(heading)
+        cloned_heading.set("id", "mutated")
+        cloned_heading.find("em").set("class", "mutated")
         self.assertEqual(before, er.ET.tostring(heading))
 
     def test_written_package_and_container_keep_the_declaration_and_utf8_text(self):
@@ -2453,12 +2463,99 @@ class NamespaceExpansionAndDepthTests(unittest.TestCase):
             with zipfile.ZipFile(io.BytesIO(_make_epub(**options))) as archive:
                 package = archive.read("OEBPS/content.opf").decode()
             options["opf_bytes"] = package.replace("</metadata>", deep + "</metadata>").encode()
+        elif case == "sentence_atom":
+            deep200 = '<x xmlns="">' + "<x>" * 199_999 + "</x>" * 200_000
+            page = (cls.PAGE % f"<p>Hello world.<script>{deep200}</script> Goodbye moon.</p>").encode()
+            entries = [{
+                "index": 0, "prepared_text": "Hello world. Goodbye moon.",
+                "start_frame": 0, "end_frame": 48000, "sample_rate": 24000,
+            }]
+            tokens = [
+                {"text": "Hello", "start_time": 0.0, "end_time": 0.4},
+                {"text": "world", "start_time": 0.4, "end_time": 0.8},
+                {"text": "Goodbye", "start_time": 1.0, "end_time": 1.4},
+                {"text": "moon", "start_time": 1.4, "end_time": 1.8},
+            ]
+            built = er.build_epub_readaloud(
+                retained_epub_bytes=_make_epub(chapter_bytes=page),
+                audio_bytes=b"\xff\xfbx" * 16, audio_filename="audiobook.mp3",
+                script_entries=entries, aligned_rows=[{"tokens": tokens}],
+            )[0]
+            with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                written = archive.read("OEBPS/ch1.xhtml")
+                return written.count(b"<x"), False
         else:
             options["chapter_bytes"] = (
                 cls.PAGE % f"<h1><ruby>Hello<rt>r</rt></ruby> world.<script>{deep}</script></h1>").encode()
         with zipfile.ZipFile(io.BytesIO(ParserOutputLimitTests._build(_make_epub(**options)))) as archive:
             written = archive.read("OEBPS/content.opf" if case == "package" else "OEBPS/ch1.xhtml")
             return written.count(b"<x"), any(name.endswith("oc.ncx") for name in archive.namelist())
+
+    def test_sentence_alignment_handles_deep_excluded_atoms_without_recursion_or_crash(self):
+        deep = '<x xmlns="">' + "<x>" * 1499 + "</x>" * 1500
+        entries = [{
+            "index": 0, "prepared_text": "Hello world. Goodbye moon.",
+            "start_frame": 0, "end_frame": 48000, "sample_rate": 24000,
+        }]
+        tokens = [
+            {"text": "Hello", "start_time": 0.0, "end_time": 0.4},
+            {"text": "world", "start_time": 0.4, "end_time": 0.8},
+            {"text": "Goodbye", "start_time": 1.0, "end_time": 1.4},
+            {"text": "moon", "start_time": 1.4, "end_time": 1.8},
+        ]
+        for label, inner in (
+            ("script", f"<p>Hello world.<script>{deep}</script> Goodbye moon.</p>"),
+            ("style", f"<p>Hello world.<style>{deep}</style> Goodbye moon.</p>"),
+            ("span_script", f"<p>Hello world.<span><script>{deep}</script></span> Goodbye moon.</p>"),
+            ("span_hidden", f'<p>Hello world.<span><span hidden="">{deep}</span></span> Goodbye moon.</p>'),
+        ):
+            with self.subTest(case=label):
+                built = er.build_epub_readaloud(
+                    retained_epub_bytes=_make_epub(chapter_bytes=(self.PAGE % inner).encode()),
+                    audio_bytes=b"\xff\xfbx" * 16, audio_filename="audiobook.mp3",
+                    script_entries=entries, aligned_rows=[{"tokens": tokens}],
+                )[0]
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    self.assertEqual(1500, archive.read("OEBPS/ch1.xhtml").count(b"<x"))
+        # _clone_atom must clone iteratively without mutating the source element.
+        source = er.ET.fromstring('<span id="dup"><b id="inner">x</b></span>')
+        source.tail = "keep"
+        before = er.ET.tostring(source)
+        emitted = {"dup"}
+        cloned = er._clone_atom(source, emitted)
+        self.assertEqual(before, er.ET.tostring(source))
+        self.assertIsNone(cloned.tail)
+        self.assertNotIn("id", cloned.attrib)
+        self.assertIn("inner", emitted)
+        # 200,000-deep script atom stays under MAX_SENTENCE_CLONE_BYTES and must not crash _clone_atom.
+        code = (
+            "from tests.test_epub_readaloud_dos_safety import NamespaceExpansionAndDepthTests as Tests\n"
+            "print(*Tests.export_deepest_markup('sentence_atom'))\n"
+        )
+        child = subprocess.run(
+            [sys.executable, "-c", code], cwd=Path(__file__).parent.parent,
+            capture_output=True, text=True, timeout=300)
+        self.assertEqual((0, "200000 False"), (child.returncode, child.stdout.strip()), child.stderr[-2000:])
+
+    def test_textless_check_reads_every_level(self):
+        for page, textless in (
+                ("<a/>", True), ("<a><b/><c><d/></c><e/></a>", True), ("<a>x<b/></a>", False), ("<a><b>x</b><c/></a>", False),
+                ("<a><b/>x<c/></a>", False), ("<a><b/><c>x</c></a>", False), ("<a><b><c><d>x</d></c></b><e/></a>", False),
+                ("<a><b/><c><d/>x</c></a>", False), ("<a>" * 3000 + "</a>" * 3000, True),
+                ("<a>" * 3000 + "x" + "</a>" * 3000, False)):
+            with self.subTest(page=page[:60], textless=textless):
+                element = er.ET.fromstring(page)
+                element.tail = "after"
+                self.assertIs(textless, er._is_textless_element(element))
+
+    def test_sentence_atom_is_charged_by_its_written_size(self):
+        atom = '<script a="é &amp;">é' + "<b>" * 3000 + "x" + "</b>" * 3000 + "</script>"
+        paragraph = er.ET.fromstring(f"<p>Hi{atom}</p>")
+        span, used = norn_readaloud_markup._emit_sentence_span(
+            paragraph, er._inline_events(paragraph), 0, 2, "s1", set())
+        self.assertEqual(("Hi", [atom]),
+                         (span.text, [norn_readaloud_navigation.get_serialized_xml(child) for child in span]))
+        self.assertEqual((128 + len("s1")) + len("Hi") + (len(atom.encode()) + 128), used)
 
 
 if __name__ == "__main__":

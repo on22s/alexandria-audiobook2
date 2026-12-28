@@ -24,6 +24,7 @@ from norn_epub_xml_safety import (
     _read_archive_member_bounded,
     _read_archive_xml_bounded,
     _validate_archive_package_entities,
+    get_serialized_xml,
 )
 from alexandria_alignment import (
     EpubMarkupRefusal,
@@ -958,54 +959,6 @@ def _prepare_fallback_toc_list(toc):
     if ordered is None:
         ordered = ET.SubElement(toc, ns + 'ol')
     return ordered
-
-
-def get_serialized_xml(root):
-    """Return exactly ``ET.tostring(root, encoding="unicode")`` at any depth (#4238).
-
-    ElementTree calls itself for each level, so a page with 1,000 nested
-    elements raised ``RecursionError``.
-    """
-    qnames, namespaces = ET._namespaces(root)
-    declarations = ''.join(
-        f' xmlns{":" + prefix if prefix else ""}="{ET._escape_attrib(uri)}"'
-        for uri, prefix in sorted(namespaces.items(), key=lambda item: item[1]))
-    parts = []
-    pending = [root]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, str):
-            parts.append(node)
-            continue
-        tail = ET._escape_cdata(node.tail) if node.tail else ''
-        raw_tag = node.tag
-        if raw_tag is ET.Comment:
-            parts.append(f'<!--{node.text}-->{tail}')
-            continue
-        if raw_tag is ET.ProcessingInstruction:
-            parts.append(f'<?{node.text}?>{tail}')
-            continue
-        tag = qnames[raw_tag.text if isinstance(raw_tag, ET.QName) else raw_tag]
-        if tag is None:
-            if node.text:
-                parts.append(ET._escape_cdata(node.text))
-            if tail:
-                pending.append(tail)
-            pending.extend(reversed(node))
-            continue
-        parts.append(f'<{tag}{declarations if node is root else ""}')
-        for key, value in node.items():
-            if isinstance(key, ET.QName):
-                key = key.text
-            escaped = qnames[value.text] if isinstance(value, ET.QName) else ET._escape_attrib(value)
-            parts.append(f' {qnames[key]}="{escaped}"')
-        if node.text or len(node):
-            parts.append('>' + ET._escape_cdata(node.text or ''))
-            pending.append(f'</{tag}>{tail}')
-            pending.extend(reversed(node))
-        else:
-            parts.append(' />' + tail)
-    return ''.join(parts)
 
 
 def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names=None,

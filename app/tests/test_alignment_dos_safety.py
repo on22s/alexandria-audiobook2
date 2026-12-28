@@ -419,6 +419,50 @@ class NamespaceExpansionDosTests(unittest.TestCase):
             norn_readaloud_markup._svg_has_text(io.BytesIO(b'<svg/>'))
         self.assertEqual([None, None], [guard() for guard in made])
 
+    def test_stopped_guard_is_freed_without_the_cycle_collector(self):
+        # The SVG reader feeds the guard in parts, so an error can come before its last part.
+        import gc
+        import weakref
+        import norn_readaloud_markup
+        made = []
+
+        class RecordedGuard(alignment.EpubNamespaceGuard):
+            def __init__(self, *args):
+                super().__init__(*args)
+                made.append(weakref.ref(self))
+
+        filler = b'<svg><!--' + b' ' * 200_000 + b'-->'
+        cancelled = iter((False, True))
+        cases = {
+            'cancelled': (filler, {'cancel_check': lambda: next(cancelled)}),
+            'byte limit': (filler, {'max_bytes': 100_000}),
+            'malformed': (b'<svg><a></svg>', {}),
+            'cut off': (b'<svg>', {}),
+            'undefined entity': (b'<!DOCTYPE svg SYSTEM "x"><svg>&nbsp;</svg>', {}),
+            'unreadable codec': (b'<?xml version="1.0" encoding="shift_jis"?><svg/>', {}),
+            'namespace names': (f'<svg xmlns="{self.LONG}"/>'.encode(), {}),
+        }
+        gc.disable()
+        self.addCleanup(gc.enable)
+        with patch.object(norn_readaloud_markup, 'EpubNamespaceGuard', RecordedGuard):
+            for case, (markup, options) in cases.items():
+                made.clear()
+                refused = False
+                # assertRaises clears the frames of the error, so it would hide a leak.
+                try:
+                    norn_readaloud_markup._svg_has_text(io.BytesIO(markup), **options)
+                except (ValueError, ET.ParseError):
+                    refused = True
+                with self.subTest(case=case):
+                    self.assertTrue(refused)
+                    self.assertEqual([None], [guard() for guard in made])
+        guard = alignment.EpubNamespaceGuard()
+        handlers = ('StartElementHandler', 'EndElementHandler', 'EntityDeclHandler', 'AttlistDeclHandler')
+        for name in handlers:
+            setattr(guard.parser, name, print)
+        guard.close()
+        self.assertEqual([None] * 4, [getattr(guard.parser, name) for name in handlers])
+
     def test_every_epub_tree_reader_applies_the_limit(self):
         import epub_package
         page = f'<html xmlns="{self.LONG}"><body><nav/></body></html>'

@@ -937,6 +937,13 @@ def get_epub_navigation_omissions(archive, package, namespace, manifest, resolve
     return omitted
 
 
+def _copy_element_shallow(element):
+    copied = copy.copy(element)
+    if isinstance(copied.attrib, dict):
+        copied.attrib = copied.attrib.copy()
+    return copied
+
+
 def get_package_without_nav(package, namespace, omitted):
     """Drop omitted navigation from both the manifest and reading order.
 
@@ -944,11 +951,11 @@ def get_package_without_nav(package, namespace, omitted):
     sets no limit: a 2 MiB package of nested elements ended the whole process
     (#4238). Copy only the root and the two lists that lose children.
     """
-    root = copy.copy(package)
+    root = _copy_element_shallow(package)
     for tag in ('manifest', 'spine'):
         part = root.find(namespace + tag)
         if part is not None:
-            root[list(root).index(part)] = copy.copy(part)
+            root[list(root).index(part)] = _copy_element_shallow(part)
     manifest = root.find(namespace + 'manifest')
     for item in manifest.findall(namespace + 'item'):
         if item.get('id') in omitted:
