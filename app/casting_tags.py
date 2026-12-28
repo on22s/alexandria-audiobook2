@@ -7,33 +7,36 @@ the one fix marked in _AGE_RULES. They are
 keyword rules over the persona description, not a model: a tag means the word is
 there, nothing more.
 """
+from functools import cache
 import re
+
+from lazy_regex import lazy_compile
 
 GENDER_ORDER = ('Male', 'Female', 'Ambiguous / mixed', 'Not specified')
 AGE_ORDER = ('Child', 'Teen', 'Young Adult', 'Adult', 'Older / Elderly', 'Ancient / Ageless', 'Not specified')
 
-_FEMALE = re.compile(r'\bfemale\b|\bwoman\b|\bwomen\b|\bgirl\b|\bmaiden\b|\bshe\b|\bher\b|\bherself\b|\bwives\b'
-                     r'|\bwife\b|\bfeminine\b|\bmother\b|\bmatriarch\b|\bqueen\b|\bprincess\b|\bsister\b|\bdaughter\b')
-_MALE = re.compile(r'\bmale\b|\bman\b|\bmen\b|\bboy\b|\bhe\b|\bhim\b|\bhis\b|\bhimself\b|\bgentleman\b|\bmasculine\b'
-                   r'|\bfather\b|\bking\b|\bprince\b|\bbrother\b|\bson\b')
-_AMBIGUOUS = re.compile(r'\bandrogynous\b|\bgenderless\b|\bnon[- ]?binary\b|\bgender[- ]?neutral\b'
-                        r'|\bneither male nor female\b|\bsexless\b|\bambiguous (?:gender|voice|timbre)\b')
+_FEMALE = lazy_compile(r'\bfemale\b|\bwoman\b|\bwomen\b|\bgirl\b|\bmaiden\b|\bshe\b|\bher\b|\bherself\b|\bwives\b'
+                       r'|\bwife\b|\bfeminine\b|\bmother\b|\bmatriarch\b|\bqueen\b|\bprincess\b|\bsister\b|\bdaughter\b')
+_MALE = lazy_compile(r'\bmale\b|\bman\b|\bmen\b|\bboy\b|\bhe\b|\bhim\b|\bhis\b|\bhimself\b|\bgentleman\b|\bmasculine\b'
+                     r'|\bfather\b|\bking\b|\bprince\b|\bbrother\b|\bson\b')
+_AMBIGUOUS = lazy_compile(r'\bandrogynous\b|\bgenderless\b|\bnon[- ]?binary\b|\bgender[- ]?neutral\b'
+                          r'|\bneither male nor female\b|\bsexless\b|\bambiguous (?:gender|voice|timbre)\b')
 _AGE_RULES = (
-    ('Ancient / Ageless', re.compile(r'\b(ancient|ageless|timeless|primordial|eternal|immortal|godlike|deity|divine'
-                                     r'|cosmic|centuries old|millennia)\b')),
+    ('Ancient / Ageless', lazy_compile(r'\b(ancient|ageless|timeless|primordial|eternal|immortal|godlike|deity|divine'
+                                       r'|cosmic|centuries old|millennia)\b')),
     # One deliberate change from the concept: "middle-aged" normalises to "middle aged", whose "aged"
     # tagged every middle-aged voice as elderly too. "aged" after "middle " no longer counts.
-    ('Older / Elderly', re.compile(r'\b(elderly|old man|old woman|old male|old female|older man|older woman|older male'
-                                   r'|older female|(?<!middle )aged|senior|grandmother|grandfather|grandma|grandpa|crone'
-                                   r'|gray haired|grey haired|grey-haired|gray-haired'
-                                   r'|in his (sixties|seventies|eighties|90s)|in her (sixties|seventies|eighties|90s))\b')),
-    ('Child', re.compile(r'\b(child|childlike|children|kid|little boy|little girl|young boy|young girl|baby|infant'
-                         r'|toddler)\b')),
-    ('Teen', re.compile(r'\b(teen|teenager|teenaged|adolescent|in (his|her) teens)\b')),
-    ('Young Adult', re.compile(r'\b(young adult|young man|young woman|young male|young female|youthful|early twenties'
-                               r'|mid twenties|late twenties|in (his|her) twenties|20s|20 something|twenties)\b')),
-    ('Adult', re.compile(r'\b(adult|middle aged|middle-aged|mature|grown|in (his|her) thirties|in (his|her) forties'
-                         r'|30s|40s|thirties|forties)\b')),
+    ('Older / Elderly', lazy_compile(r'\b(elderly|old man|old woman|old male|old female|older man|older woman|older male'
+                                     r'|older female|(?<!middle )aged|senior|grandmother|grandfather|grandma|grandpa|crone'
+                                     r'|gray haired|grey haired|grey-haired|gray-haired'
+                                     r'|in his (sixties|seventies|eighties|90s)|in her (sixties|seventies|eighties|90s))\b')),
+    ('Child', lazy_compile(r'\b(child|childlike|children|kid|little boy|little girl|young boy|young girl|baby|infant'
+                           r'|toddler)\b')),
+    ('Teen', lazy_compile(r'\b(teen|teenager|teenaged|adolescent|in (his|her) teens)\b')),
+    ('Young Adult', lazy_compile(r'\b(young adult|young man|young woman|young male|young female|youthful|early twenties'
+                                 r'|mid twenties|late twenties|in (his|her) twenties|20s|20 something|twenties)\b')),
+    ('Adult', lazy_compile(r'\b(adult|middle aged|middle-aged|mature|grown|in (his|her) thirties|in (his|her) forties'
+                           r'|30s|40s|thirties|forties)\b')),
 )
 TONE_VOCAB = (
     "academic", "aggressive", "agitated", "alluring", "aloof", "amused", "angry", "announcing", "anxious",
@@ -69,11 +72,29 @@ TEXTURE_VOCAB = (
 )
 
 
+_TONES = frozenset(TONE_VOCAB)
+_TEXTURES = frozenset(TEXTURE_VOCAB)
+
+
+@cache
+def _get_automaton():
+    try:
+        import ahocorasick
+    except ImportError:  # Minimal installs can still read the casting library.
+        return None
+
+    matcher = ahocorasick.Automaton()
+    for term in _TONES | _TEXTURES:
+        # _words pads both ends and replaces every separator with a space.
+        # The spaces exclude substrings, including words inside hyphenated terms.
+        matcher.add_word(f' {term} ', term)
+    matcher.make_automaton()
+    return matcher
+
+
+@cache
 def _matchers(vocab):
     return tuple((term, re.compile(r'(^|[^a-z0-9-])' + re.escape(term) + r'([^a-z0-9-]|$)')) for term in vocab)
-
-
-_TONE_MATCHERS, _TEXTURE_MATCHERS = _matchers(TONE_VOCAB), _matchers(TEXTURE_VOCAB)
 
 
 def _words(description, keep):
@@ -94,17 +115,32 @@ def get_age_tags(description):
     return sorted(found, key=AGE_ORDER.index) if found else ['Not specified']
 
 
-def _scan(description, matchers):
-    text = _words(description, 'a-z0-9-')
+def _scan_regex(text, vocab):
     found = []
-    for term, rule in matchers:
+    for term, rule in _matchers(vocab):
         match = rule.search(text)
         if match:
             found.append((match.start() + len(match.group(1)), term))
     return [term for _, term in sorted(found)]
 
 
+def _scan(description):
+    text = _words(description, 'a-z0-9-')
+    matcher = _get_automaton()
+    if matcher is None:
+        return _scan_regex(text, TONE_VOCAB), _scan_regex(text, TEXTURE_VOCAB)
+
+    # iter includes overlaps such as "low" and "low voice". The inclusive
+    # end index points at the trailing space. Keep each term's first start.
+    first = {}
+    for end, term in matcher.iter(text):
+        first.setdefault(term, end - len(term))
+    ordered = sorted(first, key=lambda term: (first[term], term))
+    return [term for term in ordered if term in _TONES], [term for term in ordered if term in _TEXTURES]
+
+
 def get_voice_tags(description):
     """-> {'gender', 'ages', 'tones', 'textures'}; tones/textures in the order they appear."""
+    tones, textures = _scan(description)
     return {'gender': get_gender_tag(description), 'ages': get_age_tags(description),
-            'tones': _scan(description, _TONE_MATCHERS), 'textures': _scan(description, _TEXTURE_MATCHERS)}
+            'tones': tones, 'textures': textures}
