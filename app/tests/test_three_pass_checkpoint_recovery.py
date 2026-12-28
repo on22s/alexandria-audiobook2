@@ -3,6 +3,7 @@ import contextlib
 import copy
 import importlib.util
 import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -137,6 +138,53 @@ with patch.object(GenerationCheckpointDeltas,'save_checkpoint',save),patch_famil
             with self.subTest(counted=counted):
                 check_restart(counted)
 
+    def test_native_restart_keeps_a_compact_reply_that_the_worker_accepted(self):
+        # With System lines allowed, the compact gate has no single-quote reading.
+        first = "‘Keep going,’ Inez said. Then she waited by the gate."
+        second = "Across the harbor a barge came slowly through the morning fog."
+
+        class Interrupted(BaseException):
+            pass
+
+        dispatched = []
+
+        def create(**kwargs):
+            user = kwargs['messages'][-1]['content']
+            units = re.findall(r'^N(\d+): (.*)$', user, re.M)
+            self.assertTrue(units, user)
+            dispatched.append(units[0][1])
+            if units[0][1] == second:
+                raise Interrupted()
+            rows = [{'n': int(number), 'type': 'NARRATOR'} for number, _ in units]
+            return SimpleNamespace(usage=None, choices=[SimpleNamespace(
+                message=SimpleNamespace(content=json.dumps(rows)), finish_reason='stop')])
+
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        params = LLMGenParams(max_tokens=500, segmentation='llm', structured_output='off',
+                              pass1_format='compact', model_system=True)
+        records = [dict(text=text, continues_paragraph_to_next=False) for text in (first, second)]
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            output = str(Path(tmp) / 'book.json')
+
+            def run():
+                tp.run_three_pass(client, 'fixture', first + '\n\n' + second, params, 80, output_path=output)
+
+            with self.assertRaises(Interrupted):
+                run()
+            saved = tp.load_generation_delta_checkpoint(Path(tp.three_pass_checkpoint_path(output)))
+            self.assertEqual(['compact'], saved['resolutions'])
+            self.assertEqual([{'type': 'NARRATOR', 'text': first}], saved['segmented'])
+            dispatched.clear()
+            with self.assertRaises(Interrupted):
+                run()
+            self.assertEqual([second], dispatched)
+        # The label cannot ask for this reading in a run with full-text replies.
+        self.assertIsNone(tp.get_interrupted_checkpoint_cut(records, saved, vars(params)))
+        ordinary = dict(vars(params), pass1_format='ordinary')
+        for checkpoint, controls in ((saved, ordinary), (dict(saved, resolutions=['clean']), vars(params))):
+            with self.assertRaisesRegex(ValueError, 'interrupted source prefix'):
+                tp.get_interrupted_checkpoint_cut(records, checkpoint, controls)
+
     def test_native_tag_check_keeps_a_saved_near_miss_in_another_chunk(self):
         from chunk_quality import is_segment_near_miss
         from tests.test_issue_3250_3098_step1_recovery import PARA_A, _near_miss_missing_run
@@ -149,15 +197,16 @@ with patch.object(GenerationCheckpointDeltas,'save_checkpoint',save),patch_famil
         self.assertTrue(is_segment_near_miss(tp.validate_segment_for_params(PARA_A, first, params)))
         records = [dict(text=text, continues_paragraph_to_next=False)
                    for text in (PARA_A, dialogue, 'A quiet morning on the river.')]
-        for counted in (False, True):
-            with self.subTest(counted=counted):
+        for counted, label in itertools.product(
+                (False, True), ('near_miss', 'recombination_near_miss', 'context_rescue_near_miss')):
+            with self.subTest(counted=counted, label=label):
                 saved = dict(stage='segment', chunks_done=2, segmented=first + good,
-                             resolutions=['near_miss', 'clean'])
+                             resolutions=[label, 'clean'])
                 if counted:
                     saved['segment_chunk_counts'] = [1, 2]
                 self.assertIsNone(tp.get_interrupted_checkpoint_cut(records, saved, vars(params)))
                 saved['segmented'] = first + [{'type': 'NARRATOR', 'text': dialogue}]
-                saved['resolutions'] = ['near_miss', 'near_miss']
+                saved['resolutions'] = [label, label]
                 if counted:
                     saved['segment_chunk_counts'] = [1, 1]
                 with self.assertRaisesRegex(ValueError, 'interrupted source prefix'):

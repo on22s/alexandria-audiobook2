@@ -13,6 +13,34 @@ from tests.test_issue_2928_comma_quotes import TAG, TAIL, split_rows
 
 
 class CheckpointPrefixTests(unittest.TestCase):
+    @example(marks="‘’", mixed=False, counted=True)
+    @example(marks="''", mixed=True, counted=False)
+    @given(marks=st.sampled_from(("‘’", "''")), mixed=st.booleans(), counted=st.booleans())
+    def test_compact_resume_keeps_the_worker_split_with_system_lines(self, marks, mixed, counted):
+        from compact_pass1 import get_compact_entries, split_units
+
+        params = LLMGenParams(segmentation="llm", pass1_format="compact", model_system=True)
+        word = f"{marks[0]}stop{marks[1]}"
+        speech = f"{marks[0]}Stop now!{marks[1]}"
+        chunk = f"{speech} Inez said. “Ready?” Ada asked." if mixed else f"He saw the word {word} on the wall."
+        units = split_units(chunk)
+        labels = [dict(n=i, type="SPOKEN" if "Ready?" in unit else "NARRATOR")
+                  for i, unit in enumerate(units, 1)]
+        saved = get_compact_entries(labels, units, pq.analyze_outer_quote_regions, params=params)["entries"]
+        self.assertTrue(worker.validate_segment_for_params(chunk, saved, params)["passed"])
+        if mixed:
+            # The compact worker retains the single marks in this narrator row.
+            self.assertEqual(f"{speech} Inez said.", saved[0]["text"])
+            edited = [dict(type="NARRATOR", text="Stop now! Inez said."), *saved[1:]]
+        else:
+            self.assertEqual([dict(type="NARRATOR", text=chunk)], saved)
+            edited = [dict(type="NARRATOR", text="He saw the word"), dict(type="SPOKEN", text=word),
+                      dict(type="NARRATOR", text="on the wall.")]
+        for rows, expected in ((saved, True), (edited, False)):
+            self.assertEqual(expected, pq.is_completed_prefix_matching(
+                rows, [chunk], 1, model_system=True, segment_controls=params, quote_resolutions=[None],
+                resolutions=["compact"], segment_chunk_counts=[len(rows)] if counted else None))
+
     @example(marks="‘’", mixed=True, counted=True)
     @example(marks="''", mixed=False, counted=False)
     @given(marks=st.sampled_from(("‘’", "''")), mixed=st.booleans(), counted=st.booleans())
@@ -279,6 +307,6 @@ class CheckpointPrefixTests(unittest.TestCase):
 class ProfileTests(unittest.TestCase):
     def test_this_modules_property_tests_use_the_bounded_profile(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(4, len(configured))
+        self.assertEqual(5, len(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)

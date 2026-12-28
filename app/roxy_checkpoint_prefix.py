@@ -1715,18 +1715,49 @@ def _get_marks_splits(chunk, plain, now):
     return [_get_plain_rows(split) for split in splits if split]
 
 
+def _matches_compact_rows(chunk, rows):
+    """Could the compact worker have made these rows without a quote analysis?
+
+    The first row of each unit supplies a possible label. Mixed units keep
+    their own roles unless labelled SYSTEM. Only narration can span units.
+    """
+    from compact_pass1 import entries_from_labels, split_units
+
+    saved = iter(rows)
+    row = next(saved, None)
+    offset = 0
+    for unit in split_units(chunk):
+        if row is None:
+            return False
+        for part in entries_from_labels([unit], [row.get("type")], analyze_outer_quote_regions):
+            if row is None or row.get("type") != part["type"]:
+                return False
+            text = (" " if offset else "") + part["text"]
+            if not row["text"].startswith(text, offset):
+                return False
+            offset += len(text)
+            if offset == len(row["text"]):
+                row = next(saved, None)
+                offset = 0
+                if row and row.get("type") == part["type"] == "NARRATOR":
+                    return False
+            elif part["type"] != "NARRATOR":
+                return False
+    return row is None
+
+
 def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settled,
                                     auto_quote_roles=False, bracket_roles=None, model_system=False,
                                     segmentation="auto", quoted_must_be_spoken=True,
                                     unquoted_must_be_narrator=True, literal_source_preserving=False,
-                                    allow_near_miss=False):
+                                    allow_near_miss=False, compact=False):
     """One completed chunk's saved rows against its own source slice.
 
     A chunk the quote marks settled was never sent to the model: its rows must
     be the marks' rows, exactly and to the last row. Every other chunk must
     pass the Step 1 gate outright for Retry (#3250). Native resume at a clean
     source cut can keep its saved near misses when the same gate would
-    accept them on exhaustion.
+    accept them on exhaustion. A `compact` reply is read as the compact worker read it.
 
     An added passage does not refuse saved rows. Releases before #3723 accepted
     one as clean, and a refusal here would discard the whole saved run. New
@@ -1760,8 +1791,15 @@ def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settle
         row = rows[index]
         if row.get("type") != "NARRATOR":
             rows[index] = {**row, "type": "NARRATOR"}
+    gate_analysis = analysis
+    if compact and segmentation == "llm":
+        from compact_pass1 import get_compact_gate_analysis
+        gate_analysis = get_compact_gate_analysis(analysis, controls)
+        # A compact label cannot excuse an edited split of a narrated word.
+        if gate_analysis is None and _has_settled_single_quote_roles(analysis) and not _matches_compact_rows(chunk, rows):
+            gate_analysis = analysis
     if not is_segment_quality_accepted(get_segment_chunk_quality(
-            chunk, rows, analysis, controls, check_added_runs=False),
+            chunk, rows, gate_analysis, controls, check_added_runs=False),
             allow_near_miss=allow_near_miss):
         # Before #2928 a reply could omit punctuation beside a quote if it
         # kept the marks' split. Check that split with the ordinary region
@@ -1955,6 +1993,8 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
                       admitted_chunks, plain_analyses, analyses, once_settled, strict=False)]
     if not all(reading or split for reading, split in zip(readings, splits, strict=True)):
         return False
+    # The run's own format decides this. A label alone cannot ask for it.
+    compact_run = _get_control_value(segment_controls, "pass1_format", "ordinary") == "compact"
 
     def check_chunk(index, chunk_rows):
         if splits[index] and _get_plain_rows(chunk_rows) in splits[index]:
@@ -1966,7 +2006,8 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
             segmentation=segmentation, quoted_must_be_spoken=quoted,
             unquoted_must_be_narrator=unquoted, literal_source_preserving=literal,
             allow_near_miss=allow_saved_near_miss and resolutions[index] in (
-                "near_miss", "recombination_near_miss"))
+                "near_miss", "recombination_near_miss", "context_rescue_near_miss"),
+            compact=compact_run and resolutions[index] == "compact")
             for analysis in readings[index])
 
     if segment_chunk_counts is not None:
