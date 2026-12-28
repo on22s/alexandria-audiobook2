@@ -1,16 +1,20 @@
 flowchart TD
-    Req["State-changing HTTP request"] --> Claim["claim_gpu_task\ncheck conflicts + set running"]
-    Claim --> Lease["Kernel task lease\n.task_ownership/task-*.lock"]
-    Claim --> Res{"Same saved book\nor resource?"}
-    Res -->|yes| Resource["Resource lease\nhash(path)"]
-    Res -->|no| GPU{"Local GPU work?"}
-    Resource --> GPU
-    GPU -->|yes| Flock["GPU flock\nshared with gpu_job.sh"]
-    GPU -->|no| Book
-    Flock --> Book["ensure_book_state\n.active_book_transaction.json"]
-    Book --> Worker["Owned worker/thread\n_run_owned_background_task"]
-    Worker --> Publish["Staged publication\natomic replace + fsync"]
-    Publish --> Release["Release claim, lease, GPU"]
-    Worker -->|cancel| Cancel["Cooperative cancel\nAudioGenerationOwner"]
-    Cancel --> Release
-    Release --> History["run_history + logs"]
+    Req["TaskClaimMiddleware in core.py<br/>Track this request's reservations"] --> Route["Script start in routers/ruijerd_script_generation.py"]
+    Route --> Book["Hold ensure_book_state during admission<br/>book_state_transaction.py and ghislaine_*.py"]
+    Book --> Reserve["reserve_background_task in core.py"]
+    Reserve --> Claim["claim_gpu_task takes the GPU mutex<br/>Check active claims and placement"]
+    Claim -->|conflict| Refuse["Refuse the start"]
+    Claim -->|eligible| Lease["task_ownership.py<br/>Check requested resource locks and hold the task lease"]
+    Lease -->|busy| Refuse
+    Lease --> GPU{"Needs the local GPU?"}
+    GPU -->|yes| Lock["Acquire the shared GPU lock"]
+    Lock -->|busy| Undo["Release the task lease and any GPU lock"]
+    Undo --> Refuse
+    Lock -->|acquired| Pending["Record pending ownership<br/>Bind the claim to the request"]
+    GPU -->|no| Pending
+    Pending -->|request ends before adoption| Release["Release the matching claim, task lease, and any GPU lock"]
+    Pending -->|continue admission| Publish["Commit script run state under the book lock"]
+    Publish -->|run is admitted| Worker["_run_owned_background_task<br/>Check ownership before the callback"]
+    Worker -->|success, cancellation or error| Cleanup{"Owner cleanup complete?"}
+    Cleanup -->|yes| Release
+    Cleanup -->|Windows cleanup failed| Keep["Retain ownership to block a conflicting start"]

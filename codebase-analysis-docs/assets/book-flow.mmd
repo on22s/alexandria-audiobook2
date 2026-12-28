@@ -1,28 +1,44 @@
 sequenceDiagram
-    participant U as User
-    participant API as FastAPI
+    actor User
+    participant API as FastAPI routers
+    participant Book as Book transaction
+    participant Passes as three_pass_generate.py
     participant LLM as LLM endpoint
-    participant P as Pipeline
-    participant T as TTS
-    participant X as Export
-    participant D as Data dir
-    U->>API: upload TXT/MD/EPUB
-    API->>D: hash, quota, publish upload
-    API->>P: three-pass generation
-    P->>LLM: pass 1 segment windows
-    P->>D: checkpoint accepted chunks
-    P->>LLM: pass 2 attribute windows
-    P->>D: checkpoint named entries
-    P->>LLM: pass 3 instruct windows
-    P->>D: checkpoint annotated script
-    U->>API: review / aliases / roster
-    API->>D: publish script + companions
-    U->>API: assign voices
-    API->>D: voice_config.json
-    U->>API: render chunks
-    API->>T: synthesize chunk text + voice recipe
-    T->>D: publish voiceline + take + receipt
-    U->>API: merge/export
-    API->>X: timeline, PCM, encode, validate
-    X->>D: atomic MP3/M4B/chapters
-    U->>API: download
+    participant Project as ProjectManager
+    participant TTS as TTSEngine
+    participant Files as Data directory
+    User->>API: Upload or select a source
+    Note over API,Book: routers/ruijerd_script_uploads.py and ruijerd_upload_store.py
+    API->>Book: Select the active book
+    Book->>Files: Journal and publish the switch with ghislaine_*.py
+    User->>API: Start generation
+    API->>Passes: Admit the run through routers/ruijerd_script_generation.py
+    Note over Passes: sylphiette_segment_cut_plan.py plans source chunks
+    loop Each source chunk
+        opt Model needed for segmentation
+            Passes->>LLM: Split narration and dialogue
+        end
+        Passes->>Passes: Check source evidence with pass_quality.py and roxy_*.py
+        Passes->>Files: Checkpoint accepted segments
+    end
+    Note over Passes: sylphiette_annotate_steps.py handles the next two passes
+    Passes->>LLM: Attribute speakers where needed
+    Passes->>Files: Checkpoint attribution
+    Passes->>LLM: Request delivery instructions where needed
+    Passes->>Files: Save progress and publish the completed script
+    opt Review
+        User->>API: Review with review_script.py and cliff_*.py
+        API->>Files: Save reviewed entries
+    end
+    User->>API: Assign voices
+    API->>Files: Save voice_config.json through the voices router
+    User->>API: Render a batch
+    API->>Project: Start through routers/ariel_batch_audio.py
+    Project->>Project: Use chunks grouped by orsted_chunk_builder.py
+    Project->>TTS: Render text with the selected voice
+    TTS-->>Project: Audio
+    Project->>Files: Publish validated audio and update chunk state
+    User->>API: Request a chapter export
+    API->>Project: Export through routers/ariel_exports.py
+    Project->>Files: Plan chapters with orsted_chapter_export_plan.py and write audio
+    API-->>User: Serve the requested download after checking the file

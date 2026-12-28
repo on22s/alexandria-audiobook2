@@ -4,6 +4,11 @@
 
 Process a single audiobook into an annotated TTS training dataset with one command.
 
+Run `alexandria_preparer_rocm_compatible.py` from the repository root. Keep the five
+`zanoba_*.py` files beside it for runtime setup, audio decoding, transcription,
+annotation, and ZIP creation. Source alignment uses `alexandria_alignment.py` and the
+five `nanahoshi_*.py` files in the same folder. Keep the full checkout together.
+
 ## Overview
 
 The preparer takes an audio file (audiobook) and produces a ZIP archive containing:
@@ -217,7 +222,7 @@ Rough rule of thumb on an AMD Radeon RX 9070 XT:
 - **Pause-aware chunk boundaries**: chunks end at sentence punctuation or natural narrator pauses in the last 30% of each chunk, not wherever the duration threshold landed
 - **3-phase pipeline** (ASR → Enrich → Annotate) with subprocess isolation for ROCm safety
 - Resume capability — never lose work from a crash
-- Periodic checkpointing every 50 segments
+- A checkpoint in `metadata.jsonl` after each saved segment
 - Dynamic ETA based on actual measured throughput
 - Single-pass audio loading (resample in memory)
 - 24 kHz audio spilled to disk during annotation (~1.8 GB RAM saved on long audiobooks)

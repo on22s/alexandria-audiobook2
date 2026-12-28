@@ -537,4 +537,6 @@ The batch processor:
 - Logs all operations
 - Cleans up temporary files
 
-To modify behavior, edit `alexandria_batch_processor.py` directly.
+For batch scheduling and completion checks, see `alexandria_batch_processor.py`. For a
+failure within one book, follow the preparer into the five `zanoba_*.py` files beside
+it. Source matching uses `alexandria_alignment.py` and `nanahoshi_*.py`.

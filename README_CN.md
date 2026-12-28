@@ -471,7 +471,9 @@ python app/book_state_recovery.py quarantine --accept-current-files
 
 ## 项目结构
 
-见英文页 [Project structure](README.md#project-structure)。
+`app/three_pass_generate.py` 调用 `app/sylphiette_*.py` 执行三遍脚本生成。`app/project.py` 负责音频生成和导出，`app/orsted_*.py` 负责文本分块和章节规划。前端的 `app-eris-*.js` 与 `app-kishirika-*.js` 位于 `app/static/js/`。
+
+完整目录见英文版的[项目结构](README.md#project-structure)。[模块对照表](codebase-analysis-docs/CODEBASE_KNOWLEDGE.md#split-modules)列出了各入口对应的实现文件。
 
 ## 贡献
 

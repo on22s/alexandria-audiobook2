@@ -1336,10 +1336,10 @@ const eta = await (await fetch(`${B}/api/status/eta`)).json();
 `generate_script` always works on the active book: the last one uploaded, or one chosen with
 `POST /api/uploads/select`; it takes no file name.
 
-Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest`
-(`first_person_narrator`, `strip_front_matter`, `start_over`), `GeneratePersonasRequest`
-(`new_only`, …), `LibrarySaveRequest`, and so on. The OpenAPI schema is at
-`GET /openapi.json`, and interactive docs are at `/docs`.
+Find request fields in the Pydantic models. `GenerateScriptRequest` lives in
+`app/routers/ruijerd_script_generation.py`, `GeneratePersonasRequest` in
+`app/rudeus_voice_schemas.py`, and `LibrarySaveRequest` in `app/routers/voice_library.py`.
+See `GET /openapi.json` for the schema or `/docs` for interactive examples.
 
 <!-- api-reference-start -->
 ### Routes
@@ -1864,36 +1864,50 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 <details>
 <summary>Expand the repository map (for contributors and developers)</summary>
 
+The [module map](codebase-analysis-docs/CODEBASE_KNOWLEDGE.md#split-modules) pairs each
+entry point with its implementation files. An asterisk groups files with the same
+prefix.
+
 ```
 alexandria-audiobook2/
 ├── app/
 │   ├── app.py                       # FastAPI app: routers, auth, static mount
-│   ├── routers/                     # routers: system, script, scripts_library, voices,
-│   │                                #   voice_library, voice_design, editor, lora, dataset_builder,
-│   │                                #   preparer, voicelab, benchmark, casting, character_roster,
-│   │                                #   project_scope, pronunciation_panel, sound_design,
-│   │                                #   speaker_review, translated_edition  (see the API reference above)
-│   ├── core.py                      # process_state, GPU lock, ETA, run bookkeeping
-│   ├── three_pass_generate.py       # pass 1 split · pass 2 attribute · pass 3 instruct
+│   ├── routers/                     # FastAPI
+│   │   ├── script.py, ruijerd_script_*.py
+│   │   ├── editor.py, ariel_*.py
+│   │   └── system.py, voices.py, lora.py, …
+│   ├── ruijerd_*.py, ariel_*.py, julie_*.py, rudeus_*.py, pursena_*.py
+│   ├── core.py, perugius_*.py       # process_state, GPU lock, ETA
+│   ├── three_pass_generate.py, sylphiette_*.py
+│   ├── pass_quality.py, roxy_*.py, dialogue_spans.py, aisha_*.py
+│   ├── script_preflight.py, zenith_*.py, cast_list.py, paul_*.py
+│   ├── book_state_transaction.py, ghislaine_*.py
 │   ├── attribution_prompt_variants.py, default_prompts*.txt
-│   ├── generate_script.py, review_script.py, generate_personas.py, find_nicknames.py
+│   ├── generate_script.py, badigadi_*.py, review_script.py, cliff_*.py
+│   ├── review_startup.py, atofe_*.py, generate_personas.py, elinalise_*.py
+│   ├── find_nicknames.py, speaker_identity.py, luke_*.py
 │   ├── llm_provider.py              # profiles, retries, reasoning shape, manual transport
 │   ├── lmstudio_settings.py, llm_bench.py
-│   ├── tts.py                       # TTSEngine: local Qwen3-TTS / external pool; trim, anchor
-│   ├── project.py                   # chunks, batch rendering, merge, M4B, chapter export
-│   ├── train_lora.py, voice_reference.py, speaker_identity.py
+│   ├── tts.py                       # TTSEngine: PyTorch, MLX, Gradio
+│   ├── project.py, orsted_*.py, project_scope_exports.py, geese_*.py
+│   ├── readalong_export.py, talhand_*.py, epub_readaloud.py, norn_*.py
+│   ├── qwen_align.py, linia_*.py
+│   ├── train_lora.py, voice_reference.py
 │   ├── verify_release.py            # release verifier
 │   ├── experiments/                 # measurement scripts (lora_serving_eval, voice_drift,
 │   │                                #   aligned_japanese_accent, quote_segmenter, …)
 │   ├── tests/                       # unit tests; inventory in unit_test_inventory.json
 │   ├── static/index.html            # the single-page app (no build step)
-│   ├── static/js/*.js               # frontend modules (app-core, app-scripts, app-workbench, …)
+│   ├── static/js/app-core.js, static/js/app-eris-*.js
+│   ├── static/js/app-kishirika-*.js, static/js/app-workbench.js
 │   └── requirements.txt, constraints-fastapi.txt
 ├── review_prompts.txt               # prompt template for the review pass
 ├── ab_test_runtime/experiments/     # every artifact cited in GOALS/RECIPES (indexed)
 ├── builtin_lora/                    # shipped voice adapters
 ├── docs/                            # architecture diagram, screenshots, audits, results, history
-├── alexandria_preparer_rocm_compatible.py, alexandria_batch_processor.py, alexandria_compare.py
+├── alexandria_preparer_rocm_compatible.py, zanoba_*.py
+├── alexandria_alignment.py, nanahoshi_*.py
+├── alexandria_batch_processor.py, alexandria_compare.py
 ├── tools/voice_lab/                 # Voice Lab stage scripts and dataset audit
 ├── gpu_job.sh, gpu_pause.sh         # the local experiment queue (one job per card)
 ├── ready.sh, resolve_generated.sh

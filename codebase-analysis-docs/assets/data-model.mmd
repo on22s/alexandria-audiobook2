@@ -1,18 +1,27 @@
 erDiagram
-    STATE {
-        string active_book_id
-        string input_file_path
-    }
-    ACTIVE_BOOK {
-        string book_token
-        string source_sha256
-    }
-    SCRIPT {
-        json entries
-        string fingerprint
-    }
-    VOICE_CONFIG {
-        json speakers
+    BOOK_STATE ||--o| ACTIVE_BOOK : selects
+    BOOK_STATE ||--o| SWITCH_JOURNAL : "ghislaine_book_journal.py records a switch"
+    ACTIVE_BOOK ||--o| SCRIPT : "annotated_script.json"
+    ACTIVE_BOOK ||--o| VOICE_CONFIG : "voice_config.json"
+    ACTIVE_BOOK ||--o{ CHUNK : "chunks.json"
+    SCRIPT ||--o{ ENTRY : contains
+    SCRIPT ||--o{ CHUNK : "orsted_chunk_builder.py groups entries"
+    VOICE_CONFIG ||--o{ VOICE_RECIPE : "maps speakers to"
+    CHUNK ||--o{ TAKE : retains
+    TAKE ||--o| PUBLICATION_RECEIPT : "may carry"
+    SAVED_BOOK ||--|| SAVED_SCRIPT : includes
+    SAVED_BOOK ||--o| SAVED_VOICES : "can include"
+    VOICE_LIBRARY ||--o{ CAST : contains
+    CAST ||--o{ CAST_MEMBER : contains
+    CAST_MEMBER }o..o{ VOICE_RECIPE : "can supply settings for"
+    VOICE_RECIPE }o..o{ ADAPTER : "can select"
+    RUN ||--o{ ARTIFACT : records
+    CHUNK }o..o{ EXPORT : "can contribute audio to"
+    EXPORT ||--o{ QUALITY_REPORT : "can have"
+    ENTRY {
+        string speaker
+        string text
+        string instruct
     }
     CHUNK {
         string uid
@@ -22,35 +31,27 @@ erDiagram
         string audio_path
         string status
     }
-    TAKE {
-        string uid
-        string audio_path
-        string receipt
+
+    BOOK_STATE {
+        string active_book_id
+        string input_file_path
     }
-    RECEIPT {
-        string book_token
-        string chunk_uid
-        string audio_sha256
-    }
-    SAVED_BOOK {
-        string name
-        string book_id
+    SWITCH_JOURNAL {
+        int version
+        string phase
+        string workspace
+        json entries
     }
     VOICE_LIBRARY {
         json shared
         json casts
     }
-    CAST {
-        string name
-    }
-    CAST_MEMBER {
-        string identity
-        json config
-    }
-    ADAPTER {
-        string id
-        string path
-        string generation_sha256
+    PUBLICATION_RECEIPT {
+        string book_token
+        string uid
+        json dependencies
+        json pcm
+        json audio
     }
     RUN {
         string id
@@ -60,29 +61,10 @@ erDiagram
     ARTIFACT {
         string path
         string sha256
-    }
-    EXPORT {
-        string format
-        string path
+        int size_bytes
     }
     QUALITY_REPORT {
-        string plan_digest
-        string output_sha256
+        string status
+        string plan_sha256
+        string sha256
     }
-
-    STATE ||--|| ACTIVE_BOOK : selects
-    ACTIVE_BOOK ||--|| SCRIPT : has
-    ACTIVE_BOOK ||--|| VOICE_CONFIG : has
-    ACTIVE_BOOK ||--|| CHUNK : has
-    SCRIPT ||--o{ CHUNK : "grouped into"
-    VOICE_CONFIG ||--o{ CAST_MEMBER : "per speaker"
-    CHUNK ||--o{ TAKE : "retains"
-    CHUNK ||--o{ RECEIPT : "verified by"
-    ACTIVE_BOOK ||--o{ SAVED_BOOK : "snapshots"
-    SAVED_BOOK ||--|| SCRIPT : includes
-    SAVED_BOOK ||--|| VOICE_CONFIG : includes
-    VOICE_LIBRARY ||--o{ CAST : contains
-    CAST ||--o{ CAST_MEMBER : contains
-    CAST_MEMBER ||--|| ADAPTER : "may use"
-    RUN ||--o{ ARTIFACT : records
-    EXPORT ||--o{ QUALITY_REPORT : produces

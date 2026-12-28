@@ -4,6 +4,24 @@ Alexandria uses small, practical versions of familiar design patterns. These
 are descriptions of boundaries that already exist, not requirements to add
 frameworks, interfaces, or Java-style class hierarchies.
 
+## Find the implementation behind an entry point
+
+Callers can still import a familiar module after a split. For example,
+`app/project.py` exposes `group_into_chunks`, but its definition lives in
+`app/orsted_chunk_builder.py`. Follow the import to change the implementation.
+For a test double, patch the name where the caller looks it up.
+
+| Start here | Follow the call |
+| --- | --- |
+| `app/routers/script.py` | The router includes `app/routers/ruijerd_script_*.py`. Uploads and generation have separate handlers. The shared helpers in `app/ruijerd_*.py` handle source import, recovery, and batch jobs. |
+| `app/three_pass_generate.py` | `app/sylphiette_*.py` plans and runs the passes. `app/pass_quality.py` imports `app/roxy_*.py` for checks. `app/dialogue_spans.py` imports `app/aisha_*.py` for quote and dash conventions. |
+| `app/routers/editor.py` | Chunk edits stay here. The included `app/routers/ariel_*.py` routers handle batch audio, exports, reports, and delivery. Their shared helpers live in `app/ariel_*.py`. |
+| `app/book_state_transaction.py` | `ensure_book_state` takes the book lock. The `app/ghislaine_*.py` modules check file identity, record the journal, exchange files, recover, and clean up. |
+| `app/static/index.html` | The browser runs classic scripts in order. Load `app-core.js` before `app-eris-*.js` and `app-kishirika-*.js` before `app-workbench.js`. |
+
+The [full module map](../codebase-analysis-docs/CODEBASE_KNOWLEDGE.md#split-modules)
+lists the other entry points and the files they import.
+
 ## Provider and voice selection
 
 | Pattern | Implementation | Boundary |
@@ -20,14 +38,16 @@ classification logic.
 
 | Pattern | Implementation | Boundary |
 | --- | --- | --- |
-| Pipeline | `app/generate_script.py`, `app/review_script.py`, `app/project.py` | Intake, generation/review, quality recovery, rendering, and export are staged operations with checkpoints or progress. |
+| Pipeline | `app/generate_script.py`, `app/review_script.py`, `app/project.py` | The entry points use `app/badigadi_*.py` for model calls, `app/cliff_*.py` for review checkpoints, and `app/orsted_*.py` for chunk and chapter plans. |
 | State | `app/core.py` (`process_state`) | Long-running work exposes running, paused, cancelled, failed, and completed state to routes and status views. |
 | Command | `app/core.py` and task routers | Start, pause, resume, and cancel operations act on a registered task rather than directly exposing worker internals. |
 | Facade | `app/project.py` (`ProjectManager`) | Project loading, chunk rendering, timeline assembly, and export are presented as higher-level operations. |
 
-Every new long-running GPU or LLM task must register in `process_state` and
-use `claim_gpu_task` unless it is explicitly CPU-only. Cancellation and pause
-must preserve the existing checkpoint and cleanup behavior.
+Register long-running work in `process_state`. For a background request,
+`reserve_background_task` calls `claim_gpu_task` and binds the pending claim
+to the request. CPU-only work still needs a claim to prevent duplicate starts.
+When a path needs both locks, take the book lock before the GPU mutex.
+See the [script admission diagram](../codebase-analysis-docs/assets/task-admission.mmd).
 
 ## Safety boundaries
 

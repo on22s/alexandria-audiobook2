@@ -100,9 +100,10 @@ snapshot separately guards the original TXT identity.
   Without true trim coordinates the transform is `ambiguous`, never
   proportionally stretched.
 - EPUB mapping compares source XHTML text and script text after the
-  same speech preparation (`get_speech_preparation`, via
-  `epub_readaloud.get_spoken_text`), so a verbalized symbol (`50%` is
-  spoken `50 percent`) or a pronunciation respelling matches the book it
+  same speech normalization. In `app/norn_epub_structure.py`, `get_spoken_text`
+  calls `get_speech_normalization` in `app/speech_text.py`.
+  This lets a verbalized symbol (`50%` is
+  spoken `50 percent`) or a pronunciation respelling match the book it
   came from. Exact normalized token coverage is the authority; similarity
   is only a hint. Normalization is NFKC + casefold + word tokens
   (case/punctuation intentionally ignored); each Han or kana character
@@ -172,7 +173,7 @@ snapshot separately guards the original TXT identity.
   contains its text; the build then fails closed rather than placing the
   audio against the wrong document, so re-import the book.
 - Retention (R5 original-bytes authority): original EPUB bytes are retained
-  under the existing upload transaction (`routers/script.py:upload_file`)
+  under the existing upload transaction (`upload_file` in `app/routers/ruijerd_script_uploads.py`)
   as `<stem>.source.epub` beside the extracted TXT, under the same quota
   lease. Calibre imports reuse `upload_file`, so they are covered without
   a second authority. A canonical TXT is reused only when the stored
@@ -274,7 +275,7 @@ snapshot separately guards the original TXT identity.
 - Audio: fresh encode is local CPU work (encoder + quality decode);
   no inference or billable calls. Word timing reuses cached spans
   only. Retention counts toward the existing upload quota
-  (`MAX_UPLOAD_STORAGE_BYTES`); the inventory is metadata-only.
+  (`MAX_UPLOAD_STORAGE_BYTES` in `app/ruijerd_script_requests.py`). The inventory contains only metadata.
 - Sidecar and chunk timing use CPU. Qwen GPU timing reserves the shared
   GPU lock and is refused while conflicting GPU work is active;
   wait for that work to finish and start the build again. Ordinary
@@ -286,16 +287,20 @@ snapshot separately guards the original TXT identity.
 
 ## App tasks and current downloads
 
-R2 is implemented in `app/routers/editor.py` (starts, cancels,
-downloads), `app/static/js/app-readalong.js` (Result-tab flow),
-`app/static/js/app-core.js` (shared integrity approval + reset
-wiring), `app/static/index.html` (Result-tab text, matching-MP3
-links), `app/project_scope_exports.py` (scope fencing incl. the new
-artifacts with legacy inventory compatibility), `app/core.py`
-(owner admission for the two task names), and `docs/`. No other
-owner/book/worker semantics were changed. Independent R2 slice review
-approved these contracts; the combined feature still requires final
-acceptance and release checks (see readalong-acceptance.md).
+The Editor includes `app/routers/ariel_readalong.py` for starts, cancellations,
+and downloads. The two task names use owner checks in `app/core.py`.
+The Result tab in `app/static/index.html` uses `app/static/js/app-readalong.js`
+and the approval callback in `app/static/js/app-eris-editor-integrity.js`.
+
+| Operation | Entry point | Implementation |
+|---|---|---|
+| Build the sidecar | `app/readalong_export.py` | `app/talhand_*.py` reads retained sources, bounds file access, and assembles the export. |
+| Download the player | `app/routers/ariel_readalong.py` | The route serves `app/static/readalong-player.html`. |
+| Build a read-aloud EPUB | `app/epub_readaloud.py` | `app/norn_*.py` checks XML and EPUB structure, aligns text, and builds markup and navigation. |
+| Plan Qwen alignment | `app/qwen_align.py` | `app/linia_*.py` handles language selection, sentence boundaries, and token windows. |
+| Check export scope | `app/project_scope_exports.py` | `app/geese_*.py` handles the export ledger, publication journals, and checks for historical files. |
+
+See [read-along acceptance](readalong-acceptance.md) for release checks.
 
 Ownership: a start reserves the scheduler claim before initializing
 state, initializes `result` before registration, and returns
@@ -317,9 +322,10 @@ returned claim/book identity. Terminal results are handled whenever
 they arrive (the 5-minute note is informational only); malformed
 terminal and network failures stop after a bounded error budget
 (8); a poll ceiling (1800) stops waiting with a plain message.
-`window.resetReadalongViews` is called from all three book paths
-(`applyCurrentBookFilename` plus the two import paths in
-`app-core.js`) and fences every start/poll/cancel continuation.
+In `app/static/js/`, `applyCurrentBookFilename` in `app-eris-book-state.js`
+and both import paths in `app-eris-script-source.js` call
+`window.resetReadalongViews`. After a book switch, late responses from
+start, poll, and cancel requests cannot update the new book's view.
 
 Currentness: downloads recompute the live identity (book token,
 saved-rows digest, source-bytes SHA, settings digest) and require
@@ -331,11 +337,9 @@ after the shared MP3 changed are all refused with 409. Sidecar and
 EPUB downloads return the exact validated bytes; the new
 `/api/readalong/sidecar/audio` and `/api/readaloud_epub/audio` pair
 MP3 downloads stream the descriptor-pinned MP3 verified against the
-receipt. The sidecar/EPUB/receipt files joined
-`project_scope_exports.EXPORTS`; inventories persisted with the
-legacy set remain accepted. Publication stays honestly non-crash-
-atomic (receipts detect mismatched pairs; a hard kill between
-renames still needs a rebuild).
+receipt. `app/geese_export_ledger.py` includes the sidecar, EPUB, and receipt
+in `EXPORTS`. The app still accepts older inventories. Receipts detect
+mismatched files. If a crash interrupted the renames, rebuild the export.
 
 
 See `docs/readalong-acceptance.md` (filled after freeze with measured

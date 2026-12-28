@@ -558,4 +558,4 @@ tail -f logs/alexandria_batch_*.log
 - すべての操作を記録する
 - 一時ファイルを片付ける
 
-動作を変えるには、`alexandria_batch_processor.py` を直接編集します。
+バッチの実行順と完了判定は `alexandria_batch_processor.py` で確認できます。個々の本の処理で問題が起きた場合は、Preparer と同じ場所にある 5 つの `zanoba_*.py` を確認してください。原文との照合には `alexandria_alignment.py` と `nanahoshi_*.py` を使います。

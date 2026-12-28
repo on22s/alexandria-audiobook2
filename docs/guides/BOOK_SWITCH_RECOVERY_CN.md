@@ -61,6 +61,8 @@
 
 每个书籍操作都会先运行恢复（`app/book_state_transaction.py` 中的 `recover_book_state_locked`）。下面是每个崩溃点之后你会看到什么，以及下次打开书时会发生什么。方括号里是处理该情况的函数。
 
+要追踪恢复过程，请先看负责读写事务日志的 `app/ghislaine_book_journal.py`。`app/ghislaine_book_transaction_recovery.py` 检查日志，判断哪些文件需要还原、哪些可以保留。文件交换由 `app/ghislaine_book_exchange.py` 执行。
+
 **在事务日志存在之前（第 1 或第 2 步期间）。**
 - 磁盘上：一个 `.book-switch-<id>/` 文件夹，可能还有一个写了一半的 `.active_book_transaction.json.new-<id>`。所有书籍文件都未被改动。
 - 下次打开：没有需要撤销的东西，书按原样打开。`inspect` 把该文件夹列在 `orphaned_staging` 下，把写了一半的文件列在 `journal_temporaries` 下；**工作区**显示它们的数量和大小。不会替你删除任何东西。[`recover_book_state_locked`, `_get_leftover_staging_entries`]
@@ -103,9 +105,9 @@
 
 在 Linux 或 macOS 上创建或删除文件时，该名字可能短暂地持有一个 64 字节的占位符：文本 `alexandria-book-placeholder-v1 `、一个随机 id 和一个换行（`app/book_placeholder.py`）。它绝不是真正的内容。应用的大多数读取方只在取得书籍锁（`ensure_book_state`）之后读取书，这会先完成或拒绝任何待处理的切换，因此它们永远不会看到占位符。少数不持锁运行的读取方会检查它：
 
-- **下载和导出**会返回 409 `SWITCH_IN_PROGRESS`（“A book switch is in progress. Wait a moment and download again.”），而不是提供占位符。路由会检查名字（`_require_export_download`，`app/routers/editor.py`），响应会检查它实际打开的文件（`ExportFileResponse`，`app/export_download.py`），所以中途开始的切换仍会被抓住。ZIP 下载会跳过占位符文件，如果所有文件都是占位符则返回 409（`build_zip_download`）。
+- **下载和导出**会返回 409 `SWITCH_IN_PROGRESS`（“A book switch is in progress. Wait a moment and download again.”），而不是提供占位符。路由会检查名字（`_require_export_download`，`app/ariel_export_helpers.py`），响应会检查它实际打开的文件（`ExportFileResponse`，`app/export_download.py`），所以中途开始的切换仍会被抓住。ZIP 下载会跳过占位符文件，如果所有文件都是占位符则返回 409（`build_zip_download`）。
 - **分块读取**（`ProjectManager._read_chunks`，`app/project.py`）会以 “A book switch is in progress; chunks are not available yet” 拒绝。它们从不解析占位符、把它重命名为损坏文件或在其上重新生成，并且检查读取到的字节而不是名字，所以中途的交换也会被抓住。
-- **范围导出**把占位符 `state.json` 当作“还没有清单”（`is_scope_export_historical`，`app/project_scope_exports.py`）。
+- **范围导出**把占位符 `state.json` 当作“还没有清单”（`is_scope_export_historical`，`app/geese_export_publish.py`）。
 
 ## 恢复命令
 

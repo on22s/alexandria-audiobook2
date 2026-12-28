@@ -513,4 +513,4 @@ tail -f logs/alexandria_batch_*.log
 - 记录所有操作
 - 清理临时文件
 
-要改行为，直接编辑 `alexandria_batch_processor.py`。
+批处理调度和完成状态检查见 `alexandria_batch_processor.py`。如果处理某一本书时出错，请从 Preparer 入口查看同目录下的五个 `zanoba_*.py` 文件。原文对齐由 `alexandria_alignment.py` 和 `nanahoshi_*.py` 负责。

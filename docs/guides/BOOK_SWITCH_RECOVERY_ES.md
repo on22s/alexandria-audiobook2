@@ -140,6 +140,8 @@ Toda operación del libro ejecuta primero la recuperación (`recover_book_state_
 punto, y lo que pasa la próxima vez que se abre el libro. La función entre corchetes es
 la que maneja ese caso.
 
+Para seguir el proceso de recuperación, empieza por `app/ghislaine_book_journal.py`, que lee y escribe el diario. `app/ghislaine_book_transaction_recovery.py` comprueba el diario y decide qué archivos restaurar o conservar. `app/ghislaine_book_exchange.py` intercambia los archivos.
+
 **Antes de que exista el diario (durante el paso 1 o 2).**
 - En disco: una carpeta `.book-switch-<id>/` y, posiblemente, un
   `.active_book_transaction.json.new-<id>` a medio escribir. Todos los archivos del libro están intactos.
@@ -238,7 +240,7 @@ nunca ve un marcador de posición. Los pocos lectores que se ejecutan sin el blo
 - **Las descargas y exportaciones** responden 409 `SWITCH_IN_PROGRESS` ("A book switch is
   in progress. Wait a moment and download again.") en lugar de servir el
   marcador de posición. La ruta comprueba el nombre (`_require_export_download`,
-  `app/routers/editor.py`), y la respuesta comprueba el archivo que realmente abrió
+  `app/ariel_export_helpers.py`), y la respuesta comprueba el archivo que realmente abrió
   (`ExportFileResponse`, `app/export_download.py`), así que un cambio que empieza en
   medio sigue detectándose. Las descargas ZIP omiten los archivos de marcador de posición y responden 409
   si todos los archivos lo eran (`build_zip_download`).
@@ -247,7 +249,7 @@ nunca ve un marcador de posición. Los pocos lectores que se ejecutan sin el blo
   el marcador de posición, lo renombran como corrupto ni regeneran sobre él, y comprueban
   los bytes que leen en lugar del nombre, así que un intercambio intermedio también se detecta.
 - **Las exportaciones de ámbito** tratan un `state.json` de marcador de posición como "todavía sin inventario"
-  (`is_scope_export_historical`, `app/project_scope_exports.py`).
+  (`is_scope_export_historical`, `app/geese_export_publish.py`).
 
 ## El comando de recuperación
 
