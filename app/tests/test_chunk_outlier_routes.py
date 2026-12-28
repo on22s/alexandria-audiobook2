@@ -114,9 +114,12 @@ class OutlierRouteTests(unittest.TestCase):
                 patch_family(get_editor_family(), 'get_editor_book_identity', return_value=identity), \
                 patch_family(get_editor_family(), '_ensure_editor_chunks', return_value=chunks), \
                 patch_family(get_editor_family(), '_get_editor_chunk_views', return_value=chunks), \
-                patch.object(ariel_editor_views._editor_poll_snapshots, 'ensure_snapshot',
-                    return_value={'book_token': token, 'revision': 'a' * 64}):
+                patch.object(ariel_editor_views.EditorPollSnapshots, 'ensure_snapshot',
+                    return_value={'book_token': token, 'revision': 'a' * 64}) as ensure_snapshot:
             result = editor._get_editor_quality_sync(token)
+        # A new book token replaces the snapshot object, so the patch is on its class.
+        ensure_snapshot.assert_called_once()
+        self.assertEqual('a' * 64, result['revision'])
         self.assertIn('repair', result['outlier_error'])
         self.assertNotIn(str(self.root), result['outlier_error'])
         self.assertEqual(8, len(result['rows']))

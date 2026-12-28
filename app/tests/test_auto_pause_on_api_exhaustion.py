@@ -1,18 +1,24 @@
 """When API retries run out on a rate limit or outage, "pause" freezes the run
 for the operator instead of failing the chunk; Resume retries the request."""
+import contextlib
 import json
 import os
+from pathlib import Path
 import signal
 import sys
 import tempfile
 import unittest
+import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import badigadi_artifacts
+import badigadi_llm
 import core
 import generate_script as gs
 from config_settings import LLMConfig
 from tests.frontend_source import build_frontend_js_dir
+from tests.refactor_patch_helpers import patch_family
 
 
 def _params(mode, limit=0):
@@ -42,10 +48,25 @@ GOOD = [{"type": "NARRATOR", "text": "He waited."}]
 
 @unittest.skipIf(sys.platform == "win32", "self-pause needs SIGSTOP")
 class AutoPauseTests(unittest.TestCase):
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.logs = stack.enter_context(tempfile.TemporaryDirectory())
+        stack.enter_context(patch_family(
+            (badigadi_artifacts, badigadi_llm, gs), "get_response_log_path",
+            side_effect=lambda name: os.path.join(self.logs, name)))
+
     def _call(self, client, params):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(gs, "REPO", tmp, create=True):
-            return gs.call_llm_for_entries(client, "m", "sys", "user", params,
-                                           log_name="t.log", label="T", max_retries=0)
+        return gs.call_llm_for_entries(client, "m", "sys", "user", params,
+                                       log_name="t.log", label="T", max_retries=0)
+
+    def test_response_logs_stay_out_of_the_checkout(self):
+        run_id = uuid.uuid4().hex
+        with patch.dict(os.environ, {"ALEXANDRIA_RUN_ID": run_id}):
+            self.assertEqual(GOOD, self._call(_client([GOOD])[0], _params("fail")))
+        self.assertLessEqual({"t.log", "t.requests.log"}, set(os.listdir(self.logs)))
+        checkout = Path(gs.__file__).resolve().parent.parent
+        self.assertFalse((checkout / "logs" / "responses" / run_id).exists())
 
     def test_pause_mode_freezes_then_retries_with_a_fresh_budget(self):
         client, remaining = _client([RATE_LIMITED("429"), GOOD])
@@ -100,8 +121,7 @@ class AutoPauseTests(unittest.TestCase):
                     "findings": [{"code": "forced_rejection", "message": "add detail"}],
                     "metrics": {}}
 
-        with tempfile.TemporaryDirectory() as tmp, patch.object(gs, "REPO", tmp, create=True), \
-                patch.object(os, "kill", lambda *_args: None):
+        with patch.object(os, "kill", lambda *_args: None):
             out = gs.call_llm_for_entries(
                 client, "m", "sys", "user", _params("pause"), log_name="t.log",
                 label="T", max_retries=1, validate_entries=validate,

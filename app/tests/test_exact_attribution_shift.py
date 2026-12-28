@@ -40,6 +40,9 @@ class Client:
 
 class ExactShiftTests(unittest.TestCase):
     def setUp(self):
+        # The memo outlives a test, so an earlier run would answer for this one.
+        pq._get_tag_attestation_memo.cache_clear()
+        self.addCleanup(pq._get_tag_attestation_memo.cache_clear)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name)
@@ -291,6 +294,15 @@ class ExactShiftTests(unittest.TestCase):
                 # Only the latest source is kept, so the return scans again.
                 self.assertEqual({}, speakers(batch('Yes,'), unattested + suffix))
                 self.assertEqual(4 if suffix else 3, scan.call_count)
+
+    def test_the_scan_count_is_the_same_on_a_second_run(self):
+        # The direct call runs no cleanup, so it leaves its last source in the memo.
+        self.test_a_tag_name_is_scanned_once_per_source()
+        self.assertEqual(1, pq._get_tag_attestation_memo.cache_info().currsize)
+        result = unittest.TestResult()
+        type(self)('test_a_tag_name_is_scanned_once_per_source').run(result)
+        self.assertEqual((1, [], []), (result.testsRun, result.failures, result.errors))
+        self.assertEqual(0, pq._get_tag_attestation_memo.cache_info().currsize)
 
     def test_folded_dotted_alias_checks_canonical_title_before_shift(self):
         cases = (
