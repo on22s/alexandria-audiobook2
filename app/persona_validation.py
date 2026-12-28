@@ -10,8 +10,6 @@ import unicodedata
 from bisect import bisect_left, bisect_right
 from collections import Counter
 
-import regex
-
 from audio_validation import _count_speech_units
 from linia_align_core import DOTTED_TITLE_PREFIXES
 from utils import get_unsafe_text_controls
@@ -142,6 +140,7 @@ _TIMESTAMP = r".\d{1,2}:\d\d"
 
 def _get_link_wrapper_close(text, url, cap, token_end):
     """Find the closer for the opener outside the URL, even before adjacent prose."""
+    import regex
     opener = text[url - 1]
     closer = _LINK_WRAPPER_CLOSE.get(opener)
     if closer is None:
@@ -164,6 +163,7 @@ def _get_link_wrapper_close(text, url, cap, token_end):
 
 def _get_link_end(text, match, cap):
     """Return the end of a link and its wrappers, without the punctuation that follows."""
+    import regex
     start, end = match.span()
     url = match.start("link")
     if not (text[start:url].endswith("<") and text.startswith(">", end)):
@@ -213,6 +213,7 @@ def get_bounded_sample(text, max_chars, latest_boundary=False, *, sentence_limit
     """
     if len(text) <= max_chars and (not text or not text[-1].isspace()):
         return text
+    import regex
     # Pair flags from the left, because \X recounts the whole run at each flag.
     clusters = regex.finditer(r"\p{RI}{2}(?=\p{RI})|\X", text, endpos=max(max_chars, 0) + 1)
     ends = [0, *(cluster.end() for cluster in clusters if cluster.end() <= max_chars)]
