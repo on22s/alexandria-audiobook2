@@ -28,8 +28,6 @@
   "app/llm_provider.py: 'manual_llm_context.apply_manual_cancellation' imported but unused": 1,
   "app/norn_epub_xml_safety.py: 'utils' imported but unused": 1,
   "app/profiling_benchmark.py: 'json' imported but unused": 1,
-  "app/project.py: 'export_staging.MARKER' imported but unused": 1,
-  "app/project.py: 'export_staging.OWNER_LOCK' imported but unused": 1,
   "app/prompt_loader.py: 'os' imported but unused": 1,
   "app/pursena_lora_promotion.py: local variable 'backup_dir' is assigned to but never used": 1,
   "app/qwen_runtime.py: 'sys' imported but unused": 1,

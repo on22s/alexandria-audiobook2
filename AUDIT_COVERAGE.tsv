@@ -736,15 +736,15 @@ id	group	file	line	angle	original_verdict	summary	disposition	root_id	evidence
 735	audio-1	app/tts.py	1725	A	PLAUSIBLE	Local batch generation calls CUDA memory APIs unconditionally even when the configured TTS device is CPU.	unreviewed		
 736	audio-1	app/tts.py	2114	A	CONFIRMED	Single-chunk external generation ignores the configured external timeout and can block indefinitely.	fixed		AUDIT_REMEDIATION.md
 737	audio-1	app/tts.py	2361	A	PLAUSIBLE	_save_wav flattens stereo audio into a mono sample stream rather than downmixing or preserving channels.	unreviewed		
-738	audio-1	app/project.py	213	A	CONFIRMED	A pause_after value of zero is treated as no boundary and therefore lost when same-speaker entries are grouped.	unreviewed		
-739	audio-1	app/project.py	218	A	CONFIRMED	group_into_chunks never splits an individual entry that already exceeds max_chars.	unreviewed		
+738	audio-1	app/project.py	213	A	CONFIRMED	A pause_after value of zero is treated as no boundary and therefore lost when same-speaker entries are grouped.	unreviewed		app/orsted_chunk_builder.py:740
+739	audio-1	app/project.py	218	A	CONFIRMED	group_into_chunks never splits an individual entry that already exceeds max_chars.	unreviewed		app/orsted_chunk_builder.py:779
 740	audio-1	app/project.py	444	A	CONFIRMED	A semantically invalid but valid-JSON annotated script can crash chunks regeneration rather than being treated as corrupt.	unreviewed		
 741	audio-1	app/project.py	601	A	CONFIRMED	Editing a chunk leaves its old audio eligible for export even though the chunk is marked pending.	unreviewed		
 742	audio-1	app/project.py	952	A	CONFIRMED	The M4B FFmpeg output has an unknown .pending.UUID suffix and no explicit output format, so FFmpeg cannot infer the M4B muxer.	unreviewed		
 743	audio-1	app/project.py	746	A	CONFIRMED	One invalid persisted audio_path aborts the entire export instead of being counted as a skipped chunk.	unreviewed		
 744	audio-1	app/project.py	1295	A	CONFIRMED	Changed-only chapter fingerprints omit global and same-speaker pause configuration.	unreviewed		
 745	audio-1	app/project.py	1295	A	CONFIRMED	The changed-only fingerprint truncates file mtimes to whole seconds and can miss a replaced recording.	unreviewed		
-746	audio-1	app/project.py	302	A	CONFIRMED	Chapter filename uniqueness is case-sensitive even on case-insensitive filesystems.	unreviewed		
+746	audio-1	app/project.py	302	A	CONFIRMED	Chapter filename uniqueness is case-sensitive even on case-insensitive filesystems.	unreviewed		app/orsted_chapter_export_plan.py:186
 747	audio-1	app/benchmark_runner.py	518	A	PLAUSIBLE	Remote model hash verification reads the first stdout token instead of the last real non-empty line.	unreviewed		
 748	audio-1	app/benchmark_runner.py	753	A	CONFIRMED	Nickname benchmark scoring divides by zero for a valid fixture with no expected aliases.	unreviewed		
 749	audio-1	app/benchmark_runner.py	679	A	CONFIRMED	Persona benchmark scoring divides by zero for a fixture with an empty speaker list.	unreviewed		
@@ -775,7 +775,7 @@ id	group	file	line	angle	original_verdict	summary	disposition	root_id	evidence
 774	audio-1	app/project.py	425	B	CONFIRMED	The one-time UID-backfill flag is never invalidated when chunks.json is replaced later.	unreviewed		
 775	audio-1	app/tts.py	2258	B	CONFIRMED	Failed external renders can leave partial .pending files behind unless the failure happened to set the cancellation event.	unreviewed		
 776	audio-1	app/train_lora.py	780	B	CONFIRMED	Training checkpoints and metadata are written directly to their final paths without staging or atomic replacement.	unreviewed		
-777	audio-1	app/project.py	1119	B	CONFIRMED	Changed-only export assumes a semantically valid manifest and crashes on malformed rows instead of falling back to a full render.	unreviewed		
+777	audio-1	app/project.py	1119	B	CONFIRMED	Changed-only export assumes a semantically valid manifest and crashes on malformed rows instead of falling back to a full render.	unreviewed		app/orsted_chapter_export_plan.py:126
 778	audio-1	app/project.py	1691	C	CONFIRMED	The batch path never applies voice_config_for_chunk, so character style timelines are silently ignored during generate_batch_fast.	unreviewed		
 779	audio-1	app/project.py	669	C	REFUTED	Dynamic narrator resolution can discard the active character_style calculated for the current line.	unreviewed		
 780	audio-1	app/tts.py	1669	C	CONFIRMED	Batched CustomVoice prompts put the per-line emotion before the identity style, opposite to the single-generation contract.	unreviewed		
@@ -787,7 +787,7 @@ id	group	file	line	angle	original_verdict	summary	disposition	root_id	evidence
 786	audio-1	app/benchmark_runner.py	516	D	CONFIRMED	The remote profiling model path is passed to ssh as an unquoted shell fragment.	unreviewed		
 787	audio-1	app/benchmark_runner.py	306	D	CONFIRMED	Remote training mkdir commands also concatenate dataset-derived paths without shell quoting.	unreviewed		
 788	audio-1	app/tts.py	183	D	PLAUSIBLE	Remote TTS assets are staged under a predictable reusable /tmp path without ownership or symlink checks.	unreviewed		
-789	audio-1	app/project.py	284	D	CONFIRMED	Chapter filename construction sanitizes the name but appends an unsanitized extension.	unreviewed		
+789	audio-1	app/project.py	284	D	CONFIRMED	Chapter filename construction sanitizes the name but appends an unsanitized extension.	unreviewed		app/orsted_chapter_export_plan.py:145
 790	audio-1	app/tts.py	1748	E	CONFIRMED	Custom, clone, and LoRA batch methods duplicate nearly identical waveform collection, saving, timing, and failure-recording loops.	unreviewed		
 791	audio-1	app/benchmark_runner.py	340	E	CONFIRMED	Nearly every benchmark stage reimplements resume filtering, repetition dispatch, report persistence, task completion, and final status mutation.	unreviewed		
 792	audio-1	app/benchmark_runner.py	163	E	CONFIRMED	Remote worker launching, marker parsing, timeout handling, and bounded error reporting are repeatedly reimplemented instead of using one helper.	unreviewed		

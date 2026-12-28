@@ -5,6 +5,7 @@ on:
       - 'app/external_tts_*.py'
       - 'app/tts.py'
       - 'app/project.py'
+      - 'app/orsted_*.py'
       - 'app/audio_generation_owner.py'
       - 'app/synthesis_recovery_context.py'
       - 'app/synthesis_workspace.py'

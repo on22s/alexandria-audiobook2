@@ -404,13 +404,14 @@ app/norn_epub_structure.py	B007	01c7fbbccc7e01c3 b407015d9d160eea 49c4c3f85a35a8
 app/norn_readaloud_alignment.py	B905	e2a77637f409908e 823717b656b86007	Preserve zip truncation until input lengths are checked.
 app/norn_readaloud_markup.py	B905	4330db4be7ff8141 09840b6cb04533a3	Preserve zip truncation until input lengths are checked.
 app/norn_readaloud_navigation.py	B007	884c1aac3928946a cd5ca723bcea160e 8f107d1e5740b719	Retain the existing loop unpacking.
+app/orsted_chapter_export_plan.py	B905	a2834dd858f91a93	Preserve zip truncation until input lengths are checked.
 app/pass_quality.py	B905	eb5ae7a33a08fe40 66bde38c26b80f6f	Preserve zip truncation until input lengths are checked.
 app/pcm_mux_worker.py	B904	001d760dca298f25	Preserve exception chains and existing error reporting.
 app/pcm_mux_worker.py	BLE001	187d48be8e377559	drain - Boundary reports failure or records an unavailable result.
 app/pcm_mux_worker.py	BLE001	4adf4d12c4045377	module - Boundary reports failure or records an unavailable result.
 app/perugius_cast_library.py	B905	6ca76d5dd247d289 263fad44022558a5	Preserve zip truncation until input lengths are checked.
 app/project.py	B904	ecc4f923a1d6c0b7 f9aa2ac281cb34b7	Preserve exception chains and existing error reporting.
-app/project.py	B905	a2834dd858f91a93 e62e5e21a0fa163b 7d35973db6ece20c	Preserve zip truncation until input lengths are checked.
+app/project.py	B905	e62e5e21a0fa163b 7d35973db6ece20c	Preserve zip truncation until input lengths are checked.
 app/project.py	BLE001	c22772a344ba041c	_finalize_completed_chunk - Boundary reports failure or records an unavailable result.
 app/project.py	BLE001	72c5ca24171cda14	_finish_speech_retry_failure - Boundary reports failure or records an unavailable result.
 app/project.py	BLE001	7a9b54e5bc60eab9 fbb91829de637ae2	_generate_captured_chunk_audio - Boundary reports failure or records an unavailable result.

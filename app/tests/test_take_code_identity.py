@@ -248,6 +248,7 @@ class RealEditTests(unittest.TestCase):
     def test_every_import_line_of_a_covered_file_counts(self):
         """The old identity saw these lines too. Importing a module can change what a render uses."""
         for name, line in (('tts', 'import soundfile as unused_library'), ('project', 'from project import unused_name'),
+                           ('orsted_chunk_builder', 'import soundfile as unused_library'),
                            ('utils', 'def never_called():\n    import tuning')):
             def edit(module, tree, name=name, line=line):
                 if module == name:
@@ -1719,11 +1720,12 @@ from app import loaded_module_code, silent_word_characters, windows_file_identit
 
 sys.path.insert(0, app_path)
 from tests.test_take_code_identity import RenderTrace, RenderTraceTests
+import orsted_chunk_builder
 from tests.test_windows_file_identity import PYTHON_312, SimulatedWindows
 
 with SimulatedWindows(with_own_numbers=True):
     calls = (os.stat, os.lstat, os.fstat)
-    for module in (windows_file_identity, loaded_module_code, silent_word_characters):
+    for module in (windows_file_identity, loaded_module_code, silent_word_characters, orsted_chunk_builder):
         assert importlib.reload(module) is module
     with patch.object(windows_file_identity, 'sys', PYTHON_312):
         windows_file_identity.ensure_windows_file_identity()
