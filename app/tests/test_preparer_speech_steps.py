@@ -372,6 +372,24 @@ class SpeakerPackagesPageTests(RouteCase):
                             self.assertIn("Speaker detection is not available", answer.json()["detail"])
                             self.assertEqual(([], []), (self.runs, list(Path(self.uploads).iterdir())))
 
+    def test_missing_packages_are_named_before_a_token_that_would_not_help(self):
+        """The Preparer has the same order. Else the user gets a token first, and only then hears that it is no use."""
+        self.stack.enter_context(patch.dict(os.environ, HF_TOKEN=""))
+        no_token = "Speaker diarization requires a Hugging Face token with Community-1 access."
+        for missing, status, says in ((["pyannote.audio"], 503, "Speaker detection is not available"),
+                                      ([], 400, no_token), (None, 400, no_token)):
+            for choice in ("diarize", "auto_detect_speakers"):
+                settings = {"model": "model.gguf", choice: True}
+                for name, post in (("single", lambda chosen=settings: self.post_single("one.wav", chosen)),
+                                   ("batch", lambda chosen=settings: self.post_batch(["one.wav"], chosen))):
+                    with self.subTest(missing=missing, choice=choice, route=name), \
+                            patch.object(routes, "get_missing_preparer_packages", return_value=missing) as probe:
+                        answer = post()
+                        self.assertIn(says, answer.json()["detail"])
+                        self.assertEqual(status, answer.status_code)
+                        probe.assert_called_once_with(sys.executable)
+                        self.assertEqual(([], []), (self.runs, list(Path(self.uploads).iterdir())))
+
     def test_the_page_turns_the_choices_off_and_says_why(self):
         static = ROOT / "app/static"
         source = (static / "js/app-kishirika-preparer.js").read_text(encoding="utf-8")

@@ -330,6 +330,13 @@ async def ensure_preparer_speaker_packages(config: PreparerSettings, interpreter
         )
 
 
+async def ensure_preparer_can_start(config: PreparerSettings) -> None:
+    """Refuse a start that must fail. Missing packages come before the token, which would not help (#3829)."""
+    if config.diarize or config.auto_detect_speakers:
+        await ensure_preparer_speaker_packages(config, _resolve_preparer_interpreter())
+    ensure_preparer_settings(config)
+
+
 def _get_preparer_path_error(interpreter: str, config: PreparerSettings) -> Optional[HTTPException]:
     return _revalidate_voicelab_paths(
         (interpreter, "preparer_python"),
@@ -754,10 +761,9 @@ async def preparer_start(
             key="error.preparer.invalid_config",
             values={"detail": detail},
         ) from e
-    ensure_preparer_settings(config)
+    await ensure_preparer_can_start(config)
 
     interpreter = _resolve_preparer_interpreter()
-    await ensure_preparer_speaker_packages(config, interpreter)
     check_global_gpu_lock("preparer")
 
     has_space, free_gb = check_disk_space(ROOT_DIR, 2.0)
@@ -998,12 +1004,11 @@ async def preparer_batch_upload_start(
 
 async def _start_preparer_batch(request, background_tasks, audio_files=None):
     """Use one admission, upload-publication and dispatch path for both clients."""
-    ensure_preparer_settings(request)
+    await ensure_preparer_can_start(request)
     for task in request.tasks:
         _reject_nul_filename(task.audio_filename, "Invalid audio filename")
         _reject_nul_filename(task.output_filename, "Invalid output filename")
     interpreter = _resolve_preparer_interpreter()
-    await ensure_preparer_speaker_packages(request, interpreter)
     check_global_gpu_lock("batch_preparer")
 
     has_space, free_gb = check_disk_space(ROOT_DIR, 5.0)
