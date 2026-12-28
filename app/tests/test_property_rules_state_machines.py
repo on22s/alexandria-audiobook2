@@ -325,6 +325,59 @@ class TestEditorStateMachine(EditorStateMachine.TestCase):
     settings = stateful_settings(ci_examples=5, step_count=15)
 
 
+class EditorStaleUndoTests(unittest.TestCase):
+    """Fixed runs of the Editor machine. Each one brings the lines back to a state that an old undo knows (#4249)."""
+
+    def start(self):
+        state = EditorStateMachine()
+        self.addCleanup(state.teardown)
+        state.init_book(3, ["pending"] * 5)
+        return state
+
+    def check_stale(self, state, count):
+        self.assertEqual(count, len(state.stale_undos))
+        for _ in range(count):
+            state.undo_stale_refused()
+            state.app_matches_model()
+
+    def test_an_undo_stays_expired_when_an_insert_is_deleted_again(self):
+        state = self.start()
+        state.delete_line(0)
+        state.delete_line(0)
+        state.insert_after(0)
+        state.delete_line(1)
+        state.undo_delete()
+        self.check_stale(state, 2)
+
+    def test_an_undo_stays_expired_when_an_edit_is_taken_back(self):
+        for field, seeds in (("text", (3, 1)), ("instruct", (3, 1)), ("speaker", (3, 1)), ("pause_after", (2, 0))):
+            with self.subTest(field):
+                state = self.start()
+                state.delete_line(0)
+                for seed in seeds:
+                    state.edit_chunk(0, field, seed)
+                self.check_stale(state, 1)
+
+    def test_an_undo_stays_expired_when_an_edit_takes_back_a_change_from_a_task(self):
+        state = self.start()
+        state.delete_line(0)
+        self.assertIsNotNone(state.session.manager._update_chunk_fields_by_uid(state.model[0]["uid"], pause_after=250))
+        state.model[0]["pause_after"] = 250
+        state._invalidate_undos()
+        state.app_matches_model()
+        state.edit_chunk(0, "pause_after", 0)
+        self.check_stale(state, 1)
+
+    def test_an_undo_survives_an_edit_that_changes_nothing_or_is_refused(self):
+        state = self.start()
+        state.delete_line(0)
+        state.edit_chunk(0, "text", 1)
+        self.assertEqual([], state.stale_undos)
+        state.stale_uid_edit_refused(0)
+        state.undo_delete()
+        state.app_matches_model()
+
+
 # ── Machine 2: Characters and Voices ─────────────────────────────────────────
 
 CV_SOURCE_TEXT = (

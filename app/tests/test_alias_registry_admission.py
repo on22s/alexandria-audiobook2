@@ -164,6 +164,77 @@ class AliasRegistryAdmissionTests(unittest.TestCase):
                     self.assertEqual(409, response.status_code)
                     self.assertEqual(before, aliases.read_bytes())
 
+    def test_a_damaged_registry_is_not_shown_as_empty_and_a_save_keeps_a_copy(self):
+        # An empty answer here made the next save erase every alias (#4237).
+        full = b'{"AL":"ALICE","BOBBY":"BOB","CAZ":"CAROL"}'
+        damaged = {'cut off': full[:25], 'empty': b'', 'spaces': b'  \n', 'a list': b'[]', 'null': b'null',
+                   'not UTF-8': b'{"AL":"\xff"}', 'two objects': full * 2}
+        for label, content in damaged.items():
+            with self.subTest(label), self.fixture() as (_, aliases, client):
+                reasons = alias_registry_apply.get_alias_reasons_path(aliases)
+                reasons.write_bytes(b'{"AL":{"book":"old","canonical":"ALICE","evidence":"original"}}')
+                aliases.write_bytes(content)
+                before = reasons.read_bytes()
+                for query in ('', '?include_reasons=true'):
+                    response = client.get('/api/character_aliases' + query)
+                    self.assertEqual(409, response.status_code, response.text)
+                    self.assertIn('nothing was changed', response.json()['detail'])
+                    self.assertNotIn(str(aliases.parent), response.text)
+                self.assertEqual(400, client.post('/api/character_aliases', json={'CROWD': 'JOHN'}).status_code)
+                self.assertEqual(content, aliases.read_bytes())
+                self.assertEqual([], self.get_copies(aliases))
+                # A page that read the list before the damage still has it, and its save repairs the file.
+                for count, edit in enumerate(({'AL': 'ALICE', 'DAN': 'DANIEL'}, {}), start=1):
+                    aliases.write_bytes(content)
+                    self.assertEqual(200, client.post('/api/character_aliases', json=edit).status_code)
+                    self.assertEqual(edit, json.loads(aliases.read_text()))
+                    self.assertEqual([content] * count, self.get_copies(aliases))
+                    self.assertEqual(before, reasons.read_bytes())
+                self.assertEqual(200, client.post('/api/character_aliases', json={'AL': 'ALICE'}).status_code)
+                self.assertEqual([content] * 2, self.get_copies(aliases))  # a file that can be read needs no copy
+
+    def get_copies(self, aliases):
+        return [path.read_bytes() for path in aliases.parent.glob(aliases.name + '.damaged-*')]
+
+    def test_a_save_over_a_damaged_registry_is_refused_when_no_copy_can_be_kept(self):
+        with self.fixture() as (_, aliases, client):
+            aliases.write_bytes(b'{"AL":"ALI')
+            with patch('config_settings.shutil.copy2', side_effect=OSError('disk full')):
+                response = client.post('/api/character_aliases', json={'DAN': 'DANIEL'})
+            self.assertEqual(409, response.status_code)
+            self.assertIn('nothing was changed', response.json()['detail'])
+            self.assertEqual(b'{"AL":"ALI', aliases.read_bytes())
+            self.assertEqual([], self.get_copies(aliases))
+
+    def test_a_save_over_a_registry_with_too_many_levels_keeps_a_copy(self):
+        with self.fixture() as (_, aliases, client):
+            content = b'{"AL":"ALICE","extra":' + b'[' * 70 + b']' * 70 + b'}'
+            aliases.write_bytes(content)
+            response = client.get('/api/character_aliases')
+            self.assertEqual(409, response.status_code)
+            self.assertIn('nothing was changed', response.json()['detail'])
+            self.assertEqual(200, client.post('/api/character_aliases', json={'DAN': 'DANIEL'}).status_code)
+            self.assertEqual([content], self.get_copies(aliases))
+
+    def test_a_registry_that_cannot_be_opened_is_refused(self):
+        with self.fixture() as (_, aliases, client):
+            aliases.unlink()
+            aliases.mkdir()
+            self.assertEqual(409, client.get('/api/character_aliases').status_code)
+            self.assertEqual(409, client.post('/api/character_aliases', json={'DAN': 'DANIEL'}).status_code)
+            self.assertTrue(aliases.is_dir())
+
+    def test_a_missing_registry_is_empty_and_a_byte_order_mark_is_no_damage(self):
+        with self.fixture() as (_, aliases, client):
+            aliases.write_bytes(b'\xef\xbb\xbf{"AL":"ALICE"}')  # Notepad can save the file like this
+            self.assertEqual({'AL': 'ALICE'}, client.get('/api/character_aliases').json())
+            aliases.unlink()
+            self.assertEqual({}, client.get('/api/character_aliases').json())
+            self.assertEqual({'aliases': {}, 'discovered_aliases': []},
+                             client.get('/api/character_aliases?include_reasons=true').json())
+            self.assertEqual(200, client.post('/api/character_aliases', json={'DAN': 'DANIEL'}).status_code)
+            self.assertEqual({'DAN': 'DANIEL'}, json.loads(aliases.read_text()))
+
     def test_save_succeeds_after_normal_recovery(self):
         with self.fixture() as (root, aliases, client):
             journal = self._leave_journal(root)

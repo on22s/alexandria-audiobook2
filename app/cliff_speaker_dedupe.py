@@ -352,6 +352,7 @@ def _is_voice_usable(card, config, busy_folders=None):
 
     None means the recording or adapter could not be checked and may still be usable.
     `busy_folders` collects the folders whose adapter list another program holds: one wait for each of them."""
+    from adapter_publication import get_adapter_publication_recovery_command
     from lora_evidence import GENERATION_FILES
     from tts import _resolve_asset_path, voice_category
     from tts_capabilities import get_tts_backend_capabilities
@@ -393,6 +394,8 @@ def _is_voice_usable(card, config, busy_folders=None):
         if not path:
             return True
         path = path if os.path.isabs(path) else _resolve_asset_path(path)
+        if kind == "lora":
+            path = os.path.abspath(path)
         if kind == "lora" and os.path.basename(path).startswith("builtin_"):  # downloaded when a line needs it
             return True
         # On Python 3.10 even manifest discovery can time out. Never repeat it in the timeout handler.
@@ -402,7 +405,13 @@ def _is_voice_usable(card, config, busy_folders=None):
         if kind == "clone":
             info, _ = ensure_adapter_asset_file_info(path, recording=True, for_join=True)
             return info.st_size > 0
-        return has_lora_files(get_resolved_adapter_path(path))
+        try:
+            return has_lora_files(get_resolved_adapter_path(path))
+        except ValueError:
+            # Recovery after a crash moves whole folders. Until it has run, judge the files under the saved name (#4235).
+            if get_adapter_publication_recovery_command(os.path.dirname(path)):
+                return get_usability_while_busy()
+            return has_lora_files(get_resolved_adapter_path(path))  # it finished just now, or the list is damaged
     except TimeoutError as error:
         if error.errno == errno.ETIMEDOUT or folder is None:
             return None

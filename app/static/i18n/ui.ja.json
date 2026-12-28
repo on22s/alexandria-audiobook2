@@ -1333,6 +1333,7 @@
   "editor.word-timing.title": "単語タイミングと文の間隔（英語音声）",
   "editor.word-timing.unavailable": "タイミングを利用できません。既存の行の音声は変更されていません。",
   "editor.word-timing.wrong-take": "タイミングの結果は別の保存済みテイクのものです。",
+  "error.aliases.unreadable": "保存済みの登場人物の別名を読み取れなかったため、何も変更していません。character_aliases.json をバックアップから復元するか、別のフォルダーに移動して新しい一覧を作成してください。",
   "error.book.busy_preview": "本の状態が使用中です。しばらくしてからプレビューを再試行してください。",
   "error.book.chunk_snapshot_unreadable": "保存済みの本の状態を読み取れません。続行する前に本を再読み込みするか、別の本に切り替えてください。保存済みの進捗と音声は保持されています。",
   "error.dataset.empty_generated_text": "生成するテキストがないデータセット行があります",

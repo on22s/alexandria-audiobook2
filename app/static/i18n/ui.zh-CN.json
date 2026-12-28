@@ -1368,6 +1368,7 @@
   "editor.word-timing.title": "词级计时和句子间隔（英语音频）",
   "editor.word-timing.unavailable": "计时不可用。现有行音频未更改。",
   "editor.word-timing.wrong-take": "计时结果属于另一条已保存录音。",
+  "error.aliases.unreadable": "无法读取已保存的角色别名，因此未做任何更改。请从备份恢复 character_aliases.json，或将其移到其他文件夹以新建列表。",
   "error.book.busy_preview": "这本书正忙；请稍后重试预览。",
   "error.book.chunk_snapshot_unreadable": "无法读取已保存的书籍状态。请重新加载或切换书籍后再继续。已保留保存的进度和音频。",
   "error.dataset.empty_generated_text": "数据集行没有可生成的文本",

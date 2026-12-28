@@ -149,6 +149,27 @@ class OccurrencePanelTests(unittest.TestCase):
                 if path.is_file() and not path.name.endswith('.lock')
                 and '.task_ownership' not in path.parts}
 
+    def test_a_rule_that_is_removed_again_does_not_revive_an_old_undo(self):
+        from routers import editor
+        from tests.refactor_patch_helpers import get_editor_family, patch_family
+        self.client.app.include_router(editor.router)
+        rule, _ = self.candidate()
+        for rules in ([rule], []):  # the first rule detaches the audio, so do that before the deletion
+            self.assertEqual(200, self.save(rules).status_code)
+        family = get_editor_family()
+        with patch_family(family, 'project_manager', self.pm), patch_family(family, 'SCRIPT_PATH', self.pm.script_path), \
+                patch_family(family, 'check_global_gpu_lock'), patch.object(editor, '_deleted_chunk_receipts', {}):
+            deleted = self.client.delete('/api/chunks/1', params={
+                'expected_book_token': self.request['expected_book_token'], 'expected_uid': 'b'}).json()
+            before = self.pm.get_saved_chunks()
+            for rules in ([rule], []):
+                self.assertEqual(200, self.save(rules).status_code)
+            self.assertEqual(before, self.pm.get_saved_chunks())
+            response = self.client.post('/api/chunks/restore', json={
+                'chunk': deleted['deleted'], 'at_index': 1, 'undo_token': deleted['undo_token']})
+            self.assertEqual(409, response.status_code, response.text)
+            self.assertEqual(before, self.pm.get_saved_chunks())
+
     def test_server_candidates_use_exact_codepoints_and_preview_changes_no_source_or_take(self):
         before = self.artifacts()
         with patch.object(self.pm, 'get_engine', side_effect=AssertionError('preview must not initialize a model')):
