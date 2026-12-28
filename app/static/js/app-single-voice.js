@@ -498,7 +498,7 @@ async function previewSingleVoiceBook() {
         // call refreshVoiceMetadata while a retained draft is pending: it
         // flushes first and could retry an ambiguous write.
         if (singleVoiceIdentityCurrent(identity)
-                && (typeof voiceSaveQueue === 'undefined' || !voiceSaveQueue.isDirty())) { refreshSingleVoiceSpeakers(); }
+                && (typeof voiceSaveQueue === 'undefined' || (!voiceSaveQueue.isDirty() && !window._voiceCollectError))) { refreshSingleVoiceSpeakers(); }
     }
 }
 
@@ -512,7 +512,7 @@ async function applySingleVoicePreview(preview, identity, source) {
         || _voiceSaveSnapshot.revision !== preview.revision) {
         throw new Error(t('single_voice.preview.config-changed', 'Voice configuration changed after preview. Nothing was applied; preview again.'));
     }
-    if (typeof voiceSaveQueue !== 'undefined' && voiceSaveQueue.isDirty()) {
+    if ((typeof voiceSaveQueue !== 'undefined' && voiceSaveQueue.isDirty()) || window._voiceCollectError) {
         throw new Error(t('single_voice.preview.unsaved-edits', 'New unsaved voice edits arrived while confirming. Nothing was applied; save or discard them in Voices first.'));
     }
     const select = document.getElementById('single-voice-source');

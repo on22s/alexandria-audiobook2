@@ -277,7 +277,7 @@ def _is_damaged_voice(speaker, entry):
     try:
         _require_versions_dict(speaker, entry)
         for key in TIMELINE_KEYS:
-            _get_stored_timeline(entry, key)
+            _get_stored_timeline(speaker, entry, key)
         _validate_consumed_description(speaker, entry)
         ensure_voice_config_storable(entry)
     except (HTTPException, ValueError):
@@ -768,10 +768,10 @@ def _apply_cast_to_current_book(cast_name, mapping, book_token):
             notes = get_cast_apply_notes(current, updated, cast_voices, applied)
             return updated
         try:
-            _apply_book_voice_update(transform, config_path=VOICE_CONFIG_PATH)
+            _apply_book_voice_update(transform, config_path=VOICE_CONFIG_PATH, keep_damaged=False)
         except InvalidVoiceConfigError:
             _refuse_damaged_voice_file(VOICE_CONFIG_PATH)
-        except ValueError as error:
+        except (AttributeError, TypeError, ValueError) as error:
             if get_book_fault_response(error) is None:
                 # The open book is saved as a whole, so damage on any character stops it.
                 _require_undamaged_voices(saved, saved, VOICE_CONFIG_PATH)

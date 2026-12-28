@@ -172,15 +172,18 @@ from rudeus_voice_timeline import (
     _get_timeline_chunks_revision,
     _get_timeline_voice_entry,
     _get_version_timeline_revision,
+    _is_damaged_timeline,
     _refuse_invalid_timeline_uid,
     _refuse_invalid_timeline_voice_document,
     _refuse_timeline_voice_read,
     _refuse_timeline_write_conflict,
     _refuse_unverified_timeline_chunks,
     _request_anchor_uid,
+    _require_editable_timelines,
     _require_version_timeline_capacity,
     _validate_editable_timeline_document,
     _validate_timeline_voice_document,
+    _validate_voice_changes,
     _with_display_index,
 )
 from rudeus_voice_mutations import (
@@ -503,7 +506,7 @@ async def add_style_point(speaker: str, request: StylePointRequest):
     def add(current, chunks):
         nonlocal display
         request_uid = _request_anchor_uid(request)
-        points = _get_stored_timeline(current, "style_timeline")
+        points = _get_stored_timeline(speaker, current, "style_timeline")
         uid_index = build_uid_index(chunks)
         live_uid = request_uid or get_anchor_uid(chunks, request.from_index)
         submitted = {"from_index": request.from_index, "from_uid": request_uid,
@@ -593,16 +596,18 @@ async def get_voice_state_timeline(speaker: str):
                 _refuse_timeline_voice_read(exc)
             _validate_timeline_voice_document(voice_config)
             entry = _get_timeline_voice_entry(voice_config, name) or {}
-            try:
-                _get_replayable_version_timeline(entry)
-            except AppError as exc:
-                # When only this speaker's version_timeline is damaged, verify the rest
-                # of voice_config and attach timeline_revision + can_clear so the page can
-                # offer Clear via DELETE /api/voices/{speaker}/version_timeline (#3731).
-                _validate_editable_timeline_document(voice_config, skip_version_timeline_for=name)
-                exc.data = {**exc.data, "timeline_revision": _get_version_timeline_revision(entry), "can_clear": True}
-                raise
             _validate_editable_timeline_document(voice_config)
+            try:
+                _validate_voice_changes(name, entry)
+            except AppError as exc:
+                # This speaker's voice changes are damaged: attach timeline_revision +
+                # can_clear so the page can offer Clear via
+                # DELETE /api/voices/{speaker}/version_timeline (#3731). That route refuses
+                # to clear a damaged card that is saved under another spelling.
+                if get_voice_card_entry(voice_config, name)[0] == name:
+                    exc.data = {**exc.data, "timeline_revision": _get_version_timeline_revision(entry), "can_clear": True}
+                raise
+            _require_editable_timelines(voice_config)
             chunks = _get_authoritative_chunks_locked(manager) or []
             applied = _with_display_index(entry.get("version_timeline", []), build_uid_index(chunks))
             if before != get_input_versions(manager):
@@ -668,7 +673,7 @@ async def save_version_timeline(speaker: str, request: VersionTimelineRequest):
         if (request.expected_chunks_revision is not None
                 and request.expected_chunks_revision != _get_timeline_chunks_revision(chunks or [])):
             _refuse_timeline_write_conflict()
-        stored = _get_replayable_version_timeline(current)
+        stored = _get_replayable_version_timeline(speaker, current)
         if (request.expected_timeline_revision is not None
                 and request.expected_timeline_revision != _get_version_timeline_revision(current)):
             _refuse_timeline_write_conflict()
@@ -733,9 +738,13 @@ async def clear_version_timeline(
     def clear(current, chunks):
         if expected_timeline_revision != _get_version_timeline_revision(current):
             _refuse_timeline_write_conflict()
-        if "version_timeline" not in current:
+        # A damaged style_timeline is cleared too, because no other control can repair one (#3950).
+        damaged_style = _is_damaged_timeline(current, "style_timeline")
+        if "version_timeline" not in current and not damaged_style:
             raise _NoOpEcho()
         current.pop("version_timeline", None)
+        if damaged_style:
+            current.pop("style_timeline")
     backup_holder = {}
     try:
         await asyncio.to_thread(
@@ -919,7 +928,7 @@ async def remove_style_point(speaker: str, from_index: int = Path(ge=0, le=2**53
     display = None
     def remove(current, chunks):
         nonlocal display
-        points = _get_stored_timeline(current, "style_timeline")
+        points = _get_stored_timeline(speaker, current, "style_timeline")
         uid_index = build_uid_index(chunks)
         current_uid = get_anchor_uid(chunks, from_index) if uid is None and not legacy_only else None
         if current_uid not in uid_index:
