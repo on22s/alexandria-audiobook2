@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 from project import ProjectManager
 from repair_voice_config import get_unseeded_voice_seed_changes
 from routers import editor, voices
+from tests.refactor_patch_helpers import get_editor_family, patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SEED_BOOK_PATH = REPO_ROOT / "tools" / "e2e" / "seed_book.py"
@@ -47,11 +49,11 @@ class E2ESeedBookTests(unittest.TestCase):
             app = FastAPI()
             app.include_router(editor.router)
             app.include_router(voices.router)
-            with patch.object(editor, "project_manager", manager), \
-                    patch.object(editor, "SCRIPT_PATH", str(script_path)), \
-                    patch.object(voices, "project_manager", manager), \
-                    patch.object(voices, "SCRIPT_PATH", str(script_path)), \
-                    patch.object(voices, "VOICE_CONFIG_PATH", str(voice_path)), \
+            with patch_family(get_editor_family(), "project_manager", manager), \
+                    patch_family(get_editor_family(), "SCRIPT_PATH", str(script_path)), \
+                    patch_family(VOICE_ROUTE_MODULES, "project_manager", manager), \
+                    patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(script_path)), \
+                    patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(voice_path)), \
                     TestClient(app) as client:
                 voice_resp = client.get("/api/voice_config/snapshot")
                 self.assertEqual(voice_resp.status_code, 200, voice_resp.text)
@@ -95,11 +97,11 @@ class E2ESeedBookTests(unittest.TestCase):
             app = FastAPI()
             app.include_router(editor.router)
             app.include_router(voices.router)
-            with patch.object(editor, "project_manager", manager), \
-                    patch.object(editor, "SCRIPT_PATH", str(script_path)), \
-                    patch.object(voices, "project_manager", manager), \
-                    patch.object(voices, "SCRIPT_PATH", str(script_path)), \
-                    patch.object(voices, "VOICE_CONFIG_PATH", str(voice_path)), \
+            with patch_family(get_editor_family(), "project_manager", manager), \
+                    patch_family(get_editor_family(), "SCRIPT_PATH", str(script_path)), \
+                    patch_family(VOICE_ROUTE_MODULES, "project_manager", manager), \
+                    patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(script_path)), \
+                    patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(voice_path)), \
                     TestClient(app) as client:
                 voice_snap = client.get("/api/voice_config/snapshot").json()
                 self.assertTrue(all(not entry["config"] for entry in voice_snap["voices"]))
