@@ -998,6 +998,9 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                              ('US$5', '5 [pause] U.S. dollars'), ('H.K.$5', '5 Hong Kong dollars'),
                              ('US$5', '5 (U.S. dollars)'), ('US$five', 'five [United States dollars]'),
                              ('US$5', '5 U. S. dollars'), ('U.S. $5', '5 U. S. dollars'),
+                             ('U. S.$5', '5 U.S. dollars'), ('U. S. $5', '5 US dollars'),
+                             ('U.\u00a0S. $5', '5 U.S. dollars'), ('U.\u202fS. $5', '5 US dollars'),
+                             ('U.\u2009S. $5', '5 U.S. dollars'),
                              ('H.K.$5', '5 [Hong Kong dollars]'),
                              ('US$5 million', '5 million United States dollars')):
             self._assert_currency_reading(symbol, unit, split=False)
@@ -1005,11 +1008,14 @@ class SpeechVerificationComparisonTests(unittest.TestCase):
                              ('US$5', '5 U.S.. dollars'), ('US$5', '5 U.K. dollars'),
                              ('U.S.$5', '5. U.S. dollars'), ('CAD$5', '5 U. S. dollars'),
                              ('U.S.$5', '5 Canadian dollars'), ('U.S. $5', '5. US dollars'),
+                             ('U. S. $5', '5 Canadian dollars'), ('U. S. $5', '5. US dollars'),
+                             ('U.\u00a0S. $5', '5 Canadian dollars'), ('U.\u00a0ſ. $5', '5 US dollars'),
+                             ('US$5', '5 U. S.. dollars'),
                              ('CAD$5', '5 U.S. dollars'), ('£5', '5 U.S. dollars'),
                              ('£5', '5 US dollars'), ('£5', '5 Hong Kong dollars'),
                              ('US$5', '5. (U.S. dollars)'), ('CAD$5', '5 [U.S. dollars]'),
                              ('US$5', '5 C.A.D. dollars'), ('H.K.$5', '5 N.Z. dollars'),
-                             ('U. S.$5', '5 U.S. dollars'), ('CAD$5', '5 United States dollars')):
+                             ('CAD$5', '5 United States dollars')):
             self._assert_currency_reading(symbol, unit, split=True)
 
     def test_dotted_unlisted_currency_stays_at_review(self):
@@ -2290,6 +2296,29 @@ class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
                 line.format(f'{amount}{scale} {name} dollars earns at the inn {spoken}'))
             self.assertTrue(get_corroborated_regions(repeated,repeated))
 
+    @given(number=st.integers(2, 9999))
+    @example(number=29)
+    def test_prose_before_a_number_cannot_license_inserted_dollar_words(self, number):
+        for line, code in (('At {} Babcock Street we found the old red door.', 'A.U.'),
+                           ('A {} foot boat sailed past the bridge.', 'A.U.'),
+                           ('Can {} people fit in this room?', 'C.A.D.')):
+            result = get_speech_comparison(line.format(number), line.format(f'{number} dollars {code}'))
+            self.assertEqual([['dollars', *code.casefold().rstrip('.').split('.')]],
+                             [r['observed_tokens'] for r in get_material_regions(result)])
+
+    @given(number=st.integers(2, 9999))
+    @example(number=75)
+    @example(number=3)
+    def test_a_transcript_insertion_cannot_turn_matched_prose_into_a_dollar_code(self, number):
+        for tail in ('a ticket, how many can we buy?', 'a Bbl. we can afford two barrels.'):
+            source = f'At ${number} {tail}'
+            for extra in ('[pause]', 'uh'):
+                for unit, tokens in (('dollars A.U.', ['dollars', 'a', 'u']),
+                                     ('A.U. dollars', ['a', 'u', 'dollars'])):
+                    heard = f'At {extra} {number} {unit} {tail}'
+                    result = get_speech_comparison(source, heard)
+                    self.assertEqual([tokens], [r['observed_tokens'] for r in get_material_regions(result)], heard)
+
     @given(name=st.sampled_from(['Canadian','Australian','New Zealand','Hong Kong','Singapore','New Taiwan']),
            picks=st.lists(st.integers(1,10),max_size=3,unique=True),
            gap=st.sampled_from(['$','$ ',' $','. $',' ',': ','-']),amount=st.sampled_from(['7','3,200','5 million']))
@@ -2298,7 +2327,7 @@ class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
     def test_a_shortened_country_name_in_front_of_the_amount_names_its_dollar(self, name, picks, gap, amount):
         letters=name.casefold().replace(' ','')
         code=name[0]+''.join(letters[i] for i in sorted(picks) if i < len(letters))
-        assume(not comparison_module._get_spaced_dollar_code(code))
+        assume(len(code) >= 2 and not comparison_module._get_spaced_dollar_code(code))
         line='The captain paid {} for the lamp that evening.'
         for heard,refused in ((name,False),('US',True)):
             result=get_speech_comparison(line.format(code+gap+amount),line.format(f'{amount} {heard} dollars'))
@@ -2396,3 +2425,386 @@ class SpeechVerificationComparisonPropertyTests(unittest.TestCase):
         self.assertEqual('junk_insertion',block['internal_defect'])
         self.assertEqual([dict(kind='insert',expected_from=position,expected_to=position,
             expected_tokens=[],observed_tokens=extra)],get_material_regions(result))
+
+
+class SpeechVerificationPackFixTests(unittest.TestCase):
+    """Deterministic regressions for #4343, #4335, #4331, #4323, and #4297."""
+
+    def test_4343_non_contiguous_insert_is_not_repeated_phrase_and_offset_zero_dups_match(self):
+        # Non-contiguous words appearing separately in the line must not trigger repeated_phrase.
+        source = 'The guard said good morning and I told him to wait at the gate.'
+        scattered = 'The guard said good morning and I told him morning wait uh to wait at the gate.'
+        result = get_speech_comparison(source, scattered)
+        self.assertEqual(1, len(result['differences']))
+        self.assertIsNone(result['differences'][0].get('internal_defect'))
+        self.assertEqual([], get_corroborated_regions(result, result))
+
+        # A contiguous leading duplicate insertion (expected_from == 0) is a repeated_phrase.
+        lead_src = 'The quiet garden was silent all morning long in the cold breeze.'
+        lead_dup = 'The quiet garden the quiet garden was silent all morning long in the cold breeze.'
+        lead_result = get_speech_comparison(lead_src, lead_dup)
+        self.assertEqual(0, lead_result['differences'][0]['expected_from'])
+        self.assertEqual('repeated_phrase', lead_result['differences'][0]['internal_defect'])
+        self.assertEqual(1, len(get_corroborated_regions(lead_result, lead_result)))
+
+        # Reversed non-contiguous words at offset 0 must not trigger repeated_phrase.
+        lead_scrambled = 'garden quiet the The quiet garden was silent all morning long in the cold breeze.'
+        scrambled_result = get_speech_comparison(lead_src, lead_scrambled)
+        self.assertIsNone(scrambled_result['differences'][0].get('internal_defect'))
+        self.assertEqual([], get_corroborated_regions(scrambled_result, scrambled_result))
+
+        # A distant function-word bigram at offset 0 must not trigger repeated_phrase.
+        func_src = 'He walked quietly through the room and saw a lantern in the garden near the old gate.'
+        for prefix in ('Oh in the ', 'Uh in the well '):
+            with self.subTest(prefix=prefix):
+                func_res = get_speech_comparison(func_src, prefix + func_src)
+                self.assertIsNone(func_res['differences'][0].get('internal_defect'))
+                self.assertEqual([], get_corroborated_regions(func_res, func_res))
+
+        # Contiguous single-word neural stutter loops of an expected word stay repeated_phrase.
+        stutter = get_speech_comparison(
+            lead_src, 'The quiet garden was silent silent silent silent all morning long in the cold breeze.')
+        self.assertEqual('repeated_phrase', stutter['differences'][0]['internal_defect'])
+        self.assertEqual(1, len(get_corroborated_regions(stutter, stutter)))
+
+    def test_4335_trailing_sign_before_parenthesized_amount_verbatim_passes(self):
+        for sign in ('€', '£'):
+            line = f'The broker paid 500{sign} (about $550) at the market yesterday.'
+            with self.subTest(sign=sign):
+                result = get_speech_comparison(line, line)
+                self.assertEqual('no_transcript_difference', result['status'])
+                self.assertEqual([], get_corroborated_regions(result, result))
+        # A genuine symbol swap before the parenthesized amount is still corroborated.
+        swapped = get_speech_comparison(
+            'The broker paid €500 (about $550) at the market yesterday.',
+            'The broker paid $500 (about $550) at the market yesterday.')
+        self.assertEqual(1, len(get_corroborated_regions(swapped, swapped)))
+
+    def test_4335_attached_currency_code_ranges_accept_faithful_and_refuse_wrong_currency(self):
+        line = 'The broker paid {} at the market that afternoon.'
+        for written, heard in (
+                ('USD500–600', '500 to 600 US dollars'),
+                ('$US500–600', '500 to 600 US dollars'),
+                ('CAD500–600', '500 to 600 Canadian dollars'),
+                ('$C500–600', '500 to 600 Canadian dollars'),
+                ('USD500-600', '500 to 600 US dollars')):
+            with self.subTest(written=written):
+                result = get_speech_comparison(line.format(written), line.format(heard))
+                self.assertEqual([], get_corroborated_regions(result, result))
+        for written, wrong in (
+                ('USD500–600', '500 to 600 Canadian dollars'),
+                ('CAD500–600', '500 to 600 US dollars')):
+            with self.subTest(written=written, wrong=wrong):
+                result = get_speech_comparison(line.format(written), line.format(wrong))
+                self.assertEqual(1, len(get_corroborated_regions(result, result)))
+
+    def test_4335_prepared_dotted_prefix_keeps_the_break_before_the_amount(self):
+        from speech_verification import get_speech_expectation
+
+        line = 'The trader collected {} before leaving the hall.'
+        for written, breaks in (('U. S. $5', ()), ('U. S.. $5', (5,))):
+            source = line.format(written)
+            prepared = get_speech_normalization(source)
+            self.assertEqual(line.format('U. S. $5'), prepared['text'])
+            _, positions = get_speech_expectation(prepared['text'], source, prepared['transformations'])
+            self.assertEqual(breaks, positions)
+            for heard in ('5 US dollars', '5 dollars U.S.'):
+                with self.subTest(written=written, heard=heard):
+                    result = get_speech_comparison(prepared['text'], line.format(heard),
+                                                   reading_break_positions=positions)
+                    self.assertEqual(['insert'] if breaks else [], [r['kind'] for r in get_material_regions(result)])
+
+    def test_4335_prepared_breaks_cover_the_matched_dollar_abbreviation(self):
+        from speech_verification import get_speech_expectation
+
+        line = 'The broker paid {} at the market that afternoon.'
+        for short, code in (('Cdn', 'C.A.D.'), ('Aus', 'A.U.')):
+            for periods, breaks in (('.', ()), ('..', (4,))):
+                source = line.format(f'{short}{periods} $75')
+                prepared = get_speech_normalization(source)
+                self.assertEqual(line.format(f'{short}. $75'), prepared['text'])
+                _, positions = get_speech_expectation(prepared['text'], source, prepared['transformations'])
+                self.assertEqual(breaks, positions)
+                for heard in (f'75 dollars {code}', f'75 {code} dollars'):
+                    with self.subTest(source=source, heard=heard):
+                        result = get_speech_comparison(prepared['text'], line.format(heard),
+                                                       reading_break_positions=positions)
+                        self.assertEqual(['insert'] if breaks else [], [r['kind'] for r in get_material_regions(result)])
+        # The code and first digit can share a token before an aligned scale.
+        for written, breaks in (('USD3 million', ()), ('USD3.. million', (4,))):
+            source = line.format(written)
+            prepared = get_speech_normalization(source)
+            _, positions = get_speech_expectation(prepared['text'], source, prepared['transformations'])
+            self.assertEqual(breaks, positions)
+            result = get_speech_comparison(prepared['text'], line.format('3 million US dollars'),
+                                           reading_break_positions=positions)
+            self.assertEqual(['insert'] if breaks else [], [r['kind'] for r in get_material_regions(result)])
+
+    def test_4335_only_unmatched_prefixes_can_supply_a_spoken_dollar_name(self):
+        line = 'The broker paid {} at the market that afternoon.'
+        for written, heard in (('Cdn. $75', '[pause] 75 dollars C.A.D.'),
+                               ('Cdn. $75', 'uh 75 C.A.D. dollars'),
+                               ('Cdn. $75 million', '75 [pause] million dollars C.A.D.'),
+                               ('U. S. $5', '5 dollars U.S.'),
+                               ('N$500', 'N 500 dollars'), ('H$500', 'H 500 dollars'),
+                               ('J$500', 'J 500 dollars')):
+            with self.subTest(written=written, heard=heard):
+                result = get_speech_comparison(line.format(written), line.format(heard))
+                self.assertEqual([], get_material_regions(result))
+        for written, kept in (('Cdn. $75', 'Cdn. [pause] 75'), ('CAD$75', 'CAD 75')):
+            for unit in ('dollars C.A.D.', 'C.A.D. dollars'):
+                with self.subTest(written=written, unit=unit):
+                    result = get_speech_comparison(line.format(written), line.format(f'{kept} {unit}'))
+                    self.assertEqual(['insert'], [r['kind'] for r in get_material_regions(result)])
+
+    def test_4335_dotted_us_after_dollars_and_spelled_cdn_initials(self):
+        line = 'The broker paid {} at the market that afternoon.'
+        faithful = get_speech_comparison(line.format('U.S. $75'), line.format('75 dollars U.S.'))
+        self.assertEqual([], get_corroborated_regions(faithful, faithful))
+        wrong_country = get_speech_comparison(line.format('CAD$75'), line.format('75 dollars U.S.'))
+        self.assertEqual(1, len(get_corroborated_regions(wrong_country, wrong_country)))
+        wrong_sign = get_speech_comparison(line.format('£75'), line.format('75 dollars U.S.'))
+        self.assertEqual(1, len(get_corroborated_regions(wrong_sign, wrong_sign)))
+        double_dot = get_speech_comparison(line.format('U.S. $75'), line.format('75 dollars U.S..'))
+        self.assertEqual(1, len(get_corroborated_regions(double_dot, double_dot)))
+        broken = get_speech_comparison(line.format('U.S. $75'), line.format('75. dollars U.S.'))
+        self.assertEqual(1, len(get_corroborated_regions(broken, broken)))
+        spaced_ok = get_speech_comparison(line.format('U.S. $75'), line.format('75 dollars U. S.'))
+        self.assertEqual([], get_corroborated_regions(spaced_ok, spaced_ok))
+        stop_before_note = get_speech_comparison(
+            line.format('U.S. $75'), line.format('75. [pause] dollars U.S.'))
+        self.assertEqual(1, len(get_corroborated_regions(stop_before_note, stop_before_note)))
+        paired_stop = get_speech_comparison(
+            'The broker paid U.S. $75. At the market that afternoon.',
+            'The broker paid 75, dollars U.S. at the market that afternoon.')
+        self.assertEqual(1, len(get_corroborated_regions(paired_stop, paired_stop)))
+        projected_stop = get_speech_comparison(
+            line.format('U.S. $75'), line.format('75, dollars U.S.'), reading_break_positions=(6,))
+        self.assertEqual(1, len(get_corroborated_regions(projected_stop, projected_stop)))
+        # Projected break inside the authored amount splits a faithful trailing qualifier.
+        projected_in_amount = get_speech_comparison(
+            line.format('US$75 million'), line.format('75 million dollars U.S.'), reading_break_positions=(5,))
+        self.assertEqual(1, len(get_corroborated_regions(projected_in_amount, projected_in_amount)))
+        # Doubled period in a spaced dotted prefix is refused on raw comparison.
+        double_dot_prefix = get_speech_comparison(
+            'The trader collected U. S.. $5 before leaving the hall.',
+            'The trader collected 5 US dollars before leaving the hall.')
+        self.assertEqual(1, len(get_corroborated_regions(double_dot_prefix, double_dot_prefix)))
+        # Non-dotted trailing words before an ellipsis are not treated as broken dotted codes.
+        for written, heard in (
+                ('US$75... and then left', '75 dollars US... and then left'),
+                ('C$75... and then left', '75 dollars Canadian... and then left')):
+            with self.subTest(ellipsis_trailing=written):
+                ok = get_speech_comparison(
+                    f'The broker paid {written} at the market yesterday.',
+                    f'The broker paid {heard} at the market yesterday.')
+                self.assertEqual([], get_corroborated_regions(ok, ok))
+        # Written dollar codes match a faithful dotted qualifier spoken after 'dollars'.
+        for written, heard in (
+                ('USD 75', '75 dollars U.S.'),
+                ('US 75', '75 dollars U.S.'),
+                ('Cdn$75', '75 dollars C.A.D.'),
+                ('Cdn. $75', '75 dollars C.A.D.'),
+                ('Cdn$75 CAD', '75 CAD dollars C.A.D.'),
+                ('Can$75', '75 dollars C.A.D.')):
+            with self.subTest(written_trailing=written, heard=heard):
+                ok = get_speech_comparison(line.format(written), line.format(heard))
+                self.assertEqual([], get_corroborated_regions(ok, ok))
+        for written, wrong in (
+                ('At 75', '75 dollars A.U.'),
+                ('A 75 million', '75 million dollars A.U.'),
+                ('At $75', 'At 75 dollars A.U.'),
+                ('Cdn$75', '75 dollars U.S.'),
+                ('Cdn$75 US', '75 US dollars C.A.D.'),
+                ('Cdn$75 US', '75 US dollars U.S.'),
+                ('Cdn. $75 US', '75 US dollars U.S.'),
+                ('C$75 US', '75 US dollars C.A.D.'),
+                ('C$75 US', '75 US dollars U.S.'),
+                ('CAD 75', '75 dollars U.S.')):
+            with self.subTest(written_trailing_wrong=written, wrong=wrong):
+                bad = get_speech_comparison(line.format(written), line.format(wrong))
+                self.assertEqual(1, len(get_corroborated_regions(bad, bad)))
+        long_line = 'The broker paid {} at the quiet market early that afternoon.'
+        for src_amt in ('$75', 'J$75'):
+            with self.subTest(unverified=src_amt):
+                unverified = get_speech_comparison(long_line.format(src_amt), long_line.format('75 dollars U.S.'))
+                self.assertEqual(1, len(get_corroborated_regions(unverified, unverified)))
+
+        cdn_ok = get_speech_comparison(line.format('Cdn$500'), line.format('C.D.N. 500 dollars'))
+        self.assertEqual([], get_corroborated_regions(cdn_ok, cdn_ok))
+        cdn_dropped = get_speech_comparison(line.format('Cdn$500'), line.format('500 dollars'))
+        self.assertEqual(1, len(get_corroborated_regions(cdn_dropped, cdn_dropped)))
+        cdn_wrong = get_speech_comparison(line.format('Cdn$500'), line.format('C.D.N. 500 US dollars'))
+        self.assertEqual(1, len(get_corroborated_regions(cdn_wrong, cdn_wrong)))
+        cdn_other_code = get_speech_comparison(line.format('Cdn$500'), line.format('U.S. 500 dollars'))
+        self.assertEqual(1, len(get_corroborated_regions(cdn_other_code, cdn_other_code)))
+
+    def test_4335_missed_defect_windows_and_col_subsequence_guard(self):
+        # Repeated phrase directly after "$7 US" read as "7 US dollars" is corroborated.
+        rep = get_speech_comparison(
+            'The broker paid $7 US and the market closed early today.',
+            'The broker paid 7 US dollars and the market and the market closed early today.')
+        rep_corr = get_corroborated_regions(rep, rep)
+        self.assertEqual(1, len(rep_corr))
+        self.assertEqual('repeated_phrase', rep['differences'][0].get('internal_defect'))
+        self.assertEqual(['and', 'the', 'market'], rep_corr[0]['observed_tokens'])
+        # Faithful "$7 US" and dotted suffixes ("$7 U.S.", "$7 C.A.D.") stay uncorroborated.
+        for suffix, spoken in (
+                ('$7 US', '7 US dollars'),
+                ('$7 U.S.', '7 U.S. dollars'),
+                ('$7 U.S.', '7 U. S. dollars'),
+                ('$7 C.A.D.', '7 C.A.D. dollars')):
+            with self.subTest(suffix=suffix, spoken=spoken):
+                ok = get_speech_comparison(
+                    f'The broker paid {suffix} and the market closed early today.',
+                    f'The broker paid {spoken} and the market closed early today.')
+                self.assertEqual([], get_corroborated_regions(ok, ok))
+        # A plain "us 5" elsewhere in the line must not unmask "US$5" and hide repeats or stops.
+        us_repeat = get_speech_comparison(
+            'He paid US$5 for the lamp and gave us 5 apples.',
+            'He paid 5 US dollars for the lamp for the lamp and gave us 5 apples.')
+        self.assertEqual(1, len(get_corroborated_regions(us_repeat, us_repeat)))
+        us_stop = get_speech_comparison(
+            'He paid US$5. For the lamp he gave us 5 apples.',
+            'He paid 5. US dollars for the lamp he gave us 5 apples.')
+        self.assertEqual(1, len(get_corroborated_regions(us_stop, us_stop)))
+
+        # Extra passage before or after literal "(5) Steps" is corroborated.
+        before = get_speech_comparison(
+            'He climbed (5) Steps down into the quiet stone cellar.',
+            'He climbed broken window outside (5) Steps down into the quiet stone cellar.')
+        self.assertEqual(1, len(get_corroborated_regions(before, before)))
+        after = get_speech_comparison(
+            'He climbed (5) Steps down into the quiet stone cellar.',
+            'He climbed (5) Steps broken window outside down into the quiet stone cellar.')
+        self.assertEqual(1, len(get_corroborated_regions(after, after)))
+        verbatim = get_speech_comparison(
+            'He climbed (5) Steps down into the quiet stone cellar.',
+            'He climbed (5) Steps down into the quiet stone cellar.')
+        self.assertEqual('no_transcript_difference', verbatim['status'])
+
+        # Unlisted "Col$500" must not match "Canadian" via letters inside " dollar".
+        col = get_speech_comparison(
+            'The broker paid Col$500 at the market that afternoon.',
+            'The broker paid 500 Canadian dollars at the market that afternoon.')
+        self.assertEqual(1, len(get_corroborated_regions(col, col)))
+        # Single-letter codes outside _SPOKEN_CURRENCIES must not match via subsequence.
+        for written, heard in (
+                ('N$500', '500 New Zealand dollars'),
+                ('N$500', '500 New Taiwan dollars'),
+                ('H$500', '500 Hong Kong dollars')):
+            with self.subTest(single_letter_prefix=written, heard=heard):
+                refused = get_speech_comparison(
+                    f'The broker paid {written} at the market that afternoon.',
+                    f'The broker paid {heard} at the market that afternoon.')
+                self.assertEqual(1, len(get_corroborated_regions(refused, refused)))
+
+    def test_4331_mixed_j500_repeat_is_corroborated(self):
+        source = 'The lantern followed J$500 and the kitchen!'
+        t1 = get_speech_comparison(
+            source, 'The lantern followed the lantern followed J$500 and the kitchen!')
+        t2 = get_speech_comparison(
+            source, 'The lantern followed the lantern followed J 500 dollars and the kitchen!')
+        corr = get_corroborated_regions(t1, t2)
+        self.assertEqual(1, len(corr))
+        self.assertEqual(['the', 'lantern', 'followed'], corr[0]['observed_tokens'])
+        # Faithful mixed reading stays uncorroborated.
+        faithful = get_speech_comparison(source, 'The lantern followed J 500 dollars and the kitchen!')
+        self.assertEqual([], get_corroborated_regions(faithful, faithful))
+
+    def test_4323_currency_rate_shorthand_swaps_and_signed_approximate_rates(self):
+        # Unreported currency swaps on rate and shorthand-scale amounts are corroborated.
+        rate_swap = get_speech_comparison(
+            'The captain earns £500/week and a bed at the inn.',
+            'The captain earns 500 euros a week and a bed at the inn.')
+        self.assertEqual(1, len(get_corroborated_regions(rate_swap, rate_swap)))
+        self.assertEqual('currency_unit_mismatch', rate_swap['differences'][0].get('internal_defect'))
+        rate_ok = get_speech_comparison(
+            'The captain earns £500/week and a bed at the inn.',
+            'The captain earns 500 pounds a week and a bed at the inn.')
+        self.assertEqual([], get_corroborated_regions(rate_ok, rate_ok))
+
+        for written, swapped in (
+                ('£5m', '€5m'), ('£5k', '$5k'), ('£5bn', '€5bn'),
+                ('£5t', '€5t'), ('£5mn', '€5mn'), ('£5tn', '€5tn'),
+                ('US$5m', '€5m'), ('US$5m', 'CAD$5m'), ('£5m', 'US$5m')):
+            with self.subTest(written=written, swapped=swapped):
+                res = get_speech_comparison(
+                    f'The captain paid {written} for the ship and sailed home.',
+                    f'The captain paid {swapped} for the ship and sailed home.')
+                self.assertEqual(1, len(get_corroborated_regions(res, res)))
+                self.assertIn('currency_symbol_mismatch', [d.get('internal_defect') for d in res['differences']])
+        same_shorthand = get_speech_comparison(
+            'The captain paid £5m for the ship and sailed home.',
+            'The captain paid £5m for the ship and sailed home.')
+        self.assertEqual('no_transcript_difference', same_shorthand['status'])
+
+        # Faithful signed, approximate, and reversed rate readings pass.
+        for src, heard in (
+                ('The balance stood at -US$500 at the end of the day.',
+                 'The balance stood at minus US $500 at the end of the day.'),
+                ('The balance stood at ~US$1,200 at the end of the day.',
+                 'The balance stood at about US $1,200 at the end of the day.'),
+                ('The captain earns 5 dollars a day at the quiet harbor.',
+                 'The captain earns $5/day at the quiet harbor.'),
+                ('The captain earns 5 dollars a day at the quiet harbor.',
+                 'The captain earns $5\u2044day at the quiet harbor.')):
+            with self.subTest(src=src):
+                res = get_speech_comparison(src, heard)
+                self.assertEqual([], get_corroborated_regions(res, res))
+
+        # Negative guards: invented or mismatched prefix signs and wrong currency rate still refuse.
+        for src, heard in (
+                ('The balance stood at US$500 at the end of the day.',
+                 'The balance stood at minus US $500 at the end of the day.'),
+                ('The balance stood at US$1,200 at the end of the day.',
+                 'The balance stood at about US $1,200 at the end of the day.'),
+                ('The balance stood at -US$500 at the end of the day.',
+                 'The balance stood at about US $500 at the end of the day.'),
+                ('The balance stood at ~US$1,200 at the end of the day.',
+                 'The balance stood at minus US $1,200 at the end of the day.'),
+                ('The captain earns 5 dollars a day at the quiet harbor.',
+                 'The captain earns €5/day at the quiet harbor.'),
+                ('The captain earns 5 dollars a day at the quiet harbor.',
+                 'The captain earns $5 day at the quiet harbor.'),
+                ('The captain paused - US$500 was missing from the safe.',
+                 'The captain paused minus US $500 was missing from the safe.'),
+                ('He paused -! US$500 vanished from the wooden safe.',
+                 'He paused minus US $500 vanished from the wooden safe.'),
+                ('The balance stood at -US$500 at the end of the day.',
+                 'The balance stood at minus [pause]. US $500 at the end of the day.'),
+                ('The captain earns 5 dollars. A day later he sailed home.',
+                 'The captain earns $5/day later he sailed home.'),
+                ('The captain earns 5 dollars, not a day more at the quiet harbor.',
+                 'The captain earns $5/day more at the quiet harbor.'),
+                ('The captain earns 5 dollars a day at the quiet harbor.',
+                 'The captain earns $5. / day at the quiet harbor.')):
+            with self.subTest(negative=src, heard=heard):
+                res = get_speech_comparison(src, heard)
+                self.assertEqual(1, len(get_corroborated_regions(res, res)))
+
+        # Range dash directly attached to a preceding digit is not treated as a unary minus sign.
+        range_dash = get_speech_comparison(
+            'The balance stood at 50-US$500 at the end of the day.',
+            'The balance stood at 50 minus US $500 at the end of the day.')
+        self.assertNotIn('numeric_normalization', range_dash['differences'][0]['ambiguity'])
+
+        # Projected reading break inside a reversed rate refuses normalization.
+        projected_rate = get_speech_comparison(
+            'The captain earns 5 dollars a day at the quiet harbor.',
+            'The captain earns $5/day at the quiet harbor.',
+            reading_break_positions=(5,))
+        self.assertEqual(1, len(get_corroborated_regions(projected_rate, projected_rate)))
+
+    def test_4297_sound_note_digits_do_not_add_numeric_ambiguity(self):
+        result = get_speech_comparison(
+            'The broker paid CAD$5 million at the market yesterday.',
+            'The broker paid [sound 1] 5 million US dollars at the market yesterday.')
+        replace_block = next(d for d in result['differences'] if d['kind'] == 'replace')
+        self.assertNotIn('numeric_normalization', replace_block['ambiguity'])
+        self.assertEqual(1, len(get_corroborated_regions(result, result)))
+
+        non_numeric = get_speech_comparison(
+            'The broker waited quietly at the market yesterday.',
+            'The broker [sound 1] swiftly at the market yesterday.')
+        self.assertFalse(any('numeric_normalization' in d['ambiguity'] for d in non_numeric['differences']))
