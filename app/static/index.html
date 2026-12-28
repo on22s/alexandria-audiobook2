@@ -3243,6 +3243,24 @@
                     </div>
                     <p class="form-text" id="voices-scope-help" data-i18n="voices.scope.help">Apply to controls both Generate Personas and Suggest LoRA Voices. Context sets the number of sample spoken lines per character included in the persona prompt.</p>
                     <p class="small text-muted" id="persona-generation-help" data-i18n="voices.personas.help">Generate Personas asks the configured LLM to describe the characters selected by Apply to, then uses TTS to generate voice-reference audio. Review the generated personas and references before generating the book.</p>
+                    <div class="border rounded p-2 mb-3" id="persona-parts" role="group" aria-labelledby="persona-parts-title" hidden>
+                        <p class="small fw-bold mb-1" id="persona-parts-title" data-i18n="voices.persona-parts.title">Run one part at a time</p>
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                            <button type="button" class="btn btn-sm btn-outline-primary" id="btn-persona-part-personas" aria-describedby="persona-parts-help" onclick="startPersonaRun('personas')" data-i18n="voices.persona-parts.personas">1. Personas</button>
+                            <button type="button" class="btn btn-sm btn-outline-primary" id="btn-persona-part-descriptions" aria-describedby="persona-parts-help" onclick="startPersonaRun('descriptions')" data-i18n="voices.persona-parts.descriptions">2. Voice descriptions</button>
+                            <button type="button" class="btn btn-sm btn-outline-primary" id="btn-persona-part-voices" aria-describedby="persona-parts-help" onclick="startPersonaRun('voices')" data-i18n="voices.persona-parts.voices">3. Voices</button>
+                        </div>
+                        <p class="form-text mb-2" id="persona-parts-help" data-i18n="voices.persona-parts.help">Generate Personas runs all three parts. To stop in between, run them here in order. Part 1 reads the book and saves a persona for each character. Part 2 writes a voice description from each saved persona. Part 3 makes the voices. Parts 1 and 2 change no voice, so you can choose voices yourself after part 1, or edit the descriptions before part 3. The Apply to choice counts for each part.</p>
+                        <div class="small mb-2" id="persona-parts-status" role="status" aria-live="polite" aria-atomic="true"></div>
+                        <details id="persona-steps-panel" ontoggle="loadPersonaSteps()">
+                            <summary class="small" data-i18n="voices.persona-parts.saved">Saved personas and voice descriptions</summary>
+                            <fieldset class="mt-2" id="persona-steps-fields" aria-describedby="persona-steps-help">
+                                <legend class="visually-hidden" data-i18n="voices.persona-parts.saved">Saved personas and voice descriptions</legend>
+                                <p class="form-text mt-0" id="persona-steps-help" data-i18n="voices.persona-parts.saved-help">Your changes to a description are saved when you leave its field. Part 3 uses the saved text.</p>
+                                <div id="persona-steps-list"></div>
+                            </fieldset>
+                        </details>
+                    </div>
                     <div class="small mb-2">
                         <span id="persona-refresh-status" role="status" aria-live="polite"></span>
                         <button type="button" class="btn btn-sm btn-outline-secondary ms-2" id="persona-refresh-retry" onclick="refreshPersonaVoiceResources()" hidden data-i18n="voices.personas.retry">Retry Voices refresh</button>
@@ -5100,6 +5118,7 @@
     <script src="/static/js/app-eris-export.js?v=__APP_BUILD__"></script>
     <script src="/static/js/app-eris-task-polling.js?v=__APP_BUILD__"></script>
     <script src="/static/js/app-ui-followups.js?v=__APP_BUILD__"></script>
+    <script src="/static/js/app-persona-parts.js?v=__APP_BUILD__"></script>
     <script src="/static/js/app-scripts.js?v=__APP_BUILD__"></script>
     <script src="/static/js/app-project-scope.js?v=__APP_BUILD__"></script>
     <script src="/static/js/app-translated-edition.js?v=__APP_BUILD__"></script>

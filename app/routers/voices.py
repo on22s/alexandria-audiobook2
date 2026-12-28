@@ -111,6 +111,7 @@ from rudeus_voice_schemas import (
     NarratorPreviewRequest,
     NarratorStrategy,
     NarratorStrategyRequest,
+    PersonaDescriptionRequest,
     PersonaRecoveryRequest,
     PersonaVoiceAuditRequest,
     SingleVoicePreviewRequest,
@@ -149,6 +150,7 @@ from rudeus_voice_common import (
     get_clone_reference_path,
     get_current_persona_state,
     get_library_voice_config,
+    get_persona_steps_view,
     get_script_narrator_speaker,
     get_script_speaker,
     get_speaker_design_texts,
@@ -156,6 +158,7 @@ from rudeus_voice_common import (
     require_chosen_design_line,
     require_current_state_target,
     require_voice_card_depth,
+    save_persona_description,
 )
 from rudeus_voice_timeline import (
     _NoOpEcho,
@@ -999,8 +1002,14 @@ async def generate_personas(background_tasks: BackgroundTasks, request: Generate
     - asks the configured LLM to produce a short `description` and `ref_text` for each character,
     - uses the VoiceDesign model to synthesize a preview and saves it,
     - updates `voice_config.json` with a clone-style reference for each character.
+
+    An advanced run can also do one part at a time (`stage`, #4307): `personas` and `descriptions`
+    save their results without changing a voice, and `voices` makes the voices from those results.
     """
     await asyncio.to_thread(_require_script_speaker, request.speaker)
+    if request.stage != "all" and (not (request.advanced or request.state_version)
+                                   or request.ref_text is not None or request.age_group):
+        raise HTTPException(status_code=422, detail="A separate persona part needs the advanced option, without a chosen line or an age group")
     if request.design_count is not None and request.ref_text is None:
         raise HTTPException(status_code=422, detail="A design count needs a chosen line")
     if request.ref_text is not None:
@@ -1023,6 +1032,8 @@ async def generate_personas(background_tasks: BackgroundTasks, request: Generate
     if (request.advanced or request.state_version) and request.ref_text is None:
         batch_size = max(1, min(int(request.batch_size or 40), 200))
         command.extend(["--advanced", "--batch-size", str(batch_size)])
+    if request.stage != "all":
+        command.extend(["--stage", request.stage])
     if request.new_only:
         command.append("--new-only")
     if request.ref_text is not None:
@@ -1037,8 +1048,9 @@ async def generate_personas(background_tasks: BackgroundTasks, request: Generate
     had_manual_flag = "accepts_manual_requests" in persona_state
     prior_manual_flag = persona_state.get("accepts_manual_requests")
     try:
-        # Chosen-line design skips the LLM, including any unrelated manual request.
-        persona_state["accepts_manual_requests"] = request.ref_text is None
+        # Chosen-line design and the voices of saved descriptions skip the LLM, including any unrelated manual request.
+        persona_state["accepts_manual_requests"] = request.ref_text is None and request.stage != "voices"
+        persona_state["stage"] = request.stage  # a reloaded page shows the part that runs
         # Unload TTS engine to free GPU for the subprocess
         if project_manager.engine is not None:
             logger.info("Unloading TTS engine for persona generation...")
@@ -1052,6 +1064,19 @@ async def generate_personas(background_tasks: BackgroundTasks, request: Generate
                 persona_state.pop("accepts_manual_requests", None)
         raise
     return {"status": "started", "advanced": bool((request.advanced or request.state_version) and request.ref_text is None)}
+
+
+@router.get("/api/persona/steps", responses=_VOICE_RESPONSES)
+async def get_persona_steps():
+    """List the personas and voice descriptions that the separate persona parts saved for the active book."""
+    return await asyncio.to_thread(get_persona_steps_view)
+
+
+@router.post("/api/persona/steps", responses=_VOICE_RESPONSES)
+async def save_persona_step(request: PersonaDescriptionRequest):
+    """Save an edited voice description, which the voices part of an advanced persona run then uses."""
+    await asyncio.to_thread(save_persona_description, request)
+    return {"status": "saved", "speaker": request.speaker, "version_id": request.version_id}
 
 
 @router.post("/api/cancel_persona")
@@ -1173,6 +1198,7 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
                                 "--book-token", book_token])
             register_claimed_background_task(background_tasks, "persona", claim_id, run_process, command, "persona")
             process_state["persona"]["accepts_manual_requests"] = True
+            process_state["persona"]["stage"] = "all"
     except BaseException:
         if claim_id is not None:
             release_gpu_task_claim("persona", claim_id, pending_only=True)

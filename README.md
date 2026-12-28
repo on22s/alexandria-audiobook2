@@ -530,7 +530,10 @@ The Setup sidebar shows **Connection** and **Speech engine** by default. Turn on
 - **Generate Personas**, with:
   - the scope selector (only characters without a voice, or all characters);
   - **Save the current voices to the library first**;
-  - an **Advanced** batch size.
+  - an **Advanced** batch size;
+  - with **Advanced** on, **Run one part at a time**: **1. Personas**, **2. Voice descriptions**,
+    **3. Voices**. Stop after part 1 to choose voices yourself, or edit the saved descriptions
+    before part 3.
 - **Suggest LoRA Voices**; the candidates can be accepted with **Apply all** or rejected
   with **Dismiss**.
 - **Validate & save** / **Validate & resume** for a paused persona run.
@@ -1344,7 +1347,7 @@ See `GET /openapi.json` for the schema or `/docs` for interactive examples.
 <!-- api-reference-start -->
 ### Routes
 
-364 API operations across 29 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
+366 API operations across 29 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
 
 #### System, config and status (`app/routers/system.py`)
 
@@ -1523,6 +1526,8 @@ See `GET /openapi.json` for the schema or `/docs` for interactive examples.
 | `POST` | `/api/voices/{speaker}/approval` | Set persona and voice approval independently for a character. |
 | `POST` | `/api/voices/{speaker}/persona-voice-audit` | Allow a user to correct the provenance note for an assignment. |
 | `POST` | `/api/generate_personas` | Generate LLM-derived voice persona descriptions and VoiceDesign previews. |
+| `GET` | `/api/persona/steps` | List the personas and voice descriptions that the separate persona parts saved for the active book. |
+| `POST` | `/api/persona/steps` | Save an edited voice description, which the voices part of an advanced persona run then uses. |
 | `POST` | `/api/cancel_persona` | cancel persona |
 | `POST` | `/api/persona/recover` | Validate and save one externally generated persona without rerunning the batch. |
 | `POST` | `/api/save_voice_config` | Accept legacy raw maps only with explicitly supplied snapshot query guards. |

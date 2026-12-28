@@ -1224,7 +1224,8 @@
         }
 
         const taskStartButtons = {
-            persona: ['btn-gen-personas'], voices: ['btn-suggest-voices'],
+            persona: ['btn-gen-personas', 'btn-persona-part-personas', 'btn-persona-part-descriptions',
+                'btn-persona-part-voices', 'persona-steps-fields'], voices: ['btn-suggest-voices'],
             audacity_export: ['btn-export-audacity'], m4b_export: ['btn-export-m4b'],
             chapter_export: ['chapter-export-btn'],
         };

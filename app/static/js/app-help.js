@@ -473,6 +473,7 @@
             'saveScript': 'Save the active annotated script to the book library under the entered name.',
             'previewNarratorSelection': 'Show which narrator voice the selected strategy, focus and version would choose. This does not generate or play audio.',
             'generatePersonas': 'Generate character personas and voice-design information from the current script.',
+            'startPersonaRun': 'Run one part of advanced persona generation, using what the part before it saved.',
             'cancelPersonas': 'Request cancellation of persona generation.',
             'refreshPersonaVoiceResources': 'Refresh the characters, states and saved voice resources used for persona recovery.',
             'copyPersonaPrompt': 'Copy a persona-recovery prompt for the selected character and context.',

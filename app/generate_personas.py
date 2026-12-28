@@ -97,12 +97,22 @@ from elinalise_advanced_personas import (
     get_pending_state_targets,
     get_recovered_persona,
     get_requested_speakers,
+    get_run_targets,
     get_selected_character_reference,
     get_selected_speakers,
     get_source_persona_cues,
     get_validated_state_discovery,
     is_quote_in_text,
     run_advanced_persona_generation,
+)
+from elinalise_persona_parts import (
+    PERSONA_STAGES,
+    PersonaSteps,
+    get_missing_input_message,
+    get_short_list,
+    get_targets_without_input,
+    get_unfinished_targets,
+    run_persona_part,
 )
 
 __all__ = (
@@ -157,6 +167,9 @@ def main():
     parser.add_argument("--alias-check", action="store_true", help="Use LLM + heuristics to decide alias_of vs truly new character")
     parser.add_argument("--advanced", action="store_true", help="Batch the full script into per-character reference files before compiling voice personas")
     parser.add_argument("--batch-size", type=int, default=40, help="Script entries per advanced discovery batch")
+    parser.add_argument("--stage", choices=PERSONA_STAGES, default="all",
+                        help="With --advanced: run one part only, from what the part before it saved. 'personas' and "
+                             "'descriptions' change no voice, and 'voices' uses no LLM ('all' runs the three parts)")
     parser.add_argument("--speakers", default="", help="Optional comma-separated speaker allowlist")
     parser.add_argument("--speaker", default="", help="One exact speaker name (may contain commas); used by the app")
     parser.add_argument("--book-token", default="", help="Expected active-book identity for targeted generation")
@@ -184,6 +197,9 @@ def main():
         if args.age_group:
             parser.error("--state-version cannot be combined with --age-group")
         args.advanced = True
+    if args.stage != "all" and (not args.advanced or args.ref_text or args.age_group
+                                or args.recovered_speaker or args.alias_check):
+        parser.error("--stage needs --advanced, and no --ref-text, --age-group, --recovered-speaker or --alias-check")
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     app_dir = os.path.dirname(__file__)
@@ -285,12 +301,14 @@ def main():
     # no VRAM watchdog or concurrency wave processing of its own (personas
     # are generated sequentially per speaker/batch), so only the self-heal
     # call applies here.
-    _, lm_status, heal_msg = ensure_ideal_settings(
-        llm_mode, base_url, model_name, ssh_alias=config.get("llm_remote_ssh"), api_key=api_key,
-        authorization=get_effective_authorization(llm_cfg), llm_config=llm_cfg)
-    print(heal_msg)
+    lm_status, client = {}, None
+    if args.stage != "voices":  # the voices of saved descriptions need no LLM
+        _, lm_status, heal_msg = ensure_ideal_settings(
+            llm_mode, base_url, model_name, ssh_alias=config.get("llm_remote_ssh"), api_key=api_key,
+            authorization=get_effective_authorization(llm_cfg), llm_config=llm_cfg)
+        print(heal_msg)
 
-    client = make_run_client(config, llm_cfg, llm_timeout_seconds())
+        client = make_run_client(config, llm_cfg, llm_timeout_seconds())
 
     # Load persona prompts from config, fall back to defaults
     prompts_cfg = config.get("prompts") or {}
@@ -318,7 +336,7 @@ def main():
     # can trigger HIP kernel errors on ROCm.
     tts_cfg = dict(config.get("tts", {}))
     tts_cfg["compile_codec"] = False
-    engine = TTSEngine({"tts": tts_cfg})
+    engine = TTSEngine({"tts": tts_cfg}) if args.stage in ("all", "voices") else None
 
 
     print(f"Processing {len(selected_speakers)} speakers")
@@ -613,6 +631,37 @@ def main():
             # Each publication refreshes the working copy from disk. Other spellings still await their turn.
             return with_kept_voices(current)
 
+        steps = PersonaSteps(data_dir, book_snapshot["book_id"], book_snapshot["script_sha256"])
+        run_options = {
+            "system_prompt": persona_system,
+            "advanced_prompt": persona_advanced,
+            "context_length": lm_status.get("context_length"),
+            "llm_config": llm_cfg,
+            "book_id": book_snapshot["book_id"],
+        }
+        if args.stage != "all":
+            targets = get_run_targets(script, unique_speakers, with_kept_voices(voice_config), args, state_targets)
+            if args.new_only:  # as with voices: what is saved stays, so a stopped part goes on where it was
+                unfinished = get_unfinished_targets(steps, args.stage, targets)
+                if targets and not unfinished:
+                    print("This part is already saved for every selected character. "
+                          'To make it again, set "Apply to" to all characters.')
+                    return
+                targets = unfinished
+            without_input = get_targets_without_input(steps, args.stage, targets)
+            if without_input:
+                print(get_missing_input_message(args.stage, without_input))
+                sys.exit(1)
+        if args.stage in ("personas", "descriptions"):
+            failures = run_persona_part(script, targets, samples, steps, client, model_name, data_dir, args, **run_options)
+            saved = len(targets) - len(failures)
+            result = "personas" if args.stage == "personas" else "voice descriptions"
+            print(f"Saved {result}: {saved} of {len(targets)}. No voice was changed.")
+            if failures:
+                print(f"No {result} for: {get_short_list(failures)}. Run this part again, or check the log above.")
+                sys.exit(1)
+            return
+
         failures, voice_config = run_advanced_persona_generation(
             script=script,
             selected_speakers=unique_speakers,
@@ -623,13 +672,10 @@ def main():
             engine=engine,
             root=data_dir,
             args=args,
-            system_prompt=persona_system,
-            advanced_prompt=persona_advanced,
-            context_length=lm_status.get("context_length"),
-            llm_config=llm_cfg,
-            book_id=book_snapshot["book_id"],
             state_publisher=publish_state,
             state_targets=state_targets,
+            steps=None if args.age_group.strip() else steps,  # the parts have no age profiles
+            **run_options,
         )
         if args.age_group.strip():
             for speaker in unique_speakers:

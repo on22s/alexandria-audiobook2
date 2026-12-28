@@ -35,6 +35,7 @@ REVIEWED_READERS = {
     "only shown, logged or used to find a file, and never saved back": """
         benchmark_environment.py:_get_voicelab_config_snapshot
         benchmark_environment.py:load_environment_baseline casting_catalog.py:_designer_voices
+        elinalise_persona_parts.py:_get_valid_record elinalise_persona_parts.py:get_traits
         generate_personas.py:get_reported_failures hf_utils.py:get_local_builtin_manifest
         hf_utils.py:is_adapter_downloaded project.py:preview_chapter_filenames
         routers/ariel_exports.py:_get_chapter_export_listing_locked routers/ariel_exports.py:_get_listed_chapter_path

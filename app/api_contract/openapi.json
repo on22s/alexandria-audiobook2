@@ -3117,6 +3117,17 @@
             ],
             "title": "Speaker"
           },
+          "stage": {
+            "default": "all",
+            "enum": [
+              "all",
+              "personas",
+              "descriptions",
+              "voices"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
           "state_version": {
             "anyOf": [
               {
@@ -4558,6 +4569,47 @@
           "expected_book_token"
         ],
         "title": "OutlierCheckRequest",
+        "type": "object"
+      },
+      "PersonaDescriptionRequest": {
+        "properties": {
+          "book_token": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Book Token",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "speaker": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Speaker",
+            "type": "string"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
+          }
+        },
+        "required": [
+          "speaker",
+          "book_token",
+          "description"
+        ],
+        "title": "PersonaDescriptionRequest",
         "type": "object"
       },
       "PersonaRecoveryRequest": {
@@ -12156,7 +12208,7 @@
     },
     "/api/generate_personas": {
       "post": {
-        "description": "Generate LLM-derived voice persona descriptions and VoiceDesign previews.\n\nThis runs `app/generate_personas.py` which:\n- reads `annotated_script.json`,\n- asks the configured LLM to produce a short `description` and `ref_text` for each character,\n- uses the VoiceDesign model to synthesize a preview and saves it,\n- updates `voice_config.json` with a clone-style reference for each character.",
+        "description": "Generate LLM-derived voice persona descriptions and VoiceDesign previews.\n\nThis runs `app/generate_personas.py` which:\n- reads `annotated_script.json`,\n- asks the configured LLM to produce a short `description` and `ref_text` for each character,\n- uses the VoiceDesign model to synthesize a preview and saves it,\n- updates `voice_config.json` with a clone-style reference for each character.\n\nAn advanced run can also do one part at a time (`stage`, #4307): `personas` and `descriptions`\nsave their results without changing a voice, and `voices` makes the voices from those results.",
         "operationId": "generate_personas_api_generate_personas_post",
         "requestBody": {
           "content": {
@@ -12167,7 +12219,8 @@
                   "advanced": false,
                   "batch_size": 40,
                   "context_lines": 8,
-                  "new_only": false
+                  "new_only": false,
+                  "stage": "all"
                 }
               }
             }
@@ -14267,6 +14320,104 @@
           }
         },
         "summary": "Recover Persona"
+      }
+    },
+    "/api/persona/steps": {
+      "get": {
+        "description": "List the personas and voice descriptions that the separate persona parts saved for the active book.",
+        "operationId": "get_persona_steps_api_persona_steps_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "items": {
+                            "$ref": "#/components/schemas/ValidationError"
+                          },
+                          "type": "array"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Persona Steps"
+      },
+      "post": {
+        "description": "Save an edited voice description, which the voices part of an advanced persona run then uses.",
+        "operationId": "save_persona_step_api_persona_steps_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonaDescriptionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "items": {
+                            "$ref": "#/components/schemas/ValidationError"
+                          },
+                          "type": "array"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Persona Step"
       }
     },
     "/api/preparer/batch/cancel": {
