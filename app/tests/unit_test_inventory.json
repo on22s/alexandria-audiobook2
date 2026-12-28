@@ -4231,6 +4231,7 @@
     , "tests.test_casting_api.CastingApiTests.test_library_lists_voices_and_only_their_marks"
     , "tests.test_casting_api.CastingApiTests.test_mark_round_trip_and_refusals"
     , "tests.test_casting_api.CastingApiTests.test_mark_tag_colors_round_trip_and_refusals"
+    , "tests.test_casting_api.CastingApiTests.test_too_deep_marks_answer_422_and_other_damage_stays_500"
     , "tests.test_casting_api.CastingVoiceIdPropertyTests.test_clone_config_pattern_and_pydantic_agree_on_arbitrary_strings"
     , "tests.test_casting_api.CastingVoiceIdPropertyTests.test_uses_shared_hypothesis_profile"
     , "tests.test_casting_api.CastingVoiceIdPropertyTests.test_valid_voice_ids_pass_validation_and_reach_catalog_lookup"
@@ -13934,6 +13935,7 @@
     , "tests.test_json_depth.SavedDepthTests.test_export_readiness_refuses_deep_files_before_scheduling"
     , "tests.test_json_depth.SavedDepthTests.test_routes_refuse_deep_files_and_request_bodies_before_decoding"
     , "tests.test_json_depth.SavedDepthTests.test_script_and_voice_validation_keep_the_callers_status"
+    , "tests.test_json_depth.SavedDepthTests.test_seven_readers_answer_depth_1500_json_without_a_server_error"
     , "tests.test_json_depth.SavedDepthTests.test_shared_readers_and_pronunciation_editor_refuse_deep_documents"
     , "tests.test_json_depth.SavedDepthTests.test_sound_design_context_uses_script_depth_limit"
     , "tests.test_json_depth.SavedDepthTests.test_switch_refuses_deep_active_state_and_saved_script_without_writes"
@@ -16913,6 +16915,16 @@
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_trailing_comma_and_semicolon_remain_authored_continuations"
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_unterminated_prose_and_quoted_fragments_keep_existing_period_policy"
     , "tests.test_normalize_for_speech.TestTerminalBoundaryEvidence.test_whitespace_trim_reports_no_added_period_for_terminated_question"
+  ]
+  , "test_nul_path_refusals": [
+    "tests.test_nul_path_refusals.NulPathRefusalTests.test_dataset_and_preview_routes_refuse_nul"
+    , "tests.test_nul_path_refusals.NulPathRefusalTests.test_dataset_upload_refuses_nul_in_metadata_and_publishes_nothing"
+    , "tests.test_nul_path_refusals.NulPathRefusalTests.test_every_name_with_a_nul_is_refused_by_each_path_guard"
+    , "tests.test_nul_path_refusals.NulPathRefusalTests.test_report_routes_refuse_nul_and_still_serve_a_report"
+    , "tests.test_nul_path_refusals.NulPathRefusalTests.test_safe_subpath_refuses_nul_and_still_resolves_a_plain_name"
+    , "tests.test_nul_path_refusals.NulPathRefusalTests.test_safe_subpath_refuses_nul_in_a_path_object"
+    , "tests.test_nul_path_refusals.NulPathRefusalTests.test_voicelab_deny_list_never_treats_nul_as_outside_it"
+    , "tests.test_nul_path_refusals.NulPathRefusalTests.test_voicelab_routes_refuse_nul_before_saving_or_starting"
   ]
   , "test_numba_module_eviction": [
     "tests.test_numba_module_eviction.ApplyTestModuleProvidersTests.test_restores_existing_absent_and_tombstone_keys_while_retaining_lazy_imports"
