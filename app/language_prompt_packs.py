@@ -37,6 +37,10 @@ DETECT_SLICE_CHARS = DETECT_SAMPLE_CHARS // 3
 MIN_SCRIPT_LETTERS = 20
 MIN_KANA_CHARS = 6
 MIN_LATIN_WORDS = 12
+LONG_LATIN_SAMPLE_WORDS = 500
+LONG_LATIN_MIN_STOP_RATIO = 0.05
+LONG_LATIN_MIN_DISTINCT_STOPS = 12
+LONG_LATIN_MIN_SCORE_RATIO = 2.0
 
 _WORD_RE = re.compile(r"[^\W\d_]+")
 _URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
@@ -847,6 +851,54 @@ _CATALAN_SHARED = {
     "fr": frozenset("les des que qui elles pas dit demanda est cap mare mai article avis durant tant".split()),
     "it": frozenset("una per era lo i però mare pare ben del mai altra".split()),
 }
+# Close Iberian, Occitan, and Judaeo-Spanish relatives that share Spanish articles/prepositions (#4290, #4320).
+_IBERIAN_OCCITAN_SHARED_ES = frozenset(
+    "el los las un una del al en es son sobre pero ella".split()
+)
+_ES_RELATIVE_EXTRA_SUPPORT = frozenset(
+    "están hacia ciudad dónde aquí allí nadie después ahora siempre nunca "
+    "hacer hizo hecho dicho día días dios hermano hermana mañana pequeño pequeña "
+    "llave llaves año años".split()
+)
+_ASTURIAN_ES_RIVALS = frozenset(
+    "colos nun dende entá mientres tamién esti estes otru otres elles elli tán yá "
+    "equí ónde nós vós drechos drechu llibertá xusticia xuníes nel nes tol tolos toles "
+    "pol poles fai quiciabes magar sicasí "
+    "dexar dexé dexó faló falar falaron".split()
+)
+# Ambiguous in Spanish (indirect pronoun les, archaic prep so, Rioplatense sos);
+# count only when corroborated by an independent Asturian cue.
+_ASTURIAN_AMBIGUOUS = frozenset("les so sos".split())
+_ARAGONESE_ES_RIVALS = frozenset(
+    "dengún denguna mientres enta allora alavez iste ista istos istas ixe ixa ixos ixas "
+    "dica dimpués ye yera yeran heba heban trobó trobau deixar deixó deixau deixada deixé "
+    "chirmán chirmana chirmans ón finestra atros atro atra "
+    "viello viella viellos viellas fillo filla fillos fillas muller taula puyar baixar".split()
+)
+_ARAGONESE_AMBIGUOUS = frozenset("os as an".split())
+_OCCITAN_ES_RIVALS = frozenset(
+    "dins amb ambe lou lous nou deu aicí defòra aquò aqueste aquesta perqué tanben totjorn "
+    "jamai èra èran èron nuèch vilatge ostal fraire crompar vau matin taula rets pescadors".split()
+)
+_LADINO_ES_RIVALS = frozenset(
+    "ke kon komo kada kuando kual kuales porke sovre dinguno dinguna "
+    "djustisia djente djuntos famiya paiz palavra disheron artikolo "
+    "edukasion proteksion dinyidad rekonosimiento kreensias kavzado "
+    "konsensia yegada mizeria esensial kaza kaye peshkado manyana "
+    "sivdad leshos ermano luvia kerer".split()
+)
+_ES_NON_SPANISH_ELISION_RE = re.compile(
+    r"(?:^|[\s—–«“\"(¿¡])[ldns]['\u2019][a-záéíóúüñàèò]|[a-záéíóúüñ]+['\u2019]l\b"
+)
+_ES_GRAVE_WORD_RE = re.compile(r"\b[^\W\d_]*[àèò][^\W\d_]*\b")
+_OCCITAN_VERB_END_RE = re.compile(r"(?:èron|èt)$")
+_OCCITAN_IMPERFECT_IA_RE = re.compile(r"iá$")
+_ARAGONESE_PARTICIPLE_RE = re.compile(r"^[a-záéíóúüñ]{3,}[^aeioúáéíóu]au$")
+_ASTURIAN_U_NOUN_RE = re.compile(r"^[a-záéíóúüñ]{4,}u$")
+_ES_U_ALLOWED = frozenset(
+    "espíritu espiritu tribu ímpetu impetu peru zulu machu picchu "
+    "haiku sudoku tiramisu honolulu malibu bureau bayou bijou caribou wagyu shoyu bantu".split()
+)
 _GALICIAN = frozenset(
     "dun dunha duns dunhas nunha nunhas cun cunha cuns cunhas coa coas máis xa tamén aínda quen "
     "nun moi moito tiña súa súas dixo preguntou sen peirao peiraos ningunha moitas moitos "
@@ -982,7 +1034,15 @@ def is_default(text: str | None, shipped_defaults: Iterable[str] = ()) -> bool:
 
 def _splits_detection_word(text: str, offset: int) -> bool:
     """Only the Latin and Cyrillic detectors use individual words."""
-    left, right = text[offset - 1], text[offset]
+    left_idx = offset - 1
+    while left_idx > 0 and text[left_idx] == "\u0301":
+        left_idx -= 1
+    right_idx = offset
+    while right_idx < len(text) and text[right_idx] == "\u0301":
+        right_idx += 1
+    if right_idx >= len(text):
+        return False
+    left, right = text[left_idx], text[right_idx]
     if not left.isalpha() or not right.isalpha():
         return False
     script = _classify_letter(left)
@@ -1204,6 +1264,47 @@ def _has_latin_competitor(sample: str, words: list[str], winner: str, score: flo
             # Pare can be a Spanish verb. The noun with an article is
             # useful in combination with another Catalan word.
             rivals.update(re.findall(r"\b(?:el|la)\s+(pare|mare)\b", prose))
+    if winner == "es":
+        # Close Iberian, Occitan, and Ladino relatives share articles/prepositions with Spanish (#4290, #4320).
+        es_only_support = (
+            (_LATIN_STOPWORDS["es"] | _WINNER_CUES["es"] | _ES_RELATIVE_EXTRA_SUPPORT)
+            - _IBERIAN_OCCITAN_SHARED_ES
+        )
+        es_support_hits = sum(w in es_only_support for w in tokens)
+        elisions = _ES_NON_SPANISH_ELISION_RE.findall(prose)
+        grave_words = set(_ES_GRAVE_WORD_RE.findall(prose))
+
+        # Require at least one unambiguous lexical or grave-verb anchor per relative so
+        # Spanish homographs, Rioplatense -iá imperatives, and foreign names never veto Spanish.
+        ast_rivals = vocab & _ASTURIAN_ES_RIVALS
+        an_rivals = vocab & _ARAGONESE_ES_RIVALS
+        oc_rivals = vocab & _OCCITAN_ES_RIVALS
+        oc_rivals.update(w for w in vocab if _OCCITAN_VERB_END_RE.search(w))
+        lad_rivals = vocab & _LADINO_ES_RIVALS
+
+        ast_has_anchor = bool(ast_rivals)
+        an_has_anchor = bool(an_rivals)
+        oc_has_anchor = bool(oc_rivals)
+        if ast_has_anchor:
+            ast_rivals.update(vocab & _ASTURIAN_AMBIGUOUS)
+            ast_rivals.update(w for w in vocab - _ES_U_ALLOWED if _ASTURIAN_U_NOUN_RE.match(w))
+        if an_has_anchor:
+            an_rivals.update(vocab & _ARAGONESE_AMBIGUOUS)
+            an_rivals.update(w for w in vocab if _ARAGONESE_PARTICIPLE_RE.match(w))
+        if oc_has_anchor:
+            oc_rivals.update(grave_words)
+            oc_rivals.update(w for w in vocab if _OCCITAN_IMPERFECT_IA_RE.search(w))
+
+        for rel_rivals, has_elision in (
+            (ast_rivals, bool(elisions) and ast_has_anchor),
+            (an_rivals, bool(elisions) and an_has_anchor),
+            (oc_rivals, bool(elisions) and oc_has_anchor),
+            (lad_rivals, False),
+        ):
+            rel_hits = sum(w in rel_rivals for w in tokens) + (len(elisions) if has_elision else 0)
+            distinct_cues = len(rel_rivals) + (1 if has_elision else 0)
+            if distinct_cues >= 2 and rel_hits >= 0.01 * len(words) and rel_hits > es_support_hits:
+                return True
     # A Galician article can be a Portuguese noun, and many of the common
     # words overlap. Give distinctive Portuguese words extra weight.
     support_weight = 2 if winner == "pt" else 1
@@ -1284,8 +1385,9 @@ def detect_book_language(text: str | None) -> str:
     if counts["cyrillic"] >= MIN_SCRIPT_LETTERS and counts["cyrillic"] / total >= 0.60:
         if non_russian_cyrillic / counts["cyrillic"] > 0.005:
             return ""
-        # The е in т. е. is not a Bulgarian verb.
-        lowered = re.sub(r"\bт\.\s*[едп]\.", " ", sample.lower())
+        # Strip combining acute stress marks (U+0301) so stressed Russian words stay intact (#4330).
+        # Leave other combining marks (such as grave U+0300) intact.
+        lowered = re.sub(r"\bт\.\s*[едп]\.", " ", sample.lower().replace("\u0301", ""))
         if _has_russian_evidence(lowered):
             return "ru"
         # A short foreign quotation may outweigh its Russian introduction.
@@ -1344,16 +1446,28 @@ def detect_book_language(text: str | None) -> str:
 
     ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
     best_code, best_score = ranked[0]
-    second_score = ranked[1][1]
+    second_code, second_score = ranked[1]
     word_count = len(words)
 
-    if (
-        stop_hits[best_code] < 3
-        or distinct_stops[best_code] < 2
-        or stop_hits[best_code] / word_count < 0.08
-        or best_score < 3.0
-        or best_score / word_count < 0.12
-    ):
+    passes_standard_threshold = (
+        stop_hits[best_code] >= 3
+        and distinct_stops[best_code] >= 2
+        and stop_hits[best_code] / word_count >= 0.08
+        and best_score >= 3.0
+        and best_score / word_count >= 0.12
+    )
+    # Whole books in literary prose, verse, or older spelling can sit below the
+    # short-sample density floor while still leading decisively across many
+    # distinct stopwords (#4320). Reject parallel bilingual editions where the
+    # runner-up also accumulates >= 12 distinct stopwords.
+    passes_long_sample_threshold = (
+        word_count >= LONG_LATIN_SAMPLE_WORDS
+        and distinct_stops[best_code] >= LONG_LATIN_MIN_DISTINCT_STOPS
+        and distinct_stops[second_code] < LONG_LATIN_MIN_DISTINCT_STOPS
+        and stop_hits[best_code] / word_count >= LONG_LATIN_MIN_STOP_RATIO
+        and best_score >= LONG_LATIN_MIN_SCORE_RATIO * second_score
+    )
+    if not (passes_standard_threshold or passes_long_sample_threshold):
         return ""
     if second_score / word_count >= 0.08 and best_score < 2.2 * second_score:
         return ""
