@@ -7,6 +7,7 @@ import itertools
 import json
 import random
 import re
+import string
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -878,6 +879,7 @@ class CastPropertyTests(unittest.TestCase):
     @example(replies=[[(COOK, ["CLARA HART", "MILES VANE"])]])
     @example(replies=[[(COOK, ["CLARA HART"])], [(COOK, ["CLARA HART", "MILES VANE"])]])
     @example(replies=[[(COOK, ["TOBY", "MABEL", "MILES"])]])
+    @example(replies=[[(COOK, ["MABEL", "TOBY HART"]), (COOK, ["CLARA HART", "CLARA", "MABEL"])]])
     def test_a_refused_label_never_joins_two_people(self, replies):
         """The model can put any names behind a label that the book doesn't have, such as OTHER or SISTERS (#3974)."""
         people = [{"CLARA HART", "CLARA"}, {"TOBY HART", "TOBY"}, {"MILES VANE", "MILES"}, {"MABEL"}]
@@ -949,6 +951,7 @@ class CastPropertyTests(unittest.TestCase):
     @example(rows=[(GUARD, ["TOBY"]), (TALL, ["TOBY"])])
     @example(rows=[(CROWD, ["TOBY", "TOBY HART"]), (CROWD, ["MILES", "EDWARD"])])
     @example(rows=[("THE OLD MAN", ["HART"]), (GUARD, ["HART"]), ("TOBY", ["HART"])])
+    @example(rows=[("TOBY", ["MILES", "THE GUARDS"])])
     def test_a_whole_book_build_only_adds_lost_names(self, rows):
         reply = [{"name": name, "aliases": aliases} for name, aliases in rows]
         with patch.object(paul_cast_identity, "_get_lost_names", return_value=[]):
@@ -976,10 +979,146 @@ class CastPropertyTests(unittest.TestCase):
     @given(windows=st.permutations([*NAMES[:3], *OTHERS[:3], "THE DOCTOR", "THE CAPTAIN"]).flatmap(lambda labels: st.tuples(
         write_first_rows(*labels[:3]), st.lists(write_rows(labels[:4]), min_size=1, max_size=3)).map(lambda parts: [*parts[0], *parts[1]])))
     @example(windows=[[(GUARD, [TALL])], [(GUARD, ["THE OLD MAN"])], [(GUARD, [TALL, "THE OLD MAN"])], [("THE OLD MAN", [GUARD, "THE DOCTOR"]), ("THE DOCTOR", [TALL])]])
+    @example(windows=[[(GUARD, ["TOBY"])], [("EDWARD", ["TOBY"])], [(GUARD, ["TOBY", "MILES"])], [("EDWARD", ["MILES", "TOBY", GUARD])]])
     def test_no_later_reply_undoes_the_answer_two_people(self, windows):
         cast, _, model, _ = build_parts(windows, ENGLISH)       # This model says "two people" each time.
         for one, other in model.two_people:
             self.assertFalse(is_one_row(cast, one, other), (one, other, cast))
+
+    def test_refused_unattested_lead_keeps_repeated_single_owner_alias(self):
+        """#4251: MABEL survives behind refused COOK without joining TOBY HART or CLARA HART."""
+        text = ENGLISH + write_text("Clara")
+        rows = [(COOK, ["MABEL", "TOBY HART"]), (COOK, ["CLARA HART", "CLARA", "MABEL"])]
+        for cast, dropped in (build_whole(rows, text), build_parts([rows], text)[:2]):
+            self.assertEqual({frozenset({"TOBY HART"}), frozenset({"CLARA HART", "CLARA"}), frozenset({"MABEL"})}, get_groups(cast))
+            self.assertEqual([], [drop for drop in dropped if drop[0] == "MABEL"])
+        for label, extra in (
+                ("MABEL", " If you ask Mabel I agree."),
+                ("MABEL", " Then I Mabel agreed."),
+                ("MABEL", " Now I saw Mabel The end came."),
+                ("MABEL", write_text("Miss Mabel")),
+                ("HOPE", write_text("Hope") + " I hope Mabel comes."),
+                ("WILL", write_text("Will") + " How will Toby know?")):
+            with self.subTest(label=label, extra=extra):
+                edge_rows = [(COOK, [label, "TOBY HART"]), (COOK, ["CLARA HART", "CLARA", label])]
+                cast, _ = build_whole(edge_rows, text + extra)
+                self.assertIn(frozenset({label}), get_groups(cast))
+        for sep in ("\u00a0", "-", "\u2010", "\u2011"):
+            with self.subTest(after_sep=sep):
+                edge_rows = [(COOK, ["MABEL", "TOBY HART"]), (COOK, ["CLARA HART", "CLARA", "MABEL"])]
+                cast, _ = build_whole(edge_rows, text + f" Now Mabel{sep}Krause spoke.")
+                self.assertNotIn(frozenset({"MABEL"}), get_groups(cast))
+            with self.subTest(before_sep=sep):
+                hart_text = write_text(f"Toby{sep}Hart, Hart, Toby, Mabel, the cook")
+                cast_hart, _ = build_whole([(COOK, ["TOBY", "HART"]), (COOK, ["MABEL", "HART"])], hart_text)
+                self.assertEqual({frozenset({"TOBY"}), frozenset({"MABEL"})}, get_groups(cast_hart))
+        mr_mrs_text = write_text("Mr. Hart, Mrs. Hart, Hart, Toby, Mabel, the cook")
+        cast_harts, _ = build_whole([(COOK, ["TOBY", "HART"]), (COOK, ["MABEL", "HART"])], mr_mrs_text)
+        self.assertEqual({frozenset({"TOBY"}), frozenset({"MABEL"})}, get_groups(cast_harts))
+
+    def test_german_noun_capital_book_keeps_single_owner_alias(self):
+        """#4251: in a German (>300-word noun-capital) book, a noun after a name is not a surname."""
+        stems = ("".join(parts) for parts in itertools.product(string.ascii_lowercase, repeat=3))
+        nouns = [f"Wort{next(stems)}" for _ in range(160)]
+        verbs = [f"sagte{next(stems)}" for _ in range(240)]
+        german = " ".join(f"der {noun} {verb} die Angst und das Haus." for noun, verb in zip(nouns, verbs[:160], strict=True))
+        german += " " + " ".join(f"und {verb} es." for verb in verbs)
+        german += " " + "".join(f"Nun sprach {name}. " * 3 for name in ("Mabel", "Toby Hart", "Clara Hart", "Clara"))
+        self.assertTrue(paul_cast_names._is_noun_capital_book(german))
+        rows = [("FREMDER", ["MABEL", "TOBY HART"]), ("FREMDER", ["CLARA HART", "CLARA", "MABEL"])]
+        noun_text = german + "Weil Mabel Angst hatte, rief sie laut."
+        for cast, _ in (build_whole(rows, noun_text), build_parts([rows], noun_text)[:2]):
+            self.assertIn(frozenset({"MABEL"}), get_groups(cast))
+        surname_text = german + "Dort stand Mabel Krause. Dann kam Mabel Krause."
+        for cast, _ in (build_whole(rows, surname_text), build_parts([rows], surname_text)[:2]):
+            self.assertNotIn(frozenset({"MABEL"}), get_groups(cast))
+
+    def test_lost_names_does_not_promote_alias_claimed_by_named_lead(self):
+        """#4252: TOBY keeps claimed alias MILES out of standalone lost-name promotion."""
+        text = "Toby spoke. Miles Vane spoke. The guards stood."
+        rows = [("TOBY", ["MILES", "THE GUARDS"])]
+        with patch.object(paul_cast_identity, "_get_lost_names", return_value=[]):
+            before, _ = build_whole(rows, text)
+        cast, _ = build_whole(rows, text)
+        self.assertEqual(before, cast)
+        self.assertEqual([{"name": "TOBY", "aliases": []}], cast)
+
+    def test_merge_keeps_pair_answered_two_people_apart(self):
+        """#4315: a later reply never merges TOBY and MILES after they were answered two people."""
+        first = [[(GUARD, ["TOBY"])], [("EDWARD", ["TOBY"])], [(GUARD, ["TOBY", "MILES"])]]
+        for later in (
+                [("EDWARD", ["MILES", "TOBY", GUARD])],
+                [("EDWARD", ["TOBY", "MILES", GUARD])],
+                [("EDWARD", ["MILES", GUARD]), ("EDWARD", ["TOBY", GUARD])]):
+            with self.subTest(later=later):
+                cast, _, model, _ = build_parts([*first, later], ENGLISH)
+                self.assertIn(("TOBY", "MILES"), model.two_people)
+                for one, other in model.two_people:
+                    self.assertFalse(is_one_row(cast, one, other), (one, other, cast))
+        for windows in (
+                [[("EDWARD", ["NED", "LIONEL"])], [(GUARD, ["TOBY"])], [(GUARD, ["MILES"])],
+                 [("NED", ["TOBY", GUARD]), ("LIONEL", ["MILES", GUARD])]],
+                [[("EDWARD", ["NED"])], [(GUARD, ["TOBY"])], [(GUARD, ["MILES"])],
+                 [("EDWARD", ["NED", "TOBY", GUARD]), ("NED", ["MILES", GUARD])]]):
+            with self.subTest(windows=windows):
+                cast, _, model, _ = build_parts(windows, ENGLISH)
+                self.assertIn(("TOBY", "MILES"), model.two_people)
+                for one, other in model.two_people:
+                    self.assertFalse(is_one_row(cast, one, other), (one, other, cast))
+        # A "two people" answer against an unkept alias in named still blocks absorbing TOBY into EDWARD.
+        labels = {get_key(label): label for label in (GUARD, "TOBY", "EDWARD", "NED")}
+        cast_in = [{"name": "EDWARD", "aliases": []}, {"name": "TOBY", "aliases": []}]
+        named_in = [{"name": "EDWARD", "aliases": ["NED", "TOBY"]}]
+        rows_in = [(0, [get_key(GUARD), get_key("TOBY")]),
+                   (1, [get_key("EDWARD"), get_key("NED"), get_key("TOBY"), get_key(GUARD)])]
+        kept_with_answer = paul_cast_identity._get_cast_for_merge(
+            cast_in, named_in, rows_in, [({get_key("NED")}, {get_key("TOBY")}, "two people")], labels, ENGLISH)
+        self.assertEqual([{"name": "EDWARD", "aliases": []}, {"name": "TOBY", "aliases": []}], kept_with_answer)
+        kept_without_answer = paul_cast_identity._get_cast_for_merge(cast_in, named_in, rows_in, [], labels, ENGLISH)
+        self.assertEqual([{"name": "EDWARD", "aliases": []}], kept_without_answer)
+
+    def test_description_row_asks_before_splitting_two_names(self):
+        """#4316: THE GUARD grouping CLARA HART and MABEL asks before keeping them separate."""
+        windows = [
+            [("THE GUARDS", [])],
+            [("CLARA HART", []), ("TOBY HART", []), ("THE GUARDS", [])],
+            [("CLARA HART", []), (GUARD, [])],
+            [(GUARD, ["CLARA HART", "MABEL"]), ("TOBY HART", []), ("THE GUARDS", [])],
+        ]
+        cast_one, _, model_one, _ = build_parts(windows, ENGLISH, people=[["CLARA HART", "MABEL"]], clear=True)
+        self.assertEqual([[["CLARA HART"], ["MABEL"]]], model_one.questions)
+        self.assertTrue(is_one_row(cast_one, "CLARA HART", "MABEL"), cast_one)
+        self.assertFalse(is_one_row(cast_one, GUARD, "CLARA HART"), cast_one)
+        cast_two, _, model_two, _ = build_parts(windows, ENGLISH, people=[["CLARA HART"], ["MABEL"]], clear=True)
+        self.assertEqual([[["CLARA HART"], ["MABEL"]]], model_two.questions)
+        self.assertFalse(is_one_row(cast_two, "CLARA HART", "MABEL"), cast_two)
+        cast_unclear, _, model_unclear, _ = build_parts(windows, ENGLISH, people=[["CLARA HART", "MABEL"]], clear=False)
+        self.assertEqual([[["CLARA HART"], ["MABEL"]]], model_unclear.questions)
+        self.assertFalse(is_one_row(cast_unclear, "CLARA HART", "MABEL"), cast_unclear)
+        group_windows = [
+            [("THE GUARDS", []), (GUARD, [])],
+            [("CLARA HART", [])],
+            [(GUARD, ["CLARA HART", "THE GUARDS"])],
+        ]
+        cast_group, _, model_group, _ = build_parts(group_windows, ENGLISH, people=[["CLARA HART", "THE GUARDS"]], clear=True)
+        self.assertEqual([], model_group.questions)
+        self.assertFalse(is_one_row(cast_group, "CLARA HART", "THE GUARDS"), cast_group)
+        owned_windows = [
+            [("CLARA HART", [TALL])],
+            [("CLARA HART", []), (GUARD, [])],
+            [("MABEL", [])],
+            [(TALL, ["CLARA HART"]), (GUARD, ["CLARA HART", "MABEL"])],
+        ]
+        _, _, model_owned, _ = build_parts(owned_windows, ENGLISH, people=[["CLARA HART"], ["MABEL"]], clear=True)
+        self.assertEqual([], model_owned.questions)
+        self_lead_windows = [
+            [("CLARA HART", [GUARD])],
+            [(GUARD, []), ("MABEL", [])],
+            [(GUARD, ["CLARA HART", "MABEL"])],
+        ]
+        cast_self, _, model_self, _ = build_parts(self_lead_windows, ENGLISH, people=[["CLARA HART", "MABEL"]], clear=True)
+        self.assertEqual([[["CLARA HART"], ["MABEL"]]], model_self.questions)
+        self.assertTrue(is_one_row(cast_self, "CLARA HART", "MABEL"), cast_self)
 
 
 if __name__ == "__main__":
