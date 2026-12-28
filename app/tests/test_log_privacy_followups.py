@@ -19,6 +19,7 @@ from unittest.mock import Mock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from hypothesis import example, given, strategies as st
 import requests
 from urllib3.connection import HTTPConnection
 from urllib3.connectionpool import HTTPConnectionPool
@@ -44,7 +45,9 @@ import julie_gpu_stats
 import julie_llm_diagnostics
 from tests.lmstudio_settings_family import LMSTUDIO_SETTINGS_FAMILY
 from tests.refactor_patch_helpers import patch_family
+from tests import hypothesis_profile  # noqa: F401  (loads the bounded profile)
 from tests import test_private_task_logs
+from tests.test_chunk_lock_journal_safety import editor_http_fixture
 from validation_reporting import get_text_fingerprint
 from tests.refactor_patch_helpers import get_editor_family, patch_family
 
@@ -54,6 +57,8 @@ PATH = f"/srv/{PRIVATE} Books/voice.pt"
 URL = "https://tts.invalid:7860/privateEndpoint"
 MESSAGE = f"Cannot open {PATH} at {URL}"
 SAFE_MESSAGE = 'Cannot open voice.pt at <redacted>'
+WINDOWS_PATH = rf'C:\Users\{PRIVATE}\My Books\voice.pt'
+TAKE_CHANGED = 'The selected audio take changed. Refresh Editor.'
 SENTENCE = "A synthetic private sentence slipped into this reply."
 
 
@@ -1609,21 +1614,60 @@ class EditorLogs(unittest.TestCase):
             self.assertNotIn(PRIVATE, saved)
             self.assertNotIn('tts.invalid', saved)
 
-    def test_word_timing_and_speech_keep_the_http_detail(self):
+    def get_worker_refusal(self, task, error):
+        """-> the HTTP error of this route and its last log line, after its worker raised `error`."""
         async def run(task, callback, **kwargs):
             return callback()
+        endpoint, worker = {
+            'word_timing': (editor.create_chunk_word_timing, 'editor_word_timing.publish_word_timing'),
+            'speech_verification': (editor.recheck_chunk_speech, 'editor_speech_verification.recheck_editor_speech'),
+        }[task]
         runtime = dict(available=True, binary='test', model='test')
         with patch.object(editor, 'run_claimed_task_worker', run), patch.object(editor, '_validate_voicelab_path'), \
              patch('whisper_cpp_runtime.get_whisper_cpp_runtime', return_value=runtime), \
-             patch('speech_verification_runtime.get_verification_runtime'):
-            for task, endpoint, worker in [
-                    ('word_timing', editor.create_chunk_word_timing, 'editor_word_timing.publish_word_timing'),
-                    ('speech_verification', editor.recheck_chunk_speech, 'editor_speech_verification.recheck_editor_speech')]:
-                with self.subTest(task=task), patch(worker, side_effect=PermissionError(13, 'denied', PATH)), \
-                     self.assertRaises(editor.HTTPException) as caught:
-                    asyncio.run(endpoint(0, Mock()))
-                self.assertIn(PATH, caught.exception.detail)
-                self.assertNotIn(PRIVATE, str(self.states[task]['logs']))
+             patch('speech_verification_runtime.get_verification_runtime'), \
+             patch(worker, side_effect=error), self.assertRaises(editor.HTTPException) as caught:
+            asyncio.run(endpoint(0, Mock()))
+        return caught.exception, self.states[task]['logs'][-1]
+
+    def test_word_timing_and_speech_keep_the_http_detail(self):
+        """The answer is the text of the log: no folder in it, and a refusal word for word (#3887)."""
+        for task, prefix in [('word_timing', 'Timing failed: '), ('speech_verification', 'Speech check failed: ')]:
+            for error, detail in [
+                    (PermissionError(13, 'denied', PATH), 'PermissionError (denied)'),
+                    (PermissionError(13, 'denied', WINDOWS_PATH), 'PermissionError (denied)'),
+                    (FileNotFoundError(2, 'missing', PATH, None, WINDOWS_PATH), 'FileNotFoundError (missing)'),
+                    (OSError(f'Cannot preserve {PATH}'), 'Cannot preserve voice.pt'),
+                    (TimeoutError(f'Could not acquire lock for {WINDOWS_PATH} within 5s'),
+                     'Could not acquire lock for voice.pt within 5s'),
+                    (ValueError(MESSAGE), SAFE_MESSAGE),
+                    (ValueError(f"Error opening '{WINDOWS_PATH}': System error."),
+                     "Error opening 'voice.pt': System error."),
+                    (ValueError(TAKE_CHANGED), TAKE_CHANGED)]:
+                with self.subTest(task=task, error=error):
+                    failure, log = self.get_worker_refusal(task, error)
+                    self.assertEqual(409, failure.status_code)
+                    self.assertEqual(detail, failure.detail)
+                    self.assertEqual(prefix + detail, log)
+                    self.assertIs(error, failure.__cause__)
+                    self.assertNotIn(PRIVATE, str(self.states[task]['logs']))
+
+    @given(folder=st.text(st.characters(exclude_categories=('Cs',)), min_size=1, max_size=40),
+           separator=st.sampled_from('/\\'))
+    @example(folder=f'{PRIVATE} Books', separator='/')
+    @example(folder=f'{PRIVATE} Books', separator='\\')
+    def test_no_folder_name_changes_the_word_timing_or_speech_answer(self, folder, separator):
+        error = PermissionError(13, 'denied', separator.join(('', 'srv', folder, 'voice.pt')))
+        for task in ('word_timing', 'speech_verification'):
+            failure, _log = self.get_worker_refusal(task, error)
+            self.assertEqual('PermissionError (denied)', failure.detail)
+
+    def test_word_timing_audio_answer_names_no_folder(self):
+        for error, detail in [(ValueError(MESSAGE), SAFE_MESSAGE), (ValueError(TAKE_CHANGED), TAKE_CHANGED)]:
+            with self.subTest(error=error), patch('editor_word_timing.open_verified_word_audio', side_effect=error), \
+                 self.assertRaises(editor.HTTPException) as caught:
+                editor.get_word_timing_audio(0, 'token', 'uid', 'digest')
+            self.assertEqual((409, detail), (caught.exception.status_code, caught.exception.detail))
 
     def test_drift_failure(self):
         with patch.object(editor, '_load_voicelab_config', return_value={}), patch_family(get_editor_family(), 'safe_load_json'), \
@@ -1669,6 +1713,25 @@ class EditorLogs(unittest.TestCase):
 
 
 class RouteRedactionTests(unittest.TestCase):
+    def test_word_timing_answer_for_a_missing_model_names_no_folder(self):
+        """A real file error over HTTP: the model file went away after the runtime check (#3887)."""
+        rows = [{'id': 0, 'uid': 'line-0', 'speaker': 'A', 'text': 'Synthetic sentence.', 'status': 'done',
+                 'audio_path': 'voicelines/line.wav', 'audio_revision': 'take1'}]
+        with editor_http_fixture(rows) as (root, _manager, states, client):
+            (root / 'voicelines').mkdir(exist_ok=True)
+            for name in ('voicelines/line.wav', 'binary'):
+                (root / name).write_bytes(b'fixture')
+            runtime = dict(available=True, binary=str(root / 'binary'), model=str(root / 'model.bin'))
+            body = {'expected_book_token': editor.get_snapshot_digest(editor.get_editor_book_identity(str(root))),
+                    'expected_uid': 'line-0', 'expected_audio_revision': 'take1'}
+            with patch('whisper_cpp_runtime.get_whisper_cpp_runtime', return_value=runtime):
+                response = client.post('/api/chunks/0/word_timing', json=body)
+            self.assertEqual(409, response.status_code, response.text)
+            detail = response.json()['detail']
+            self.assertTrue(detail.startswith('FileNotFoundError ('), detail)
+            self.assertNotIn(root.name, response.text)
+            self.assertEqual('Timing failed: ' + detail, states['word_timing']['logs'][-1])
+
     def test_remote_optimize_502_reports_category_and_keeps_bounded_diagnostic(self):
         ssh_alias = 'zq7-ssh-alias'
         ssh_stderr = (f'ssh: connect to host zq7host.invalid port 22: Permission denied '
