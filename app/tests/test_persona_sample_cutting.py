@@ -514,3 +514,92 @@ class PersonaSampleCutTests(unittest.TestCase):
         passage = validation.get_ref_choice_candidates([long_line])[0]
         self.assertLessEqual(validation.get_spoken_length(passage), 500)
         self.assertIn(passage, ("灯" * 124 + "ab", "灯" * 124 + "ab" + cluster))
+
+
+class PersonaProseCutTests(unittest.TestCase):
+    def test_first_and_latest_samples_keep_names_and_numbered_references(self):
+        for phrase in ("Mr. Reed", "Mrs. Reed", "Dr. Reed", "St. Paul", "A. Reed", "J. A. Reed",
+                       "Capt. Reed", "Vol. 4", "No. 7", "Fig. 2", "Gray vs. Green"):
+            sentence = f"Look for {phrase} before noon."
+            line = sentence + " Bring a map."
+            with self.subTest(phrase=phrase):
+                self.assertEqual([sentence], validation.get_reference_samples(
+                    {"sample_lines": [line]}, len(sentence) + 3))
+                stem = "Wait. Look for " + phrase
+                source = "Wait. " + line
+                for cap in range(stem.index(".", len("Wait.")) + 1, len(stem) + 1):
+                    self.assertEqual(["Wait."], validation.get_design_text_candidates([source], 1, cap))
+                    self.assertEqual(["Wait."], validation.get_ref_choice_candidates([source], 1, cap))
+
+    @given(st.sampled_from(("Mr.", "Mrs.", "Dr.", "St.", "A.", "B.", "Lt.", "Gen.")),
+           st.sampled_from((" ", "\t", "\u00a0")), st.booleans())
+    @example("A.", " ", True)
+    @example("St.", " ", False)
+    def test_word_wrap_does_not_leave_a_title_or_initial_at_the_end(self, title, space, latest):
+        stem = "Look for " + title
+        line = stem + space + "Green before noon."
+        for extra in range(4):
+            self.assertEqual("Look for", validation.get_bounded_sample(line, len(stem) + extra, latest))
+
+    def test_word_wrap_backs_over_a_chain_of_initials(self):
+        line = "Ask J. A. Green to stay."
+        for cap in range(len("Ask J."), len("Ask J. A. Gre")):
+            self.assertEqual("Ask", validation.get_bounded_sample(line, cap))
+        for stem in ("Ask J. A. Green", "Find St. Paul", "Check Fig. 4"):
+            self.assertEqual(stem, validation.get_bounded_sample(stem + " today.", len(stem)))
+
+    def test_explicit_turns_and_paragraphs_take_priority_over_word_wrap(self):
+        for stem, tail in (("Nora: Wait…", "\nmira: come home."),
+                           ("The speaker paused…", "\n\n— Who is there?"),
+                           ("We chose option A.", "\n\nthen came the storm.")):
+            for latest in (False, True):
+                self.assertEqual(stem, validation.get_bounded_sample(stem + tail, len(stem) + 3, latest))
+
+    @given(st.sampled_from(("…", "……", "...")), st.sampled_from(("", " ", "\t", "\u202f")),
+           st.sampled_from(("and wait", "étonné", "—go on", "– listen", "-stop")))
+    @example("…", " ", "and wait")
+    @example("…", "", "—go on")
+    @example("...", " ", "and wait")
+    def test_pause_before_lowercase_or_dash_continues_the_same_sentence(self, pause, gap, continuation):
+        stem = "Stay" + pause
+        sentence = stem + gap + continuation + " for me."
+        self.assertEqual(sentence, validation.get_bounded_sample(sentence + " Come back.", len(sentence) + 2))
+        for offset in range(1, len(pause) + 1):
+            self.assertEqual("Stay", validation.get_bounded_sample(sentence, len("Stay") + offset))
+        first = "Listen. "
+        line = first + sentence
+        for extra in (0, len(gap) + 2):
+            cap = len(first + stem) + extra
+            self.assertEqual("Listen.", validation.get_bounded_sample(line, cap, True))
+
+    def test_ellipsis_before_capital_opens_a_new_sentence(self):
+        for ending in ("…", "...", "……"):
+            sentence = "I wonder" + ending
+            line = sentence + " Maybe we should wait."
+            self.assertEqual(sentence, validation.get_bounded_sample(line, len(sentence) + 6))
+            self.assertEqual("Go. " + sentence, validation.get_bounded_sample("Go. " + line, len(sentence) + 10, True))
+
+    @given(st.sampled_from(("...", "?!", "!?", ".”", "?”", "!”", "?!”", "...”")), st.booleans())
+    @example("...", False)
+    @example("?!", True)
+    @example(".”", False)
+    def test_partial_endings_are_not_sentence_boundaries(self, ending, latest):
+        stem = "She said, “Wait" if ending.endswith("”") else "We should wait"
+        line = stem + ending + " Then we went home."
+        for offset in range(1, len(ending)):
+            cap = len(stem) + offset
+            self.assertEqual(stem, validation.get_bounded_sample(line, cap, latest))
+            # A spoken limit inside the run can still use the previous sentence.
+            self.assertEqual("Go.", validation.get_bounded_sample(
+                "Go. " + line, cap + 4, True, sentence_limit=len(line)))
+        self.assertEqual(stem + ending, validation.get_bounded_sample(line, len(stem + ending), latest))
+
+    @given(st.text(alphabet="猫本门", min_size=1, max_size=6), st.booleans())
+    @example("猫", False)
+    @example("门", True)
+    def test_every_interior_cut_of_twelve_graphemes_keeps_the_source_prefix(self, stem, latest):
+        for cluster in ("👨‍👩‍👧‍👦", "👩‍🚒", "👋🏽", "🇯🇵", "🇺🇸", "क्‍ष", "각", "กำ", "\r\n", "e\u0301", "1️⃣", "✈️"):
+            line = stem + cluster + "本棚"
+            for cap in range(len(stem), len(stem + cluster)):
+                self.assertEqual(stem, validation.get_bounded_sample(line, cap, latest), repr(cluster))
+            self.assertEqual((stem + cluster).rstrip(), validation.get_bounded_sample(line, len(stem + cluster), latest))
