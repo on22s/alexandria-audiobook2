@@ -120,6 +120,27 @@
             };
             showToast(t('script.start.restart-queued', 'Start over is queued until the current start finishes.'), 'info');
         }
+
+        function getQueuedScriptRestartTarget(queued) {
+            const target = window.getScriptAdmissionByToken?.(queued.runToken);
+            if ((queued.claimId && queued.claimId !== target?.claimId)
+                || (target?.restartClaimId && (target.restartInvalidated || target.claimId !== target.restartClaimId))) {
+                throw Error(SCRIPT_RESTART_OWNER_CHANGED);
+            }
+            return target;
+        }
+
+        function launchQueuedScriptRestart(target, stopped) {
+            if (!stopped || !matchesScriptRestartOwner(target.claimId, target.token)) {
+                throw Error('previous run still active');
+            }
+            window._scriptStartOver = true;
+            _scriptStartOver = true;
+            window._scriptRestartFromClaimId = target.claimId;
+            const launch = document.getElementById('btn-gen-script');
+            if (launch) { launch.disabled = false; launch.click(); }
+        }
+
         document.getElementById('btn-gen-script-fresh').addEventListener('click', async () => {
             if (_scriptStartOverInFlight) { return; }
             if (document.getElementById('script-batch-mode')?.checked) {
@@ -448,14 +469,10 @@
                     _scriptStartOverDispatch++;
                     window._scriptGeneratePending = true;
                     try {
-                        const target = window.getScriptAdmissionByToken?.(queued.runToken);
+                        const target = getQueuedScriptRestartTarget(queued);
                         const isCurrent = () => scriptRecoverySelectionMatches(queued.selection)
                             && queued.epoch === window._bookSelectionEpoch;
                         let stopped = false;
-                        if ((queued.claimId && queued.claimId !== target?.claimId)
-                            || (target?.restartClaimId && (target.restartInvalidated || target.claimId !== target.restartClaimId))) {
-                            throw Error(SCRIPT_RESTART_OWNER_CHANGED);
-                        }
                         if (target?.state === 'accepted') {
                             stopped = await stopScriptForRestart(target.claimId,
                                 () => isCurrent() && matchesScriptRestartOwner(target.claimId, target.token),
@@ -465,15 +482,7 @@
                             stopped = matchesScriptRestartOwner(target.claimId, target.token)
                                 && isExpectedScriptStop(status, target.claimId, target.restartStartTime);
                         }
-                        if (!isCurrent()) { return; }
-                        if (!stopped || !matchesScriptRestartOwner(target.claimId, target.token)) {
-                            throw Error('previous run still active');
-                        }
-                        window._scriptStartOver = true;
-                        _scriptStartOver = true;
-                        window._scriptRestartFromClaimId = target.claimId;
-                        const launch = document.getElementById('btn-gen-script');
-                        if (launch) { launch.disabled = false; launch.click(); }
+                        if (isCurrent()) { launchQueuedScriptRestart(target, stopped); }
                     } catch (e) {
                         reportScriptRestartFailure(e);
                         if (!window._scriptRecoveryRunActive) {
