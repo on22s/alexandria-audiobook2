@@ -1,11 +1,12 @@
 # Count punctuation as a token so it breaks a pair, but flag only letters.
+# Keep hyphenated compounds intact so phrases like "opt-in in" pass.
 extends: repetition
 message: "Remove the extra '%s'."
 level: error
 ignorecase: true
 alpha: true
 tokens:
-  - '[\p{L}\p{M}\d_]+|[^\s]'
+  - '[\p{L}\p{M}\d_]+(?:[-\u2010\u2011][\p{L}\p{M}\d_]+)*|[^\s]'
 exceptions:
   - had
   - that

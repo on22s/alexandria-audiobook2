@@ -1348,14 +1348,22 @@ def merge_alerts(vale_alerts, scanned_alerts, lines=None, shifts=None):
 CONFLICT_PREFIX = re.compile(r"^ {0,3}(<{7,}|>{7,}|={7,}(?=[ \t]*$))(?=[ \t]|$)")
 
 
-def get_ignored_marker_lines(lines, parsed):
-    """Protect code examples, HTML and Setext headings from the raw Vale rule.
+def get_ignored_marker_lines(lines, parsed, shifts=None):
+    """Protect code examples, HTML, link titles and Setext headings from the raw Vale rule.
 
     A separator under a line of prose looks like a heading underline, even
     inside a real conflict. Check the surrounding document, since either edge
     can be outside the block that changed.
     """
-    ignored = {row + 1 for _, places in parsed["code_spans"] for row, col in places if col <= 4}
+    shifts = shifts or [0] * len(lines)
+    ignored = {
+        row + 1 for _, places in parsed["code_spans"]
+        for row, col in places if col - shifts[row] <= 4
+    }
+    ignored.update(
+        line_number for line_number, col, _, _ in parsed["link_titles"]
+        if col - shifts[line_number - 1] <= 4
+    )
     opening = None
     underlines = set()
     for number, (kind, *_) in enumerate(parsed["lines"], 1):
@@ -1427,8 +1435,8 @@ def get_paragraph_lines(lines, changed):
 # Skip paths, filenames, flags and numbered adapter IDs such as male-lora-01.
 # The executable is spelled ffmpeg in a command or a PATH diagnostic.
 PROSE_LITERAL = re.compile(
-    r"(?i:https?://\S+)|(?<![\w.-])(?:[\w.-]*[/\\][\w./\\-]*|[\w-]*\.[\w.-]*\w|"
-    r"--[\w-]+|(?:\w+-){2,}\d+\b)|"
+    r"(?i:\b(?:https?://|www\.)\S+)|(?<![\w.-])(?:[\w.-]*[/\\][\w./\\-]*(?:[?#][\w.&=%/#+-]+)?|"
+    r"[\w-]*\.[\w.-]*\w|--[\w-]+|(?:\w+-){2,}\d+\b)|"
     r"\bffmpeg\b(?=\s+-|[^.!?]*\bPATH\b)"
 )
 
@@ -1496,7 +1504,7 @@ def lint_documents(binary, documents, scan=True):
             vale_lines, shifts = get_footnotes_as_paragraphs(lines)
             wanted_by_label[label] = (lines, wanted, shifts)
             parsed = parse_document(lines, mark_urls=True)
-            ignored_markers[label] = get_ignored_marker_lines(lines, parsed)
+            ignored_markers[label] = get_ignored_marker_lines(vale_lines, parsed, shifts)
             rows = build_prose_rows(lines, parsed, wanted)
             if rows:
                 shadow = Path(scratch) / f"p{len(prose):05d}.txt"

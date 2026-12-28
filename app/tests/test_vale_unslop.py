@@ -1770,6 +1770,11 @@ class ValeCanaryTests(unittest.TestCase):
                          [(1, col, "Alexandria.DoubledWord") for col in (1, 14, 39)])
         self.assertEqual([a[1:4] for a in self._lint("The&nbsp;the.\n\nGo&#10;go.")],
                          [(1, 1, "Alexandria.DoubledWord"), (3, 1, "Alexandria.DoubledWord")])
+        self.assertEqual(
+            self._lint("The report remains opt-in in the response. A read-only only flag, "
+                       "built-in in mode, stand-in in tests and mixed-case case all pass."),
+            [],
+        )
 
     def test_alexandria_spelling_compares_paragraphs_in_each_file(self):
         pairs = [("Gray", "grey"), ("e-book", "ebook"), ("canceled", "cancelled"), ("voice-over", "voiceover")]
@@ -1797,7 +1802,8 @@ class ValeCanaryTests(unittest.TestCase):
         self.assertEqual([a[1:4] for a in self._lint(text, {4})], [(3, 9, "Alexandria.Terms")])
 
     def test_alexandria_paths_and_generated_api_names_do_not_set_spelling(self):
-        text = ("See readalong/, ./readalong, readalong.md, .epub, report.m4b and C:\\grey\\readalong.js.\n\n"
+        text = ("See readalong/, ./readalong, readalong.md, .epub, report.m4b, C:\\grey\\readalong.js, "
+                "/api/voices?format=wav#wav and www.example.test/x?name=epub&y=LMStudio.\n\n"
                 "The ffmpeg executable is missing from PATH. Run ffmpeg -version. Use --lora male-lora-01.\n\n"
                 "<!-- api-reference-start -->\n\n"
                 "Additionally, readalong sidecar and grey voicelab.\n\n"
@@ -1825,6 +1831,11 @@ class ValeCanaryTests(unittest.TestCase):
         self.assertEqual(self._lint(text, {6}), [])
         for marker in ("<<<<<<< HEAD", "=======", ">>>>>>> topic"):
             self.assertEqual([a[1:4] for a in tool.check_text(marker, "body")], [(1, 1, rule)])
+        fn_conflict = ("Body.[^1]\n\n[^1]: First line.\n\n"
+                       "    <<<<<<< HEAD\n    Ours\n    =======\n    Theirs\n    >>>>>>> topic\n")
+        self.assertEqual([a[1:4] for a in self._lint(fn_conflict)],
+                         [(5, 5, rule), (7, 5, rule), (9, 5, rule)])
+        self.assertEqual([a[1:4] for a in self._lint(fn_conflict, {7})], [(7, 5, rule)])
         quoted = "<<<<<<< HEAD\n> Left\n=======\n> Right\n>>>>>>> topic\nUse file(s)."
         self.assertEqual([a[1:4] for a in tool.check_text(quoted, "body")],
                          [(1, 1, rule), (3, 1, rule), (5, 1, rule), (6, 5, "Alexandria.OptionalPlurals")])
@@ -1836,6 +1847,9 @@ class ValeCanaryTests(unittest.TestCase):
                  "<!--\n<<<<<<< hidden\n=======\n>>>>>>> hidden\n-->\n\n"
                  "A `multi-line\n<<<<<<< HEAD\nexample`.\n\n"
                  "[example](demo \">>>>>>> branch\")\n\n"
+                 "[example](demo \"first line\n<<<<<<< HEAD\nlast line\")\n\n"
+                 "Body.[^1]\n\n[^1]: First line.\n\n    Title\n    =======\n\n"
+                 "    A `multi-line\n    <<<<<<< HEAD\n    example`.\n\n"
                  "~~~\n<<<<<<< HEAD\n~~~\n\nReal title\n=======\n\n~~~\n>>>>>>> topic\n~~~")
         self.assertEqual(self._lint(clean), [])
         self.assertEqual(tool.check_text(clean, "body"), [])
