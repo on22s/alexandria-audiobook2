@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from routers import editor
 from project import ProjectManager
 from tests import test_chapter_export as fixtures
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 # Allow three times the old 10 s budget for tool startup on loaded runners.
@@ -65,7 +66,7 @@ class M4bCoverAdmissionTests(unittest.TestCase):
             root = Path(temporary); cover = root / 'm4b_cover.jpg'
             prior = image_bytes('JPEG'); cover.write_bytes(prior)
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, 'DATA_DIR', str(root)), TestClient(app) as client, \
+            with patch_family(get_editor_family(), 'DATA_DIR', str(root)), TestClient(app) as client, \
                     patch.object(Image, 'MAX_IMAGE_PIXELS', 400), warnings.catch_warnings():
                 warnings.simplefilter('ignore', Image.DecompressionBombWarning)
                 response = client.post('/api/m4b_cover', files={'file': ('cover.png', image_bytes('PNG'), 'image/png')})
@@ -79,7 +80,7 @@ class M4bCoverAdmissionTests(unittest.TestCase):
             original = image_bytes('JPEG'); cover.write_bytes(original)
             foreign = root / 'm4b_cover.jpg.upload.foreign'; foreign.write_bytes(b'keep')
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, 'DATA_DIR', str(root)), TestClient(app) as client:
+            with patch_family(get_editor_family(), 'DATA_DIR', str(root)), TestClient(app) as client:
                 for data in (b'not an image', b'', image_bytes('JPEG')[:-60], image_bytes('PNG')[:-20]):
                     with self.subTest(length=len(data)):
                         response = client.post('/api/m4b_cover', files={'file': ('cover.jpg', data, 'image/jpeg')})
@@ -92,7 +93,7 @@ class M4bCoverAdmissionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root); pm, chunks = fixtures._project(str(root)); pm.save_chunks(chunks)
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, 'DATA_DIR', str(root)), TestClient(app) as client:
+            with patch_family(get_editor_family(), 'DATA_DIR', str(root)), TestClient(app) as client:
                 for fmt in ('JPEG', 'PNG', 'GIF'):
                     with self.subTest(format=fmt):
                         payload = image_bytes(fmt)
@@ -119,7 +120,7 @@ class M4bCoverAdmissionTests(unittest.TestCase):
             root = Path(root); cover = root / 'm4b_cover.jpg'
             original = image_bytes('JPEG'); cover.write_bytes(original)
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, 'DATA_DIR', str(root)), TestClient(app) as client:
+            with patch_family(get_editor_family(), 'DATA_DIR', str(root)), TestClient(app) as client:
                 for pixel_limit in (200, 400):
                     with self.subTest(pixel_limit=pixel_limit), patch.object(Image, 'MAX_IMAGE_PIXELS', pixel_limit):
                         response = client.post('/api/m4b_cover', files={'file': ('cover.png', image_bytes('PNG'), 'image/png')})
@@ -190,7 +191,7 @@ class M4bCoverAdmissionTests(unittest.TestCase):
             if gc.isenabled():
                 self.addCleanup(gc.enable)
                 gc.disable()
-            with patch.object(editor, 'DATA_DIR', root), patch.object(Image.Image, 'load', side_effect=decode, autospec=True):
+            with patch_family(get_editor_family(), 'DATA_DIR', root), patch.object(Image.Image, 'load', side_effect=decode, autospec=True):
                 asyncio.run(run())
 
     def test_damaged_png_avif_and_eps_uploads_return_400_and_preserve_prior_cover(self):
@@ -201,7 +202,7 @@ class M4bCoverAdmissionTests(unittest.TestCase):
             root = Path(root); cover = root / 'm4b_cover.jpg'
             original = image_bytes('JPEG'); cover.write_bytes(original)
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, 'DATA_DIR', str(root)), TestClient(app, raise_server_exceptions=False) as client:
+            with patch_family(get_editor_family(), 'DATA_DIR', str(root)), TestClient(app, raise_server_exceptions=False) as client:
                 cases = [('png_bad_crc', 'cover.png', DAMAGED_PNG_CRC, 'image/png', None)]
                 if DAMAGED_AVIF:
                     cases.append(('avif_real', 'cover.avif', DAMAGED_AVIF, 'image/avif', None))

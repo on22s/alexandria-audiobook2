@@ -27,6 +27,10 @@ sys.path.insert(0, os.path.join(REPO, "app"))
 sys.path.insert(0, os.path.join(REPO, "app", "experiments"))
 
 from experiments.distill_eval import merge_validation_into_diagnostics, _Response  # noqa: E402
+import badigadi_artifacts  # noqa: E402
+import badigadi_llm  # noqa: E402
+import generate_script  # noqa: E402
+from tests.refactor_patch_helpers import patch_family  # noqa: E402
 from generate_script import LLMGenParams, call_llm_for_entries  # noqa: E402
 
 
@@ -59,7 +63,7 @@ class DiagnosticRecordsCause(unittest.TestCase):
         quality = {"passed": False, "findings": [
             {"code": "spoken_not_named", "message": "Synthetic unnamed speaker"}],
             "metrics": {}}
-        with patch("generate_script.get_response_log_path", side_effect=OSError("synthetic")):
+        with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=OSError("synthetic")):
             with merge_validation_into_diagnostics(client) as observe:
                 out = call_llm_for_entries(
                     client, "stub", "Synthetic system", "Synthetic prompt",

@@ -14,6 +14,7 @@ from book_state_transaction import get_book_operation_token
 from project import ProjectManager
 from routers import editor
 from tests.test_support import can_symlink
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
 
@@ -31,7 +32,7 @@ class EditorTakeHistoryTests(unittest.TestCase):
                 instruct='', take=3, status='done', audio_path='voicelines/line.wav', audio_revision='revision1')])
             if journal: manager._get_status_journal_locked().ensure_writable()
             api = FastAPI(); api.include_router(editor.router)
-            with patch.object(editor, 'project_manager', manager), patch.object(editor, 'SCRIPT_PATH', str(root/'annotated_script.json')), \
+            with patch_family(get_editor_family(), 'project_manager', manager), patch_family(get_editor_family(), 'SCRIPT_PATH', str(root/'annotated_script.json')), \
                     patch.object(manager, 'get_engine', side_effect=AssertionError('Snapshot loaded a model')), TestClient(api) as client:
                 yield root, manager, client, dict(expected_book_token=get_book_operation_token(tmp), expected_uid='line', expected_audio_revision='revision1')
 

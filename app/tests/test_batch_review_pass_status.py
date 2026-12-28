@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from routers import editor, script
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 CLEAN = ['Review complete: 2 -> 2 entries', 'Total changes: 0']
@@ -208,8 +209,8 @@ class BatchOptionAdmissionTests(unittest.TestCase):
             return "new-claim"
 
         with patch_family(SCRIPT_ROUTER_FAMILY, "process_state", state), \
-             patch.object(editor, "process_state", state), \
-             patch.object(editor, "_get_review_checkpoint_snapshot", return_value=([], "fixture")), \
+             patch_family(get_editor_family(), "process_state", state), \
+             patch_family(get_editor_family(), "_get_review_checkpoint_snapshot", return_value=([], "fixture")), \
              patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"), \
              patch_family(SCRIPT_ROUTER_FAMILY, "reserve_background_task", side_effect=reserve), \
              patch_family(SCRIPT_ROUTER_FAMILY, "register_claimed_background_task") as registered, \

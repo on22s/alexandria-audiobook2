@@ -5,7 +5,8 @@ span; where no such cut exists the old space split applies and the record
 says so."""
 import unittest
 
-from generate_script import split_into_chunk_records, _safe_cut_points
+from generate_script import split_into_chunk_records
+from badigadi_source_chunks import _safe_cut_points
 
 LINES = [
     'At the end of the platform the inspector called, “The green flag is missing! Who took it from the case?”',

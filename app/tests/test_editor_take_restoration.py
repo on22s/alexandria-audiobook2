@@ -17,6 +17,7 @@ from synthesis_recovery_serving import NativeRecoveryServingIdentity
 from synthesis_workspace import is_synthesis_workspace_supported
 from tests.test_support import use_private_cpu_fixture_lock
 from tests import test_take_restoration as restore_cases
+from tests.refactor_patch_helpers import patch_target
 
 
 @unittest.skipUnless(is_synthesis_workspace_supported(), 'Registered restore staging requires durable directory storage')
@@ -32,7 +33,7 @@ class EditorTakeRestorationTests(unittest.TestCase):
                 (core,'_task_claims',{}),(core,'_gpu_leases',{}),(core,'DATA_DIR',str(root)),
                 (editor,'DATA_DIR',str(root)),(editor,'SCRIPT_PATH',str(root/'annotated_script.json')),
                 (editor,'CONFIG_PATH',manager.config_path),(editor,'project_manager',manager)):
-                stack.enter_context(patch.object(module,name,value))
+                stack.enter_context(patch_target(module,name,value))
             stack.enter_context(use_private_cpu_fixture_lock())
             api=FastAPI();api.include_router(editor.router)
             client=stack.enter_context(TestClient(api))

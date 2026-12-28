@@ -14,6 +14,8 @@ from contextlib import ExitStack
 
 import tts
 from routers import voices as voices_module
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from speaker_traits import get_entry_speaker, get_persona_state_targets
 from tests import test_state_personas as state_persona_tests
 from tests.frontend_source import build_frontend_js_dir
@@ -36,13 +38,13 @@ class ScriptFixture(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.script_path = os.path.join(self.tmp.name, "script.json")
         self.write_script(two_state_script())
-        self.patches = [patch.object(voices_module, "SCRIPT_PATH", self.script_path)]
+        self.patches = [patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", self.script_path)]
         for p in self.patches:
-            p.start()
+            p.__enter__()
 
     def tearDown(self):
-        for p in self.patches:
-            p.stop()
+        for p in reversed(self.patches):
+            p.__exit__(None, None, None)
         self.tmp.cleanup()
 
     def write_script(self, script):
@@ -267,9 +269,9 @@ class T8TimelineExactSpeakerTests(ScriptFixture):
         self.write_script(script)
         voice_path = os.path.join(self.tmp.name, "voices.json")
         Path(voice_path).write_text("{}", encoding="utf-8")
-        with patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path), \
-             patch.object(voices_module, "CHUNKS_PATH", os.path.join(self.tmp.name, "none.json")), \
-             patch.object(voices_module, "_build_lora_candidates", return_value=[]):
+        with patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", voice_path), \
+             patch_family(VOICE_ROUTE_MODULES, "CHUNKS_PATH", os.path.join(self.tmp.name, "none.json")), \
+             patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=[]):
             for name in ("Mira", "MIRA"):
                 got = asyncio.run(voices_module.get_voice_state_timeline(name))
                 self.assertEqual([], got["states"], name)   # each has ONE settled state of its own
@@ -358,7 +360,7 @@ class T11CommaSpeakerTests(unittest.TestCase):
                         SimpleNamespace(speaker="", speakers=f"{silent},")))
 
     def test_routes_pass_the_exact_speaker(self):
-        source = Path(voices_module.__file__).read_text(encoding="utf-8")
+        source = "".join(Path(module.__file__).read_text(encoding="utf-8") for module in VOICE_ROUTE_MODULES)
         self.assertNotIn('"--speakers", request.speaker', source)
 
 
@@ -473,7 +475,7 @@ class VoicesListImportanceOrderTests(unittest.TestCase):
 
     def test_casting_uses_the_same_order(self):
         from core import get_cast_importance_order
-        source = Path(voices_module.__file__).read_text(encoding="utf-8")
+        source = "".join(Path(module.__file__).read_text(encoding="utf-8") for module in VOICE_ROUTE_MODULES)
         self.assertEqual(2, source.count("get_cast_importance_order("))     # Voices list + suggestion allocation
         self.assertEqual(["Narrator", "B", "A", "C"],
                          get_cast_importance_order(["A", "Narrator", "C", "B"], {"A": 3, "B": 9, "C": 3}))

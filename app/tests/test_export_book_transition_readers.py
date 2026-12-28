@@ -35,6 +35,8 @@ import ghislaine_book_journal
 import ghislaine_book_workspace_cleanup
 import ghislaine_book_transaction_recovery
 from tests.refactor_patch_helpers import patch_family
+from tests.refactor_patch_helpers import get_editor_family, patch_family
+from tests.refactor_patch_helpers import patch_target
 
 OLD = {name: ('OLD ' + name).encode() for name in (
     'mp3', 'm4b', 'audacity', 'chapter', 'mixed.mp3', 'mixed.wav', 'mixed.m4b')}
@@ -72,12 +74,12 @@ class ExportReaderFixture:
         (self.paths['chapter'].parent / 'manifest.json').write_text(json.dumps(
             {'chapters': [{'index': 1, 'file': 'one.mp3'}]}))
         for module in (editor, sound_design):
-            stack.enter_context(patch.object(module, 'DATA_DIR', str(root), create=True))
-        stack.enter_context(patch.object(editor, 'AUDIOBOOK_PATH',
+            stack.enter_context(patch_target(module, 'DATA_DIR', str(root), create=True))
+        stack.enter_context(patch_family(get_editor_family(), 'AUDIOBOOK_PATH',
                                         str(self.paths['mp3']), create=True))
-        stack.enter_context(patch.object(editor, 'M4B_PATH',
+        stack.enter_context(patch_family(get_editor_family(), 'M4B_PATH',
                                         str(self.paths['m4b']), create=True))
-        stack.enter_context(patch.object(editor, '_chapter_export_dir',
+        stack.enter_context(patch_family(get_editor_family(), '_chapter_export_dir',
                                         return_value=str(self.paths['chapter'].parent)))
         stack.enter_context(patch.object(core, 'DATA_DIR', str(root)))
         stack.enter_context(patch.object(core, 'process_state', {}))

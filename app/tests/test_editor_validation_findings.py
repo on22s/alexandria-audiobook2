@@ -10,6 +10,7 @@ import httpx
 from fastapi import FastAPI
 from project import ProjectManager
 from routers import editor
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class EditorValidationFindingTests(unittest.TestCase):
@@ -32,7 +33,7 @@ class EditorValidationFindingTests(unittest.TestCase):
                         for field in ('uid','text','speaker','status','audio_path'):
                             self.assertEqual(before[field],stored[field])
                         results.append({'requested':requested,'status':response.status_code,'stored_pause':stored.get('pause_after')})
-            with patch.object(editor,'project_manager',manager), patch.object(editor,'SCRIPT_PATH',str(Path(tmp)/'annotated_script.json')):
+            with patch_family(get_editor_family(),'project_manager',manager), patch_family(get_editor_family(),'SCRIPT_PATH',str(Path(tmp)/'annotated_script.json')):
                 identity={'expected_uid':manager.load_chunks()[0]['uid'],
                           'expected_book_token':editor.get_snapshot_digest(editor.get_editor_book_identity(tmp))}
                 asyncio.run(probe())
@@ -59,7 +60,7 @@ class EditorValidationFindingTests(unittest.TestCase):
                         self.assertEqual(409,missing.status_code)
                         self.assertEqual(before,Path(manager.chunks_path).read_bytes())
                         results.append({'index':index,'status':missing.status_code})
-            with patch.object(editor,'project_manager',manager), patch.object(editor,'SCRIPT_PATH',str(Path(tmp)/'annotated_script.json')):
+            with patch_family(get_editor_family(),'project_manager',manager), patch_family(get_editor_family(),'SCRIPT_PATH',str(Path(tmp)/'annotated_script.json')):
                 identity={'expected_uid':manager.load_chunks()[0]['uid'],
                           'expected_book_token':editor.get_snapshot_digest(editor.get_editor_book_identity(tmp))}
                 asyncio.run(probe())

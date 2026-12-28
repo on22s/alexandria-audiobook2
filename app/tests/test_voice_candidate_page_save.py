@@ -46,12 +46,14 @@ class VoicesPageCase(unittest.TestCase):
         self.root = Path(folder.name)
         self.engine = FakeEngine(folder.name)
         self.open_book({})
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         for name, value in (("SCRIPT_PATH", str(self.root / "annotated_script.json")),
                             ("VOICE_CONFIG_PATH", str(self.root / "voice_config.json")),
                             ("project_manager", ProjectManager(folder.name))):
-            patcher = patch.object(voices, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+            patcher = patch_family(VOICE_ROUTE_MODULES, name, value)
+            patcher.__enter__()
+            self.addCleanup(patcher.__exit__, None, None, None)
         self.app = FastAPI()
         self.app.include_router(voices.router)
         self.client = TestClient(self.app)

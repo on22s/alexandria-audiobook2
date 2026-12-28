@@ -8,6 +8,9 @@ from tests.refactor_patch_helpers import patch_family
 import zenith_duplicate_checks
 import zenith_source_index
 import zenith_text_normalization
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
 
 
 class PersonaTextControlTests(unittest.TestCase):
@@ -53,7 +56,7 @@ class PersonaTextControlTests(unittest.TestCase):
             message=SimpleNamespace(content=json.dumps(payload)),finish_reason='stop')],usage=None))
         client=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
         attempts=[]
-        with tempfile.TemporaryDirectory() as tmp,patch.object(generation,'get_response_log_path',return_value=str(Path(tmp)/'response.log')),contextlib.redirect_stdout(io.StringIO()) as output:
+        with tempfile.TemporaryDirectory() as tmp,patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp)/'response.log')),contextlib.redirect_stdout(io.StringIO()) as output:
             result=generation.call_llm_for_object(client,'fixture','Return persona JSON.','ALICE',
                 generation.LLMGenParams(),label="PERSONA ALICE",validate_object=validate_persona_payload,max_retries=0,attempt_observer=attempts.append)
             self.assertIn('U+001B',output.getvalue())

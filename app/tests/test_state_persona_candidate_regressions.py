@@ -15,6 +15,7 @@ from speaker_traits import (get_persona_state_targets, get_persona_state_entries
 from tests import test_state_personas as fixtures
 from tests.test_state_personas import state_script
 from tests.frontend_source import build_frontend_js_dir
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class StateEvidenceRegressionTests(unittest.TestCase):
@@ -181,6 +182,8 @@ class StateApiCandidateRegressionTests(unittest.TestCase):
 
     def test_state_suggestions_preserve_scope_count_spoken_rows_and_refuse_base_apply(self):
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             client, path, _ = self.fixture(directory, stack)
             script = state_script()
@@ -195,8 +198,8 @@ class StateApiCandidateRegressionTests(unittest.TestCase):
             for name, result in [('_build_lora_candidates', [{'adapter_id': 'adult_voice', 'name': 'Adult',
                   'type': 'lora', 'gender': 'male', 'age_group': 'adult', 'description': 'Adult natural voice'}]),
                   ('_load_voice_library', {'casts': {}, 'favorites': []}), ('get_active_book_id', 'book')]:
-                stack.enter_context(patch.object(voices, name, return_value=result))
-            stack.enter_context(patch.object(voices, '_make_llm_client', side_effect=RuntimeError('offline fixture')))
+                stack.enter_context(patch_family(VOICE_ROUTE_MODULES, name, return_value=result))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, '_make_llm_client', side_effect=RuntimeError('offline fixture')))
             token = client.get('/api/voice_config/snapshot').json()['book_token']
             result = voices._suggest_voices_impl(voices.SuggestVoicesRequest(characters=['ARTHUR'],
                 state_version=target['version_id'], book_token=token))
@@ -218,10 +221,10 @@ class StateApiCandidateRegressionTests(unittest.TestCase):
             _, path, targets = self.fixture(directory, stack)
             config = json.loads(path.read_text()); config['NARRATOR'] = {'ready': True}
             config['ARTHUR']['version_timeline'] = [{'from_index': t['from_entry'], 'version_id': t['version_id']} for t in targets]
-            stack.enter_context(patch.object(editor, 'DATA_DIR', directory))
-            stack.enter_context(patch.object(editor, 'SCRIPT_PATH', str(Path(directory, 'annotated_script.json'))))
-            stack.enter_context(patch.object(editor, 'project_manager', ProjectManager(directory)))
-            schedule = stack.enter_context(patch.object(editor, 'schedule_claimed_background_task'))
+            stack.enter_context(patch_family(get_editor_family(), 'DATA_DIR', directory))
+            stack.enter_context(patch_family(get_editor_family(), 'SCRIPT_PATH', str(Path(directory, 'annotated_script.json'))))
+            stack.enter_context(patch_family(get_editor_family(), 'project_manager', ProjectManager(directory)))
+            schedule = stack.enter_context(patch_family(get_editor_family(), 'schedule_claimed_background_task'))
             app = FastAPI(); app.include_router(editor.router)
             client = stack.enter_context(TestClient(app))
             for root_ready, states_ready, expected in ((False, True, 200), (True, False, 409)):
@@ -247,11 +250,13 @@ class StatePublicationCandidateRegressionTests(unittest.TestCase):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         from routers import voices
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             root = Path(directory); target = get_persona_state_targets(state_script())['ARTHUR'][0]['version_id']
             for name, value in [('SCRIPT_PATH', str(root / 'annotated_script.json')),
                                 ('VOICE_CONFIG_PATH', str(root / 'voice_config.json'))]:
-                stack.enter_context(patch.object(voices, name, value))
+                stack.enter_context(patch_family(VOICE_ROUTE_MODULES, name, value))
             app = FastAPI(); app.include_router(voices.router); client = stack.enter_context(TestClient(app))
             original = elinalise_advanced_personas._compile_persona; deleted = []
             def compile_hook(*args, **kwargs):

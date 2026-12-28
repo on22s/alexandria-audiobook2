@@ -11,6 +11,8 @@ from fastapi.testclient import TestClient
 from routers import editor
 from tests.test_chapter_export import _project
 from tests.test_support import HANG_SECONDS
+from tests.refactor_patch_helpers import get_editor_family, patch_family
+from tests.refactor_patch_helpers import patch_target
 
 
 class MergeIntegrityAdmission(unittest.TestCase):
@@ -44,8 +46,8 @@ class MergeIntegrityAdmission(unittest.TestCase):
         stack.enter_context(patch('core.DATA_DIR', self.temp.name))
         for name, value in {'DATA_DIR': self.temp.name, 'SCRIPT_PATH': str(self.script),
                             'project_manager': self.project, 'process_state': self.tasks}.items():
-            stack.enter_context(patch.object(editor, name, value))
-        stack.enter_context(patch.object(editor, 'schedule_claimed_background_task',
+            stack.enter_context(patch_family(get_editor_family(), name, value))
+        stack.enter_context(patch_family(get_editor_family(), 'schedule_claimed_background_task',
                                         side_effect=lambda *args: self.scheduled.append(args)))
         app = FastAPI()
         app.include_router(editor.router)
@@ -123,9 +125,9 @@ class MergeIntegrityAdmission(unittest.TestCase):
                 ('M4B_PATH', str(self.root / 'book.m4b')),
             ):
                 if hasattr(module, name):
-                    stack.enter_context(patch.object(module, name, value))
+                    stack.enter_context(patch_target(module, name, value))
         for module in (core, library):
-            stack.enter_context(patch.object(module, 'process_state', self.tasks))
+            stack.enter_context(patch_target(module, 'process_state', self.tasks))
         for name in ('_task_claims', '_gpu_leases', '_saved_book_publications'):
             stack.enter_context(patch.object(core, name, {}))
         app = FastAPI()
@@ -371,9 +373,9 @@ class MergeIntegrityAdmission(unittest.TestCase):
                     ('M4B_PATH', str(self.root / 'book.m4b')),
                 ):
                     if hasattr(module, name):
-                        stack.enter_context(patch.object(module, name, value))
+                        stack.enter_context(patch_target(module, name, value))
             for module in (core, library):
-                stack.enter_context(patch.object(module, 'process_state', self.tasks))
+                stack.enter_context(patch_target(module, 'process_state', self.tasks))
             for name in ('_task_claims', '_gpu_leases', '_saved_book_publications'):
                 stack.enter_context(patch.object(core, name, {}))
             app = FastAPI()

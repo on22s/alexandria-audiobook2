@@ -11,6 +11,7 @@ from routers import editor
 from project import CHAPTER_EXPORT_DIR, ProjectManager
 from tests import test_chapter_export as chapter_fixture
 from tests.test_support import use_private_cpu_fixture_lock
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class EditorIndexSelectionTests(unittest.TestCase):
@@ -23,10 +24,10 @@ class EditorIndexSelectionTests(unittest.TestCase):
             before = Path(pm.chunks_path).read_bytes()
             app = FastAPI(); app.include_router(editor.router)
             with patch('core.DATA_DIR', root), \
-                 patch.object(editor, 'project_manager', pm), \
-                 patch.object(editor, 'check_global_gpu_lock'), \
-                 patch.object(editor, 'load_app_config', return_value={}), \
-                 patch.object(editor, 'schedule_claimed_background_task') as schedule, TestClient(app) as client:
+                 patch_family(get_editor_family(), 'project_manager', pm), \
+                 patch_family(get_editor_family(), 'check_global_gpu_lock'), \
+                 patch_family(get_editor_family(), 'load_app_config', return_value={}), \
+                 patch_family(get_editor_family(), 'schedule_claimed_background_task') as schedule, TestClient(app) as client:
                 for route in ('/api/generate_batch', '/api/generate_batch_fast'):
                     for indices in ([], [-1], [3], [999999], [0, 3], [True], ['1'], [1.5]):
                         with self.subTest(route=route, indices=indices):
@@ -46,11 +47,11 @@ class EditorIndexSelectionTests(unittest.TestCase):
                 tasks.add_task(callback)
             state = copy.deepcopy(editor.process_state)
             with patch('core.DATA_DIR', root), \
-                 patch.object(editor, 'project_manager', pm), \
-                 patch.object(editor, 'process_state', state), \
-                 patch.object(editor, 'check_global_gpu_lock'), \
-                 patch.object(editor, 'load_app_config', return_value={}), \
-                 patch.object(editor, 'schedule_claimed_background_task', side_effect=schedule), \
+                 patch_family(get_editor_family(), 'project_manager', pm), \
+                 patch_family(get_editor_family(), 'process_state', state), \
+                 patch_family(get_editor_family(), 'check_global_gpu_lock'), \
+                 patch_family(get_editor_family(), 'load_app_config', return_value={}), \
+                 patch_family(get_editor_family(), 'schedule_claimed_background_task', side_effect=schedule), \
                  patch.object(pm, 'generate_chunks_parallel', return_value={'completed': [0, 2], 'failed': []}) as parallel, \
                  patch.object(pm, 'generate_chunks_batch', return_value={'completed': [0, 2], 'failed': []}) as batch, TestClient(app) as client:
                 for route, worker in (('/api/generate_batch', parallel), ('/api/generate_batch_fast', batch)):
@@ -65,8 +66,8 @@ class EditorIndexSelectionTests(unittest.TestCase):
             pm, chunks = chapter_fixture._project(root)
             pm.save_chunks(chunks)
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, 'project_manager', pm), \
-                 patch.object(editor, 'schedule_claimed_background_task') as schedule, TestClient(app) as client:
+            with patch_family(get_editor_family(), 'project_manager', pm), \
+                 patch_family(get_editor_family(), 'schedule_claimed_background_task') as schedule, TestClient(app) as client:
                 for per_chunk, count in ((False, 2), (True, 5)):
                     for indices in ([], [-1], [count], [0, count], [True], ['1']):
                         with self.subTest(per_chunk=per_chunk, indices=indices):
@@ -95,11 +96,11 @@ class EditorIndexSelectionTests(unittest.TestCase):
                     verify()
                 tasks.add_task(callback)
             with patch('core.DATA_DIR', root), \
-                 patch.object(editor, 'project_manager', pm), \
-                 patch.object(editor, 'DATA_DIR', root), \
-                 patch.object(editor, 'SCRIPT_PATH', pm.script_path), \
-                 patch.object(editor, 'process_state', state), \
-                 patch.object(editor, 'schedule_claimed_background_task', side_effect=schedule), \
+                 patch_family(get_editor_family(), 'project_manager', pm), \
+                 patch_family(get_editor_family(), 'DATA_DIR', root), \
+                 patch_family(get_editor_family(), 'SCRIPT_PATH', pm.script_path), \
+                 patch_family(get_editor_family(), 'process_state', state), \
+                 patch_family(get_editor_family(), 'schedule_claimed_background_task', side_effect=schedule), \
                  patch.object(pm, 'export_chapters', wraps=pm.export_chapters) as export, TestClient(app) as client:
                 response = client.post('/api/export_chapters', json={'format': 'wav', 'chapters': [1, 0, 1]})
                 self.assertEqual(200, response.status_code, response.text)

@@ -13,6 +13,7 @@ from project_scope_exports import (get_scope_export_inventory, is_scope_export_h
                                    is_scope_export_inventory_compatible,
                                    record_export_publication, require_scope_export_current)
 from routers import editor
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class ScopeExportTests(unittest.TestCase):
@@ -22,8 +23,8 @@ class ScopeExportTests(unittest.TestCase):
             chapters=root/'chapter_exports';chapters.mkdir();chapter=chapters/'one.mp3';chapter.write_bytes(b'old chapter')
             baseline=get_scope_export_inventory(root)
             (root/'state.json').write_text(json.dumps({'_source_scope_exports':baseline}))
-            with patch.object(editor,'DATA_DIR',str(root)),patch.object(editor,'AUDIOBOOK_PATH',str(mp3)),\
-                    patch.object(editor,'_chapter_export_dir',return_value=str(chapters)):
+            with patch_family(get_editor_family(),'DATA_DIR',str(root)),patch_family(get_editor_family(),'AUDIOBOOK_PATH',str(mp3)),\
+                    patch_family(get_editor_family(),'_chapter_export_dir',return_value=str(chapters)):
                 with self.assertRaises(HTTPException) as blocked:asyncio.run(editor.get_audiobook())
                 self.assertEqual(409,blocked.exception.status_code)
                 with self.assertRaises(HTTPException) as blocked:editor._exported_chapter_path('one.mp3')
@@ -96,8 +97,8 @@ class ScopeExportTests(unittest.TestCase):
                         require_scope_export_current(root, mp3)
                     self.assertEqual(409, blocked.exception.status_code)
                     self.assertIn(detail_needle, blocked.exception.detail)
-                    with patch.object(editor, 'DATA_DIR', str(root)), \
-                            patch.object(editor, 'AUDIOBOOK_PATH', str(mp3)):
+                    with patch_family(get_editor_family(), 'DATA_DIR', str(root)), \
+                            patch_family(get_editor_family(), 'AUDIOBOOK_PATH', str(mp3)):
                         with self.assertRaises(HTTPException) as blocked:
                             asyncio.run(editor.get_audiobook())
                     self.assertEqual(409, blocked.exception.status_code)

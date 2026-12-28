@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import editor
 from project import ProjectManager
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class EditorPollDeltaTests(unittest.TestCase):
@@ -23,8 +24,8 @@ class EditorPollDeltaTests(unittest.TestCase):
             (root / 'voice_config.json').write_text(json.dumps(voices))
             app = FastAPI()
             app.include_router(editor.router)
-            with patch.object(editor, 'project_manager', manager), \
-                    patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), TestClient(app) as client:
+            with patch_family(get_editor_family(), 'project_manager', manager), \
+                    patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), TestClient(app) as client:
                 yield root, client
 
     def test_delivery_marker_uses_the_rendered_root_at_the_line(self):
@@ -110,7 +111,7 @@ class EditorPollDeltaTests(unittest.TestCase):
     def test_fixed_cast_poll_resolves_each_script_spelling_once(self):
         voices = {'Ana': {'type': 'clone'}, 'Ben': {'type': 'custom'}}
         with self.delivery_fixture(voices, ['ANA', 'Ben'] * 50) as (_, client), \
-                patch.object(editor, 'get_chunk_render_voice_selection',
+                patch_family(get_editor_family(), 'get_chunk_render_voice_selection',
                              wraps=editor.get_chunk_render_voice_selection) as select:
             response = client.get('/api/chunks/status')
             self.assertEqual(response.status_code, 200, response.text)
@@ -125,7 +126,7 @@ class EditorPollDeltaTests(unittest.TestCase):
             'NARRATOR': {'type': 'design', 'narrator_strategy': 'focus'},
         }
         with self.delivery_fixture(voices, ['A', 'NARRATOR', 'A', 'A', 'NARRATOR']) as (root, client), \
-                patch.object(editor, 'get_chunk_render_voice_selection',
+                patch_family(get_editor_family(), 'get_chunk_render_voice_selection',
                              wraps=editor.get_chunk_render_voice_selection) as select:
             rows_path = root / 'chunks.json'
             rows = json.loads(rows_path.read_bytes())
@@ -173,7 +174,7 @@ class EditorPollDeltaTests(unittest.TestCase):
             for i, row in enumerate(rows):
                 row['focus_speaker'] = readers[i % len(readers)]
             path.write_text(json.dumps(rows))
-            with patch.object(editor, 'get_chunk_render_voice_selection',
+            with patch_family(get_editor_family(), 'get_chunk_render_voice_selection',
                               wraps=editor.get_chunk_render_voice_selection) as select:
                 snapshot = client.get('/api/chunks/status').json()
                 marked = [row['id'] for row in snapshot['chunks'] if row.get('clone_ignores_delivery')]
@@ -204,7 +205,7 @@ class EditorPollDeltaTests(unittest.TestCase):
                     self.assertTrue(release.wait(5))
                 return classify(voices, chunk, index)
 
-            with patch.object(editor, '_is_clone_delivery', held), ThreadPoolExecutor(1) as pool:
+            with patch_family(get_editor_family(), '_is_clone_delivery', held), ThreadPoolExecutor(1) as pool:
                 older = pool.submit(client.get, '/api/chunks/status')
                 try:
                     self.assertTrue(entered.wait(5))
@@ -276,8 +277,8 @@ class EditorPollDeltaTests(unittest.TestCase):
                 rows = [row, dict(row, uid='other-row')] if value == 'duplicate' else [row]
                 raw = json.dumps(rows).encode(); (root / 'chunks.json').write_bytes(raw)
                 app = FastAPI(); app.include_router(editor.router)
-                with patch.object(editor, 'project_manager', pm), \
-                        patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+                with patch_family(get_editor_family(), 'project_manager', pm), \
+                        patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
                         TestClient(app, raise_server_exceptions=False) as client:
                     responses = [client.get('/api/chunks'), client.get('/api/chunks/status')]
                     self.assertEqual([409, 409], [response.status_code for response in responses])
@@ -302,7 +303,7 @@ class EditorPollDeltaTests(unittest.TestCase):
             pm.save_chunks([{'id': i, 'uid': f'row-{i}', 'text': 'A long line. ' * 100,
                 'speaker': 'Narrator', 'status': 'generating' if i == 7 else 'pending'} for i in range(500)])
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, 'project_manager', pm), patch.object(editor, 'SCRIPT_PATH', str(Path(root)/'annotated_script.json')), TestClient(app) as client:
+            with patch_family(get_editor_family(), 'project_manager', pm), patch_family(get_editor_family(), 'SCRIPT_PATH', str(Path(root)/'annotated_script.json')), TestClient(app) as client:
                 first = client.get('/api/chunks/status')
                 self.assertEqual(200, first.status_code, first.text)
                 data = first.json(); self.assertTrue(data['full']); self.assertEqual(500,len(data['chunks']))
@@ -327,7 +328,7 @@ class EditorPollDeltaTests(unittest.TestCase):
             root=Path(root); pm=ProjectManager(str(root))
             pm.save_chunks([{'id':0,'uid':'row','text':'Hello','status':'generating'}])
             app=FastAPI();app.include_router(editor.router)
-            with patch.object(editor,'project_manager',pm),patch.object(editor,'SCRIPT_PATH',str(root/'annotated_script.json')),TestClient(app) as client:
+            with patch_family(get_editor_family(),'project_manager',pm),patch_family(get_editor_family(),'SCRIPT_PATH',str(root/'annotated_script.json')),TestClient(app) as client:
                 first=client.get('/api/chunks/status').json();before=(root/'chunks.json').read_bytes()
                 ChunkStatusJournal(root/'chunks.json',{'active_book_id':None,'book_generation':None}).apply_update('row',{'status':'done','audio_path':'one.wav'})
                 changed=client.get('/api/chunks/status',params={'revision':first['revision']}).json()
@@ -361,8 +362,8 @@ class EditorPollDeltaTests(unittest.TestCase):
                                       status='pending',take=1)])
             manager._get_status_journal_locked().ensure_writable()
             app=FastAPI();app.include_router(editor.router)
-            with patch.object(editor,'project_manager',manager), \
-                    patch.object(editor,'SCRIPT_PATH',str(root/'annotated_script.json')),TestClient(app) as client:
+            with patch_family(get_editor_family(),'project_manager',manager), \
+                    patch_family(get_editor_family(),'SCRIPT_PATH',str(root/'annotated_script.json')),TestClient(app) as client:
                 first=client.get('/api/chunks/status').json()
                 original=(root/'chunks.json').read_bytes()
                 manager._update_chunk_fields_by_uid('line',take=2)

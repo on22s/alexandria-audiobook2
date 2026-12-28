@@ -30,11 +30,14 @@ import review_script
 import cliff_review_source_order
 from routers import (casting, editor, preparer, pronunciation_panel, script, scripts_library, system,
                      voice_library, voices)
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from script_selection_binding import MalformedSelectionState, _output_proof_values, _read_selection_state
 import sound_design_context
 from voice_config_store import InvalidVoiceConfigError, read_voice_config
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 def _nested(depth):
@@ -265,8 +268,9 @@ class SavedDepthTests(unittest.TestCase):
         api.include_router(editor.router)
         script_path = self.root / "annotated_script.json"
         voices = self.root / "voice_config.json"
-        with (patch.multiple(editor, DATA_DIR=str(self.root), SCRIPT_PATH=str(script_path)),
-              patch.object(editor, "schedule_claimed_background_task") as schedule,
+        with (patch_family(get_editor_family(), 'DATA_DIR', str(self.root)),
+              patch_family(get_editor_family(), 'SCRIPT_PATH', str(script_path)),
+              patch_family(get_editor_family(), "schedule_claimed_background_task") as schedule,
               TestClient(api, raise_server_exceptions=False) as client):
             with patch.object(editor.MasteringOptions, "model_validate_json", side_effect=AssertionError) as decode:
                 response = client.get("/api/export_chapters/preview", params={"mastering": _nested(65)})
@@ -375,15 +379,21 @@ class SavedDepthTests(unittest.TestCase):
                      {"revision": "0" * 64, "book_token": "0" * 64}),
                     (config, "POST", "/api/persona/recover", {"speaker": "Ann", "persona_json": persona})]
         with ExitStack() as stack:
-            for module in (core, scripts_library, voice_library, voices, script, casting, editor):
-                if module is not core:
+            for module in (core, scripts_library, voice_library, voices, script, casting, *get_editor_family()):
+                if module is not core and module.__name__.startswith("routers.") and not module.__name__.startswith("routers.ariel_"):
                     api.include_router(module.router)
                 if module is script:
                     for key, value in paths.items():
                         if hasattr(script, key):
                             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, key, value))
+                elif module is voices:
+                    for key, value in paths.items():
+                        if any(key in vars(part) for part in VOICE_ROUTE_MODULES):
+                            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, key, value))
                 else:
-                    stack.enter_context(patch.multiple(module, **{k: v for k, v in paths.items() if hasattr(module, k)}))
+                    matching = {k: v for k, v in paths.items() if hasattr(module, k)}
+                    if matching:
+                        stack.enter_context(patch.multiple(module, **matching))
             client = stack.enter_context(TestClient(api, raise_server_exceptions=False))
             for target, method, url, body in requests:
                 for depth in (101, 2000, 65000):
@@ -695,13 +705,13 @@ class AudioFingerprintDepthTests(unittest.TestCase):
         for key, value in (("SCRIPT_PATH", str(script_path)), ("VOICE_CONFIG_PATH", str(config_path)),
                            ("VOICE_LIBRARY_PATH", str(library_path))):
             stack.enter_context(patch.object(core, key, value))
-            stack.enter_context(patch.object(voices, key, value))
-        stack.enter_context(patch.object(voices, "CHUNKS_PATH", str(chunks_path)))
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, key, value))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "CHUNKS_PATH", str(chunks_path)))
         stack.enter_context(patch.object(core, "DATA_DIR", str(root)))
-        stack.enter_context(patch.object(voices, "project_manager", manager))
-        stack.enter_context(patch.object(voices, "_script_line_counts",
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "project_manager", manager))
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "_script_line_counts",
                                          side_effect=lambda path=None: {"Hero": 1, "NARRATOR": 1}))
-        stack.enter_context(patch.object(voices, "_build_lora_candidates",
+        stack.enter_context(patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates",
                                          return_value=[{"adapter_id": "warm_alto", "name": "Warm Alto", "type": "lora"}]))
         api = FastAPI()
         api.exception_handlers.update(app_module.app.exception_handlers)
@@ -758,7 +768,7 @@ class AudioFingerprintDepthTests(unittest.TestCase):
                 for body_depth in (99, 100, 101):
                     body = {id_key: f"id_{body_depth}", "config": _nested_config(body_depth - 1)}
                     with self.subTest(url=url, body_depth=body_depth), \
-                            patch.object(voices, "file_lock", wraps=voices.file_lock) as lock_spy:
+                            patch_family(VOICE_ROUTE_MODULES, "file_lock", wraps=voices.file_lock) as lock_spy:
                         resp = client.post(url, json=body)
                         self.assertEqual(422, resp.status_code, resp.text)
                         self.assertEqual(before_config, config_path.read_bytes())
@@ -794,7 +804,7 @@ class AudioFingerprintDepthTests(unittest.TestCase):
                 "v1": {"type": "custom", "voice": "Ryan"},
                 state_id: {"type": "custom", "voice": "Ryan", "persona_state": state_target},
             }})
-        with stack, patch.object(voices, "get_current_persona_state", return_value=state_target):
+        with stack, patch_family(VOICE_ROUTE_MODULES, "get_current_persona_state", return_value=state_target):
             book_token = books.get_book_snapshot_token(
                 books.get_book_snapshot(str(root), allow_missing_script=True, include_voices=False))
             before_config = config_path.read_bytes()
@@ -803,7 +813,7 @@ class AudioFingerprintDepthTests(unittest.TestCase):
                     body = {"version_id": version_id, "candidate_id": f"sc_{body_depth}",
                             "book_token": book_token, "config": _nested_config(body_depth - 1)}
                     with self.subTest(version_id=version_id, body_depth=body_depth), \
-                            patch.object(voices, "file_lock", wraps=voices.file_lock) as lock_spy:
+                            patch_family(VOICE_ROUTE_MODULES, "file_lock", wraps=voices.file_lock) as lock_spy:
                         resp = client.post("/api/voices/Hero/candidates", json=body)
                         self.assertEqual(422, resp.status_code, resp.text)
                         self.assertEqual(before_config, config_path.read_bytes())
@@ -831,8 +841,8 @@ class AudioFingerprintDepthTests(unittest.TestCase):
                 headers = {"Content-Type": "application/json"}
                 for raw in bad_configs:
                     with self.subTest(route=route, raw=raw), \
-                            patch.object(voices, "ensure_book_state", wraps=voices.ensure_book_state) as admission, \
-                            patch.object(voices, "file_lock", wraps=voices.file_lock) as lock:
+                            patch_family(VOICE_ROUTE_MODULES, "ensure_book_state", wraps=voices.ensure_book_state) as admission, \
+                            patch_family(VOICE_ROUTE_MODULES, "file_lock", wraps=voices.file_lock) as lock:
                         response = client.post(url, content=prefix + raw + b'}', headers=headers)
                         self.assertEqual(422, response.status_code, response.text)
                         self.assertEqual(["body", "config"], response.json()["detail"][0]["loc"])
@@ -907,8 +917,8 @@ class AudioFingerprintDepthTests(unittest.TestCase):
                     bodies.append(("", {"characters": [name], **cast}))
                 for suffix, body in bodies:
                     with self.subTest(route=suffix, field=field), \
-                            patch.object(voices, "ensure_book_state", wraps=voices.ensure_book_state) as admission, \
-                            patch.object(voices, "_lock_voice_library", wraps=voices._lock_voice_library) as lock:
+                            patch_family(VOICE_ROUTE_MODULES, "ensure_book_state", wraps=voices.ensure_book_state) as admission, \
+                            patch_family(VOICE_ROUTE_MODULES, "_lock_voice_library", wraps=voices._lock_voice_library) as lock:
                         dispatch.reset_mock()
                         response = client.post("/api/suggest_voices" + suffix,
                                                content=json.dumps(body).encode(), headers=headers)
@@ -940,7 +950,7 @@ class AudioFingerprintDepthTests(unittest.TestCase):
 
     def test_delivery_phrase_refuses_lone_surrogates_before_preview_or_freeze(self):
         stack, root, client, chunks, config = self._voice_route_fixture()
-        with stack, patch.object(voices, "ensure_book_state", wraps=voices.ensure_book_state) as admission:
+        with stack, patch_family(VOICE_ROUTE_MODULES, "ensure_book_state", wraps=voices.ensure_book_state) as admission:
             token = books.get_book_snapshot_token(
                 books.get_book_snapshot(str(root), allow_missing_script=True, include_voices=False))
             before = config.read_bytes(), chunks.read_bytes()

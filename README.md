@@ -1344,7 +1344,7 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 <!-- api-reference-start -->
 ### Routes
 
-364 API operations across 24 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
+364 API operations across 29 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
 
 #### System, config and status (`app/routers/system.py`)
 
@@ -1576,6 +1576,11 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 | `GET` | `/api/editor/integrity` | get editor integrity |
 | `GET` | `/api/export_quality` | get export quality |
 | `GET` | `/api/export_mastering` | get export mastering |
+
+#### Audiobookshelf delivery (`app/routers/ariel_abs.py`)
+
+| method | path | what it does |
+|---|---|---|
 | `POST` | `/api/abs/config` | save abs config |
 | `GET` | `/api/abs/config` | get abs config |
 | `GET` | `/api/abs/libraries` | list abs libraries |
@@ -1586,6 +1591,11 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 | `POST` | `/api/abs/discard` | discard abs delivery |
 | `GET` | `/api/abs/progress` | get abs progress |
 | `POST` | `/api/abs/cancel` | cancel abs send |
+
+#### Audio merge, M4B and chapter exports (`app/routers/ariel_exports.py`)
+
+| method | path | what it does |
+|---|---|---|
 | `POST` | `/api/merge` | merge audio endpoint |
 | `POST` | `/api/export_audacity` | export audacity endpoint |
 | `GET` | `/api/export_zip` | export zip |
@@ -1601,6 +1611,11 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 | `GET` | `/api/chapter_exports` | list chapter exports |
 | `GET` | `/api/chapter_exports/file/{name}` | download chapter |
 | `GET` | `/api/chapter_exports/zip` | download chapters zip |
+
+#### Read-along sidecar and read-aloud EPUB (`app/routers/ariel_readalong.py`)
+
+| method | path | what it does |
+|---|---|---|
 | `GET` | `/api/readaloud_epub/capability` | Bounded, non-inference timing capability + effective policy. |
 | `POST` | `/api/readalong/sidecar` | build readalong sidecar endpoint |
 | `POST` | `/api/readalong/sidecar/cancel` | cancel readalong sidecar |
@@ -1611,12 +1626,22 @@ Request bodies are Pydantic models in `app/routers/*.py`: `GenerateScriptRequest
 | `POST` | `/api/readaloud_epub/cancel` | cancel readaloud epub |
 | `GET` | `/api/readaloud_epub` | download readaloud epub |
 | `GET` | `/api/readaloud_epub/audio` | download readaloud epub audio |
+
+#### Batch generation and M4B cover (`app/routers/ariel_batch_audio.py`)
+
+| method | path | what it does |
+|---|---|---|
 | `GET` | `/api/audiobook_m4b` | get audiobook m4b |
 | `POST` | `/api/m4b_cover` | Upload a cover image for M4B export. |
 | `DELETE` | `/api/m4b_cover` | Remove the uploaded cover image. |
 | `POST` | `/api/generate_batch` | Generate multiple chunks in parallel using configured worker count. |
 | `POST` | `/api/generate_batch_fast` | Render chunks in batches using saved voice seeds unless a batch seed overrides them. |
 | `POST` | `/api/cancel_audio` | cancel audio |
+
+#### Reports and review checkpoints (`app/routers/ariel_reports.py`)
+
+| method | path | what it does |
+|---|---|---|
 | `GET` | `/api/reports` | list reports |
 | `GET` | `/api/reports/{filename}` | get report |
 | `POST` | `/api/reports/{filename}/explain` | explain report |

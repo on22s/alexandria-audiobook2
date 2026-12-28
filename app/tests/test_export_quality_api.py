@@ -15,6 +15,7 @@ import export_quality_session as session
 from routers import editor
 from tests import test_export_task_results as tasks
 from tests import test_project_export_quality as media
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class ExportQualityApiTests(unittest.TestCase):
@@ -28,9 +29,9 @@ class ExportQualityApiTests(unittest.TestCase):
             manager, _ = media.ProjectExportQualityTests().fixture(root, interior_silence)
             script = Path(root) / 'annotated_script.json'
             script.write_text(json.dumps(manager.load_chunks()))
-            with patch.object(editor, 'SCRIPT_PATH', str(script)), \
+            with patch_family(get_editor_family(), 'SCRIPT_PATH', str(script)), \
                     patch.object(core, 'acquire_gpu_lock', return_value=None), \
-                    patch.object(editor, 'project_manager', manager):
+                    patch_family(get_editor_family(), 'project_manager', manager):
                 token = editor.get_snapshot_digest(editor.get_editor_book_identity(root))
                 yield Path(root), manager, states, client, token
 
@@ -94,7 +95,7 @@ class ExportQualityApiTests(unittest.TestCase):
                              '.task_ownership/task-chapter_export.lock')
                     before = snapshot_fixture_files(root, lock_files=locks)
                     states[name]['cancel'] = True
-                    with patch.object(editor, 'ensure_book_state', side_effect=AssertionError('cancelled worker opened book')), \
+                    with patch_family(get_editor_family(), 'ensure_book_state', side_effect=AssertionError('cancelled worker opened book')), \
                             patch.object(manager, method, side_effect=AssertionError('cancelled worker started export')):
                         asyncio.run(background())
                     self.assertEqual({'status': 'cancelled', 'message': 'Export cancelled'}, states[name]['result'])

@@ -10,6 +10,7 @@ import export_publication
 import export_quality
 from tests import test_project_export_quality as fixtures
 from tests.test_support import HANG_SECONDS
+from tests.refactor_patch_helpers import patch_target
 
 
 class PublicationTransactionTests(unittest.TestCase):
@@ -132,6 +133,7 @@ import sys,tempfile,threading,time,json,hashlib
 from pathlib import Path
 from contextlib import ExitStack,contextmanager
 from unittest.mock import patch
+from tests.refactor_patch_helpers import patch_target
 import core,export_publication
 from routers import editor
 from project import ProjectManager
@@ -151,8 +153,8 @@ def edit_book(path,**options):
 with tempfile.TemporaryDirectory() as tmp,ExitStack() as stack:
  manager=ProjectManager(tmp);mutex=ObservedMutex();claim='a'*32
  states={key:{'running':False,'cancel':False,'logs':[]} for key in core.process_state};states['chapter_export']['running']=True
- for module,key,value in [(core,'process_state',states),(core,'_task_claims',{'chapter_export':{'id':claim,'phase':'started'}}),(core,'_gpu_lock',mutex),(editor,'_gpu_lock',mutex),(editor,'SCRIPT_PATH',manager.script_path),(editor,'project_manager',manager),(editor,'ensure_book_state',edit_book)]:stack.enter_context(patch.object(module,key,value))
- stack.enter_context(patch.object(editor,'check_chunk_identity',return_value=None));stack.enter_context(patch.object(manager,'update_chunk',return_value=[]))
+ for module,key,value in [(core,'process_state',states),(core,'_task_claims',{'chapter_export':{'id':claim,'phase':'started'}}),(core,'_gpu_lock',mutex),(editor,'_gpu_lock',mutex),(editor,'SCRIPT_PATH',manager.script_path),(editor,'project_manager',manager),(editor,'ensure_book_state',edit_book)]:stack.enter_context(patch_target(module,key,value))
+ stack.enter_context(patch_target(editor,'check_chunk_identity',return_value=None));stack.enter_context(patch.object(manager,'update_chunk',return_value=[]))
  snapshot=export_publication.ExportSourceSnapshot(manager)
  def edit():
   try:editor._apply_chunk_edit(editor.apply_chunk_update,0,{'text':'edit'},None,None)

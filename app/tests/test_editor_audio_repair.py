@@ -3,6 +3,8 @@ import copy
 import json
 from pathlib import Path
 import tempfile
+from contextlib import ExitStack
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +13,7 @@ from fastapi.testclient import TestClient
 from routers import editor
 from project import ProjectManager
 from tests.test_support import use_private_cpu_fixture_lock
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class EditorAudioRepairTests(unittest.TestCase):
@@ -30,9 +33,11 @@ class EditorAudioRepairTests(unittest.TestCase):
         self.pm.save_chunks([{**row, 'id': i, 'uid': f'row-{i}'} for i, row in enumerate(rows)])
         for name, value in [('voice_config.json', {'Hero': {'voice': 'Ryan'}}), ('config.json', {})]:
             (self.root/name).write_text(json.dumps(value))
+        stack = ExitStack()
+        self.addCleanup(stack.close)
         for name, value in [('project_manager', self.pm), ('SCRIPT_PATH', str(self.root/'annotated_script.json')),
                             ('CONFIG_PATH', str(self.root/'config.json'))]:
-            active = patch.object(editor, name, value); active.start(); self.addCleanup(active.stop)
+            stack.enter_context(patch_family(get_editor_family(), name, value))
         active = patch.object(editor.pronunciation, 'DEFAULT_PATH', str(self.root/'pronunciation.json')); active.start(); self.addCleanup(active.stop)
         active = patch.object(editor.pronunciation, 'get_pronunciation_path', return_value=str(self.root/'pronunciation.json')); active.start(); self.addCleanup(active.stop)
         app = FastAPI(); app.include_router(editor.router)
@@ -98,7 +103,7 @@ class EditorAudioRepairTests(unittest.TestCase):
     @use_private_cpu_fixture_lock()
     def test_both_batch_routes_admit_exact_selection_and_reject_stale_without_worker(self):
         state = copy.deepcopy(editor.process_state)
-        with patch.object(editor, 'process_state', state), patch.object(editor, 'check_global_gpu_lock'), \
+        with patch_family(get_editor_family(), 'process_state', state), patch_family(get_editor_family(), 'check_global_gpu_lock'), \
              patch.object(self.pm, 'generate_chunks_parallel', return_value={'completed': [2], 'failed': []}) as parallel, \
              patch.object(self.pm, 'generate_chunks_batch', return_value={'completed': [2], 'failed': []}) as batch:
             for route, worker in [('/api/generate_batch', parallel), ('/api/generate_batch_fast', batch)]:

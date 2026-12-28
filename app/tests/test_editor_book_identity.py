@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from project import ProjectManager
 from routers import editor
 from tests import test_voice_library_transactions as transaction_tests
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class EditorBookIdentityTests(unittest.TestCase):
@@ -25,8 +26,8 @@ class EditorBookIdentityTests(unittest.TestCase):
                         ('Anna', 'when the rain stops.')])] + [
                             {'id':4, 'uid':'next-heading', 'speaker':'NARRATOR', 'text':'Chapter 2'}])
                 api = FastAPI(); api.include_router(editor.router)
-                with patch.object(editor, 'project_manager', manager), patch.object(editor,
-                        'SCRIPT_PATH', str(root / 'annotated_script.json')), patch.object(editor,
+                with patch_family(get_editor_family(), 'project_manager', manager), patch_family(get_editor_family(),
+                        'SCRIPT_PATH', str(root / 'annotated_script.json')), patch_family(get_editor_family(),
                         'check_global_gpu_lock') as gate, TestClient(api) as client:
                     snapshot = client.get('/api/chunks/status').json()
                     params = dict(expected_book_token=snapshot['book_token'], expected_uid='row-0')
@@ -113,8 +114,8 @@ class EditorBookIdentityTests(unittest.TestCase):
                 state.write_text(json.dumps({'active_book_id':'A', 'book_generation':'one'}))
                 api = FastAPI()
                 api.include_router(editor.router)
-                with patch.object(editor, 'project_manager', pm), patch.object(editor, 'SCRIPT_PATH',
-                        str(root / 'annotated_script.json')), patch.object(editor, 'check_global_gpu_lock'), TestClient(api) as client:
+                with patch_family(get_editor_family(), 'project_manager', pm), patch_family(get_editor_family(), 'SCRIPT_PATH',
+                        str(root / 'annotated_script.json')), patch_family(get_editor_family(), 'check_global_gpu_lock'), TestClient(api) as client:
                     snapshot = client.get('/api/chunks/status').json()
                     identity = {'expected_book_token':snapshot['book_token'],
                                 'expected_uid':snapshot['chunks'][1]['uid']}

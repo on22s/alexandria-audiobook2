@@ -20,6 +20,7 @@ from project import CHAPTER_EXPORT_DIR, ProjectManager, get_skipped_chapter_line
 from routers import editor as editor_module
 # Plain helpers only; importing a TestCase subclass would double-register it.
 from tests.test_chapter_export import _project
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 def _skip_decode_of(*relative_paths):
@@ -52,13 +53,13 @@ class ChapterExportContract2102Tests(unittest.TestCase):
         with ExitStack() as stack:
             stack.enter_context(patch.object(core, 'DATA_DIR', tmp))
             stack.enter_context(patch.object(core, 'process_state', state))
-            stack.enter_context(patch.object(editor_module, 'process_state', state))
+            stack.enter_context(patch_family(get_editor_family(), 'process_state', state))
             stack.enter_context(patch.object(core, '_gpu_leases', {}))
             stack.enter_context(patch.object(core, 'acquire_gpu_lock', return_value=None))
-            stack.enter_context(patch.object(editor_module, 'project_manager', pm))
-            stack.enter_context(patch.object(editor_module, 'DATA_DIR', tmp))
-            stack.enter_context(patch.object(editor_module, 'SCRIPT_PATH', pm.script_path))
-            stack.enter_context(patch.object(editor_module,
+            stack.enter_context(patch_family(get_editor_family(), 'project_manager', pm))
+            stack.enter_context(patch_family(get_editor_family(), 'DATA_DIR', tmp))
+            stack.enter_context(patch_family(get_editor_family(), 'SCRIPT_PATH', pm.script_path))
+            stack.enter_context(patch_family(get_editor_family(),
                                              'validate_export_readiness', return_value=None))
             for context in patches:
                 stack.enter_context(context)

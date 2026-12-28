@@ -319,10 +319,12 @@ class UseKeepsTheReplacedVoiceTests(unittest.TestCase):
         self.config = Path(folder.name, "voices.json")
         script = Path(folder.name, "script.json")
         script.write_text(json.dumps([{"speaker": "ALICE", "text": "Okay then."}]))
+        from tests.refactor_patch_helpers import patch_family
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
         for field, path in (("SCRIPT_PATH", script), ("VOICE_CONFIG_PATH", self.config)):
-            patcher = patch.object(voices_module, field, str(path))
-            patcher.start()
-            self.addCleanup(patcher.stop)
+            patcher = patch_family(VOICE_ROUTE_MODULES, field, str(path))
+            patcher.__enter__()
+            self.addCleanup(patcher.__exit__, None, None, None)
         api = FastAPI()
         api.include_router(voices_module.router)
         self.client = TestClient(api)

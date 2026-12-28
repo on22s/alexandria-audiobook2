@@ -25,6 +25,10 @@ import review_script as review
 from completed_review_receipt import get_review_receipt_path
 from utils import atomic_json_write
 from tests.test_support import HANG_SECONDS
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 SOURCE = [{'speaker': 'ALICE', 'text': 'Alice waited in the room.', 'instruct': '', 'pause_after': 700},
@@ -330,8 +334,7 @@ class LlmProfileAdmissionTests(unittest.TestCase):
                 self.addCleanup(client.close)
                 params = fixture.params(); params.user_prompt_template = '{context}\nTARGET\n{batch}'
                 with fixture.status(), patch.object(review, 'get_vram_usage', return_value=(95, 100)), \
-                     patch.object(review.time, 'sleep'), patch.object(generation, 'get_response_log_path',
-                        side_effect=lambda name: str(Path(directory) / name)), redirect_stdout(io.StringIO()):
+                     patch.object(review.time, 'sleep'), patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(directory) / name)), redirect_stdout(io.StringIO()):
                     output = review.review_batch(client, 'remote', SOURCE, 1, 1, params, max_retries=0)
                 self.assertEqual(SOURCE if expected else None, output)
                 self.assertEqual(1, len(primary.requests))
@@ -340,8 +343,7 @@ class LlmProfileAdmissionTests(unittest.TestCase):
                     client, _, secondary = fixture.pair(RuntimeTransport(98304, True), profile)
                     self.addCleanup(client.close)
                     params.request_admission = Mock(return_value=False)
-                    with fixture.status(), patch.object(generation, 'get_response_log_path',
-                            side_effect=lambda name: str(Path(directory) / name)), redirect_stdout(io.StringIO()):
+                    with fixture.status(), patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=lambda name: str(Path(directory) / name)), redirect_stdout(io.StringIO()):
                         output = review.review_batch(client, 'remote', SOURCE, 1, 1, params, max_retries=0)
                     self.assertIsNone(output); self.assertEqual([], secondary.requests)
                     params.request_admission.assert_called_once()

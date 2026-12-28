@@ -13,6 +13,7 @@ from PIL import Image
 from routers import editor
 from tests import test_chapter_export as fixtures
 from tests.test_m4b_cover_admission import COVER_TOOL_TIMEOUT, image_bytes
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 def get_minimal_jpeg():
@@ -38,7 +39,7 @@ class M4bCoverTrailingPayloadTests(unittest.TestCase):
                 image.save(data, format='JPEG', exif=exif)
             app = FastAPI()
             app.include_router(editor.router)
-            with patch.object(editor, 'DATA_DIR', str(root)), TestClient(app) as client:
+            with patch_family(get_editor_family(), 'DATA_DIR', str(root)), TestClient(app) as client:
                 response = client.post('/api/m4b_cover', files={
                     'file': ('portrait.jpg', data.getvalue(), 'image/jpeg')})
             self.assertEqual(200, response.status_code, response.text)
@@ -71,7 +72,7 @@ class M4bCoverTrailingPayloadTests(unittest.TestCase):
             pm.save_chunks(chunks)
             app = FastAPI()
             app.include_router(editor.router)
-            with patch.object(editor, 'DATA_DIR', str(root)), TestClient(app) as client:
+            with patch_family(get_editor_family(), 'DATA_DIR', str(root)), TestClient(app) as client:
                 for fmt, payload, size in (('JPEG', get_minimal_jpeg(), (1, 1)),
                                            ('PNG', image_bytes('PNG'), (32, 24))):
                     with self.subTest(format=fmt):

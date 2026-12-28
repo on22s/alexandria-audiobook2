@@ -6,6 +6,10 @@ from pathlib import Path
 import tempfile
 import unittest
 from experiments.incremental_alias_review import apply_reviews, get_candidates, get_checkpoint, validate_verdict
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 def row(text, speaker='Alpha'):
@@ -140,7 +144,7 @@ class IncrementalAliasReviewTests(unittest.TestCase):
             verdict = {'same_identity': False, 'reason': 'Different explicit identities.'}
             with patch.object(sys, 'argv', argv + ['--allow-network', '--allow-partial']), \
                     patch('llm_provider.make_llm_client', return_value=client), \
-                    patch('generate_script.call_llm_for_object', return_value=verdict) as call, \
+                    patch_family((badigadi_llm, generate_script), 'call_llm_for_object', return_value=verdict) as call, \
                     patch('experiments.gpu_guard.acquire_gpu_lock', return_value='lock') as acquire, \
                     patch('experiments.gpu_guard.release_gpu_lock') as release:
                 self.assertEqual(runner.main(), 0)
@@ -207,7 +211,7 @@ class IncrementalAliasReviewTests(unittest.TestCase):
                     patch('llm_provider.make_llm_client', return_value=client), \
                     patch('experiments.gpu_guard.acquire_gpu_lock', return_value=None), \
                     patch('experiments.gpu_guard.release_gpu_lock'), \
-                    patch('generate_script.get_response_log_path', return_value=str(root / 'responses.log')):
+                    patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(root / 'responses.log')):
                 self.assertEqual(runner.main(), 0)
                 self.assertEqual([(r['extra_body']['reasoning_effort'], r['max_tokens'])
                                   for r in requests], [('none', 512), ('low', 1024)])

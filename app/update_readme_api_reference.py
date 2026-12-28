@@ -23,6 +23,11 @@ START = "<!-- api-reference-start -->"
 END = "<!-- api-reference-end -->"
 
 SECTION_TITLES = {
+    "ariel_abs": "Audiobookshelf delivery",
+    "ariel_batch_audio": "Batch generation and M4B cover",
+    "ariel_exports": "Audio merge, M4B and chapter exports",
+    "ariel_readalong": "Read-along sidecar and read-aloud EPUB",
+    "ariel_reports": "Reports and review checkpoints",
     "benchmark": "Benchmark",
     "casting": "Casting",
     "character_roster": "Character roster",

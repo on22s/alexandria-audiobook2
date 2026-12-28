@@ -18,6 +18,8 @@ import llm_provider
 import cliff_speaker_dedupe
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+import badigadi_artifacts
+import badigadi_llm
 
 
 class SetupReached(Exception):
@@ -44,7 +46,7 @@ class NicknameRegressionTests(unittest.TestCase):
         for replies, succeeds in (([error, '{"aliases":{"BETTY":"ALICE"}}'], True),
                                   ([error, error], False)):
             with self.subTest(succeeds=succeeds), tempfile.TemporaryDirectory() as tmp, \
-                 patch.object(generate_script, "get_response_log_path", return_value=str(Path(tmp, "response.log"))), \
+                 patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, "response.log"))), \
                  redirect_stdout(io.StringIO()):
                 client = self.client(replies)
                 if succeeds:
@@ -78,8 +80,7 @@ class NicknameRegressionTests(unittest.TestCase):
             stack.enter_context(patch.object(find_nicknames, "make_llm_client", return_value=primary, create=True))
             stack.enter_context(patch.object(llm_provider, "make_llm_client",
                                             side_effect=[primary, secondary] if secondary else [primary]))
-            stack.enter_context(patch.object(generate_script, "get_response_log_path",
-                                            return_value=str(Path(tmp, "response.log"))))
+            stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, "response.log"))))
             find_nicknames.main()
         return aliases, output
 
@@ -137,7 +138,7 @@ class NicknameRegressionTests(unittest.TestCase):
         registry = {" ALICE ": " BETTY "}
         client = self.client(["{}"])
         with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(generate_script, "get_response_log_path", return_value=str(Path(tmp, "response.log"))), \
+             patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, "response.log"))), \
              redirect_stdout(io.StringIO()):
             self.assertEqual(({}, {}), find_nicknames.find_nicknames(
                 client, "model", entries, existing_aliases=registry))
@@ -379,7 +380,7 @@ class ReservedNarratorAliasTests(unittest.TestCase):
                 stack.enter_context(patch.object(find_nicknames, "ensure_ideal_settings",
                     return_value=(False, {"loaded": True, "context_length": 8192}, "fixture")))
                 stack.enter_context(patch.object(find_nicknames, "ensure_cached_or_benchmarked_concurrency", return_value=1))
-                stack.enter_context(patch.object(generate_script, "get_response_log_path", return_value=str(root / "responses.log")))
+                stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(root / "responses.log")))
                 find_nicknames.main()
             self.assertEqual({"OLD": "HUMAN ROOT", "BETTY": "ALICE"}, json.loads(registry.read_text()))
             self.assertEqual(original, script.read_bytes())
@@ -489,7 +490,7 @@ class ReservedNarratorAliasTests(unittest.TestCase):
                 entries = self.entries()
                 before = copy.deepcopy(entries)
                 client = NicknameRegressionTests.client([json.dumps(proposals)])
-                with patch.object(generate_script, "get_response_log_path", return_value=str(root / "responses.log")), \
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(root / "responses.log")), \
                      redirect_stdout(io.StringIO()):
                     mapping, renamed, changes = review_script.dedupe_speakers(
                         client, "fixture", entries, registry_path=str(registry) if with_registry else None)
@@ -826,8 +827,7 @@ class AbugidaNameWordTests(unittest.TestCase):
                     {"speaker": "Can", "text": "Selam."},
                 ]
                 with tempfile.TemporaryDirectory() as tmp, \
-                     patch.object(generate_script, "get_response_log_path",
-                                  return_value=str(Path(tmp, "response.log"))), \
+                     patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(tmp, "response.log"))), \
                      redirect_stdout(io.StringIO()):
                     find_nicknames.find_nicknames(
                         client, "model", entries,

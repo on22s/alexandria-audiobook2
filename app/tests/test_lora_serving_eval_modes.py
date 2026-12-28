@@ -7,6 +7,10 @@ from experiments.distill_eval import (get_book_paths as get_distill_book_paths,
                                       get_model_loader_name,
                                       get_model_load_kwargs,
                                       load_peft_adapter_or_raise)
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class LoraServingEvalModeTests(unittest.TestCase):
@@ -39,7 +43,7 @@ class LoraServingEvalModeTests(unittest.TestCase):
                     with OpenAI(base_url="http://localhost/v1", api_key="synthetic-secret",
                         http_client=DefaultHttpxClient(transport=httpx2.MockTransport(serve),
                                                       event_hooks=hooks)) as client:
-                        with patch("generate_script.get_response_log_path", return_value=tmp + "/responses.log"):
+                        with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=tmp + "/responses.log"):
                             try:
                                 out = attribute_batch(client, "stub", frozen,
                                     LLMGenParams(max_tokens=512, context_length=4096),

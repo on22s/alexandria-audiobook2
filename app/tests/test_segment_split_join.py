@@ -1,5 +1,6 @@
 """Real Step 1 retries, joins and saved progress with synthetic provider replies."""
 import json
+from contextlib import ExitStack
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -11,6 +12,9 @@ import three_pass_generate as tp
 from tests.refactor_patch_helpers import patch_family
 from tests.three_pass_family import THREE_PASS_FAMILY
 import sylphiette_segment_step
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
 
 
 def narrator(text):
@@ -34,9 +38,9 @@ class SegmentSplitJoinTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.output = str(Path(directory.name) / "book.json")
-        logs = patch.object(gs, "get_response_log_path", return_value=self.output + ".log")
-        logs.start()
-        self.addCleanup(logs.stop)
+        stack = ExitStack()
+        stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=self.output + ".log"))
+        self.addCleanup(stack.close)
         self.sent = []
 
     def run_segment(self, source, replies, mode="auto", **limits):
@@ -258,7 +262,7 @@ class SegmentSplitJoinTests(unittest.TestCase):
 
     def test_operator_resume_does_not_grant_a_second_learned_increase(self):
         replies = [(None, 700), TimeoutError("timeout"), (None, 1400)]
-        with patch.object(gs, "pause_for_operator", return_value=True) as pause:
+        with patch_family((badigadi_llm, generate_script), 'pause_for_operator', return_value=True) as pause:
             with self.assertRaises(RuntimeError):
                 self.run_segment("Rain fell.", replies, mode="llm", context_length=16384,
                                  on_api_exhaustion="pause")
@@ -268,7 +272,7 @@ class SegmentSplitJoinTests(unittest.TestCase):
 
     def test_operator_resume_before_any_truncation_keeps_learned_growth(self):
         replies = [TimeoutError("timeout"), (None, 700), ([narrator("Rain fell.")], 0)]
-        with patch.object(gs, "pause_for_operator", return_value=True) as pause, \
+        with patch_family((badigadi_llm, generate_script), 'pause_for_operator', return_value=True) as pause, \
                 self.assertRaises(InterruptedError):
             self.run_segment("Rain fell.", replies, mode="llm", context_length=16384,
                              on_api_exhaustion="pause")

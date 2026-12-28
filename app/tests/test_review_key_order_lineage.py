@@ -22,6 +22,9 @@ from completed_review_receipt import get_review_progress_paths
 from tests import test_review_source_spans as spans
 from tests.test_pass_boundary_retry_regressions import client_for
 from utils import atomic_json_write, file_lock
+import badigadi_artifacts
+import badigadi_llm
+from tests.refactor_patch_helpers import patch_family
 
 
 def dump(path, thing):
@@ -76,8 +79,7 @@ class ReviewKeyOrderLineageTests(unittest.TestCase):
         argv = ['review', '--input', str(src), '--output', str(out), *flags]
         with spans.ReviewSourceSpanTests().cli(str(self.root), client) as output, \
                 patch.object(rev.sys, 'argv', argv), \
-                patch.object(generate_script, 'get_response_log_path',
-                             return_value=str(self.root / 'responses.log')):
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(self.root / 'responses.log')):
             if matcher is None:
                 try:
                     rev.main()

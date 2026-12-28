@@ -13,6 +13,8 @@ import book_state_transaction as books
 import core
 from json_depth import JSONDepthError
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 
 
 def nested_documents(depth=1_000_000):
@@ -32,11 +34,14 @@ class StoredVoiceJsonTests(unittest.TestCase):
         self.config.write_bytes(b'{"Mira":{"type":"custom","voice":"Ryan","seed":"42"}}\n')
         self.persona = {'speaker': 'Mira', 'persona_json': json.dumps({
             'description': 'Warm and measured', 'ref_text': 'Hello there.'})}
-        stack.enter_context(patch.multiple(
-            voices, SCRIPT_PATH=str(self.script), VOICE_CONFIG_PATH=str(self.config),
-            VOICE_LIBRARY_PATH=str(self.root / 'voice_library.json'),
-            _script_line_counts=lambda: core._script_line_counts(str(self.script)),
-            _build_lora_candidates=lambda: []))
+        for name, value in (
+            ('SCRIPT_PATH', str(self.script)),
+            ('VOICE_CONFIG_PATH', str(self.config)),
+            ('VOICE_LIBRARY_PATH', str(self.root / 'voice_library.json')),
+            ('_script_line_counts', lambda: core._script_line_counts(str(self.script))),
+            ('_build_lora_candidates', lambda: []),
+        ):
+            stack.enter_context(patch_family(VOICE_ROUTE_MODULES, name, value))
         stack.enter_context(patch.object(core, 'acquire_gpu_lock', return_value=None))
         api = FastAPI()
         api.include_router(voices.router)
@@ -64,7 +69,8 @@ class StoredVoiceJsonTests(unittest.TestCase):
                     self.script.write_bytes(data)
                     self.check_unavailable(status)
         self.script.write_bytes(original)
-        with patch.object(voices, 'open', create=True, side_effect=PermissionError('private')):
+        import rudeus_voice_common
+        with patch.object(rudeus_voice_common, 'open', create=True, side_effect=PermissionError('private')):
             self.check_unavailable()
         response = self.client.post('/api/persona/recover', json=self.persona)
         self.assertEqual(200, response.status_code, response.text)
@@ -90,7 +96,8 @@ class StoredVoiceJsonTests(unittest.TestCase):
             return open(path, mode, encoding=encoding or 'ascii')
 
         self.script.write_text('[{"speaker":"宮","text":"Hello."}]', encoding='utf-8')
-        with patch.object(voices, 'open', create=True, side_effect=open_with_ascii_default):
+        import rudeus_voice_common
+        with patch.object(rudeus_voice_common, 'open', create=True, side_effect=open_with_ascii_default):
             response = self.client.post('/api/persona/recover', json=dict(self.persona, speaker='宮'))
         self.assertEqual(200, response.status_code, response.text)
         self.assertEqual('Warm and measured', json.loads(self.config.read_bytes())['宮']['description'])
@@ -116,7 +123,13 @@ class StoredVoiceJsonTests(unittest.TestCase):
                     ('open', 'persona/recover', self.persona),
                     ('get_script_speaker', 'persona/recover', self.persona),
                     ('build_single_voice_proposal', 'voice_config/single-voice-preview', preview)):
-                with self.subTest(name=name), patch.object(voices, name, create=True, side_effect=RecursionError(name)):
+                import rudeus_voice_common
+                patcher = (patch.object(rudeus_voice_common, name, create=True, side_effect=RecursionError(name))
+                           if name == 'open'
+                           else patch.object(voices, name, create=True, side_effect=RecursionError(name))
+                           if name == 'get_script_speaker'
+                           else patch_family(VOICE_ROUTE_MODULES, name, side_effect=RecursionError(name)))
+                with self.subTest(name=name), patcher:
                     with self.assertRaisesRegex(RecursionError, name):
                         client.post('/api/' + path, json=body)
 
@@ -161,10 +174,10 @@ class StoredVoiceJsonTests(unittest.TestCase):
             require(speaker)
             self.script.write_bytes(nested_documents()[0])
 
-        with patch.object(voices, '_require_script_speaker', side_effect=replace_after_check):
+        with patch_family(VOICE_ROUTE_MODULES, '_require_script_speaker', side_effect=replace_after_check):
             response = self.client.get('/api/voices/Mira/design_lines')
             self.assertEqual(200, response.status_code, response.text)
             self.assertEqual([], response.json()['lines'])
         self.script.write_bytes(original)
-        with patch.object(voices, '_script_line_counts', side_effect=RecursionError):
+        with patch_family(VOICE_ROUTE_MODULES, '_script_line_counts', side_effect=RecursionError):
             self.assertEqual({'detail': 'Script is not valid JSON.'}, self.check_read('suggest_voices', {}, 400))

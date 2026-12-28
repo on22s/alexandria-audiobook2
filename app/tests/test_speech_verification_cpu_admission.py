@@ -12,6 +12,7 @@ import core
 from routers import editor
 from tests import test_editor_speech_verification as fixtures
 from tests.test_speech_verification_receipt import get_report
+from tests.refactor_patch_helpers import patch_target
 
 
 class SpeechVerificationCPUAdmissionTests(unittest.TestCase):
@@ -64,7 +65,7 @@ class SpeechVerificationCPUAdmissionTests(unittest.TestCase):
                 for module,name,value in ((core,'process_state',state),(editor,'process_state',state),
                     (core,'_task_claims',{}),(core,'_gpu_leases',{}),(core,'DATA_DIR',str(root)),
                     (editor,'project_manager',manager),(editor,'SCRIPT_PATH',str(root/'annotated_script.json'))):
-                    stack.enter_context(patch.object(module,name,value))
+                    stack.enter_context(patch_target(module,name,value))
                 gpu=stack.enter_context(patch.object(core,'acquire_gpu_lock',side_effect=AssertionError('CPU check acquired GPU')))
                 stack.enter_context(patch('editor_speech_verification.verify_finished_speech',side_effect=verify))
                 stack.enter_context(patch('speech_verification_runtime.get_verification_runtime',return_value={}))

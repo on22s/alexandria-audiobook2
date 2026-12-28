@@ -16,6 +16,8 @@ import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
+from contextlib import ExitStack
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 import unittest
 from unittest.mock import patch
 
@@ -38,6 +40,7 @@ from tests import hypothesis_profile  # noqa: F401 - installs shared profile
 from tests import test_book_workspace_js as workspace_page
 from tests.refactor_patch_helpers import patch_family
 from tests.test_issue_3884_damaged_journal_startup import _run_startup
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 APP = Path(__file__).resolve().parents[1]
 SINGLE, SET = RECORDS = (exports.PUBLICATION_JOURNAL, exports.PUBLICATION_SET_JOURNAL)
@@ -363,9 +366,9 @@ class AnswerTests(unittest.TestCase):
     def test_a_download_of_all_chapters_never_leaves_one_out_beside_a_damaged_record(self):
         folder = self.write_chapters("1.mp3", "2.mp3", "3.mp3")
         client = TestClient(app_module.app, raise_server_exceptions=False)
-        patcher = patch("routers.editor.DATA_DIR", str(self.root))
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch_family(get_editor_family(), "DATA_DIR", str(self.root)))
         (self.root / SET).write_bytes(b"{bad")
         self.assertEqual(200, client.get("/api/chapter_exports/zip").status_code)  # All three are finished.
         (folder / "1.mp3").rename(folder / "1.aside")  # The export was stopped between two moves.
@@ -383,7 +386,7 @@ class AnswerTests(unittest.TestCase):
     def test_a_chapter_that_was_asked_for_by_name_is_never_left_out_beside_a_damaged_record(self):
         self.write_chapters("1.mp3", "2.mp3")
         client = TestClient(app_module.app, raise_server_exceptions=False)
-        with patch("routers.editor.DATA_DIR", str(self.root)):
+        with patch_family(get_editor_family(), 'DATA_DIR', str(self.root)):
             (self.root / SET).write_bytes(b"{bad")
             self.assertEqual(200, client.get("/api/chapter_exports/zip?names=1.mp3,2.mp3").status_code)
             answer = client.get("/api/chapter_exports/zip?names=1.mp3,3.mp3")  # The list is older than chapter 3.

@@ -10,6 +10,9 @@ import generate_personas as personas
 import elinalise_advanced_personas
 import elinalise_persona_llm
 import time
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
 from tests.refactor_patch_helpers import patch_family
 
 
@@ -84,7 +87,7 @@ class PersonaProvenanceTests(unittest.TestCase):
                 self.assertEqual(payload,result)
                 return result
             config={}
-            with patch.object(gs,'get_response_log_path',return_value=str(root/'response.log')), \
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(root/'response.log')), \
                  patch_family((elinalise_persona_llm, elinalise_advanced_personas), 'call_llm_for_object',side_effect=actual_call), \
                  patch.object(elinalise_advanced_personas, 'validate_compiled_persona_payload',wraps=validate_compiled_persona_payload) as validate, \
                  patch.object(time,'sleep'):

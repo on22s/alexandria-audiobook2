@@ -14,6 +14,8 @@ from fastapi import HTTPException
 
 import tts
 from routers import voices as voices_module
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from speaker_traits import (PERSIST_LINES, get_chunk_index_for_entry, get_speaker_trait_summary,
                             get_state_timeline)
 
@@ -189,17 +191,17 @@ class RouteTests(unittest.TestCase):
             "ZAVY": {"type": "custom", "voice": "Ryan",
                      "versions": {"child": {"type": "lora", "adapter_id": "kid", "age_group": "child"}}},
             "VELA": {"type": "lora", "adapter_id": "boy_used"}}), encoding="utf-8")
-        self.patches = [patch.object(voices_module, "SCRIPT_PATH", self.script_path),
-                        patch.object(voices_module, "VOICE_CONFIG_PATH", self.voice_path),
-                        patch.object(voices_module, "CHUNKS_PATH", self.chunks_path),
-                        patch.object(voices_module, "_build_lora_candidates",
+        self.patches = [patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", self.script_path),
+                        patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", self.voice_path),
+                        patch_family(VOICE_ROUTE_MODULES, "CHUNKS_PATH", self.chunks_path),
+                        patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates",
                                      return_value=VoiceSourceTests.candidates)]
         for p in self.patches:
-            p.start()
+            p.__enter__()
 
     def tearDown(self):
-        for p in self.patches:
-            p.stop()
+        for p in reversed(self.patches):
+            p.__exit__(None, None, None)
         self.tmp.cleanup()
 
     def saved(self):

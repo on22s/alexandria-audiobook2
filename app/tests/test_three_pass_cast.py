@@ -20,6 +20,10 @@ from generate_script import LLMGenParams
 from pass_quality import validate_attribution
 from cast_list import parse_cast_list as parse_cast, request_cast_list as request_cast
 from tests.test_three_pass_keep_exhausted import DURGAN_LINE, DURGAN_SOURCE, _client_always
+import badigadi_artifacts
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 # "the stranger" only ever mid-sentence and lowercase, as in the novel; long enough
 # (> MIN_SOURCE_FOR_ATTESTATION) for the name check to apply
@@ -211,7 +215,7 @@ class RequestCastTests(unittest.TestCase):
     def test_every_attempt_truncated_raises_naming_the_cause_not_a_json_error(self):
         client = _ScriptedClient([_reply(_LOOP, "length")] * 3)
         with tempfile.TemporaryDirectory() as tmp, \
-                patch("generate_script.get_response_log_path", return_value=os.path.join(tmp, "responses.log")), \
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=os.path.join(tmp, "responses.log")), \
                 contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaisesRegex(RuntimeError, "finish_reason=length"):
                 request_cast(client, "m", "text", 8000, max_attempts=3)
@@ -238,7 +242,7 @@ class RequestCastTests(unittest.TestCase):
     def test_malformed_reply_retries_even_if_the_private_log_is_unavailable(self):
         client = _ScriptedClient([_reply("not json", "stop"), _reply(_GOOD, "stop")])
         output = io.StringIO()
-        with patch("generate_script.get_response_log_path", side_effect=OSError("private path")), \
+        with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=OSError("private path")), \
                 contextlib.redirect_stderr(output):
             cast, _, attempts = request_cast(client, "m", "text", 8000)
         self.assertEqual((json.loads(_GOOD), 2, 2), (cast, attempts, client.calls))
@@ -271,7 +275,7 @@ class RequestCastTests(unittest.TestCase):
     def test_a_reply_with_no_content_is_refused_not_crashed(self):
         client = _ScriptedClient([_reply(None, "stop")] * 2)
         with tempfile.TemporaryDirectory() as tmp, \
-                patch("generate_script.get_response_log_path", return_value=os.path.join(tmp, "responses.log")), \
+                patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=os.path.join(tmp, "responses.log")), \
                 self.assertRaisesRegex(ValueError, "missing content"):
             request_cast(client, "m", "text", 8000, max_attempts=2)
         self.assertEqual(2, client.calls)

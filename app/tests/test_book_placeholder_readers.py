@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import book_placeholder
 from book_placeholder import get_book_placeholder_bytes, is_book_placeholder, is_book_placeholder_bytes
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 PLACEHOLDER = get_book_placeholder_bytes('0123456789abcdef' * 2)
 
@@ -60,12 +61,13 @@ class PlaceholderReaderTests(unittest.TestCase):
         app = FastAPI()
         app.include_router(editor.router)
         mp3, m4b = self.root / 'cloned_audiobook.mp3', self.root / 'audiobook.m4b'
-        stack = [patch.object(editor, 'DATA_DIR', str(self.root)),
-                 patch.object(editor, 'AUDIOBOOK_PATH', str(mp3)),
-                 patch.object(editor, 'M4B_PATH', str(m4b))]
-        for patcher in stack:
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        from contextlib import ExitStack
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        for name, value in (('DATA_DIR', str(self.root)),
+                            ('AUDIOBOOK_PATH', str(mp3)),
+                            ('M4B_PATH', str(m4b))):
+            stack.enter_context(patch_family(get_editor_family(), name, value))
         return TestClient(app), mp3, m4b
 
     def test_downloads_refuse_a_placeholder_instead_of_serving_it(self):
@@ -126,9 +128,10 @@ class PlaceholderReaderTests(unittest.TestCase):
             for target in paths:
                 Path(target).write_bytes(PLACEHOLDER)
             return result
-        patcher = patch.object(editor, 'require_scope_export_current', side_effect=lands)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        from contextlib import ExitStack
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch_family(get_editor_family(), 'require_scope_export_current', side_effect=lands))
 
     def test_the_served_descriptor_is_checked_not_only_the_name(self):
         client, mp3, m4b = self.client()

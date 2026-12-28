@@ -27,6 +27,7 @@ from tests.test_support import HANG_SECONDS
 import ghislaine_book_exchange
 import ghislaine_book_transaction_recovery
 from tests.refactor_patch_helpers import patch_family
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 OLD = b'previous complete artifact'
 NEW = b'new complete artifact'
@@ -46,8 +47,8 @@ class PublicationCrashTests(unittest.TestCase):
         (self.root / 'staged').write_bytes(NEW)
         app = FastAPI()
         app.include_router(editor.router)
-        self.stack.enter_context(patch.object(editor, 'DATA_DIR', str(self.root)))
-        self.stack.enter_context(patch.object(editor, 'AUDIOBOOK_PATH', str(self.target)))
+        self.stack.enter_context(patch_family(get_editor_family(), 'DATA_DIR', str(self.root)))
+        self.stack.enter_context(patch_family(get_editor_family(), 'AUDIOBOOK_PATH', str(self.target)))
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
             base_url='http://fixture')

@@ -14,6 +14,8 @@ import core
 import generate_script
 import review_script as review
 import cliff_review_source_order
+import badigadi_artifacts
+import badigadi_llm
 from tests.refactor_patch_helpers import patch_family
 
 
@@ -61,8 +63,7 @@ class DirectionalResumeTests(unittest.TestCase):
                       'wait_for_vram_headroom': True, 'ensure_cached_or_benchmarked_concurrency': 1}
             for name, value in values.items():
                 stack.enter_context(patch.object(review, name, return_value=value))
-            stack.enter_context(patch.object(generate_script, 'get_response_log_path',
-                                             return_value=str(self.root / 'responses.log')))
+            stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(self.root / 'responses.log')))
             stack.enter_context(patch.object(review, 'dedupe_speakers',
                                              return_value=({}, 0, [])))
             stack.enter_context(patch.object(review, 'merge_consecutive_narrators',

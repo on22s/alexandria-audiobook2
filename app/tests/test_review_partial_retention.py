@@ -17,6 +17,11 @@ import cliff_review_checkpoint
 import review_script as review
 from generation_checkpoint_deltas import load_generation_checkpoint_document
 from completed_review_receipt import get_review_receipt_path
+import badigadi_artifacts
+import badigadi_json_repair
+import badigadi_llm
+import generate_script
+from tests.refactor_patch_helpers import patch_family
 
 
 class TypedMetadataMergeTests(unittest.TestCase):
@@ -99,9 +104,9 @@ class PartialRetentionTests(unittest.TestCase):
                 max_retries=0, http_client=httpx2.Client(transport=httpx2.MockTransport(respond))))
             client.switched = switched
             if logging_error:
-                stack.enter_context(patch.object(generation, 'get_response_log_path', side_effect=OSError('fixture log refusal')))
+                stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', side_effect=OSError('fixture log refusal')))
             else:
-                stack.enter_context(patch.object(generation, 'get_response_log_path', return_value=str(Path(directory, 'response.log'))))
+                stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory, 'response.log'))))
             stack.enter_context(redirect_stdout(io.StringIO()))
             stack.enter_context(patch.object(generation.time, 'sleep'))
             output = review.review_batch(client, 'fixture', source, 1, 1,
@@ -355,7 +360,7 @@ class PartialRetentionTests(unittest.TestCase):
             output, _, _ = self.run_review([get_reply()] * 3)
         self.assertIsNone(output)
         from llm_provider import RunRequestAdmissionError
-        with patch.object(generation, 'create_completion', side_effect=RunRequestAdmissionError('fixture refusal')):
+        with patch_family((badigadi_llm, generate_script), 'create_completion', side_effect=RunRequestAdmissionError('fixture refusal')):
             output, calls, _ = self.run_review([get_reply()] * 3)
         self.assertIsNone(output); self.assertEqual([], calls)
 
@@ -379,7 +384,7 @@ class PartialRetentionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, \
              OpenAI(base_url='http://fixture.invalid/v1', api_key='fixture', max_retries=0,
                     http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as sdk, \
-             patch.object(generation, 'get_response_log_path', return_value=str(Path(directory, 'responses.log'))), \
+             patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory, 'responses.log'))), \
              patch.object(generation.time, 'sleep'), redirect_stdout(io.StringIO()):
             client = FailoverClient(sdk, 'primary', sdk, 'secondary')
             self.assertTrue(client.failover({'category': 'rate_limited'}))
@@ -425,9 +430,9 @@ class PartialRetentionTests(unittest.TestCase):
                  OpenAI(base_url='http://fixture.invalid/v1', api_key='fixture', max_retries=0,
                         http_client=httpx2.Client(transport=httpx2.MockTransport(
                             lambda request: get_response(json.dumps(complete))))) as client, \
-                 patch.object(generation, 'get_response_log_path', return_value=str(Path(directory, 'responses.log'))), \
-                 patch.object(generation, 'repair_json_array', wraps=generation.repair_json_array) as entries_parser, \
-                 patch.object(generation, 'get_json_array_parse_result', wraps=generation.get_json_array_parse_result) as provenance_parser, \
+                 patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory, 'responses.log'))), \
+                 patch_family((badigadi_json_repair, generate_script), 'repair_json_array', wraps=generation.repair_json_array) as entries_parser, \
+                 patch_family((badigadi_json_repair, generate_script), 'get_json_array_parse_result', wraps=generation.get_json_array_parse_result) as provenance_parser, \
                  redirect_stdout(io.StringIO()):
                 records = []
                 output = generation.call_llm_for_entries(client, 'fixture', 'system', 'user',
@@ -491,7 +496,7 @@ class PartialPublicationTests(unittest.TestCase):
                                 ('ensure_cached_or_benchmarked_concurrency', concurrency),
                                 ('get_current_status', {'loaded': False})]:
                 stack.enter_context(patch.object(review, name, return_value=value))
-            stack.enter_context(patch.object(generation, 'get_response_log_path', return_value=str(Path(directory, 'responses.log'))))
+            stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory, 'responses.log'))))
             stack.enter_context(patch.object(review, 'wait_for_vram_headroom', side_effect=AssertionError('No GPU query')))
             stack.enter_context(patch.object(review, 'merge_consecutive_narrators',
                 side_effect=AssertionError('No incomplete merge') if partial else lambda rows, **kw: (rows, 0)))
@@ -594,7 +599,7 @@ class PartialPublicationTests(unittest.TestCase):
         reply = copy.deepcopy(benchmark_source); reply[0]['speaker'] = 'ALICE'; reply[1]['text'] = 'said loudly.'
         for target in ('local', 'thunder'):
             with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
-                with patch.object(generation, 'get_response_log_path', return_value=str(Path(directory, 'responses.log'))):
+                with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory, 'responses.log'))):
                     result = run_native_benchmark(target=target, mode=False, reply=reply)
                 case = result['report']['cases'][0]
                 self.assertEqual('partial', case['review_status']); self.assertEqual('failed', case['status'])
@@ -722,8 +727,7 @@ class IncompletePublicationTests(unittest.TestCase):
                                 ('is_llm_on_this_gpu', True),
                                 ('wait_for_vram_headroom', vram_ok)]:
                 stack.enter_context(patch.object(review, name, return_value=value))
-            stack.enter_context(patch.object(generation, 'get_response_log_path',
-                return_value=str(Path(directory, 'responses.log'))))
+            stack.enter_context(patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory, 'responses.log'))))
             stack.enter_context(patch.object(review, 'dedupe_speakers', lambda *a, **k: ({}, 0, [])))
             if vram_ok:
                 stack.enter_context(patch.object(review, 'review_batch',

@@ -23,6 +23,8 @@ import core
 import tts
 from project import ProjectManager
 from routers import voices
+from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from utils import atomic_json_write
 
 class SuggestionNarratorStrategyTests(unittest.TestCase):
@@ -50,16 +52,16 @@ class SuggestionNarratorStrategyTests(unittest.TestCase):
                 # core owns the library/script readers voices imports, so both
                 # modules must see this fixture's files.
                 patches.enter_context(patch.object(core, key, value))
-                patches.enter_context(patch.object(voices, key, value))
-            patches.enter_context(patch.object(voices, 'CHUNKS_PATH', str(chunks)))
+                patches.enter_context(patch_family(VOICE_ROUTE_MODULES, key, value))
+            patches.enter_context(patch_family(VOICE_ROUTE_MODULES, 'CHUNKS_PATH', str(chunks)))
             patches.enter_context(patch.object(core, 'DATA_DIR', str(root)))
             manager = ProjectManager(str(root))
             manager.voice_config_path = str(config)
             manager.chunks_path = str(chunks)
-            patches.enter_context(patch.object(voices, 'project_manager', manager))
-            patches.enter_context(patch.object(voices, '_script_line_counts',
+            patches.enter_context(patch_family(VOICE_ROUTE_MODULES, 'project_manager', manager))
+            patches.enter_context(patch_family(VOICE_ROUTE_MODULES, '_script_line_counts',
                                                side_effect=lambda path=None: {'NARRATOR': 1, 'Hero': 2}))
-            patches.enter_context(patch.object(voices, '_build_lora_candidates', return_value=[
+            patches.enter_context(patch_family(VOICE_ROUTE_MODULES, '_build_lora_candidates', return_value=[
                 {'adapter_id': 'narrator-new', 'type': 'lora'},
                 {'adapter_id': 'hero-new', 'type': 'lora'}]))
             app = FastAPI()

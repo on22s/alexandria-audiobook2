@@ -16,8 +16,10 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -139,15 +141,16 @@ class _FixtureMixin(unittest.TestCase):
         _setup_book(tmp)
         manager = ProjectManager(tmp)
         patches = [
-            patch.object(editor, "DATA_DIR", tmp),
-            patch.object(editor, "SCRIPT_PATH", str(Path(tmp) / "annotated_script.json")),
-            patch.object(editor, "AUDIOBOOK_PATH", str(Path(tmp) / "cloned_audiobook.mp3")),
-            patch.object(editor, "project_manager", manager),
+            patch_family(get_editor_family(), "DATA_DIR", tmp),
+            patch_family(get_editor_family(), "SCRIPT_PATH", str(Path(tmp) / "annotated_script.json")),
+            patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(Path(tmp) / "cloned_audiobook.mp3")),
+            patch_family(get_editor_family(), "project_manager", manager),
             patch.object(core, "DATA_DIR", tmp),
         ]
+        stack = ExitStack()
+        self.addCleanup(stack.close)
         for item in patches:
-            item.start()
-            self.addCleanup(item.stop)
+            stack.enter_context(item)
         editor.process_state["readaloud_epub"].update(
             {"running": False, "cancel": False, "result": None, "logs": []})
         self._release()

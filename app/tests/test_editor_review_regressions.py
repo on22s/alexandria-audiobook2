@@ -15,6 +15,7 @@ from routers import editor, script
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 from tests.frontend_source import build_frontend_js_dir
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class EditorReviewRegressions(unittest.IsolatedAsyncioTestCase):
@@ -27,9 +28,9 @@ class EditorReviewRegressions(unittest.IsolatedAsyncioTestCase):
             state.write_text(json.dumps({'active_book_id': 'book-a', 'book_generation': 'generation-a'}))
             app = FastAPI()
             app.include_router(editor.router)
-            with patch.object(editor, 'project_manager', pm), \
-                 patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
-                 patch.object(editor, 'check_global_gpu_lock'), \
+            with patch_family(get_editor_family(), 'project_manager', pm), \
+                 patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+                 patch_family(get_editor_family(), 'check_global_gpu_lock'), \
                  patch.object(editor, '_deleted_chunk_receipts', {}):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
                     deleted = (await client.delete('/api/chunks/1')).json()
@@ -71,9 +72,9 @@ class EditorReviewRegressions(unittest.IsolatedAsyncioTestCase):
                 (root / 'state.json').write_text(json.dumps({'active_book_id': 'book-a', 'book_generation': 'gen-a'}))
                 app = FastAPI()
                 app.include_router(editor.router)
-                with patch.object(editor, 'project_manager', pm), \
-                     patch.object(editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
-                     patch.object(editor, 'check_global_gpu_lock'), \
+                with patch_family(get_editor_family(), 'project_manager', pm), \
+                     patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')), \
+                     patch_family(get_editor_family(), 'check_global_gpu_lock'), \
                      patch.object(editor, '_deleted_chunk_receipts', {}):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
                         deleted = (await client.delete('/api/chunks/0')).json()

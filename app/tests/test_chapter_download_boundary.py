@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routers import editor
 from tests.test_support import create_test_symlink_or_skip
+from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class ChapterDownloadBoundaryTests(unittest.TestCase):
@@ -33,7 +34,7 @@ class ChapterDownloadBoundaryTests(unittest.TestCase):
                     (out / 'manifest.json').write_text(json.dumps({'chapters': [
                         {'index': 0, 'file': name}, {'index': 1, 'file': 'good.wav'}]}))
                     app = FastAPI(); app.include_router(editor.router)
-                    with patch.object(editor, 'DATA_DIR', str(root)), TestClient(app) as client:
+                    with patch_family(get_editor_family(), 'DATA_DIR', str(root)), TestClient(app) as client:
                         listing = client.get('/api/chapter_exports').json()
                         self.assertFalse(listing['chapters'][0]['exists'])
                         self.assertEqual(0, listing['chapters'][0]['bytes'])
@@ -57,7 +58,7 @@ class ChapterDownloadBoundaryTests(unittest.TestCase):
                 {'index': i, 'file': n} for i, n in enumerate(
                     ('chapter.WAV', 'chapter.MP3', 'escape.wav', 'notes.txt'))]}))
             app = FastAPI(); app.include_router(editor.router)
-            with patch.object(editor, 'DATA_DIR', str(root)), TestClient(app) as client:
+            with patch_family(get_editor_family(), 'DATA_DIR', str(root)), TestClient(app) as client:
                 for name in ('manifest.json', 'stray.wav', 'notes.txt'):
                     with self.subTest(name=name):
                         self.assertEqual(404, client.get('/api/chapter_exports/file/' + name).status_code)
