@@ -580,9 +580,13 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         end = paragraph_end_after(index + 1)
         body = text[index + 1:end].strip()
         if body[:1] in _SINGLE_QUOTE_MARKS:
-            # Printers set a hair space only between two adjacent marks. After
-            # a closer, the narration would follow an ordinary space.
-            if text.startswith("\u200a", index + 1):
+            # A hair space can join closing marks too. A third opening mark or
+            # the inner double closer needs the ordinary paired-mark checks.
+            if (after_mark == "\u200a" + body[0]
+                    and (body[0] != "’" or body[1:2].isalnum())
+                    and not body.startswith("\u200a" + mark, 1)
+                    and mark + "\u200a’" not in body
+                    and mark + "\u200a'" not in body):
                 return True
             # Only a settled turn at the very start can be the nested speech.
             # A leading apostrophe or a quoted label can follow a real closer.

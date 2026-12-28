@@ -159,6 +159,22 @@ class CarriedStraightCloserTests(unittest.TestCase):
                         wrong = worker.validate_segment_for_params(middle, narrated, params, analysis)
                         self.assertFalse(wrong["passed"])
 
+    def test_hair_spacing_also_occurs_at_a_third_mark_and_at_adjacent_closers(self):
+        cases = (
+            ('"\u200a‘\u200a"Wait until I return.', read_rows("+Wait until I return.")),
+            ('"\u200a‘Yes, he is playing "The Lantern,"\u200a’ they reassured one another.',
+             read_rows("+Yes, he is playing The Lantern,", "-they reassured one another.")),
+            ('"\u200a’ she asked.', read_rows("-she asked.")),
+        )
+        for chunk, rows in cases:
+            for mode in MODES:
+                with self.subTest(chunk=chunk, mode=mode):
+                    params = LLMGenParams(segmentation=mode)
+                    policy = worker.get_segment_auto_quote_policy(params)
+                    _, analysis = pq.iter_chunk_quote_analyses(['"The others listened.', chunk], auto_quote_roles=policy)
+                    report = worker.validate_segment_for_params(chunk, rows, params, analysis)
+                    self.assertTrue(report["passed"], report["findings"])
+
     def test_a_nested_speech_and_its_tag_can_end_in_the_same_paragraph(self):
         for speech in ("'Let them wait,' he said, and I sat down again.", "‘Let them wait,’ he said"):
             chunks = ['"I wanted to leave.', '" ' + speech + '"']
