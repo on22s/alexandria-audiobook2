@@ -233,6 +233,20 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
                 self.assertEqual(receipt, (backups / "stamp.json").read_bytes())
                 self.assert_no_journal(models)
 
+    def test_cli_swaps_drop_previews_without_editing_the_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = self.fixture(Path(tmp))
+            models, _, _, backups = fixture
+            preview = models / "a/preview_sample_japanese.wav"
+            preview.write_bytes(b"original")
+            with self.configured(fixture):
+                self.assertEqual(0, promotion.promote(["a"], "stamp", False))
+                self.assertFalse(preview.exists())
+                preview.write_bytes(b"promoted")
+                self.assertEqual(0, promotion.rollback("stamp"))
+                self.assertFalse(preview.exists())
+                self.assertEqual(b"original", (backups / "stamp/a" / preview.name).read_bytes())
+
     def test_success_uses_installed_metadata_and_never_reuses_stamp(self):
         with tempfile.TemporaryDirectory() as tmp:
             fixture = self.fixture(Path(tmp)); models, source, _gates, backups = fixture

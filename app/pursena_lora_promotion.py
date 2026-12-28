@@ -52,11 +52,6 @@ def _copy_promotion_files(source_dir: str, destination_dir: str) -> None:
         if not os.path.isfile(source):
             raise FileNotFoundError(f"Candidate is incomplete: missing {filename}")
         shutil.copy2(source, os.path.join(destination_dir, filename))
-    # This audition belongs to the checkpoint being replaced. The caller
-    # stages the complete bundle, so failure still restores the old audition.
-    preview = os.path.join(destination_dir, "preview_sample.wav")
-    if os.path.exists(preview):
-        os.remove(preview)
 
 
 def _get_directory_size(path: str) -> int:
@@ -438,7 +433,7 @@ def _recover_checkpoint_swap(adapter_id: str, models_dir: str,
             if not journal.get("keep_recovery", True):
                 shutil.rmtree(staged_recovery)
         manifest[entry_index] = previous_entry
-        apply_adapter_checkpoint_locked(adapter_dir, stage_legacy_recovery, manifest_entries=manifest)
+        apply_adapter_checkpoint_locked(adapter_dir, stage_legacy_recovery, manifest_entries=manifest, warn=logger.warning)
     return {"status": "recovered", "operation": journal.get("operation", "unknown")}
 
 
@@ -525,7 +520,7 @@ def _promote_lora_candidate(adapter_id: str, models_dir: str,
             "status": "promoted", "candidate": recommended,
             "backup_id": promotion_id, "promoted_at": time.time(),
         }
-        apply_adapter_checkpoint_locked(adapter_dir, stage_promotion, manifest_entries=manifest)
+        apply_adapter_checkpoint_locked(adapter_dir, stage_promotion, manifest_entries=manifest, warn=logger.warning)
         try:
             shutil.rmtree(candidate_dir)
         except OSError as exc:
@@ -564,6 +559,6 @@ def _rollback_lora_promotion(adapter_id: str, models_dir: str,
         promotion["rolled_back_at"] = time.time()
         promotion["backup_id"] = None
         promotion["backup_deleted_at"] = time.time()
-        apply_adapter_checkpoint_locked(adapter_dir, stage_rollback, manifest_entries=manifest)
+        apply_adapter_checkpoint_locked(adapter_dir, stage_rollback, manifest_entries=manifest, warn=logger.warning)
         shutil.rmtree(backup_dir, ignore_errors=True)
     return promotion

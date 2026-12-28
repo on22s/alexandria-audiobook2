@@ -288,7 +288,7 @@ class LoraRouteSafetyTests(unittest.TestCase):
             actual, rate = sf.read(preview)
             self.assertEqual(16000, rate)
             np.testing.assert_allclose(samples, actual, atol=1e-4)
-            self.assertEqual([preview], list(adapter.iterdir()))
+            self.assertEqual({preview, adapter / 'preview_sample.wav.generation'}, set(adapter.iterdir()))
             self.assertFalse(state['lora_test']['running'])
             # A valid cache remains usable while another GPU task is running.
             state['audio']['running'] = True

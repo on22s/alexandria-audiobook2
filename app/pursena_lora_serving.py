@@ -8,6 +8,11 @@ import evaluation_reviews
 
 from fastapi import HTTPException
 from audio_validation import GeneratedAudioError, validate_generated_audio
+from adapter_checkpoint_transaction import (
+    PREVIEW_SIGNATURE_SUFFIX,
+    get_lora_preview_file_name as _get_lora_preview_file_name,
+    get_lora_preview_signature,
+)
 from adapter_naming_transaction import lock_adapter_naming
 from core import (
     BUILTIN_LORA_DIR,
@@ -23,14 +28,16 @@ from core import (
     release_gpu_task_claim,
 )
 from hf_utils import download_builtin_adapter
-from lora_evidence import get_engine_lora_serving_identity, get_tts_model_settings
+from lora_evidence import get_engine_lora_serving_identity, get_lora_preview_generation, get_tts_model_settings
 from voicelab_language import PROBES_BY_LANGUAGE, get_voice_speech_plan
 from voice_manifest import get_adapter_manifest_rows, get_resolved_adapter_ids
 
 from pursena_lora_catalog import (
     _get_lora_serving_entry,
+    _is_regular_non_symlink,
     _load_lora_app_config_http,
     _load_regular_json,
+    _open_regular_fd,
     _read_lora_catalog_http,
     _resolve_adapter_language_safe,
     apply_lora_audio_publication,
@@ -39,6 +46,23 @@ from pursena_lora_catalog import (
 )
 from pursena_lora_promotion import _get_candidate_summary, _get_checkpoint_swap_journal
 from pursena_lora_review import ensure_lora_review_history
+
+
+def get_current_lora_preview_signature(preview_path):
+    """Return a playback validator only for the active checkpoint and WAV."""
+    if not _is_regular_non_symlink(preview_path):
+        return None
+    try:
+        generation = get_lora_preview_generation(os.path.dirname(preview_path))
+        expected = get_lora_preview_signature(preview_path, generation)
+        with open(preview_path + PREVIEW_SIGNATURE_SUFFIX, 'rb', opener=_open_regular_fd) as handle:
+            return expected if handle.read(len(expected) + 1) == expected else None
+    except OSError:
+        return None
+
+
+def _is_current_lora_preview(preview_path):
+    return get_current_lora_preview_signature(preview_path) is not None
 
 
 def ensure_lora_models():
@@ -68,7 +92,7 @@ def ensure_lora_models():
             adapter_dir, url_prefix = get_lora_adapter_location_locked(m["id"], True)
             preview_name = _get_lora_preview_file_name(_resolve_adapter_language_safe(adapter_dir, m))
             preview_path = os.path.join(adapter_dir, preview_name)
-            m["preview_audio_url"] = f"{url_prefix}/{preview_name}" if os.path.exists(preview_path) else None
+            m["preview_audio_url"] = f"{url_prefix}/{preview_name}" if _is_current_lora_preview(preview_path) else None
             m["checkpoint_swap"] = None
         else:
             with lock_adapter_naming(LORA_MODELS_DIR, LORA_MODELS_MANIFEST):
@@ -77,7 +101,7 @@ def ensure_lora_models():
                 m["language"], m["dataset_language"] = voice.training_language, voice.dataset_language
                 preview_name = _get_lora_preview_file_name(voice)
                 preview_path = os.path.join(adapter_dir, preview_name)
-                m["preview_audio_url"] = f"{url_prefix}/{preview_name}" if os.path.exists(preview_path) else None
+                m["preview_audio_url"] = f"{url_prefix}/{preview_name}" if _is_current_lora_preview(preview_path) else None
                 journal = _get_checkpoint_swap_journal(adapter_dir)
                 m["checkpoint_swap"] = ({"status": "recovery_required",
                                           "operation": journal.get("operation", "unknown")}
@@ -189,16 +213,6 @@ def _get_engine_in_language(engine, language):
     return view
 
 
-def _get_lora_preview_file_name(voice):
-    """Name a voice's saved preview.
-
-    ``preview_sample.wav`` of a voice in another language may be from before previews followed the
-    voice, and then speaks English. Such a voice gets a name of its own.
-    """
-    language = voice.training_language
-    return "preview_sample.wav" if language == "english" else f"preview_sample_{language}.wav"
-
-
 def _get_lora_preview_text(adapter_dir, probes):
     """Return a sentence in the voice's own language: a test sentence, else what its sample recording says."""
     if probes is not None:
@@ -226,16 +240,15 @@ def ensure_lora_preview_audio(adapter_id):
     preview_name = _get_lora_preview_file_name(_resolve_adapter_language_safe(adapter_dir, entry))
     preview_path = os.path.join(adapter_dir, preview_name)
 
-    # Return cached if exists. This check intentionally runs BEFORE the lock -
-    # no GPU/download work happens on a cache hit, regardless of whether the
-    # adapter directory exists yet (a cached preview implies it does).
-    if os.path.exists(preview_path):
+    # A verified cache hit needs neither GPU admission nor a download.
+    if _is_current_lora_preview(preview_path):
         try:
             validate_generated_audio(preview_path, "cached LoRA preview")
         except GeneratedAudioError as e:
             logger.warning("Rebuilding invalid LoRA preview for %s: %s", adapter_id, e)
         else:
-            return {"status": "cached", "audio_url": f"{url_prefix}/{preview_name}"}
+            if _is_current_lora_preview(preview_path):
+                return {"status": "cached", "audio_url": f"{url_prefix}/{preview_name}"}
 
     # Cache miss past this point. Shares the "lora_test" slot with
     # /api/lora/test since both are "try out this adapter" operations that
@@ -266,6 +279,7 @@ def ensure_lora_preview_audio(adapter_id):
             "adapter_path": adapter_dir,
         }
         voice_config = {"_lora_preview_": voice_data}
+        generation = get_lora_preview_generation(adapter_dir)
         voice = _resolve_adapter_language_safe(adapter_dir, entry)  # a download brought its files only now
         preview_name = _get_lora_preview_file_name(voice)
         plan = get_voice_speech_plan(_load_lora_app_config_http(CONFIG_PATH), voice)
@@ -280,7 +294,7 @@ def ensure_lora_preview_audio(adapter_id):
                 output_path=staging_path,
             )
             validate_generated_audio(staging_path, "LoRA preview")
-            audio_url = apply_lora_audio_publication(adapter_id, is_builtin, staging_path, preview_name)
+            audio_url = apply_lora_audio_publication(adapter_id, is_builtin, staging_path, preview_name, generation)
         return {"status": "generated", "audio_url": audio_url}
     except HTTPException:
         raise

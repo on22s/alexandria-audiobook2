@@ -245,7 +245,58 @@ def ensure_adapter_generation_snapshot(adapter_dir, *, validate=False):
         yield temporary, generation
 
 
-def apply_adapter_checkpoint_locked(adapter_dir, writer, manifest_entries=None):
+_PREVIEW_STEM = 'preview_sample'
+DEFAULT_LORA_PREVIEW = f'{_PREVIEW_STEM}.wav'
+PREVIEW_SIGNATURE_SUFFIX = '.generation'
+
+
+def get_lora_preview_file_name(voice):
+    """Use a suffix so non-English voices never reuse legacy English previews."""
+    language = voice.training_language
+    return DEFAULT_LORA_PREVIEW if language == 'english' else f'{_PREVIEW_STEM}_{language}.wav'
+
+
+def is_lora_preview_file_name(name):
+    name = os.path.normcase(name)
+    return name == DEFAULT_LORA_PREVIEW or (name.startswith(f'{_PREVIEW_STEM}_') and name.endswith('.wav'))
+
+
+def get_lora_preview_signature(preview_path, generation):
+    """Bind the checkpoint to this WAV, so a torn pair is always a miss."""
+    info = os.lstat(preview_path)
+    version = (os.path.basename(preview_path), info.st_dev, info.st_ino, info.st_size,
+               info.st_mtime_ns, info.st_ctime_ns)
+    return hashlib.sha256(json.dumps((generation, version)).encode()).hexdigest().encode()
+
+
+def save_lora_preview_signature(preview_path, generation):
+    save_adapter_publication_bytes(os.fspath(preview_path) + PREVIEW_SIGNATURE_SUFFIX,
+                                   get_lora_preview_signature(preview_path, generation))
+
+
+def _warn_preview_cleanup(message):
+    print(f'WARNING: {message}', file=sys.stderr)
+
+
+def clear_lora_preview_cache(adapter_dir, *, warn=_warn_preview_cleanup):
+    """Discard the previous checkpoint's previews, leaving nested bundles alone."""
+    if is_link_or_junction(adapter_dir):
+        raise UnsafeAdapterDirectoryError('Cannot clear previews through a linked adapter directory')
+    with os.scandir(adapter_dir) as entries:
+        for entry in entries:
+            name = os.path.normcase(entry.name).removesuffix(PREVIEW_SIGNATURE_SUFFIX)
+            if is_lora_preview_file_name(name):
+                # Unlink a cache link itself, including a dangling one, never its target.
+                try:
+                    if entry.is_symlink() or entry.is_file(follow_symlinks=False):
+                        os.unlink(entry.path)
+                except FileNotFoundError:
+                    pass
+                except OSError as error:
+                    warn(f'Could not clear LoRA preview {entry.name}: {error}')
+
+
+def apply_adapter_checkpoint_locked(adapter_dir, writer, manifest_entries=None, *, warn=_warn_preview_cleanup):
     """Writer populates a private staged directory; caller holds ensure_ admission.
 
     Preserves auxiliary artifacts. Serving files are validated before any live move.
@@ -279,6 +330,9 @@ def apply_adapter_checkpoint_locked(adapter_dir, writer, manifest_entries=None):
                 if (adapter / filename).is_symlink():
                     raise ValueError('Unsafe writable checkpoint artifact: ' + filename)
             shutil.copytree(adapter, prepared, symlinks=True)
+            # Promotion, rollback, legacy recovery and retraining all replace this
+            # generation. A failed publication keeps the live previews intact.
+            clear_lora_preview_cache(prepared, warn=warn)
         else:
             prepared.mkdir()
         writer(str(prepared))

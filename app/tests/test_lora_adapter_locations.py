@@ -8,6 +8,8 @@ from unittest.mock import patch
 import numpy as np
 import soundfile as sf
 from fastapi import HTTPException
+from adapter_checkpoint_transaction import save_lora_preview_signature
+from lora_evidence import get_lora_preview_generation
 from routers import lora
 import pursena_lora_catalog
 import pursena_lora_promotion
@@ -16,7 +18,7 @@ import pursena_lora_serving
 from tests.refactor_patch_helpers import patch_family
 import evaluation_reviews
 from voice_manifest import validate_adapter_name
-from tests.test_support import skip_unless_symlink
+from tests.test_support import can_symlink, skip_unless_symlink
 
 
 class LoraAdapterLocationTests(unittest.TestCase):
@@ -52,11 +54,23 @@ class LoraAdapterLocationTests(unittest.TestCase):
                     stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_promotion, pursena_lora_review, pursena_lora_serving),name,value))
                 stack.enter_context(patch_family((lora, pursena_lora_catalog, pursena_lora_serving),'_load_builtin_lora_manifest',return_value=[row] if builtin else []))
                 stack.enter_context(patch.object(pursena_lora_serving,'_load_voice_library',return_value={'favorites':[]}))
+                self.assertIsNone(asyncio.run(lora.lora_list_models())[0]['preview_audio_url'])
+                save_lora_preview_signature(folder / 'preview_sample.wav', get_lora_preview_generation(folder))
                 listed=asyncio.run(lora.lora_list_models());cached=asyncio.run(lora.lora_preview(identity))
+                self.assertEqual('cached', cached['status'])
                 prefix='/builtin_lora/' if builtin else '/lora_models/'
                 expected=prefix+'voice%23one%26two%25three/preview_sample.wav'
                 self.assertEqual(expected,listed[0]['preview_audio_url'])
                 self.assertEqual(expected,cached['audio_url'])
+                if can_symlink():
+                    preview = folder / 'preview_sample.wav'
+                    outside = preview.rename(root / 'outside.wav')
+                    preview.symlink_to(outside)
+                    self.assertIsNone(asyncio.run(lora.lora_list_models())[0]['preview_audio_url'])
+                    with patch.object(pursena_lora_serving, 'check_global_gpu_lock',
+                                      side_effect=RuntimeError('cache miss')):
+                        with self.assertRaisesRegex(RuntimeError, 'cache miss'):
+                            asyncio.run(lora.lora_preview(identity))
 
     @skip_unless_symlink
     def test_listing_cannot_inspect_symlinked_adapter_outside_root(self):

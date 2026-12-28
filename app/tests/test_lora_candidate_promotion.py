@@ -665,9 +665,12 @@ class NativeCheckpointHttpArtifactTests(unittest.TestCase):
             models=Path(tmp)/'models';adapter,candidate,manifest,entries=_promotion_fixture(self,models)
             backup=adapter/'promotion_backups'/'legacy';self._write_checkpoint(backup,'production')
             pursena_lora_promotion._copy_promotion_files(candidate,adapter)
+            preview = adapter / 'preview_sample_japanese.wav'
+            preview.write_bytes(b'candidate')
             (adapter/pursena_lora_promotion.CHECKPOINT_SWAP_JOURNAL).write_text(json.dumps({'operation':'promotion','recovery_dir':'promotion_backups/legacy','manifest_entry':entries[0],'keep_recovery':True}))
             result=lora._recover_checkpoint_swap('voice',str(models),str(manifest))
             self.assertEqual('recovered',result['status'])
+            self.assertFalse(preview.exists())
             self.assertEqual(_checkpoint_bytes('production'),{f:(adapter/f).read_bytes() for f in lora.PROMOTION_FILES})
             self.assertTrue(backup.is_dir());self.assertEqual(entries,json.loads(manifest.read_text()))
             self.assertFalse((adapter/pursena_lora_promotion.CHECKPOINT_SWAP_JOURNAL).exists())
