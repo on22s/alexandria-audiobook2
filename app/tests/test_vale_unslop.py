@@ -1650,7 +1650,7 @@ VALE_TOKEN_CASES = [
     ("Use a = - b, and x + - y.", ["Dashes"] * 2), ("It is x - y = z.", ["Dashes"]), ("It is n - 1)", ["Dashes"]),
     ("The plan \u2010 then.", ["Dashes"]), ("The plan \u2011 then.", ["Dashes"]), ("The plan \ufe63 then.", ["Dashes"]),
     ("The plan \uff0d then.", ["Dashes"]), ("A well\u2010known, non\u2011breaking, a\ufe63b, a\uff0db word.", []),
-    ("We shipped in 2024 - i.e. the old base.", ["Dashes"]), ("Option B - I'm not sure.", ["Dashes"]),
+    ("We shipped in 2024 - i.e. the old base.", ["Dashes", "Latin"]), ("Option B - I'm not sure.", ["Dashes"]),
     ("The plan ― then.", ["Dashes"]), ("The plan⸺then.", ["Dashes"]), ("The plan⸻then.", ["Dashes"]),
     ("The plan ﹘ then.", ["Dashes"]), ("The plan ‒ then.", ["Dashes"]), ("Call 555‒1234.", []),
     ("Pages 1―2.", ["Dashes"]),
@@ -1722,6 +1722,10 @@ class ValeCanaryTests(unittest.TestCase):
             (5, 18, "Alexandria.Consistency"), (7, 10, "Alexandria.Terms"),
             (9, 8, "Alexandria.DoubledWord"), (11, 8, "Alexandria.Redundancy"),
             (13, 11, "Alexandria.Acronyms"), (15, 10, "Vale.Terms"), (17, 7, "Vale.Avoid"),
+            (19, 2, "Alexandria.MergeConflictMarkers"), (21, 2, "Alexandria.MergeConflictMarkers"),
+            (23, 2, "Alexandria.MergeConflictMarkers"), (25, 12, "Alexandria.OptionalPlurals"),
+            (27, 18, "Alexandria.Spacing"), (29, 12, "Alexandria.WeakVerbs"),
+            (31, 12, "Alexandria.PlainWords"), (33, 18, "Alexandria.Latin"),
         ])
         for alert in alerts:
             self.assertEqual(tool.format_alert(*alert),
@@ -1812,6 +1816,91 @@ class ValeCanaryTests(unittest.TestCase):
         self.assertEqual([a[:4] for a in tool.check_changed(root, "HEAD")],
                          [("book.md", 1, 3, "Alexandria.Consistency"), ("new.md", 3, 3, "Alexandria.Consistency")])
 
+    def test_alexandria_conflict_markers_keep_their_context_across_changed_blocks(self):
+        rule = "Alexandria.MergeConflictMarkers"
+        text = "<<<<<<< HEAD\nFirst.\n\nAnother line\n=======\nSecond.\n\n>>>>>>> topic\n"
+        self.assertEqual([a[1:4] for a in self._lint(text)], [(1, 1, rule), (5, 1, rule), (8, 1, rule)])
+        for number in (1, 5, 8):
+            self.assertEqual([a[1:4] for a in self._lint(text, {number})], [(number, 1, rule)])
+        self.assertEqual(self._lint(text, {6}), [])
+        for marker in ("<<<<<<< HEAD", "=======", ">>>>>>> topic"):
+            self.assertEqual([a[1:4] for a in tool.check_text(marker, "body")], [(1, 1, rule)])
+        quoted = "<<<<<<< HEAD\n> Left\n=======\n> Right\n>>>>>>> topic\nUse file(s)."
+        self.assertEqual([a[1:4] for a in tool.check_text(quoted, "body")],
+                         [(1, 1, rule), (3, 1, rule), (5, 1, rule), (6, 5, "Alexandria.OptionalPlurals")])
+
+    def test_alexandria_conflict_examples_and_headings_are_not_markers(self):
+        clean = ("Title\n=======\n\n  A longer\n  heading\n  ===========\n\n"
+                 "======\n\n<<<<<<<example\n\nInline >>>>>>> end\n\n"
+                 "    <<<<<<< example\n    =======\n    >>>>>>> example\n\n"
+                 "<!--\n<<<<<<< hidden\n=======\n>>>>>>> hidden\n-->\n\n"
+                 "A `multi-line\n<<<<<<< HEAD\nexample`.\n\n"
+                 "[example](demo \">>>>>>> branch\")\n\n"
+                 "~~~\n<<<<<<< HEAD\n~~~\n\nReal title\n=======\n\n~~~\n>>>>>>> topic\n~~~")
+        self.assertEqual(self._lint(clean), [])
+        self.assertEqual(tool.check_text(clean, "body"), [])
+        # Ignoring a raw marker must not suppress prose on the same line or in a title.
+        text = "`x` e.g. here.\n\n[example](demo \"Try i.e. here.\")"
+        self.assertEqual([a[1:4] for a in self._lint(text)],
+                         [(1, 5, "Alexandria.Latin"), (3, 21, "Alexandria.Latin")])
+        # An unrelated heading after a stray marker is still a heading.
+        for text in ("<<<<<<< HEAD\n\nTitle\n=======\n",
+                     "<<<<<<< HEAD\n\nTitle\n========\n\n>>>>>>> main\n",
+                     "<<<<<<< HEAD\n\nTitle\n=======\n\n>>>>>>>> wide\n"):
+            self.assertEqual(self._lint(text, {4}), [])
+        # A mismatch, a new opener or a quoted example breaks the pairing.
+        for text, underline in (
+            ("<<<<<<< HEAD\n>>>>>>>> mismatch\n\nTitle\n=======\n\n>>>>>>> tail\n", 5),
+            ("<<<<<<< first\nTitle\n=======\n\n<<<<<<< second\nOther\n=======\nEnd\n>>>>>>> second\n", 3),
+            ("A `multi-line\n<<<<<<< HEAD\nexample`.\n\nTitle\n=======\n\n>>>>>>> end\n", 6),
+        ):
+            self.assertEqual(self._lint(text, {underline}), [])
+
+    def test_alexandria_optional_plurals_distinguish_nouns_and_calls(self):
+        alerts = self._lint("User(s), file(s), book(s) and chapter(s).")
+        self.assertEqual([a[1:4] for a in alerts],
+                         [(1, col, "Alexandria.OptionalPlurals") for col in (1, 10, 19, 31)])
+        self.assertEqual(self._lint("Try fn(s), len(s), print(s), read_file(s), getUser(s) or obj.file(s). "
+                                    "Call user(s) or return file(s). Select a book (short or long). "
+                                    "A user (s) can select file(size) and book(s, t)."), [])
+
+    def test_alexandria_sentence_spacing_checks_each_mark_once(self):
+        for mark in ".?!":
+            with self.subTest(mark):
+                text = f"Done{mark}Next step.\n\nDone{mark}  Next step.\n\nDone{mark} Next step."
+                self.assertEqual([a[1:4] for a in self._lint(text)],
+                                 [(1, 5, "Alexandria.Spacing"), (3, 5, "Alexandria.Spacing")])
+                self.assertEqual([a[1] for a in self._lint(text, {3})], [3])
+        self.assertEqual([a[2] for a in self._lint("One.Two!Three?Four.")], [4, 8, 14])
+        self.assertEqual([a[2] for a in self._lint("Why?I asked.  A pause.")], [4, 12])
+        clean = ("Mr. Green and Dr. Smith used v1.0. The result was 3.14. Wait...  Ready?\n\n"
+                 "U.S.A. vs. U.K. Mr.Smith, Mrs.Jones and Prof.Adams.\n\n"
+                 "Open check.py, app/Main.Test, Title.Pdf, book.Epub or README.MD.\n\n"
+                 "Read Guide.Pdf first.\n\n"
+                 "Hard break.  \nNext line.\n\n"
+                 "Use https://localhost/x.Next?Next=1&mode=e.g. or www.example.test/abc!Next.\n\n"
+                 "[Click](https://example.test/foo.Next) or <https://example.test/?Next=Yes>.")
+        self.assertEqual(self._lint(clean), [])
+
+    def test_alexandria_plain_language_and_latin_suggestions_do_not_duplicate_unslop(self):
+        for rule, pairs in (
+            ("WeakVerbs", [("make a decision", "decide"), ("give consideration to", "consider"),
+                           ("perform an analysis", "analyze"), ("conduct an analysis", "analyze")]),
+            ("PlainWords", [("utilization", "use"), ("utilisation", "use"),
+                            ("prior to", "before"), ("subsequent to", "after")]),
+            ("Latin", [("e.g.", "for example"), ("i.e.", "that is"), ("E.g.", "for example")]),
+        ):
+            text = "\n\n".join(f"Try {word}, here." for word, _ in pairs)
+            self.assertEqual([a[1:] for a in self._lint(text)],
+                             [(2 * i + 1, 5, f"Alexandria.{rule}", f"Use '{plain}' instead of '{word}'.")
+                              for i, (word, plain) in enumerate(pairs)])
+        self.assertEqual([a[3] for a in self._lint("Utilize or utilise the file. Leverage the cache.")],
+                         ["Unslop.PlainWord"] * 3)
+        self.assertEqual(self._lint("Size vs. speed, etc. File e.g.txt. See https://host/?name=i.e. "
+                                    "or https://host/?name=e.g. and `e.g.`."), [])
+        self.assertEqual([a[1:4] for a in self._lint("We make a\ndecision.\n", {2})],
+                         [(1, 4, "Alexandria.WeakVerbs")])
+
     def test_numeric_ranges_and_minus_signs_are_not_dashes(self):
         for text in ("Runs take 30–60 s.\n", "Pages 3 – 5.\n", "Use 1—2 ms.\n", "It is `5 - 3`.\n",
                      "Pages A–J were read.\n", "Lines 1–~595.\n", "| seed | — |\n|---|---|\n| a | – |\n",
@@ -1844,7 +1933,8 @@ class ValeCanaryTests(unittest.TestCase):
             self.assertEqual([alert[3] for alert in self._lint(flagged + "\n", scan=False)],
                              ["Unslop.Dashes"], entry)
         for text in DASH_DEFAULT_CASES:
-            self.assertEqual([alert[3] for alert in self._lint(text + "\n", scan=False)], ["Unslop.Dashes"], text)
+            expected = ["Unslop.Dashes"] + ["Alexandria.Latin"] * text.count("e.g.")
+            self.assertEqual([alert[3] for alert in self._lint(text + "\n", scan=False)], expected, text)
 
     def test_maths_in_prose_is_a_dash_to_vale_and_in_a_code_span_is_not(self):
         for text in MATHS_IN_PROSE:

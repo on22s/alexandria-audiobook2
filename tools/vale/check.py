@@ -1345,10 +1345,48 @@ def merge_alerts(vale_alerts, scanned_alerts, lines=None, shifts=None):
     return sorted(merged)
 
 
+CONFLICT_PREFIX = re.compile(r"^ {0,3}(<{7,}|>{7,}|={7,}(?=[ \t]*$))(?=[ \t]|$)")
+
+
+def get_ignored_marker_lines(lines, parsed):
+    """Protect code examples, HTML and Setext headings from the raw Vale rule.
+
+    A separator under a line of prose looks like a heading underline, even
+    inside a real conflict. Check the surrounding document, since either edge
+    can be outside the block that changed.
+    """
+    ignored = {row + 1 for _, places in parsed["code_spans"] for row, col in places if col <= 4}
+    opening = None
+    underlines = set()
+    for number, (kind, *_) in enumerate(parsed["lines"], 1):
+        if kind in ("fence", "code", "html") or number in ignored:
+            ignored.add(number)
+            continue
+        match = CONFLICT_PREFIX.match(lines[number - 1])
+        if not match:
+            continue
+        marker = match[1]
+        if marker.startswith("<"):
+            opening = len(marker)
+            underlines.clear()
+        elif marker.startswith(">"):
+            if opening == len(marker):
+                ignored.difference_update(underlines)
+            opening = None
+        elif kind == "rule":
+            ignored.add(number)
+            if opening == len(marker):
+                underlines.add(number)
+    return ignored
+
+
 def mask_block_quotes(text):
     """Return text with block-quote lines (and their lazy continuations) blanked."""
     lines = split_lines(text)
-    reading = read_markdown(lines)
+    # Markers interrupt quoted text. A closing marker would otherwise start
+    # seven nested quotes and swallow the next paragraph. Classify the lines
+    # with a heading in each marker's place, but give Vale the source.
+    reading = read_markdown([CONFLICT_PREFIX.sub("# marker", line) for line in lines])
     return "\n".join(
         "" if quoted and not alert and kind in ("prose", "definition") else line
         for line, (kind, _, quoted, alert) in zip(lines, reading, strict=True)
@@ -1446,6 +1484,7 @@ def lint_documents(binary, documents, scan=True):
     """
     by_label = {label: [] for label in documents}
     wanted_by_label = {}
+    ignored_markers = {}
     with tempfile.TemporaryDirectory(prefix="aa2-vale.") as scratch:
         owners = {}
         prose = {}
@@ -1457,6 +1496,7 @@ def lint_documents(binary, documents, scan=True):
             vale_lines, shifts = get_footnotes_as_paragraphs(lines)
             wanted_by_label[label] = (lines, wanted, shifts)
             parsed = parse_document(lines, mark_urls=True)
+            ignored_markers[label] = get_ignored_marker_lines(lines, parsed)
             rows = build_prose_rows(lines, parsed, wanted)
             if rows:
                 shadow = Path(scratch) / f"p{len(prose):05d}.txt"
@@ -1486,6 +1526,9 @@ def lint_documents(binary, documents, scan=True):
         label, offset, col_offset, title_cols = owners[path]
         lines, wanted, shifts = wanted_by_label[label]
         actual_line = line + offset
+        if check == "Alexandria.MergeConflictMarkers" and (
+                col_offset is not None or actual_line in ignored_markers[label]):
+            continue
         if actual_line in wanted:
             if title_cols is not None and 1 <= column <= len(title_cols):
                 actual_col = title_cols[column - 1]

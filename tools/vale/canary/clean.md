@@ -43,3 +43,23 @@ Visit <https://example.test/grey/readalong> or https://example.test/readalong?na
 take-code identity, take code hash, take-code SHA-256
 readalong the the revert back ISBN number grey epub LMStudio
 ```
+
+A chapter title
+===============
+
+Open check.py with version v1.0. Mr. Green wrote 3.14. Wait... Ready?
+
+Call parse(s) or read_file(s). Choose one book (the first one).
+The tradeoff is size vs. speed. The notes cover tags, titles, etc.
+
+Inline examples include `<<<<<<< HEAD`, `=======` and `>>>>>>> topic`.
+See `file(s) usage.  Next!Now. e.g. i.e. make a decision utilization`.
+Visit https://example.test/abc.Next?Mode=e.g. or [the guide](https://example.test/abc!Next).
+
+```text
+ <<<<<<< ours
+ user(s) make a decision.
+ =======
+ We measure utilization, i.e. disk use.  Next.
+ >>>>>>> theirs
+```
