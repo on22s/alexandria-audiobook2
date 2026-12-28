@@ -16,6 +16,8 @@ let absSavedSelection = null;
 let absListingBaseUrl = null;
 let absConfigRequest = null;
 let absServerTouched = false;
+// Sends and verifications that ended without a verified delivery.
+let absUnconfirmedOutcomes = 0;
 
 function isAbsPlainObject(value) {
     return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -403,10 +405,11 @@ async function sendAbsExport() {
             renderUiSafety(statusTarget, 'safety.abs.send-outcome.unknown', 'Outcome unknown — verify before retrying. Resend stays blocked until byte verification confirms delivery. Local export unchanged ({bytes} bytes, SHA-256 {sha}).', outcomeValues);
             setAbsStatusState(statusTarget, 'failed');
         }
-        loadAbsDeliveries();
+        refreshAbsDeliveries(entry.status);
     } catch (error) {
         if (epoch === absEpoch) {
             absPreview = null;
+            absUnconfirmedOutcomes++;
             updateAbsSendEnabled();
             const statusTarget = document.getElementById('abs-status');
             renderUiSafety(statusTarget, 'safety.abs.send-refused', 'Send refused. The local export is unchanged.');
@@ -451,7 +454,19 @@ async function cancelAbsSend() {
     }
 }
 
-async function loadAbsDeliveries() {
+// Reload the list after a send or a verification. Its summary may replace only
+// a verified delivery; any other outcome stays until the user acts again.
+function refreshAbsDeliveries(status) {
+    const seenOutcomes = absUnconfirmedOutcomes;
+    if (status !== 'sent') { absUnconfirmedOutcomes++; }
+    loadAbsDeliveries(seenOutcomes);
+}
+
+async function loadAbsDeliveries(seenOutcomes = absUnconfirmedOutcomes) {
+    // The list always loads, but its summary must not hide a newer outcome.
+    const setSummary = text => {
+        if (seenOutcomes === absUnconfirmedOutcomes) { absSetStatus(text); }
+    };
     const epoch = absEpoch;
     const book = getAbsBookToken();
     if (!book) {
@@ -468,7 +483,7 @@ async function loadAbsDeliveries() {
         container.replaceChildren();
         const deliveries = result.deliveries.filter(isAbsPlainObject);
         if (!deliveries.length) {
-            absSetStatus(t('abs.deliveries.none', 'No deliveries recorded for this book yet.'));
+            setSummary(t('abs.deliveries.none', 'No deliveries recorded for this book yet.'));
             return;
         }
         for (const entry of deliveries) {
@@ -516,7 +531,7 @@ async function loadAbsDeliveries() {
             }
             container.appendChild(row);
         }
-        absSetStatus(t('abs.deliveries.summary', 'Delivery status (separate from export status): {count} records for this book.', {count: deliveries.length}));
+        setSummary(t('abs.deliveries.summary', 'Delivery status (separate from export status): {count} records for this book.', {count: deliveries.length}));
     } catch (error) {
         if (epoch === absEpoch && book === getAbsBookToken()) {
             showActionError(t('abs.error.load-deliveries', 'Could not load delivery status'), error, t('abs.error.load-deliveries-recovery', 'Refresh Editor and retry.'), 'error');
@@ -549,7 +564,7 @@ async function reconcileAbsDelivery(deliveryId) {
             renderUiSafety(target, 'safety.abs.verify.other', '{status}', {status: entry.status});
             setAbsStatusState(target, entry.status === 'failed' ? 'failed' : '');
         }
-        loadAbsDeliveries();
+        refreshAbsDeliveries(entry.status);
     } catch (error) {
         if (book === getAbsBookToken()) {
             showActionError(t('abs.error.reconcile', 'Reconciliation failed'), error, t('abs.error.reconcile-recovery', 'Check the server is reachable, then retry.'), 'error');
