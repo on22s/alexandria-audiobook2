@@ -492,9 +492,52 @@ class EpubNamespaceGuard:
             self._bindings[prefix] = previous
 
     def _refuse(self):
-        where = f': {self._resource!r}' if self._resource else '.'
-        raise EpubMarkupRefusal(
-            f'EPUB resource has XML namespace names beyond the safe size{where}')
+        raise _get_namespace_refusal(self._resource)
+
+
+def _get_namespace_refusal(resource):
+    where = f': {resource!r}' if resource else '.'
+    return EpubMarkupRefusal(f'EPUB resource has XML namespace names beyond the safe size{where}')
+
+
+def _skip_internal_subset(_name, _system_id, _public_id, has_internal_subset):
+    if has_internal_subset:
+        raise ValueError('The package has its own DTD declarations')
+
+
+def check_epub_package_namespaces(raw, resource=None):
+    """Refuse a container or package document with huge names before lxml reads it (#4430).
+
+    EbookLib reads both with lxml, which repairs markup and reads encodings that
+    stop Expat. So this check can end early, and :func:`check_epub_metadata_names`
+    checks what lxml built. A DTD of the document itself also ends it: Expat would
+    expand entities and attribute defaults here, and libxml2 limits them itself.
+    """
+    guard = EpubNamespaceGuard(resource, get_epub_xml_parser_encoding(raw))
+    guard.parser.StartDoctypeDeclHandler = _skip_internal_subset
+    try:
+        guard.feed(raw, final=True)
+    except EpubMarkupRefusal:
+        raise
+    except (LookupError, ValueError):
+        # Expat cannot read the encoding, or _skip_internal_subset stopped it.
+        return
+
+
+def check_epub_metadata_names(metadata, resource=None):
+    """Refuse the lxml ``metadata`` element before EbookLib expands its names (#4430).
+
+    For every child, EbookLib copies the map of all namespaces in scope and keeps
+    one ``{uri}name`` string for each attribute, also when the names repeat. Count
+    the longest URI in scope for each name, so that nothing is expanded here.
+    """
+    total = 0
+    for child in metadata:
+        namespaces = child.nsmap
+        longest = max(map(len, namespaces.values()), default=0)
+        total += len(namespaces) + longest * (1 + len(child.attrib))
+        if total > EPUB_MAX_EXPANDED_NAME_CHARS:
+            raise _get_namespace_refusal(resource)
 
 
 def parse_epub_tree(markup, resource=None, *, encoding=None):

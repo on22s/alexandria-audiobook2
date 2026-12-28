@@ -97,6 +97,8 @@ from nanahoshi_epub_text_decode import (
     _decode_epub_markup_text,
     _decode_head_encoding,
     _get_epub_item_text,
+    check_epub_metadata_names,
+    check_epub_package_namespaces,
     encode_epub_markup_as_utf8,
     get_epub_declared_encoding,
     get_epub_mixed_encoding_count,
@@ -357,7 +359,10 @@ if EPUB_AVAILABLE:
                 resolved, _ = self.resolver.resolve(path)
                 if resolved is not None:
                     path = resolved
-            return super().read_file(path)
+            raw = super().read_file(path)
+            if name in ('META-INF/container.xml', getattr(self, 'opf_file', None)):
+                check_epub_package_namespaces(raw, path)
+            return raw
 
         def _load_container(self):
             # EbookLib searches this document without a check for a root.
@@ -375,7 +380,8 @@ if EPUB_AVAILABLE:
             return element
 
         def _load_metadata(self):
-            self._require_package_element(self.container, 'metadata')
+            metadata = self._require_package_element(self.container, 'metadata')
+            check_epub_metadata_names(metadata, self.opf_file)
             super()._load_metadata()
 
         def _load_manifest(self):
@@ -588,7 +594,9 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
     """Check ids in the same recovered OPF that EbookLib will load."""
     try:
         with zipfile.ZipFile(path) as archive:
-            container = parse_string(archive.read('META-INF/container.xml'))
+            raw = archive.read('META-INF/container.xml')
+            check_epub_package_namespaces(raw)
+            container = parse_string(raw)
             if container.getroot() is None:
                 return
             container_ns = epub.NAMESPACES['CONTAINERNS']
@@ -599,6 +607,7 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
             if opf_path is None:
                 return
             raw = archive.read(_get_epub_package_path(archive, opf_path))
+            check_epub_package_namespaces(raw)
     except (XMLSyntaxError, KeyError, LookupError, OSError, RuntimeError,
             ValueError, zipfile.BadZipFile):
         # The book reader owns errors that prevent package discovery.

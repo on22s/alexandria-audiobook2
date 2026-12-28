@@ -408,6 +408,15 @@
     , "tests.test_alignment_dos_safety.NavigationRecursionDosTests.test_iterative_navigation_helpers_match_visibility_and_tail_rules"
     , "tests.test_alignment_dos_safety.NavigationRecursionDosTests.test_label_limit_stops_both_readings_before_building_a_tree"
     , "tests.test_alignment_dos_safety.NavigationRecursionDosTests.test_nested_labels_are_refused_before_they_are_read_again"
+    , "tests.test_alignment_dos_safety.PackageNamespaceDosTests.test_expat_does_not_expand_a_dtd_in_the_package"
+    , "tests.test_alignment_dos_safety.PackageNamespaceDosTests.test_long_uri_declared_on_each_metadata_child_is_refused"
+    , "tests.test_alignment_dos_safety.PackageNamespaceDosTests.test_long_uri_elsewhere_keeps_the_book_with_little_memory"
+    , "tests.test_alignment_dos_safety.PackageNamespaceDosTests.test_long_uri_in_the_metadata_is_refused_with_little_memory"
+    , "tests.test_alignment_dos_safety.PackageNamespaceDosTests.test_long_uri_is_refused_before_lxml_reads_the_member"
+    , "tests.test_alignment_dos_safety.PackageNamespaceDosTests.test_many_declarations_are_not_copied_for_each_metadata_child"
+    , "tests.test_alignment_dos_safety.PackageNamespaceDosTests.test_metadata_budget_is_exact"
+    , "tests.test_alignment_dos_safety.PackageNamespaceDosTests.test_normal_and_recovered_metadata_stay_the_same"
+    , "tests.test_alignment_dos_safety.PackageNamespaceDosTests.test_repeated_names_add_up_with_a_uri_inside_the_length_limit"
   ]
   , "test_alignment_regressions": [
     "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_auto_anchor_keeps_earliest_high_confidence_prose"
@@ -19749,6 +19758,7 @@
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_linear_unspoken_scanner_matches_reference_regex"
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_namespace_limit_counts_the_names_that_elementtree_builds"
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_navigation_limits_labels_per_branch"
+    , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_package_metadata_is_read_like_ebooklib_or_refused"
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_undo_delta_namespaces_match_reference_hidden_cut"
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_uses_the_shared_profile"
   ]
