@@ -1,6 +1,8 @@
 """Module-level regexes that compile on first use."""
 
-from collections.abc import Iterable, Mapping
+from collections import deque
+from collections.abc import Mapping, MappingView
+import enum
 import re
 import threading
 import types
@@ -22,6 +24,10 @@ _METHODS = (
     "groups",
     "groupindex",
 )
+# Real containers only, never any Iterable. Since Python 3.11 an enum flag such as re.DEBUG
+# yields itself, and dict[str, int] yields a new alias that is iterable again (#4437).
+_CONTAINERS = (list, tuple, set, frozenset, deque, MappingView)
+_SKIPPED_MODULE_NAMES = frozenset({"__annotations__", "__builtins__"})
 
 
 class LazyPattern:
@@ -56,35 +62,32 @@ def lazy_compile(pattern: str, flags: int = 0) -> re.Pattern[str]:
 def compile_all(target: object) -> int:
     """Force-compile every LazyPattern reachable inside a module or container.
 
-    Reads module dicts with vars() so module-level __getattr__ hooks are never triggered,
-    and skips nested modules to keep the sweep scoped to the requested object graph.
+    Reads a module's dict with vars() so module-level __getattr__ hooks are never triggered.
+    Only the target itself is opened as a module: a module stored in it, directly or inside
+    a container, is skipped to keep the sweep scoped to the requested object graph.
     Returns the number of distinct LazyPattern instances ensured compiled.
     """
-    seen: set[int] = set()
-    compiled_ids: set[int] = set()
+    # Holds each visited object, not only its id: a freed temporary's id can be used again.
+    seen: dict[int, object] = {}
+    compiled = 0
     stack: list[object] = [target]
+    if isinstance(target, types.ModuleType):
+        stack = [value for name, value in vars(target).items() if name not in _SKIPPED_MODULE_NAMES]
 
     while stack:
         current = stack.pop()
         obj_id = id(current)
         if obj_id in seen:
             continue
+        seen[obj_id] = current
         if isinstance(current, LazyPattern):
-            seen.add(obj_id)
             _ = current.flags
-            compiled_ids.add(obj_id)
-        elif isinstance(current, types.ModuleType):
-            seen.add(obj_id)
-            for value in vars(current).values():
-                if not isinstance(value, types.ModuleType):
-                    stack.append(value)
+            compiled += 1
+        elif isinstance(current, enum.Enum):
+            continue  # A member can also be a tuple, but it is a value, not a container.
         elif isinstance(current, Mapping):
-            seen.add(obj_id)
             stack.extend(current.values())
-        elif isinstance(current, (list, tuple, set, frozenset)):
-            seen.add(obj_id)
-            stack.extend(current)
-        elif isinstance(current, Iterable) and not isinstance(current, (str, bytes, bytearray)):
+        elif isinstance(current, _CONTAINERS):
             stack.extend(current)
 
-    return len(compiled_ids)
+    return compiled
