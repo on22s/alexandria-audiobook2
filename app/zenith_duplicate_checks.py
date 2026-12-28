@@ -303,12 +303,12 @@ def _source_phrase_surface(text, phrase, source_terms):
     size = len(phrase_words)
     if not size:
         return phrase
-    word_pattern = ensure_combining_mark_word_pattern().pattern
+    source = str(text or "")
+    word_pattern = ensure_combining_mark_word_pattern(source).pattern
     token_pattern = re.compile(
         rf"(?:{word_pattern})(?:[{re.escape(_APOSTROPHE_VARIANTS)}](?:{word_pattern}))*")
     raw_spans = []
     norm_tokens = []
-    source = str(text or "")
     for match in token_pattern.finditer(source):
         norm = _normalize_words(match.group())
         if not norm:

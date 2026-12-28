@@ -6,7 +6,7 @@ from collections import defaultdict, deque
 from functools import lru_cache
 from typing import NamedTuple
 from lazy_regex import lazy_compile
-from review_script import normalize_text
+from cliff_review_source_order import normalize_text
 from silent_word_characters import remove_silent_word_characters
 from zenith_text_normalization import _APOSTROPHE_FOLD
 from bracket_roles import is_model_system_row

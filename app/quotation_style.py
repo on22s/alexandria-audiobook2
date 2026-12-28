@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 from typing import NamedTuple
 
 from dialogue_spans import MIN_CONVENTION_PAIRS, PAIRED
+from lazy_regex import lazy_compile
 
 # Each mark that can open a speech, with the marks that can close it. `《》` and `〈〉` hold a title or a reading aid.
 STYLE_CLOSERS = {
@@ -27,11 +28,11 @@ _ALSO_CLOSERS = "’'\"＂”″›»"  # An opener that is also a closer somewh
 _MARKS = frozenset("".join(STYLE_CLOSERS) + "".join(STYLE_CLOSERS.values()))
 # What can stand right before an opener: a space, a dash, a bracket, italics or another opener.
 _BEFORE_OPENER = frozenset(" \t\r\n\u00a0\u202f\u2009([—–-/_*“‘\"„«‹「")
-_CJK = re.compile(r"[\u3001-\u30ff\u3400-\u9fff\uac00-\ud7a3\uff01-\uff1f]")
-_PARAGRAPH = re.compile(r"\S(?:[^\r\n]|\r?\n(?![^\S\n]*\r?\n))*")
-_PADDED_OPENER = re.compile(r"['’]\s[“\"]\w")  # `' "Go," he said.'`
-_DIALOGUE_DASH = re.compile(r"[—–―]|--?\s")
-_ELISION = re.compile(r"(?:tis|twas|twere|twill|em|er|im|is|e|cause|cos|round|bout|til|till|neath|un|n|[st]|\d\ds?)\b", re.I)
+_CJK = lazy_compile(r"[\u3001-\u30ff\u3400-\u9fff\uac00-\ud7a3\uff01-\uff1f]")
+_PARAGRAPH = lazy_compile(r"\S(?:[^\r\n]|\r?\n(?![^\S\n]*\r?\n))*")
+_PADDED_OPENER = lazy_compile(r"['’]\s[“\"]\w")  # `' "Go," he said.'`
+_DIALOGUE_DASH = lazy_compile(r"[—–―]|--?\s")
+_ELISION = lazy_compile(r"(?:tis|twas|twere|twill|em|er|im|is|e|cause|cos|round|bout|til|till|neath|un|n|[st]|\d\ds?)\b", re.I)
 
 
 class Doubt(NamedTuple):

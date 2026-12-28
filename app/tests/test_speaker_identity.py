@@ -1767,12 +1767,16 @@ class FoldPairResolutionAndZwjNameTests(unittest.TestCase):
         # future Cf addition cannot leave a silent-only "name" visible.
         import unicodedata
         from luke_identity_keys import (
-            _get_cf_speaker_codepoints, _is_invisible_speaker_character,
+            _INVISIBLE_SPEAKER_EXTRA_RANGES, _is_invisible_speaker_character,
             get_normalized_speaker_label)
         cf = [codepoint for codepoint in range(0x110000)
               if unicodedata.category(chr(codepoint)) == "Cf"]
         self.assertTrue(cf)
-        self.assertEqual(frozenset(cf), _get_cf_speaker_codepoints())
+        extras = {codepoint for start, end in _INVISIBLE_SPEAKER_EXTRA_RANGES
+                  for codepoint in range(start, end + 1)}
+        self.assertEqual(extras.union(cf), {
+            codepoint for codepoint in range(0x110000)
+            if _is_invisible_speaker_character(chr(codepoint))})
         for codepoint in cf:
             with self.subTest(codepoint=hex(codepoint)):
                 self.assertTrue(_is_invisible_speaker_character(chr(codepoint)))

@@ -25,6 +25,8 @@ import json
 import re
 from typing import Any
 
+from lazy_regex import lazy_compile
+
 PROMPT_LANGUAGE_KEY = "prompt_language"
 PROMPT_LANGUAGE_PACK_KEY = "prompt_language_pack"
 PACK_VERSION = "1"
@@ -42,14 +44,14 @@ LONG_LATIN_MIN_STOP_RATIO = 0.05
 LONG_LATIN_MIN_DISTINCT_STOPS = 12
 LONG_LATIN_MIN_SCORE_RATIO = 2.0
 
-_WORD_RE = re.compile(r"[^\W\d_]+")
-_URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
-_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9:-]*(?:\s+[^<>]{0,200})?/?>")
-_HTML_ENTITY_RE = re.compile(r"&(?:[A-Za-z]{2,10}|#\d{1,7}|#x[0-9A-Fa-f]{1,6});")
-_SNAKE_IDENT_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+\b")
-_CODE_OP_RE = re.compile(r"==|!=|<=|>=|=>|->|::|\+=|-=|\|\||&&")
-_WIKI_HEADING_RE = re.compile(r"^\s*={2,}[^=\n]*={2,}\s*$", re.MULTILINE)
-_CODE_LINE_RE = re.compile(
+_WORD_RE = lazy_compile(r"[^\W\d_]+")
+_URL_RE = lazy_compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+_HTML_TAG_RE = lazy_compile(r"</?[A-Za-z][A-Za-z0-9:-]*(?:\s+[^<>]{0,200})?/?>")
+_HTML_ENTITY_RE = lazy_compile(r"&(?:[A-Za-z]{2,10}|#\d{1,7}|#x[0-9A-Fa-f]{1,6});")
+_SNAKE_IDENT_RE = lazy_compile(r"\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+\b")
+_CODE_OP_RE = lazy_compile(r"==|!=|<=|>=|=>|->|::|\+=|-=|\|\||&&")
+_WIKI_HEADING_RE = lazy_compile(r"^\s*={2,}[^=\n]*={2,}\s*$", re.MULTILINE)
+_CODE_LINE_RE = lazy_compile(
     r"^\s*(?:def|class|import|from\s+\w+\s+import|return|elif|function|const|let|var)\b",
     re.MULTILINE,
 )
@@ -83,18 +85,18 @@ _RU_PARTICLES = frozenset(
 )
 # Russian я with a verb that agrees within a few words. A noun after a
 # preposition can end like a verb, as in Bulgarian с приятел.
-_RU_FIRST_PERSON_RE = re.compile(
+_RU_FIRST_PERSON_RE = lazy_compile(
     r"\bя\s+(?:[а-я]+\s+){0,4}?(?<!\b[скву]\s)(?<!\b(?:до|за|от|на|по)\s)(?<!\b(?:при|без|под)\s)"
     r"[а-я]{2,}(?:[аеиоуя]ла?|ла?с[ья]|[ую])\b"
 )
-_RU_VERB_END_RE = re.compile(r"(?:[аеёиоуыя]л[аои]?|[зрсш]л[аои]|[еёиуюя]т|[аи]ть|с[яь])$")
+_RU_VERB_END_RE = lazy_compile(r"(?:[аеёиоуыя]л[аои]?|[зрсш]л[аои]|[еёиуюя]т|[аи]ть|с[яь])$")
 # Mongolian has ы only in the endings -ын, -ыг and -ны. Apart from loans it lacks
 # щ, ё after a consonant, э in a word with а, о, у or я, and these verb and case endings.
-_RU_SPELLING_RE = re.compile(
+_RU_SPELLING_RE = lazy_compile(
     r"ы[^\Wнг]|[^\Wн]ы$|щ|[бвгджзклмнпрстфхцчш]ё|[аоуиеюя]э|^э.*[аоуя]|ть(?:ся)?$|..(?:с[ья]|[ая]ми|[ое](?:го|му))$"
 )
 # Russian has these only in a few loans and surnames such as Голицын.
-_MN_SPELLING_RE = re.compile(r"[бвгджзйклмнпрстфхцчшщ]э|аа|ээ|оо|уу|..(?:ын|ыг)$")
+_MN_SPELLING_RE = lazy_compile(r"[бвгджзйклмнпрстфхцчшщ]э|аа|ээ|оо|уу|..(?:ын|ыг)$")
 _BG_SHARED = frozenset("само много дали след".split())
 _RU_BG_SHARED_STOPS = frozenset("вчера вечер около дома тихо почти".split())
 # Whole words only. Russian genitives and locatives can look like Bulgarian
@@ -119,18 +121,18 @@ _OTHER_CYRILLIC_WORDS = frozenset(
     "тэр энэ дээр байна гэж байлаа байсан болон нэг түүний юм биш тэгээд хэмээн "
     "маань минь намайг бид байв манай танай миний бидний тэдний".split()
 )
-_SHORT_QUOTE_RE = re.compile(r'«[^«»]{1,160}»|„[^„“]{1,160}“|“[^“”]{1,160}”|"[^"]{1,160}"')
+_SHORT_QUOTE_RE = lazy_compile(r'«[^«»]{1,160}»|„[^„“]{1,160}“|“[^“”]{1,160}”|"[^"]{1,160}"')
 # Project Gutenberg wraps every book, whatever its language, in English notices.
-_BOILERPLATE_START_RE = re.compile(r"\*\*\* ?START OF[^\n]*\n")
-_BOILERPLATE_END_RE = re.compile(r"\*\*\* ?END OF")
+_BOILERPLATE_START_RE = lazy_compile(r"\*\*\* ?START OF[^\n]*\n")
+_BOILERPLATE_END_RE = lazy_compile(r"\*\*\* ?END OF")
 _BOILERPLATE_WINDOW_CHARS = 40000
 _DASH_REPORTING_RE = {
-    "es": re.compile(r"—\s*(?:dijo|pregunt[oó]|respondi[oó]|susurr[oó]|exclam[oó]|añadi[oó]|pens[oó]|murmur[oó])\b"),
-    "pt": re.compile(r"[—–]\s*(?:disse|perguntou|respondeu|sussurrou|exclamou|pensou|murmurou|falou)\b"),
-    "pl": re.compile(r"[—–]\s*(?:powiedzia[łl]a?|zapyta[łl]a?|odpowiedzia[łl]a?|szepn[eę][łl]a?|pomy[sś]la[łl]a?)\b"),
-    "fr": re.compile(r"[—–]\s*(?:dit|r[eé]pondit|demanda|murmura|cria|pensa|ajouta)\b"),
-    "it": re.compile(r"[—–]\s*(?:disse|chiese|rispose|sussurr[oò]|pens[oò]|mormor[oò]|aggiunse)\b"),
-    "de": re.compile(r"[„“”]\s*,\s*(?:sagte|fragte|antwortete|fl[uü]sterte|dachte|murmelte|rief)\b"),
+    "es": lazy_compile(r"—\s*(?:dijo|pregunt[oó]|respondi[oó]|susurr[oó]|exclam[oó]|añadi[oó]|pens[oó]|murmur[oó])\b"),
+    "pt": lazy_compile(r"[—–]\s*(?:disse|perguntou|respondeu|sussurrou|exclamou|pensou|murmurou|falou)\b"),
+    "pl": lazy_compile(r"[—–]\s*(?:powiedzia[łl]a?|zapyta[łl]a?|odpowiedzia[łl]a?|szepn[eę][łl]a?|pomy[sś]la[łl]a?)\b"),
+    "fr": lazy_compile(r"[—–]\s*(?:dit|r[eé]pondit|demanda|murmura|cria|pensa|ajouta)\b"),
+    "it": lazy_compile(r"[—–]\s*(?:disse|chiese|rispose|sussurr[oò]|pens[oò]|mormor[oò]|aggiunse)\b"),
+    "de": lazy_compile(r"[„“”]\s*,\s*(?:sagte|fragte|antwortete|fl[uü]sterte|dachte|murmelte|rief)\b"),
 }
 
 
@@ -887,14 +889,14 @@ _LADINO_ES_RIVALS = frozenset(
     "konsensia yegada mizeria esensial kaza kaye peshkado manyana "
     "sivdad leshos ermano luvia kerer".split()
 )
-_ES_NON_SPANISH_ELISION_RE = re.compile(
+_ES_NON_SPANISH_ELISION_RE = lazy_compile(
     r"(?:^|[\s—–«“\"(¿¡])[ldns]['\u2019][a-záéíóúüñàèò]|[a-záéíóúüñ]+['\u2019]l\b"
 )
-_ES_GRAVE_WORD_RE = re.compile(r"\b[^\W\d_]*[àèò][^\W\d_]*\b")
-_OCCITAN_VERB_END_RE = re.compile(r"(?:èron|èt)$")
-_OCCITAN_IMPERFECT_IA_RE = re.compile(r"iá$")
-_ARAGONESE_PARTICIPLE_RE = re.compile(r"^[a-záéíóúüñ]{3,}[^aeioúáéíóu]au$")
-_ASTURIAN_U_NOUN_RE = re.compile(r"^[a-záéíóúüñ]{4,}u$")
+_ES_GRAVE_WORD_RE = lazy_compile(r"\b[^\W\d_]*[àèò][^\W\d_]*\b")
+_OCCITAN_VERB_END_RE = lazy_compile(r"(?:èron|èt)$")
+_OCCITAN_IMPERFECT_IA_RE = lazy_compile(r"iá$")
+_ARAGONESE_PARTICIPLE_RE = lazy_compile(r"^[a-záéíóúüñ]{3,}[^aeioúáéíóu]au$")
+_ASTURIAN_U_NOUN_RE = lazy_compile(r"^[a-záéíóúüñ]{4,}u$")
 _ES_U_ALLOWED = frozenset(
     "espíritu espiritu tribu ímpetu impetu peru zulu machu picchu "
     "haiku sudoku tiramisu honolulu malibu bureau bayou bijou caribou wagyu shoyu bantu".split()
@@ -930,7 +932,7 @@ _WINNER_CUES = {
 }
 # Ignore balanced names after a linking preposition, including initials
 # or a line wrap. Do not discard quoted dialogue across the book.
-_WRAPPED_NAME_RE = re.compile(
+_WRAPPED_NAME_RE = lazy_compile(
     r"""\b(?:de|di|du|da)\s*(?:\[[^\[\]]{1,80}\]|\([^()]{1,80}\)|«[^«»]{1,80}»|“[^“”]{1,80}”|"[^"]{1,80}")"""
 )
 _NL_STOPWORDS = frozenset(
