@@ -29,7 +29,7 @@ from json_metadata import extract_bounded_json_object, safe_load_json
 from project_scope_exports import read_book_state_bounded
 import review_script
 import cliff_review_source_order
-from routers import (casting, editor, preparer, pronunciation_panel, script, scripts_library, system,
+from routers import (casting, dataset_builder, editor, preparer, pronunciation_panel, script, scripts_library, system,
                      voice_library, voices)
 from tests.refactor_patch_helpers import patch_family
 from tests.voice_route_family import VOICE_ROUTE_MODULES
@@ -386,6 +386,62 @@ class SavedDepthTests(unittest.TestCase):
                 with patch_family(SCRIPT_ROUTER_FAMILY, "MAX_SCRIPT_BYTES", 4):
                     self.assertEqual(409, client.get("/api/annotated_script").status_code)
                 self.assertEqual(200, client.get("/api/annotated_script").status_code)
+
+    def test_seven_readers_answer_depth_1500_json_without_a_server_error(self):
+        # Python 3.10 cannot decode this depth and Python 3.14 can, so only a
+        # limit checked before decoding gives both the same answer (#4084).
+        # The voice library also reads state.json, so the config route gets its own.
+        projects, saved, settings = (self.root / name for name in ("projects", "scripts", "settings"))
+        for folder in (projects / "voice", saved, settings):
+            folder.mkdir(parents=True)
+        deep = _nested(1500)
+        lexicon, marks = self.root / "pronunciation.json", self.root / "casting_marks.json"
+        library = self.root / "voice_library.json"
+        files = {projects / "voice" / "state.json": '{"samples":' + deep + "}", saved / "book.json": deep,
+                 lexicon: '{"names":' + deep + "}", settings / "state.json": '{"input_file_path":' + deep + "}",
+                 library: '{"shared":{"x":' + deep + "}}", marks: '{"designer/x":{"tags":' + deep + "}}"}
+        for path, text in files.items():
+            path.write_text(text, encoding="utf-8")
+        sample = {"description": "calm", "text": "Hello.", "dataset_name": "voice", "sample_index": 0}
+        api = FastAPI()
+        api.add_exception_handler(core.AppError, core.handle_app_error)
+        for router in (preparer, dataset_builder, scripts_library, pronunciation_panel, system, voice_library, casting):
+            api.include_router(router.router)
+        with (patch.object(dataset_builder, "DATASET_BUILDER_DIR", str(projects)),
+              patch.object(pronunciation_panel.pronunciation, "get_pronunciation_path", return_value=str(lexicon)),
+              patch.object(system, "DATA_DIR", str(settings)),
+              patch.object(casting, "CASTING_MARKS_PATH", str(marks)),
+              patch.multiple(scripts_library, DATA_DIR=str(self.root), SCRIPTS_DIR=str(saved),
+                             SCRIPT_PATH=str(self.root / "annotated_script.json"),
+                             VOICE_CONFIG_PATH=str(self.root / "voice_config.json"),
+                             CHUNKS_PATH=str(self.root / "chunks.json")),
+              patch.multiple(core, DATA_DIR=str(self.root), SCRIPTS_DIR=str(saved), VOICE_LIBRARY_PATH=str(library)),
+              TestClient(api, raise_server_exceptions=False) as client):
+            for method, path, request, status, key, value in (
+                    ("POST", "/api/preparer/batch/upload_start", {"data": {"config_json": '{"tasks":' + deep + "}"}},
+                     422, "message_key", "error.preparer.invalid_config"),
+                    ("POST", "/api/dataset_builder/generate_sample", {"json": sample},
+                     409, "message_key", "error.dataset.state_unreadable"),
+                    ("GET", "/api/dataset_builder/status/voice", {},
+                     409, "message_key", "error.dataset.state_unreadable"),
+                    ("POST", "/api/scripts/load", {"json": {"name": "book"}}, 400, "detail",
+                     "Saved script contains malformed JSON; repair the file before continuing."),
+                    ("GET", "/api/scripts/book/repair/speakers/preview", {},
+                     422, "detail", "Saved script must contain a JSON array."),
+                    ("GET", "/api/pronunciation", {},
+                     422, "detail", "Pronunciation file is invalid; repair it before editing."),
+                    ("GET", "/api/config", {}, 200, "current_file", None),
+                    ("GET", "/api/voice_library", {}, 200, "shared", []),
+                    ("GET", "/api/casting/voices", {}, 422, "message_key", "error.voice.casting_marks_corrupt")):
+                with self.subTest(path=path):
+                    response = client.request(method, path, **request)
+                    self.assertEqual(status, response.status_code, response.text[:300])
+                    self.assertEqual(value, response.json()[key])
+                    self.assertNotIn(str(self.root), response.text)
+            response = client.get("/api/dataset_builder/list")
+            self.assertEqual(200, response.status_code, response.text[:300])
+            self.assertEqual([("voice", 0)], [(row["name"], row["sample_count"]) for row in response.json()])
+        self.assertEqual(files, {path: path.read_text(encoding="utf-8") for path in files})
 
     def test_every_script_within_the_limit_can_resume_its_checkpoint(self):
         for depth in (3, 60, 61, SCRIPT_MAX_JSON_DEPTH):

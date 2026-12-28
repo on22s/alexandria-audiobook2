@@ -9,7 +9,7 @@ Review marks live in casting_marks.json in the data dir (flat JSON, like the
 voice library). Casting a voice uses the existing candidate routes; this module
 only builds the clone entry, in one place for both sources.
 """
-from json_depth import SCRIPT_MAX_JSON_DEPTH, load_bounded, loads_bounded
+from json_depth import JSONDepthError, SCRIPT_MAX_JSON_DEPTH, load_bounded, loads_bounded
 import logging
 import os
 import re
@@ -163,6 +163,14 @@ def get_voice_clone_config(voice, speaker):
 
 class CastingMarksCorrupt(ValueError):
     """casting_marks.json exists but cannot be trusted; refuse rather than reset it."""
+
+
+def get_casting_marks_error_status(error):
+    """-> 422 for marks nested past the limit, as for the pronunciation file, or 500 for other damage.
+
+    Not 409: the casting page reads that as an edit made elsewhere and offers a reload.
+    """
+    return 422 if isinstance(error.__cause__, JSONDepthError) else 500
 
 
 def _load_marks_document(marks_path):
