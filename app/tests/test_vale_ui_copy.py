@@ -1,8 +1,8 @@
 """Unit tests for `tools/vale/check.py --ui`, the opt-in check of UI copy and user guides (#4421).
 
 The first class needs no Vale: it pins which files --ui reads, that a file Vale
-would skip without a word is refused, and that the default modes still run Vale
-with exactly the arguments they had. The second runs the pinned Vale on the
+would skip without a word is refused, and which arguments each mode gives Vale.
+The second runs the pinned Vale on the
 ui-* canaries and on planted copies of the real catalog and page. It skips when
 Vale is not installed; Linux CI installs it (tools/vale/install.sh).
 """
@@ -53,6 +53,25 @@ class UiModeTests(unittest.TestCase):
                               ["app/static/i18n/ui.en.json", "app/static/index.html", "app/static/player.html",
                                "README.md", "docs/guides/lora.md", "docs/wiki/Home.md"])
 
+    def test_default_files_are_sorted_regular_files(self):
+        root = _make_tree(self, dict.fromkeys(self.TREE + ("app/static/b.html", "docs/wiki/API.md"), "x\n") | {
+            "app/static/folder.html/inner.js": "x\n", "docs/guides/folder.md/inner.js": "x\n"})
+        real_glob = Path.glob
+        with mock.patch.object(tool.Path, "glob", lambda path, pattern: sorted(real_glob(path, pattern), reverse=True)):
+            self.assertEqual(tool.get_ui_files(root),
+                             ["app/static/i18n/ui.en.json", "app/static/b.html", "app/static/index.html", "README.md",
+                              "docs/guides/lora.md", "docs/wiki/API.md", "docs/wiki/Home.md"])
+
+    def test_a_folder_named_like_a_file_is_exit_2(self):
+        for suffix in tool.UI_SUFFIXES:
+            root = _make_tree(self, {f"fake{suffix}/inner.js": "x\n"})
+            with mock.patch.object(tool, "run_vale", side_effect=AssertionError("Vale ran")):
+                code, out, err = _run_main("--ui", str(root / f"fake{suffix}"))
+                self.assertEqual((code, out), (2, ""), suffix)
+                self.assertIn(f"fake{suffix}", err)
+                with self.assertRaisesRegex(tool.CheckError, "folder"):
+                    tool.check_ui(root, [f"fake{suffix}"])
+
     def test_a_source_that_matches_nothing_is_an_error(self):
         for missing in self.TREE:
             root = _make_tree(self, dict.fromkeys(set(self.TREE) - {missing}, "x\n"))
@@ -80,14 +99,15 @@ class UiModeTests(unittest.TestCase):
                 tool.main(["--ui", "a.json", *other])
             self.assertEqual(stop.exception.code, 2)
 
-    def test_the_default_modes_run_vale_with_the_same_arguments_as_before(self):
+    def test_every_mode_passes_its_own_config_and_ignores_the_users(self):
         done = subprocess.CompletedProcess([], 0, stdout="{}", stderr="")
         with mock.patch.object(tool.subprocess, "run", return_value=done) as run:
             tool.run_vale("vale", ["a.block"], "/work")
             with mock.patch.object(tool, "get_vale_binary", return_value="vale"):
                 tool.check_ui("/work", ["a.json"])
         plain, ui = (call.args[0] for call in run.call_args_list)
-        self.assertEqual(plain, ["vale", f"--config={tool.CONFIG}", "--output=JSON", "--no-exit", "a.block"])
+        self.assertEqual(plain, ["vale", f"--config={tool.CONFIG}", "--no-global", "--output=JSON", "--no-exit",
+                                 "a.block"])
         self.assertEqual(ui, ["vale", f"--config={tool.UI_CONFIG}", "--no-global", "--output=JSON", "--no-exit",
                               "a.json"])
 
@@ -115,7 +135,9 @@ COPY_CASES = [
     ("It is your fault.", ["Blame"]), ("You selected 3 voices.", []),
     ("Tap here for help.", ["ClickHere"]), ("Click here to retry.", ["ClickTo"]),
     ("You can click to open it.", ["ClickTo"]), ("Tap to play.", ["ClickTo"]),
-    ("Press the button to start.", ["ClickTo"]), ("Click Save to keep it.", []),
+    ("Press the button to start.", ["ClickTo"]), ("Then (click to open).", ["ClickTo"]),
+    ("Right-click to open the menu.", []), ("Double-click to edit the chunk.", []), ("Long-press to drag.", []),
+    ("Click Save to keep it.", []),
     ("Please, wait.", ["Please"]), ("The render runs; please wait.", ["Please"]),
     ("Try again later, please.", ["Please"]), ("Retry please", ["Please"]), ("A pleasing voice.", []),
     ("Successfully saved.", ["Successfully"]), ("It was successfully saved.", ["Successfully"]),
@@ -162,7 +184,7 @@ class UiValeTests(unittest.TestCase):
                 (19, 44, "LinkText"), (20, 14, "Sensory"), (21, 5, "HeadingSkip"), (22, 16, "TableHeader")],
             "ui-hits.md": [
                 (3, 5, "HeadingSkip"), (5, 1, "AltEmpty"), (7, 14, "ClickHere"), (9, 16, "LinkGeneric"),
-                (11, 19, "LinkText"), (13, 11, "Sensory"), (15, 8, "Spelling")],
+                (11, 19, "LinkText"), (13, 11, "Sensory"), (15, 8, "Spelling"), (20, 1, "ClickHereTo")],
         }
         found = set()
         for name, want in expected.items():
@@ -190,6 +212,19 @@ class UiValeTests(unittest.TestCase):
             by_line.setdefault(line, []).append(rule)
         for index, (text, rules) in enumerate(PAGE_CASES):
             self.assertEqual(by_line.get(index + 1, []), rules, text)
+
+    def test_click_here_to_gives_one_alert_in_every_format(self):
+        texts = ["Click here to download the release.", "Tap here to open settings."]
+        root = _make_tree(self, {
+            "t.json": json.dumps(dict(enumerate(texts)), indent=0),
+            "t.html": "".join(f"<p>{text}</p>\n<p><a href='a'>{text}</a></p>\n" for text in texts),
+            "t.md": "[Click here to download](a.md)\n\n" + "\n\n".join(texts) + "\n\nWrapped: click here\nto save.\n"})
+        found = [(Path(path).suffix, line, rule) for path, line, _, rule in
+                 self._lint(*(root / f"t{suffix}" for suffix in tool.UI_SUFFIXES))]
+        self.assertEqual(found, [(".html", line, "ClickTo") for line in (1, 2, 3, 4)]
+                         + [(".json", line, "ClickTo") for line in (2, 3)]
+                         + [(".md", line, "ClickHereTo") for line in (1, 3, 5, 7)])
+        self.assertTrue(tool.check_ui(root, ["t.md"])[2][4].startswith("'Tap here' says where to click"))
 
     def test_each_skipped_heading_level(self):
         pairs = [(upper, lower) for upper in range(1, 6) for lower in range(upper + 1, 7)]
@@ -232,8 +267,11 @@ class UiValeTests(unittest.TestCase):
             1, f"{hit}:1:8: AlexandriaUI.ClickTo: Start with the action: 'Click to download' should be 'Download'.\n",
             "vale-unslop: 1 alert(s)\n"))
         self.assertEqual(_run_main("--ui", str(root / "ok.json")), (0, "", ""))
-        # A named file is relative to the current directory, whatever --repo says.
-        self.assertEqual(_run_main("--ui", os.path.relpath(hit), "--repo", str(root))[0], 1)
+        # A named file is relative to the current directory, whatever --repo says. The repo path is deeper
+        # than the current one: from a shallow path, enough ".." parts reach "/" and find the file anyway.
+        deep = root.joinpath(*["deep"] * len(Path.cwd().parts))
+        deep.mkdir(parents=True)
+        self.assertEqual(_run_main("--ui", os.path.relpath(hit), "--repo", str(deep))[0], 1)
         for name in ("broken.json", "absent.json"):
             code, out, err = _run_main("--ui", str(root / "ok.json"), str(root / name))
             self.assertEqual((code, out), (2, ""), name)

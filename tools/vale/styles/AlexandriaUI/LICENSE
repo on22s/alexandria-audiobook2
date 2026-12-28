@@ -2,7 +2,8 @@ The rules in this folder are cut down from three MIT-licensed Vale packs.
 They are copies, not a synced package: tools/vale never downloads a style.
 
 jdkato/microcopy at f3590535b865c8ee9f7dbb54ff1a23e419afd2f1
-  AreYouSure, Blame, ClickHere, ClickTo, Please, Successfully, Vague
+  AreYouSure, Blame, ClickHere, ClickHereTo (split from ClickHere), ClickTo,
+  Please, Successfully, Vague
   and the idea of ../config/views/I18n.yml
 jdkato/a11y at 507e521f566aa658cb434c6f4b13e120a8fce1b2
   AltEmpty, HeadingSkip, LinkGeneric, Sensory, TableHeader
@@ -12,7 +13,7 @@ vale-cli/Google at 06890a39cc06abf03cfd05546e8a5ce7faa00bdb
 Changed here: links, inline tests and settings without effect are left out.
 LinkGeneric has no "click here" and LinkText keeps two phrases, so one link
 gives one alert. LinkText reads the link scope, not the raw source. Spelling
-also takes a plural s.
+also takes a plural s. ClickTo passes over a hyphenated word (right-click).
 
 MIT License
 

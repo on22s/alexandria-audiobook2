@@ -1416,11 +1416,16 @@ def mask_block_quotes(text):
     ) + "\n"
 
 
-def run_vale(binary, files, cwd, options=(f"--config={CONFIG}",)):
-    """Run Vale on files and return (path, line, column, check, message) tuples."""
+def run_vale(binary, files, cwd, config=CONFIG):
+    """Run Vale on files and return (path, line, column, check, message) tuples.
+
+    Vale also merges in a user's own config, and a rule set to NO there would
+    be off here too. --no-global leaves that file out.
+    """
     if not files:
         return []
-    result = subprocess.run([str(binary), *options, "--output=JSON", "--no-exit", *files],
+    result = subprocess.run([str(binary), f"--config={config}", "--no-global", "--output=JSON", "--no-exit",
+                             *files],
                             cwd=cwd, capture_output=True, text=True, encoding="utf-8")
     if result.returncode != 0:
         raise CheckError(f"vale exited {result.returncode}: {result.stderr.strip()}")
@@ -1590,7 +1595,7 @@ def get_ui_files(repo):
     repo = Path(repo)
     files = []
     for pattern in UI_SOURCES:
-        found = [path.relative_to(repo).as_posix() for path in repo.glob(pattern)]
+        found = sorted(path.relative_to(repo).as_posix() for path in repo.glob(pattern) if path.is_file())
         if not found:
             raise CheckError(f"no file matches {pattern} in {repo}")
         files += [path for path in found
@@ -1601,12 +1606,15 @@ def get_ui_files(repo):
 def check_ui(cwd, files):
     """Lint whole UI and guide files with vale-ui.ini.
 
-    --no-global keeps a user's own Vale config from switching these rules off.
+    Vale walks a folder and says nothing about the files it skips, so a folder
+    is refused even when its name ends like a file's.
     """
     for path in files:
         if Path(path).suffix not in UI_SUFFIXES:
             raise CheckError(f"--ui reads {', '.join(UI_SUFFIXES)} files, not {path!r}")
-    return run_vale(get_vale_binary(), files, cwd, (f"--config={UI_CONFIG}", "--no-global"))
+        if Path(cwd, path).is_dir():
+            raise CheckError(f"--ui reads files, and {path!r} is a folder")
+    return run_vale(get_vale_binary(), files, cwd, UI_CONFIG)
 
 
 def main(argv=None):

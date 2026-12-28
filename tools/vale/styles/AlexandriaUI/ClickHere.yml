@@ -1,4 +1,4 @@
-# "Click here to ..." is ClickTo's.
+# "Click here to ..." is ClickTo's, and ClickHereTo's in a guide.
 extends: existence
 message: "'%s' says where to click, not what happens. Name the action in the link or button."
 level: warning

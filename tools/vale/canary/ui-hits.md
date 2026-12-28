@@ -16,3 +16,5 @@ Pick a colour.
 
 Copy rules stay off in a guide. Please wait. Click to download. It was saved successfully.
 Are you sure? You entered an invalid date. Something went wrong.
+
+Click here to download the release.
