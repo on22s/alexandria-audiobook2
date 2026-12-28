@@ -1,0 +1,8 @@
+extends: existence
+message: "Drop 'please' and start with what to do."
+level: suggestion
+nonword: true
+tokens:
+  - '\bPlease,?\s+\w+'
+  - '\s+please\b,?(?=\s+\w)'
+  - '(?:,\s*|\s+)please\b(?=[.!?]|\s*\z)'

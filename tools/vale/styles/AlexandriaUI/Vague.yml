@@ -1,0 +1,6 @@
+# Only at the end of a string. A next step after it is what the rule asks for.
+extends: existence
+message: "'%s' doesn't say what to do next. Add the next step: what to check, or what to try."
+level: warning
+raw:
+  - '(?i)\b(?:an? (?:internal )?error (?:has )?occurred|something went wrong|an? (?:unknown|unexpected) error|oops|whoops|uh[- ]oh)[^.!?]*[.!?]*\s*$'

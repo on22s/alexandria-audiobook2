@@ -1,0 +1,7 @@
+extends: existence
+message: "Drop 'successfully'; the verb already says it worked."
+level: suggestion
+nonword: true
+tokens:
+  - '\bSuccessfully\s+\w+'
+  - '\s+successfully\b(?=\s+\w|[.!?,;:]|\s*\z)'
