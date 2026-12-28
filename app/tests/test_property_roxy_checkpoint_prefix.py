@@ -101,6 +101,46 @@ class CheckpointPrefixTests(unittest.TestCase):
                             split_rows(paragraph, "SPOKEN") + TAIL, chunks, 1, auto_quote_roles=True,
                             segment_controls=params, quote_resolutions=expected, resolutions=[label]))
 
+    def test_a_comma_quote_before_a_japanese_particle_keeps_its_marks_split(self):
+        # The marks settled these until the naming rule of #3148 left them to the model.
+        params = LLMGenParams(segmentation="auto")
+        for paragraph in ("名刺には「港町、三番地」という住所があった。", "彼は『青い海、白い船』と云ふ本を読んだ。",
+                          "名刺には「港町、三番地」っていう住所があった。", "그는 “푸른 밤, 바다”라고 하는 책을 읽었다."):
+            chunks = [paragraph + "\n\n" + TAG]
+            rows = [dict(type=region["type"], text=region["text"]) for region in pq.split_outer_quote_regions(chunks[0])]
+            self.assertEqual(["NARRATOR", "SPOKEN", "NARRATOR"], [row["type"] for row in rows[:3]])
+            expected = worker.get_step1_quote_resolutions(chunks, params)
+            self.assertEqual([None], expected)
+            narrated = [rows[0], dict(rows[1], type="NARRATOR"), *rows[2:]]
+            merged = [dict(type="NARRATOR", text=paragraph), *rows[3:]]
+            for saved, label, accepted in ((rows, "quote_presegmented", True), (rows, "clean", True),
+                                           (rows, "quote_forced", False), (narrated, "clean", True),
+                                           (narrated, "quote_presegmented", False), (merged, "quote_presegmented", False)):
+                for counts in ([len(saved)], None):
+                    with self.subTest(paragraph=paragraph, label=label, rows=len(saved), counts=counts):
+                        self.assertEqual(accepted, pq.is_completed_prefix_matching(
+                            saved, chunks, 1, auto_quote_roles=True, segment_controls=params,
+                            quote_resolutions=expected, resolutions=[label], segment_chunk_counts=counts))
+
+    def test_a_quotative_particle_does_not_free_a_narrated_word(self):
+        params = LLMGenParams(segmentation="auto")
+        # With and without another quote whose role Auto only guesses.
+        for guess in ("", " “Please stop,” in blue."):
+            chunk = f"He saw the word “stop” on the wall.{guess} 名刺には「港町、三番地」という住所があった。"
+            rows = pq.split_outer_quote_regions(chunk)
+            self.assertEqual(dict(type="SPOKEN", text="stop"), rows[1])
+            self.assertEqual(dict(type="SPOKEN", text="港町、三番地"), rows[-2])
+            narrated = [rows[0], dict(rows[1], type="NARRATOR"), *rows[2:]]
+            expected = worker.get_step1_quote_resolutions([chunk], params)
+            self.assertEqual([None], expected)
+            for counts in (None, [len(rows)]):
+                for saved, label, accepted in ((narrated, "clean", True), (rows, "clean", False),
+                                               (rows, "quote_presegmented", False)):
+                    with self.subTest(guess=guess, counts=counts, label=label, role=saved[1]["type"]):
+                        self.assertEqual(accepted, pq.is_completed_prefix_matching(
+                            saved, [chunk], 1, auto_quote_roles=True, segment_controls=params,
+                            quote_resolutions=expected, resolutions=[label], segment_chunk_counts=counts))
+
     def test_an_older_dash_reply_does_not_settle_a_separate_motto(self):
         params = LLMGenParams(segmentation="auto")
         dialogue = "— I read the old book, “The Red Sun.”\n— Me too — said Bob."
@@ -137,19 +177,35 @@ class CheckpointPrefixTests(unittest.TestCase):
             script._get_verified_checkpoint_cut(checkpoint, records, spec)
         self.assertEqual(409, caught.exception.status_code)
 
+    def test_plain_split_cannot_certify_a_spoken_named_word(self):
+        chunk = "He saw the word “stop” on the wall. “Please stop,” in blue."
+        rows = pq.split_outer_quote_regions(chunk)
+        self.assertIn(dict(type="SPOKEN", text="stop"), rows)
+        params = LLMGenParams(segmentation="auto")
+        expected = worker.get_step1_quote_resolutions([chunk], params)
+        self.assertEqual([None], expected)
+        for counts in (None, [len(rows)]):
+            with self.subTest(counts=counts):
+                self.assertFalse(pq.is_completed_prefix_matching(
+                    rows, [chunk], 1, auto_quote_roles=True, segment_controls=params,
+                    quote_resolutions=expected, resolutions=["quote_presegmented"], segment_chunk_counts=counts))
+
     def test_a_split_that_the_marks_settled_before_still_resumes(self):
         # Actual Auto splits from December 7 and 11. On December 21 the
         # model decided the title, but the dash turn still had this split.
         plain = "Rain fell on the harbor all night."
         turn = "Αργήσατε, είπεν ο 'γούμενος. Ελάτε."
         after = "Ο 'γούμενος έκλεισε την πόρτα, άναψ' ένα φανάρι κ' επήγε στο μαγαζί."
+        modifier_after = after.replace("άναψ'", "άναψʼ")
         params = LLMGenParams(segmentation="auto")
         for text, rows in (
                 ("She sat in the inn called “The Bell Arms,” making plans. “Go home!” he said.",
                  [dict(type="NARRATOR", text="She sat in the inn called"), dict(type="SPOKEN", text="The Bell Arms,"),
                   dict(type="NARRATOR", text="making plans."), dict(type="SPOKEN", text="Go home!"),
                   dict(type="NARRATOR", text="he said.")]),
-                (f"— {turn}\n\n{after}", [dict(type="SPOKEN", text=turn), dict(type="NARRATOR", text=after)])):
+                (f"— {turn}\n\n{after}", [dict(type="SPOKEN", text=turn), dict(type="NARRATOR", text=after)]),
+                (f"— {turn}\n\n{modifier_after}",
+                 [dict(type="SPOKEN", text=turn), dict(type="NARRATOR", text=modifier_after)])):
             other = {"SPOKEN": "NARRATOR", "NARRATOR": "SPOKEN"}
             changed = [[*rows[:i], dict(row, type=other[row["type"]]), *rows[i + 1:]] for i, row in enumerate(rows)]
             changed += [[*rows[:-2], dict(type=role, text=rows[-2]["text"] + " " + rows[-1]["text"])] for role in other]

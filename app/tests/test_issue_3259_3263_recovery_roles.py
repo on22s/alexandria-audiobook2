@@ -92,6 +92,22 @@ class RecoveryRolesTests(unittest.TestCase):
                         for offset in range(len(batches[index])):
                             self.assertFalse(matches(_flip(rows, offset + (len(batches[0]) if index else 0))))
 
+    def test_model_only_recovery_keeps_required_roles(self):
+        text = "“Stop!” Lena said. Then she waited."
+        rows = _exact_regions(text)
+        for system in (False, True):
+            options = _options([text], "llm", model_system=system)
+            self.assertEqual([None], options["quote_resolutions"])
+            for counted in (False, True):
+                self.assertTrue(pq.is_completed_prefix_matching(
+                    rows, [text], 1, segment_chunk_counts=[2] if counted else None, **options))
+                for body in (text, " ".join(row["text"] for row in rows)):
+                    for role in ("NARRATOR", "SPOKEN"):
+                        with self.subTest(system=system, counted=counted, body=body, role=role):
+                            self.assertFalse(pq.is_completed_prefix_matching(
+                                [dict(type=role, text=body)], [text], 1,
+                                segment_chunk_counts=[1] if counted else None, **options))
+
     def test_quotes_only_and_lexical_use_the_worker_split(self):
         pause = "“…” Lena said nothing."
         for mode, text in (("quotes", "No speech here."),
@@ -111,6 +127,10 @@ class RecoveryRolesTests(unittest.TestCase):
                     for counted in (False, True):
                         self.assertTrue(pq.is_completed_prefix_matching(
                             rows, [text], 1, segment_chunk_counts=[2] if counted else None, **options))
+                        retained = [dict(rows[0], text="“…”"), rows[1]]
+                        for variant, want in ((retained, True), (_flip(retained, 0), False)):
+                            self.assertEqual(want, pq.is_completed_prefix_matching(
+                                variant, [text], 1, segment_chunk_counts=[2] if counted else None, **options))
                         for merged in (pause, " ".join(row["text"] for row in rows)):
                             with self.subTest(counted=counted, merged=merged):
                                 self.assertFalse(pq.is_completed_prefix_matching(
@@ -162,6 +182,9 @@ class RecoveryRolesTests(unittest.TestCase):
     def test_model_and_guessed_roles_stay_free(self):
         for mode, text in (("llm", "“Go!” she said."), ("auto", "She studied “The road home” yesterday.")):
             options = _options([text], mode)
+            if mode == "llm":
+                options["segment_controls"] = dict(
+                    options["segment_controls"], quoted_must_be_spoken=False, unquoted_must_be_narrator=False)
             self.assertEqual([None], options["quote_resolutions"])
             self.assertTrue(pq.is_completed_prefix_matching([dict(type="NARRATOR", text=text)], [text], 1, **options))
         text = "“Level up!”"

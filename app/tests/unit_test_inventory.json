@@ -12811,6 +12811,7 @@
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_legacy_spellings_pauses_labels_and_folded_system_still_enforce_roles"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_malformed_and_unhashable_row_types_return_false_without_raising"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_model_and_guessed_roles_stay_free"
+    , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_model_only_recovery_keeps_required_roles"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_pause_and_model_continuation_do_not_hide_other_type_edits"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_quotes_only_and_lexical_use_the_worker_split"
     , "tests.test_issue_3259_3263_recovery_roles.RecoveryRolesTests.test_retained_marks_and_joined_rows_still_enforce_single_role_rows"
@@ -19272,12 +19273,15 @@
     , "tests.test_property_review_keeps_audio.ReviewKeepsAudioPropertyTests.test_a_join_keeps_chosen_voices_and_the_audio_of_every_line_that_sounds_the_same"
   ]
   , "test_property_roxy_checkpoint_prefix": [
-    "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_a_split_that_the_marks_settled_before_still_resumes"
+    "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_a_comma_quote_before_a_japanese_particle_keeps_its_marks_split"
+    , "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_a_quotative_particle_does_not_free_a_narrated_word"
+    , "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_a_split_that_the_marks_settled_before_still_resumes"
     , "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_an_older_dash_reply_does_not_settle_a_separate_motto"
     , "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_joining_speech_to_a_tag_loses_a_required_role"
     , "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_long_legacy_retry_refuses_a_role_swap_without_recursion"
     , "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_one_word_after_a_comma_can_already_be_a_model_hint"
     , "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_only_a_model_reply_can_narrate_a_comma_quote"
+    , "tests.test_property_roxy_checkpoint_prefix.CheckpointPrefixTests.test_plain_split_cannot_certify_a_spoken_named_word"
     , "tests.test_property_roxy_checkpoint_prefix.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
   ]
   , "test_property_rules_jobs_machine": [

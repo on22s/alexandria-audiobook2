@@ -1018,10 +1018,9 @@ def _row_matches_slice_role(row, slice_roles, words=None, *, by_word=False, has_
         word_roles = [role for role, word in zip(slice_roles, words, strict=True) if any(map(str.isalnum, word))]
         if word_roles or by_word:
             slice_roles = word_roles
-            if word_roles and has_spoken_pause:
-                # A whole pause is speech even when a row also holds words.
-                slice_roles.append("SPOKEN")
     required = set(slice_roles) - {None}
+    if has_spoken_pause:
+        required.add("SPOKEN")
     if len(required) != 1:
         return not required
     return row.get("type") == next(iter(required))
@@ -1092,14 +1091,14 @@ def _are_legacy_region_roles_matching(rows, source, regions, model_system, *, sk
         # #3320 allowed narration for a cut that kept its opener or a
         # single punctuation mark that kept its quotation marks.
         opener = cut_openers.get((offset, end))
+        has_spoken_pause = bool(spoken_pauses) and not spoken_pauses.isdisjoint(range(offset, end))
         if row.get("type") == "NARRATOR" and opener:
             if not row["text"].lstrip().startswith(opener):
                 return False
-        elif not (len(saved) == 1 and unicodedata.category(saved).startswith("P")
+        elif not (not has_spoken_pause and len(saved) == 1 and unicodedata.category(saved).startswith("P")
                   and row.get("type") == "NARRATOR" and _CHECKPOINT_QUOTE_MARK.search(row["text"])):
             if not _row_matches_slice_role(
-                    row, roles[offset:end], saved, by_word=by_word,
-                    has_spoken_pause=bool(spoken_pauses) and not spoken_pauses.isdisjoint(range(offset, end))):
+                    row, roles[offset:end], saved, by_word=by_word, has_spoken_pause=has_spoken_pause):
                 return False
         offset = end
     return offset == len(target)
@@ -1212,16 +1211,22 @@ def _get_settled_analysis(analysis, chunk, rows, cursor):
     return analysis
 
 
-def _has_deferred_comma_quote(chunk, analysis):
+# Before the naming rule of #3148 the marks settled a quote with this particle behind it (`「港町、三番地」という住所`).
+_QUOTATIVE_PARTICLE = lazy_compile(r"\s*(?:と|って|라고)")
+
+
+def _has_deferred_comma_quote(chunk, analysis, *, skip_particles=False):
     """Check the model's own quotes, excluding guesses freed only at the gate.
 
     The gate groups a dash reply with its inner quotes. A separate motto
-    outside that reply still needs its own resolution check.
+    outside that reply still needs its own resolution check. `skip_particles`
+    leaves out the quotes that `_QUOTATIVE_PARTICLE` follows.
     """
     spans, freed = _get_auto_quote_gate_spans(chunk, analysis, True)
     return any(role is None and (start, end) not in freed and 0 <= start < end < len(chunk)
                and (chunk[:start].rstrip().endswith(tuple(_AUTO_HINT_LEAD_COMMAS))
                     or _AUTO_HINT_SOFT_MARKS.search(chunk, start + 1, end))
+               and not (skip_particles and _QUOTATIVE_PARTICLE.match(chunk, end + 1))
                for start, end, role in spans or ())
 
 
@@ -1437,7 +1442,8 @@ def _get_split_checkpoint_rows(rows, cursor, source):
 
 def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
                                     bracket_roles=None, model_system=False, expected=None, segmentation="auto",
-                                    earlier_reading=False, marks=None, before_post_carry=False):
+                                    earlier_reading=False, marks=None, before_post_carry=False,
+                                    check_llm_roles=False):
     cursor = 0
     ordinary_start = 0
     ordinary = []
@@ -1450,7 +1456,8 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                                        or (_NESTED_MARK_RE.search(chunk) and _has_strong_dash_line(chunk))):
                 changed_model_reading = True
                 break
-    if auto_quote_roles or model_system or expected is None or any(expected) or changed_model_reading:
+    if (auto_quote_roles or model_system or expected is None or any(expected)
+            or changed_model_reading or check_llm_roles):
         analyses = iter_chunk_quote_analyses(admitted_chunks, auto_quote_roles=auto_quote_roles,
                                              bracket_roles=bracket_roles, earlier_reading=earlier_reading,
                                              style="", marks=marks)
@@ -1462,7 +1469,11 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
             settled = expected is not None and expected[index] is not None
             if settled:
                 analysis = _get_settled_analysis(analysis, chunk, segmented, start)
-            if expected is not None and not settled and _has_model_owned_marks(analysis):
+            # LLM-only keeps the saved quote controls even when every chunk's
+            # resolution is model-owned. Word equality cannot justify a joined row.
+            mixed_llm_roles = check_llm_roles and len({region["type"] for region in analysis["regions"]}) > 1
+            if expected is not None and not settled and (
+                    _has_model_owned_marks(analysis) or (model_system and mixed_llm_roles)):
                 # For these model-owned spans, matching the words cannot
                 # establish which neighbouring rows still have a fixed role.
                 # Reuse the controlled Step 1 gate below.
@@ -1482,7 +1493,7 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                 if (not spans and not pause_reading) or (
                         pauses and pauses[0][0] >= 0 and pauses[-1][1] < len(chunk)
                         and not _get_original_analysis(analysis).get("auto_quote_spans")):
-                    if settled or analysis.get("tagged_single_speech"):
+                    if settled or mixed_llm_roles or analysis.get("tagged_single_speech"):
                         regions = _get_checkpoint_regions(chunk, analysis, segmentation)
                         analysis = dict(analysis, checkpoint_regions=regions)
                     elif (analysis.get("check_cut_word_roles") and analysis.get("regions")
@@ -1650,15 +1661,32 @@ def _get_marks_splits(chunk, plain, now):
     An earlier version saved such a split with the marks' label. Before #3067 a single mark beside a dash
     turn was a letter to it, as in `Ο 'γούμενος έφυγε.`
     """
-    # A rule can leave the role undecided even without any guesses. The
-    # plain split cannot turn such a comma quote into a settled speech.
-    if not now.get("auto_quote_defaults") and _has_deferred_comma_quote(chunk, now):
+    released_dash = now.get("released_dash_turns")
+    deferred_comma = _has_deferred_comma_quote(chunk, now)
+    if not (released_dash or deferred_comma):
         return []
-    splits = [plain.get("regions") or []]
-    if now.get("released_dash_turns") and "ʼ" not in chunk:
+    # The marks settled naming forms before #3148. A separate undecided
+    # comma quote still needs a model label.
+    if (deferred_comma and not now.get("auto_quote_defaults")
+            and _has_deferred_comma_quote(chunk, now, skip_particles=True)):
+        return []
+    plain_split = plain.get("regions") or []
+    if not released_dash:
+        # Only the deferred comma quote may change roles. A plain split that
+        # also speaks a known narrated term cannot certify the old label.
+        spans, freed = _get_auto_quote_gate_spans(chunk, now, True)
+        end, _ = _walk_auto_quote_rows(chunk, plain_split, spans, 0, now.get("auto_quote_continuations", ()),
+                                      freed_speech=freed)
+        return [_get_plain_rows(plain_split)] if plain_split and end == len(plain_split) else []
+    splits = [plain_split]
+    used = set(chunk)
+    # A modifier letter preserves the word context without acting as a
+    # quote delimiter. Use one that cannot overwrite a printed apostrophe.
+    mask = next((char for char in map(chr, range(0x02BC, 0x0300)) if char.isalpha() and char not in used), None)
+    if mask is not None:
         marks = iter(_SINGLE_MARK.findall(chunk))
-        splits.append([dict(region, text=re.sub("ʼ", lambda _: next(marks), region["text"]))
-                       for region in split_outer_quote_regions(_SINGLE_MARK.sub("ʼ", chunk))])
+        splits.append([dict(region, text=re.sub(mask, lambda _: next(marks), region["text"]))
+                       for region in split_outer_quote_regions(_SINGLE_MARK.sub(mask, chunk))])
     return [_get_plain_rows(split) for split in splits if split]
 
 
@@ -2099,11 +2127,15 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
                                                  style="", marks=marks)
             check_label = any(i in disputed and _needs_earlier_quote_split(admitted_chunks[i], analysis, segmentation)
                               for i, analysis in enumerate(itertools.islice(analyses, chunks_done)))
+    check_llm_roles = (segmentation == "llm" and expected is not None
+                       and _get_control_value(segment_controls, "quoted_must_be_spoken", True)
+                       and _get_control_value(segment_controls, "unquoted_must_be_narrator", True))
     if not check_label:
         for reading in _iter_resume_readings(admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
                                              bracket_roles=bracket_roles, segmentation=segmentation, marks=marks):
             if _matches_exact_completed_prefix(
-                    segmented, admitted_chunks, chunks_done, expected=expected, segmentation=segmentation, **options, **reading):
+                    segmented, admitted_chunks, chunks_done, expected=expected, segmentation=segmentation,
+                    check_llm_roles=check_llm_roles, **options, **reading):
                 return True
     if segment_controls is None:
         return False
