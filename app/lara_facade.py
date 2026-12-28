@@ -1,5 +1,7 @@
 """Let a split roxy_* file keep acting as the one namespace that its code reads (#4403)."""
 
+from __future__ import annotations
+
 import sys
 from types import ModuleType
 from weakref import WeakKeyDictionary

@@ -176,7 +176,7 @@ _paired_spans = _scan._paired_spans
 
 _PARTS = (_marks, _shapes, _inches, _pairing, _replies, _scan)
 # The functions rebind these, so a copy here would go stale. Read and write them in their module.
-_CACHE_OWNERS: dict[str, _ModuleType] = {
+_CACHE_OWNERS = {
     "_blank_line_cache": _marks,
     "_german_high_mark_cache": _inches,
     "_low_high_convention_cache": _inches,
@@ -185,7 +185,7 @@ _CACHE_OWNERS: dict[str, _ModuleType] = {
 # Every name that a part binds, with the parts that bind it. Fixed at import, so a name that
 # was deleted here can be set again. A reload sets __spec__ and __file__ here, and those must
 # not reach the parts.
-_FORWARDED_OWNERS: dict[str, tuple[_ModuleType, ...]] = {
+_FORWARDED_OWNERS = {
     name: tuple(part for part in _PARTS if name in vars(part))
     for name in {name for part in _PARTS for name in vars(part)}
     if not name.startswith("__")

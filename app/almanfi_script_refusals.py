@@ -3,6 +3,8 @@
 Part of the llm_provider split (#4403).
 """
 
+from __future__ import annotations
+
 import json
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
