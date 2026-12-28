@@ -4,7 +4,8 @@
 Reading both aloud says the word twice ("漢字かんじ"). A kana reading is how
 the author wants the word pronounced, which matters most for names with
 unusual readings, so it replaces its base; any other reading (pinyin,
-romaji, an English gloss) is dropped and the base is kept. ``<rp>``
+romaji, an English gloss, emphasis dots, or standalone marks with no kana
+letter) is dropped and the base is kept. ``<rp>``
 fallback parentheses are never spoken.
 
 The EPUB extractor (``routers/script.py``) and the read-aloud mapper
@@ -22,9 +23,15 @@ RUBY_FALLBACK_TAG = "rp"
 def _is_kana_reading(text, *, older_rule=False):
     if not older_rule:
         text = unicodedata.normalize("NFC", text)
-    letters = [ch for ch in text if not ch.isspace()]
-    return bool(letters) and all(
-        unicodedata.name(ch, "").startswith(("HIRAGANA", "KATAKANA")) for ch in letters)
+    has_kana_letter = False
+    for ch in text:
+        if ch.isspace():
+            continue
+        if not unicodedata.name(ch, "").startswith(("HIRAGANA", "KATAKANA")):
+            return False
+        if older_rule or unicodedata.category(ch) == "Lo":
+            has_kana_letter = True
+    return has_kana_letter
 
 
 def get_ruby_spoken_text(pairs, *, older_rule=False):
@@ -32,7 +39,8 @@ def get_ruby_spoken_text(pairs, *, older_rule=False):
 
     ``reading`` is None for base text with no reading after it.
     ``older_rule`` reads as versions before #4019 did: a kana reading in
-    decomposed Unicode is no kana reading, so its base is spoken.
+    decomposed Unicode keeps its base, and standalone kana marks still
+    replace their base.
     """
     spoken = []
     for base, reading in pairs:

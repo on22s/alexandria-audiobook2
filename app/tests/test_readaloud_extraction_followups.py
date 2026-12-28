@@ -8,8 +8,10 @@ character for Han/kana: these tests check mapping and SMIL timing, not the
 model. Each case here refused on main at c675b04f (ruby was read twice).
 """
 import io
+import os
 import re
 import sys
+import tempfile
 import unicodedata
 import unittest
 import xml.etree.ElementTree as ET
@@ -18,8 +20,10 @@ from unittest import mock
 
 from hypothesis import example, given, strategies as st
 
+import alexandria_alignment
+import epub_readaloud
 import project
-from epub_readaloud import build_epub_readaloud, get_spoken_text, validate_epub_readaloud
+from epub_readaloud import build_epub_readaloud, get_spoken_text, get_xhtml_segments, validate_epub_readaloud
 from routers.script import extract_epub_text
 from ruby_text import RubyCollector, _is_kana_reading, get_ruby_spoken_text
 from tests import hypothesis_profile
@@ -29,7 +33,7 @@ QUOTE = re.compile(r"(“[^”]*”|「[^」]*」)")
 HAN_OR_KANA = re.compile(r"[぀-ヿ㐀-鿿]")
 
 
-def _epub(bodies, toc_label="Chapter One", lang="en"):
+def _epub(bodies, toc_label="Chapter One", lang="en", *, svg=None):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
@@ -40,6 +44,9 @@ def _epub(bodies, toc_label="Chapter One", lang="en"):
         items = "".join(f'<item id="c{i}" href="ch{i}.xhtml" media-type="application/xhtml+xml"/>'
                         for i in range(len(bodies)))
         spine = "".join(f'<itemref idref="c{i}"/>' for i in range(len(bodies)))
+        if svg is not None:
+            items += '<item id="pic" href="pic.svg" media-type="image/svg+xml"/>'
+            spine += '<itemref idref="pic"/>'
         archive.writestr("OEBPS/content.opf",
                          '<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/'
                          '2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://'
@@ -56,6 +63,8 @@ def _epub(bodies, toc_label="Chapter One", lang="en"):
             archive.writestr(f"OEBPS/ch{i}.xhtml",
                              '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head>'
                              f'<title>c</title></head><body>{body}</body></html>')
+        if svg is not None:
+            archive.writestr("OEBPS/pic.svg", svg)
     return buffer.getvalue()
 
 
@@ -79,7 +88,7 @@ def _tokens(prepared, seconds=0.25):
             for i, w in enumerate(words)]
 
 
-def _build(epub, *, qwen):
+def _build(epub, *, qwen, cancel_check=None):
     _text, chunks = _script(epub)
     entries, aligned, frame, rate = [], [], 0, 24000
     for index, chunk in enumerate(chunks):
@@ -92,7 +101,7 @@ def _build(epub, *, qwen):
         frame += length + rate // 10
     result, _report = build_epub_readaloud(
         retained_epub_bytes=epub, audio_bytes=b"\xff\xfbmp3", audio_filename="audiobook.mp3",
-        script_entries=entries, aligned_rows=aligned if qwen else None)
+        script_entries=entries, aligned_rows=aligned if qwen else None, cancel_check=cancel_check)
     validate_epub_readaloud(result)
     return result
 
@@ -145,7 +154,7 @@ class RubyTests(unittest.TestCase):
             ("漢字", "ウ\u3099", "ヴ"),
             ("漢字", "う\u3099", "ゔ"),
             ("漢字", "ワ\u3099", "ヷ"),
-            ("漢字", "ゝ\u3099ヽ\u3099", "ゞヾ"),
+            ("漢字", "あゝ\u3099カヽ\u3099", "あゞカヾ"),
             ("漢字", "  か\u3099んし\u3099  ", "がんじ"),
         )
         for base, reading, expected in cases:
@@ -341,17 +350,546 @@ class RubyTests(unittest.TestCase):
         for reading in "゛゜ゟヿ":
             self.assertEqual("が" + reading, get_ruby_spoken_text([("漢", "か\u3099" + reading)]))
 
+    def test_bouten_and_standalone_marks_keep_base_and_preserve_real_furigana(self):
+        # Issue #4338: bouten emphasis dots and standalone iteration, voicing,
+        # prolonged-sound, or punctuation marks carry no kana letter (Lo), so
+        # they must keep the base text instead of replacing kanji.
+        for reading in (
+            "・",
+            "・・",
+            " ・ ",
+            "ヽ",
+            "ヾ",
+            "ゝ",
+            "ゞ",
+            "ゝゞ",
+            "ヽヾ",
+            "ゝ\u3099ヽ\u3099",
+            "゛",
+            "゜",
+            "゛゜",
+            "ー",
+            "ーー",
+            "゠",
+            "・ー",
+            "・゛",
+            "ゝ・",
+            "﹅",
+            "﹆",
+            "◦",
+            "●",
+            "◎",
+            "▲",
+            "△",
+            "◉",
+            "○",
+            "·",
+            "•",
+            "･",
+            "ｰ",
+            "〱",
+            "〲",
+            "々",
+        ):
+            with self.subTest(rejected=reading):
+                self.assertFalse(_is_kana_reading(reading))
+                self.assertEqual("絶対", get_ruby_spoken_text([("絶対", reading)]))
+                self.assertEqual("絶対", get_ruby_spoken_text([("絶", reading), ("対", reading)]))
+
+        # Genuine furigana containing prolonged marks, iteration marks, middle
+        # dots, double hyphens, voicing signs, or kana digraphs still replace
+        # the base text.
+        for base, reading, expected in (
+            ("珈琲", "コーヒー", "コーヒー"),
+            ("拉麺", "ラーメン", "ラーメン"),
+            ("五十鈴", "いすゞ", "いすゞ"),
+            ("心", "こゝろ", "こゝろ"),
+            ("音", "ハヽ", "ハヽ"),
+            ("悪魔", "デーモン・ロード", "デーモン・ロード"),
+            ("名", "ジャン゠バルジャン", "ジャン゠バルジャン"),
+            ("叫", "あ゛", "あ゛"),
+            ("漢字", "か\u3099゛", "が゛"),
+            ("より", "ゟ", "ゟ"),
+            ("こと", "ヿ", "ヿ"),
+        ):
+            with self.subTest(accepted=reading):
+                self.assertTrue(_is_kana_reading(reading))
+                self.assertEqual(expected, get_ruby_spoken_text([(base, reading)]))
+
+        # Mixed pair keeps the kanji for the bouten half and uses the real reading.
+        self.assertEqual("かん字", get_ruby_spoken_text([("漢", "かん"), ("字", "・")]))
+
+    def test_bouten_ruby_end_to_end_across_all_epub_readers(self):
+        body = (
+            "<h1>第一章</h1>"
+            "<p>それは<ruby>絶<rt>・</rt></ruby><ruby>対<rt>・</rt></ruby>に無理だ。</p>"
+            "<p><ruby>重要<rt>・・</rt></ruby>な<ruby>件<rt>゛</rt></ruby>だ。</p>"
+            "<p><ruby>強調<rt>ゝゞ</rt></ruby>と<ruby>記号<rt>゠</rt></ruby>と<ruby>長音<rt>ー</rt></ruby>。</p>"
+            "<p><ruby>珈琲<rt>コーヒー</rt></ruby>と<ruby>五十鈴<rt>いすゞ</rt></ruby>と<ruby>心<rt>こゝろ</rt></ruby>。</p>"
+            "<p><ruby>悪魔<rt>デーモン・ロード</rt></ruby>。</p>"
+            "<p><ruby>漢<rt>かん</rt><rp>(</rp><rt>じ</rt><rp>)</rp></ruby>？</p>"
+        )
+        # Include media-type on rootfile so ebooklib (alexandria_alignment.load_epub)
+        # accepts the archive as well as epub_readaloud and routers.script.
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+            archive.writestr(
+                "META-INF/container.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                '<rootfiles><rootfile full-path="OEBPS/content.opf" '
+                'media-type="application/oebps-package+xml"/></rootfiles></container>',
+            )
+            archive.writestr(
+                "OEBPS/content.opf",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">'
+                '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                '<dc:identifier id="id">urn:test:bouten</dc:identifier>'
+                '<dc:title>Synthetic</dc:title><dc:language>ja</dc:language></metadata>'
+                '<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+                '<item id="c0" href="ch0.xhtml" media-type="application/xhtml+xml"/></manifest>'
+                '<spine><itemref idref="c0"/></spine></package>',
+            )
+            archive.writestr(
+                "OEBPS/nav.xhtml",
+                '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html>'
+                '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="ja">'
+                '<head><title>Nav</title></head><body><nav epub:type="toc"><ol>'
+                '<li><a href="ch0.xhtml">第一章</a></li></ol></nav></body></html>',
+            )
+            archive.writestr(
+                "OEBPS/ch0.xhtml",
+                '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html>'
+                '<html xmlns="http://www.w3.org/1999/xhtml" lang="ja">'
+                f'<head><title>Ch</title></head><body>{body}</body></html>',
+            )
+        epub = buf.getvalue()
+        expected_lines = [
+            "第一章",
+            "それは絶対に無理だ。",
+            "重要な件だ。",
+            "強調と記号と長音。",
+            "コーヒーといすゞとこゝろ。",
+            "デーモン・ロード。",
+            "かんじ？",
+        ]
+
+        # 1. epub_readaloud segment extraction + both build modes.
+        _root, segs, *_ = get_xhtml_segments(epub, "OEBPS/ch0.xhtml")
+        self.assertEqual(expected_lines, [s["text"] for s in segs])
+        _build(epub, qwen=False)
+        clips = _clips(_build(epub, qwen=True), "ch0")
+        self.assertEqual(len(expected_lines), len(clips), clips)
+
+        # 2. routers.script EPUB extractor.
+        script_text, _chunks = _script(epub)
+        for line in expected_lines:
+            self.assertIn(line, script_text)
+        self.assertNotIn("・・", script_text)
+        self.assertNotIn("珈琲", script_text)
+        self.assertNotIn("五十鈴", script_text)
+
+        # 3. alexandria_alignment EPUB loader.
+        fd, path = tempfile.mkstemp(suffix=".epub")
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(epub)
+            aligned_text = alexandria_alignment.load_epub(path)
+        finally:
+            os.unlink(path)
+        for line in expected_lines:
+            self.assertIn(line, aligned_text)
+        self.assertNotIn("・・", aligned_text)
+        self.assertNotIn("珈琲", aligned_text)
+        self.assertNotIn("五十鈴", aligned_text)
+
+    def test_older_rule_preserves_pre_4019_bouten_and_standalone_marks(self):
+        # older_rule=True must match pre-#4019 behavior on standalone marks
+        # while still rejecting decomposed kana and whitespace-only readings.
+        for reading in ("・", "・・", " ・ ", "ー", "ゝ", "ゞ", "ヽ", "ヾ", "゛", "゜", "゠"):
+            with self.subTest(older_accepted=reading):
+                self.assertTrue(_is_kana_reading(reading, older_rule=True))
+                self.assertEqual(reading.strip(), get_ruby_spoken_text([("絶対", reading)], older_rule=True))
+        for reading in ("", "   ", "か\u3099", "ゝ\u3099", "English"):
+            with self.subTest(older_rejected=reading):
+                self.assertFalse(_is_kana_reading(reading, older_rule=True))
+                self.assertEqual("絶対", get_ruby_spoken_text([("絶対", reading)], older_rule=True))
+
+        # A pre-#4019 saved script for a book with both NFD furigana and bouten
+        # or standalone marks still exports via older_ruby=True.
+        body = (
+            "<h1>第一章</h1>"
+            "<p><ruby>漢字<rt>か\u3099んし\u3099</rt></ruby>は"
+            "<ruby>絶<rt>・</rt></ruby><ruby>対<rt>・</rt></ruby>に"
+            "<ruby>強<rt>ー</rt></ruby>だ。</p>"
+        )
+        epub = _epub([body], toc_label="第一章", lang="ja")
+        older_chunks = project.group_into_chunks([
+            {"speaker": "NARRATOR", "text": "第一章", "instruct": ""},
+            {"speaker": "NARRATOR", "text": "漢字は・・にーだ。", "instruct": ""},
+        ])
+        for qwen in (False, True):
+            with self.subTest(older_export_qwen=qwen), \
+                    mock.patch(f"{__name__}._script", return_value=("", older_chunks)):
+                _build(epub, qwen=qwen)
+
+        # Without decomposed readings, a pre-#4338 script whose kanji was
+        # replaced by bouten dots fails closed instead of syncing dropped words.
+        bouten_only = _epub(
+            ["<h1>第一章</h1><p>それは<ruby>絶<rt>・</rt></ruby><ruby>対<rt>・</rt></ruby>に無理だ。</p>"],
+            toc_label="第一章", lang="ja",
+        )
+        stale_chunks = project.group_into_chunks([
+            {"speaker": "NARRATOR", "text": "第一章", "instruct": ""},
+            {"speaker": "NARRATOR", "text": "それは・・に無理だ。", "instruct": ""},
+        ])
+        for qwen in (False, True):
+            with self.subTest(stale_bouten_refused_qwen=qwen), \
+                    mock.patch(f"{__name__}._script", return_value=("", stale_chunks)):
+                with self.assertRaisesRegex(ValueError, "No unambiguous synchronization"):
+                    _build(bouten_only, qwen=qwen)
+
+    def test_older_script_with_bouten_chapter_before_nfd_chapter(self):
+        # Issue #4338 (Low 1): a pre-#4019 script can refuse on an earlier
+        # bouten-only chapter before the first chapter with an NFD reading.
+        bouten_ch = "<h1>第一章</h1><p><ruby>絶<rt>・</rt></ruby><ruby>対<rt>・</rt></ruby>に。</p>"
+        nfd_ch = "<p><ruby>漢字<rt>か\u3099んし\u3099</rt></ruby>だ。</p>"
+        nfc_ch = "<p><ruby>漢字<rt>かんじ</rt></ruby>だ。</p>"
+        epub = _epub([bouten_ch, nfd_ch], toc_label="第一章", lang="ja")
+        older_chunks = [
+            {"speaker": "NARRATOR", "text": line, "instruct": ""}
+            for line in ("第一章", "・・に。", "漢字だ。")
+        ]
+        for qwen in (False, True):
+            with self.subTest(case="positive_bouten_before_nfd", qwen=qwen), \
+                    mock.patch(f"{__name__}._script", return_value=("", older_chunks)):
+                result = _build(epub, qwen=qwen)
+                with zipfile.ZipFile(io.BytesIO(result)) as archive:
+                    published = archive.read("OEBPS/ch1.xhtml").decode()
+                self.assertIn("か\u3099んし\u3099", published)
+
+        # Negative: pre-#4338 bouten script with no NFD reading anywhere in the
+        # book still fails closed in both timing modes.
+        no_nfd_epub = _epub([bouten_ch, nfc_ch], toc_label="第一章", lang="ja")
+        stale_chunks = [
+            {"speaker": "NARRATOR", "text": line, "instruct": ""}
+            for line in ("第一章", "・・に。", "かんじだ。")
+        ]
+        for qwen in (False, True):
+            with self.subTest(case="negative_bouten_no_nfd", qwen=qwen), \
+                    mock.patch(f"{__name__}._script", return_value=("", stale_chunks)):
+                with self.assertRaisesRegex(ValueError, "No unambiguous synchronization"):
+                    _build(no_nfd_epub, qwen=qwen)
+
+        # Negative: an NFD reading in a non-narrated spine item (linear="no" or
+        # navigation document) must not trigger the pre-#4019 retry.
+        for label, item_attrs, ref_attrs in (
+            ("non_linear", "", 'linear="no"'),
+            ("nav_in_spine", 'properties="nav"', ""),
+        ):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+                archive.writestr(
+                    "META-INF/container.xml",
+                    '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:'
+                    'opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/'
+                    'content.opf"/></rootfiles></container>')
+                extra_manifest = (
+                    '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+                    '<item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>'
+                    if not item_attrs else
+                    f'<item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml" {item_attrs}/>'
+                )
+                archive.writestr(
+                    "OEBPS/content.opf",
+                    '<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/'
+                    '2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://'
+                    'purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:test:ra</dc:identifier>'
+                    '<dc:title>Synthetic</dc:title><dc:language>ja</dc:language></metadata>'
+                    '<manifest><item id="c0" href="ch0.xhtml" media-type="application/xhtml+xml"/>'
+                    f'{extra_manifest}</manifest>'
+                    f'<spine><itemref idref="c0"/><itemref idref="c1" {ref_attrs}/></spine></package>')
+                if not item_attrs:
+                    archive.writestr(
+                        "OEBPS/nav.xhtml",
+                        '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub='
+                        '"http://www.idpf.org/2007/ops"><head><title>Nav</title></head><body><nav '
+                        'epub:type="toc"><ol><li><a href="ch0.xhtml">第一章</a></li></ol></nav>'
+                        '</body></html>')
+                archive.writestr(
+                    "OEBPS/ch0.xhtml",
+                    '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                    f'<title>c</title></head><body>{bouten_ch}</body></html>')
+                ch1_body = (
+                    f'{nfd_ch}' if not item_attrs else
+                    '<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">'
+                    f'<ol><li><a href="ch0.xhtml">第一章</a></li></ol></nav>{nfd_ch}'
+                )
+                archive.writestr(
+                    "OEBPS/ch1.xhtml",
+                    '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                    f'<title>c</title></head><body>{ch1_body}</body></html>')
+            non_narrated_epub = buf.getvalue()
+            for qwen in (False, True):
+                with self.subTest(case=label, qwen=qwen), \
+                        mock.patch(f"{__name__}._script", return_value=("", older_chunks)):
+                    with self.assertRaisesRegex(ValueError, "No unambiguous synchronization"):
+                        _build(non_narrated_epub, qwen=qwen)
+
+
+class RubyRetryTests(unittest.TestCase):
+    """A mismatch on bouten can justify a book-wide retry only with visible evidence."""
+
+    bouten = "<h1>第一章</h1><p><ruby>絶<rt>・</rt></ruby><ruby>対<rt>・</rt></ruby>に。</p>"
+    ruby = "<ruby>漢字<rt>か\u3099んし\u3099</rt></ruby>"
+    plain = "<p>次だ。</p>"
+    refusal = "No unambiguous synchronization for spine text: '絶対に。'.*EPUB '絶', spoken 'に'"
+
+    def _export(self, epub, qwen, *tail, cancel_check=None):
+        chunks = [{"text": line} for line in ("第一章", "・・に。", *tail)]
+        with mock.patch(f"{__name__}._script", return_value=("", chunks)):
+            return _build(epub, qwen=qwen, cancel_check=cancel_check)
+
+    def _assert_no_retry(self, epub, qwen, *tail):
+        with mock.patch.object(epub_readaloud, "_build_epub_readaloud",
+                               wraps=epub_readaloud._build_epub_readaloud) as build:
+            with self.assertRaisesRegex(ValueError, self.refusal):
+                self._export(epub, qwen, *tail)
+        self.assertFalse(any(call.kwargs.get("older_ruby") for call in build.call_args_list))
+
+    def _damage_last_member(self, epub):
+        # Flip the CRC of the last member in the central directory, leaving its data intact.
+        damaged = bytearray(epub)
+        damaged[damaged.rindex(b"PK\x01\x02") + 16] ^= 1
+        with zipfile.ZipFile(io.BytesIO(damaged)) as archive:
+            self.assertEqual(archive.namelist()[-1], archive.testzip())
+        return bytes(damaged)
+
+    def test_unreadable_chapter_preserves_first_mismatch(self):
+        damaged = self._damage_last_member(_epub([self.bouten, self.plain], toc_label="第一章", lang="ja"))
+        malformed = _epub([self.bouten, "<p>", f"<p>{self.ruby}だ。</p>"], toc_label="第一章", lang="ja")
+        for qwen in (False, True):
+            with self.subTest(qwen=qwen, error="CRC"):
+                self._assert_no_retry(damaged, qwen, "次だ。")
+            with self.subTest(qwen=qwen, error="malformed before visible ruby"):
+                self._assert_no_retry(malformed, qwen, "漢字だ。")
+
+    def test_archive_failures_never_replace_a_sync_refusal(self):
+        epub = _epub([self.bouten, self.plain], toc_label="第一章", lang="ja")
+        for error in (*alexandria_alignment.EPUB_CORRUPT_ARCHIVE_ERRORS, OSError, EOFError,
+                      *epub_readaloud._EXTRA_CORRUPT_ZIP_ERRORS, epub_readaloud._ExportCancelledError):
+            def read(book, path, failure=error, **kwargs):
+                if path == "OEBPS/ch1.xhtml":
+                    raise failure("interrupted read")
+                return get_xhtml_segments(book, path, **kwargs)
+
+            with self.subTest(error=error), mock.patch.object(epub_readaloud, "get_xhtml_segments", read):
+                if error is epub_readaloud._ExportCancelledError:
+                    with self.assertRaisesRegex(error, "interrupted read"):
+                        self._export(epub, False, "次だ。")
+                else:
+                    self._assert_no_retry(epub, False, "次だ。")
+
+    def test_damage_after_visible_ruby_still_preserves_first_mismatch(self):
+        # The scan can find evidence before the retry reaches the damaged member.
+        for body in (self.plain, "<p>"):
+            data = _epub([self.bouten, f"<p>{self.ruby}だ。</p>", body], toc_label="第一章", lang="ja")
+            if body == self.plain:
+                data = self._damage_last_member(data)
+            for qwen in (False, True):
+                with self.subTest(body=body, qwen=qwen), self.assertRaisesRegex(ValueError, self.refusal):
+                    self._export(data, qwen, "漢字だ。", "次だ。")
+
+    def test_failed_svg_read_on_retry_preserves_mismatch_unless_cancelled(self):
+        bodies = [self.bouten, f"<p>{self.ruby}だ。</p>"]
+        epub = _epub(bodies, toc_label="第一章", lang="ja", svg='<svg xmlns="http://www.w3.org/2000/svg"/>')
+        damaged = self._damage_last_member(epub)
+        probe = epub_readaloud._svg_has_text
+
+        def read(*args, **kwargs):
+            nonlocal failed
+            try:
+                return probe(*args, **kwargs)
+            except zipfile.BadZipFile:
+                failed = True
+                raise
+
+        def cancel_check():
+            return cancel and failed
+
+        for qwen in (False, True):
+            with self.subTest(qwen=qwen, intact=True):
+                self._export(epub, qwen, "漢字だ。")
+            for cancel in (False, True):
+                failed = False
+                error = epub_readaloud._ExportCancelledError if cancel else ValueError
+                message = "EPUB read-aloud cancelled" if cancel else self.refusal
+                with self.subTest(qwen=qwen, cancel=cancel), \
+                        mock.patch.object(epub_readaloud, "_svg_has_text", read):
+                    with self.assertRaisesRegex(error, message):
+                        self._export(damaged, qwen, "漢字だ。", cancel_check=cancel_check)
+                    self.assertTrue(failed)
+
+    def test_malformed_svg_is_tolerated_only_on_the_primary_read(self):
+        epub = _epub([self.bouten, f"<p>{self.ruby}だ。</p>"], toc_label="第一章", lang="ja", svg="<svg>")
+        current = [{"text": line} for line in ("第一章", "絶対に。", "がんじだ。")]
+        for qwen in (False, True):
+            with self.subTest(qwen=qwen, older=False), mock.patch(f"{__name__}._script", return_value=("", current)):
+                _build(epub, qwen=qwen)
+            with self.subTest(qwen=qwen, older=True), self.assertRaisesRegex(ValueError, self.refusal):
+                self._export(epub, qwen, "漢字だ。")
+
+    def test_late_archive_errors_preserve_the_first_mismatch(self):
+        epub = _epub([self.bouten, f"<p>{self.ruby}だ。</p>"], toc_label="第一章", lang="ja",
+                     svg='<svg xmlns="http://www.w3.org/2000/svg"/>')
+        for qwen in (False, True):
+            for failure in (OSError, ValueError, ET.ParseError, epub_readaloud._ExportCancelledError):
+                with self.subTest(qwen=qwen, failure=failure), mock.patch.object(
+                        epub_readaloud, "_stream_retained_member", side_effect=failure("late failure")) as copy:
+                    if failure is epub_readaloud._ExportCancelledError:
+                        with self.assertRaisesRegex(failure, "late failure"):
+                            self._export(epub, qwen, "漢字だ。")
+                    else:
+                        with self.assertRaisesRegex(ValueError, self.refusal):
+                            self._export(epub, qwen, "漢字だ。")
+                    copy.assert_called_once()
+
+    def test_retry_still_reports_timing_and_coverage_errors_after_matching(self):
+        epub = _epub([self.bouten, f"<p>{self.ruby}だ。</p>"], toc_label="第一章", lang="ja")
+        for qwen in (False, True):
+            with self.subTest(qwen=qwen), self.assertRaisesRegex(ValueError, "outside spine coverage"):
+                self._export(epub, qwen, "漢字だ。", "余分だ。")
+        tokens = _tokens
+        with mock.patch(f"{__name__}._tokens", side_effect=lambda text: [] if "漢" in text else tokens(text)), \
+                self.assertRaisesRegex(ValueError, "Alignment returned no tokens"):
+            self._export(epub, True, "漢字だ。")
+
+    def test_cancel_at_end_of_last_scan_read_wins_even_on_error(self):
+        def read(book, path, **kwargs):
+            nonlocal cancelled
+            try:
+                return get_xhtml_segments(book, path, **kwargs)
+            finally:
+                if path == "OEBPS/ch1.xhtml":
+                    cancelled = True
+
+        def cancel_check():
+            return cancelled
+
+        for body in (self.plain, "<p>", f"<p>{self.ruby}だ。</p>"):
+            epub = _epub([self.bouten, body], toc_label="第一章", lang="ja")
+            for qwen in (False, True):
+                cancelled = False
+                with self.subTest(body=body, qwen=qwen), \
+                        mock.patch.object(epub_readaloud, "get_xhtml_segments", read), \
+                        self.assertRaises(epub_readaloud._ExportCancelledError):
+                    self._export(epub, qwen, "次だ。", cancel_check=cancel_check)
+
+    @given(depth=st.integers(0, 5), attr=st.sampled_from((
+        'hidden="hidden"', 'aria-hidden="true"', 'style="display: none !important"',
+        'style="visibility: hidden"', 'style="visibility: collapse"')),
+        qwen=st.booleans())
+    @example(depth=0, attr='hidden="hidden"', qwen=False)
+    @example(depth=1, attr='aria-hidden="true"', qwen=True)
+    @example(depth=2, attr='style="display:none"', qwen=False)
+    @example(depth=1, attr='style="visibility:hidden"', qwen=True)
+    def test_hidden_ruby_never_authorizes_a_stale_bouten_script(self, depth, attr, qwen):
+        nested = "<span>" * depth + self.ruby + "</span>" * depth
+        hidden = f"<div {attr}><p>{nested}</p></div>"
+        # Check evidence both in the mismatching chapter and in the unread one.
+        for bodies in ([self.bouten + hidden, self.plain], [self.bouten, hidden + self.plain]):
+            self._assert_no_retry(_epub(bodies, toc_label="第一章", lang="ja"), qwen, "次だ。")
+
+    def test_visibility_inherits_but_visible_descendants_can_restore_readings(self):
+        reading = "と&#x3099;り"
+        visible = f'<ruby>鳥<rt style="visibility:visible">{reading}</rt></ruby>'
+        for qwen in (False, True):
+            for hidden in (
+                f'<ruby>鳥<rt style="visibility:hidden">{reading}</rt></ruby>',
+                f'<ruby style="visibility:collapse">鳥<rt>{reading}</rt></ruby>',
+                f'<ruby>鳥<rt style="VISIBILITY: hidden !important; visibility:visible">{reading}</rt></ruby>',
+                f'<ruby>鳥<rt style="visibility:hidden"><span style="visibility:visible"/>{reading}</rt></ruby>',
+                f'<span style="display:none">{visible}</span>',
+                f'<span hidden="">{visible}</span>',
+                f'<span aria-hidden="true">{visible}</span>',
+            ):
+                with self.subTest(qwen=qwen, hidden=hidden):
+                    epub = _epub([self.bouten, f"<p>{hidden}だ。</p>"], toc_label="第一章", lang="ja")
+                    self._assert_no_retry(epub, qwen, "鳥だ。")
+            for value in ("hidden", "collapse"):
+                body = f'<div style="visibility:{value}"><p>{self.ruby}だ。</p></div>'
+                with self.subTest(qwen=qwen, ancestor=value):
+                    self._assert_no_retry(_epub([self.bouten, body], toc_label="第一章", lang="ja"), qwen, "漢字だ。")
+            for ruby in (visible, f'<ruby>鳥<rt><span style="visibility:visible">{reading}</span></rt></ruby>'):
+                with self.subTest(qwen=qwen, restored=ruby):
+                    body = f'<div style="visibility:hidden"><p>{ruby}だ。</p></div>'
+                    result = self._export(_epub([self.bouten, body], toc_label="第一章", lang="ja"), qwen, "鳥だ。")
+                    with zipfile.ZipFile(io.BytesIO(result)) as archive:
+                        self.assertEqual(2, sum(name.endswith(".smil") for name in archive.namelist()))
+
+    def test_only_newly_recognized_kana_can_authorize_the_older_rule(self):
+        for qwen in (False, True):
+            for reading in ("oiseau e&#x301;", "ゝ&#x3099;", "ヽ&#x3099;", "と&#x3099;り gloss"):
+                body = f"<p><ruby>鳥<rt>{reading}</rt></ruby>だ。</p>"
+                for bodies in ([self.bouten + body], [self.bouten, body]):
+                    with self.subTest(qwen=qwen, reading=reading, chapters=len(bodies)):
+                        self._assert_no_retry(_epub(bodies, toc_label="第一章", lang="ja"), qwen, "鳥だ。")
+            # The visible reading must actually change the narrated words.
+            for base, reading in (("どり", "と&#x3099;り"),
+                                  ("鳥", 'と&#x3099;り<span style="visibility:hidden">gloss</span>')):
+                body = f"<p><ruby>{base}<rt>{reading}</rt></ruby>だ。</p>"
+                with self.subTest(qwen=qwen, base=base):
+                    self._assert_no_retry(_epub([self.bouten, body], toc_label="第一章", lang="ja"), qwen, base + "だ。")
+            # A different pair in the same ruby cannot supply the change.
+            for pairs, line in (
+                ("どり<rt>と&#x3099;り</rt>強<rt>・</rt>", "どり・だ。"),
+                ('どり<rt>と&#x3099;り</rt>鳥<rt style="visibility:hidden">と&#x3099;り</rt>', "どり鳥だ。"),
+                (f"{self.ruby}<rt>あさ</rt>", "あさだ。"),
+            ):
+                with self.subTest(qwen=qwen, pairs=pairs):
+                    body = f"<p><ruby>{pairs}</ruby>だ。</p>"
+                    self._assert_no_retry(_epub([self.bouten, body], toc_label="第一章", lang="ja"), qwen, line)
+            for pairs, line in (("鳥<rt>と&#x3099;り</rt>強<rt>・</rt>", "鳥・だ。"), (self.ruby, "漢字だ。")):
+                with self.subTest(qwen=qwen, changed=pairs):
+                    body = f"<p><ruby>{pairs}</ruby>だ。</p>"
+                    self._export(_epub([self.bouten, body], toc_label="第一章", lang="ja"), qwen, line)
+
+    def test_only_visible_parts_of_inline_readings_count(self):
+        for qwen in (False, True):
+            for ruby in (f'<span hidden="">{self.ruby}</span>次',
+                         '<ruby>次<rt aria-hidden="true">か\u3099</rt></ruby>',
+                         '<ruby>次<rt><span hidden="">か\u3099</span></rt></ruby>',
+                         '<ruby>次<rt><span style="display:none">か\u3099</span></rt></ruby>'):
+                with self.subTest(qwen=qwen, ruby=ruby):
+                    epub = _epub([self.bouten, f"<p>{ruby}だ。</p>"], toc_label="第一章", lang="ja")
+                    self._assert_no_retry(epub, qwen, "次だ。")
+            # The tail of a hidden child still completes a visible reading.
+            visible = '<p><ruby>漢字<rt>か<span hidden="">省</span>\u3099んじ</rt></ruby>だ。</p>'
+            result = self._export(_epub([self.bouten, visible], toc_label="第一章", lang="ja"), qwen, "漢字だ。")
+            with zipfile.ZipFile(io.BytesIO(result)) as archive:
+                self.assertEqual(2, sum(name.endswith(".smil") for name in archive.namelist()))
+
 
 _KANA_ALPHABET = "".join(
     chr(cp) for cp in range(0x3041, 0x3100)
     if unicodedata.name(chr(cp), "").startswith(("HIRAGANA", "KATAKANA"))
 )
+_KANA_LETTERS = "".join(
+    ch for ch in _KANA_ALPHABET if unicodedata.category(ch) == "Lo"
+)
+_KANA_MARKS = "".join(
+    ch for ch in _KANA_ALPHABET if unicodedata.category(ch) != "Lo"
+)
 _VOICED_KANA = "".join(
     ch for ch in _KANA_ALPHABET if len(unicodedata.normalize("NFD", ch)) > 1
 )
 _KANA_READING_WITH_VOICED = st.builds(
-    lambda prefix, voiced, suffix, lead, trail: f"{lead}{prefix}{voiced}{suffix}{trail}",
+    lambda prefix, letter, voiced, suffix, lead, trail: f"{lead}{prefix}{letter}{voiced}{suffix}{trail}",
     prefix=st.text(alphabet=_KANA_ALPHABET + " ", max_size=6),
+    letter=st.sampled_from(_KANA_LETTERS),
     voiced=st.text(alphabet=_VOICED_KANA, min_size=1, max_size=6),
     suffix=st.text(alphabet=_KANA_ALPHABET + " ", max_size=6),
     lead=st.sampled_from(("", " ", "\t", "\u3000")),
@@ -438,6 +976,19 @@ class RubyPropertyTests(unittest.TestCase):
         collector.add(rp_close)
         collector.end_tag("rp")
         self.assertEqual(base, collector.finish())
+
+    @given(
+        base=_BASE_TEXT,
+        reading=st.text(alphabet=_KANA_MARKS + " \t\u3000", min_size=1, max_size=8),
+    )
+    @example(base="絶対", reading="・")
+    @example(base="絶対", reading="・・")
+    @example(base="絶対", reading="ゝゞ")
+    @example(base="絶対", reading="゛゜ー゠")
+    def test_property_standalone_kana_marks_keep_base(self, base, reading):
+        for form in (reading, unicodedata.normalize("NFD", reading)):
+            self.assertFalse(_is_kana_reading(form))
+            self.assertEqual(base, get_ruby_spoken_text([(base, form)]))
 
 
 class InsertedTocTitleTests(unittest.TestCase):

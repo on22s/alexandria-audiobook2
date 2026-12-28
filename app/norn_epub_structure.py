@@ -614,7 +614,9 @@ def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments
     return titles
 
 
-def _collect_ruby_element(ruby, excluded_tags, *, skip_titles=False, in_svg=False, older_ruby=False):
+def _collect_ruby_element(ruby, excluded_tags, *, skip_titles=False, in_svg=False, older_ruby=False,
+                          on_reading=None):
+    """Collect spoken pairs, optionally reporting each completed pair with its rt element."""
     collector = RubyCollector(older_rule=older_ruby)
 
     def _walk(node, in_svg):
@@ -632,7 +634,13 @@ def _collect_ruby_element(ruby, excluded_tags, *, skip_titles=False, in_svg=Fals
             _walk(child, in_svg)
             if child.tail:
                 collector.add(child.tail)
-        collector.end_tag(tag)
+        if on_reading is not None and tag == RUBY_READING_TAG:
+            before = len(collector.pairs)
+            collector.end_tag(tag)
+            if len(collector.pairs) > before:
+                on_reading(node, *collector.pairs[-1])
+        else:
+            collector.end_tag(tag)
 
     _walk(ruby, in_svg)
     return collector
