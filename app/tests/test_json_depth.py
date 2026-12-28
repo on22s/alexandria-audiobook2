@@ -885,7 +885,7 @@ class AudioFingerprintDepthTests(unittest.TestCase):
         for part in ("Hero", "nesting limit", "100"):
             self.assertIn(part, error["detail"])
 
-    def test_voice_version_accepts_only_inherited_null_type(self):
+    def test_voice_version_accepts_null_type_and_rejects_invalid_types(self):
         legacy = {"type": None, "voice": "Eric", "age_group": "adult"}
         stack, _root, client, chunks, config = self._voice_route_fixture(
             extra_voice={"versions": {"legacy": legacy}})
@@ -895,7 +895,8 @@ class AudioFingerprintDepthTests(unittest.TestCase):
             self.assertEqual(200, selected.status_code, selected.text)
             self.assertIsNone(json.loads(config.read_bytes())["Hero"]["type"])
             for version_id, body in (("duplicate", {}), ("duplicate2", {"config": {}}),
-                                     ("partial", {"config": {"voice": "Vivian"}})):
+                                     ("partial", {"config": {"voice": "Vivian"}}),
+                                     ("explicit_null", {"config": {"type": None}})):
                 with self.subTest(version_id=version_id):
                     response = client.post(url, json={"version_id": version_id, **body})
                     self.assertEqual(200, response.status_code, response.text)
@@ -907,12 +908,14 @@ class AudioFingerprintDepthTests(unittest.TestCase):
                     if version_id == "partial":
                         self.assertEqual("Vivian", saved["voice"])
                         self.assertNotIn("type", saved)
+                    elif version_id == "explicit_null":
+                        self.assertIsNone(saved["type"])
                     else:
                         self.assertEqual("Eric", saved["voice"])
                         self.assertIsNone(saved["type"])
 
             before = config.read_bytes(), chunks.read_bytes()
-            for kind in (None, [1], {}, 123, True):
+            for kind in ([1], {}, 123, True):
                 with self.subTest(kind=kind):
                     response = client.post(url, json={"version_id": "bad", "config": {"type": kind}})
                     self.assertEqual(422, response.status_code, response.text)
@@ -922,7 +925,7 @@ class AudioFingerprintDepthTests(unittest.TestCase):
         stack, _root, client, chunks, config = self._voice_route_fixture()
         with stack:
             before = config.read_bytes(), chunks.read_bytes()
-            for kind in ([1], {}, [], {"type": "custom"}, True, 2, None, "unknown"):
+            for kind in ([1], {}, [], {"type": "custom"}, True, 2, "unknown"):
                 with self.subTest(kind=kind):
                     response = client.post("/api/voices/Hero/versions",
                                            json={"version_id": "v2", "config": {"type": kind}})

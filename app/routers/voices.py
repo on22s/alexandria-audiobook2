@@ -297,11 +297,11 @@ async def save_voice_version(speaker: str, request: VoiceVersionRequest):
         config = dict(request.config or {key: value for key, value in current.items()
                                          if key not in VERSION_OVERLAY_EXCLUDED
                                          and key not in ("delivery_lines", "alias_of", "alias")})
-        voice_type = config.get("type", "custom")
-        # Legacy cards can store null for custom. Preserve it only on a copy.
-        if voice_type is None and "type" not in request.config:
-            voice_type = "custom"
-        if not isinstance(voice_type, str) or voice_type not in {"custom", "clone", "design", "lora", "builtin_lora", "ensemble"}:
+        voice_type = config.get("type")
+        if voice_type is not None and (
+            not isinstance(voice_type, str)
+            or voice_type not in {"custom", "clone", "design", "lora", "builtin_lora", "ensemble"}
+        ):
             raise HTTPException(status_code=422, detail="Unsupported voice version type")
         previous = _versions.get(request.version_id) or {}
         if "persona_state" in previous:

@@ -13808,7 +13808,7 @@
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_voice_routes_map_deep_chunks_to_409_and_deep_bodies_to_422"
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_voice_suggestion_apply_refuses_archives_over_the_saved_depth_limit"
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_voice_suggestion_apply_refuses_lone_surrogates_before_locking"
-    , "tests.test_json_depth.AudioFingerprintDepthTests.test_voice_version_accepts_only_inherited_null_type"
+    , "tests.test_json_depth.AudioFingerprintDepthTests.test_voice_version_accepts_null_type_and_rejects_invalid_types"
     , "tests.test_json_depth.AudioFingerprintDepthTests.test_voice_version_refuses_non_string_types_without_writing"
     , "tests.test_json_depth.JsonDepthTests.test_decoder_hooks_streams_and_byte_limits"
     , "tests.test_json_depth.JsonDepthTests.test_explicit_utf8_rejects_otherwise_detectable_utf16"
