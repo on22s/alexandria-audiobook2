@@ -18372,6 +18372,8 @@
     "tests.test_preparer_rf64_scratch.LongBookPhaseTests.test_a_run_from_before_the_update_decodes_its_cut_scratch_file_again"
     , "tests.test_preparer_rf64_scratch.LongBookPhaseTests.test_both_phases_keep_the_end_of_a_long_book_and_pass_its_language_on"
     , "tests.test_preparer_rf64_scratch.PreparerRF64ScratchTests.test_a_decoder_that_wrapped_the_size_is_repaired_right_away"
+    , "tests.test_preparer_rf64_scratch.PreparerRF64ScratchTests.test_batch_import_closes_file_if_handler_registration_fails"
+    , "tests.test_preparer_rf64_scratch.PreparerRF64ScratchTests.test_batch_import_preserves_caller_handler_attached_during_logging"
     , "tests.test_preparer_rf64_scratch.PreparerRF64ScratchTests.test_batch_import_releases_its_log_handlers"
     , "tests.test_preparer_rf64_scratch.PreparerRF64ScratchTests.test_every_reader_reads_full_rf64_scratch_including_tail"
     , "tests.test_preparer_rf64_scratch.PreparerRF64ScratchTests.test_only_a_header_that_hides_audio_is_repaired"
