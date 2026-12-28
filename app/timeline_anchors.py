@@ -345,7 +345,10 @@ def get_voices_with_line(voice_config, moves, chunks, index):
         entry = voices.get(name)
         if not isinstance(entry, dict):
             continue
-        points, versions = list(entry.get(key) or []), entry.get("versions")
+        stored = entry.get(key)
+        if stored is not None and not isinstance(stored, list):
+            continue
+        points, versions = list(stored or []), entry.get("versions")
         if move["after"] is not None and move["after"] in points:
             points[points.index(move["after"])] = point
         elif index + 1 < len(chunks) and index + 1 not in _get_change_starts(points, uid_index):

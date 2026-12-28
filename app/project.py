@@ -870,17 +870,22 @@ class ProjectManager:
         """Read the effective TTS inputs, including aliases and ensemble members."""
         return get_chunk_voice_inputs(voices, chunk, index, resolve_alias=self._resolve_alias)
 
-    def _is_same_voice(self, previous, proposed):
+    def _is_same_voice(self, previous, proposed, chunk=None):
         """Whether two results of `get_chunk_voice_inputs` render a line alike.
 
         A link changes the name of the card that speaks, not the voice (#3734). The
         name counts where the render depends on it: a name without a voice, an
-        external server that is sent the name with a cloned voice, and a group in
-        which two members share one card.
+        external server that is sent the name with a cloned voice, a group in
+        which two members share one card, and an approved voice-scoped
+        pronunciation rule whose digest binds the card name.
         """
         if previous == proposed:
             return True
         if not isinstance(previous, dict) or not isinstance(proposed, dict):
+            return False
+        if isinstance(chunk, dict) and any(
+                "voice_sha256" in rule.get("restrictions", {})
+                for rule in get_occurrence_pronunciation_inputs(chunk.get("pronunciation_rules"))):
             return False
         voices = list(proposed.values())
         if list(previous.values()) != voices or len(voices) > 1 and len(voices[0]["members"]) != len(voices) - 1:
@@ -912,7 +917,7 @@ class ProjectManager:
             except VoiceAliasResolutionError:
                 changed.append(index)
                 continue
-            if not self._is_same_voice(previous, proposed):
+            if not self._is_same_voice(previous, proposed, chunk):
                 changed.append(index)
         updated = copy.deepcopy(chunks)
         for index in changed:
@@ -1051,7 +1056,8 @@ class ProjectManager:
             if chunk_data.get("audio_path") and (
                     old_voice_inputs is None or
                     not self._is_same_voice(old_voice_inputs,
-                                            self.get_chunk_voice_inputs(voices, chunk_data, at_index))):
+                                            self.get_chunk_voice_inputs(voices, chunk_data, at_index),
+                                            chunk_data)):
                 chunk_data.update(status="pending", audio_path=None, error=None, drift=None, outlier=None,
                                   voice_revision=uuid.uuid4().hex)
 
@@ -1083,8 +1089,10 @@ class ProjectManager:
 
         def publish_voices():
             nonlocal published
-            published = True
+            if published:
+                return
             atomic_json_write(voices, self.voice_config_path, allow_nonatomic_fallback=False)
+            published = True
 
         try:
             # The rows are staged by now, so a full disk stops both writes.
@@ -1111,7 +1119,8 @@ class ProjectManager:
             if old is not None and (
                     row.get("uid") in ambiguous
                     or not self._is_same_voice(self.get_chunk_voice_inputs(before_voices, row, old),
-                                               self.get_chunk_voice_inputs(after_voices, row, index))):
+                                               self.get_chunk_voice_inputs(after_voices, row, index),
+                                               row)):
                 row.update(status="pending", audio_path=None, error=None, drift=None, outlier=None,
                            voice_revision=uuid.uuid4().hex)
 

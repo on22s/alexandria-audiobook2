@@ -223,6 +223,42 @@ class DeletedLineTests(unittest.TestCase):
             manager.delete_chunk(4)
         self.assertEqual(original, Path(manager.voice_config_path).read_bytes())
 
+    def test_failed_voice_write_does_not_rewrite_and_journal_compaction_writes_once(self):
+        manager = save_book(self.root, {"A": get_card(4)})
+        original = Path(manager.voice_config_path).read_bytes()
+        orig_write = project.atomic_json_write
+        attempts = []
+
+        def fail_voice(data, path, *args, **kwargs):
+            if Path(path) == Path(manager.voice_config_path):
+                attempts.append(1)
+                raise OSError("synthetic voice write failure")
+            return orig_write(data, path, *args, **kwargs)
+
+        with patch.object(project, "atomic_json_write", side_effect=fail_voice), \
+                self.assertRaisesRegex(OSError, "synthetic voice write failure"):
+            manager.delete_chunk(4)
+        self.assertEqual(1, len(attempts))
+        self.assertEqual(original, Path(manager.voice_config_path).read_bytes())
+
+        # With an active ChunkStatusJournal, save_compacted invokes before_replace twice;
+        # voice_config.json should still be written only once.
+        journal = manager._get_status_journal_locked()
+        journal.apply_update("u0", {"status": "done"})
+        voice_writes = []
+
+        def count_voice(data, path, *args, **kwargs):
+            if Path(path) == Path(manager.voice_config_path):
+                voice_writes.append(data)
+            return orig_write(data, path, *args, **kwargs)
+
+        with patch.object(project, "atomic_json_write", side_effect=count_voice):
+            deleted, _rows = manager.delete_chunk(4)
+        self.assertEqual(1, len(voice_writes))
+        self.assertEqual("u5", get_voices(manager)["A"]["version_timeline"][0]["from_uid"])
+        manager.restore_chunk(4, deleted)
+        self.assertEqual("u4", get_voices(manager)["A"]["version_timeline"][0]["from_uid"])
+
     def test_no_other_program_saves_voices_between_the_read_and_the_write(self):
         manager = save_book(self.root, {"A": get_card(4)})
         read, busy = manager.get_voice_config_for_update, []
@@ -308,6 +344,20 @@ class SavedPointTests(unittest.TestCase):
         self.assertEqual({**voices, "A": {**damaged, "version_timeline": [
             {"from_index": 4, "from_uid": "u5", "version_id": "old"}]}}, moved)
         self.assertEqual(voices, self.restore_line(moved, moves))
+        for bad_timeline in (4, {"from_index": 4}, "corrupt"):
+            with self.subTest(bad_timeline=bad_timeline):
+                corrupted = copy.deepcopy(moved)
+                corrupted["A"]["version_timeline"] = bad_timeline
+                self.assertEqual(bad_timeline, self.restore_line(corrupted, moves)["A"]["version_timeline"])
+        # A removed change is inserted again. Only a list, or no timeline at all, can take it.
+        voices = {"A": get_card(8), "B": get_card(8)}
+        moved, moves = self.lose_line(voices, index=8)
+        for bad_timeline in (4, {"from_index": 4}, "corrupt"):
+            with self.subTest(removed_from=bad_timeline):
+                corrupted = {**moved, "A": {**moved["A"], "version_timeline": bad_timeline}}
+                self.assertEqual({**corrupted, "B": voices["B"]}, self.restore_line(corrupted, moves, index=8))
+        del moved["A"]["version_timeline"]
+        self.assertEqual(voices, self.restore_line(moved, moves, index=8))
 
     def test_a_removed_change_comes_back_beside_an_empty_saved_point(self):
         voices = {"A": get_card(4, 5, values=["old", None])}
