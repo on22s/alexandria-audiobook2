@@ -1,7 +1,9 @@
 """A straight closer can be the first character after a Step 1 cut (#4329)."""
 import unittest
+from unittest.mock import patch
 
 import pass_quality as pq
+import roxy_single_quote_spans as single_spans
 import three_pass_generate as worker
 from generate_script import LLMGenParams
 from tests.test_issue_2928_comma_quotes import get_client
@@ -75,6 +77,47 @@ class CarriedStraightCloserTests(unittest.TestCase):
                             [read_rows("+it until 5", "-he said."), read_rows("-She left.")])):
             with self.subTest(tail=tail):
                 self.check_spoken_pause(chunks + tail, rows + last)
+
+    def test_a_new_padded_turn_can_start_with_words_that_look_like_a_tag(self):
+        front = ['"Wait,', '". . . Mira stopped.', 'She reached the gate.']
+        front_rows = [read_rows("+Wait,"), read_rows("-. . . Mira stopped."), read_rows("-She reached the gate.")]
+        for lead in ("At last she called,", "Mira said:"):
+            for end in ([], ['yes this morning," she continued.']):
+                with self.subTest(lead=lead, end=end):
+                    rows = front_rows + [read_rows("-" + lead, "+He said")]
+                    if end:
+                        rows.append(read_rows("+yes this morning,", "-she continued."))
+                    chunks = front + [lead + ' " He said'] + end
+                    for mode in MODES:
+                        with self.subTest(mode=mode):
+                            params = LLMGenParams(segmentation=mode)
+                            policy = worker.get_segment_auto_quote_policy(params)
+                            analyses = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy))
+                            self.assertEqual(0, analyses[1]["final_depth"])
+                            for chunk, analysis, entries in zip(chunks, analyses, rows, strict=True):
+                                actual = worker.segment_chunk_adaptively(
+                                    get_client(entries), "stub", chunk, params, quote_analysis=analysis)
+                                self.assertEqual(entries, actual)
+
+    def test_a_padded_or_numeric_closer_can_precede_a_new_turn(self):
+        front = ['"I asked you,', '". . . to watch', 'for the gate']
+        front_rows = [read_rows("+I asked you,"), read_rows("+. . . to watch"), read_rows("+for the gate")]
+        for spoken, closer in (("and keep it shut,", ' "'), ("and leave by 5", '"'),
+                               ("and that was all she said,", ' "')):
+            with self.subTest(spoken=spoken):
+                self.check_spoken_pause(
+                    front + [spoken + closer + ' he said. "Go now," he continued.'],
+                    front_rows + [read_rows("+" + spoken, "-he said.", "+Go now,", "-he continued.")])
+
+    def test_each_nested_term_checks_only_the_text_before_the_next_mark(self):
+        text = '"home" by ' * 40 + 'the gate," he said.'
+        with patch.object(single_spans, "_is_straight_utterance",
+                          wraps=single_spans._is_straight_utterance) as check:
+            result = single_spans._get_same_mark_terms_end(text, 0, len(text), stop_at_speech=True)
+        self.assertEqual(text.rfind('"home"') + len('"home"'), result)
+        self.assertEqual(40, check.call_count)
+        self.assertLessEqual(sum(end - close for _, close, end in (call.args for call in check.call_args_list)),
+                             len(text))
 
     def check_spoken_pause(self, chunks, rows):
         for mode in MODES:

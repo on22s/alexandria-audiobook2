@@ -43,6 +43,7 @@ from roxy_quote_vocabulary import (
     _PAIRED_QUOTE_CHARS,
     _QUOTED_CLAUSE_END,
     _SELF_PAIRED,
+    _SENTENCE_END,
     _SINGLE_QUOTE_MARKS,
     _SINGLE_QUOTE_OPEN_CLOSE,
     _SYSTEM_WORDS,
@@ -51,6 +52,7 @@ from roxy_quote_vocabulary import (
 from roxy_quote_marks import _is_single_quote_opener, _iter_single_quote_paragraph_ends
 from roxy_auto_quote_roles import classify_lexical_quote_regions
 from roxy_single_quote_spans import (
+    _AUTO_HINT_SPEECH_VERB,
     _follows_sentence_end,
     _get_chunk_turns,
     _get_double_quoted_ranges,
@@ -394,16 +396,25 @@ def _has_straight_closer_ahead(chunks, start, opener):
                 # A quoted term needs its own pair and a separate outer closer.
                 inner = _get_same_mark_terms_end(chunk, first.start(), end, stop_at_speech=True)
                 return inner is not None and _get_straight_term_close(chunk, inner - 1, end) is not None
-            if _PAIRED_MARK_RE.search(chunk, first.end(), end):
+            before = chunk[:first.start()].rstrip()
+            following = _PAIRED_MARK_RE.search(chunk, first.end(), end)
+            tail = chunk[first.end():following.start() if following else end].lstrip()
+            # A padded opener after a reporting lead can start with words
+            # that look like a tag when the rest of the speech is cut away.
+            if (tail.rstrip()[-1:] not in _SENTENCE_END and before.endswith((",", ":"))
+                    and _AUTO_HINT_SPEECH_VERB.search(before)):
                 return False
-            # A tag can settle a padded or number-final close. Without one,
-            # padding can also introduce a turn that continues beyond this cut.
-            tail = chunk[first.end():end].lstrip()
-            if (first.start() or tail[:1].islower()) and _is_quote_reporting_tag(tail):
+            # A complete tag before a new turn settles the earlier end,
+            # even when both turns share the same chunk.
+            if ((first.start() or tail[:1].islower()) and _is_quote_reporting_tag(tail)
+                    and (following is None or (
+                        following[0] == opener and _is_straight_opener_shaped(chunk, following.start())
+                        and _QUOTED_CLAUSE_END.search(tail)
+                        and _get_straight_term_close(chunk, following.start(), end) is not None))):
                 return True
-            if blank or index + 1 < len(chunks):
+            if following or blank or index + 1 < len(chunks):
                 return False
-            before = chunk[:first.start()].rstrip() or chunks[index - 1]
+            before = before or chunks[index - 1]
             return _QUOTED_CLAUSE_END.search(before) is not None
         if blank:
             break
