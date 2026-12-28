@@ -989,7 +989,11 @@ def _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system):
 
 def _get_checkpoint_regions(chunk, analysis, segmentation):
     if segmentation == "lexical":
+        earlier = classify_lexical_quote_regions(chunk, analysis, earlier_reading=True)["regions"]
         analysis = classify_lexical_quote_regions(chunk, analysis)
+        # A book saved before #4305 can have the narrator read what somebody told her.
+        analysis["regions"] = [region if region["type"] == old["type"] else dict(region, type=None)
+                               for region, old in zip(analysis["regions"], earlier, strict=True)]
     regions = analysis["regions"] or analysis.get("tagged_single_regions") or [
         {"type": "SPOKEN" if analysis.get("initial_depth") else "NARRATOR", "text": chunk}]
     if analysis.get("final_depth") and len(regions) == 1 and chunk[:1] in _PAIR_OPENERS:

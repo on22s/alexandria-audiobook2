@@ -6,6 +6,7 @@ import unittest
 
 from hypothesis import example, given, strategies as st
 
+from lara_auto_role_readings import _get_grounded_auto_quote_role
 import pass_quality as pq
 from quotation_style import get_book_style
 from tests import hypothesis_profile  # noqa: F401 - install the shared test profile
@@ -15,6 +16,24 @@ import three_pass_generate as tp
 
 
 MARKS = ('""', '“”')
+ALL_MARKS = (*MARKS, "‘’", "''")
+# One wording for each written context of #4289.
+WRITTEN_WORDINGS = (
+    ("He scrolled down to {the}", "Help!", "{noun}."),
+    ("His eyes fell on {the}", "Help!", "{noun}."),
+    ("{The}", "Help!", "{noun} stood out in red."),
+    ("{The}", "Help!", "{noun} was in Latin."),
+    ("{The}", "Help!", "{noun} was missing its last letter."),
+    ("{The}", "Help!", "{noun} ran along the wall."),
+    ("{The}", "Help!", "{noun} was laid down in tiles."),
+    ("{The}", "Help!", "{noun} was cut back into the stone."),
+    ("{The}", "Help!", "{noun} covered half the bus."),
+    ("He ignored {the}", "Keep out!", "{noun} when he saw the sign."),
+    ("He read the poster but ignored {the}", "To arms!", "{noun}."),
+    ("He read the message and ignored {the}", "Come home!", "{noun}."),
+    ("He saw a hoarding giving {the}", "Keep out!", "{noun}."),
+    ("He saw a sign, rusty and bent, giving {the}", "Keep out!", "{noun}."),
+)
 
 
 class QuotedExclamationTests(unittest.TestCase):
@@ -1225,3 +1244,134 @@ class QuotedExclamationTests(unittest.TestCase):
         ):
             tail = f"order, quietly{join}carefully {method}"
             self.assert_step1("Nora gave the", "Keep still!", tail, marks, spoken=spoken)
+
+    def assert_open(self, lead, body, tail, marks):
+        """Step 1 takes the model's word for the quote: speech and narration both pass."""
+        text = f"{lead} {marks[0]}{body}{marks[1]} {tail}"
+        analysis = next(pq.iter_chunk_quote_analyses([text], auto_quote_roles=self.params.auto_quote_roles))
+        speech = [{"type": "NARRATOR", "text": lead}, {"type": "SPOKEN", "text": body}, {"type": "NARRATOR", "text": tail}]
+        for rows in (speech, [{"type": "NARRATOR", "text": text}]):
+            report = tp.validate_segment_for_params(text, rows, self.params, analysis)
+            self.assertTrue(report["passed"], (text, report["findings"]))
+
+    def test_written_cries_and_orders_stay_in_narration(self):
+        # The wordings that #4289 lists. "The" touches the quote in each of them.
+        for lead, body, tail in WRITTEN_WORDINGS:
+            lead, tail = lead.format(the="the", The="The"), tail.format(noun="cry" if body == "Help!" else "warning")
+            for marks in MARKS:
+                with self.subTest(marks=marks, lead=lead, body=body, tail=tail):
+                    self.assert_reading(lead, body, tail, marks, "NARRATOR")
+
+    def test_a_describing_word_does_not_force_a_written_cry_into_a_voice(self):
+        for lead, body, tail in WRITTEN_WORDINGS:
+            tail = tail.format(noun="cry" if body == "Help!" else "warning")
+            # A word for writing can stand before the quote or elsewhere in its sentence.
+            is_written = any(word in lead + tail for word in ("poster", "message", "hoarding", "sign", "letter", "wall", "stone"))
+            for words in ("faded", "big painted", "hand-lettered", *(("last", "same old", "captain's") if is_written else ())):
+                case = lead.format(the=f"the {words}", The=f"The {words}")
+                for marks in ALL_MARKS:
+                    with self.subTest(marks=marks, lead=case, body=body, tail=tail):
+                        self.assert_open(case, body, tail, marks)
+        for determiner in ("its", "one", "another", "every", "no", "Nora's"):
+            for marks in ALL_MARKS:
+                with self.subTest(determiner=determiner, marks=marks):
+                    self.assert_open(f"He read the poster but ignored {determiner}", "To arms!", "cry.", marks)
+        self.assert_open("He read the poster but ignored the last", "To arms!", "\ncry.", "“”")
+        for lead in ("He saw a battered", "He saw a big red", "He saw the Crown"):
+            self.assert_open(lead, "Keep out!", "sign.", "“”")
+
+    @given(marks=st.sampled_from(ALL_MARKS), article=st.sampled_from(("a", "the", "that", "his", "another", "Nora's")),
+           words=st.lists(st.sampled_from(("big", "rusty", "red", "old", "small")), min_size=1, max_size=3, unique=True),
+           body=st.sampled_from(("Keep out!", "No entry.", "Stop!", "Who goes there?", "Beware, traveller!")),
+           medium=st.sampled_from(("sign", "signs", "notice", "poster", "sticker", "hoarding", "label", "headline")),
+           tail=st.sampled_from((".", " by the gate.", " and turned back.", " hung over the door.")))
+    @example(marks="“”", article="a", words=["rusty"], body="Keep out!", medium="sign", tail=" by the gate.")
+    def test_the_words_on_a_described_sign_are_not_forced_into_a_voice(self, marks, article, words, body, medium, tail):
+        self.assert_open(" ".join(["He saw", article, *words]), body, medium + tail, marks)
+
+    def test_described_speech_keeps_its_voice(self):
+        for lead, body, tail in (
+            ("She heard the loud", "Help!", "cry from the alley."),
+            ("Then came the usual", "Not again!", "chant from the back row."),
+            ("He ran at the last", "Help!", "cry."),
+            ("The last", "Help!", "cry rang out."),
+            ("The faded", "Help!", "cry echoed from the alley."),
+            ("The old sergeant barked the usual", "Halt!", "order."),
+            ("The crowd chanted", "Out!", "slogans at the gate."),
+            ("The old crier barked", "Halt!", "notices at them."),
+            ("He read the poster and ran past the gate with", "Help!", "cries."),
+            ("Since he read the poster the old men who guard us give", "Halt!", "orders."),
+            ("He gave a loud", "Halt!", "signal and ran."),
+            ("He gave a loud", "Hello!", "and sat down."),
+            ("A thundering", "Silence!", "stopped them."),
+            ("He gave the sign with a loud", "Now!", "and ran."),
+            ("The painted lady cried", "Help!", "cry after cry."),
+            ("The old painter shouted", "Stop!", "signs or no signs."),
+            ("He had painted the sign. He ran at the last", "Stop!", "order."),
+            ("He ran at the last", "Stop!", "order. The sign fell."),
+        ):
+            text = f"{lead} “{body}” {tail}"
+            analysis = next(pq.iter_chunk_quote_analyses([text], auto_quote_roles=self.params.auto_quote_roles))
+            rows = [{"type": "NARRATOR", "text": lead}, {"type": "SPOKEN", "text": body}, {"type": "NARRATOR", "text": tail}]
+            narrated = [rows[0], dict(rows[1], type="NARRATOR"), rows[2]]
+            with self.subTest(text=text):
+                self.assertTrue(tp.validate_segment_for_params(text, rows, self.params, analysis)["passed"])
+                self.assertFalse(tp.validate_segment_for_params(text, narrated, self.params, analysis)["passed"])
+
+    def test_a_described_thought_or_term_keeps_its_old_reading(self):
+        for lead, body, tail in (
+            ("The sudden", "Oh, I am doomed!", "thought crossed his mind."),
+            ("She heard a low", "Help!", "voice from the hall."),
+            ("The poster gave him a loud", "Hurrah!", "feeling."),
+            ("He read the letter to the old", "Hurrah!", "crowd."),
+            ("The girl sang", "Help", "slogans at them."),
+        ):
+            for marks in MARKS:
+                text = f"{lead} {marks[0]}{body}{marks[1]} {tail}"
+                now, before = (next(pq.iter_chunk_quote_analyses(
+                    [text], auto_quote_roles=self.params.auto_quote_roles, earlier_reading=earlier)).get("auto_quote_spans")
+                    for earlier in (False, True))
+                with self.subTest(text=text):
+                    self.assertEqual(before, now)
+
+    def test_a_book_saved_with_the_described_cry_as_speech_can_resume(self):
+        for text, body in (("His eyes fell on the faded “Help!” cry.", "Help!"),
+                           ("He saw a rusty “Keep out!” sign by the gate.", "Keep out!"),
+                           ("He saw a rusty ‘Keep out!’ sign by the gate.", "Keep out!")):
+            lead, tail = (part.strip(" “”‘’") for part in text.split(body))
+            chunks = [text, "Then he went home."]
+            for mode in ("auto", "llm", "lexical"):
+                # Only Auto drops the single marks from its rows.
+                words = f"‘{body}’" if "‘" in text and mode != "auto" else body
+                rows = [{"type": "NARRATOR", "text": lead}, {"type": "SPOKEN", "text": words}, {"type": "NARRATOR", "text": tail}]
+                params = tp.LLMGenParams(segmentation=mode)
+                for counts in (None, [3, 1]):
+                    with self.subTest(text=text, mode=mode, counts=counts):
+                        self.assertTrue(pq.is_completed_prefix_matching(
+                            [*rows, {"type": "NARRATOR", "text": chunks[1]}], chunks, 2,
+                            auto_quote_roles=tp.get_segment_auto_quote_policy(params), segment_controls=params,
+                            quote_resolutions=tp.get_step1_quote_resolutions(chunks, params),
+                            resolutions=["quote_presegmented" if mode != "llm" and "“" in text else "clean",
+                                         "quote_presegmented"], segment_chunk_counts=counts))
+
+    def test_older_auto_policies_keep_their_reading_of_a_described_sign(self):
+        policies = {value for module in PASS_QUALITY_FAMILY for name, value in vars(module).items()
+                    if name.endswith("_AUTO_QUOTE_ROLES") and isinstance(value, str)}
+        self.assertGreaterEqual(len(policies), 26)
+        for text in ("He saw a rusty “Keep out!” sign.", "His eyes fell on the faded “Help!” cry."):
+            for options in (*(dict(auto_quote_roles=policy, earlier_reading=False) for policy in sorted(policies)),
+                            dict(auto_quote_roles=True, earlier_reading=True)):
+                with self.subTest(text=text, options=options):
+                    analysis = next(pq.iter_chunk_quote_analyses([text], **options))
+                    self.assertEqual({"SPOKEN"}, {span[2] for span in analysis.get("auto_quote_spans") or ((0, 0, "SPOKEN"),)})
+        for policy in policies - {"mixed_v1"}:  # The legacy policy has a reader of its own.
+            with self.subTest(policy=policy):
+                self.assertIsNone(_get_grounded_auto_quote_role("He saw a rusty ", "Keep out!", " sign.", False, policy))
+
+    def test_a_long_description_stays_cheap(self):
+        for words in ("very " * 20_000, " " * 50_000, "old-" * 20_000, "the " * 20_000):
+            text = f"He saw a {words}“Keep out!” sign."
+            started = time.perf_counter()
+            next(pq.iter_chunk_quote_analyses([text], auto_quote_roles=self.params.auto_quote_roles))
+            with self.subTest(words=words[:5]):
+                self.assertLess(time.perf_counter() - started, 5)
