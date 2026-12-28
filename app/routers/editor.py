@@ -483,7 +483,7 @@ class TakeRestoreRequest(SelectedTakeRequest):
 
 @router.post("/api/chunks/{index}/take_restore")
 async def restore_take_snapshot(index: int, request: TakeRestoreRequest, background_tasks: BackgroundTasks):
-    from audio_generation_owner import AudioGenerationCancelled
+    from audio_generation_owner import AudioGenerationCancelled, ensure_audio_generation_book_work
     from take_restoration import capture_restore_target, restore_editor_take
     with ensure_audio_generation_claim() as claim_id:
         try:
@@ -497,6 +497,8 @@ async def restore_take_snapshot(index: int, request: TakeRestoreRequest, backgro
             state.update(start_time=time.time(), logs=[f'Checking saved take for line {index}...'],
                          status='running', error=None)
             try:
+                with ensure_audio_generation_book_work(project_manager.root_dir):
+                    expire_stale_undos()
                 restore_editor_take(project_manager, index, request, expected)
                 state['status'] = 'done'
                 state['logs'].append('Restore complete. Original saved bytes selected; displaced take retained.')
@@ -911,6 +913,26 @@ def _get_undo_take_rows():
             if receipt['book'] == book and now - receipt['created'] <= _DELETED_CHUNK_UNDO_TTL_SECONDS]
 
 
+def expire_stale_undos():
+    """Caller holds the book lock, before an edit. An undo that missed a change never works again.
+
+    Two edits can bring the lines back to what they were, and then the digest
+    alone would accept that undo (#4249). The second edit still sees the change.
+    """
+    with _deleted_chunk_receipts_lock:
+        books = [receipt['book'] for receipt in _deleted_chunk_receipts.values() if receipt.get('revision')]
+    if not books or (book := get_editor_book_identity(os.path.dirname(SCRIPT_PATH))) not in books:
+        return
+    try:
+        revision = get_snapshot_digest(project_manager.read_saved_chunk_rows())
+    except (FileNotFoundError, ValueError):  # the edit itself reports lines that are gone or damaged
+        revision = None
+    with _deleted_chunk_receipts_lock:
+        for receipt in _deleted_chunk_receipts.values():
+            if receipt['book'] == book and receipt.get('revision') != revision:
+                receipt['revision'] = None  # keep the receipt: it still owns the audio of its line
+
+
 def apply_chunk_update(index, updates, expected_book_token, expected_uid):
     with reuse_book_state(os.path.dirname(SCRIPT_PATH), timeout=0.25):
         chunks = check_chunk_identity(index, expected_book_token, expected_uid)
@@ -1047,6 +1069,7 @@ def _apply_chunk_edit(operation, *args, recover=True):
 
             with ensure_book_state(os.path.dirname(SCRIPT_PATH), timeout=0.25,
                                    recover=recover, guard=guard):
+                expire_stale_undos()
                 return operation(*args)
     except (ValueError, OSError, RecursionError) as error:
         raise_book_fault(error)

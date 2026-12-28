@@ -50,6 +50,43 @@ class EditorReviewRegressions(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual('words 1', rows[1]['text'])
                     self.assertIsNone(pm.restore_chunk(1, rows[1]))
 
+    async def test_only_the_undos_of_this_book_that_missed_a_change_expire(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            pm = ProjectManager(folder)
+            pm.save_chunks([{'id': i, 'uid': f'u{i}', 'speaker': 'A', 'text': f'words {i}', 'status': 'pending'} for i in range(3)])
+            (root / 'state.json').write_text(json.dumps({'active_book_id': 'book-a', 'book_generation': 'generation-a'}))
+            current = editor.get_snapshot_digest(pm.load_chunks())
+            book = editor.get_editor_book_identity(folder)
+            other = ['another book', *book[1:]]
+            line = {'uid': 'gone', 'audio_path': 'voicelines/gone.wav'}
+
+            def get_revisions(damage=None, books=(book, book, other)):
+                receipts = {str(i): {'created': editor.time.monotonic(), 'book': name, 'revision': revision, 'chunk': line, 'index': 0}
+                            for i, (name, revision) in enumerate(zip(books, (current, 'old', 'old'), strict=True))}
+                with patch.object(editor, '_deleted_chunk_receipts', receipts):
+                    if damage is None:
+                        editor.expire_stale_undos()
+                    else:
+                        with patch.object(pm, 'read_saved_chunk_rows', side_effect=damage):
+                            editor.expire_stale_undos()
+                    # An expired undo still protects the recording of its line.
+                    self.assertEqual([line] * books.count(book), editor._get_undo_take_rows())
+                return [receipt['revision'] for receipt in receipts.values()]
+
+            with patch_family(get_editor_family(), 'project_manager', pm), \
+                 patch_family(get_editor_family(), 'SCRIPT_PATH', str(root / 'annotated_script.json')):
+                self.assertEqual([current, None, 'old'], get_revisions())
+                for damage in (FileNotFoundError('gone'), ValueError('damaged')):
+                    self.assertEqual([None, None, 'old'], get_revisions(damage))
+                with self.assertRaises(TimeoutError):  # busy lines are no change, so the edit has to be retried
+                    get_revisions(TimeoutError('busy'))
+                # Without an undo for this book, an edit does not read the lines once more.
+                self.assertEqual([current, 'old', 'old'], get_revisions(AssertionError('read'), (other, other, other)))
+                with patch.object(editor, '_deleted_chunk_receipts', {'0': {'created': 0, 'book': book, 'revision': None}}), \
+                     patch.object(pm, 'read_saved_chunk_rows', side_effect=AssertionError('read')):
+                    editor.expire_stale_undos()
+
     async def test_undo_restores_deleted_failed_line_with_path_in_error(self):
         cases = (
             ("posix", "NARRATOR", "Reference clip /srv/made-up/voice.wav is gone.",

@@ -76,7 +76,7 @@ from alias_registry_apply import (
     save_alias_reasons,
 )
 from generation_checkpoint_shards import remove_generation_shard_checkpoint
-from config_settings import load_app_config
+from config_settings import backup_damaged_app_config, load_app_config
 from cast_list import get_cast_list_path, save_cast_list
 from json_metadata import safe_load_json
 from utils import file_lock, atomic_json_write, secure_filename
@@ -557,11 +557,23 @@ async def get_character_aliases(include_reasons: bool = False):
         return _get_visible_aliases()
 
 
+def _refuse_unreadable_aliases(error):
+    raise AppError(409, 'The saved character aliases could not be read, so nothing was changed. Restore '
+                   'character_aliases.json from a backup, or move it to another folder to start a new list.',
+                   key='error.aliases.unreadable') from error
+
+
 def _get_visible_aliases():
     # The page saves the whole map back, so an unreadable one must not look empty.
-    aliases = safe_load_json(CHARACTER_ALIASES_PATH, max_depth=SCRIPT_MAX_JSON_DEPTH, default={}, raise_on_recursion=True)
-    if not isinstance(aliases, dict):
+    try:
+        aliases = load_bounded(CHARACTER_ALIASES_PATH, max_depth=SCRIPT_MAX_JSON_DEPTH)
+        if not isinstance(aliases, dict):
+            raise ValueError('expected an object')
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as error:
+        logger.warning('Could not read the character aliases (%s)', type(error).__name__)
+        _refuse_unreadable_aliases(error)
     # Hide identity rows (NAME -> NAME) — they're inert and only clutter the editor.
     # Exact-match only, so a legitimate case-fix alias (kenji -> KENJI) stays visible.
     return {k: v for k, v in aliases.items()
@@ -591,7 +603,7 @@ async def save_character_aliases(aliases: Dict[str, str]):
         with file_lock(CHARACTER_ALIASES_PATH):
             try:
                 previous = _get_visible_aliases()
-            except (OSError, ValueError, RecursionError) as error:
+            except (AppError, RecursionError) as error:
                 logger.warning('Could not prune nickname reasons (%s)', type(error).__name__)
                 previous = None
             try:
@@ -606,6 +618,13 @@ async def save_character_aliases(aliases: Dict[str, str]):
                     save_alias_reasons(CHARACTER_ALIASES_PATH, unchanged)
                 except (OSError, ValueError, RecursionError) as error:
                     logger.warning('Could not prune nickname reasons (%s)', type(error).__name__)
+            else:
+                # The page sends the list that it read before the damage. The file may still hold other aliases.
+                try:
+                    kept = backup_damaged_app_config(CHARACTER_ALIASES_PATH)
+                except OSError as error:
+                    _refuse_unreadable_aliases(error)
+                logger.warning('Kept the unreadable character aliases in %s', os.path.basename(kept))
             atomic_json_write(cleaned, CHARACTER_ALIASES_PATH, allow_nonatomic_fallback=False)
     return {"status": "saved", "count": len(cleaned)}
 

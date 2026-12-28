@@ -1588,6 +1588,66 @@ class ChosenVoiceTests(unittest.TestCase):
                 (models / "manifest.json").write_text(rows, encoding="utf-8")
                 self.assertEqual(b"RIFF", get_adapter_asset_snapshot(saved["ref_audio"], recording=True)[1])
 
+    def test_a_join_keeps_an_adapter_voice_while_recovery_waits(self):
+        """A crash moves whole folders. Until recovery has run, the files under the saved name decide (#4235)."""
+        from adapter_publication import (CLI_PUBLICATION_JOURNAL, NAMING_PUBLICATION_JOURNAL,
+                                         get_adapter_checkpoint_generation_journal)
+        from voice_manifest import ADAPTER_ID_ALIASES_FILE, get_resolved_adapter_path
+
+        def empty_a_file(models):
+            (models / "now" / GENERATION_FILES[0]).write_bytes(b"")
+
+        states = {"complete": (lambda models: None, True), "moved away": (lambda models: (models / "now").rename(models / "held"), None),
+                  "damaged": (empty_a_file, False)}
+        for journal in ("rename", "promotion", "another checkpoint", "its own checkpoint", "a damaged list"):
+            for state, (change, expected) in states.items():
+                with self.subTest(journal=journal, state=state), tempfile.TemporaryDirectory() as folder:
+                    models = Path(folder).resolve() / "lora_models"
+                    self.save_adapter(models / "now")
+                    self.save_adapter(models / "other")
+                    (models / "manifest.json").write_text('[{"id":"now"},{"id":"other"}]', encoding="utf-8")
+                    change(models)
+                    waiting = {"rename": models / NAMING_PUBLICATION_JOURNAL, "promotion": models / CLI_PUBLICATION_JOURNAL,
+                               "another checkpoint": get_adapter_checkpoint_generation_journal(models / "other"),
+                               "its own checkpoint": get_adapter_checkpoint_generation_journal(models / "now"),
+                               "a damaged list": models / ADAPTER_ID_ALIASES_FILE}[journal]
+                    waiting.write_text("{", encoding="utf-8")
+                    path = str(models / "now")
+                    with self.assertRaises(ValueError):
+                        get_resolved_adapter_path(path)
+                    adapter = {"type": "lora", "adapter_id": "now", "adapter_path": path, "seed": 3}
+                    is_usable = partial(review._is_voice_usable, config={})
+                    if journal == "a damaged list":
+                        expected = False  # no recovery is waiting, so the voice stays refused
+                    self.assertIs(expected, is_usable(adapter))
+                    kept = expected is not False
+                    self.assertEqual("lora" if kept else "custom",
+                                     self.join({"Alice": dict(self.UNSET), "Al": adapter}, is_usable=is_usable)["Alice"]["type"])
+                    own = self.join({"Alice": adapter, "Al": dict(self.UNSET)}, is_usable=is_usable)["Alice"]
+                    self.assertEqual(path, own.get("adapter_path"))
+                    # A voice that is known to work still goes before one whose files are away.
+                    joined = self.join({"Alice": dict(self.UNSET), "Al": adapter, "Allie": self.SERENA},
+                                       {"Al": "Alice", "Allie": "Alice"}, is_usable=is_usable)["Alice"]
+                    self.assertEqual("lora" if expected else "custom", joined["type"])
+
+    def test_a_recovery_that_finishes_during_the_check_does_not_cost_a_voice(self):
+        from adapter_publication import NAMING_PUBLICATION_JOURNAL
+        import voice_manifest
+        with tempfile.TemporaryDirectory() as folder:
+            models = Path(folder).resolve() / "lora_models"
+            self.save_adapter(models / "now")
+            journal = models / NAMING_PUBLICATION_JOURNAL
+            journal.write_text("{}", encoding="utf-8")
+            resolve = voice_manifest.get_resolved_adapter_path
+
+            def finish_after_the_refusal(path):
+                try:
+                    return resolve(path)
+                finally:
+                    journal.unlink(missing_ok=True)
+            with unittest.mock.patch.object(voice_manifest, "get_resolved_adapter_path", finish_after_the_refusal):
+                self.assertTrue(review._is_voice_usable({"type": "lora", "adapter_path": str(models / "now")}, {}))
+
     def test_a_waiting_publication_keeps_a_recording_beside_the_adapters(self):
         from adapter_publication import CLI_PUBLICATION_JOURNAL, NAMING_PUBLICATION_JOURNAL
         from voice_manifest import ADAPTER_ID_ALIASES_FILE, get_adapter_asset_snapshot

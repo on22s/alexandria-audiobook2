@@ -34,7 +34,8 @@ from synthesis_render import get_synthesis_window_plan
 from take_publication import (NATIVE_TAKE_KINDS, get_legacy_v3_voice_digest, get_receipt_voice_digest,
                               validate_published_take_audio, validate_take_publication)
 from take_retention import get_retained_book_bytes, make_retained_take
-from timeline_anchors import build_uid_index, resolve_timeline_anchors
+from timeline_anchors import (TIMELINE_KEYS, build_uid_index, get_style_timeline_index, resolve_timeline_anchors,
+                              resolve_timeline_index)
 from tts import (_resolve_asset_path, get_chunk_render_voice_selection, get_chunk_seed, get_chunk_voice_inputs,
                  get_render_speaker, get_reproducible_voice_config, get_seeded_batch_voice_config,
                  get_voice_config_key, get_voice_render_identity, is_voice_config_present,
@@ -189,6 +190,51 @@ def _get_saved_layout(before, rows):
     return max(layouts, key=lambda item: item[0])[1:]
 
 
+def _get_new_places(count, matched, end):
+    """The index in the new script of every saved row. An unmatched one counts on from the row before it."""
+    places, place = [], 0
+    for index in range(count):
+        place = matched.get(index, place)
+        places.append(place)
+        place += 1
+    for index in reversed(range(count)):  # but it never passes the next row that is still there
+        end = matched.get(index, end)
+        places[index] = min(places[index], end)
+    return places
+
+
+def _get_followed_changes(voices, rows, result, matched):
+    """-> `voices` in which each voice change is still at the line where it was, also when that line loses its UID.
+
+    At an old index a change can hide another one of the same card, such as the start of a group (#4230).
+    The only change of a card can hide nothing, so its recorded index applies as before."""
+    old_index, new_index = build_uid_index(rows), build_uid_index(result)
+    places = _get_new_places(len(rows), matched, len(result))
+    followed = {}
+    for name, card in voices.items():
+        for key in TIMELINE_KEYS if isinstance(card, dict) else ():
+            points = card.get(key)
+            if not isinstance(points, list) or len(points) < 2:
+                continue
+            try:
+                ordered = sorted(((resolve_timeline_index(point, old_index), point) for point in points),
+                                 key=lambda item: item[0])
+                moved = []
+                for index, point in ordered:
+                    if index < len(rows):
+                        place = places[index]
+                        if resolve_timeline_index(point, new_index) != place and place < len(result):
+                            point = {**point, 'from_uid': result[place]['uid']}
+                        if get_style_timeline_index(point) != place:  # a line that is kept so far can still lose its UID
+                            point = {**point, 'from_index': place}
+                    moved.append(point)
+            except (AttributeError, TypeError, ValueError):  # generation reports a damaged change
+                continue
+            if moved != [point for _, point in ordered]:
+                followed[name] = {**followed.get(name, card), key: moved}
+    return {**voices, **followed}
+
+
 def get_publication_plan(manager, rows, before, after, token, new_voices, *, speaker_mapping=None,
                          stage_review_voices=None):
     """Keep entire journal-applied rows only for unique unchanged groups.
@@ -205,6 +251,7 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
     keeps its audio when it was cut before #2491 or #3768.
     For an active review, the publisher stages the voice companion against
     the proposed rows and returns the cards to check before committing it.
+    It joins the cards that `follow` returns for the saved ones.
     """
     layout, previous = _get_saved_layout(before, rows)
     review = []
@@ -221,7 +268,7 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
                 {get_key(row): (index, row) for index, row in enumerate(rows)})
                for get_key in (_key, get_joined_key)]
     result, retained = [], {}
-    matched = set()
+    matched = {}
     for index, group in enumerate(groups):
         fresh = {**group, 'id': index, 'uid': _new_chunk_uid(), 'status': 'pending', 'audio_path': None}
         fresh.pop('source_entry_indices')
@@ -237,7 +284,7 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
             continue
         if row.get('status') == 'generating' and row['speaker'] != group['speaker']:
             continue  # the render that is under way was asked for the old name, so nobody would finish this row
-        matched.add(old_index)
+        matched[old_index] = index
         if (get_recovery_digest({**_get_script_inputs(old), 'speaker': group['speaker']})
                 != get_recovery_digest(_get_script_inputs(group))
                 or any(row.get(field) != old.get(field)
@@ -264,9 +311,13 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
         result[index] = candidate
 
     # A saved change follows its line through moves. A line that could not
-    # be matched has already lost its UID, so its fallback index applies.
+    # be matched has already lost its UID, so its fallback index applies,
+    # except where a join keeps the changes of one card apart.
+    def follow(cards):
+        return _get_followed_changes(cards, rows, result, matched)
+
     if stage_review_voices is not None:
-        new_voices = stage_review_voices(result)
+        new_voices = stage_review_voices(result, follow)
     voices = manager.get_voice_config_for_update()
     old_voices = resolve_timeline_anchors(voices, rows)
     joined_cards = _get_joined_card_keys(joined, old_voices)
@@ -321,7 +372,7 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
                         continue
                 except (AttributeError, TypeError, ValueError):
                     continue  # A malformed entry is handled by its own take check.
-                new_voices = stage_review_voices(result)
+                new_voices = stage_review_voices(result, follow)
                 proposed = resolve_timeline_anchors(voices if new_voices is None else new_voices, result)
                 break
     for index, proof_is_valid in reached.items():

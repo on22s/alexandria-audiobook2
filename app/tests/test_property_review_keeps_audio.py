@@ -195,6 +195,18 @@ def get_example(cards, scope=None):
             {"Al": "Alice"}, {"Alice": dict(RYAN), "Al": dict(RYAN), "Carol": dict(SERENA), "Bob": dict(SERENA), **cards}, scope)
 
 
+@st.composite
+def get_timed_book(draw):
+    """Alice's voice changes on two or three lines. Some lines were deleted in the Editor, and the review edits others."""
+    names = draw(st.lists(st.sampled_from(("Alice", "Al", "Bob")), min_size=3, max_size=6))
+    count = 2 * len(names)  # each line has a separator behind it
+    deleted = draw(st.sets(st.integers(0, count - 1), max_size=3))
+    starts = draw(st.lists(st.sampled_from([i for i in range(count) if i not in deleted]), min_size=2, max_size=3, unique=True))
+    points = [(start, draw(st.integers(0, count)), draw(st.sampled_from(("group", "solo", "other")))) for start in starts]
+    edits = draw(st.dictionaries(st.integers(0, len(names) - 1), st.sampled_from(("edit", "remove")), max_size=2))
+    return names, deleted, points, edits
+
+
 class ReviewKeepsAudioPropertyTests(unittest.TestCase):
     engine = RecordingEngine()
 
@@ -243,6 +255,46 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
         voices = resolve_timeline_anchors(cards, rows)
         starts = [self.engine.get_requests(manager, voices, [{"speaker": name, "text": "Probe.", "uid": "probe"}])[0] for name in NAMES]
         return self.engine.get_requests(manager, voices, rows), dict(zip(NAMES, starts, strict=True))
+
+    # #4230: the group starts at Alice's first line. The other change is on Al's line, which gets a new UID.
+    @example((["Bob", "Alice", "Al", "Alice"], {0, 1}, [(2, 2, "group"), (4, 2, "solo")], {}))
+    @example((["Bob", "Alice", "Al", "Alice"], {0, 1}, [(4, 2, "solo"), (2, 2, "group")], {2: "edit"}))
+    @example((["Al", "Alice", "Al", "Alice"], {1}, [(0, 0, "group"), (4, 0, "other")], {2: "remove"}))
+    @given(get_timed_book())
+    def test_a_join_leaves_every_voice_change_at_its_line(self, book):
+        names, deleted, points, edits = book
+        before, after = [], []
+        for index, name in enumerate(names):
+            line = {"speaker": name, "text": f"The train number {index} came.", "instruct": ""}
+            pause = {"speaker": SEPARATOR, "text": f"Pause {index}.", "instruct": ""}
+            before += [line, pause]
+            text = line["text"] + " Late." * (edits.get(index) == "edit")
+            after += [{**line, "speaker": "Alice" if name == "Al" else name, "text": text}] * (edits.get(index) != "remove") + [pause]
+        cards = {"Alice": CLONE, "Al": RYAN, "Bob": SERENA, SEPARATOR: {**RYAN, "seed": 1}}
+        with tempfile.TemporaryDirectory() as folder, patch.object(os, "fsync"):
+            root = Path(folder)
+            manager, script = self.write_book(root, before, cards, None)
+            rows = manager.load_chunks()
+            cards["Alice"] = {**CLONE, "versions": {"group": {"type": "ensemble", "members": ["Al", "Bob"]}, "solo": CLONE, "other": SERENA},
+                              "version_timeline": [{"from_index": recorded, "from_uid": rows[start]["uid"], "version_id": version}
+                                                   for start, recorded, version in points]}
+            Path(manager.voice_config_path).write_text(json.dumps(cards), encoding="utf-8")
+            rows = [{**row, "id": index} for index, row in enumerate(row for row in rows if row["id"] not in deleted)]
+            manager.save_chunks(rows)
+            binding.publish_controlled_script_edit(
+                folder, script.read_bytes(), json.dumps(after).encode("utf-8"), voice_config_path=manager.voice_config_path,
+                voice_mapping={"Al": "Alice"}, remap_voice_config=review_script._remapped_voice_config)
+            saved = json.loads(Path(manager.voice_config_path).read_text(encoding="utf-8"))
+            new_rows = ProjectManager(folder).load_chunks()
+        self.assertEqual(RYAN, saved.get("Al", RYAN))
+        self.assertEqual(sorted(version for _, _, version in points),
+                         sorted(point["version_id"] for point in saved["Alice"]["version_timeline"]))
+        places = {row["uid"]: index for index, row in enumerate(new_rows) if row["status"] == "done"}
+        old_card, new_card = (resolve_timeline_anchors(voices, lines)["Alice"] for voices, lines in ((cards, rows), (saved, new_rows)))
+        for index, row in enumerate(rows):
+            if row["speaker"] == "Alice" and not edits.get(int(row["text"].split()[3])):
+                self.assertIn(row["uid"], places)
+                self.assertEqual(tts.active_version_id(old_card, index), tts.active_version_id(new_card, places[row["uid"]]))
 
     def test_a_join_with_no_previous_card_still_speaks_after_the_change(self):
         point = {"from_index": 1, "from_uid": "@1", "version_id": "old"}

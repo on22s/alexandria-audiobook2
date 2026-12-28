@@ -54,6 +54,31 @@ class EditorTakeRestorationTests(unittest.TestCase):
                 self.assertEqual(selected['audio_revision'],origin['audio_revision'])
                 self.assertEqual((root/selected['audio_path']).read_bytes(),original)
 
+    def test_a_take_that_is_made_again_and_restored_does_not_revive_an_old_undo(self):
+        for journal in (False, True):
+            with self.subTest(journal=journal), self.fixture(journal) as (args, client, state):
+                root, manager, _, request, _, _, _, displaced, _ = args
+                body = vars(request)
+                self.assertEqual(200, client.post('/api/chunks/0/take_restore', json=body).status_code)
+                self.assertEqual('done', state['audio']['status'], state['audio'])
+                before = manager.load_chunks()
+                receipt = {'created': editor.time.monotonic(), 'book': editor.get_editor_book_identity(str(root)),
+                           'revision': editor.get_snapshot_digest(before), 'chunk': {'uid': 'gone'}, 'index': 1}
+                with patch.object(editor, '_deleted_chunk_receipts', {'old': receipt}):
+                    manager.update_chunk(0, {'take': 3})
+                    source = root / 'again.wav'
+                    source.write_bytes(displaced)
+                    manager._publish_generated_chunk_audio(manager.load_chunks()[0], str(source), 'NARRATOR')
+                    current = manager.load_chunks()[0]
+                    self.assertNotEqual(before, [current])
+                    again = client.post('/api/chunks/0/take_restore', json={
+                        **body, 'expected_audio_path': current['audio_path'], 'expected_take': current['take'],
+                        'expected_audio_revision': current['audio_revision']})
+                    self.assertEqual(200, again.status_code, again.text)
+                    self.assertEqual('done', state['audio']['status'], state['audio'])
+                    self.assertEqual(before, manager.load_chunks())
+                    self.assertIsNone(receipt['revision'])
+
     def test_request_refusal_rolls_back_reservation_without_loading_engine_or_repairing_rows(self):
         with self.fixture() as (args,client,state):
             root,manager,_,request,_,_,current,displaced,_=args

@@ -32,7 +32,7 @@ import review_script
 import cliff_speaker_dedupe
 from tests.refactor_patch_helpers import patch_family
 from tests.voice_route_family import VOICE_ROUTE_MODULES
-from timeline_anchors import resolve_timeline_anchors
+from timeline_anchors import TIMELINE_KEYS, resolve_timeline_anchors
 from routers.editor import _refuse_unusable_voices
 from routers import script as script_routes
 from routers import voices as voice_routes
@@ -1095,6 +1095,115 @@ class LinkedVoiceTests(ReviewKeepsAudioCase):
                 self.assert_kept(book, rows[0], book.rows[0], "Alice")
                 self.assert_reset(rows[2], book.rows)
 
+    def test_a_change_on_a_line_that_the_join_resets_cannot_hide_a_group(self):
+        """Two lines are deleted in the Editor, and the review brings them back (#4230).
+
+        Al's line gets a new UID, so the change on it would land at its recorded index: where the group starts now."""
+        solo_style, group_style = "calm", "loud"
+        texts = ("The gate was open.", "Nobody was home.", "We should all go.", "Then we walk.",
+                 "Fine by me.", "See you there.", "Good night.", "Sleep well.")
+        cases = {  # speakers, the line of each change before the deletions, the edit that the review makes
+            "Al's own line": ("Carol Bob Alice Bob Al Carol Bob Alice", (2, 4), None),
+            "a line that the review edits": ("Carol Bob Alice Bob Carol Al Bob Alice", (2, 4), "Fine by me!"),
+            "a line that the review removes": ("Carol Bob Alice Bob Carol Al Bob Alice", (2, 4), ""),
+        }
+        for label, (speakers, starts, edit) in cases.items():
+            for target, source in (("Alice", "Al"), ("ALICE", "AL")):
+                with self.subTest(label, target=target):
+                    before = [{"speaker": name, "text": text} for name, text in zip(speakers.split(), texts, strict=True)]
+                    book = self.seed_book(before, {"Bob": SERENA, "Carol": SERENA})
+                    uids = [book.rows[index]["uid"] for index in starts]
+                    for index in (1, 0):
+                        book.manager.delete_chunk(index)
+                    rows = book.manager.load_chunks()
+                    group = {"type": "ensemble", "members": [source, "Bob"]}
+                    card = {**CLONE, "versions": {"group": group, "solo": CLONE},
+                            "version_timeline": [{"from_index": 2, "from_uid": uid, "version_id": version}
+                                                 for uid, version in zip(uids, ("group", "solo"), strict=True)],
+                            "style_timeline": [{"from_index": 2, "from_uid": uid, "character_style": style}
+                                               for uid, style in zip(uids, (group_style, solo_style), strict=True)]}
+                    cards = {target: card, source: PRESET, "Bob": SERENA, "Carol": SERENA}
+                    book.voices_path.write_bytes(encode(cards))
+
+                    after = [{**row, "speaker": "Alice" if row["speaker"] == "Al" else row["speaker"]} for row in before]
+                    if edit is not None:
+                        after[4]["text"] = edit
+                    new = self.publish_review(book, [row for row in after if row["text"]], {"Al": "Alice"})
+                    saved = json.loads(book.voices_path.read_bytes())
+                    self.assertEqual(PRESET, saved.get(source))
+                    by_text = {row["text"]: (index, row) for index, row in enumerate(new)}
+                    old_voices, new_voices = resolve_timeline_anchors(cards, rows), resolve_timeline_anchors(saved, new)
+                    for old_index, old_row in enumerate(rows):
+                        if old_row["speaker"] != "Alice":
+                            continue
+                        index, row = by_text[old_row["text"]]
+                        self.assert_kept(book, row, old_row, "Alice")
+                        old_key, old_effective, _ = get_chunk_render_voice_selection(old_voices, "Alice", old_row, old_index)
+                        key, effective, _ = get_chunk_render_voice_selection(new_voices, "Alice", row, index)
+                        self.assertEqual({**old_effective[old_key], **dict.fromkeys(TIMELINE_KEYS)},
+                                         {**effective[key], **dict.fromkeys(TIMELINE_KEYS)})
+                    key, effective, _ = get_chunk_render_voice_selection(new_voices, "Alice", *by_text[texts[2]][::-1])
+                    self.assertEqual([source, "Bob"], resolve_flat_ensemble_members(effective, effective[key]))
+                    self.assertEqual(group_style, effective[key]["character_style"])
+
+    def test_two_changes_on_lines_that_the_join_resets_stay_apart(self):
+        texts = ("The gate was open.", "Nobody was home.", "We should all go.", "Then we walk.",
+                 "Fine by me.", "See you there.", "Good night.", "Sleep well.", "It was late.")
+        speakers = "Carol Bob Al Bob Alice Bob Al Bob Alice".split()
+        before = [{"speaker": name, "text": text} for name, text in zip(speakers, texts, strict=True)]
+        book = self.seed_book(before, {"Bob": SERENA, "Carol": SERENA})
+        points = [{"from_index": 2, "from_uid": book.rows[index]["uid"], "version_id": version}
+                  for index, version in ((2, "group"), (6, "solo"))]
+        for index in (1, 0):
+            book.manager.delete_chunk(index)
+        rows = book.manager.load_chunks()
+        card = {**CLONE, "versions": {"group": {"type": "ensemble", "members": ["Al", "Bob"]}, "solo": CLONE},
+                "version_timeline": points}
+        book.voices_path.write_bytes(encode({"Alice": card, "Al": PRESET, "Bob": SERENA, "Carol": SERENA}))
+        after = [{**row, "speaker": "Alice" if row["speaker"] == "Al" else row["speaker"]} for row in before]
+        new = self.publish_review(book, after, {"Al": "Alice"})
+        saved = json.loads(book.voices_path.read_bytes())
+        self.assertEqual(PRESET, saved["Al"])
+        self.assert_kept(book, new[4], rows[2], "Alice")
+        self.assert_kept(book, new[8], rows[6], "Alice")
+        self.assertEqual([(2, "group"), (6, "solo")], [
+            (point["from_index"], point["version_id"])
+            for point in resolve_timeline_anchors(saved, new)["Alice"]["version_timeline"]])
+
+    def test_a_review_of_a_book_without_a_voice_file_is_published(self):
+        book = self.seed_book([{"speaker": "Bob", "text": "The gate was open."}, {"speaker": "Carol", "text": "Nobody was home."}], {})
+        book.voices_path.unlink()
+        after = [{"speaker": "Bob", "text": "The gate was open."}, {"speaker": "Carol", "text": "Nobody was at home."}]
+        new = self.publish_review(book, after, {})
+        self.assertEqual([row["text"] for row in after], [row["text"] for row in new])
+        self.assert_kept(book, new[0], book.rows[0], "Bob")
+        self.assertFalse(book.voices_path.exists())
+
+    def test_the_changes_of_another_character_follow_a_line_that_the_join_resets(self):
+        texts = ("The gate was open.", "Nobody was home.", "We should all go.", "Then we walk.",
+                 "Fine by me.", "See you there.", "Good night.")
+        for key, values in (("style_timeline", ({"character_style": "loud"}, {"character_style": "calm"})),
+                            ("version_timeline", ({"version_id": "loud"}, {"version_id": "calm"}))):
+            with self.subTest(key):
+                before = [{"speaker": name, "text": text} for name, text in zip("Carol Bob Carol Bob Al Bob Carol".split(), texts, strict=True)]
+                book = self.seed_book(before, {"Bob": SERENA})
+                points = [{"from_index": 2, "from_uid": book.rows[index]["uid"], **value}
+                          for index, value in zip((2, 4), values, strict=True)]
+                for index in (1, 0):
+                    book.manager.delete_chunk(index)
+                rows = book.manager.load_chunks()
+                card = {**SERENA, "versions": {"loud": {**SERENA, "instruct": "Loud."}, "calm": {**SERENA, "instruct": "Calm."}}, key: points}
+                book.voices_path.write_bytes(encode({"Alice": CLONE, "Al": PRESET, "Bob": SERENA, "Carol": card}))
+                after = [{**row, "speaker": "Alice" if row["speaker"] == "Al" else row["speaker"]} for row in before]
+                new = self.publish_review(book, after, {"Al": "Alice"})
+                self.assert_reset(new[4], rows)
+                self.assert_kept(book, new[2], rows[0], "Carol")
+                self.assert_kept(book, new[6], rows[4], "Carol")
+                saved = json.loads(book.voices_path.read_bytes())
+                self.assertEqual([{"from_index": 2, **values[0]}, {"from_index": 4, **values[1]}], [
+                    {name: value for name, value in point.items() if name != "from_uid"}
+                    for point in resolve_timeline_anchors(saved, new)["Carol"][key]])
+
     def test_a_card_linked_to_the_joined_name_takes_its_voice(self):
         cases = {"as the page saves it": {"Alice": self.LINKED},
                  "with an old voice under the link": {"Alice": {**SERENA, "alias_of": "Al"}},
@@ -1210,6 +1319,81 @@ class LinkedVoiceTests(ReviewKeepsAudioCase):
         self.assert_all_kept(book, rows)
         facts = get_editor_review_facts(rows, lambda value: str(book.root / value), book.token)
         self.assertEqual(["corroborated_content_difference"], [fact["speech"] for fact in facts if fact["speech"] != "not_checked"])
+
+
+class FollowedChangeTests(unittest.TestCase):
+    """The place of each voice change when a review joins characters (#4230)."""
+
+    ROWS = [{"uid": uid} for uid in "abcd"]
+    RESULT = [{"uid": uid} for uid in ("n0", "n1", "a", "n3", "c", "d")]
+    MATCHED = {0: 2, 2: 4, 3: 5}
+
+    def get_card(self, points, key="version_timeline", rows=ROWS, result=RESULT, matched=MATCHED):
+        voices = {"Alice": {key: points, "seed": 3}, "Bob": {"seed": 4}}
+        saved = copy.deepcopy(voices)
+        followed = publication_chunks._get_followed_changes(voices, rows, result, matched)
+        self.assertEqual(saved, voices)
+        self.assertEqual({"Alice": {"seed": 3}, "Bob": {"seed": 4}},
+                         {name: {field: value for field, value in card.items() if field != key} for name, card in followed.items()})
+        return followed["Alice"][key]
+
+    def test_a_line_without_a_match_counts_on_from_the_line_before_it(self):
+        for expected, count, matched, end in (
+            ([2, 3, 4, 5], 4, self.MATCHED, 6),
+            ([0, 1, 1, 1], 4, {0: 0, 3: 1}, 2),  # but it never passes the next line that is still there
+            ([0, 1, 1], 3, {0: 0}, 1),
+            ([0, 1, 2], 3, {}, 5),
+            ([3, 0, 1], 3, {0: 3, 1: 0}, 4),
+            ([], 0, {}, 0),
+        ):
+            with self.subTest(matched=matched, count=count):
+                self.assertEqual(expected, publication_chunks._get_new_places(count, matched, end))
+
+    def test_only_a_change_that_would_move_is_written_again(self):
+        saved, lost = {"from_index": 0, "from_uid": "a", "version_id": "x"}, {"from_index": 0, "from_uid": "b", "version_id": "y"}
+        kept, there = {**saved, "from_index": 2}, {"from_index": 3, "from_uid": "n3", "version_id": "y"}
+        self.assertEqual([kept, there], self.get_card([saved, lost]))
+        self.assertEqual([kept, there], self.get_card([lost, saved]))
+        in_place = [{"from_index": 3, "from_uid": "b"}, kept, {"from_index": "5", "from_uid": "d"}]
+        self.assertEqual(in_place, self.get_card(in_place))
+        self.assertEqual([kept, {"from_index": 4, "from_uid": "c"}], self.get_card([kept, {"from_index": 2}]))
+
+    def test_a_change_behind_the_last_line_names_no_line(self):
+        kept, lost = {"from_index": 0, "from_uid": "a"}, {"from_index": 0, "from_uid": "b"}
+        self.assertEqual([kept, {"from_index": 1, "from_uid": "b"}],
+                         self.get_card([kept, lost], rows=self.ROWS[:2], result=[{"uid": "a"}], matched={0: 0}))
+
+    def test_a_change_that_no_line_reads_and_the_only_change_stay_as_they_are(self):
+        kept, lost = {"from_index": 2, "from_uid": "a"}, {"from_index": 0, "from_uid": "b"}
+        for points in ([lost], [kept, {"from_index": 9, "from_uid": "gone"}], [{"from_index": 4}, kept]):
+            with self.subTest(points=points):
+                self.assertEqual(points, self.get_card(points))
+
+    def test_a_damaged_timeline_stays_as_it_is_and_the_other_one_follows(self):
+        points = [{"from_index": 0, "from_uid": "a"}, {"from_index": 0, "from_uid": "b"}]
+        followed = [{"from_index": 2, "from_uid": "a"}, {"from_index": 3, "from_uid": "n3"}]
+        for damaged in ([{"from_index": "x"}, *points], [*points, "text"], [None, None], 5, "text", {}):
+            for good, bad in (("style_timeline", "version_timeline"), ("version_timeline", "style_timeline")):
+                with self.subTest(damaged=damaged, bad=bad):
+                    voices = {"Alice": {good: points, bad: damaged}, "Odd": "card", "None": None}
+                    self.assertEqual({**voices, "Alice": {good: followed, bad: damaged}},
+                                     publication_chunks._get_followed_changes(voices, self.ROWS, self.RESULT, self.MATCHED))
+        both = {"Alice": dict.fromkeys(("style_timeline", "version_timeline"), points)}
+        self.assertEqual({"Alice": dict.fromkeys(("style_timeline", "version_timeline"), followed)},
+                         publication_chunks._get_followed_changes(both, self.ROWS, self.RESULT, self.MATCHED))
+
+    def test_a_change_that_follows_its_line_is_saved_when_no_card_moves(self):
+        raw = b'{"Alice": {}}'
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "voice_config.json").write_bytes(raw)
+            for joined, follow, expected in ((0, None, (raw, 0)), (0, dict, (raw, 0)),
+                                             (0, lambda cards: {**cards, "Bob": {}}, ({"Alice": {}, "Bob": {}}, 1)),
+                                             (3, lambda cards: {**cards, "Bob": {}}, ({"Alice": {}, "Bob": {}}, 3))):
+                with self.subTest(joined=joined, expected=expected):
+                    get_bytes = binding._get_voice_remap(folder, "voice_config.json", {"Al": "Alice"},
+                                                         lambda cards, mapping, joined=joined: (cards, joined), hashlib.sha256(raw).hexdigest())
+                    saved, moved = get_bytes(follow)
+                    self.assertEqual(expected, (json.loads(saved) if moved else saved, moved))
 
 
 class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
@@ -1589,6 +1773,31 @@ class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
                 else:
                     self.assert_kept(book, rows[0], book.rows[0], "Carol")
                     self.assertEqual(book.rows[anchor]["uid"], rows[anchor]["uid"])
+
+    def test_the_changes_of_another_character_do_not_decide_which_card_a_join_keeps(self):
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("Carol", "Hello."), ("Zed", "Over here."), ("Bob", "Good morning."),
+            ("Zed", "Welcome."), ("Bob", "Come in."), ("Zed", "Thank you."))]
+        for source, anchor, fallback, replace in (("Bob", 5, 0, False), ("BOB", 1, 0, False), ("BOB", 2, 0, True), ("BOB", 4, 0, True)):
+            for start in (2, 4):  # Zed's voice changes on a line of Bob, and the join resets that line
+                with self.subTest(source=source, anchor=anchor, start=start):
+                    book = self.seed_book(entries, {"CAROL": SERENA, source: PRESET, "Zed": PRESET})
+                    point = {"from_index": fallback, "from_uid": book.rows[anchor]["uid"], "version_id": "gone"}
+                    zed = {**PRESET, "style_timeline": [
+                        {"from_index": 1, "from_uid": book.rows[1]["uid"], "character_style": "calm"},
+                        {"from_index": 0, "from_uid": book.rows[start]["uid"], "character_style": "loud"}]}
+                    cards = {"CAROL": {**SERENA, "versions": {"gone": {"alias_of": "Missing"}}, "version_timeline": [point]},
+                             source: PRESET, "Zed": zed}
+                    book.voices_path.write_bytes(encode(cards))
+                    self.review_through_route(book, entries, registry={"Bob": "Carol"})
+                    rows = book.manager.load_chunks()
+                    saved = json.loads(book.voices_path.read_bytes())
+                    self.assertEqual(replace, "Carol" in saved)
+                    self.assertEqual(cards["CAROL"], saved["CAROL"])
+                    for index in (1, 3, 5):
+                        self.assert_kept(book, rows[index], book.rows[index], "Zed")
+                    for index in (2, 4):
+                        self.assert_reset(rows[index], book.rows)
 
     def test_a_link_to_an_empty_clone_cannot_silence_an_incoming_preset(self):
         entries = [{"speaker": speaker, "text": text} for speaker, text in (
