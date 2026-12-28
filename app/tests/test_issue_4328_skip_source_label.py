@@ -12,7 +12,9 @@ import generate_script as gs
 import pass_quality as pq
 from routers import script
 import three_pass_generate as tpg
+from tests.refactor_patch_helpers import patch_family
 from tests.test_recovery_validation_matrix import _Harness, _config
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 _CARRIED_OPEN = (
@@ -118,9 +120,9 @@ def _prepare_failed_chunk2(test_case, mode, source_text, *, chunk_size=600, quot
     # Suppress only the worker's marks fallback during worker() so the REAL worker
     # publishes a journal-valid segment_failed checkpoint on chunk 2. Skip, Inject,
     # and Retry then run against 100% unpatched production code.
-    with patch.object(tpg, "quote_regions_decision", side_effect=defer_chunk2), \
-            patch.object(tpg, "_get_marks_split", return_value=[]), \
-            patch.object(tpg, "_get_unasked_marks_split", return_value=[]):
+    with patch_family(THREE_PASS_FAMILY, "quote_regions_decision", side_effect=defer_chunk2), \
+            patch_family(THREE_PASS_FAMILY, "_get_marks_split", return_value=[]), \
+            patch_family(THREE_PASS_FAMILY, "_get_unasked_marks_split", return_value=[]):
         harness.worker(command, _fail_on_chunk_factory(chunk0_rows, fail_marker), policy="fail")
     checkpoint_path = Path(script.three_pass_checkpoint_path(str(harness.script_path)))
     checkpoint = json.loads(checkpoint_path.read_text(encoding="utf-8"))

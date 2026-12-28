@@ -31,6 +31,7 @@ import publication_chunks
 import review_script
 import cliff_speaker_dedupe
 from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from timeline_anchors import resolve_timeline_anchors
 from routers.editor import _refuse_unusable_voices
 from routers import script as script_routes
@@ -45,6 +46,7 @@ from tests.test_support import intercept_book_publications
 from tts import (get_chunk_render_voice_selection, get_ensemble_member_names, get_voice_alias,
                  get_voice_config_for_version, resolve_flat_ensemble_members)
 from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
@@ -1986,8 +1988,8 @@ class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
     def select_saved_voice(self, book, speaker, version):
         app = FastAPI()
         app.include_router(voice_routes.router)
-        with patch.object(voice_routes, "SCRIPT_PATH", str(book.script_path)), \
-             patch.object(voice_routes, "VOICE_CONFIG_PATH", str(book.voices_path)), \
+        with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(book.script_path)), \
+             patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(book.voices_path)), \
              TestClient(app) as client:
             response = client.post(f"/api/voices/{speaker}/versions/{version}/select")
         self.assertEqual(200, response.status_code, response.text)
