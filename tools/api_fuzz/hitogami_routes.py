@@ -532,7 +532,12 @@ def parse_changed_lines(diff_text: str) -> dict[str, set[int]]:
     changed: dict[str, set[int]] = collections.defaultdict(set)
     current = None
     old = None
-    for line in diff_text.splitlines():
+    body = 0  # lines left in this hunk: file content, which can look like a header (a binary file holds anything)
+    for line in diff_text.split("\n"):  # git ends a line only here; splitlines() also breaks at \r and \f
+        if body:
+            if not line.startswith("\\"):  # git's own "\ No newline at end of file" is not counted
+                body -= 1
+            continue
         if line.startswith("--- "):
             old = line[6:] if line.startswith("--- a/") else None
             continue
@@ -542,9 +547,12 @@ def parse_changed_lines(diff_text: str) -> dict[str, set[int]]:
             if current is None and old:
                 changed[old] = set()  # deleted file: no new-side line
             continue
-        m = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
-        if m and current:
-            start, count = int(m.group(1)), int(m.group(2) or "1")
+        m = re.match(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+        if m:
+            start, count = int(m.group(2)), int(m.group(3) or "1")
+            body = int(m.group(1) or "1") + count
+            if not current:
+                continue
             if count == 0:
                 changed[current].update({start, start + 1})
             else:
@@ -596,11 +604,16 @@ def plan_changed(routes: list[dict], changed: dict[str, set[int]]) -> tuple[list
 
 
 def git_changed_lines(repo: str, base: str, head: str) -> dict[str, set[int]]:
+    """The changed lines of every file under app/ between two commits.
+
+    --text keeps a binary file in the diff, so plan_changed still sees that it
+    changed. Its bytes need not be UTF-8, and nothing here reads them.
+    """
     diff = subprocess.run(  # nosec B603 B607 - fixed git argv, no shell
         ["git", "-C", repo, "diff", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-renames", base, head, "--", "app"],
-        check=True, capture_output=True, text=True,
+        check=True, capture_output=True,
     ).stdout
-    return parse_changed_lines(diff)
+    return parse_changed_lines(diff.decode("utf-8", errors="replace"))
 
 
 # ---------------------------------------------------------------- filter
