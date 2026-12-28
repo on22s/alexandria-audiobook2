@@ -18,6 +18,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
+from fastapi import HTTPException
 from hypothesis import example, given, strategies as st
 
 import three_pass_generate as tp
@@ -169,6 +170,31 @@ class DividedQuoteBatchTests(unittest.TestCase):
                 self.assertEqual(1, len(requests))
                 self.assertEqual(["TOM", "TOM", "NARRATOR"], speakers)
 
+    def test_generator_preceding_entries_work_across_halves_and_votes(self):
+        speakers, requests = self.attribute(
+            ROWS, cut_off=lambda texts: len(texts) > 2,
+            preceding_entries=(row for row in get_preceding_entries(ROWS, range(len(ROWS)))))
+        self.assertEqual(2, requests.count(["under the stone,", "Mara whispered."]))
+        self.assertEqual(["NARRATOR", "MARA", "MARA", "NARRATOR"], speakers)
+
+        client = ScriptedModel(None, {"under the stone,": ["TOM", "MARA", "MARA", "MARA"]})
+        with contextlib.redirect_stdout(io.StringIO()), patch("time.sleep"):
+            rows, confidences = tp.attribute_batch_voted(
+                client, "m", ROWS[2:], DividedQuoteRunTests.params, ["MARA", "TOM"],
+                votes=3, source_text=SOURCE,
+                cast=_load_orchestration_fixture_cast(("MARA", "TOM")), max_retries=1,
+                preceding_entries=(row for row in [ROWS[1], ROWS[2]]))
+        self.assertEqual(["MARA", "NARRATOR"], [row["speaker"] for row in rows])
+        self.assertEqual([1.0, 1.0], confidences)
+        self.assertEqual(4, len(client.requests))
+
+        with self.assertRaises(ValueError):
+            self.attribute(ROWS[2:], source=None, preceding_entries=[ROWS[1]])
+        with self.assertRaises(ValueError):
+            tp.attribute_batch_voted(client, "m", ROWS[2:], DividedQuoteRunTests.params, ["MARA", "TOM"],
+                                     votes=3, preceding_entries=iter([ROWS[1]]))
+        self.assertEqual(4, len(client.requests))
+
 
 class DividedQuoteEvidenceTests(unittest.TestCase):
     def get_evidence(self, previous):
@@ -206,6 +232,27 @@ class DividedQuoteEvidenceTests(unittest.TestCase):
     def test_misaligned_script_rows_are_an_error(self):
         with self.assertRaises(ValueError):
             get_attribution_tag_proofs(ROWS[2:], SOURCE, CAST, None, [ROWS[1]])
+        for source in (SOURCE, "", None):
+            for preceding in ([ROWS[1]], ROWS[:3]):
+                with self.subTest(source=source, rows=len(preceding)), self.assertRaises(ValueError):
+                    get_attribution_tag_proofs(ROWS[2:], source, CAST, None, preceding)
+
+    def test_get_preceding_entries_rejects_invalid_and_out_of_range_indices(self):
+        self.assertEqual([None, ROWS[2]], get_preceding_entries(ROWS, [0, 3]))
+        for bad_entries, bad_index in (([], 0), (ROWS, len(ROWS)), (ROWS, -1), (ROWS, -2)):
+            with self.subTest(entries_len=len(bad_entries), index=bad_index):
+                with self.assertRaises(IndexError):
+                    get_preceding_entries(bad_entries, [bad_index])
+        for bad_index in (True, False, None, "0", 0.0, 1.0):
+            with self.subTest(index=bad_index):
+                with self.assertRaises(TypeError):
+                    get_preceding_entries(ROWS, [bad_index])
+
+    def test_malformed_preceding_rows_prove_nothing_without_crashing(self):
+        for bad_previous in ("Look", ["Look"], {"type": "SPOKEN"},
+                             {"type": "SPOKEN", "text": None}, {"type": "SPOKEN", "text": 123}):
+            with self.subTest(previous=bad_previous):
+                self.assertEqual({}, self.get_evidence(bad_previous))
 
 
 class DividedQuoteRecoveryTests(unittest.TestCase):
@@ -290,9 +337,52 @@ class DividedQuoteRecoveryTests(unittest.TestCase):
                            {"segmented": ROWS, "failed": {}}, {"segmented": ROWS, "failed": {"indices": [2]}},
                            {"segmented": ROWS, "failed": {"indices": [2, 4]}},
                            {"segmented": ROWS, "failed": {"indices": [-1, 3]}},
-                           {"segmented": ROWS, "failed": {"indices": [True, 3]}}):
+                           {"segmented": ROWS, "failed": {"indices": [True, 3]}},
+                           {"segmented": ROWS, "failed": {"indices": [2, 2]}},
+                           {"segmented": ROWS, "failed": {"indices": [[2], 3]}},
+                           {"segmented": ROWS, "failed": {"indices": [2, {}]}}):
             with self.subTest(checkpoint=checkpoint):
                 self.assertIsNone(get_pass2_recovery_preceding_entries(checkpoint, frozen))
+
+    def inject_legacy(self, rows, frozen, route="inject"):
+        """Answer a failed batch saved in a checkpoint with no fingerprint."""
+        def write(tmp):
+            script_path = recovery._write_failed_attribute_run(tmp)
+            checkpoint_path = Path(tp.three_pass_checkpoint_path(script_path))
+            checkpoint = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+            self.assertNotIsInstance(checkpoint.get("fingerprint"), dict)
+            checkpoint.update(segmented=rows, named=[None] * len(rows))
+            checkpoint["failed"].update(indices=[0, 2], entries=frozen, roster=["MARA", "TOM"])
+            checkpoint_path.write_text(json.dumps(checkpoint), encoding="utf-8")
+            return script_path
+
+        response, before, after, _, _ = recovery.RecoveryTests()._inject_http(
+            [{"n": 0, "speaker": "NARRATOR"}, {"n": 1, "speaker": "MARA"}],
+            writer=write, route=route, payload={} if route == "skip" else None)
+        return response, before == after
+
+    def test_damaged_preceding_row_in_legacy_checkpoint_returns_409_not_500(self):
+        for bad_row in ("CORRUPT", ["Look"], None, {"type": "SPOKEN"}, {"type": ["SPOKEN"], "text": "Look"},
+                        {"type": "SPOKEN", "text": None}, {"type": "SPOKEN", "text": 123}):
+            rows = [narrator("“Look under the stone,” Mara whispered."), bad_row, spoken("unrelated")]
+            frozen = [narrator("x"), spoken("under the stone,")]
+            with self.subTest(bad_row=bad_row):
+                response, unchanged = self.inject_legacy(rows, frozen)
+                self.assertEqual((409, True), (response.status_code, unchanged), response.text)
+                with self.assertRaises(HTTPException) as refused:
+                    get_pass2_recovery_preceding_entries({"segmented": rows, "failed": {"indices": [0, 2]}}, frozen)
+                self.assertEqual(409, refused.exception.status_code)
+
+    def test_a_legacy_checkpoint_is_answered_only_when_it_is_undamaged(self):
+        first, last = narrator("“Look under the stone,” Mara whispered."), spoken("under the stone,")
+        for route in ("inject", "skip"):
+            with self.subTest(route=route, row="undamaged"):
+                response, unchanged = self.inject_legacy([first, spoken("Look"), last], [first, last], route)
+                self.assertEqual((200, False), (response.status_code, unchanged), response.text)
+            for bad_row in ("CORRUPT", None, {"text": "Look"}, {"type": "SPOKEN", "text": None}):
+                with self.subTest(route=route, row=bad_row):
+                    response, unchanged = self.inject_legacy([first, bad_row, last], [first, last], route)
+                    self.assertEqual((409, True), (response.status_code, unchanged), response.text)
 
 
 @st.composite

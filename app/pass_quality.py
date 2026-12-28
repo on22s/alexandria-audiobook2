@@ -707,6 +707,7 @@ __all__ = (
     "defaultdict",
     "find_adjacent_duplicate_blocks",
     "get_admitted_segment_cut",
+    "get_aligned_preceding_entries",
     "get_alignment_counts",
     "get_attribution_identity_digest",
     "get_attribution_shift_feedback_report",
@@ -1137,7 +1138,28 @@ class _AttributionTags(dict):
 
 def get_preceding_entries(entries, indices):
     """The row just before each indexed row of `entries`, or None for the first."""
-    return [entries[index - 1] if index else None for index in indices]
+    preceding = []
+    for index in indices:
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise TypeError(f"a row index must be an int, not {type(index).__name__}")
+        if not 0 <= index < len(entries):
+            raise IndexError(f"row index {index} is out of range for {len(entries)} rows")
+        preceding.append(entries[index - 1] if index else None)
+    return preceding
+
+
+def get_aligned_preceding_entries(entries, preceding_entries=None):
+    """`preceding_entries` as a list with one row for each of `entries`.
+
+    A list, because Pass 2 slices the rows for each half and rereads them for
+    each vote. Without rows, `entries` must be consecutive script rows.
+    """
+    if preceding_entries is None:
+        return get_preceding_entries(entries, range(len(entries)))
+    preceding = list(preceding_entries)
+    if len(preceding) != len(entries):
+        raise ValueError(f"{len(preceding)} preceding rows for {len(entries)} entries")
+    return preceding
 
 
 def get_attribution_tag_proofs(entries, source_text, established_names=(),
@@ -1159,6 +1181,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
     reporting-tag/name offsets. Callers that need them pass both maps to
     get_attribution_tag_evidence_projection.
     """
+    preceding_entries = get_aligned_preceding_entries(entries, preceding_entries)
     if not source_text:
         return {}, {}
     from dialogue_spans import get_source_match_positions
@@ -1428,8 +1451,6 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 return None
         return speaker
 
-    if preceding_entries is None:
-        preceding_entries = get_preceding_entries(entries, range(len(entries)))
     evidence = _AttributionTags()
     continuation_evidence = {}
     for index, (entry, previous) in enumerate(zip(entries, preceding_entries, strict=True)):
@@ -1451,9 +1472,10 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
             # Whole-book validation sees both sides of a split. A suffix
             # alone does not prove the split, even if its words are unique.
             if (start < content_start or not source_text[start - 1].isspace()
-                    or previous is None or previous.get("type") != "SPOKEN"
+                    or not isinstance(previous, dict) or previous.get("type") != "SPOKEN"
+                    or not isinstance(previous.get("text"), str)
                     or remove_silent_word_characters(source_text[content_start:start].rstrip())
-                    != remove_silent_word_characters(previous.get("text", "").strip())):
+                    != remove_silent_word_characters(previous["text"].strip())):
                 continue
         after = source_text[close:close + 160]
         if not after or (source_text[opener], after[0]) not in _TAG_QUOTE_PAIRS:

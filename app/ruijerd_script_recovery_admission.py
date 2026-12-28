@@ -1639,14 +1639,22 @@ def get_pass2_recovery_destination(checkpoint, frozen, cast=None):
 def get_pass2_recovery_preceding_entries(checkpoint, frozen):
     """The saved script row before each failed row, as the live gate read it.
 
-    None when the checkpoint does not place every failed row. The destination
-    check then decides whether that shape is a supported old checkpoint.
+    None when the checkpoint does not place every failed row once. The
+    destination check then decides whether that shape is a supported old
+    checkpoint. A checkpoint with no saved fingerprint gets here before its
+    rows are checked, so a damaged row is refused.
     """
     segmented, indices = checkpoint.get("segmented"), checkpoint["failed"].get("indices")
     if (not isinstance(segmented, list) or not isinstance(indices, list) or len(indices) != len(frozen)
-            or any(type(i) is not int or not 0 <= i < len(segmented) for i in indices)):
+            or any(type(i) is not int or not 0 <= i < len(segmented) for i in indices)
+            or len(set(indices)) != len(indices)):
         return None
-    return get_preceding_entries(segmented, indices)
+    preceding = get_preceding_entries(segmented, indices)
+    if any(index and not (isinstance(row, dict) and isinstance(row.get("type"), str)
+                          and isinstance(row.get("text"), str))
+           for index, row in zip(indices, preceding, strict=True)):
+        _refuse_recovery_evidence(field='checkpoint.segmented.preceding')
+    return preceding
 
 
 def get_pass2_recovery_evidence(checkpoint):

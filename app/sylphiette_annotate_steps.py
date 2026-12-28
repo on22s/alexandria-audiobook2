@@ -19,7 +19,7 @@ from pass_quality import (
     validate_attribution,
     get_attribution_tag_evidence,
     get_attribution_shift_feedback_report,
-    get_preceding_entries,
+    get_aligned_preceding_entries,
     validate_instruct,
     index_head_check,
     coerce_index,
@@ -497,8 +497,7 @@ def attribute_batch(client, model_name, frozen_batch, params, roster,
     known_names = set((cast or {}).get("known_names") or ())
     established_names = set(roster or ())
     aliases = (cast or {}).get("alias_to_name") or {}
-    if preceding_entries is None:
-        preceding_entries = get_preceding_entries(frozen_batch, range(len(frozen_batch)))
+    preceding_entries = get_aligned_preceding_entries(frozen_batch, preceding_entries)
     if repair_exact_shift:
         proofs, continuations = get_attribution_tag_proofs(
             frozen_batch, source_text, established_names | known_names, aliases, preceding_entries)
@@ -945,6 +944,10 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
     caller can flag contested lines - a signal greedy cannot produce.
     """
     validate_attribution_vote_settings(votes, vote_temperature)
+    if kwargs.get("preceding_entries") is not None:
+        # Every vote reads the rows again.
+        kwargs["preceding_entries"] = get_aligned_preceding_entries(
+            frozen_batch, kwargs["preceding_entries"])
     if votes == 1:
         result = attribute_batch(client, model_name, frozen_batch, params,
                                  roster, **kwargs)
