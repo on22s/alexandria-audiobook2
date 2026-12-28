@@ -1,0 +1,9 @@
+# ClickHere and ClickTo leave "Click here to ..." to each other, and ClickTo is
+# off in guides. The scope keeps this rule out of the catalog and the pages.
+extends: existence
+message: "'%s' says where to click, not what happens. Name the action in the link or button."
+level: warning
+scope: text.md
+ignorecase: true
+tokens:
+  - '(?<!-)(?:click|tap) here(?= to\b)'

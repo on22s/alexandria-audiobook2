@@ -839,8 +839,7 @@ class ReviewTests(unittest.TestCase):
         'Changes how a crash is printed': (
             'review_script.<import>: _startup_sys.excepthook', 'review_startup.install_path_free_excepthook: sys.excepthook'),
         'Tells a child process who holds the GPU lock': ('subprocess_ownership.<import>: os.environ',),
-        'Edits an XML element: one is named like the library, the others are new': (
-            'norn_readaloud_markup._apply_span_group_wrappers: copy.tail', 'norn_readaloud_markup._apply_span_group_wrappers: copy.text',
+        'Edits a new XML element': (
             'epub_readaloud._build_epub_readaloud: ET.SubElement().text',
             'norn_readaloud_navigation._prepare_fallback_toc_list: ET.SubElement().text',
             'norn_readaloud_navigation._repair_recovered_nav_links: ET.SubElement().text'),

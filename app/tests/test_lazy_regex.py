@@ -19,12 +19,17 @@ from hypothesis import given, strategies as st
 
 import aisha_dash_dialogue
 import aisha_quote_conventions
+import almanfi_script_refusals
+import atofe_redaction_patterns
 import dialogue_spans
+import language_prompt_packs
 import lazy_regex
 import linia_sentence_boundaries
 import linia_token_windows
 import luke_group_labels
 import pass_quality
+import perugius_review_parsing
+import quotation_style
 from tests import hypothesis_profile  # noqa: F401  (registers the profile)
 from tests.pass_quality_family import PASS_QUALITY_FAMILY
 
@@ -217,6 +222,11 @@ class LazyRegexTests(unittest.TestCase):
             (linia_sentence_boundaries, 60),
             (linia_token_windows, 1),
             (luke_group_labels, 35),
+            (almanfi_script_refusals, 4),
+            (atofe_redaction_patterns, 39),
+            (language_prompt_packs, 28),
+            (perugius_review_parsing, 22),
+            (quotation_style, 5),
             *((family_mod, 1) for family_mod in PASS_QUALITY_FAMILY),
         ):
             with self.subTest(module=mod.__name__):
@@ -283,6 +293,7 @@ class LazyRegexTests(unittest.TestCase):
         probe = f"""
 import importlib, json, types
 import app, aisha_dash_dialogue, aisha_quote_conventions, dialogue_spans, lazy_regex, linia_sentence_boundaries, linia_token_windows, luke_group_labels
+import almanfi_script_refusals, atofe_redaction_patterns, language_prompt_packs, perugius_review_parsing, quotation_style
 pq_family = [importlib.import_module(name) for name in {roxy_names!r}]
 
 def find_lazy(mod):
@@ -310,7 +321,7 @@ def find_lazy(mod):
 
 stats = {{}}
 pq_unique = set()
-for mod in (aisha_quote_conventions, aisha_dash_dialogue, dialogue_spans, linia_sentence_boundaries, linia_token_windows, luke_group_labels, *pq_family):
+for mod in (aisha_quote_conventions, aisha_dash_dialogue, dialogue_spans, linia_sentence_boundaries, linia_token_windows, luke_group_labels, almanfi_script_refusals, atofe_redaction_patterns, language_prompt_packs, perugius_review_parsing, quotation_style, *pq_family):
     pats = find_lazy(mod)
     if mod.__name__ in {roxy_names!r}:
         pq_unique.update(id(p) for p in pats)
@@ -340,6 +351,11 @@ print(json.dumps(stats))
             ("linia_sentence_boundaries", 60),
             ("linia_token_windows", 1),
             ("luke_group_labels", 35),
+            ("almanfi_script_refusals", 4),
+            ("atofe_redaction_patterns", 39),
+            ("language_prompt_packs", 28),
+            ("perugius_review_parsing", 22),
+            ("quotation_style", 5),
             *((family_name, 1) for family_name in roxy_names),
         ):
             with self.subTest(module=name):

@@ -4,6 +4,7 @@ import sys
 import time
 import unicodedata
 import unittest
+from decimal import Decimal
 from unittest.mock import patch
 
 from hypothesis import assume, example, given, settings, strategies as st
@@ -2829,3 +2830,849 @@ class SpeechVerificationPackFixTests(unittest.TestCase):
             'The broker waited quietly at the market yesterday.',
             'The broker [sound 1] swiftly at the market yesterday.')
         self.assertFalse(any('numeric_normalization' in d['ambiguity'] for d in non_numeric['differences']))
+
+
+class SpeechVerificationNumberAndSignTests(unittest.TestCase):
+    """#4367 trailing currency signs, #4393 number values, #4377 fractional breaks."""
+
+    LINES = ('He counted {} of them beside the old wall before leaving.',
+             'At the end of the long day the ledger said {}.')
+
+    def _assert_outcomes(self, pairs, outcome, lines=LINES):
+        for authored, heard in pairs:
+            for expected, observed in ((authored, heard), (heard, authored)):
+                for line in lines:
+                    with self.subTest(expected=expected, observed=observed, line=line):
+                        result = get_speech_comparison(line.format(expected), line.format(observed))
+                        regions = get_material_regions(result)
+                        self.assertEqual(outcome, 'material' if regions else
+                                         'review' if result['differences'] else 'clean')
+                        self.assertEqual(regions, get_corroborated_regions(result, result))
+
+    def test_4393_the_same_number_in_figures_and_words_is_no_difference(self):
+        self._assert_outcomes((
+            ('42', 'forty-two'), ('0', 'zero'), ('7', 'seven'), ('12', 'twelve'), ('80', 'eighty'),
+            ('200', 'two hundred'), ('250', 'two hundred and fifty'), ('100', 'a hundred'),
+            ('1,500', 'fifteen hundred'), ('1,500', 'one thousand five hundred'), ('1500', '1,500'),
+            ('1,500', 'one thousand, five hundred'), ('1005', 'one thousand and five'),
+            ('12,345', 'twelve thousand three hundred and forty-five'), ('5 hundred', '500'),
+            ('5 million', 'five million'), ('5,000,000', 'five million'), ('1.5 million', 'one point five million'),
+            ('1.5 million', '1,500,000'), ('2,003,004', 'two million three thousand and four'),
+            ('3.5', 'three point five'), ('1.05', 'one point oh five'), ('0.5', 'zero point five'), ('3.50', '3.5'),
+            ('21st', 'twenty-first'), ('3rd', 'third'), ('100th', 'one hundredth'), ('100th', 'hundredth'),
+            ('1,000th', 'thousandth'), ('30th', 'thirtieth'),
+            ('1984', 'nineteen eighty-four'), ('1905', 'nineteen oh five'), ('1900', 'nineteen hundred'),
+            ('2005', 'two thousand and five'), ('2024', 'twenty twenty-four'),
+            ('5:30', 'five thirty'), ('5:05', 'five oh five'), ('911', 'nine one one'), ('747', 'seven forty-seven'),
+            ('May 5', 'May fifth'), ('July 4, 1776', 'July fourth, seventeen seventy-six'),
+            ('one hundred and twenty', 'one hundred twenty'), ('20-second', 'twenty second'),
+            ('2-3', 'two-three'), ('5 dollars and 50 cents', 'five dollars and fifty cents'),
+            ('50%', 'fifty%'), ('500€', 'five hundred€'), ('21ST', 'twenty-first'),
+            ('$1.25 million', '$1,250,000'), ('2005 million', 'two thousand five million'), ('500 thousandth', '500,000th'),
+            ('1.5 million and six', '1,500,006'), ('5 thousand, two hundred and six', '5,206'),
+            ('one thousand two thousand', '1,000 2,000'), ('one thousand one thousand', '1,000 1,000'),
+            ('one thousand zero', '1,000 0'), ('twenty one-way', '20 one-way'), ('two hundred five-pound', '200 five-pound'),
+            ('one point zero', '1'), ('1.0', '1'), ('a thousand', '1,000'), ('a million', '1,000,000'),
+            ('twenty zero', '20 0'), ('twentieth one', '20th one'), ('3.1416', 'three point one four one six'),
+            ('FIVE THOUSAND AND SIX', '5,006')), 'clean')
+
+    def test_4393_a_changed_number_is_material_in_figures_and_words(self):
+        self._assert_outcomes((
+            ('42', '43'), ('42', 'forty-three'), ('15', 'fifty'), ('1984', '1948'), ('1984', 'nineteen forty-eight'),
+            ('1984', 'nineteen eighty'), ('3rd', 'fourth'), ('21st', 'twenty-second'), ('200', 'two thousand'),
+            ('five', 'five hundred'), ('1,500', '1,600'), ('1,500', 'sixteen hundred'), ('3.5', 'three point six'),
+            ('5 million', 'six million'), ('5 million', 'five billion'), ('5:30', 'six thirty'), ('5:00', '6:00'),
+            ('911', 'nine one two'), ('1001', 'one hundred one'), ('205', 'twenty-five'),
+            ('twenty-one', 'twenty-two'), ('one hundred and twenty', 'one hundred thirty'),
+            ('one hundred and twenty-one', 'one hundred twenty-two'),
+            ('May 5', 'May sixth'), ('May 5, 1984', 'May fifth, nineteen eighty-five'), ('$15', 'fifty dollars'),
+            ('42 dollars and 50 cents', '$52.50'), ('42 dollars and 50 cents', '$42.60'), ('5%', 'six percent'),
+            ('1/2', '1/3'), ('$1.25 million', '$1.35 million'), ('42.50€', '52 euros and 50 cents'),
+            ('twentieth one', '30th one')), 'material')
+
+    def test_4393_an_unproven_number_stays_at_review(self):
+        self._assert_outcomes((
+            ('007', 'seven'), ('5:00', 'five'), ("5:00", "five o'clock"), ('.45', 'forty-five'), ('0.5', '.5'),
+            ('1.000', 'one thousand'), ('1/2', 'one two'), ('1/2', 'one half'), ('3.5', 'three and a half'),
+            ('5th', 'five'), ('5%', 'five'), ('$5', 'five'), ('-5', 'five'), ('£five', '€5'),
+            ('10 5', '105'), ('24/7', 'twenty-four seven'), ('42', 'forty to'), ('#7', 'seven'),
+            ('£2.50', 'two fifty'), ('2.50', 'two fifty'), ('5 6 7', 'five six'), ('42', 'forty-two dollars'),
+            ('$5', 'five euros'), ('1,500', 'one thousand five hundred 500'), ('1,500', 'one 500'), ("1990's", '1990'),
+            ('5, and 6', '5, 6'), ('5.5', '5 0.5'), ('1005', 'ten five'), ('42', 'four two'),
+            ('1984', 'nineteen eighty-fourth'), ('100', 'first hundred'), ('100th', 'first hundred'), ('24/7', 'twenty-four, seven'),
+            ('105', 'one hundred, five'), ('5 6', 'five apples 6'), ('0', 'oh'), ('forty two', '42 two'),
+            ('a hundred', 'hundred'), ('one hundred and seven', 'hundred and seven'), ('100', 'hundred')), 'review')
+        self.assertEqual('review', get_speech_comparison('.45 was the reading on the old gauge.',
+                                                         'Forty-five was the reading on the old gauge.')['status'])
+        # Whisper writes a sound it did not take for speech in brackets.
+        for heard in ('[15]', '[16]'):
+            result = get_speech_comparison(self.LINES[0].format('fifteen'), self.LINES[0].format(heard))
+            self.assertEqual(('review', []), (result['status'], get_material_regions(result)))
+        # Only a date is read as an ordinal, and the month has to stand before the day.
+        self.assertEqual('review', get_speech_comparison('5 boats came back to the old harbour in May',
+                                                         'Fifth boats came back to the old harbour in May')['status'])
+
+    def test_4393_two_recognizers_agree_on_the_value_and_not_on_its_spelling(self):
+        for source, first, second, other in (
+                ('nineteen eighty-four', 'nineteen eighty-five', '1985', '1986'),
+                ('twenty-one', '22', 'twenty-two', 'twenty-three'),
+                ('1,500', '1,600', 'sixteen hundred', '1,700'),
+                ('5 million', '6 million', 'six million', '7 million'),
+                ('42 dollars and 50 cents', '$52.50', '52 dollars and 50 cents', '$62.50')):
+            with self.subTest(source=source):
+                results = [get_speech_comparison(self.LINES[0].format(source), self.LINES[0].format(heard))
+                           for heard in (first, second, other)]
+                agreed = get_corroborated_regions(results[0], results[1])
+                self.assertEqual(['replace'], [region['kind'] for region in agreed])
+                self.assertEqual(agreed, get_corroborated_regions(results[1], results[0]))
+                self.assertEqual([], get_corroborated_regions(results[0], results[2]))
+        result = get_speech_comparison(self.LINES[0].format('twenty-one'), self.LINES[0].format('twenty-two'))
+        self.assertEqual([dict(kind='replace', expected_from=2, expected_to=4, expected_tokens=['twenty', 'one'],
+                               observed_tokens=['22'])], get_material_regions(result))
+        self.assertEqual('number_mismatch', result['differences'][0]['internal_defect'])
+
+    def test_4393_only_the_last_number_of_a_cut_off_transcript_stays_at_review(self):
+        line = 'We carefully read the old value '
+        for heard, regions in (('25', 0), ('twenty six', 0), ('26', 0), ('26 ', 0), ('26.', 1), ('26”', 1)):
+            with self.subTest(heard=heard):
+                self.assertEqual(regions, len(get_material_regions(get_speech_comparison(line + '25', line + heard))))
+        self.assertEqual(1, len(get_material_regions(get_speech_comparison(
+            'We read the 25 old values again', 'We read the 26 old values again'))))
+        self.assertEqual([], get_speech_comparison('Chapter Five', 'Chapter 5.')['differences'])
+        self.assertEqual('review', get_speech_comparison('Chapter Five', 'Chapter 6.')['status'])
+
+    def test_4393_a_moved_number_does_not_shift_the_words_around_it(self):
+        source = 'Someone paid 5 dollars and the captain moved a crate inside.'
+        result = get_speech_comparison(source, 'Someone paid dollars and the captain moved a crate inside 5.')
+        self.assertEqual([('delete', ['5'], []), ('insert', [], ['5'])],
+                         [(b['kind'], b['expected_tokens'], b['observed_tokens']) for b in result['differences']])
+        self.assertEqual([], get_material_regions(result))
+        swapped = get_speech_comparison('He took 5 apples and then 9 pears to the old mill.',
+                                        'He took nine apples and then five pears to the old mill.')
+        self.assertEqual([['9'], ['5']], [r['observed_tokens'] for r in get_material_regions(swapped)])
+
+    def test_4393_number_blocks_keep_raw_counts_and_pronunciation_limits(self):
+        line = self.LINES[0]
+        result = get_speech_comparison(line.format('42'), line.format('forty-two'))
+        self.assertEqual((11, 12, 11, 0, 1), tuple(result[key] for key in (
+            'expected_words', 'observed_words', 'matched_words', 'unmatched_expected', 'unmatched_observed')))
+        result = get_speech_comparison(line.format('one hundred and twenty'), line.format('one hundred thirty'))
+        self.assertEqual((4, 3), (result['unmatched_expected'], result['unmatched_observed']))
+        result = get_speech_comparison(line.format('one hundred and twenty'), line.format('120'))
+        self.assertEqual((3, 0), (result['unmatched_expected'], result['unmatched_observed']))
+        for regions, material in (([(2, 3)], 0), ([(3, 4)], 1)):
+            result = get_speech_comparison(line.format('42'), line.format('43'), ambiguous_expected_regions=regions)
+            self.assertEqual(material, len(get_material_regions(result)))
+        # Words that already match are not compared again as numbers.
+        with patch('speech_verification_compare._get_number_mismatches') as compared:
+            get_speech_comparison(line.format('42'), line.format('42'))
+        compared.assert_not_called()
+        # Matching numbers do not use up the limit on reported differences.
+        many = ' '.join(f'line {i} ends.' for i in range(10, 60))
+        spoken = ' '.join(f'line {_get_spelled_number(i)} ends.' for i in range(10, 60))
+        self.assertEqual([], get_speech_comparison(many, spoken)['differences'])
+
+    def test_4393_chinese_numbers_match_by_value_inside_the_same_text(self):
+        inline = '现在有{}个人，他们在这里等你，今天，明天，后天，大家都来。'
+        spaced = '现在 有 {} 个 人 在 这里 等 你 回来。'
+        for lines, pairs, outcome in (
+                ((inline, spaced), (('二十', '20'), ('二十五', '25'), ('十五', '15'), ('一百零五', '105'), ('一百五', '150'),
+                                    ('两千', '2000'), ('一万二', '12000'), ('一亿二千万', '120000000'), ('3万', '30000'),
+                                    ('二〇二五', '2025'), ('二〇二五', '二千零二十五'), ('一万亿', '1000000000000'),
+                                    ('两萬', '2万'), ('一万零三十', '10030'), ('一千零十五', '1015'),
+                                    ('二千零十五', '2015'), ('一万零十五', '10015'), ('一万零十', '10010'),
+                                    ('一百十', '110'), ('〇〇七', '007')), 'clean'),
+                ((inline, spaced), (('二十', '二十一'), ('二十', '30'), ('一百零五', '150'), ('三万', '3000'),
+                                    ('一千零十五', '1005'), ('一百十', '200'), ('〇〇七', '8')), 'material'),
+                ((inline, spaced), (('二十', '很多'), ('〇〇七', '7'), ('05', '五')), 'review'),
+                ((spaced,), (('二十', '20%'),), 'review')):
+            self._assert_outcomes(pairs, outcome, lines)
+        cut = '现在 有 人 在 这里 等 {}'
+        self.assertEqual([], get_material_regions(get_speech_comparison(cut.format('二十'), cut.format('二十一'))))
+        for heard in ('[20]', '[30]'):
+            result = get_speech_comparison(spaced.format('二十'), spaced.format(heard))
+            self.assertEqual(('review', []), (result['status'], get_material_regions(result)))
+        cut = '现在 有 {} 个人 在 这里 等 你'
+        self.assertEqual(1, len(get_material_regions(get_speech_comparison(cut.format('二十'), cut.format('二十一')))))
+        cut = '现在，他们，在这里，等你，今天，明天，有{}个人在这里等你'
+        self.assertEqual(1, len(get_material_regions(get_speech_comparison(cut.format('二十'), cut.format('二十一')))))
+
+    CHINESE_LINE = '他们说{}，今天，明天，后天，这里，大家都会记得。'
+
+    def test_4393_chinese_estimates_are_not_numbers(self):
+        self._assert_outcomes((
+            ('等了一两天', '等了十二天'), ('等了一两天', '等了12天'), ('等一两个小时', '等十二个小时'),
+            ('等了两三天', '等了二十三天'), ('来了两三个', '来了23个'), ('他三四十岁', '他三百四十岁'),
+            ('他三四十岁', '他340岁'), ('有二三十个', '有二百三十个'), ('有七八十个', '有780个'),
+            ('他十五六岁', '他六十六岁'), ('他十七八岁', '他八十八岁'), ('他十二三岁', '他33岁'),
+            ('他二十三四岁', '他二十七岁'), ('有一两千人', '有一万二千人'), ('有一两千人', '有12000人'),
+            ('有一两百人', '有一千二百人'), ('有两三百人', '有两千三百人'), ('有三五百人', '有3500人'),
+            ('有百十个', '有二百个'), ('有一两万人', '有十二万人'), ('有二三十万人', '有二百三十万人'),
+            ('有一两百万人', '有一千二百万人'), ('三七分', '三十七分'), ('二八分', '28分'),
+            ('不管三七二十一', '不管3721'), ('来了三五个', '来了35个'), ('来了三四五个', '来了345个'),
+            ('来了一两个', '来了一二个'), ('两两结伴', '二两结伴'), ('有一两百人', '有两三百人'),
+            ('有一两千人', '有三两千人'), ('他三四十岁', '他三五十岁'), ('来了一二三个', '来了123个'),
+            ('来了七八九个', '来了789个'),
+        ), 'review', (self.CHINESE_LINE,))
+        # An estimate does not hide a changed number beside it.
+        self._assert_outcomes((('一两天花了二十块', '一两天花了三十块'), ('三四十人等了二十天', '三四十人等了12天')),
+                              'material', (self.CHINESE_LINE,))
+
+    def test_4393_the_chinese_tael_is_a_unit_and_not_a_two(self):
+        for outcome, pairs in (
+                ('clean', (('给了十两银子', '给了10两银子'), ('给了五十两银子', '给了50两银子'),
+                           ('给了三百两', '给了300两'), ('给了一百两', '给了100两'), ('给了一千两', '给了1000两'),
+                           ('给了五十兩', '给了50兩'), ('来了兩个人', '来了2个人'), ('给了一万两', '给了1万两'), ('给了二两酒', '给了2两酒'), ('给了三千两百两', '给了3200两'),
+                           ('来了两个人', '来了2个人'), ('来了两百人', '来了200人'), ('来了两亿人', '来了2亿人'),
+                           ('来了一亿零两万人', '来了100020000人'), ('买了十五千克', '买了15千克'))),
+                ('material', (('给了十两银子', '给了一两银子'), ('给了五十两银子', '给了六十两银子'),
+                              ('给了三百两', '给了200两'), ('给了一千两', '给了一百两'), ('来了两个人', '来了三个人'),
+                              ('来了两千人', '来了三千人'))),
+                ('review', (('给了十两', '给了12'), ('给了三百两', '给了320'), ('给了一百两', '给了120'),
+                            ('给了一千两', '给了1200'), ('给了五十两', '给了52')))):
+            self._assert_outcomes(pairs, outcome, (self.CHINESE_LINE,))
+
+    def test_4393_numerals_inside_chinese_words_are_not_quantities(self):
+        self._assert_outcomes((
+            ('千万不可以', '万万不可以'), ('十分感谢', '万分感谢'), ('万般无奈', '百般无奈'), ('万般无奈', '千般无奈'),
+            ('一般刁难', '百般刁难'), ('万一下雨', '一万一下雨'), ('万一下雨', '11000下雨'), ('万岁', '千岁'),
+            ('十万火急', '万分火急'), ('千万', '一千万'), ('万万', '一亿'), ('百分', '一百分'),
+            ('买了几千克', '买了几十千克'), ('四万万同胞', '4万万同胞'),
+            # These runs break the order of the units.
+            ('三千百人', '3100人'), ('三万千人', '31000人'), ('一亿万人', '100010000人'), ('一亿零万人', '100010000人'),
+            ('零五百人', '500人'), ('十二百人', '12百人'), ('一百两千人', '2100人'),
+        ), 'review', (self.CHINESE_LINE,))
+        self._assert_outcomes((('第九章', '第9章'), ('等了十分钟', '等了10分钟'), ('花了一千万', '花了10000000'), ('十万火急', '10万火急')),
+                              'clean', (self.CHINESE_LINE,))
+        self._assert_outcomes((('千万别忘了二十块', '千万别忘了三十块'), ('百分之五十', '百分之六十')),
+                              'material', (self.CHINESE_LINE,))
+
+    def test_4393_chinese_numerals_keep_their_place_values(self):
+        self._assert_outcomes([(f'来了{spelled}人', f'来了{value}人') for spelled, value in (
+            ('一千零十', 1010), ('两千零十', 2010), ('一万零十一', 10011), ('一千零十五', 1015), ('一万零一十', 10010),
+            ('一百一', 110), ('两百五', 250), ('一千零五十', 1050), ('一万零五百', 10500), ('一亿零五十万', 100500000),
+            ('一千零一', 1001), ('三千两百', 3200), ('十二万三千四百五十六', 123456), ('一万二千亿', 1200000000000),
+            ('3万5千', 35000), ('3千5百', 3500), ('5百万', 5000000), ('1亿2000万', 120000000), ('十', 10),
+            ('两万', '2万'), ('兩百', 200), ('兩萬', 20000), ('兩億', 200000000), ('三億', 300000000), ('五千萬億', '5000万亿'), ('一百〇五', 105),
+            ('一亿零三千', 100003000), ('1亿零500万', 105000000), ('一亿零两万', 100020000),
+            ('二零二六', 2026), ('一零零五', 1005), ('九一一', 911), ('九零', 90), ('零五', '05'), ('一二三零', 1230))],
+            'clean', (self.CHINESE_LINE,))
+        self._assert_outcomes([(f'来了{spelled}人', f'来了{value}人') for spelled, value in (
+            ('一千零十', 1000), ('一千零十', 1001), ('一万零十一', 10001), ('一千零十五', 1005), ('一千零一', 1100),
+            ('二零二六', 2025), ('九一一', 912), ('九零', 80), ('3万5千', 30005), ('9' * 24 + '万', '8' * 24 + '万'))],
+            'material', (self.CHINESE_LINE,))
+        # A longer run is text. Python also refuses to convert very long numbers.
+        self._assert_outcomes([(f'来了{"9" * size}万人', f'来了{"8" * size}万人') for size in (25, 5000)],
+                              'review', (self.CHINESE_LINE,))
+        # The name of the unit can be the last word that the transcript kept.
+        cut = '他们说，今天，明天，后天，这里，来了{}'
+        self.assertEqual([], get_material_regions(get_speech_comparison(cut.format('二十万'), cut.format('三十万'))))
+        first, second, other = (get_speech_comparison(self.CHINESE_LINE.format('来了二十人'), self.CHINESE_LINE.format(heard))
+                                for heard in ('来了三十人', '来了30人', '来了四十人'))
+        self.assertEqual(['他们说来了30人'], first['differences'][0]['changed_numbers'][0]['observed_tokens'])
+        self.assertEqual([1, 0], [len(get_corroborated_regions(first, result)) for result in (second, other)])
+
+    def test_4393_chinese_decimals_keep_their_point(self):
+        for outcome, pairs in (
+                ('clean', (('3.50', '3.5'), ('3.500', '3.5'), ('3.50万', '3.5万'), ('3.0', '3.00'),
+                           ('1.05万', '1.050万'), ('3.5万', '35000'))),
+                ('material', (('3.5', '3.6'), ('3.5万', '3.6万'), ('3.05', '3.5'), ('3.0', '3.5'),
+                              ('1.05万', '1.5万'), ('0.0万', '0.1万'), ('1,500', '1,50'), ('一样.50', '一样.5'))),
+                ('review', (('3.5万零一', '3.50001'), ('3.5千零一', '3.5001'), ('3.5百零一', '3.501')))):
+            self._assert_outcomes([(f'有{a}人', f'有{b}人') for a, b in pairs], outcome, (self.CHINESE_LINE,))
+
+    def test_4367_a_trailing_currency_sign_is_read_like_a_leading_one(self):
+        line = 'The clerk confirmed {} for the parcel before closing the shop.'
+
+        def compare(source, heard):
+            return get_speech_comparison(line.format(source), line.format(heard))
+
+        for amount in ('500', '1,500', '1,500.50', '5 million', '500k', '10 000'):
+            for gap in ('', ' ', '\u202f'):
+                euros = amount + gap + '€'
+                for heard in (euros, '€' + amount):
+                    self.assertEqual([], compare(euros, heard)['differences'], heard)
+                    self.assertEqual([], compare(heard, euros)['differences'], heard)
+                for heard in (amount + gap + '£', '£' + amount, amount + gap + '$'):
+                    with self.subTest(source=euros, heard=heard):
+                        result = compare(euros, heard)
+                        self.assertEqual(['currency_symbol_mismatch'], [b['internal_defect'] for b in result['differences']])
+                        self.assertEqual(1, len(get_corroborated_regions(result, compare(euros, heard))))
+                        self.assertEqual([], get_corroborated_regions(result, compare(euros, euros)))
+        for amount, heard, regions in (('500€', '500 euros', 0), ('5 million €', '5 million euros', 0),
+                                       ('500 euros', '500€', 0), ('500$', '500 dollars', 0), ('500$', 'US$500', 0),
+                                       ('500€', '500 dollars', 1), ('500€', '500 pounds', 1),
+                                       ('5 million €', '5 million dollars', 1), ('500$', '500 euros', 1)):
+            with self.subTest(source=amount, heard=heard):
+                result = compare(amount, heard)
+                leading = compare('€$'['$' in amount] + amount.strip(' €$') if amount[-1] in '€$' else amount, heard)
+                self.assertEqual(regions, len(get_material_regions(result)))
+                self.assertEqual(get_material_regions(leading), get_material_regions(result))
+                self.assertEqual(not regions, 'numeric_normalization' in result['differences'][0]['ambiguity'])
+        # The sign can be the last character of the text, or stand after the first word.
+        for source, heard in (('The clerk at the shop wrote down 500€', 'The clerk at the shop wrote down 500£'),
+                              ('Thousand€ bids arrived at the old mill before 5.',
+                               'Thousand£ bids arrived at the old mill before 5.')):
+            self.assertEqual(1, len(get_material_regions(get_speech_comparison(source, heard))))
+
+    def test_4367_a_currency_sign_belongs_to_one_amount(self):
+        line = 'The clerk confirmed {} before closing the shop.'
+        for source, heard, tokens in (
+                ('500€ 3 times', '500£ 3 times', [['£500']]),
+                ('500€ and 600€', '500£ and 600£', [['£500'], ['£600']]),
+                ('500€-600€', '500£-600£', [['£500'], ['£600']]),
+                ('500 €600', '500 £600', [['£600']]),
+                ('500 € 600', '500 £ 600', [['£600']]),
+                ('500 €-600', '500 £-600', [['£600']]),
+                ('5 10€', '5 10£', [['£10']]),
+                ('the million€', 'the million£', [['£million']]),
+                ('500€, million by million', '500£, million by million', [['£500']]),
+                ('500€600', '500£600', [['£600']]),
+                ('500 €, 600 men', '500 £, 600 men', [['£500']]),
+                ('5€ and 25 cents', '5£ and 25 cents', [['£5']])):
+            with self.subTest(source=source):
+                result = get_speech_comparison(line.format(source), line.format(heard))
+                self.assertEqual(tokens, [r['observed_tokens'] for r in get_material_regions(result)])
+        # Two recognizers that name different coins do not agree, whichever side the sign is on.
+        for amount in ('5', '5,000'):
+            source = line.format(amount + '£ and 25 pence')
+            cents, pence = (get_speech_comparison(source, line.format(f'{amount}€ and 25 {coin}')) for coin in ('cents', 'pence'))
+            self.assertEqual([], get_corroborated_regions(cents, pence))
+            self.assertEqual(1, len(get_corroborated_regions(cents, cents)))
+
+    def test_4377_prepared_breaks_cover_fractional_amounts(self):
+        from speech_verification import get_speech_expectation
+
+        line = 'The broker paid {} at the market that afternoon.'
+        for short, *names, other in (('Cdn', 'C.A.D.', 'C. A. D.', 'Canadian', 'US'), ('Aus', 'A.U.', 'Australian', 'Canadian')):
+            for amount, readings in (
+                    ('$75.50', ('75 dollars and 50 cents {}', '75 {} dollars and 50 cents')),
+                    ('$1,075.50', ('1,075 dollars and 50 cents {}', '1,075 {} dollars and 50 cents')),
+                    ('$75.00', ('75 dollars {}', '75 {} dollars'))):
+                for periods, breaks in (('.', ()), ('..', (4,))):
+                    source = line.format(f'{short}{periods} {amount}')
+                    prepared = get_speech_normalization(source)
+                    self.assertNotIn('$', prepared['text'])
+                    _, positions = get_speech_expectation(prepared['text'], source, prepared['transformations'])
+                    self.assertEqual(breaks, positions)
+                    for heard in readings:
+                        for spoken in names:
+                            with self.subTest(source=source, heard=heard, spoken=spoken):
+                                result = get_speech_comparison(prepared['text'], line.format(heard.format(spoken)),
+                                                               reading_break_positions=positions)
+                                self.assertEqual(['insert'] if breaks else [],
+                                                 [r['kind'] for r in get_corroborated_regions(result, result)])
+                        # Another country is not the name of this abbreviation.
+                        result = get_speech_comparison(prepared['text'], line.format(heard.format(other)))
+                        self.assertNotIn('numeric_normalization', result['differences'][1]['ambiguity'])
+        # A break after the amount, or far before it, is not inside the reading.
+        for positions in ((3,), (9,)):
+            result = get_speech_comparison(line.format('Cdn. 75 dollars and 50 cents'),
+                                           line.format('75 C.A.D. dollars and 50 cents'), reading_break_positions=positions)
+            self.assertEqual([], get_material_regions(result))
+        # A dollar name that is said somewhere else is not the name of this amount.
+        for source, heard, positions in (
+                (line.format('Cdn. 75 dollars'), 'The C.A.D. broker paid 75 dollars at the market that afternoon.', ()),
+                (line.format('Cdn. 75 dollars'), 'The broker paid 75 dollars at the C.A.D. market that afternoon.', (4,))):
+            with self.subTest(heard=heard):
+                result = get_speech_comparison(source, heard, reading_break_positions=positions)
+                self.assertEqual([], get_material_regions(result))
+                inserted, = (b for b in result['differences'] if b['kind'] == 'insert')
+                self.assertEqual([], inserted['ambiguity'])
+        # Cents alone record no break. The name is still part of the reading.
+        for heard in ('50 cents Canadian', '50 Canadian cents'):
+            result = get_speech_comparison(line.format('Cdn. 50 cents'), line.format(heard))
+            self.assertEqual([[], ['numeric_normalization']], [b['ambiguity'] for b in result['differences']])
+
+    def test_4367_4393_4377_score1_edge_case_regressions(self):
+        from speech_verification import get_speech_expectation
+
+        # Clock times stay distinct from plain hundreds/thousands and catch :00 changes.
+        self._assert_outcomes((
+            ('5:30', '530'), ('5:30', 'five hundred and thirty'),
+            ('12:30', '1,230'), ('12:30', 'one thousand two hundred and thirty'),
+            ('12:05', '1,205'), ('99:99', '9,999'),
+            ('5:30 million', '530,000,000'), ('5:30th', 'five hundred thirtieth'),
+            ('05:30', '5:30'), ('05:30', 'five thirty'),
+        ), 'review')
+        self._assert_outcomes((('5:30', '5:00'), ('5:05', 'five oh six')), 'material')
+        # Recognizers corroborate clock time mismatches across digit and word forms.
+        t1 = get_speech_comparison(self.LINES[0].format('5:30'), self.LINES[0].format('six thirty'))
+        t2 = get_speech_comparison(self.LINES[0].format('5:30'), self.LINES[0].format('6:30'))
+        self.assertEqual(1, len(get_corroborated_regions(t1, t2)))
+
+        # Grammar guards: repeated hundreds, "hundred and a <scale>", "oh" with scale/ordinal,
+        # non-decreasing scales, asymmetric ordinals, single-decimal currency, and large scaled precision.
+        self._assert_outcomes((
+            ('five hundred five hundred', '50,500'), ('two hundred three hundred', '20,300'),
+            ('one hundred hundred', '10,000'), ('500', 'five hundred five hundred'),
+            ('five hundred and a thousand', '501,000'), ('one hundred and a million', '101,000,000'),
+            ('oh one thousand', '1,000'), ('oh first', '01st'),
+            ('0.5 million 0.5 million', '1,000,000'), ('0.5 hundred 0.5 hundred', '100'),
+            ('1 thousand 0.0001 million 500 thousand', '501,100'),
+            ('1984th', 'nineteen eighty-four'), ('100th', 'one zero zero'), ('911th', 'nine one one'),
+            ('May 100', 'May hundredth'), ('May 2024', 'May two thousand twenty-fourth'),
+            ('May 32', 'May thirty-second'), ('May 0', 'May zeroth'),
+            ('$42.50', '$42.5'), ('42.50€', '42.5€'), ('$42.5', '42 dollars and 50 cents'),
+        ), 'review')
+        self._assert_outcomes((('200 300', 'two hundred three hundred'),), 'clean')
+        self._assert_outcomes((
+            ('10000000000000000000000000001 thousand', '10000000000000000000000000002 thousand'),
+        ), 'material')
+
+        # Lowercase verbs "may"/"march" and punctuated months never license ordinal/cardinal equivalence.
+        for authored, heard in (
+                ('She may second the motion at the next council meeting.',
+                 'She may 2 the motion at the next council meeting.'),
+                ('He may first check the lock before opening the old gate.',
+                 'He may 1 check the lock before opening the old gate.'),
+                ('The soldiers will march 2 miles before sunset.',
+                 'The soldiers will march second miles before sunset.'),
+                ('He arrived in May. 5 men waited outside the gate.',
+                 'He arrived in May. Fifth men waited outside the gate.'),
+                ('In May 500 soldiers crossed the bridge before dawn.',
+                 'In May five hundredth soldiers crossed the bridge before dawn.')):
+            with self.subTest(authored=authored):
+                self.assertEqual('review', get_speech_comparison(authored, heard)['status'])
+
+        # Parenthesized trailing currency signs catch symbol swaps like leading signs.
+        for authored, heard in (('(500€)', '(500£)'), ('(-500€)', '(-500£)')):
+            with self.subTest(authored=authored):
+                res = get_speech_comparison(
+                    f'The broker paid {authored} at the market yesterday.',
+                    f'The broker paid {heard} at the market yesterday.')
+                self.assertEqual(['currency_symbol_mismatch'], [b['internal_defect'] for b in res['differences']])
+                self.assertEqual(1, len(get_corroborated_regions(res, res)))
+
+        # Fractional prepared money: same-spelling prefixes (U.S., US, CAD), transcript breaks, and wrong country.
+        line = 'The broker paid {} at the market that afternoon.'
+        for src_amt, heard_amt, material in (
+                ('U.S.. $75.50', '75 U.S. dollars and 50 cents', True),
+                ('U.S. $75.50', '75 U.S. dollars and 50 cents', False),
+                ('US.. $75.50', '75 US dollars and 50 cents', True),
+                ('US. $75.50', '75 US dollars and 50 cents', False),
+                ('CAD.. $75.50', '75 CAD dollars and 50 cents', True),
+                ('CAD. $75.50', '75 CAD dollars and 50 cents', False),
+                ('Cdn. $75.50', '75 dollars and 50 cents. Canadian', True),
+                ('Cdn. $75.50', '75 dollars and 50 cents! C.A.D.', True),
+                ('Cdn. $75.50', '75. Canadian dollars and 50 cents', True),
+                ('Cdn. $75.50', '75 Canadian. dollars and 50 cents', True),
+                ('Cdn. $75.50', '75 dollars and 50 cents C.A.D..', True),
+                ('Cdn. $75.50', '75 dollars and 50 cents C.\u00a0A.\u00a0D.', False),
+                ('Cdn. $75.50', '75 U.S. dollars and 50 cents', True),
+                ('Cdn. $75.50', '75 dollars and 50 cents U.S.', True)):
+            with self.subTest(src_amt=src_amt, heard_amt=heard_amt):
+                src = line.format(src_amt)
+                prep = get_speech_normalization(src)
+                _, pos = get_speech_expectation(prep['text'], src, prep['transformations'])
+                res = get_speech_comparison(prep['text'], line.format(heard_amt), reading_break_positions=pos)
+                self.assertEqual(material, bool(get_corroborated_regions(res, res)))
+
+
+    def test_4393_times_dates_and_long_numbers_keep_their_limits(self):
+        self._assert_outcomes((
+            ('09', 'oh nine'), ('5:09', 'five oh nine'), ('100.5', 'one hundred point five'),
+            ('25:30', 'twenty-five thirty'), ('five thousand 5:30', 'five thousand five thirty'),
+            ('May 1', 'May first'), ('May 31', 'May thirty-first'), ('MAY 5', 'MAY fifth'),
+            ('May 5 1984', 'May fifth 1984'), ('May\u00a05', 'May fifth'), ('5 million five', '5,000,005'),
+            ('123456789012345 trillion and five', '123456789012345 trillion 5'),
+        ), 'clean')
+        self._assert_outcomes((
+            ('oh first', 'oh one'), ('oh ten', '010'), ('oh zero', '00'), ('2005', 'two thousand oh five'),
+            ('5 thousand 2000', '7000'), ('5 thousand 1000', '6000'), ('5:30', 'five thirtieth'),
+            ('5:30', 'five point five thirty'), ('5:30', 'five six'), ('5:30', 'five thirty twelve'),
+            ('5:30-6:30', '5:30'), ('5:30 45', '5:30 46'), ('Room 5', 'Room fifth'), ('May 5 6', 'May 5 sixth'),
+            ('May 5.5', 'May 5.5th'), ('May 5, 6', 'May 5, sixth'), ('1:100', '1100'), ('3:2', '3:02'),
+        ), 'review')
+        self._assert_outcomes((
+            ('25:30', '6:30'), ('5:30', '6 30'), ('5:30-6:30', '5:30-7:30'), ('10:500', '11:500'),
+            ('1:100', '2:200'),
+            # Rounding must not hide the last figure of a long number.
+            ('12345678901234567 trillion and five', '12345678901234567 trillion 6'),
+            ('123456789012345 trillion 0.2511', '123456789012345 trillion 0.2512'),
+        ), 'material')
+        for authored, heard in (('5 men arrived in the old town in May', '5th men arrived in the old town in May'),
+                                ('They all came back in May\n5 men stayed behind.',
+                                 'They all came back in May\n5th men stayed behind.')):
+            self.assertEqual('review', get_speech_comparison(authored, heard)['status'], authored)
+
+    def test_4367_a_wrapped_trailing_sign_can_follow_a_group_or_a_space(self):
+        line = 'The broker paid {} at the market yesterday.'
+        for authored, heard in (('(1,500€)', '(1,500£)'), ('(500 €)', '(500 £)'), ('(12.50€)', '(12.50£)')):
+            result = get_speech_comparison(line.format(authored), line.format(heard))
+            self.assertEqual(1, len(get_corroborated_regions(result, result)), authored)
+            self.assertEqual([], get_speech_comparison(line.format(authored), line.format(authored))['differences'])
+
+    def test_4377_a_dollar_name_inside_a_fractional_amount_needs_its_code_and_no_break(self):
+        from speech_verification import get_speech_expectation
+
+        def is_material(source, heard):
+            prepared = get_speech_normalization(source)
+            _, positions = get_speech_expectation(prepared['text'], source, prepared['transformations'])
+            result = get_speech_comparison(prepared['text'], heard, reading_break_positions=positions)
+            return bool(get_corroborated_regions(result, result))
+
+        line = 'The broker paid {} the market that afternoon.'
+        for source, heard, material in (
+                # Another country is a change. A lowercase "us" can be the pronoun, and "A" is an article.
+                ('Cdn. $75.50 at', '75 US dollars and 50 cents at', True),
+                ('Cdn. $75.50 at', '75 u.s. dollars and 50 cents at', True),
+                ('Cdn. $75.50 at', '75 United States dollars and 50 cents at', True),
+                ('Cdn. $75.50 at', '75 us dollars and 50 cents at', False),
+                ('Cdn. $75.50 at', '75 old dollars and 50 cents at', False),
+                ('A $75.50 fee at', '75 Australian dollars and 50 cents fee at', True),
+                ('A. $75.50 at', '75 Australian dollars and 50 cents at', False),
+                ('Cdn. $75.50 at', '75 C.  A.\u00a0D. dollars and 50 cents at', False),
+                ('A.U.D. $75.50 at', '75 C.  A. D. dollars and 50 cents at', True),
+                ('A.U.D. $75.50 at', '75 C.\u00a0A.\u00a0D. dollars and 50 cents at', True),
+                # A code or a letter in front of the amount is still a word that can be repeated.
+                ('CAD $75.50 at', 'CAD 75 dollars and 50 cents at', False),
+                ('CAD $75.50 at', 'CAD 75 CAD dollars and 50 cents at', True),
+                ('C $75.50 at', 'C.A.D. C.A.D. 75 dollars and 50 cents at', True),
+                # A sound note is no break, but a stop beside it is.
+                ('Cdn. $75.50 at', '75 [laughs] Canadian dollars and 50 cents at', False),
+                ('Cdn. $75.50 at', '75 Canadian [laughs] dollars and 50 cents at', False),
+                ('Cdn. $75.50 at', '75 [laughs]. Canadian dollars and 50 cents at', True),
+                ('Cdn. $75.50 at', '75. [laughs] Canadian dollars and 50 cents at', True),
+                ('Cdn. $75.50 at', '75 Canadian [laughs]. dollars and 50 cents at', True),
+                ('Cdn. $75.50 at', '75 Canadian.. dollars and 50 cents at', True),
+                # After the whole amount, the next clause can start with its own punctuation.
+                ('Cdn. $75.50, at', '75 dollars and 50 cents Canadian, at', False),
+                ('Cdn. $75.50. At', '75 dollars and 50 cents Canadian. At', False),
+                # A comma where the author wrote a break puts the name in the next clause.
+                ('Cdn. $75.50 at', '75 dollars and 50 cents, Canadian at', False),
+                ('Cdn. $75.50. At', '75 dollars and 50 cents, Canadian at', True),
+                ('Cdn. $75.50 [pause]. At', '75 dollars and 50 cents, Canadian [pause] at', True)):
+            with self.subTest(source=source, heard=heard):
+                self.assertEqual(material, is_material(line.format(source), line.format(heard)))
+        for source, heard in (
+                ('At the busy market the broker paid Cdn. $75.50.', 'At the busy market the broker paid 75 Canadian'),
+                ('At the busy market the broker paid Cdn. $75.50.',
+                 'At the busy market the broker paid 75 Canadian (dollars and 50 cents)'),
+                ('At the busy market the broker paid Cdn. $75.50.',
+                 'At the busy market the broker paid 75 dollars and 50 cents, Canadian.'),
+                ('Bring everyone in the market hall $75.50.',
+                 'Canadian bring everyone in the market hall 75 dollars and 50 cents.')):
+            with self.subTest(source=source, heard=heard):
+                self.assertFalse(is_material(source, heard))
+        # A code that is only the end of a longer word is no code.
+        text = line.format("l'AUD 75 dollars and 50 cents at")
+        self.assertEqual([], get_speech_comparison(text, text)['differences'])
+        # A recorded break counts between the code and the name, and not after the name.
+        text, heard = (line.format(text) for text in ('Cdn. 75 dollars and 50 cents at', '75 dollars and 50 cents{} Canadian at'))
+        for comma, positions, material in (('', (5,), True), ('', (9,), False), (',', (9,), True), (',', (10,), False)):
+            result = get_speech_comparison(text, heard.format(comma), reading_break_positions=positions)
+            self.assertEqual(material, bool(get_material_regions(result)), (comma, positions))
+
+    def test_4367_4393_4377_score2_regressions(self):
+        # Chinese metric kilo-prefix units (千克, 千米, 千瓦) stay consistent across single- and multi-digit values.
+        for outcome, pairs in (
+                ('clean', (('十五千克', '15千克'), ('十五千克', '15000克'), ('十千克', '10000克'),
+                           ('二十千瓦', '20000瓦'), ('一千克', '1千克'), ('一千克', '1000克'),
+                           ('三千米', '3千米'), ('三千米', '3000米'), ('一百千克', '100000克'),
+                           ('一千千克', '1000000克'), ('1.5千克', '1.50千克'), ('1.5千克', '1500克'),
+                           ('三千五百米', '3.5千米'), ('一万千克', '10000千克'), ('0千克', '零千克'))),
+                ('material', (('十千克', '一千克'), ('二十千克', '2千克'), ('十五千克', '15克'),
+                              ('三千米', '3000千米'), ('二十千瓦', '2千瓦'), ('二千克', '20千克'),
+                              ('10千克', '1千克'), ('20千克', '2千克'), ('30千米', '3千米'),
+                              ('1.5千克', '1.6千克'))),
+                ('review', (('一亿0万人', '100010000人'), ('一亿0万人', '100000000人'),
+                            ('1亿0000万人', '100010000人'), ('一亿零0万人', '100010000人'),
+                            ('一两千克', '12千克'), ('十五千人', '15千人')))):
+            self._assert_outcomes(pairs, outcome, (self.CHINESE_LINE,))
+
+        # Chinese decimals preceded by CJK text normalize trailing zeros before punctuation and spaces.
+        for authored, heard in (
+                ('他们说3.50，今天，明天，后天，这里，大家都会记得。', '他们说3.5，今天，明天，后天，这里，大家都会记得。'),
+                ('今天花了3.50，明天，后天，这里，大家都会记得。', '今天花了3.5，明天，后天，这里，大家都会记得。'),
+                ('他说3.50。', '他说3.5。'),
+                ('他说3.50.', '他说3.5.'),
+                ('他们说3.50 万，今天，明天，后天，这里，大家都会记得。', '他们说3.5 万，今天，明天，后天，这里，大家都会记得。'),
+                ('他们说3.50 小时，今天，明天，后天，这里，大家都会记得。', '他们说3.5 小时，今天，明天，后天，这里，大家都会记得。'),
+                ('他们说3.0，今天，明天，后天，这里，大家都会记得。', '他们说3.00，今天，明天，后天，这里，大家都会记得。')):
+            with self.subTest(authored=authored):
+                self.assertEqual([], get_speech_comparison(authored, heard)['differences'])
+        for authored, heard in (
+                ('他们说3.05，今天，明天，后天，这里，大家都会记得。', '他们说3.5，今天，明天，后天，这里，大家都会记得。'),
+                ('他们说3.50，今天，明天，后天，这里，大家都会记得。', '他们说3，今天，明天，后天，这里，大家都会记得。')):
+            with self.subTest(authored=authored):
+                self.assertEqual(1, len(get_material_regions(get_speech_comparison(authored, heard))))
+
+        # Prepared-money prefix masking never hides repeated phrases ending in cop/cup/cad/MXN on transcripts.
+        for authored, heard in (
+                ('The tall cop handed him 75 dollars and 50 cents yesterday.',
+                 'The tall cop handed him the tall cop 75 dollars and 50 cents yesterday.'),
+                ('The old cup cost him 75 dollars and 50 cents yesterday.',
+                 'The old cup cost him the old cup 75 dollars and 50 cents yesterday.'),
+                ('The new cad paid him 75 dollars and 50 cents yesterday.',
+                 'The new cad paid him the new cad 75 dollars and 50 cents yesterday.'),
+                ('The clerk wrote CAD before 75 dollars and 50 cents yesterday.',
+                 'The clerk wrote CAD before the clerk CAD 75 dollars and 50 cents yesterday.'),
+                ('The clerk wrote MXN before 75 dollars and 50 cents yesterday.',
+                 'The clerk wrote MXN before the clerk MXN 75 dollars and 50 cents yesterday.')):
+            with self.subTest(authored=authored):
+                res = get_speech_comparison(authored, heard)
+                self.assertEqual(['repeated_phrase'], [b.get('internal_defect') for b in res['differences']])
+                self.assertEqual(1, len(get_corroborated_regions(res, res)))
+
+        # Distinct multi-time range mismatches must not corroborate across stripped colons,
+        # and extra leading zeros in spoken clock pairs stay at review like "05:30" vs "5:30".
+        r1 = get_speech_comparison(
+            'The train runs 11:20-5:30 beside the old wall yesterday.',
+            'The train runs 11:20-5:31 beside the old wall yesterday.')
+        r2 = get_speech_comparison(
+            'The train runs 11:20-5:30 beside the old wall yesterday.',
+            'The train runs 1:12-05:31 beside the old wall yesterday.')
+        self.assertEqual(0, len(get_corroborated_regions(r1, r2)))
+        self._assert_outcomes((('5:30', '005 30'),), 'review')
+
+    def test_4393_chinese_decimals_are_whole_numbers_beside_any_text(self):
+        for before in ('价格 ', '他说，', '', '他给了$', '有-', '有1,'):
+            lines = (before + '{}，今天，明天，后天，这里，大家都会记得。',)
+            self._assert_outcomes((('300.50元', '300.5元'), ('300.50万元', '300.5万元'), ('100.50千克', '100.5千克')),
+                                  'clean', lines)
+            self._assert_outcomes((('300.50元', '300.6元'), ('300.05元', '300.5元')), 'material', lines)
+        self._assert_outcomes((('3.50和4.50米', '3.5和4.5米'), ('3.50-4.50米', '3.5-4.5米')),
+                              'clean', (self.CHINESE_LINE,))
+
+    def test_4393_chinese_decimals_take_every_large_unit(self):
+        self._assert_outcomes((
+            ('3.5百万人', '3500000人'), ('3.50百人', '350人'), ('3.5千人', '3500人'), ('2.5千万人', '25000000人'),
+            ('3.5万亿元', '3500000000000元'), ('3.5萬億元', '3.50萬億元'), ('3.5億元', '350000000元'),
+            ('1.5万千瓦', '15000千瓦'), ('1.5亿千米', '150000000千米'),
+            ('150千字', '一百五十千字'), ('十五千字节', '15千字节'), ('十千牛', '10千牛'), ('38千元', '38000元'),
+            ('03.5万人', '03.50万人'), ('007千克', '〇〇七千克'), ('0千克', '0克'),
+        ), 'clean', (self.CHINESE_LINE,))
+        self._assert_outcomes((
+            ('3.5百万人', '3.6百万人'), ('3.5万亿元', '3.6万亿元'), ('3.5万亿元', '3.5亿元'), ('1.5万千瓦', '1.6万千瓦'),
+            ('3.5千人', '3.6千人'), ('3.5百人', '3.5千人'), ('38千元', '380千元'),
+        ), 'material', (self.CHINESE_LINE,))
+        self._assert_outcomes((
+            ('03.5万人', '3.5万人'), ('007千克', '7千克'), ('00千克', '0千克'), ('3.5万五人', '3.50005人'), ('3.5亿万人', '3.5万亿人'),
+            ('3.5千零一人', '4.5千零一人'), ('3.5千零一人', '3.6千零一人'),
+        ), 'review', (self.CHINESE_LINE,))
+        for unit in '克米瓦伏安赫焦卡升帕欧吨牛字元':
+            self._assert_outcomes(((f'十五千{unit}', f'15000{unit}'),), 'clean', (self.CHINESE_LINE,))
+            self._assert_outcomes(((f'十五千{unit}', f'15{unit}'),), 'material', (self.CHINESE_LINE,))
+
+    def test_4393_dotted_dates_and_versions_are_not_decimals(self):
+        self._assert_outcomes((
+            ('12.10.1999', '12.1.1999'), ('3.10.2', '3.1.2'), ('192.168.10.7', '192.168.1.7'), ('3.1.10', '3.1.1'),
+            ('12.10.1999', '13.11.1998'), ('2.10.5 million', '2.1.5 million'), ('3.10.2nd', '3.1.2nd'),
+        ), 'material')
+        self._assert_outcomes((('3.50', '3.5'), ('3.5.', '3.50.')), 'clean')
+        for authored, heard in (('第3天是2025.10.12', '第三天是2025.1.12'), ('在2025.1.10号', '在2025.1.1号'),
+                                ('是2025.1.10', '是2025.1.1')):
+            self._assert_outcomes(((authored, heard),), 'material', (self.CHINESE_LINE,))
+        self._assert_outcomes((('第3天是2025.10.12', '第三天是2025.10.12'),), 'clean', (self.CHINESE_LINE,))
+
+    def test_4393_very_long_figures_never_stop_the_comparison(self):
+        # Python refuses to turn more than 4,300 digits into an integer.
+        for authored, heard, outcome in (
+                ('5:30', '1' * 5000 + ' 30', 'material'), ('5:30', '0' * 5000 + '5 30', 'review')):
+            self._assert_outcomes(((authored, heard),), outcome, self.LINES[:1])
+        self._assert_outcomes((
+            ('九' * 5000 + '千克', '8千克'), ('1' * 25 + '人', '1' * 24 + '2人'),
+            ('0' + '1' * 23 + '千克', '0' + '1' * 22 + '2千克'),
+        ), 'material', (self.CHINESE_LINE,))
+        # A decimal has at most 24 figures, and so has a number before 千克.
+        self._assert_outcomes((
+            ('1' * 22 + '.50人', '1' * 22 + '.5人'), ('1' * 23 + '.5万人', '1' * 23 + '5000人'),
+            ('1.' + '1' * 22 + '0人', '1.' + '1' * 22 + '人'),
+        ), 'clean', (self.CHINESE_LINE,))
+        self._assert_outcomes((
+            ('1' * 23 + '.50人', '1' * 23 + '.5人'), ('1' * 25 + '千克', '1' * 24 + '2千克'),
+        ), 'review', (self.CHINESE_LINE,))
+
+    def test_4393_a_tilde_between_figures_is_a_range(self):
+        self._assert_outcomes((
+            ('3.50～4.50', '3.5～4.5'), ('3.50~4.50', '3.5~4.5'), ('3.50～4.50元', '3.5～4.5元'), ('3.5～4', '3.50～4'),
+            ('3.50～4.50', '3.500～4.500'), ('3.50～4.50', '3.5~4.5'), ('3.50～4.50', '3.5-4.5'),
+            ('10～20人', '10-20人'), ('10～～20人', '10~20人'), ('３～５天', '３-５天'),
+        ), 'clean', (self.CHINESE_LINE,))
+        self._assert_outcomes((('3.50～4.50', '3.50～5.50'), ('10～20人', '10～30人')), 'material', (self.CHINESE_LINE,))
+        self._assert_outcomes((('10～20', '1020'), ('3～5天', '35天')), 'review', (self.CHINESE_LINE,))
+        self._assert_outcomes((('10~20', '10-20'), ('$10~20', '$10-20'), ('5:30~6:30', '5:30-6:30')), 'clean')
+        self._assert_outcomes((('10~20', '10~30'), ('5:30~6:30', '5:30~7:30')), 'material')
+        self._assert_outcomes((('10~20', '1020'), ('$10~20', '$1020')), 'review')
+
+    def test_4393_a_tilde_beside_a_word_still_draws_it_out(self):
+        for drawn, plain in (('Oh~', 'Oh'), ('No～～ wait~', 'No wait'), ('嗯～好', '嗯好'), ('嗯～', '嗯'), ('さあ～～行こう', 'さあ行こう'),
+                             ('room 5~', 'room 5'), ('5～ men', '5 men'), ('3～个', '3个'), ('a~5', 'a5'), ('~5', '5')):
+            self.assertEqual(comparison_module.get_comparison_tokens(plain), comparison_module.get_comparison_tokens(drawn))
+        self._assert_outcomes((('oh~ five', 'oh five'), ('five~', 'five')), 'clean')
+
+    def test_4393_two_changed_times_keep_their_colons(self):
+        for heard in ('11:20 5:31', '10:20 6:31'):
+            regions = get_material_regions(get_speech_comparison(
+                self.LINES[0].format('11:20 5:30'), self.LINES[0].format(heard)))
+            self.assertEqual([[heard]], [region['observed_tokens'] for region in regions])
+
+    def test_4393_number_helpers_refuse_what_the_caller_never_sends(self):
+        number = comparison_module._Number
+        self.assertEqual(['5:30'], comparison_module._get_clock_times(
+            [number(0, 1, '5', False, True), number(1, 2, '30', False, True)]))
+        for hour, minute in (('5', '.5'), ('.5', '30')):
+            self.assertEqual([], comparison_module._get_clock_times(
+                [number(0, 1, hour, False, True), number(1, 2, minute, False, True)]))
+        for text, value in (('1亿0万', 10**8), ('0万', 0), ('0十5', 15), ('十', 10), ('百', 100), ('1千0十', 1010)):
+            self.assertEqual(value, comparison_module._get_chinese_value(text), text)
+        side = self._get_side('他们说3.50，今天')
+        with patch.object(comparison_module, '_get_chinese_text', side_effect=AssertionError):
+            for bounds in ((1, 1, 0, 1), (0, 1, 1, 1), (3, 3, 3, 3)):
+                self.assertIsNone(comparison_module._get_chinese_mismatches(side, side, *bounds), bounds)
+
+    def _get_side(self, text, **options):
+        return comparison_module._get_reading_side(
+            *comparison_module._get_validated_tokens_with_offsets(text), comparison_module._SOUND_NOTE, **options)
+
+    def test_4377_only_a_written_dollar_code_belongs_to_prepared_money(self):
+        for text, found in (
+                ('CAD 75 dollars', {1: 0}), ('CAD 75 cents', {1: 0}), ('c.a.d. 75 dollars', {3: 0}),
+                ('C.A.D. 75 dollars and 50 cents', {3: 0}), ('cad 75 dollars', {}), ('MXN 75 dollars', {}),
+                ('NET 75 dollars', {}), ('A 75 dollars', {}), ('75 dollars', {}), ('CAD 75', {})):
+            with self.subTest(text=text):
+                side = self._get_side(text, prepared=True)
+                self.assertEqual(found, side.prepared_prefixes)
+                self.assertEqual({}, self._get_side(text).prepared_prefixes)
+        # Rows that miss the amount or the code, or that are out of order, prove nothing.
+        code, amount = ('cad', 0, 3), ('75', 4, 6)
+        for rows in ([code], [amount], [amount, code]):
+            self.assertEqual({}, comparison_module._get_prepared_money_prefixes('CAD 75 dollars', rows), rows)
+        with patch.object(comparison_module, '_PREPARED_MONEY', None):
+            self.assertEqual({}, comparison_module._get_prepared_money_prefixes('CAD 75', [code, amount]))
+
+    def test_4377_a_dollar_name_needs_the_same_amount_before_it(self):
+        authored = self._get_side('He paid Cdn. 75 dollars and 50 cents for 75', prepared=True)
+        for heard, outcome in (
+                ('He paid 75 Canadian dollars and 50 cents for 75', 'numeric_normalization'),
+                ('He paid 75. Canadian dollars and 50 cents for 75', 'reading_break'),
+                ('He paid 76 Canadian dollars and 50 cents for 75', None),
+                ('He paid 76. Canadian dollars and 50 cents for 75', None),
+                ('Canadian dollars and 50 cents for 75', None)):
+            with self.subTest(heard=heard):
+                side = self._get_side(heard)
+                name = [row[0] for row in side.rows].index('canadian')
+                self.assertEqual(outcome, comparison_module._get_prepared_money_reading(
+                    authored, 4, side, [name], unmatched={2}, reading_break_positions=()))
+
+
+def _get_spelled_number(value):
+    """Spell a number independently of the reader under test."""
+    ones = ('zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen '
+            'fifteen sixteen seventeen eighteen nineteen').split()
+    tens = '- - twenty thirty forty fifty sixty seventy eighty ninety'.split()
+    if value < 20:
+        return ones[value]
+    if value < 100:
+        return tens[value // 10] + ('-' + ones[value % 10] if value % 10 else '')
+    for size, word in ((10**9, 'billion'), (10**6, 'million'), (1000, 'thousand'), (100, 'hundred')):
+        if value >= size:
+            rest = value % size
+            return (f'{_get_spelled_number(value // size)} {word}'
+                    + (('' if rest >= 100 else ' and') + ' ' + _get_spelled_number(rest) if rest else ''))
+    raise AssertionError(value)
+
+
+def _get_chinese_spelling(value):
+    """Spell a number in Chinese independently of the reader under test."""
+    if value < 10:
+        return '零一二三四五六七八九'[value]
+    for size, unit in ((10**8, '亿'), (10**4, '万'), (1000, '千'), (100, '百'), (10, '十')):
+        if value >= size:
+            rest = value % size
+            gap = '零' if rest and rest * 10 < size else ''
+            return _get_chinese_spelling(value // size) + unit + gap + (_get_chinese_spelling(rest) if rest else '')
+    raise AssertionError(value)
+
+
+class SpeechVerificationNumberPropertyTests(unittest.TestCase):
+    LINE = 'He counted {} of them beside the old wall before leaving.'
+    VALUES = st.one_of(st.integers(0, 130), st.integers(0, 10**4), st.integers(0, 10**12 - 1))
+
+    @given(written=VALUES, spoken=VALUES, grouped=st.booleans(), swap=st.booleans())
+    @example(written=1500, spoken=1500, grouped=True, swap=False)
+    @example(written=1001, spoken=101, grouped=False, swap=False)
+    @example(written=25, spoken=26, grouped=False, swap=True)
+    def test_4393_figures_and_words_agree_exactly_when_the_value_does(self, written, spoken, grouped, swap):
+        for value in {written, spoken}:
+            sides = self.LINE.format(f'{written:,}' if grouped else written), self.LINE.format(_get_spelled_number(value))
+            result = get_speech_comparison(*(sides[::-1] if swap else sides))
+            self.assertEqual(value != written, bool(result['differences']))
+            self.assertEqual(value != written, len(get_material_regions(result)) == 1)
+
+    @given(amount=st.integers(1, 10**7), sign=st.sampled_from('$£€'), other=st.sampled_from('$£€'),
+           gap=st.sampled_from(('', ' ', '\u00a0')), grouped=st.booleans())
+    @example(amount=500, sign='€', other='£', gap='', grouped=False)
+    def test_4367_the_side_of_the_sign_never_changes_the_result(self, amount, sign, other, gap, grouped):
+        text = f'{amount:,}' if grouped else str(amount)
+        reference = get_speech_comparison(self.LINE.format(sign + text), self.LINE.format(other + text))
+        for source in (sign + text, text + gap + sign):
+            for heard in (other + text, text + gap + other):
+                result = get_speech_comparison(self.LINE.format(source), self.LINE.format(heard))
+                self.assertEqual(sign != other, bool(get_material_regions(result)))
+                self.assertEqual(reference['differences'], result['differences'])
+
+    @given(written=VALUES, spoken=VALUES, unit=st.sampled_from(('人', '两银子', '千克')), swap=st.booleans())
+    @example(written=50, spoken=50, unit='两银子', swap=False)
+    @example(written=10, spoken=1, unit='两银子', swap=False)
+    @example(written=10010, spoken=10000, unit='人', swap=False)
+    def test_4393_chinese_numerals_agree_exactly_when_the_value_does(self, written, spoken, unit, swap):
+        line = '现在有{}' + unit + '，他们在这里等你，今天，明天，后天，大家都来。'
+        for value in {written, spoken}:
+            sides = line.format(written), line.format(_get_chinese_spelling(value))
+            result = get_speech_comparison(*(sides[::-1] if swap else sides))
+            self.assertEqual(value != written, bool(result['differences']))
+            self.assertEqual(value != written, len(get_material_regions(result)) == 1)
+
+    DECIMAL_UNITS = {'': 0, '百': 2, '千': 3, '万': 4, '百万': 6, '千万': 7, '亿': 8, '万亿': 12}
+
+    @given(figures=st.integers(1, 99999), change=st.integers(0, 999), places=st.integers(1, 3), zeros=st.integers(0, 2),
+           unit=st.sampled_from(sorted(DECIMAL_UNITS)), before=st.sampled_from(('有', '有 ', '他说，', '')),
+           after=st.sampled_from(('人', '千克', '千瓦')), swap=st.booleans())
+    @example(figures=35, change=0, places=1, zeros=1, unit='', before='他说，', after='人', swap=False)
+    @example(figures=35, change=1, places=1, zeros=0, unit='百万', before='有', after='人', swap=False)
+    @example(figures=15, change=0, places=1, zeros=1, unit='万', before='有', after='千瓦', swap=False)
+    def test_4393_chinese_decimals_agree_exactly_when_the_value_does(
+            self, figures, change, places, zeros, unit, before, after, swap):
+        line = before + '{}' + after + '，他们在这里等你，今天，明天，后天，大家都来。'
+        written = Decimal(figures).scaleb(-places)
+        spoken = Decimal(figures + change).scaleb(-places)
+        for heard in (f'{spoken:f}' + '0' * zeros + unit, f'{spoken.scaleb(self.DECIMAL_UNITS[unit]):f}'):
+            sides = line.format(f'{written:f}{unit}'), line.format(heard)
+            result = get_speech_comparison(*(sides[::-1] if swap else sides))
+            self.assertEqual(change > 0, bool(result['differences']))
+            self.assertEqual(change > 0, len(get_material_regions(result)) == 1)
+
+    @given(low=st.integers(0, 9999), high=st.integers(0, 9999), change=st.integers(0, 99), zeros=st.integers(0, 2),
+           tilde=st.sampled_from(('~', '～')), heard_mark=st.sampled_from(('~', '～', '-')), unit=st.sampled_from(('', '元', '千克')))
+    @example(low=35, high=45, change=0, zeros=1, tilde='～', heard_mark='～', unit='')
+    @example(low=35, high=45, change=10, zeros=0, tilde='~', heard_mark='-', unit='元')
+    def test_4393_tilde_ranges_agree_exactly_when_both_values_do(self, low, high, change, zeros, tilde, heard_mark, unit):
+        line = '他们说{}' + unit + '，今天，明天，后天，这里，大家都会记得。'
+        written = f'{low / 10:.1f}{tilde}{high / 10:.1f}'
+        heard = f'{low / 10:.1f}{"0" * zeros}{heard_mark}{(high + change) / 10:.1f}{"0" * zeros}'
+        result = get_speech_comparison(line.format(written), line.format(heard))
+        self.assertEqual(change > 0, bool(result['differences']))
+        self.assertEqual(change > 0, len(get_material_regions(result)) == 1)
+
+    @given(parts=st.lists(st.integers(0, 2100), min_size=3, max_size=4), index=st.integers(0, 2), value=st.integers(0, 2100))
+    @example(parts=[3, 10, 2], index=1, value=1)
+    @example(parts=[12, 10, 1999], index=1, value=1)
+    def test_4393_a_changed_part_of_a_dotted_number_is_a_change(self, parts, index, value):
+        heard = [*parts[:index], value, *parts[index + 1:]]
+        result = get_speech_comparison(*(self.LINE.format('.'.join(map(str, side))) for side in (parts, heard)))
+        self.assertEqual(heard != parts, len(get_material_regions(result)) == 1)
+        self.assertEqual(heard != parts, bool(result['differences']))
+
+    @given(low=st.integers(1, 8), ten=st.booleans(), unit=st.sampled_from(('', '十', '百', '千', '万', '十万', '百万')),
+           value=VALUES)
+    @example(low=1, ten=False, unit='', value=12)
+    @example(low=3, ten=False, unit='十', value=340)
+    @example(low=5, ten=True, unit='', value=66)
+    def test_4393_a_chinese_estimate_never_matches_a_number(self, low, ten, unit, value):
+        estimate = ('十' if ten else '') + '一二三四五六七八九'[low - 1:low + 1] + unit
+        line = '现在有{}个人，他们在这里等你，今天，明天，后天，大家都来。'
+        for heard in (str(value), _get_chinese_spelling(value)):
+            result = get_speech_comparison(line.format(estimate), line.format(heard))
+            self.assertEqual(('review', []), (result['status'], get_material_regions(result)))

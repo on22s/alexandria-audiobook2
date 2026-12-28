@@ -3174,7 +3174,8 @@ class MarkEntriesTest(_ScannerTestCase):
               '“It came on Friday,” he admitted at last.\n')
 
     def test_dialogue_map_compiles_with_warnings_as_errors(self):
-        for mod in (aisha_quote_conventions, aisha_dash_dialogue, dialogue_spans):
+        for mod in (aisha_quote_conventions, *aisha_quote_conventions._PARTS, aisha_dash_dialogue,
+                    dialogue_spans):
             source = Path(mod.__file__)
             with warnings.catch_warnings():
                 warnings.simplefilter("error")

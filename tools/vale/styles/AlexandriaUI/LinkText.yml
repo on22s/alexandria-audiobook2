@@ -1,0 +1,7 @@
+# Only the two phrases that LinkGeneric does not have.
+extends: existence
+message: "Use descriptive link text instead of '%s'."
+level: warning
+scope: link
+raw:
+  - '(?i)^\s*this (?:article|document)\s*[.!]?\s*$'

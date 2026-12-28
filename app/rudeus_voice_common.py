@@ -23,6 +23,7 @@ from core import (
     SCRIPT_PATH,
     VOICE_CONFIG_PATH,
     _warn_corrupted_json,
+    is_task_running,
     project_manager,
 )
 from voice_storage import translate_voice_storage_errors
@@ -36,12 +37,13 @@ from speaker_traits import (
     get_state_spoken_lines,
 )
 from json_metadata import safe_load_json
-from generate_personas import get_selected_speakers
+from generate_personas import get_run_targets, get_selected_speakers
+from elinalise_persona_parts import PersonaSteps, get_targets_without_input
 from persona_validation import get_selectable_design_texts
 from voice_collisions import get_timed_voices, require_one_voice_per_person
 from voice_candidates import get_entry_with_current_candidate, has_voice_to_save
 
-from rudeus_voice_schemas import get_validated_adapter_generation
+from rudeus_voice_schemas import GeneratePersonasRequest, get_validated_adapter_generation
 
 
 logger = logging.getLogger("AlexandriaUI")
@@ -343,6 +345,63 @@ def _refuse_split_persona_run(request):
     except (AttributeError, LookupError, OSError, RecursionError, TypeError, ValueError):
         return
     require_one_voice_per_person(voices, map(get_entry_speaker, script), selected)
+    if request.stage in ("descriptions", "voices"):
+        # The run names each character that lacks something. Only the clear case is refused here,
+        # because the run can also link two of the selected spellings to one voice.
+        targets = get_run_targets(script, selected, snapshot["voices"], request, state_targets)
+        with translate_voice_storage_errors(book=True):
+            missing = get_targets_without_input(_get_persona_steps(data_dir, snapshot), request.stage, targets)
+        if targets and len(missing) == len(targets):
+            if request.stage == "descriptions":
+                _refuse_missing_personas()
+            raise AppError(409, 'No selected character has a saved voice description yet. Run "2. Voice descriptions" first.',
+                           key="error.voice.persona_part_needs_descriptions")
+
+
+def _refuse_missing_personas():
+    raise AppError(409, 'No selected character has a saved persona yet. Run "1. Personas" first.',
+                   key="error.voice.persona_part_needs_personas")
+
+
+def _get_persona_steps(data_dir, snapshot):
+    return PersonaSteps(data_dir, snapshot["book_id"], snapshot["script_sha256"])
+
+
+def get_persona_steps_view():
+    """-> what the separate persona parts saved for the active book, in script order (#4307). Blocking: call from a thread."""
+    data_dir = os.path.dirname(SCRIPT_PATH)
+    with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
+        snapshot = get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False)
+        script = _get_voice_json_or_default(SCRIPT_PATH, [])
+        everyone = GeneratePersonasRequest(advanced=True)
+        state_targets = get_persona_state_targets(script)
+        targets = get_run_targets(script, get_selected_speakers(script, {}, everyone, state_targets), {}, everyone, state_targets)
+        steps = _get_persona_steps(data_dir, snapshot)
+        characters = [
+            {"speaker": speaker, "version_id": target["version_id"] if target else None,
+             "state": {field: target[field] for field in ("gender", "age_group", "state_number")} if target else None,
+             "traits": steps.get_traits(record), "description": record["description"], "ref_text": record["ref_text"],
+             "outdated": steps.is_outdated(record)}
+            for (speaker, target), record in zip(targets, steps.get_records(targets), strict=True) if record is not None]
+    return {"book_token": get_book_snapshot_token(snapshot), "characters": characters}
+
+
+def save_persona_description(request):
+    """Save the user's text of one voice description for part 3 (#4307). Blocking: call from a thread."""
+    if is_task_running("persona"):
+        raise AppError(409, "A persona task is running. Wait until it has finished, then save the description again.",
+                       key="error.voice.persona_description_busy")
+    data_dir = os.path.dirname(SCRIPT_PATH)
+    with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
+        snapshot = get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False)
+        if get_book_snapshot_token(snapshot) != request.book_token:
+            raise AppError(409, 'Active book changed; reload voices', key='safety.voice.book_changed')
+        target = get_current_persona_state(request.speaker, request.version_id) if request.version_id else None
+        steps = _get_persona_steps(data_dir, snapshot)
+        try:
+            steps.save_description(request.speaker, target, request.description)
+        except LookupError:
+            _refuse_missing_personas()
 
 
 def _read_voice_json(path, *, max_depth=STATE_MAX_JSON_DEPTH):

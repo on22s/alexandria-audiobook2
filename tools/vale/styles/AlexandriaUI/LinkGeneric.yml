@@ -1,0 +1,7 @@
+# WCAG 2.4.4. "Click here" is ClickHere's, so one link gives one alert.
+extends: existence
+message: "'%s' says nothing about where the link goes. Name the page or the action."
+level: warning
+scope: link
+raw:
+  - '(?i)^\s*(?:click|here|this|that|this link|this page|the link|link|more|read more|learn more|see more|find out more|more info|more information|details|continue|go|website|web site|page|url|source)\s*[.!]?\s*$'

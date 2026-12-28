@@ -829,6 +829,10 @@ async def get_config():
             except RuntimeError:
                 pass
 
+    if not config["prompts"].get("voice_design_system_prompt"):
+        from elinalise_persona_llm import VOICE_DESIGN_SYSTEM_PROMPT
+        config["prompts"]["voice_design_system_prompt"] = VOICE_DESIGN_SYSTEM_PROMPT
+
     # Local/Remote LLM toggle: ensure mode + both profiles are present so the UI
     # can populate the toggle. Migrate older config.json (only had `llm`) by
     # seeding the local profile from the active section.
@@ -1056,6 +1060,10 @@ async def get_default_prompts():
         result["persona_system_prompt"] = persona_sys
         result["persona_user_prompt"] = persona_usr
         result["persona_advanced_prompt"] = persona_adv
+        # The Voice Design preset family's default pair, named like every other family.
+        from elinalise_persona_llm import VOICE_DESIGN_SYSTEM_PROMPT
+        result["voice_design_system_prompt"] = VOICE_DESIGN_SYSTEM_PROMPT
+        result["voice_design_user_prompt"] = persona_adv
     except RuntimeError:
         pass
     return result

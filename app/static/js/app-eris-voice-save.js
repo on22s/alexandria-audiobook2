@@ -13,7 +13,7 @@
                 const name = getVoiceCardKey(card);
                 const metadata = getVoiceCardMetadata(card);
                 const alias = card.querySelector('.alias-select') ? card.querySelector('.alias-select').value : '';
-                const type = card.querySelector('.voice-type:checked').value;
+                const type = card.querySelector('.voice-type:checked')?.value;
 
                 if (type === 'ensemble') {
                     config[name] = {
@@ -75,6 +75,9 @@
                         description: card.querySelector('.design-description').value,
                         seed: "-1"
                     };
+                } else {
+                    // The page doesn't know the saved type, so the voice stays as it is saved (#3947).
+                    config[name] = {...Object.fromEntries(getVoiceFormKeys('design').map(key => [key, metadata[key]])), seed: "-1"};
                 }
                 const presentation = card.querySelector('.voice-presentation');
                 if (presentation) { config[name].voice_presentation = presentation.value.trim(); }
@@ -108,7 +111,7 @@
                 // metadata P must not be sent on a true replacement
                 // either, hence the delete (not a null assignment).
                 // Same type+id keeps the preserved pin byte-identically.
-                { const oldType = metadata.type || 'custom';
+                { const oldType = (metadata.type === undefined || metadata.type === null || metadata.type === '') ? 'custom' : metadata.type;
                   const newType = config[name].type || '';
                   const isLoRA = t => t === 'lora' || t === 'builtin_lora';
                   if ((isLoRA(oldType) || isLoRA(newType)) && (oldType !== newType || (metadata.adapter_id || '') !== (config[name].adapter_id || ''))) {
@@ -121,7 +124,9 @@
                 // The server refuses every save of a character with damaged saved data, so there
                 // an undone edit was never saved.
                 const refused = isVoiceSaveRefused(window._voicesByName?.[card.dataset.voice]?.config);
-                const voiceUnedited = (refused || !card.dataset.voiceEdited) && isSavedVoiceShown(metadata, config[name]);
+                // A card with an unknown type shows no voice, only the seed of a state version.
+                const shown = type ? config[name] : card.querySelector('.voice-seed') ? {seed: config[name].seed} : {};
+                const voiceUnedited = (refused || !card.dataset.voiceEdited) && isSavedVoiceShown(metadata, shown);
                 if (voiceUnedited) {
                     for (const key of getVoiceFormKeys(type)) {
                         delete config[name][key];
@@ -154,7 +159,7 @@
                 if (cardUnedited && !isCardMetadataSendable(metadata)) {
                     skippedDamaged.add(name);
                 } else {
-                    config[name] = getEntryWithSendableCandidates(config[name]);
+                    config[name] = getSendableVoiceEntry(config[name]);
                 }
             });
             const merged = Object.create(null);
@@ -179,7 +184,7 @@
                 if (!metadata.persona_state || (source && source.current !== true)) { return; }
                 if (!merged[name]) {
                     if (skippedDamaged.has(name) && !editedCards.has(key)) { return; }
-                    merged[name] = getEntryWithSendableCandidates({...(window._voicesByName?.[name]?.config || {})});
+                    merged[name] = getSendableVoiceEntry({...(window._voicesByName?.[name]?.config || {})});
                 }
                 merged[name].versions = {...(merged[name].versions || {}), [card.dataset.version]: fields};
             });
@@ -208,16 +213,71 @@
 
         // The save route takes a list of objects only. An empty list for damaged saved voices makes it
         // refuse the save and name the character (#3866). A list with a bad row is left out and stays as saved.
-        function getEntryWithSendableCandidates(entry) {
-            if (!hasUnsendableVoiceCandidates(entry)) { return entry; }
-            const {candidates, ...rest} = entry;
-            return hasDamagedVoiceCandidates(entry) ? {...rest, candidates: []} : rest;
+        // So does a timeline or a voice type that the route can't take. The route itself refuses an edit of a
+        // character with a damaged timeline, and names the character (#3949).
+        function getSendableVoiceEntry(entry) {
+            const sent = {...entry};
+            if (hasUnsendableVoiceCandidates(entry)) {
+                delete sent.candidates;
+                if (hasDamagedVoiceCandidates(entry)) { sent.candidates = []; }
+            }
+            for (const key of Object.keys(getVoiceTimelineRules())) {
+                if (!isVoiceTimelineSendable(entry, key)) { delete sent[key]; }
+            }
+            if (typeof entry.type !== 'string') { delete sent.type; }
+            return sent;
         }
 
-        // Damaged saved voices or another damaged field. A list of saved voices with a bad row can be saved.
+        // Damaged saved voices, a damaged timeline or another damaged field. A list of saved voices with a
+        // bad row can be saved, and so can a card whose timeline or type is only left out of the save.
         function isVoiceSaveRefused(entry) {
-            const {candidates, ...rest} = entry || {};
-            return hasDamagedVoiceCandidates(entry) || !isCardMetadataSendable(rest);
+            const {candidates, style_timeline, version_timeline, ...rest} = entry || {};
+            return hasDamagedVoiceCandidates(entry) || hasDamagedVoiceTimelines(entry) || !isCardMetadataSendable(rest);
+        }
+
+        // The field that each kind of change sets. The save route limits the length of a version_id.
+        function getVoiceTimelineRules() {
+            return {style_timeline: {field: 'character_style'}, version_timeline: {field: 'version_id', limit: 80}};
+        }
+
+        function hasDamagedVoiceTimelines(entry) {
+            return Object.keys(getVoiceTimelineRules()).some(key => hasDamagedVoiceTimeline(entry, key));
+        }
+
+        // Damage that no edit can read: the rule of _get_stored_timeline in rudeus_voice_timeline.py.
+        // Python's int() reads the line numbers there. It takes U+0085 as a space but not U+FEFF, and
+        // 4300 digits at most.
+        function hasDamagedVoiceTimeline(entry, key) {
+            const points = entry?.[key] ?? [];
+            const {field} = getVoiceTimelineRules()[key];
+            // Unicode lists the ten digits of a script in a row and starts with the zero.
+            const isZeroDigit = digit => {
+                let before = 0;
+                while (/\p{Nd}/u.test(String.fromCodePoint(digit.codePointAt(0) - before - 1))) { before += 1; }
+                return before % 10 === 0;
+            };
+            const isLineNumber = value => {
+                if (typeof value !== 'string') { return Number.isInteger(value) && value >= 0; }
+                const [, sign, number] = /^(?:[^\S\ufeff]|\x85)*([+-]?)(\p{Nd}+(?:_\p{Nd}+)*)(?:[^\S\ufeff]|\x85)*$/u.exec(value) ?? [];
+                const digits = Array.from((number ?? '').replaceAll('_', ''));
+                return digits.length > 0 && digits.length <= 4300 && (sign !== '-' || digits.every(isZeroDigit));
+            };
+            return !Array.isArray(points) || points.some(point => point !== null
+                && (typeof point !== 'object' || Array.isArray(point) || typeof (point[field] ?? '') !== 'string'
+                    || !isLineNumber(point.from_index === undefined ? 0 : point.from_index)));
+        }
+
+        // The route also refuses these in a request: VoiceVersionPoint in rudeus_voice_schemas.py and
+        // normalize_anchor_uid in timeline_anchors.py, whose str.strip() also drops U+001C to U+001F.
+        // A card that is saved with them is not damaged.
+        function isVoiceTimelineSendable(entry, key) {
+            const {field, limit} = getVoiceTimelineRules()[key];
+            const isText = (value, most) => typeof value === 'string' && value !== '' && Array.from(value).length <= most;
+            return !hasDamagedVoiceTimeline(entry, key) && (entry?.[key] ?? []).every(point => {
+                const {[field]: value, from_uid: uid} = point ?? {};
+                return (!limit || (value ?? null) === null || isText(value, limit))
+                    && ((uid ?? null) === null || (isText(uid, 128) && !/^(?:[^\S\ufeff]|[\x1c-\x1f\x85])|(?:[^\S\ufeff]|[\x1c-\x1f\x85])$/.test(uid)));
+            });
         }
 
         function isCardMetadataSendable(metadata) {
@@ -229,12 +289,8 @@
                     return false;
                 }
             }
-            for (const key of ['style_timeline', 'version_timeline']) {
-                if (Object.prototype.hasOwnProperty.call(metadata, key) && metadata[key] !== null && metadata[key] !== undefined) {
-                    if (!Array.isArray(metadata[key]) || metadata[key].some(item => item !== null && !isPlainVoiceObject(item))) {
-                        return false;
-                    }
-                }
+            for (const key of Object.keys(getVoiceTimelineRules())) {
+                if (!isVoiceTimelineSendable(metadata, key)) { return false; }
             }
             if (Object.prototype.hasOwnProperty.call(metadata, 'adapter_generation_sha256')
                     && metadata.adapter_generation_sha256 !== null && metadata.adapter_generation_sha256 !== undefined) {
@@ -294,7 +350,7 @@
         function isSavedVoiceShown(saved, shown) {
             const getText = value => String(value ?? '').replace(/[\r\n]/g, '');
             const getMembers = value => JSON.stringify([...new Set(value)].sort());
-            const voice = {...saved, type: saved.type || 'custom'};
+            const voice = {...saved, type: (saved.type === undefined || saved.type === null || saved.type === '') ? 'custom' : saved.type};
             if (voice.type === 'custom') { voice.character_style ||= voice.default_style; }
             return getVoiceFormKeys(shown.type).filter(key => key in shown).every(key => {
                 if (key === 'seed') { return String(voice.seed === undefined ? -1 : voice.seed) === shown.seed; }
@@ -420,7 +476,7 @@
 
         async function recoverVoiceDraft(index) {
             const record = _voiceRecoveryDrafts[index];
-            if (!record || voiceSaveQueue.isDirty()) { showToast(t('voice.draft.save-first', 'Save or discard current edits before recovering a draft.'), 'warning'); return; }
+            if (!record || voiceSaveQueue.isDirty() || window._voiceCollectError) { showToast(t('voice.draft.save-first', 'Save or discard current edits before recovering a draft.'), 'warning'); return; }
             const localRevision = voiceSaveQueue.getRevision();
             const snapshot = _voiceSaveSnapshot;
             if (!snapshot || record.book_token !== snapshot.book_token) { showToast(t('voice.draft.load-before', 'Load the original book version before recovering these edits.'), 'warning'); return; }
@@ -432,7 +488,14 @@
             if (voiceSaveQueue.getRevision() !== localRevision || _voiceSaveSnapshot !== snapshot) {
                 showToast(t('safety.voice.draft_voices_changed', 'Voices changed during recovery. The draft has been retained.'), 'warning'); return;
             }
-            enqueueVoiceDraft(record.voices, record);
+            // This page put damaged timelines in its drafts before #3949, and the save route takes none.
+            const voices = JSON.parse(JSON.stringify(record.voices));
+            for (const entry of Object.values(voices)) {
+                for (const key of Object.keys(entry ?? {}).filter(name => /^(?:style|version)_timeline$/.test(name))) {
+                    if (!isVoiceTimelineSendable(entry, key)) { delete entry[key]; }
+                }
+            }
+            enqueueVoiceDraft(voices, record);
             try { await flushVoiceSaves(); await loadVoices(); }
             catch (error) { showActionError(t('safety.voice.draft_recovery_failed', 'Voice draft recovery failed'), error, t('safety.voice.draft_recovery_recovery', 'The draft is retained. Check the current book and saved voices before recovering the draft again.'), 'warning'); }
         }
@@ -483,6 +546,7 @@
                 if (statusEl) { statusEl.textContent = _voiceDraftStorageError ? t('voice.save.unsaved_no_storage', 'unsaved — browser draft unavailable; keep this tab open') : t('voice.save.unsaved', 'unsaved — draft retained in this browser'); }
             },
             onSaved: () => {
+                if (window._voiceCollectError) { return; }  // the latest edits are not in this save
                 const statusEl = document.getElementById('voice-save-status');
                 if (statusEl) {
                     statusEl.innerHTML = _voiceDraftStorageError ? escapeHtml(t('voice.save.draft_cleanup_failed', 'saved — browser draft cleanup failed')) : '<i class="fas fa-check text-success me-1"></i>' + escapeHtml(t('voice.save.saved', 'saved'));
@@ -490,33 +554,37 @@
                 }
             },
             onError: error => {
-                console.error('Failed to save voice config:', error);
-                const statusEl = document.getElementById('voice-save-status');
-                if (statusEl) {
-                    // Surface the specific blocked-unknown / not-sent /
-                    // retained-draft reason through the existing
-                    // action/error formatter (original detail and cause
-                    // preserved); unknown vs no-write distinctions stay
-                    // in the underlying error itself. If the formatter
-                    // is unavailable in this slice context, fall back to
-                    // the raw detail rather than replacing the error.
-                    let detail;
-                    try {
-                        detail = getActionErrorMessage(t('voice.save.failed', 'Voice save failed'), error,
-                            t('safety.voice.save_recovery', 'Your edits are retained in this browser. Use Discard edits and reload in Voices to reconcile; do not retry blindly.'));
-                    } catch (_formatterError) {
-                        detail = t('safety.voice.save_failed_fallback', 'Voice save failed. Details: {detail} Your edits retained in this browser; use Discard edits and reload in Voices to reconcile.', {detail: (error && (error.message || error.detail)) || t('voice.save.failed', 'Voice save failed')});
-                    }
-                    let escaped;
-                    try {
-                        escaped = escapeHtml(detail);
-                    } catch (_escapeError) {
-                        escaped = String(detail).replaceAll('&', '&amp;').replaceAll('<', '&lt;');
-                    }
-                    statusEl.innerHTML = `<i class="fas fa-times text-danger me-1"></i>${escaped} <button type="button" class="btn btn-link btn-sm" onclick="discardVoiceEditsAndReload()">${escapeHtml(t('voice.discard.button', 'Discard edits and reload'))}</button>`;
-                }
+                if (window._voiceCollectError) { return; }  // keep the no-draft collect failure visible
+                showVoiceSaveFailure(error, t('safety.voice.save_recovery', 'Your edits are retained in this browser. Use Discard edits and reload in Voices to reconcile; do not retry blindly.'));
             },
         });
+
+        function showVoiceSaveFailure(error, recovery) {
+            console.error('Failed to save voice config:', error);
+            const statusEl = document.getElementById('voice-save-status');
+            if (statusEl) {
+                // Surface the specific blocked-unknown / not-sent /
+                // retained-draft reason through the existing
+                // action/error formatter (original detail and cause
+                // preserved); unknown vs no-write distinctions stay
+                // in the underlying error itself. If the formatter
+                // is unavailable in this slice context, fall back to
+                // the raw detail rather than replacing the error.
+                let detail;
+                try {
+                    detail = getActionErrorMessage(t('voice.save.failed', 'Voice save failed'), error, recovery);
+                } catch (_formatterError) {
+                    detail = t('safety.voice.save_failed_fallback', 'Voice save failed. Details: {detail} Your edits retained in this browser; use Discard edits and reload in Voices to reconcile.', {detail: (error && (error.message || error.detail)) || t('voice.save.failed', 'Voice save failed')});
+                }
+                let escaped;
+                try {
+                    escaped = escapeHtml(detail);
+                } catch (_escapeError) {
+                    escaped = String(detail).replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+                }
+                statusEl.innerHTML = `<i class="fas fa-times text-danger me-1"></i>${escaped} <button type="button" class="btn btn-link btn-sm" onclick="discardVoiceEditsAndReload()">${escapeHtml(t('voice.discard.button', 'Discard edits and reload'))}</button>`;
+            }
+        }
 
         function saveVoicesDebounced() {
             if (window._singleVoiceApplying) {
@@ -528,7 +596,19 @@
                 showToast(t('safety.voice.wait_load', 'Wait for voices to finish loading before editing them.'), 'warning');
                 return;
             }
-            enqueueVoiceDraft(collectVoiceConfig());
+            let voices;
+            // While the cards can't be read, no save and no draft holds the latest edits, so a flush
+            // refuses, as after a save that failed (#3947).
+            try {
+                voices = collectVoiceConfig();
+                window._voiceCollectError = null;
+            } catch (error) {
+                window._voiceCollectError = error;
+                clearTimeout(_voiceStatusClearTimer);
+                showVoiceSaveFailure(error, t('safety.voice.collect_recovery', 'Your latest edits are not saved, and no draft holds them. Copy the text that you want to keep, then use Discard edits and reload.'));
+                return;
+            }
+            enqueueVoiceDraft(voices);
         }
 
         // Ordinary implicit flushes refuse an ambiguous outcome at the
@@ -536,12 +616,14 @@
         // alongside the existing Discard-edits-and-reload recovery.
         async function flushVoiceSaves(options = {}) {
             await voiceSaveQueue.flush(options);
+            if (window._voiceCollectError) { throw window._voiceCollectError; }
         }
 
         async function discardVoiceEditsAndReload() {
             if (!await showConfirm(formatUiSafetyText('safety.voice.discard_all', 'Discard all unsaved voice edits and reload the saved voices?'), {title: t('voice.discard.title', 'Discard unsaved voice edits?'), actionLabel: t('voice.discard.action', 'Discard edits'), danger: true})) { return; }
             try {
                 await voiceSaveQueue.discard();
+                window._voiceCollectError = null;
                 if (_voiceDraftRecord) { removeVoiceDraftRecord(_voiceDraftRecord); _voiceDraftRecord = null; }
                 await loadVoices();
             } catch (error) {
@@ -552,7 +634,7 @@
         // pagehide is best-effort; the synchronous draft is the reload/closure safety net.
         window.addEventListener('pagehide', () => { flushVoiceSaves().catch(error => { reportBrowserFailure('save_pagehide', error); }); });
         window.addEventListener('beforeunload', event => {
-            if (voiceSaveQueue.isDirty()) { event.preventDefault(); event.returnValue = ''; }
+            if (voiceSaveQueue.isDirty() || window._voiceCollectError) { event.preventDefault(); event.returnValue = ''; }
         });
 
         // Auto-save on any change inside the voices list

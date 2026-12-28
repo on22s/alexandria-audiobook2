@@ -283,8 +283,7 @@ def ensure_preparer_diarization_token(diarize: bool,
         )
 
 
-def ensure_preparer_settings(config: PreparerSettings) -> None:
-    """Refuse settings that no book can run with, before any upload is kept or any process starts."""
+def _ensure_preparer_non_diarization_settings(config: PreparerSettings) -> None:
     if config.skip_annotation:
         raise HTTPException(status_code=400, detail="Skip annotation is not implemented.")
     if config.enrich_with_llm:
@@ -294,14 +293,23 @@ def ensure_preparer_settings(config: PreparerSettings) -> None:
             validate_preparer_enrichment_settings(config.model_dump())
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
-    ensure_preparer_diarization_token(
-        config.diarize, config.auto_detect_speakers, config.hf_token)
+
+
+def _ensure_preparer_model(config: PreparerSettings) -> None:
     if not (config.model or "").strip():
         raise AppError(
             400,
             "Enter the path of the primary GGUF model under Advanced. The Preparer needs it for every book.",
             key="error.preparer.missing_model",
         )
+
+
+def ensure_preparer_settings(config: PreparerSettings) -> None:
+    """Refuse settings that no book can run with, before any upload is kept or any process starts."""
+    _ensure_preparer_non_diarization_settings(config)
+    ensure_preparer_diarization_token(
+        config.diarize, config.auto_detect_speakers, config.hf_token)
+    _ensure_preparer_model(config)
 
 
 def get_missing_preparer_packages(interpreter: str) -> Optional[List[str]]:
@@ -328,6 +336,25 @@ async def ensure_preparer_speaker_packages(config: PreparerSettings, interpreter
             "the installer cannot add them yet. Leave Speaker Diarization off.",
             key="error.preparer.missing_speaker_packages",
         )
+
+
+async def ensure_preparer_can_start(config: PreparerSettings) -> str:
+    """Refuse a start that must fail and return the resolved interpreter once.
+
+    Request-only errors fail with 400 before resolving the interpreter or
+    probing speaker packages. When diarization is requested, missing packages
+    come before the token, which would not help (#3829).
+    """
+    if not (config.diarize or config.auto_detect_speakers):
+        ensure_preparer_settings(config)
+        return _resolve_preparer_interpreter()
+    _ensure_preparer_non_diarization_settings(config)
+    _ensure_preparer_model(config)
+    interpreter = _resolve_preparer_interpreter()
+    await ensure_preparer_speaker_packages(config, interpreter)
+    ensure_preparer_diarization_token(
+        config.diarize, config.auto_detect_speakers, config.hf_token)
+    return interpreter
 
 
 def _get_preparer_path_error(interpreter: str, config: PreparerSettings) -> Optional[HTTPException]:
@@ -754,10 +781,7 @@ async def preparer_start(
             key="error.preparer.invalid_config",
             values={"detail": detail},
         ) from e
-    ensure_preparer_settings(config)
-
-    interpreter = _resolve_preparer_interpreter()
-    await ensure_preparer_speaker_packages(config, interpreter)
+    interpreter = await ensure_preparer_can_start(config)
     check_global_gpu_lock("preparer")
 
     has_space, free_gb = check_disk_space(ROOT_DIR, 2.0)
@@ -998,12 +1022,10 @@ async def preparer_batch_upload_start(
 
 async def _start_preparer_batch(request, background_tasks, audio_files=None):
     """Use one admission, upload-publication and dispatch path for both clients."""
-    ensure_preparer_settings(request)
     for task in request.tasks:
         _reject_nul_filename(task.audio_filename, "Invalid audio filename")
         _reject_nul_filename(task.output_filename, "Invalid output filename")
-    interpreter = _resolve_preparer_interpreter()
-    await ensure_preparer_speaker_packages(request, interpreter)
+    interpreter = await ensure_preparer_can_start(request)
     check_global_gpu_lock("batch_preparer")
 
     has_space, free_gb = check_disk_space(ROOT_DIR, 5.0)

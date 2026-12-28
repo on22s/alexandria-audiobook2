@@ -38,7 +38,7 @@ from core import (
 from voice_storage import translate_voice_storage_errors
 from replaced_voice_lines import get_speaking_name, get_voice_card_entry, is_same_person_card
 from delivery_clips import is_delivery_version_id
-from timeline_anchors import build_uid_index, resolve_timeline_index
+from timeline_anchors import TIMELINE_KEYS, build_uid_index, resolve_timeline_index
 from speaker_traits import (
     get_persona_state_chunk_indices,
     get_persona_state_targets,
@@ -74,17 +74,48 @@ from rudeus_voice_common import (
 from rudeus_voice_timeline import (
     _NoOpEcho,
     _get_authoritative_chunks_locked,
-    _is_damaged_version_timeline,
+    _has_damaged_voice_changes,
+    _is_damaged_timeline,
+    _refuse_damaged_timeline,
     _refuse_invalid_timeline_voice_document,
     _refuse_timeline_voice_read,
+    _require_editable_timelines,
     _validate_editable_timeline_document,
 )
 
 
+def _get_comparable_voices(before, after, saved):
+    """-> both maps in a form whose lines can be compared, and the changed cards with a damaged timeline.
+
+    A line of a damaged card has no readable voice. A card that this save keeps is compared
+    without its timelines and with a shared sentinel seed, so its own lines stay as they are
+    (#3949) while lines that start or stop aliasing it still reset even if the healthy card
+    shares the same base voice fields (#3734).
+    """
+    before, after, changed = dict(before), dict(after), []
+    sentinel_stamp = time.time_ns()
+    for name, card in saved.items():
+        if not isinstance(card, dict) or not any(_is_damaged_timeline(card, key) for key in TIMELINE_KEYS):
+            continue
+        if after.get(name) != card:
+            changed.append(name)
+            continue
+        sentinel = f"__damaged_timeline_kept_{name}_{sentinel_stamp}__"
+        for voices in (before, after):
+            voices[name] = {
+                **{key: value for key, value in voices[name].items() if key not in TIMELINE_KEYS},
+                "seed": sentinel,
+            }
+    return before, after, changed
+
+
 def _apply_book_voice_update(transform, expected_revision=None, config_path=None, *,
                              publish=None, timeline_edit=False,
-                             clear_damaged_speaker=None, backup_holder=None):
+                             clear_damaged_speaker=None, backup_holder=None, keep_damaged=True):
     """Publish voice changes while fencing affected renders under chunk locks.
+
+    `keep_damaged`: a card with a damaged timeline that `transform` leaves alone stays as it is.
+    Without it, a timeline that no line can read stops the save with ValueError.
 
     Timeline transforms receive the saved rows and may assign a missing UID
     in memory. Publish those assignments only after the config passes validation.
@@ -96,13 +127,9 @@ def _apply_book_voice_update(transform, expected_revision=None, config_path=None
         def update(current):
             damaged_clear = False
             if timeline_edit:
-                if (clear_damaged_speaker is not None
-                        and _is_damaged_version_timeline(current.get(clear_damaged_speaker))):
-                    _validate_editable_timeline_document(
-                        current, skip_version_timeline_for=clear_damaged_speaker)
-                    damaged_clear = True
-                else:
-                    _validate_editable_timeline_document(current)
+                _validate_editable_timeline_document(current)
+                damaged_clear = (clear_damaged_speaker is not None
+                                 and _has_damaged_voice_changes(current.get(clear_damaged_speaker)))
                 chunks = _get_authoritative_chunks_locked(manager)
                 old_uids = [row.get("uid") for row in chunks or []]
                 updated = transform(current, chunks)
@@ -147,18 +174,28 @@ def _apply_book_voice_update(transform, expected_revision=None, config_path=None
                 # A saved link to the new card led to no voice until now, so the lines with that link sound different.
                 if isinstance(card, dict) and get_voice_alias(card) in copies and get_speaking_name(name, current) is None:
                     before_for_invalidation[name] = {**card, "alias_of": "(no card)"}
-            if damaged_clear and isinstance(current.get(clear_damaged_speaker), dict):
+            after_for_invalidation, damaged_edits = updated, []
+            if keep_damaged:
+                before_for_invalidation, after_for_invalidation, damaged_edits = _get_comparable_voices(
+                    before_for_invalidation, updated, {**copies, **current})
+            if damaged_clear and isinstance(before_for_invalidation.get(clear_damaged_speaker), dict):
                 # Damaged version_timeline entries (e.g. non-integer from_index) raise
                 # ValueError inside active_version_id during invalidation; replace with a
                 # sentinel so chunks voiced by this speaker (and aliases/ensembles) reset safely.
                 before_for_invalidation = copy.deepcopy(before_for_invalidation)
-                before_for_invalidation[clear_damaged_speaker].pop("version_timeline", None)
+                for key in TIMELINE_KEYS:
+                    before_for_invalidation[clear_damaged_speaker].pop(key, None)
                 before_for_invalidation[clear_damaged_speaker]["seed"] = f"__damaged_timeline_cleared_{time.time_ns()}__"
             if not timeline_edit:
-                manager._apply_voice_timeline_audio_invalidation_locked(before_for_invalidation, updated)
+                try:
+                    manager._apply_voice_timeline_audio_invalidation_locked(before_for_invalidation, after_for_invalidation)
+                except (AttributeError, TypeError, ValueError) as exc:
+                    if not damaged_edits or isinstance(exc, VoiceAliasResolutionError):
+                        raise
+                    _refuse_damaged_timeline(damaged_edits[0], exc)
             elif chunks is not None:
                 manager._apply_voice_timeline_audio_invalidation_locked(
-                    before_for_invalidation, updated, chunks=chunks,
+                    before_for_invalidation, after_for_invalidation, chunks=chunks,
                     uids_added=old_uids != [row.get("uid") for row in chunks])
             return updated
         try:
@@ -212,6 +249,8 @@ def _mutate_book_voice_entry(speaker, mutator, book_token=None, *, include_seed_
             _stored_key, _stored_entry = get_voice_card_entry(config, speaker)
             if timeline_edit and _stored_entry is not None and not isinstance(_stored_entry, dict):
                 _refuse_invalid_timeline_voice_document()
+            if timeline_edit and not (mutator.clear_damaged_version_timeline and _stored_key == speaker):
+                _require_editable_timelines(current)
             if speaker in config and _stored_entry is None:
                 if timeline_edit and mutator.replay_unconfigured:
                     # An empty State replay checks its fences but cannot initialize a voice.
@@ -290,8 +329,11 @@ def get_validated_voice_changes(speaker, before, after, *, check_timeline=False,
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
     points = after.get("version_timeline") or []
     removed = set(old_versions) - set(versions)
-    applied = {point.get("version_id") for point in points if isinstance(point, dict)} | {after.get("active_version")}
-    if removed & applied:
+    try:
+        applied = {point.get("version_id") for point in points if isinstance(point, dict)}
+    except TypeError as exc:
+        _refuse_damaged_timeline(speaker, exc)
+    if removed & (applied | {after.get("active_version")}):
         raise AppError(409, 'Voice version is applied; select another base version or clear its timeline points first', key='error.voice.version_applied')
     changed_states = [(version_id, version) for version_id, version in versions.items()
                       if isinstance(version, dict) and version != old_versions.get(version_id)

@@ -62,6 +62,53 @@ function startupReset(h){
 }
 '''
 
+# A panel ready to send whose delivery-list replies wait for answerLists(), so
+# a case can look at the status line before and after the list lands (#4361).
+_DELIVERY_PANEL = r'''
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+function makeDeliveryPanel(){
+  const h=makeContext();
+  h.status=h.el('abs-status');
+  h.status.dataset={};
+  h.lists=[];
+  h.el('abs-library').appendChild({value:'lib_1'});
+  h.el('abs-folder').appendChild({value:'fol_1'});
+  h.el('abs-export-format').appendChild({value:'cloned_audiobook.mp3'});
+  h.el('abs-title').value='Book';
+  h.ctx.showConfirm=async()=>true;
+  h.ctx.API.get=url=>{
+    assert.ok(url.startsWith('/api/abs/deliveries?'),'unexpected GET '+url);
+    return new Promise(resolve=>{h.lists.push(resolve);});
+  };
+  h.answerLists=async deliveries=>{
+    for(const resolve of h.lists.splice(0)){resolve({deliveries});}
+    await tick();
+  };
+  // Run one action; whilePending runs after its request leaves, before the reply.
+  h.run=async(action,reply,whilePending)=>{
+    const paths={send:'/api/abs/send',verify:'/api/abs/reconcile',abandon:'/api/abs/discard'};
+    let settle=null;
+    h.ctx.API.post=url=>{
+      if(url==='/api/abs/preview'){return Promise.resolve({preview_id:'p1',output_bytes:100,sha256:'s'});}
+      assert.strictEqual(url,paths[action]);
+      return new Promise((resolve,reject)=>{settle=()=>reply instanceof Error?reject(reply):resolve(reply);});
+    };
+    if(action==='send'){
+      await h.ctx.previewAbsSend();
+      h.el('abs-right-to-share').checked=true;
+      h.ctx.updateAbsSendEnabled();
+    }
+    const pending=action==='send'?h.ctx.sendAbsExport():action==='verify'?h.ctx.reconcileAbsDelivery('d1'):h.ctx.discardAbsDelivery('d1');
+    await tick();
+    if(whilePending){whilePending();}
+    settle();
+    await pending;
+  };
+  return h;
+}
+'''
+
+
 
 class AudiobookshelfJsTests(unittest.TestCase):
     def _run(self, script):
@@ -1973,6 +2020,179 @@ h.change('abs-title','Another book');
 h.settle.resolve({cancelling:true});
 await accepted;
 assert.match(h.el('abs-status').textContent,/Cancel requested/,'an accepted cancel is reported while its upload still runs');
+console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1);});
+''')
+
+    def test_list_reload_keeps_an_unconfirmed_outcome_until_a_manual_reload(self):
+        self._run(_HARNESS + _DELIVERY_PANEL + r'''
+const record={id:'d1',export_file:'cloned_audiobook.mp3',title:'Book',status:'unknown',output_bytes:100,sha256:'s'};
+const outcomes=[
+  ['send',{status:'failed'},/^Send refused before delivery; safe to fix and retry/,'failed'],
+  ['send',{status:'unknown'},/^Outcome unknown — verify before retrying/,'failed'],
+  ['send',{status:'unknown',verification_pending:true},/^Upload accepted; verify delivery/,''],
+  ['verify',{status:'unknown'},/^Still unknown/,'failed'],
+  ['verify',{status:'unknown',upload_accepted_at:123},/^Still awaiting verification/,''],
+  ['verify',{status:'failed'},/^failed$/,'failed'],
+];
+(async()=>{
+for (const [action,reply,text,state] of outcomes) {
+  for (const deliveries of [[record],[]]) {
+    const h=makeDeliveryPanel();
+    const name=action+' '+JSON.stringify(reply)+' with '+deliveries.length+' records';
+    await h.run(action,reply);
+    const shown=h.status.textContent;
+    assert.match(shown,text,name);
+    assert.strictEqual(h.status.dataset.state,state,name);
+    assert.strictEqual(h.lists.length,1,name+': the list reloads once');
+    await h.answerLists(deliveries);
+    assert.strictEqual(h.el('abs-deliveries').children.length,deliveries.length,name+': the reloaded list is shown');
+    assert.strictEqual(h.status.textContent,shown,name+': the outcome text survives the reload');
+    assert.strictEqual(h.status.dataset.state,state,name+': its state survives too');
+    h.ctx.loadAbsDeliveries();
+    await h.answerLists(deliveries);
+    assert.match(h.status.textContent,deliveries.length?/^Delivery status .*: 1 records/:/^No deliveries recorded/,name+': a manual reload reports the list');
+    assert.strictEqual(h.status.dataset.state,'',name+': a manual reload clears the failed state');
+  }
+}
+console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1);});
+''')
+
+    def test_reload_already_running_does_not_hide_an_outcome_that_lands_first(self):
+        self._run(_HARNESS + _DELIVERY_PANEL + r'''
+(async()=>{
+for (const [action,reply,text] of [
+  ['send',new Error('403 Forbidden'),/^Send refused. The local export is unchanged/],
+  ['send',{status:'failed'},/^Send refused before delivery/],
+  ['verify',{status:'unknown'},/^Still unknown/],
+]) {
+  const h=makeDeliveryPanel();
+  await h.run(action,reply,()=>{h.ctx.loadAbsDeliveries();});
+  assert.match(h.status.textContent,text);
+  const shown=h.status.textContent;
+  await h.answerLists([]);
+  assert.strictEqual(h.status.textContent,shown,action+': the older reload keeps the newer outcome');
+  assert.strictEqual(h.status.dataset.state,'failed',action+': and its failed state');
+  h.ctx.loadAbsDeliveries();
+  await h.answerLists([]);
+  assert.match(h.status.textContent,/^No deliveries recorded/,action+': the next manual reload reports the list');
+  assert.strictEqual(h.status.dataset.state,'');
+}
+console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1);});
+''')
+
+    def test_later_actions_replace_a_kept_outcome(self):
+        self._run(_HARNESS + _DELIVERY_PANEL + r'''
+const record={id:'d1',export_file:'cloned_audiobook.mp3',title:'Book',status:'sent',output_bytes:100,sha256:'s'};
+(async()=>{
+for (const [action,reply,text] of [
+  ['send',{status:'sent'},/^Delivered — file bytes verified/],
+  ['verify',{status:'sent'},/^Delivered — file bytes verified/],
+  ['abandon',{status:'failed',discarded_at:1},/^Send abandoned/],
+]) {
+  const h=makeDeliveryPanel();
+  await h.run('send',{status:'failed'});
+  await h.answerLists([record]);
+  assert.strictEqual(h.status.dataset.state,'failed',action+': starts from a kept failure');
+  await h.run(action,reply);
+  assert.match(h.status.textContent,text,action+': the new outcome replaces it');
+  assert.strictEqual(h.status.dataset.state,'',action+': the failed state is cleared');
+  await h.answerLists([record]);
+  assert.match(h.status.textContent,/^Delivery status .*: 1 records/,action+': the list summary still follows');
+  assert.strictEqual(h.status.dataset.state,'');
+}
+const h=makeDeliveryPanel();
+await h.run('send',{status:'unknown'});
+await h.answerLists([record]);
+h.change('abs-title','Next book');
+assert.match(h.status.textContent,/^Preview cleared/,'an edit replaces a kept outcome');
+assert.strictEqual(h.status.dataset.state,'');
+console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1);});
+''')
+
+    def test_stale_delivery_reload_cannot_overwrite_newer_list_or_suppress_summary(self):
+        self._run(_HARNESS + _DELIVERY_PANEL + r'''
+const rec=(id,status,note)=>({id,export_file:'cloned_audiobook.mp3',title:'Book',status,output_bytes:100,sha256:'s',reconciliation:note||''});
+(async()=>{
+// 1. Slow auto-reload resolving after a fast manual reload must not replace newer rows or contradict the summary count.
+{
+  const h=makeDeliveryPanel();
+  await h.run('send',{status:'failed'});
+  assert.strictEqual(h.lists.length,1,'failed send starts an auto-reload');
+  const manual=h.ctx.loadAbsDeliveries();
+  assert.strictEqual(h.lists.length,2,'manual reload starts a second request');
+  const [resolveAuto,resolveManual]=h.lists.splice(0);
+  resolveManual({deliveries:[rec('d1','failed'),rec('d2','sent')]});
+  await manual;
+  assert.strictEqual(h.el('abs-deliveries').children.length,2,'manual reload renders two rows');
+  assert.match(h.status.textContent,/^Delivery status .*: 2 records/,'manual reload updates the summary');
+  assert.strictEqual(h.status.dataset.state,'');
+  resolveAuto({deliveries:[]});
+  await tick();
+  assert.strictEqual(h.el('abs-deliveries').children.length,2,'stale auto-reload must not wipe newer rows');
+  assert.match(h.status.textContent,/^Delivery status .*: 2 records/,'summary still matches the rendered rows');
+}
+
+// 2. Slow pre-reconcile reload resolving after fresh post-reconcile reload must not overwrite the new ledger note.
+{
+  const h=makeDeliveryPanel();
+  await h.run('verify',{status:'unknown',reconciliation:'NEW NOTE'},()=>{h.ctx.loadAbsDeliveries();});
+  assert.strictEqual(h.lists.length,2,'both the older manual reload and the fresh auto-reload are pending');
+  const [resolveOld,resolveFresh]=h.lists.splice(0);
+  resolveFresh({deliveries:[rec('d1','unknown','NEW NOTE')]});
+  await tick();
+  assert.ok(h.el('abs-deliveries').children[0].children.some(c=>c.textContent==='NEW NOTE'),'fresh reload shows the new note');
+  resolveOld({deliveries:[rec('d1','unknown','OLD NOTE')]});
+  await tick();
+  assert.ok(h.el('abs-deliveries').children[0].children.some(c=>c.textContent==='NEW NOTE'),'stale pre-reconcile reload must not replace the new note');
+  assert.match(h.status.textContent,/^Still unknown/,'unconfirmed verification outcome stays on screen');
+  assert.strictEqual(h.status.dataset.state,'failed');
+}
+
+// 3. A superseded delivery reload error must not toast after a newer reload has already succeeded.
+{
+  const h=makeDeliveryPanel();
+  const errors=[];
+  h.ctx.showActionError=title=>{errors.push(title);};
+  const settled=[];
+  h.ctx.API.get=()=>new Promise((resolve,reject)=>{settled.push({resolve,reject});});
+  const first=h.ctx.loadAbsDeliveries();
+  const second=h.ctx.loadAbsDeliveries();
+  settled[1].resolve({deliveries:[rec('d1','sent')]});
+  await second;
+  settled[0].reject(new Error('stale network timeout'));
+  await first;
+  assert.deepStrictEqual(errors,[],'superseded reload error must not toast');
+  assert.strictEqual(h.el('abs-deliveries').children.length,1);
+}
+
+// 4. Empty book token during refreshAbsDeliveries must not overwrite an unconfirmed outcome, while a manual click still reports it.
+{
+  const h=makeDeliveryPanel();
+  h.ctx.chunkSnapshotBookToken='';
+  await h.run('verify',{status:'unknown'});
+  assert.match(h.status.textContent,/^Still unknown/,'empty-book auto-reload keeps the unconfirmed outcome');
+  assert.strictEqual(h.status.dataset.state,'failed');
+  await h.ctx.loadAbsDeliveries();
+  assert.match(h.status.textContent,/^Refresh Editor for the current book/,'manual reload with no book still prompts refresh');
+  assert.strictEqual(h.status.dataset.state,'');
+}
+
+// 5. Passing a non-number (such as a DOM Event) to loadAbsDeliveries still acts as a manual reload.
+{
+  const h=makeDeliveryPanel();
+  await h.run('send',{status:'failed'});
+  await h.answerLists([rec('d1','failed')]);
+  assert.strictEqual(h.status.dataset.state,'failed');
+  const eventReload=h.ctx.loadAbsDeliveries({type:'click'});
+  await h.answerLists([rec('d1','failed')]);
+  await eventReload;
+  assert.match(h.status.textContent,/^Delivery status .*: 1 records/,'event-arg reload reports the list');
+  assert.strictEqual(h.status.dataset.state,'');
+}
 console.log('ok');
 })().catch(error=>{console.error(error);process.exit(1);});
 ''')

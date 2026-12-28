@@ -13,8 +13,8 @@ from silent_word_characters import remove_silent_word_characters
 # Characters that render as nothing but whose category is not Cf, so the
 # emptiness rule keeps them as one explicit list (Rule 15): variation selectors,
 # CGJ, the Hangul fillers, the reserved U+2060-U+206F block and the
-# tag/variation-selector planes. Category Cf itself is derived from the running
-# Unicode at first use, so a Cf code point added by a future interpreter (for
+# tag/variation-selector planes. Category Cf itself is read from the running
+# Unicode, so a Cf code point added by a future interpreter (for
 # example U+0890/U+0891) is invisible without editing this tuple.
 # Punctuation is deliberately absent: "-" or "..." is a label the review flow
 # must still see, never an invisible name.
@@ -25,23 +25,10 @@ _INVISIBLE_SPEAKER_EXTRA_RANGES = (
 )
 
 
-@functools.lru_cache(maxsize=1)
-def _get_cf_speaker_codepoints():
-    """Every category-Cf code point of the running Unicode, built at first use.
-
-    The scan walks all 1,114,112 code points once (about 95 ms on this
-    interpreter), then every later call is a cached frozenset lookup (about
-    0.008 ms). It is a one-time process cost, not a per-label one (#2464 rev5
-    N5).
-    """
-    return frozenset(codepoint for codepoint in range(0x110000)
-                     if unicodedata.category(chr(codepoint)) == "Cf")
-
-
 def _is_invisible_speaker_character(char):
     """True for a character that renders as nothing (Cf plus the extras)."""
     codepoint = ord(char)
-    return (codepoint in _get_cf_speaker_codepoints()
+    return (unicodedata.category(char) == "Cf"
             or any(start <= codepoint <= end
                    for start, end in _INVISIBLE_SPEAKER_EXTRA_RANGES))
 

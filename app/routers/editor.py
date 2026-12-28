@@ -483,7 +483,7 @@ class TakeRestoreRequest(SelectedTakeRequest):
 
 @router.post("/api/chunks/{index}/take_restore")
 async def restore_take_snapshot(index: int, request: TakeRestoreRequest, background_tasks: BackgroundTasks):
-    from audio_generation_owner import AudioGenerationCancelled
+    from audio_generation_owner import AudioGenerationCancelled, ensure_audio_generation_book_work
     from take_restoration import capture_restore_target, restore_editor_take
     with ensure_audio_generation_claim() as claim_id:
         try:
@@ -497,6 +497,9 @@ async def restore_take_snapshot(index: int, request: TakeRestoreRequest, backgro
             state.update(start_time=time.time(), logs=[f'Checking saved take for line {index}...'],
                          status='running', error=None)
             try:
+                if _has_live_undo_receipts(project_manager.root_dir):
+                    with ensure_audio_generation_book_work(project_manager.root_dir):
+                        expire_stale_undos()
                 restore_editor_take(project_manager, index, request, expected)
                 state['status'] = 'done'
                 state['logs'].append('Restore complete. Original saved bytes selected; displaced take retained.')
@@ -911,6 +914,38 @@ def _get_undo_take_rows():
             if receipt['book'] == book and now - receipt['created'] <= _DELETED_CHUNK_UNDO_TTL_SECONDS]
 
 
+def _has_live_undo_receipts(root_dir=None):
+    with _deleted_chunk_receipts_lock:
+        books = [receipt['book'] for receipt in _deleted_chunk_receipts.values() if receipt.get('revision')]
+    if not books:
+        return False
+    if root_dir is not None:
+        if not isinstance(root_dir, (str, os.PathLike)):
+            return False
+        return get_editor_book_identity(root_dir) in books
+    return True
+
+
+def expire_stale_undos():
+    """Caller holds the book lock, before an edit. An undo that missed a change never works again.
+
+    Two edits can bring the lines back to what they were, and then the digest
+    alone would accept that undo (#4249). The second edit still sees the change.
+    """
+    with _deleted_chunk_receipts_lock:
+        books = [receipt['book'] for receipt in _deleted_chunk_receipts.values() if receipt.get('revision')]
+    if not books or (book := get_editor_book_identity(os.path.dirname(SCRIPT_PATH))) not in books:
+        return
+    try:
+        revision = get_snapshot_digest(project_manager.read_saved_chunk_rows())
+    except (FileNotFoundError, ValueError):  # the edit itself reports lines that are gone or damaged
+        revision = None
+    with _deleted_chunk_receipts_lock:
+        for receipt in _deleted_chunk_receipts.values():
+            if receipt['book'] == book and receipt.get('revision') != revision:
+                receipt['revision'] = None  # keep the receipt: it still owns the audio of its line
+
+
 def apply_chunk_update(index, updates, expected_book_token, expected_uid):
     with reuse_book_state(os.path.dirname(SCRIPT_PATH), timeout=0.25):
         chunks = check_chunk_identity(index, expected_book_token, expected_uid)
@@ -973,6 +1008,8 @@ def apply_chunk_deletion(index, expected_book_token=None, expected_uid=None):
         if result is None:
             return None
         deleted, chunks, before_revision = result
+        # Kept beside the row, because an Undo has to send back the row that it got (#3921).
+        voice_changes = deleted.pop('_deleted_voice_changes', [])
         now = time.monotonic()
         identity = get_editor_book_identity(root)
         revision = get_snapshot_digest(chunks)
@@ -987,7 +1024,7 @@ def apply_chunk_deletion(index, expected_book_token=None, expected_uid=None):
                     receipt['revision'] = revision
             token = uuid.uuid4().hex
             _deleted_chunk_receipts[token] = {'created': now, 'book': identity, 'revision': revision,
-                'chunk': copy.deepcopy(deleted), 'index': index}
+                'chunk': copy.deepcopy(deleted), 'index': index, 'voice_changes': voice_changes}
         return deleted, chunks, token
 
 
@@ -1007,7 +1044,8 @@ def apply_chunk_restore(request):
                 or request.chunk != _get_path_free_row(receipt['chunk'])
                 or request.at_index != receipt['index']):
             raise HTTPException(status_code=409, detail='Undo expired or belongs to another book or deletion; refresh the Editor')
-        chunks = project_manager.restore_chunk(receipt['index'], copy.deepcopy(receipt['chunk']))
+        chunks = project_manager.restore_chunk(receipt['index'], {
+            **copy.deepcopy(receipt['chunk']), '_deleted_voice_changes': receipt['voice_changes']})
         if chunks is not None:
             restored_revision = get_snapshot_digest(chunks)
             with _deleted_chunk_receipts_lock:
@@ -1047,6 +1085,7 @@ def _apply_chunk_edit(operation, *args, recover=True):
 
             with ensure_book_state(os.path.dirname(SCRIPT_PATH), timeout=0.25,
                                    recover=recover, guard=guard):
+                expire_stale_undos()
                 return operation(*args)
     except (ValueError, OSError, RecursionError) as error:
         raise_book_fault(error)

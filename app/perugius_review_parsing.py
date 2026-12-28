@@ -2,9 +2,10 @@
 
 Lowest layer of the core.py split (#4261); imports no sibling core modules.
 """
-import re
 import time
 from typing import Optional
+
+from lazy_regex import lazy_compile
 
 __all__ = [
     "ETA_TASKS",
@@ -45,12 +46,12 @@ SPEAKER_MERGE_MARKER = "Merging duplicate names:"
 # and goes to the alias editor or batch review report (#2868, #2897).
 NICKNAME_EVIDENCE_MARKER = "NICKNAME_EVIDENCE_JSON"
 
-_PROGRESS_RE = re.compile(r'(\d+)\s*/\s*(\d+)')
+_PROGRESS_RE = lazy_compile(r'(\d+)\s*/\s*(\d+)')
 # The three-pass pipeline prints its own estimate after every finished unit
 # (three_pass_generate.RunProgress.eta_line): it knows the plan, the actual
 # counts and the call rate, which this tail scan cannot. Its fixed tail is
 # what is read; the text before it is shown as the progress string.
-_ETA_LINE_RE = re.compile(r'^ETA: (.*?) \[eta_seconds=(\d+) fraction=([0-9.]+)\]\s*$')
+_ETA_LINE_RE = lazy_compile(r'^ETA: (.*?) \[eta_seconds=(\d+) fraction=([0-9.]+)\]\s*$')
 
 # Tasks worth surfacing a progress/ETA estimate for, most-relevant first.
 ETA_TASKS = [
@@ -178,32 +179,32 @@ def _compute_eta(state: dict) -> dict:
     return {"elapsed_seconds": elapsed, "eta_seconds": eta_seconds, "progress": progress, "fraction": fraction}
 
 
-_REVIEW_ENTRIES_RE = re.compile(r'Review (complete|incomplete):\s*(\d+)\s*->\s*(\d+)\s*entries')
+_REVIEW_ENTRIES_RE = lazy_compile(r'Review (complete|incomplete):\s*(\d+)\s*->\s*(\d+)\s*entries')
 _REVIEW_SUMMARY_PATTERNS = {
-    "text_changed": re.compile(r'Text changed:\s*(\d+)'),
-    "speaker_changed": re.compile(r'Speaker changed:\s*(\d+)'),
-    "instruct_changed": re.compile(r'Instruct changed:\s*(\d+)'),
-    "annotations_changed": re.compile(r'Annotations changed:\s*(\d+)'),
-    "entries_changed": re.compile(r'Entries changed:\s*(\d+)'),
-    "entries_added": re.compile(r'Entries added:\s*(\d+)'),
-    "entries_removed": re.compile(r'Entries removed:\s*(\d+)'),
-    "narrators_merged": re.compile(r'Narrators merged:\s*(\d+)'),
-    "speakers_merged": re.compile(r'Speakers merged:\s*(\d+)'),
-    "batches_failed": re.compile(r'Batches failed:\s*(\d+)'),
-    "batches_skipped_vram": re.compile(r'Batches skipped \(low GPU VRAM\):\s*(\d+)'),
-    "total_changes": re.compile(r'Total changes:\s*(\d+)'),
+    "text_changed": lazy_compile(r'Text changed:\s*(\d+)'),
+    "speaker_changed": lazy_compile(r'Speaker changed:\s*(\d+)'),
+    "instruct_changed": lazy_compile(r'Instruct changed:\s*(\d+)'),
+    "annotations_changed": lazy_compile(r'Annotations changed:\s*(\d+)'),
+    "entries_changed": lazy_compile(r'Entries changed:\s*(\d+)'),
+    "entries_added": lazy_compile(r'Entries added:\s*(\d+)'),
+    "entries_removed": lazy_compile(r'Entries removed:\s*(\d+)'),
+    "narrators_merged": lazy_compile(r'Narrators merged:\s*(\d+)'),
+    "speakers_merged": lazy_compile(r'Speakers merged:\s*(\d+)'),
+    "batches_failed": lazy_compile(r'Batches failed:\s*(\d+)'),
+    "batches_skipped_vram": lazy_compile(r'Batches skipped \(low GPU VRAM\):\s*(\d+)'),
+    "total_changes": lazy_compile(r'Total changes:\s*(\d+)'),
 }
-_ALIAS_HEADER_RE = re.compile(r'Found \d+ nickname/alias mapping')
-_ALIAS_LINE_RE = re.compile(r"'(.+?)'\s*->\s*'(.+?)'\s*$")
-_NICKNAME_EVIDENCE_RE = re.compile(NICKNAME_EVIDENCE_MARKER + r':\s*(\{.*\})\s*$')
-_DIFF_PREVIEW_RE = re.compile(r'DIFF_PREVIEW_JSON:\s*(\{.*\})\s*$')
+_ALIAS_HEADER_RE = lazy_compile(r'Found \d+ nickname/alias mapping')
+_ALIAS_LINE_RE = lazy_compile(r"'(.+?)'\s*->\s*'(.+?)'\s*$")
+_NICKNAME_EVIDENCE_RE = lazy_compile(NICKNAME_EVIDENCE_MARKER + r':\s*(\{.*\})\s*$')
+_DIFF_PREVIEW_RE = lazy_compile(r'DIFF_PREVIEW_JSON:\s*(\{.*\})\s*$')
 # Worker lines the parent reads from a run's returned lines only. The review
 # diff preview and the nickname evidence carry book text, and users post task
 # logs.
 _RUN_ONLY_MARKERS = ('DIFF_PREVIEW_JSON:', NICKNAME_EVIDENCE_MARKER + ':')
-_FAILED_SECTIONS_RE = re.compile(r'FAILED_SECTIONS_JSON:\s*(\{.*\})\s*$')
-_REVIEW_FAILURE_RE = re.compile(r'REVIEW_FAILURE_JSON:\s*(\{.*\})\s*$')
-_REVIEW_DISPOSITION_RE = re.compile(r'REVIEW_DISPOSITION_JSON:\s*(\{.*\})\s*$')
+_FAILED_SECTIONS_RE = lazy_compile(r'FAILED_SECTIONS_JSON:\s*(\{.*\})\s*$')
+_REVIEW_FAILURE_RE = lazy_compile(r'REVIEW_FAILURE_JSON:\s*(\{.*\})\s*$')
+_REVIEW_DISPOSITION_RE = lazy_compile(r'REVIEW_DISPOSITION_JSON:\s*(\{.*\})\s*$')
 _MAX_REVIEW_FAILURE_MESSAGE_CHARS = 500
 
 

@@ -4,6 +4,7 @@ import hashlib
 import io
 import logging
 import re
+import stat
 import xml.parsers.expat as expat
 import zipfile
 from html import unescape
@@ -1030,9 +1031,9 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             raise ValueError('EPUB exceeds source upload limit')
     report = EpubExtractionReport(archive_bytes) if include_report else None
     if archive_bytes is None:
-        validate_epub_archive(epub_path)
+        validate_epub_archive(epub_path, allow_links=True)
     else:
-        validate_epub_archive(epub_path, archive_bytes=archive_bytes)
+        validate_epub_archive(epub_path, archive_bytes=archive_bytes, allow_links=True)
     source = io.BytesIO(archive_bytes) if archive_bytes is not None else epub_path
     with zipfile.ZipFile(source, 'r') as zf, Html5Reader() as html5_reader:
         # Share the package parser with bounded publication metadata review.
@@ -1112,9 +1113,14 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 except ValueError as error:
                     blocker = error
 
+        def read_evidence_member(name):
+            if stat.S_ISLNK(zf.getinfo(name).external_attr >> 16):
+                raise ValueError(f"EPUB archive entry is a symbolic link: {name!r}")
+            return zf.read(name)
+
         tocs = []
         encoding_notices = []
-        evidence = EpubNavigationEvidence(zf.read, resolver, toc_manifest, opf.find(opf_ns + 'spine'),
+        evidence = EpubNavigationEvidence(read_evidence_member, resolver, toc_manifest, opf.find(opf_ns + 'spine'),
                                           on_warning=encoding_notices.append)
         toc_entries, navigation = get_epub_toc_entries(
             zf, opf, opf_ns, toc_manifest, resolver=resolver, report=report, evidence=evidence,
@@ -1153,6 +1159,8 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     continue
                 if member and member not in checked and is_safe_epub_member_name(member):
                     checked.add(member)
+                    if stat.S_ISLNK(zf.getinfo(member).external_attr >> 16):
+                        continue
                     if blocker is not None and member in reported:
                         continue
                     raw = zf.read(member)
@@ -1304,6 +1312,9 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                                      resource=href, reason='non_linear_spine_item',
                                      **recovery_fields)
                 continue
+            if stat.S_ISLNK(zf.getinfo(href).external_attr >> 16):
+                # The bytes of a link are its target path, not a chapter (#4215).
+                raise ValueError(f"EPUB archive entry is a symbolic link: {href!r}")
             html_bytes = zf.read(href)
             targets = toc_by_path.get(href, [])
             anchor_ids = {fragment for fragment, _ in targets if fragment}

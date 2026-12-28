@@ -4,6 +4,8 @@ import ipaddress
 import re
 import tokenize
 
+from lazy_regex import lazy_compile
+
 # Tokenize the whole diagnostic together. In particular an apostrophe in a
 # word must have the same meaning for counters, quoted paths and division.
 # _LOG_TOKEN and its helper patterns preserve origin/main's redaction floor
@@ -12,11 +14,11 @@ _STRING_PREFIX = r"(?:[bruft]|[bft]r|r[bft])"
 _WORD_APOSTROPHE = r"(?<=[^\W_])'(?=[^\W\d_])"
 _CURLY_WORD_APOSTROPHE = r"(?<=[^\W_])\u2019(?=[^\W\d_])"
 _CURLY_CLOSE_END = r"(?=:?[.;!?]*(?:[\s,)}]|$))"
-_DECADE = re.compile(r"\d{2}s\b", re.I)
+_DECADE = lazy_compile(r"\d{2}s\b", re.I)
 _LOCK_PREFIX = 'Could not acquire file lock on '
-_LOCK_WAIT = re.compile(r' within \S+ seconds\.')
-_LOCK_TAIL = re.compile(r'\.lock(?= within \S+ seconds\.)')
-_LOG_TOKEN = re.compile(
+_LOCK_WAIT = lazy_compile(r' within \S+ seconds\.')
+_LOCK_TAIL = lazy_compile(r'\.lock(?= within \S+ seconds\.)')
+_LOG_TOKEN = lazy_compile(
     r"(?P<url>\b[a-z][a-z0-9+.-]{0,63}://\S+)"
     r"|(?:(?P<ssh>\b(?:(?:connect to host|could not resolve hostname|SSH to|The authenticity of host)[ \t]+"
     r"|(?:Connection (?:closed|reset) by(?: remote host)?(?![ \t]+(?:(?:peer|server)(?![\w:@%-]|\.\w)|remote host\b))|Permanently added"
@@ -58,8 +60,8 @@ _LOG_TOKEN = re.compile(
     # Consume runs of host suffix punctuation as a single gap.
     r"|(?P<punctuation>\.{2,}|\]{2,})"
     r"""|(?P<quote>['"])|(?P<separator>[\\/])|\s+""", re.I)
-_HOST_VALUE = re.compile(r"(?P<name>\w[\w.-]*|\[[\w:.%-]+\])(?::\d+)?|[a-f0-9]*:[a-f0-9:]+(?:%[\w.-]+)?", re.I)
-_COUNT_RESULT = re.compile(r"^([^\\/\n]*\bexpected [0-9]+/[0-9]+\b[^\n]*, got [0-9]+)/([0-9]+)$")
+_HOST_VALUE = lazy_compile(r"(?P<name>\w[\w.-]*|\[[\w:.%-]+\])(?::\d+)?|[a-f0-9]*:[a-f0-9:]+(?:%[\w.-]+)?", re.I)
+_COUNT_RESULT = lazy_compile(r"^([^\\/\n]*\bexpected [0-9]+/[0-9]+\b[^\n]*, got [0-9]+)/([0-9]+)$")
 
 # Closed word sets for the post-redaction restore pass (#3157, #3158, #3161).
 # The restore pass only ever reveals words from these closed sets (or a small
@@ -92,23 +94,23 @@ _SSH_AUTH_KEYWORDS = frozenset(('authenticating', 'authenticated', 'invalid'))
 # Strict H1 boundary: punctuation counts only when followed by whitespace or EOL.
 _STRICT_BOUNDARY = r"(?=(?:[ \t]+|$|[,;!?).](?:[ \t]|$)))"
 _STRICT_COUNT_BOUNDARY = r"(?=(?:[ \t]+|$|[,;!?).:](?:[ \t]|$)))"
-_STRICT_BOUNDARY_RE = re.compile(r"(?:[ \t]+|$|[,;!?).](?:[ \t]|$))")
-_STRICT_END_OR_PUNCT = re.compile(r"(?:$|[,;!?).](?:[ \t]|$))")
-_HOST_STATUS_FOLLOW = re.compile(r"(?:[ \t]+(?!\s|port\s+\d+\b)|$|[,;!?).](?:[ \t]|$))", re.I)
-_TIMED_OUT_FOLLOW = re.compile(r"[ \t]+out(?=(?:[ \t]+(?!\s|port\s+\d+\b)|$|[,;!?).](?:[ \t]|$)))", re.I)
-_PROSE_COLON_LEAD = re.compile(r"(?:^|[\s(\[{;,])(?:Connection[ \t]+)?(?:cancell?ed|closed)[ \t]+by[ \t]+$", re.I)
-_PROSE_COLON_FIELD = re.compile(r"^(?:user|host)[ \t]*:[ \t]*([a-z]+)$", re.I)
-_PROSE_COLON_AFTER_USER = re.compile(rf":[ \t]*([a-z]+){_STRICT_BOUNDARY}", re.I)
-_PROSE_USER_FOLLOW_RE = re.compile(rf"[ \t]+([a-z]+){_STRICT_BOUNDARY}", re.I)
-_COUNT_PREFIX_RE = re.compile(r"^(?:connect(?:ion|ing) to|Connection refused by|Failed to resolve)[ \t]+$", re.I)
-_COUNT_NOUN_FOLLOW = re.compile(rf"[ \t]+([a-z]+){_STRICT_COUNT_BOUNDARY}", re.I)
-_HOST_STATUS_PREFIX_RE = re.compile(r"^connect(?:ion|ing)?[ \t]+to[ \t]+host[ \t]+$", re.I)
-_CONN_CLOSED_BY_RE = re.compile(r"^Connection (?:closed|reset) by[ \t]+$", re.I)
-_USER_WORD_AFTER_RE = re.compile(r"[ \t]+user(?=[ \t]+)", re.I)
-_SPACES_RE = re.compile(r"[ \t]+")
+_STRICT_BOUNDARY_RE = lazy_compile(r"(?:[ \t]+|$|[,;!?).](?:[ \t]|$))")
+_STRICT_END_OR_PUNCT = lazy_compile(r"(?:$|[,;!?).](?:[ \t]|$))")
+_HOST_STATUS_FOLLOW = lazy_compile(r"(?:[ \t]+(?!\s|port\s+\d+\b)|$|[,;!?).](?:[ \t]|$))", re.I)
+_TIMED_OUT_FOLLOW = lazy_compile(r"[ \t]+out(?=(?:[ \t]+(?!\s|port\s+\d+\b)|$|[,;!?).](?:[ \t]|$)))", re.I)
+_PROSE_COLON_LEAD = lazy_compile(r"(?:^|[\s(\[{;,])(?:Connection[ \t]+)?(?:cancell?ed|closed)[ \t]+by[ \t]+$", re.I)
+_PROSE_COLON_FIELD = lazy_compile(r"^(?:user|host)[ \t]*:[ \t]*([a-z]+)$", re.I)
+_PROSE_COLON_AFTER_USER = lazy_compile(rf":[ \t]*([a-z]+){_STRICT_BOUNDARY}", re.I)
+_PROSE_USER_FOLLOW_RE = lazy_compile(rf"[ \t]+([a-z]+){_STRICT_BOUNDARY}", re.I)
+_COUNT_PREFIX_RE = lazy_compile(r"^(?:connect(?:ion|ing) to|Connection refused by|Failed to resolve)[ \t]+$", re.I)
+_COUNT_NOUN_FOLLOW = lazy_compile(rf"[ \t]+([a-z]+){_STRICT_COUNT_BOUNDARY}", re.I)
+_HOST_STATUS_PREFIX_RE = lazy_compile(r"^connect(?:ion|ing)?[ \t]+to[ \t]+host[ \t]+$", re.I)
+_CONN_CLOSED_BY_RE = lazy_compile(r"^Connection (?:closed|reset) by[ \t]+$", re.I)
+_USER_WORD_AFTER_RE = lazy_compile(r"[ \t]+user(?=[ \t]+)", re.I)
+_SPACES_RE = lazy_compile(r"[ \t]+")
 
 # Additive pass helpers (#3157, #3161): strictly more redacting than origin/main.
-_SSH_AUTH_NON_HOST_RE = re.compile(
+_SSH_AUTH_NON_HOST_RE = lazy_compile(
     r"(?:port[ \t]+\d+\b|\[preauth\](?=[\s,;)}!?]|$)"
     r"|(?:in|from|to|then|and|or|during|before|after|while|cannot|open|lock)(?=[ \t]|$)"
     r"|connect(?:ion|ing)?(?=[ \t]|$)|ssh(?=[ \t]|$)|cancell?ed(?=[ \t]|$)|error(?=[ \t]*:)"
@@ -119,51 +121,51 @@ _SSH_AUTH_NON_HOST_RE = re.compile(
 )
 _SSH_QUOTED_SINGLE = rf"(?:\\\\|\\'(?=\w)|\\[^'\n;:=\\/)\]]|{_WORD_APOSTROPHE}|[^'\\\n;:=\\/)\]])*"
 _SSH_QUOTED_DOUBLE = r'(?:\\\\|\\"(?=\w)|\\[^"\n;:=\\/)\]]|[^"\\\n;:=\\/)\]])*'
-_SSH_AUTH_TAIL_RE = re.compile(
+_SSH_AUTH_TAIL_RE = lazy_compile(
     r"(?P<space>[ \t]+)"
     rf"""(?:(?:'(?P<sq>{_SSH_QUOTED_SINGLE})'|"(?P<dq>{_SSH_QUOTED_DOUBLE})")|(?P<user>[^\s,;)}}]+))""",
     re.I,
 )
-_SSH_AUTH_HOST_RE = re.compile(
+_SSH_AUTH_HOST_RE = lazy_compile(
     r"(?:[ \t]+(?:from[ \t]+)?|[,)][ \t]*from[ \t]+)(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)",
     re.I,
 )
-_SSH_CONN_TAIL_RE = re.compile(
+_SSH_CONN_TAIL_RE = lazy_compile(
     r"(?P<space>[ \t]+)(?!port[ \t]+\d+\b)(?P<user>[^\s,;)}:/\\]+)[ \t]+"
     r"(?P<open>\([ \t]*)?(?P<host>[\w@.:%\[\]-]+)(?(open)[ \t]*\)|(?=[\s,;)}!?]|$))(?![ \t]*=)",
     re.I,
 )
-_SSH_SINGLE_HOST_RE = re.compile(
+_SSH_SINGLE_HOST_RE = lazy_compile(
     r"(?P<space>[ \t]+)(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)",
     re.I,
 )
-_SSH_LIST_TOKEN_RE = re.compile(r"(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)")
-_SSH_CLOSE_RE = re.compile(r"[ \t]*\)(?![ \t]*=)")
-_SSH_LABEL_VALUE_RE = re.compile(r"[ \t]+(?:[0-9]+|[a-zA-Z-]+(?:[ \t]+[a-zA-Z-]+)*)(?=[ \t]*,)")
-_SSH_LIST_STATUS_RE = re.compile(r"(?:timed[ \t]+out|closed)(?=[ \t]*,)", re.I)
-_SSH_LIST_SUFFIX_RE = re.compile(r"[.:]+")
+_SSH_LIST_TOKEN_RE = lazy_compile(r"(?P<host>[\w@.:%\[\]-]+)(?=[\s,;)}!?]|$)(?![ \t]*=)")
+_SSH_CLOSE_RE = lazy_compile(r"[ \t]*\)(?![ \t]*=)")
+_SSH_LABEL_VALUE_RE = lazy_compile(r"[ \t]+(?:[0-9]+|[a-zA-Z-]+(?:[ \t]+[a-zA-Z-]+)*)(?=[ \t]*,)")
+_SSH_LIST_STATUS_RE = lazy_compile(r"(?:timed[ \t]+out|closed)(?=[ \t]*,)", re.I)
+_SSH_LIST_SUFFIX_RE = lazy_compile(r"[.:]+")
 _SSH_ERRNOS = frozenset(errno.errorcode.values()) | {'E2BIG', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE'}
-_SSH_DIAGNOSTIC_RE = re.compile(
+_SSH_DIAGNOSTIC_RE = lazy_compile(
     r"(?:HTTP|TLS|SSL|SSH|OpenSSH|SFTP|SOCKS?)v?\d+(?:\.\d+)*"
     r"|v\d+(?:\.\d+)+|IPv[46]|(?:TCP|UDP|QUIC)\d+"
     r"|(?:err(?:or|no)?|wsa)-?\d+|(?-i:EAI\d+|E\d{2,})",
     re.I,
 )
-_SHORT_HOST_RE = re.compile(r"[^\W_]+(?:-+[^\W_]+)*")
+_SHORT_HOST_RE = lazy_compile(r"[^\W_]+(?:-+[^\W_]+)*")
 _ENDPOINT_SLOT_KINDS = frozenset(('login', 'endpoint', 'url', 'address'))
-_SSH_ROLE_HOST_RE = re.compile(
+_SSH_ROLE_HOST_RE = lazy_compile(
     r"\bConnection (?:closed|reset) by[ \t]+"
     r"(?:(?:peer|server|remote)[ \t]+(?P<open>\([ \t]*)?|(?P<bare_open>\([ \t]*))",
     re.I,
 )
-_COUNT_HOST_RE = re.compile(
+_COUNT_HOST_RE = lazy_compile(
     r"[ \t]+(?:[a-z-]+[ \t]+)*(?P<noun>[a-z]+)[ \t]*\((?P<host>[\w@.:%\[\]-]+)\)", re.I,
 )
-_PORT_FOLLOW_RE = re.compile(r"[ \t]+port[ \t]+\d+\b", re.I)
-_BRACKET_HOST_RE = re.compile(r"\[[\w:.%-]+\]", re.I)
+_PORT_FOLLOW_RE = lazy_compile(r"[ \t]+port[ \t]+\d+\b", re.I)
+_BRACKET_HOST_RE = lazy_compile(r"\[[\w:.%-]+\]", re.I)
 # Accept Unicode letters after a dot without treating versions like TLS1.3 as hosts.
-_DOT_WORD_RE = re.compile(r"\.[^\W\d_]|^\d+(?:\.\d+){3}\.?$")
-_PORT_ADDRESS_RE = re.compile(
+_DOT_WORD_RE = lazy_compile(r"\.[^\W\d_]|^\d+(?:\.\d+){3}\.?$")
+_PORT_ADDRESS_RE = lazy_compile(
     r"(?<![\w.:-])(?:\d+(?:\.\d+){3}|\[[\da-f:.]+(?:%[\w.-]+)?\]|[\da-f]*:[\da-f:.]+(?:%[\w.-]+)?)(?=[ \t]+port[ \t]+\d+\b)",
     re.I,
 )
@@ -211,4 +213,4 @@ _JOINED_STRING_ENDS = {getattr(tokenize, name, None) for name in ('FSTRING_END',
 # A traceback frame's first line: `  File "<path>", line N, in <function>`.
 # Exception groups indent frames with vertical bars. Match only at the start
 # of a chunk, allowing literal newlines inside the quoted path (#3262).
-_TRACEBACK_FILE = re.compile(r'([ \t|]*File ")([\s\S]*?)(", line \d+(?=(?:, in [^\n]*)?(?:\n|$)))')
+_TRACEBACK_FILE = lazy_compile(r'([ \t|]*File ")([\s\S]*?)(", line \d+(?=(?:, in [^\n]*)?(?:\n|$)))')

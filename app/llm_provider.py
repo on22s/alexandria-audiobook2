@@ -23,11 +23,11 @@ import stat
 import threading
 import time
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 import h11
 import httpcore2
 import httpx2
-from openai import APIConnectionError
 from json_depth import JSONDepthError, STATE_MAX_JSON_DEPTH, check_json_depth
 from json_metadata import get_unique_json_object
 from lmstudio_settings import is_local_llm_endpoint
@@ -41,7 +41,6 @@ from almanfi_script_refusals import (
     apply_script_split_policy, begin_script_attempt, is_transport_failure, read_script_refusal,
     record_script_response,
 )
-from almanfi_sdk_client import _DeterministicErrorOpenAI
 from almanfi_credentials import (
     MissingAPIKeyError, ResolvedCredential, get_effective_authorization, get_explicit_authorization,
     get_provider_headers, has_explicit_authorization_header, has_unresolved_authorization_reference,
@@ -67,14 +66,16 @@ import almanfi_error_policy as _error_policy
 import almanfi_json_limits as _json_limits
 import almanfi_manual_transport as _manual_transport
 import almanfi_script_refusals as _script_refusals
-import almanfi_sdk_client as _sdk_client
 from llm_runtime_facade import forward_llm_runtime_state as _forward_llm_runtime_state
+
+if TYPE_CHECKING:  # The facade below loads these two when they are first read.
+    from openai import APIConnectionError
+    from almanfi_sdk_client import _DeterministicErrorOpenAI as OpenAI
 
 # Private names explicitly imported by callers.
 _MAX_JSON_DEPTH = _json_limits._MAX_JSON_DEPTH
 _MAX_MANUAL_JSON_DEPTH = _manual_transport._MAX_MANUAL_JSON_DEPTH
 _PrefixReplayStream = _script_refusals._PrefixReplayStream
-_SDKOpenAI = _sdk_client._SDKOpenAI
 _decode_script_json_bytes = _script_refusals._decode_script_json_bytes
 _find_http11_stream = _script_refusals._find_http11_stream
 _find_in_memory_bytestream = _script_refusals._find_in_memory_bytestream
@@ -166,16 +167,21 @@ __all__ = (
     'urlparse',
 )
 
-_forward_llm_runtime_state(__name__, {
+# `OpenAI` is the one client constructor for the whole app, so the retry policy in
+# almanfi_sdk_client cannot be bypassed by a caller reaching for the bare SDK class.
+# Tests patch this name. The SDK takes about 200 ms to import, so these names load it
+# when they are first read, not when the app starts (#4396).
+_facade = _forward_llm_runtime_state(__name__, {
     '_manual_request_owners': _manual_transport,
     '_manual_request_owners_lock': _manual_transport,
     '_REASONING_EFFORT_MESSAGES': _error_policy,
     '_script_attempt': _script_refusals,
+}, {
+    'APIConnectionError': ('openai', 'APIConnectionError'),
+    'OpenAI': ('almanfi_sdk_client', '_DeterministicErrorOpenAI'),
+    '_DeterministicErrorOpenAI': ('almanfi_sdk_client', '_DeterministicErrorOpenAI'),
+    '_SDKOpenAI': ('almanfi_sdk_client', '_SDKOpenAI'),
 })
-
-# One client constructor for the whole app, so the retry policy above cannot be
-# bypassed by a caller reaching for the bare SDK class. Tests patch this name.
-OpenAI = _DeterministicErrorOpenAI
 
 
 def make_run_client(config, active_llm_config, timeout):
@@ -248,7 +254,7 @@ def make_llm_client(llm_config, timeout, respect_profile_timeout=True):
         return ConfiguredOpenAI(client, get_provider_extra_body(llm_config), limits=limits) if limits else client
     from lmstudio_settings import normalize_llm_endpoint
     endpoint = normalize_llm_endpoint(llm_config.get("base_url"))
-    client = OpenAI(
+    client = _facade.OpenAI(
         base_url=endpoint or llm_config.get("base_url", "http://localhost:11434/v1"),
         api_key=resolve_client_api_key(llm_config),
         timeout=(get_profile_timeout(llm_config, timeout)

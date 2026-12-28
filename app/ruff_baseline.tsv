@@ -113,7 +113,7 @@ app/device_utils.py	BLE001	f67885c5c63d84e6	observe - Optional hardware metric s
 app/dialogue_spans.py	B007	d51e5ceb9ad770dc	Retain the existing loop unpacking.
 app/docx_publication.py	B904	3bdf2dc749da3cb1	Preserve exception chains and existing error reporting.
 app/docx_publication.py	BLE001	d02f4d14bda0c3a6	publish_docx_upload - Close failure retained for the caller.
-app/elinalise_advanced_personas.py	BLE001	1ab781185e0ada67	_discover_batch_characters - Boundary reports failure or records an unavailable result.
+app/elinalise_advanced_personas.py	BLE001	6ff84d98210ddf82	_discover_batch_characters - Boundary reports failure or records an unavailable result.
 app/elinalise_advanced_personas.py	BLE001	9fc71e4f94e7df5a f0670a7cda6063d6	_run_advanced_speaker_generation - Boundary reports failure or records an unavailable result.
 app/elinalise_advanced_personas.py	BLE001	0cc8a53d88128286 1a6e20f7f27071d8	_save_generated_preview - Boundary reports failure or records an unavailable result.
 app/elinalise_advanced_personas.py	BLE001	40706423a7f5669c	run_advanced_persona_generation - Boundary reports failure or records an unavailable result.
@@ -386,6 +386,10 @@ app/integration_corpus.py	BLE001	6a0eb31289f1282d	build_manifest - Boundary repo
 app/julie_config_secrets.py	B904	89024b437ab8dde3	Preserve exception chains and existing error reporting.
 app/julie_gpu_stats.py	BLE001	ee00e38f50b79b9b f79b3e70be3120ff 05a487269a9275d2	get_gpu_stats - Boundary reports failure or records an unavailable result.
 app/julie_llm_diagnostics.py	BLE001	b93a7f55f90c8012 5f06b8d3cb100bfd	_run_llm_test - Boundary reports failure or records an unavailable result.
+app/lara_auto_asides.py	B905	8c825cf939de1f7e	Preserve zip truncation until input lengths are checked.
+app/lara_auto_emissions.py	B905	8a9679e4f09011dc 6a2c0855012dcda1	Preserve zip truncation until input lengths are checked.
+app/lara_auto_role_readings.py	B007	55b0d674d3464348	Retain the existing loop unpacking.
+app/lara_paired_quotes.py	B007	c3e05204644d8b9f	Retain the existing loop unpacking.
 app/linia_token_windows.py	B905	a648a9ba0578462f 8f253d190870602f	Preserve zip truncation until input lengths are checked.
 app/llm_bench.py	BLE001	bb85a7ea273a6f65	measure_throughput - Boundary reports failure or records an unavailable result.
 app/local_unit_shards.py	B905	14d1c2970fada446 14d1c2970fada446	Preserve zip truncation until input lengths are checked.
@@ -495,12 +499,9 @@ app/routers/voicelab.py	BLE001	518118b293c03a97	_safe_config_summary - Boundary 
 app/routers/voicelab.py	BLE001	5bfab2a81ea2a37c	voicelab_get_config - Boundary reports failure or records an unavailable result.
 app/routers/voices.py	B008	09892cae154daddf 9445415e647f2f54 adf3ba6e6960f0cb 42ecf56d770d0f92	Preserve definition-time initialization.
 app/routers/voices.py	B905	5de46770540a48a8 684ac796f06e5b1f	Preserve zip truncation until input lengths are checked.
-app/roxy_auto_quote_roles.py	B007	55b0d674d3464348	Retain the existing loop unpacking.
-app/roxy_auto_quote_roles.py	B905	8c825cf939de1f7e 8a9679e4f09011dc 6a2c0855012dcda1	Preserve zip truncation until input lengths are checked.
 app/roxy_checkpoint_prefix.py	B905	e4cc6028a4809bd4 1487bdd6744d0360	Preserve zip truncation until input lengths are checked.
 app/roxy_quote_region_match.py	BLE001	957e53ef20d178ca	_quote_region_findings - Boundary reports failure or records an unavailable result.
 app/roxy_quote_regions.py	B905	3af0365bdbf5549c	Preserve zip truncation until input lengths are checked.
-app/roxy_single_quote_spans.py	B007	c3e05204644d8b9f	Retain the existing loop unpacking.
 app/rudeus_voice_delivery.py	BLE001	5f28a8d4cd6d4a01	_is_catalogued_clip_file - Boundary reports failure or records an unavailable result.
 app/rudeus_voice_mutations.py	B905	701ced25509c75e0	Preserve zip truncation until input lengths are checked.
 app/rudeus_voice_save_preview.py	B904	48df764f5376bdb1	Preserve exception chains and existing error reporting.

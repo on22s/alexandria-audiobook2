@@ -27,6 +27,7 @@ from norn_epub_xml_safety import (
     _read_archive_xml_bounded,
     _validate_raw_xml_entities,
     _validate_xml_entities,
+    copy_element_tree,
 )
 from alexandria_alignment import (
     EpubMarkupRefusal,
@@ -661,7 +662,7 @@ def _get_visible_label_text(segment, media_type):
                 else _get_excluded_tags(media_type))
     if not any(_flow_name(node.tag, excluded) == RUBY_READING_TAG for node in element.iter()):
         return segment["text"]
-    clone = copy.deepcopy(element)
+    clone = copy_element_tree(element)
     for parent in reversed(list(clone.iter())):
         for child in list(parent):
             if _flow_name(child.tag, excluded) == RUBY_READING_TAG:

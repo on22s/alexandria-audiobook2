@@ -475,7 +475,10 @@ La barra lateral de Configuración muestra **Conexión** y **Motor de voz** por 
 - **Generar personas**, con:
   - el selector de alcance (solo personajes sin voz, o todos los personajes);
   - **Guardar primero las voces actuales en la biblioteca**;
-  - un tamaño de lote en **Avanzado**.
+  - un tamaño de lote en **Avanzado**;
+  - con **Avanzado** activado, **Ejecutar una parte a la vez**: **1. Personas de los personajes**,
+    **2. Descripciones de voz**, **3. Voces**. Detente después de la parte 1 para elegir las voces
+    por tu cuenta, o edita las descripciones guardadas antes de la parte 3.
 - **Sugerir voces LoRA**; los candidatos se pueden aceptar con **Aplicar todo** o rechazar
   con **Descartar**.
 - **Validar y guardar** / **Validar y reanudar** para una ejecución de personas en pausa.

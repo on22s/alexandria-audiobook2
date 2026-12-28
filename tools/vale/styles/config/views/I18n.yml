@@ -1,0 +1,7 @@
+# Every string of a translation catalog, at any depth. Keys are not read.
+# Idea from the I18n view of jdkato/microcopy (MIT, AlexandriaUI/LICENSE).
+# That view also separates labels from messages, which no rule here needs.
+engine: dasel
+scopes:
+  - name: message
+    expr: 'search(typeOf($this) == "string")'

@@ -104,6 +104,77 @@ class AlignmentCliRegressionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "empty filename"):
             alignment.validate_epub_archive("book.epub", archive_bytes=raw.getvalue())
 
+    def test_epub_preflight_names_unreadable_entries_and_reads_open_files(self):
+        # #4215: these raised RuntimeError or NotImplementedError, or passed.
+        import stat
+        from tests.test_epub_package import _patch_zip_entry_header
+        from tests.test_epub_structure import _load_fuzz_common
+
+        fuzz_common = _load_fuzz_common()
+
+        def build(name, mode=0, data=b"chapter.xhtml"):
+            raw = io.BytesIO()
+            with zipfile.ZipFile(raw, "w") as archive:
+                archive.writestr("first.xhtml", "A" * 100)
+                entry = zipfile.ZipInfo(name)
+                entry.external_attr = mode << 16
+                archive.writestr(entry, data)
+            return raw.getvalue()
+
+        plain = build("odd.xhtml", stat.S_IFREG | 0o644)
+        cases = (
+            ("encrypted: 'odd.xhtml'", _patch_zip_entry_header(plain, 1, flag_or=0x1)),
+            ("encrypted: 'odd.xhtml'", _patch_zip_entry_header(plain, 1, flag_or=0x40)),
+            (r"unsupported compression method: 'odd.xhtml' \(.+\)",
+             _patch_zip_entry_header(plain, 1, compress_type=99)),
+            ("symbolic link: 'odd.xhtml'", build("odd.xhtml", stat.S_IFLNK | 0o777)),
+            ("symbolic link: 'odd/'", build("odd/", stat.S_IFLNK | 0o777)),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "book.epub"
+            for message, raw in cases:
+                path.write_bytes(raw)
+                for source, options in ((str(path), {}), ("", {"archive_bytes": raw}), (io.BytesIO(raw), {})):
+                    with self.subTest(message=message, source=type(source).__name__, options=list(options)):
+                        with self.assertRaisesRegex(ValueError, message) as caught:
+                            try:
+                                alignment.validate_epub_archive(source, **options)
+                            except ValueError as error:
+                                self.assertTrue(fuzz_common.is_expected_epub_extract_value_error(error))
+                                self.assertTrue(fuzz_common.is_expected_load_epub_value_error(error))
+                                raise
+                        self.assertIs(ValueError, type(caught.exception))
+            # Nothing reads a directory, so its flags do not matter.
+            for raw in (plain, _patch_zip_entry_header(build("odd/", data=b""), 1, flag_or=0x1)):
+                path.write_bytes(raw)
+                with path.open("rb") as opened:
+                    for source in (str(path), opened, io.BytesIO(raw)):
+                        alignment.validate_epub_archive(source)
+                        with patch.object(alignment, "EPUB_MAX_ARCHIVE_BYTES", len(raw) - 1):
+                            with self.assertRaisesRegex(ValueError, "input limit"):
+                                alignment.validate_epub_archive(source)
+
+        class WithoutDescriptor:
+            def __init__(self, raw):
+                source = io.BytesIO(raw)
+                self.read, self.seek, self.tell = source.read, source.seek, source.tell
+                self.seekable = source.seekable
+
+        alignment.validate_epub_archive(WithoutDescriptor(plain))
+        stream = io.BytesIO(plain)
+        stream.seek(7)
+        with patch.object(alignment, "EPUB_MAX_ARCHIVE_BYTES", len(plain) - 1), \
+                self.assertRaisesRegex(ValueError, "input limit"):
+            alignment.validate_epub_archive(stream)
+        self.assertEqual(7, stream.tell())
+        # Python can be built without a codec. zipfile then raises a plain RuntimeError.
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, "w", zipfile.ZIP_LZMA) as archive:
+            archive.writestr("odd.xhtml", "A" * 100)
+        with patch.object(zipfile, "lzma", None), self.assertRaisesRegex(
+                ValueError, "unsupported compression method: 'odd.xhtml'"):
+            alignment.validate_epub_archive(raw)
+
     def test_epub_loader_rejects_archive_before_ebooklib_reads_it(self):
         with patch_family((nanahoshi_alignment_text_match, nanahoshi_epub_markup_cleanup, alignment), "EPUB_AVAILABLE", True), \
              patch.object(alignment, "validate_epub_archive",

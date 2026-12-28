@@ -1,0 +1,14 @@
+# The action block writes the replacement in the message. Nothing edits a file.
+# "Right-click to ..." names the gesture on purpose, so a hyphen before it passes.
+extends: existence
+message: "Start with the action: '%s' should be '%s'."
+level: warning
+action:
+  name: edit
+  params:
+    # Mid-sentence, the space stops `capitalize` and is trimmed later.
+    - [regex, '^(?:click|tap|press)(?: here| the button)? to\s+', ' ']
+    - [regex, '^(?:Click|Tap|Press)(?: here| the button)? to\s+', '']
+    - [capitalize]
+tokens:
+  - '(?<!-)(?:[Cc]lick|[Tt]ap|[Pp]ress)(?: here| the button)? to \w+'

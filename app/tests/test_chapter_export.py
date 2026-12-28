@@ -533,13 +533,14 @@ class RouteTests(unittest.TestCase):
             Path(voices).write_text(json.dumps({"Hero": {"ready": True}}), encoding="utf-8")
             with patch_family(get_editor_family(), "SCRIPT_PATH", script), \
                  patch_family(get_editor_family(), "DATA_DIR", tmp), \
-                 patch.object(editor_module, "claim_gpu_task"):
+                 patch_family(get_editor_family(), "_reserve_export_task") as reserve:
                 with self.assertRaises(HTTPException) as ctx:
                     asyncio.run(editor_module.export_chapters(
                         editor_module.ChapterExportRequest(require_ready=True),
                         editor_module.BackgroundTasks()))
             self.assertEqual(409, ctx.exception.status_code)
             self.assertIn("NARRATOR", ctx.exception.detail["speakers"])
+            reserve.assert_not_called()
 
     def test_preview_rejects_the_same_invalid_padding_as_export(self):
         with self.assertRaises(HTTPException) as ctx:

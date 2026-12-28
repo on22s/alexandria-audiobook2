@@ -24,6 +24,7 @@ from norn_epub_xml_safety import (
     _read_archive_member_bounded,
     _read_archive_xml_bounded,
     _validate_archive_package_entities,
+    get_serialized_xml,
 )
 from alexandria_alignment import (
     EpubMarkupRefusal,
@@ -1078,5 +1079,5 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver, *, retained_names
         return nav_bytes
     ET.register_namespace('', XHTML_NS)
     ET.register_namespace('epub', OPS_NS)
-    nav_xml = ET.tostring(root, encoding="unicode")
+    nav_xml = get_serialized_xml(root)
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + nav_xml).encode("utf-8")

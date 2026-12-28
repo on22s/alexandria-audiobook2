@@ -3,18 +3,21 @@
 Part of the llm_provider split (#4403).
 """
 
+from __future__ import annotations
+
 import json
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 import re
+import sys
 import time
 from types import SimpleNamespace
 
 import h11
 import httpcore2
 import httpx2
-from openai import APIConnectionError
 
+from lazy_regex import lazy_compile
 from json_metadata import get_unique_json_object
 from almanfi_json_limits import _is_json_nesting_deeper_than
 from almanfi_error_policy import SERVING_EFFORT_LEVELS, get_reasoning_effort_error
@@ -61,7 +64,7 @@ def record_script_response(response):
 
 # A code alone is not enough when the provider gives a contradictory or
 # unfamiliar explanation. Only a numeric reference is inert.
-_SCRIPT_REFERENCE = re.compile(r" Ref [0-9]+\.\Z")
+_SCRIPT_REFERENCE = lazy_compile(r" Ref [0-9]+\.\Z")
 _SCRIPT_REFUSAL_STATUSES = frozenset({400, 401, 403, 404, 422, 500, 502})
 _SCRIPT_AUTH_STATUSES = frozenset({400, 401, 403, 422, 500, 502})
 _SCRIPT_MODEL_STATUSES = frozenset({400, 404, 422})
@@ -71,16 +74,16 @@ _CREDENTIAL_NOUN = (
     r"(?:API key|x-api-key|credential"
     r"|(?:(?:access|bearer|auth|authentication|api|oauth) )?token)"
 )
-_CREDENTIAL_REFUSAL = re.compile(
+_CREDENTIAL_REFUSAL = lazy_compile(
     rf"(?:Bad|Invalid|Incorrect|Expired|Revoked) {_CREDENTIAL_NOUN}"
     rf"|(?:(?:Your|The|This) )?{_CREDENTIAL_NOUN}"
     rf" (?:(?:is|has been) (?:invalid|expired|revoked)|(?:has )?expired|revoked|lacks access)",
     re.I,
 )
-_MISSING_MODEL = re.compile(
+_MISSING_MODEL = lazy_compile(
     r"""(?:The model|Model) (['"`]?)(?P<name>[A-Za-z0-9][A-Za-z0-9_./:-]*)\1 does not exist\.?""")
 _EFFORT_LEVEL = "(?:" + "|".join(SERVING_EFFORT_LEVELS) + ")"
-_EFFORT_REFUSAL = re.compile(
+_EFFORT_REFUSAL = lazy_compile(
     rf"""reasoning_effort (["']?){_EFFORT_LEVEL}\1 is not supported(?: by the chat template)?"""
     rf"(?:, supported levels: {_EFFORT_LEVEL}(?:, {_EFFORT_LEVEL})*)?"
     rf"|Conflicting thinking settings: enable_thinking=false with reasoning_effort={_EFFORT_LEVEL}")
@@ -354,11 +357,17 @@ def read_script_refusal(error):
     return None
 
 
+def _is_sdk_connection_error(error):
+    """Only a loaded SDK can have raised one, so never import the SDK to ask (#4396)."""
+    return isinstance(error, getattr(sys.modules.get("openai"), "APIConnectionError", ()))
+
+
 def is_transport_failure(error):
     """A retryable parse error or HTTP status is not a disconnected provider."""
     attempt = _script_attempt.get()
     return (attempt is not None and not attempt.received
-            and isinstance(error, (ConnectionError, TimeoutError, APIConnectionError,
-                                   httpx2.NetworkError, httpx2.TimeoutException))
+            and (isinstance(error, (ConnectionError, TimeoutError,
+                                    httpx2.NetworkError, httpx2.TimeoutException))
+                 or _is_sdk_connection_error(error))
             and getattr(error, "status_code", None) is None
             and getattr(error, "response", None) is None)

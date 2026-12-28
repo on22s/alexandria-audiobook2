@@ -2154,6 +2154,32 @@ class ValeCanaryTests(unittest.TestCase):
         self.assertEqual(out.getvalue().splitlines(),
                          ["docs/guide.md:3:1: Unslop.AIWords (unslop 7): AI word 'Additionally'."])
 
+    def test_a_users_own_vale_config_cannot_change_text_or_changed_mode(self):
+        # #4428: Vale also merges in a user's own config, and a rule set to NO there was off here too.
+        hits = (CANARY / "hits.md").read_text(encoding="utf-8")
+        root = _make_repo(self, {"README.md": "Base.\n", "xdg/vale/.vale.ini": (
+            "MinAlertLevel = error\n[*.md]\nUnslop.Praise = NO\n[*.block]\nUnslop.Praise = NO\n")})
+        _git(root, "checkout", "-q", "-b", "lane")
+        Path(root, "README.md").write_text(hits, encoding="utf-8")
+        _git(root, "commit", "-q", "-am", "lane")
+        modes = (["--text", str(CANARY / "hits.md")], ["--changed", "main", "--repo", root])
+
+        def run(argv):
+            out = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                return tool.main(argv), out.getvalue()
+        plain = [run(argv) for argv in modes]
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(Path(root, "xdg"))}):
+            # The planted config works: Vale without --no-global loses the rule.
+            control = subprocess.run([str(VALE), f"--config={tool.CONFIG}", "--output=JSON", "--no-exit",
+                                      str(CANARY / "hits.md")], capture_output=True, text=True, check=True).stdout
+            self.assertIn("Unslop.Chatbot", control)
+            self.assertNotIn("Unslop.Praise", control)
+            self.assertEqual([run(argv) for argv in modes], plain)
+        for code, out in plain:
+            self.assertEqual(code, 1)
+            self.assertIn("Unslop.Praise", out)
+
     def test_html_block_start_ends_paragraph_so_backticks_cannot_pair_across_it(self):
         # #3448: CommonMark HTML blocks (types 1-6) interrupt paragraphs.
         for tag in ("<div>", "<details>", "<p>", "<pre>"):

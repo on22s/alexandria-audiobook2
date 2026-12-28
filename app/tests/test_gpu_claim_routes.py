@@ -152,9 +152,8 @@ class GpuClaimRouteTests(_IsolatedDataDirTestCase):
              patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), "load_app_config", return_value={
                  "llm": {"model_name": "test", "base_url": "http://localhost:1234/v1"}}), \
              patch.object(system, "apply_lmstudio_settings", return_value=(True, "ok")) as optimize, \
-             patch.object(system, "get_lmstudio_status", return_value={"loaded": True}), \
              patch.object(system, "get_current_status", return_value={"loaded": True, "optimized": True,
-                                                                       "management_verified": True}), \
+                                                                       "management_verified": True}) as status, \
              patch.object(voices, "_suggest_voices_impl", return_value={"suggestions": []}) as suggest:
             for name, call in (
                 ("voices", lambda: voices.suggest_voices(voices.SuggestVoicesRequest())),
@@ -168,12 +167,14 @@ class GpuClaimRouteTests(_IsolatedDataDirTestCase):
                     self.assertFalse(state[name]["running"])
                     self.assertTrue(state["audio"]["running"])
             optimize.assert_not_called()
+            status.assert_not_called()
             suggest.assert_not_called()
             state["audio"]["running"] = False
             asyncio.run(voices.suggest_voices(voices.SuggestVoicesRequest()))
             asyncio.run(system.lmstudio_optimize(system.LMStudioOptimizeRequest(enable=True)))
             suggest.assert_called_once()
             optimize.assert_called_once_with("test", ideal=True)
+            self.assertEqual(2, status.call_count, "ownership before the reload, verification after it")
             self.assertFalse(state["voices"]["running"])
             self.assertFalse(state["lmstudio_optimize"]["running"])
 

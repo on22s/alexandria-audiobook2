@@ -372,6 +372,97 @@ class SpeakerPackagesPageTests(RouteCase):
                             self.assertIn("Speaker detection is not available", answer.json()["detail"])
                             self.assertEqual(([], []), (self.runs, list(Path(self.uploads).iterdir())))
 
+    def test_missing_packages_are_named_before_a_token_that_would_not_help(self):
+        """The Preparer has the same order. Else the user gets a token first, and only then hears that it is no use."""
+        self.stack.enter_context(patch.dict(os.environ, HF_TOKEN=""))
+        no_token = "Speaker diarization requires a Hugging Face token with Community-1 access."
+        for missing, status, says in ((["pyannote.audio"], 503, "Speaker detection is not available"),
+                                      ([], 400, no_token), (None, 400, no_token)):
+            for choice in ("diarize", "auto_detect_speakers"):
+                settings = {"model": "model.gguf", choice: True}
+                for name, post in (("single", lambda chosen=settings: self.post_single("one.wav", chosen)),
+                                   ("batch", lambda chosen=settings: self.post_batch(["one.wav"], chosen))):
+                    with self.subTest(missing=missing, choice=choice, route=name), \
+                            patch.object(routes, "get_missing_preparer_packages", return_value=missing) as probe:
+                        answer = post()
+                        self.assertIn(says, answer.json()["detail"])
+                        self.assertEqual(status, answer.status_code)
+                        probe.assert_called_once_with(sys.executable)
+                        self.assertEqual(([], []), (self.runs, list(Path(self.uploads).iterdir())))
+
+    def test_invalid_settings_and_batch_nul_names_fail_before_probing_packages(self):
+        """Request-only 400 errors must not resolve the interpreter or spawn the package probe."""
+        self.stack.enter_context(patch.dict(os.environ, HF_TOKEN=""))
+        cases = (
+            ("skip_annotation", {"model": "model.gguf", "skip_annotation": True}, "Skip annotation is not implemented."),
+            ("missing_llm_path", {"model": "model.gguf", "enrich_with_llm": True}, "LLM model path is required for enrichment."),
+            ("missing_enrichment_category", {"model": "model.gguf", "enrich_with_llm": True, "llm_model_path": "llm.gguf"},
+             "Select at least one enrichment category."),
+            ("missing_model_with_token", {"model": "", "hf_token": "token"}, "Enter the path of the primary GGUF model"),
+            ("missing_model_no_token", {"model": ""}, "Enter the path of the primary GGUF model"),
+        )
+        for choice in ("diarize", "auto_detect_speakers"):
+            for label, extra, expected in cases:
+                settings = {**extra, choice: True}
+                for route, post in (("single", lambda chosen=settings: self.post_single("one.wav", chosen)),
+                                    ("batch", lambda chosen=settings: self.post_batch(["one.wav"], chosen))):
+                    with self.subTest(choice=choice, case=label, route=route), \
+                            patch.object(routes, "_resolve_preparer_interpreter",
+                                         side_effect=AssertionError("must not resolve")) as resolve, \
+                            patch.object(routes, "get_missing_preparer_packages",
+                                         side_effect=AssertionError("must not probe")) as probe:
+                        answer = post()
+                        self.assertEqual(400, answer.status_code, answer.text)
+                        self.assertIn(expected, answer.json()["detail"])
+                        resolve.assert_not_called()
+                        probe.assert_not_called()
+                        self.assertEqual(([], []), (self.runs, list(Path(self.uploads).iterdir())))
+            for token_settings in ({"hf_token": "token"}, {}):
+                for task, expected in (
+                    ({"audio_filename": "bad\x00.wav", "output_filename": "one.zip"}, "Invalid audio filename"),
+                    ({"audio_filename": "one.wav", "output_filename": "bad\x00.zip"}, "Invalid output filename"),
+                ):
+                    payload = {"model": "model.gguf", choice: True, **token_settings, "tasks": [task]}
+                    with self.subTest(choice=choice, token=bool(token_settings), detail=expected), \
+                            patch.object(routes, "_resolve_preparer_interpreter",
+                                         side_effect=AssertionError("must not resolve")) as resolve, \
+                            patch.object(routes, "get_missing_preparer_packages",
+                                         side_effect=AssertionError("must not probe")) as probe:
+                        answer = self.client.post("/api/preparer/batch/start", json=payload)
+                        self.assertEqual(400, answer.status_code, answer.text)
+                        self.assertEqual(expected, answer.json()["detail"])
+                        resolve.assert_not_called()
+                        probe.assert_not_called()
+                        self.assertEqual([], self.runs)
+
+    def test_diarized_start_resolves_interpreter_once_and_launches_the_probed_one(self):
+        """Probing and launching must share one resolved interpreter without a TOCTOU re-resolve."""
+        launched = []
+        run_book = self.run_book
+
+        def capture(command, *args, **kwargs):
+            launched.append(command[0])
+            return run_book(command, *args, **kwargs)
+
+        with patch.object(routes, "_stream_subprocess_to_logs", capture):
+            for choice in ("diarize", "auto_detect_speakers"):
+                settings = {"model": "model.gguf", "hf_token": "token", choice: True}
+                for route, post in (("single", lambda chosen=settings: self.post_single("one.wav", chosen)),
+                                    ("batch", lambda chosen=settings: self.post_batch(["one.wav"], chosen))):
+                    launched.clear()
+                    self.runs.clear()
+                    with self.subTest(choice=choice, route=route), \
+                            patch.object(routes, "_resolve_preparer_interpreter",
+                                         side_effect=[sys.executable, "/unexpected/second-python"]) as resolve, \
+                            patch.object(routes, "get_missing_preparer_packages", return_value=[]) as probe:
+                        answer = post()
+                        self.assertEqual(200, answer.status_code, answer.text)
+                        resolve.assert_called_once_with()
+                        probe.assert_called_once_with(sys.executable)
+                        self.assertEqual([sys.executable], launched)
+                        for upload in Path(self.uploads).iterdir():
+                            upload.unlink()
+
     def test_the_page_turns_the_choices_off_and_says_why(self):
         static = ROOT / "app/static"
         source = (static / "js/app-kishirika-preparer.js").read_text(encoding="utf-8")

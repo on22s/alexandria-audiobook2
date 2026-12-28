@@ -27,6 +27,7 @@ import io
 import sys
 import os
 import posixpath
+import stat
 import zipfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import BinaryIO
@@ -92,6 +93,7 @@ from nanahoshi_epub_html_flow import (
 from nanahoshi_epub_text_decode import (
     EPUB_XML_DECL_MAX_BYTES,
     EpubMarkupRefusal,
+    EpubNamespaceGuard,
     _decode_epub_markup_text,
     _decode_head_encoding,
     _get_epub_item_text,
@@ -102,6 +104,7 @@ from nanahoshi_epub_text_decode import (
     get_epub_xml_parser_encoding,
     is_epub_declaration_usable,
     is_unusable_epub_codec,
+    parse_epub_tree,
 )
 from nanahoshi_epub_markup_cleanup import (
     EPUB_HEADING_TAGS,
@@ -141,6 +144,7 @@ __all__ = [
     "EPUB_HEADING_TAGS",
     "EPUB_XML_DECL_MAX_BYTES",
     "EpubCorruptStreamError",
+    "EpubNamespaceGuard",
     "ForeignLabelSpacing",
     "HTML_BLOCKS",
     "HTML_CONTAINERS",
@@ -201,6 +205,7 @@ __all__ = [
     "merge_annotations_with_source",
     "needs_xhtml_projection",
     "normalize",
+    "parse_epub_tree",
     "read_epub_book",
     "read_epub_member_chunk",
     "realign",
@@ -237,14 +242,32 @@ def read_epub_member_chunk(source, member, size):
         raise
 
 
-def validate_epub_archive(path: str | BinaryIO, *, archive_bytes: bytes | None = None) -> None:
-    """Reject EPUBs that would exhaust memory before either parser sees them."""
+def _get_open_file_size(source):
+    """Return the size of an open file, also without a descriptor (#4215)."""
+    try:
+        return os.fstat(source.fileno()).st_size
+    except (AttributeError, io.UnsupportedOperation):
+        pos = source.tell()
+        try:
+            source.seek(0, os.SEEK_END)
+            return source.tell()
+        finally:
+            source.seek(pos)
+
+
+def validate_epub_archive(path: str | BinaryIO, *, archive_bytes: bytes | None = None,
+                          allow_links: bool = False) -> None:
+    """Reject EPUBs that would exhaust memory before either parser sees them.
+
+    ``allow_links`` is for the book import. It refuses a chapter that is a
+    symbolic link, and warns about a link that it does not read.
+    """
     if archive_bytes is not None and not isinstance(archive_bytes, bytes):
         raise ValueError("captured EPUB archive must be bytes")
     if archive_bytes is not None:
         size = len(archive_bytes)
     elif not isinstance(path, (str, os.PathLike, bytes)):
-        size = os.fstat(path.fileno()).st_size
+        size = _get_open_file_size(path)
     else:
         size = os.path.getsize(path)
     if size > EPUB_MAX_ARCHIVE_BYTES:
@@ -265,13 +288,25 @@ def validate_epub_archive(path: str | BinaryIO, *, archive_bytes: bytes | None =
             raise ValueError("EPUB archive expands beyond 256 MB")
         expanded = 0
         for member in members:
+            # Read defensively here too, for the same duck-typed test member.
+            name = getattr(member, 'filename', None)
+            if not allow_links and stat.S_ISLNK(getattr(member, 'external_attr', 0) >> 16):
+                raise ValueError(f"EPUB archive entry is a symbolic link: {name!r}")
             if member.is_dir():
                 continue
+            if getattr(member, 'flag_bits', 0) & 0x41:
+                raise ValueError(f"EPUB archive entry is encrypted: {name!r}")
             ratio = member.file_size / max(1, member.compress_size)
             if ratio > EPUB_MAX_EXPANSION_RATIO:
                 raise ValueError("EPUB archive has an excessive expansion ratio")
             member_expanded = 0
-            with archive.open(member) as content:
+            try:
+                content = archive.open(member)
+            except RuntimeError as error:  # Includes NotImplementedError.
+                raise ValueError(
+                    f"EPUB archive entry has an unsupported compression method: {name!r} ({error})"
+                ) from error
+            with content:
                 while chunk := read_epub_member_chunk(content, member, 64 * 1024):
                     member_expanded += len(chunk)
                     expanded += len(chunk)
@@ -323,6 +358,12 @@ if EPUB_AVAILABLE:
                 if resolved is not None:
                     path = resolved
             return super().read_file(path)
+
+        def _load_container(self):
+            # EbookLib searches this document without a check for a root.
+            if parse_string(self.read_file('META-INF/container.xml')).getroot() is None:
+                raise EpubMarkupRefusal('Invalid EPUB: META-INF/container.xml has no root element')
+            super()._load_container()
 
         def _require_package_element(self, parent, name):
             opf = f"{{{epub.NAMESPACES['OPF']}}}"

@@ -48,7 +48,7 @@ from elinalise_speaker_aliases import (
 from elinalise_persona_llm import (
     DEFAULT_CONTEXT_LINES,
     PERSONA_CUE_INSTRUCTIONS,
-    PERSONA_GROUNDING_RULES,
+    get_voice_design_system_message,
     PersonaContextRecoveryError,
     _as_list,
     _batch_entries,
@@ -71,6 +71,11 @@ def get_persona_reference_basename(label, readable_bytes=16):
     safe = sanitize_filename(label).encode("utf-8")[:readable_bytes].decode("utf-8", errors="ignore")
     identity = hashlib.sha256(label.encode("utf-8")).hexdigest()
     return f"{safe}_{identity}"
+
+
+def get_persona_refs_dir(root, book_id):
+    """The folder with every generation of one book's persona files."""
+    return os.path.join(root, "persona_refs", get_persona_reference_basename(book_id, readable_bytes=8))
 
 
 def _character_ref_path(ref_dir, speaker):
@@ -486,10 +491,16 @@ def get_validated_state_discovery(characters, batch, batch_start, allowed_speake
 
 def _discover_batch_characters(client, model_name, prompt, batch, batch_number,
                                context_length=None, llm_config=None, batch_start=0,
-                               allowed_speakers=None):
+                               allowed_speakers=None, on_fallback=None):
     """Run one discovery LLM call for a batch, falling back to speaker stubs on
     an empty/unparseable response or an API error. Returns a list of characters.
+    `on_fallback` gets the number of a batch that has nothing but those stubs.
     """
+    def get_fallback():
+        if on_fallback is not None:
+            on_fallback(batch_number)
+        return _fallback_batch_characters(batch, batch_start)
+
     try:
         messages = [{"role": "system", "content": "You produce concise JSON only."},
                     {"role": "user", "content": prompt}]
@@ -519,12 +530,15 @@ def _discover_batch_characters(client, model_name, prompt, batch, batch_number,
                 parts = []
             if parts:
                 characters = []
+                failed_parts = []
                 for start, rows in parts:
                     part_prompt = _build_batch_discovery_prompt(start, rows, allowed_speakers)
                     characters.extend(_discover_batch_characters(
                         client, model_name, part_prompt, rows, batch_number,
                         context_length, llm_config, batch_start=start,
-                        allowed_speakers=allowed_speakers))
+                        allowed_speakers=allowed_speakers, on_fallback=failed_parts.append))
+                if on_fallback is not None and len(failed_parts) == len(parts):
+                    on_fallback(batch_number)
                 return characters
         characters = get_validated_state_discovery(
             characters, batch, batch_start,
@@ -533,11 +547,11 @@ def _discover_batch_characters(client, model_name, prompt, batch, batch_number,
             require_evidence=any("_source_entry_index" in row for row in batch))
         if not characters:
             print(f"Warning: discovery batch {batch_number} returned no parseable characters; using speaker fallback.")
-            characters = _fallback_batch_characters(batch, batch_start)
+            characters = get_fallback()
         return characters
     except Exception as e:
         print(f"Warning: discovery batch {batch_number} failed: {type(e).__name__}; using speaker fallback.")
-        return _fallback_batch_characters(batch, batch_start)
+        return get_fallback()
 
 
 def _write_batch_character_refs(ref_dir, characters, selected_speakers, batch_number):
@@ -560,22 +574,29 @@ def _write_batch_character_refs(ref_dir, characters, selected_speakers, batch_nu
         _append_character_ref(ref_dir, canonical_speaker, batch_number, character)
 
 
-def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, speaker,
-                     samples, system_prompt, advanced_prompt, context_length=None,
-                     llm_config=None, book_id=None, preview_saver=None, context_lines=DEFAULT_CONTEXT_LINES, reference_chars=12000,
-                     allow_unknown_network_context=False, llm_mode="local",
-                     design_text_range=(DESIGN_TEXT_MIN_CHARS, DESIGN_TEXT_MAX_CHARS),
-                     narration_lines=None):
-    """Compile one speaker's accumulated reference data into a final persona
-    (description + ref_text) and generate its preview audio. A supplied
-    preview_saver handles this call only; production uses its usual saver.
-    """
+def ensure_character_ref_lines(ref_dir, speaker, samples, context_lines):
+    """-> (the persona of one speaker, how many of its lines a prompt may show). A speaker without
+    discovered lines gets lines of the script, and the saved persona says so for a later part (#4307)."""
     ref = _load_character_ref(ref_dir, speaker)
-    sample_limit = 30  # Keep the existing bound for discovered reference lines.
+    if ref.get("sample_lines") and not ref.get("lines_from_script"):
+        return ref, 30  # Keep the existing bound for discovered reference lines.
+    sample_limit = get_persona_context_limit(context_lines)
     if not ref.get("sample_lines"):
-        sample_limit = get_persona_context_limit(context_lines)
         ref["sample_lines"] = [line for line in samples.get(speaker, [])[:sample_limit] if line]
+        ref["lines_from_script"] = True
         _atomic_json_write(ref, _character_ref_path(ref_dir, speaker), allow_nonatomic_fallback=False)
+    return ref, sample_limit
+
+
+def compile_persona_text(client, model_name, ref_dir, speaker,
+                         samples, system_prompt, advanced_prompt, context_length=None,
+                         llm_config=None, context_lines=DEFAULT_CONTEXT_LINES, reference_chars=12000,
+                         allow_unknown_network_context=False, llm_mode="local",
+                         design_text_range=(DESIGN_TEXT_MIN_CHARS, DESIGN_TEXT_MAX_CHARS),
+                         narration_lines=None, voice_design_system=None):
+    """Compile one speaker's accumulated reference data into the text of a voice:
+    (description, ref_text). An empty description means that there is none."""
+    ref, sample_limit = ensure_character_ref_lines(ref_dir, speaker, samples, context_lines)
 
     print(f"Compiling persona for: {speaker}")
     description = ""
@@ -583,7 +604,7 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
     try:
         messages = [{"role": "system", "content": system_prompt or "You produce concise JSON only."},
                     {"role": "user", "content": _compile_character_prompt(ref, advanced_prompt, sample_limit=sample_limit)}]
-        messages[0]["content"] += PERSONA_GROUNDING_RULES
+        messages[0]["content"] = get_voice_design_system_message(messages[0]["content"], voice_design_system)
         params = _persona_params(messages[0]["content"], context_length, llm_config, 600, 0.25)
         selected = get_selected_character_reference(ref, sample_limit)
         source_cues = get_source_persona_cues(selected)
@@ -720,13 +741,38 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
     if not description:
         description, ref_text = _fallback_compiled_persona(ref, design_text_range)
     if not ref_text:
-        ref_text = pick_ref_text(samples.get(speaker, []), design_text_range)
-    if not ref_text:
-        ref_text = f"{speaker} speaks in a clear, natural voice."
+        ref_text = get_script_design_text(speaker, samples, design_text_range)
     if not description:
         print(f"Warning: Empty compiled description for {speaker}, skipping")
-        return False
+    return description, ref_text
 
+
+def get_script_design_text(speaker, samples, design_text_range):
+    """The text a new voice speaks when the persona names none: a line of the speaker, or else a plain sentence."""
+    return (pick_ref_text(samples.get(speaker, []), design_text_range)
+            or f"{speaker} speaks in a clear, natural voice.")
+
+
+def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, speaker,
+                     samples, system_prompt, advanced_prompt, context_length=None,
+                     llm_config=None, book_id=None, preview_saver=None, **text_options):
+    """Compile one speaker's accumulated reference data into a final persona
+    (description + ref_text) and generate its preview audio. A supplied
+    preview_saver handles this call only; production uses its usual saver.
+    `text_options` are the keyword options of `compile_persona_text`.
+    """
+    description, ref_text = compile_persona_text(
+        client, model_name, ref_dir, speaker, samples, system_prompt, advanced_prompt,
+        context_length, llm_config, **text_options)
+    if not description:
+        return False
+    return save_persona_voice(engine, voice_config, root, ref_dir, speaker, description, ref_text,
+                              book_id, preview_saver)
+
+
+def save_persona_voice(engine, voice_config, root, ref_dir, speaker, description, ref_text,
+                       book_id=None, preview_saver=None):
+    """Generate the voice of a finished persona text into `voice_config`. -> False when there is no voice."""
     voice_entry = voice_config.get(speaker, {})
     voice_entry["persona_ref"] = os.path.relpath(_character_ref_path(ref_dir, speaker), root).replace('\\', '/')
     voice_config[speaker] = voice_entry
@@ -758,7 +804,79 @@ def get_recovered_persona(voice_entry, age_group):
     return recovered
 
 
-def _run_advanced_speaker_generation(script, selected_speakers, samples, voice_config, client, model_name, engine, root, args, system_prompt=None, advanced_prompt=None, context_length=None, llm_config=None, book_id=None):
+def get_compile_options(args):
+    """The options of `compile_persona_text` that a run's arguments set."""
+    return {"context_lines": getattr(args, "context_lines", DEFAULT_CONTEXT_LINES),
+            "reference_chars": getattr(args, "persona_reference_chars", 12000),
+            "allow_unknown_network_context": getattr(args, "persona_allow_unknown_network_context", False),
+            "llm_mode": getattr(args, "llm_mode", "local"),
+            "design_text_range": getattr(args, "design_text_range",
+                                         (DESIGN_TEXT_MIN_CHARS, DESIGN_TEXT_MAX_CHARS)),
+            "voice_design_system": getattr(args, "voice_design_system_prompt", None)}
+
+
+def run_persona_discovery(script, selected_speakers, client, model_name, root, args, context_length=None, llm_config=None, book_id="active_book"):
+    """Collect what the script says about each speaker into fresh persona files.
+    -> (their folder, whether the LLM gave a usable answer for any batch)"""
+    # Bound the whole generated reference below the existing 200-character
+    # persona audit limit, including its generation directory and JSON suffix.
+    book_refs_dir = get_persona_refs_dir(root, book_id)
+    os.makedirs(book_refs_dir, exist_ok=True)
+    # A fresh run owns fresh references. Saved books and concurrent generations
+    # may still point at previous files, so never delete or reuse their directory.
+    ref_dir = tempfile.mkdtemp(prefix="generation_", dir=book_refs_dir)
+
+    batch_size = max(1, int(args.batch_size or 40))
+    batch_count = (len(script) + batch_size - 1) // batch_size
+    batches = _batch_entries(script, batch_size)
+    print(f"Advanced persona generation enabled.")
+    print(f"Writing per-character reference files to: {get_safe_file_name(ref_dir)}")
+    print(f"Processing {len(script)} script entries in {batch_count} batches of up to {max(1, int(args.batch_size or 40))}")
+
+    # Phase 1: discover characters batch-by-batch, accumulating per-character refs.
+    failed_batches = []
+    for batch_number, (batch_start, batch) in enumerate(batches, start=1):
+        prompt = _build_batch_discovery_prompt(batch_start, batch, selected_speakers)
+        print(f"Advanced discovery batch {batch_number}/{batch_count} ({len(batch)} entries)")
+        characters = _discover_batch_characters(
+            client, model_name, prompt, batch, batch_number, context_length, llm_config,
+            batch_start=batch_start, allowed_speakers=selected_speakers, on_fallback=failed_batches.append)
+        _write_batch_character_refs(ref_dir, characters, selected_speakers, batch_number)
+    return ref_dir, len(failed_batches) < batch_count
+
+
+def _generate_saved_voices(selected_speakers, samples, voice_config, engine, root, args, book_id, steps, state_target):
+    """Make the voices of descriptions that an earlier part saved (#4307). -> the failed speakers"""
+    failures = []
+    for speaker in selected_speakers:
+        try:
+            record = steps.get_record(speaker, state_target)
+            if record is None or not record["description"]:
+                print(f"Voice generation failed for {speaker}: missing saved voice description")
+                failures.append(speaker)
+                continue
+            existing = voice_config.get(speaker, {})
+            if not isinstance(existing, dict):
+                print(f"Skipping damaged voice entry for {speaker}: expected object, got {type(existing).__name__}")
+                failures.append(speaker)
+                continue
+            print(f"Generating the voice of {speaker} from the saved description")
+            ref_text = record["ref_text"] or get_script_design_text(
+                speaker, samples, get_compile_options(args)["design_text_range"])
+            # A failed voice leaves the card as it was, so the character still counts as one without a voice.
+            trial = {**voice_config, speaker: copy.deepcopy(existing)}
+            if save_persona_voice(engine, trial, root, steps.get_ref_dir(record), speaker,
+                                  record["description"], ref_text, book_id):
+                voice_config[speaker] = trial[speaker]
+            else:
+                failures.append(speaker)
+        except (OSError, LookupError, ValueError, RuntimeError, RecursionError) as error:
+            print(f"Unhandled error for {speaker}: {type(error).__name__}")
+            failures.append(speaker)
+    return failures
+
+
+def _run_advanced_speaker_generation(script, selected_speakers, samples, voice_config, client, model_name, engine, root, args, system_prompt=None, advanced_prompt=None, context_length=None, llm_config=None, book_id=None, steps=None, state_target=None):
     selected_speakers = list(selected_speakers)
     failures = []
     recovered_speaker = getattr(args, "recovered_speaker", "")
@@ -779,29 +897,15 @@ def _run_advanced_speaker_generation(script, selected_speakers, samples, voice_c
     if book_id is None:
         state = safe_load_json(os.path.join(root, "state.json"), default={}, raise_on_recursion=True)
         book_id = state.get("active_book_id") or "active_book"
-    # Bound the whole generated reference below the existing 200-character
-    # persona audit limit, including its generation directory and JSON suffix.
-    book_refs_dir = os.path.join(root, "persona_refs", get_persona_reference_basename(book_id, readable_bytes=8))
-    os.makedirs(book_refs_dir, exist_ok=True)
-    # A fresh run owns fresh references. Saved books and concurrent generations
-    # may still point at previous files, so never delete or reuse their directory.
-    ref_dir = tempfile.mkdtemp(prefix="generation_", dir=book_refs_dir)
-
-    batch_size = max(1, int(args.batch_size or 40))
-    batch_count = (len(script) + batch_size - 1) // batch_size
-    batches = _batch_entries(script, batch_size)
-    print(f"Advanced persona generation enabled.")
-    print(f"Writing per-character reference files to: {get_safe_file_name(ref_dir)}")
-    print(f"Processing {len(script)} script entries in {batch_count} batches of up to {max(1, int(args.batch_size or 40))}")
-
-    # Phase 1: discover characters batch-by-batch, accumulating per-character refs.
-    for batch_number, (batch_start, batch) in enumerate(batches, start=1):
-        prompt = _build_batch_discovery_prompt(batch_start, batch, selected_speakers)
-        print(f"Advanced discovery batch {batch_number}/{batch_count} ({len(batch)} entries)")
-        characters = _discover_batch_characters(
-            client, model_name, prompt, batch, batch_number, context_length, llm_config,
-            batch_start=batch_start, allowed_speakers=selected_speakers)
-        _write_batch_character_refs(ref_dir, characters, selected_speakers, batch_number)
+    if getattr(args, "stage", "all") == "voices":
+        return failures + _generate_saved_voices(
+            selected_speakers, samples, voice_config, engine, root, args, book_id, steps, state_target)
+    ref_dir, has_answer = run_persona_discovery(
+        script, selected_speakers, client, model_name, root, args, context_length, llm_config, book_id)
+    if not has_answer:
+        steps = None  # personas without any detail must not replace the saved ones
+    if steps is not None:
+        steps.keep_personas(selected_speakers, state_target, ref_dir)
 
     # Phase 2: compile each speaker's refs into a final persona + preview.
     print("Compiling character reference files into final voice personas.")
@@ -810,15 +914,11 @@ def _run_advanced_speaker_generation(script, selected_speakers, samples, voice_c
             narration_lines = _collect_ref_narration(script, speaker)
             if _compile_persona(client, model_name, engine, voice_config, root, ref_dir,
                                 speaker, samples, system_prompt, advanced_prompt, context_length,
-                                llm_config, book_id=book_id,
-                                context_lines=getattr(args, "context_lines", DEFAULT_CONTEXT_LINES),
-                                reference_chars=getattr(args, "persona_reference_chars", 12000),
-                                allow_unknown_network_context=getattr(args, "persona_allow_unknown_network_context", False),
-                                llm_mode=getattr(args, "llm_mode", "local"),
-                                design_text_range=getattr(args, "design_text_range",
-                                                          (DESIGN_TEXT_MIN_CHARS, DESIGN_TEXT_MAX_CHARS)),
+                                llm_config, book_id=book_id, **get_compile_options(args),
                                 narration_lines=narration_lines) is False:
                 failures.append(speaker)
+            elif steps is not None:
+                steps.keep_description(speaker, state_target, voice_config[speaker])
         except Exception as error:
             print(f"Unhandled error for {speaker}: {type(error).__name__}")
             failures.append(speaker)
@@ -896,6 +996,55 @@ def get_initialized_state_base_voice(voice, state):
                       or key in {"age_group", "persona_status", "voice_status"}}}
 
 
+def get_state_narration_window(args):
+    return max(1, int(getattr(args, "narration_window", 4) or 4),
+               get_persona_context_limit(getattr(args, "context_lines", DEFAULT_CONTEXT_LINES)) // 2)
+
+
+def get_state_evidence(script, speaker, target, narration_window):
+    """-> the script entries of one settled state of `speaker`, and the lines that the speaker has there."""
+    entries = get_persona_state_entries(script, target, narration_window=narration_window)
+    return entries, {speaker: [_entry_text(row) for row in entries if _entry_speaker(row) == speaker]}
+
+
+def get_state_advanced_prompt(advanced_prompt, speaker, target):
+    # Everything inserted here is later run through str.format: escape
+    # braces in every script-derived value, not only the name (C21).
+    def literal(value):
+        return str(value).replace("{", "{{").replace("}", "}}")
+    return (advanced_prompt or PERSONA_ADVANCED_PROMPT) + (
+        f"\nThis evidence is exclusively {literal(speaker)}'s settled {literal(target['gender'])}, "
+        f"{literal(target['age_group'])} state. Use only its supplied lines; do not mix other ages or states.\n")
+
+
+def get_state_label(speaker, target):
+    return f"{speaker} · {target['gender']} · {target['age_group']} · segment {target['state_number']}"
+
+
+def get_card_for_new_states(speaker, voices, has_shared_voice):
+    """A copy of the card that new state voices of `speaker` go on. A damaged card comes back as it is."""
+    voice = get_card_for_new_voice(voices, speaker)
+    if voice is None or (isinstance(voice, dict) and speaker not in voices
+                         and (has_shared_voice or _is_card_voice_set(voice))):
+        return {}  # the save adds the shared voice with all its details, and a damaged one adds nothing
+    return copy.deepcopy(voice)
+
+
+def get_run_targets(script, selected_speakers, voice_config, args, state_targets):
+    """-> (speaker, settled state or None) for each voice that an advanced run with these arguments makes, in its order."""
+    states, regular = [], []
+    for speaker in selected_speakers:
+        if speaker not in state_targets or getattr(args, "age_group", ""):
+            regular.append((speaker, None))
+            continue
+        card = get_card_for_new_states(
+            speaker, voice_config, _is_card_voice_set(get_speaking_card(speaker, voice_config)))
+        states.extend((speaker, target) for target in get_pending_state_targets(
+            script, speaker, card, getattr(args, "new_only", False), getattr(args, "state_version", ""),
+            state_targets=state_targets))
+    return states + regular
+
+
 def run_advanced_persona_generation(script, selected_speakers, samples, voice_config,
                                    client, model_name, engine, root, args, **options):
     """Compile isolated settled-state evidence into versions of a COPY of
@@ -906,8 +1055,7 @@ def run_advanced_persona_generation(script, selected_speakers, samples, voice_co
     all_targets = options.pop("state_targets", None)
     if all_targets is None:
         all_targets = get_persona_state_targets(script)
-    window = max(1, int(getattr(args, "narration_window", 4) or 4),
-                 get_persona_context_limit(getattr(args, "context_lines", DEFAULT_CONTEXT_LINES)) // 2)
+    window = get_state_narration_window(args)
     failures = []
     regular = []
     for speaker in selected_speakers:
@@ -915,16 +1063,11 @@ def run_advanced_persona_generation(script, selected_speakers, samples, voice_co
             regular.append(speaker)
             continue
         has_shared_voice = _is_card_voice_set(get_speaking_card(speaker, saved_voices))
-        voice = get_card_for_new_voice(voice_config, speaker)
-        if voice is None:
-            voice = {}
-        elif not isinstance(voice, dict):
+        voice = get_card_for_new_states(speaker, voice_config, has_shared_voice)
+        if not isinstance(voice, dict):
             print(f"Skipping damaged voice entry for {speaker}: expected object, got {type(voice).__name__}")
             failures.append(speaker)
             continue
-        if speaker not in voice_config and (has_shared_voice or _is_card_voice_set(voice)):
-            voice = {}  # the save adds the shared voice with all its details, and a damaged one adds nothing
-        voice = copy.deepcopy(voice)
         targets = get_pending_state_targets(script, speaker, voice,
                     getattr(args, "new_only", False), getattr(args, "state_version", ""), state_targets=all_targets)
         # Completed states may remain after the user clears only the base.
@@ -939,10 +1082,8 @@ def run_advanced_persona_generation(script, selected_speakers, samples, voice_co
         print(f"State personas for {speaker}: {len(targets)} targets")
         for number, target in enumerate(targets, 1):
             version_id = target["version_id"]
-            print(f"State {number}/{len(targets)}: {speaker} · {target['gender']} · {target['age_group']} · segment {target['state_number']}")
-            entries = get_persona_state_entries(script, target, narration_window=window)
-            state_samples = {speaker: [_entry_text(row) for row in entries
-                                      if _entry_speaker(row) == speaker]}
+            print(f"State {number}/{len(targets)}: {get_state_label(speaker, target)}")
+            entries, state_samples = get_state_evidence(script, speaker, target, window)
             # Never import another state's compiled observations or preview.
             raw_versions = voice.get("versions")
             saved_versions = raw_versions if isinstance(raw_versions, dict) else {}
@@ -953,13 +1094,9 @@ def run_advanced_persona_generation(script, selected_speakers, samples, voice_co
             state_args.recovered_speaker = (getattr(args, "recovered_speaker", "")
                                             if getattr(args, "state_version", "") == version_id else "")
             state_options = dict(options)
-            # Everything inserted here is later run through str.format: escape
-            # braces in every script-derived value, not only the name (C21).
-            def literal(value):
-                return str(value).replace("{", "{{").replace("}", "}}")
-            state_options["advanced_prompt"] = (options.get("advanced_prompt") or PERSONA_ADVANCED_PROMPT) + (
-                f"\nThis evidence is exclusively {literal(speaker)}'s settled {literal(target['gender'])}, "
-                f"{literal(target['age_group'])} state. Use only its supplied lines; do not mix other ages or states.\n")
+            state_options["advanced_prompt"] = get_state_advanced_prompt(options.get("advanced_prompt"), speaker, target)
+            if options.get("steps") is not None:
+                state_options["state_target"] = target
             try:
                 failed = _run_advanced_speaker_generation(entries, [speaker], state_samples,
                     state_config, client, model_name, engine, root, state_args, **state_options)

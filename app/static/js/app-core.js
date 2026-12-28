@@ -74,8 +74,11 @@
 
         // --- Toast & Confirm utilities ---
         let toastSequence = 0;
+        const lastingToasts = new Map();
         let confirmQueue = Promise.resolve();
-        function showToast(message, type = 'info', duration = type === 'error' ? 10000 : 4000) {
+        // An error stays until the user closes it, because its text can have steps to follow (#3730).
+        // The same error again takes the place of the one on the page.
+        function showToast(message, type = 'info', duration = type === 'error' ? 10000 : 4000, lasting = type === 'error') {
             const container = document.getElementById('toast-container');
             const bgClass = type === 'success' ? 'bg-success' :
                            type === 'error' ? 'bg-danger' :
@@ -93,9 +96,24 @@
                 </div>`;
             container.insertAdjacentHTML('beforeend', html);
             const el = document.getElementById(id);
-            const toast = new bootstrap.Toast(el, { delay: duration });
+            const toast = new bootstrap.Toast(el, { delay: duration, autohide: !lasting });
             toast.show();
-            el.addEventListener('hidden.bs.toast', () => el.remove());
+            el.addEventListener('hidden.bs.toast', () => {
+                if (lastingToasts.get(message) === el) { lastingToasts.delete(message); }
+                el.remove();
+                // A second close or a fade-in can still wait for the event that ends this fade,
+                // and Bootstrap reads the toast there. So free it once, after the event.
+                if (toast.dispose) { setTimeout(() => toast.dispose(), 0); }
+            }, {once: true});
+            if (lasting) {
+                const previous = lastingToasts.get(message);
+                lastingToasts.set(message, el);
+                if (previous) {
+                    previous.remove();
+                    bootstrap.Toast.getInstance?.(previous)?.hide();  // frees it as above
+                }
+            }
+            container.scrollTop = container.scrollHeight;
             return el;
         }
 
@@ -104,7 +122,7 @@
                 showToast(getActionErrorMessage(action, error, recovery), 'warning', 10000);
                 return;
             }
-            showToast(getActionErrorMessage(action, error, recovery), type, 10000);
+            showToast(getActionErrorMessage(action, error, recovery), type, 10000, true);
         }
 
         // One shared owned-local-obsolete classification for every
@@ -231,6 +249,8 @@
                 'Step 2': () => t('error.prompts.step.step2', 'Step 2'),
                 'Step 3': () => t('error.prompts.step.step3', 'Step 3'),
                 'Single-pass': () => t('error.prompts.step.single_pass', 'Single-pass'),
+                Persona: () => t('error.prompts.step.persona', 'Persona'),
+                'Voice Design': () => t('error.prompts.step.voice_design', 'Voice Design'),
             };
             return Object.hasOwn(labels, step) ? labels[step]() : step;
         }
@@ -250,7 +270,8 @@
             if (key === 'error.generation.delivery_clips_unusable' && error?.data?.delivery_problems) {
                 values = {...values, lines: formatDeliveryProblems(error.data.delivery_problems, values.lines)};
             }
-            if ((key === 'error.prompts.unescaped_braces' || key === 'error.prompts.saved_unescaped_braces')
+            if ((key === 'error.prompts.unescaped_braces' || key === 'error.prompts.saved_unescaped_braces'
+                    || key === 'error.prompts.missing_evidence')
                     && typeof values.step === 'string') {
                 values = {...values, step: formatPromptStepLabel(values.step)};
             }
@@ -1224,7 +1245,8 @@
         }
 
         const taskStartButtons = {
-            persona: ['btn-gen-personas'], voices: ['btn-suggest-voices'],
+            persona: ['btn-gen-personas', 'btn-persona-part-personas', 'btn-persona-part-descriptions',
+                'btn-persona-part-voices', 'persona-steps-fields'], voices: ['btn-suggest-voices'],
             audacity_export: ['btn-export-audacity'], m4b_export: ['btn-export-m4b'],
             chapter_export: ['chapter-export-btn'],
         };

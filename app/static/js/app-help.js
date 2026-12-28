@@ -146,10 +146,13 @@
             'review-system-prompt': {what: 'Instructions for the review pass: which mistakes to fix and how.'},
             'review-user-prompt': {what: 'Template for each review batch. It must keep {context} and {batch}.'},
             'review-labels-only': {what: "Only correct each line's speaker and delivery labels; the script text is never rewritten, and a custom Review System or User prompt is ignored in favour of its own label prompt. Part of a completed review's identity, so changing it reviews the book again."},
+            'persona-prompt-preset-select': {what: 'Saved persona prompts. Default uses the checked-in prompts. A custom user template needs {sample_lines}, {narrator_context} or {ref_candidates}, or the model gets no text about the character.'},
             'persona-system-prompt': {what: 'System instruction for voice-persona generation, shared by basic and advanced modes.'},
             'persona-user-prompt': {what: 'Template for a basic persona. It uses {speaker}, {narrator_context}, {sample_lines} and {ref_candidates}.'},
             'persona-reference-chars': {what: 'How much character evidence the advanced persona compilation may send per request. The model’s context may force smaller requests.'},
             'persona-unknown-network-context': {what: 'Use the allowance above for network models whose context size is unknown. Turn on only if the provider supports large requests; rejections fall back to smaller batches.'},
+            'voice_design-prompt-preset-select': {what: 'Saved Voice Design prompts for advanced personas. Default uses the checked-in prompts. A custom compilation prompt must keep {character_ref}.'},
+            'voice_design-system-prompt': {what: 'Rules the model follows when advanced mode writes the final voice description. They are added after the Persona System Prompt. Blank uses the checked-in text.'},
             'persona-advanced-prompt': {what: 'Template for the advanced persona compilation. It uses {character_ref}.'},
 
             // Script tab
@@ -473,6 +476,7 @@
             'saveScript': 'Save the active annotated script to the book library under the entered name.',
             'previewNarratorSelection': 'Show which narrator voice the selected strategy, focus and version would choose. This does not generate or play audio.',
             'generatePersonas': 'Generate character personas and voice-design information from the current script.',
+            'startPersonaRun': 'Run one part of advanced persona generation, using what the part before it saved.',
             'cancelPersonas': 'Request cancellation of persona generation.',
             'refreshPersonaVoiceResources': 'Refresh the characters, states and saved voice resources used for persona recovery.',
             'copyPersonaPrompt': 'Copy a persona-recovery prompt for the selected character and context.',

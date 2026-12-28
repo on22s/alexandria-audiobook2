@@ -58,7 +58,7 @@ def get_epub_publication_origin(archive_bytes, *, filename, text_sha256):
 
 def get_epub_publication_candidate(archive_bytes, *, filename, text_sha256):
     """Capture exact EPUB origin and reviewable options, with no disk writes."""
-    validate_epub_archive('', archive_bytes=archive_bytes)
+    validate_epub_archive('', archive_bytes=archive_bytes, allow_links=True)
     result = get_epub_publication_origin(archive_bytes, filename=filename, text_sha256=text_sha256)
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         opf_path, package = get_epub_package(archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES,

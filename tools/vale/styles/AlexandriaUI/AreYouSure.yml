@@ -1,0 +1,7 @@
+# Ask about the action and its result, not about the reader.
+extends: existence
+message: "'%s' doesn't say what's at stake. Ask about the action, such as 'Delete 3 files?', and say what can't be undone."
+level: warning
+nonword: true
+tokens:
+  - '\b[Aa]re you sure\?'

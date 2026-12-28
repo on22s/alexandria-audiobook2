@@ -405,6 +405,40 @@ class DamagedOpfPackageElementTests(unittest.TestCase):
                     else:
                         self.fail(f'load_epub did not refuse {label}')
 
+    def test_rootless_container_raises_refusal(self):
+        # #4362: EbookLib searched a document without a root and raised AssertionError.
+        import importlib.util
+        common_path = Path(__file__).parent.parent.parent / 'tools' / 'fuzz' / '_common.py'
+        spec = importlib.util.spec_from_file_location('aa2_fuzz_common_container', common_path)
+        fuzz_common = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fuzz_common)
+        with ZipFile(io.BytesIO(ordinary_navigation_book())) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'book.epub'
+            path.write_bytes(ordinary_navigation_book())
+            self.assertTrue(alignment.load_epub(str(path)))
+        for label, container in (('declaration', b'<?xml version="1.0" encoding="utf-8"?>'),
+                                 ('comment', b'<!-- damaged -->'), ('whitespace', b' \n\t '),
+                                 ('instruction', b'<?damaged container?>'), ('text', b'damaged')):
+            members['META-INF/container.xml'] = container
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'book.epub'
+                with ZipFile(path, 'w') as archive:
+                    for name, content in members.items():
+                        archive.writestr(name, content)
+                for read in (alignment.read_epub_book, alignment.load_epub):
+                    with self.subTest(container=label, reader=read.__name__):
+                        with self.assertRaisesRegex(
+                                alignment.EpubMarkupRefusal,
+                                'Invalid EPUB: META-INF/container.xml has no root element'):
+                            try:
+                                read(str(path))
+                            except ValueError as error:
+                                self.assertTrue(fuzz_common.is_expected_load_epub_value_error(error))
+                                raise
+                self.assertEqual((None, None), preparer.extract_metadata_for_naming(str(path)))
+
     def test_recover_manifest_properties_refuses_missing_manifest(self):
         opf_name, raw = self.rewrite_opf(lambda opf: opf)
         reader = alignment._NavigationReader(io.BytesIO(raw))

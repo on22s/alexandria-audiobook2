@@ -67,6 +67,8 @@ def make_defaults():
         'persona_system_prompt': 'Synthetic persona system',
         'persona_user_prompt': 'Synthetic persona user {speaker}',
         'persona_advanced_prompt': 'Synthetic persona advanced',
+        'voice_design_system_prompt': 'Synthetic voice design system',
+        'voice_design_user_prompt': 'Synthetic persona advanced',
         'pass1_system_prompt': 'Synthetic pass1 system',
         'pass1_user_prompt': 'Synthetic pass1 user',
         'pass3_system_prompt': 'Synthetic pass3 system',

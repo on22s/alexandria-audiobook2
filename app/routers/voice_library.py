@@ -48,8 +48,9 @@ from core import (
     get_trait_assignment_metadata,
 )
 from voice_manifest import get_resolved_adapter_id_mapping
-from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting_marks_path,
-                            get_catalog_voice, get_voice_clone_config, get_voice_lifecycle)
+from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting_marks_error_status,
+                            get_casting_marks_path, get_catalog_voice, get_voice_clone_config,
+                            get_voice_lifecycle)
 from tts import VoiceAliasResolutionError, get_resolved_speaker, get_voice_alias, get_voice_config_for_version
 from replaced_voice_lines import get_card_for_new_voice, get_voice_card_entry
 from voice_candidates import (NARRATOR_SELECTIONS, VERSION_SELECTIONS, get_card_with_seeds, get_entry_with_current_candidate,
@@ -276,7 +277,7 @@ def _is_damaged_voice(speaker, entry):
     try:
         _require_versions_dict(speaker, entry)
         for key in TIMELINE_KEYS:
-            _get_stored_timeline(entry, key)
+            _get_stored_timeline(speaker, entry, key)
         _validate_consumed_description(speaker, entry)
         ensure_voice_config_storable(entry)
     except (HTTPException, ValueError):
@@ -767,10 +768,10 @@ def _apply_cast_to_current_book(cast_name, mapping, book_token):
             notes = get_cast_apply_notes(current, updated, cast_voices, applied)
             return updated
         try:
-            _apply_book_voice_update(transform, config_path=VOICE_CONFIG_PATH)
+            _apply_book_voice_update(transform, config_path=VOICE_CONFIG_PATH, keep_damaged=False)
         except InvalidVoiceConfigError:
             _refuse_damaged_voice_file(VOICE_CONFIG_PATH)
-        except ValueError as error:
+        except (AttributeError, TypeError, ValueError) as error:
             if get_book_fault_response(error) is None:
                 # The open book is saved as a whole, so damage on any character stops it.
                 _require_undamaged_voices(saved, saved, VOICE_CONFIG_PATH)
@@ -877,7 +878,7 @@ def save_catalog_member(request: CatalogMemberRequest):
         except CastingMarksCorrupt as error:
             logger.warning("Casting marks are unreadable or corrupt", exc_info=error)
             raise AppError(
-                500,
+                get_casting_marks_error_status(error),
                 "Casting marks are unreadable or corrupt. Check the server log and repair the marks file.",
                 key="error.voice.casting_marks_corrupt",
             ) from error

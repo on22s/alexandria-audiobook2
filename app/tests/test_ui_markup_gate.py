@@ -74,6 +74,13 @@ KEEP_ENGLISH = frozenset({
     # Cast prompt editor ids and API field names; visible labels/help remain keyed.
     'cast-whole-book-prompt', 'cast-incremental-prompt',
     'cast_whole_book_prompt', 'cast_incremental_prompt',
+    # #3608 Persona and Voice Design prompt editor ids, config field names and the
+    # preset family slug, a message key compared in describeApiError, and the
+    # server's step name (its label is keyed); wiring, not copy.
+    'voice_design', 'voice_design-system-prompt', 'persona-advanced-prompt',
+    'review_system_prompt', 'review_user_prompt', 'persona_system_prompt', 'persona_user_prompt',
+    'persona_advanced_prompt', 'voice_design_system_prompt',
+    'error.prompts.missing_evidence', 'Voice Design',
     # #2045 labels-only review: the switch id and its saved config field, both
     # wiring rather than copy; the visible label and help are keyed.
     'review-labels-only', 'review_labels_only',
@@ -116,6 +123,9 @@ KEEP_ENGLISH = frozenset({
     # Drawer panel slugs are data-editor-tool values, not labels.
     'sound-cues', 'renditions',
     'aria-pressed', 'aria-expanded', 'Escape',
+    # #4307 element ids of the three persona parts and their saved results; the labels are keyed.
+    'persona-parts', 'persona-parts-status', 'persona-steps-panel', 'persona-steps-list', 'persona-steps-fields',
+    'btn-persona-part-personas', 'btn-persona-part-descriptions', 'btn-persona-part-voices',
     'Alexandria', 'Alexandria Audiobook', 'GPU', 'CPU', 'LoRA', 'M4B', 'WAV',
     'MP3', 'API', 'JSON', 'URL', 'OK', 'English', 'Qwen3-TTS', 'NFKC',
     '简体中文', '日本語', 'Español (Latinoamérica)',
@@ -262,6 +272,7 @@ JS_BASELINE = {
     'app-eris-voice-save.js': 42, 'app-eris-voice-states.js': 29, 'app-eris-voice-suggestions.js': 39,
     'app-export-quality.js': 12, 'app-guides.js': 48, 'app-help.js': 75,
     'app-i18n.js': 25, 'app-mastering.js': 11, 'app-narration-markup.js': 14,
+    'app-persona-parts.js': 7,
     'app-project-scope.js': 7, 'app-pronunciation.js': 73,
     'app-publication-validation.js': 2, 'app-publication.js': 17, 'app-readalong.js': 25,
     'app-reports.js': 55, 'app-script-recovery.js': 0, 'app-scripts.js': 215, 'app-settings.js': 51,

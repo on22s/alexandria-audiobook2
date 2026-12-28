@@ -41,6 +41,7 @@
             window.resetSourceScopeBook?.();
             window.resetM4bPublicationBook?.();
             window.resetSingleVoiceBook?.();
+            window.resetPersonaPartsBook?.();
             window.resetTranslatedEditionBook?.();
             window.refreshReviewRestart?.();
         }

@@ -22,7 +22,7 @@ from book_state_transaction import allow_damaged_export_records, ensure_book_sta
 from core import (project_manager, run_claimed_task_worker, process_state, ensure_book_switch_allowed,
                   is_task_running, _gpu_lock)
 from routers.editor import (check_chunk_identity, SCRIPT_PATH, _ensure_editor_chunks,
-                            _refuse_unusable_voices, get_editor_book_identity, get_snapshot_digest)
+                            _refuse_unusable_voices, expire_stale_undos, get_editor_book_identity, get_snapshot_digest)
 from project import get_speaker, get_occurrence_speech_projection
 from speech_numbers import STATE_KEY as DATE_ORDER_KEY, get_book_date_order_status
 from speech_text import get_prelexicon_speech_normalization
@@ -402,6 +402,7 @@ async def get_homograph_candidates_endpoint(request: PronunciationHomographQuery
 def _save_occurrence_rules_admitted(request):
     with ensure_book_switch_allowed(operation='save occurrence rules', hold_task_mutex=False):
         with ensure_book_state(os.path.dirname(SCRIPT_PATH), timeout=0.25), _gpu_lock:
+            expire_stale_undos()
             settings = project_manager.get_pronunciation_preview_settings()
             with project_manager._chunks_lock, file_lock(project_manager.chunks_path):
                 try:

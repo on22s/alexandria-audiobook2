@@ -1429,7 +1429,7 @@ class EslintGateTests(unittest.TestCase):
                                 cwd=eslint_gate.APP, capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("0 findings", result.stdout)
-        self.assertIn("74 files", result.stdout)
+        self.assertIn("75 files", result.stdout)
 
     def test_stage2_removes_temp_global_writers_and_enforces_single_writer(self):
         # A name that no script declares stays undefined.
@@ -1444,7 +1444,7 @@ class EslintGateTests(unittest.TestCase):
         shutil.copy(static / "index.html", self.root / "app" / "static" / "index.html")
         self.script = self.js / "app-eris-editor.js"
         original = self.script.read_text(encoding="utf-8")
-        self.assertIn("74 files, 0 findings", self.check(original, 0))
+        self.assertIn("75 files, 0 findings", self.check(original, 0))
         for var_name in ("legacyChunkSize", "scriptBatchUploads", "_voiceSaveSnapshot"):
             with self.subTest(variable=var_name):
                 output = self.check(original + f"\n{var_name} = 99;\n", 1)

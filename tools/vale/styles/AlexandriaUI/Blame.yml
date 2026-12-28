@@ -1,0 +1,11 @@
+# Say what the input needs, not what the reader did wrong.
+extends: existence
+message: "'%s' blames the reader. Say what's needed instead, such as 'Enter a date after today'."
+level: warning
+ignorecase: true
+tokens:
+  - 'you (?:have )?(?:entered|typed|provided|supplied|specified|selected|chose|chosen|gave|given|used) (?:an? |the )?(?:invalid|incorrect|wrong|bad|illegal|improper)'
+  - 'you (?:failed|forgot|neglected) to'
+  - "you (?:did not|didn't) (?:enter|provide|fill in|select)"
+  - 'user error'
+  - 'your fault'

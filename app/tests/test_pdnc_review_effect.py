@@ -1,10 +1,15 @@
 """Known answers and refusals for source-bound, aggregate-only review scoring."""
+import ast
 import contextlib
 import csv
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -12,6 +17,7 @@ from unittest.mock import patch
 from experiments import pdnc_review_effect as scorer
 from tests.test_support import can_symlink
 
+APP = Path(scorer.__file__).resolve().parent.parent
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
 
 
@@ -276,6 +282,51 @@ class AggregateCLITests(unittest.TestCase):
         published = self.output.read_text() + stdout + stderr
         for value in [self.source, 'SYNTHETIC_SECRET_NAME', str(self.root)]:
             self.assertNotIn(value, published)
+
+    def test_code_hashes_cover_every_project_module_behind_text_comparison(self):
+        self.assertEqual(0, self.run_cli()[0])
+        hashes = json.loads(self.output.read_text())['code_sha256']
+        self.assertIn('aisha_quote_conventions.py', hashes)
+        for name in ['dialogue_spans.py', *sorted(name for name in hashes if name.startswith(('aisha_', 'lucy_')))]:
+            # A split adds a load-time import here. Its rules must reach the digest too.
+            for node in ast.parse((APP / name).read_text(encoding='utf-8')).body:
+                modules = ([node.module] if isinstance(node, ast.ImportFrom) else
+                           [alias.name for alias in node.names] if isinstance(node, ast.Import) else [])
+                for path in (APP / f'{module}.py' for module in modules):
+                    if path.exists():
+                        with self.subTest(importer=name, module=path.name):
+                            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(),
+                                             hashes.get(path.name))
+
+    def test_a_quote_mark_change_alters_the_score_and_the_code_hash(self):
+        self.baseline.write_text(json.dumps([row(self.source, speaker='SYNTHETIC_SECRET_NAME',
+                                                 text=f'“{self.source}”')]), encoding='utf-8')
+        self.assertEqual(0, self.run_cli()[0])
+        copy = self.root / 'app'
+        (copy / 'experiments').mkdir(parents=True)
+        # Run a copy of the scorer. Other modules still load from the real app.
+        for name in {'experiments/pdnc_review_effect.py', 'aisha_quote_conventions.py',
+                     *json.loads(self.output.read_text())['code_sha256']} - {'scorer'}:
+            shutil.copy(APP / name, copy / name)
+
+        def score():
+            subprocess.run([sys.executable, '-B', str(copy / 'experiments/pdnc_review_effect.py'), *self.args],
+                           check=True, capture_output=True, timeout=120,
+                           env={**os.environ, 'PYTHONPATH': os.pathsep.join([str(APP), str(APP.parent)])})
+            result = json.loads(self.output.read_text())
+            return result['baseline']['correct'], result['code_sha256']
+
+        correct, before = score()
+        self.assertEqual(1, correct)
+        rules = copy / 'lucy_quote_marks.py'
+        source = rules.read_text(encoding='utf-8')
+        changed = source.replace("QUOTE_MARKS = '\"“", "QUOTE_MARKS = '\"", 1)
+        self.assertNotEqual(source, changed)
+        rules.write_text(changed, encoding='utf-8')
+        correct, after = score()
+        self.assertEqual(0, correct)
+        self.assertEqual({'lucy_quote_marks.py'},
+                         {name for name in after if before[name] != after[name]})
 
     def test_input_failure_preserves_previous_result_without_private_error_text(self):
         self.output.write_bytes(b'prior complete result')

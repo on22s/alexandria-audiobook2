@@ -1,0 +1,18 @@
+# WCAG 1.3.1. Each scope is one skip. In HTML, Vale nests sibling headings
+# only, so a heading inside its own div is not compared with the one above.
+extends: existence
+message: "This heading skips a level. Screen reader users navigate by heading level; use the next one down."
+level: error
+scope:
+  - 'doc(section:has(> h1) > section:has(> h3))'
+  - 'doc(section:has(> h1) > section:has(> h4))'
+  - 'doc(section:has(> h1) > section:has(> h5))'
+  - 'doc(section:has(> h1) > section:has(> h6))'
+  - 'doc(section:has(> h2) > section:has(> h4))'
+  - 'doc(section:has(> h2) > section:has(> h5))'
+  - 'doc(section:has(> h2) > section:has(> h6))'
+  - 'doc(section:has(> h3) > section:has(> h5))'
+  - 'doc(section:has(> h3) > section:has(> h6))'
+  - 'doc(section:has(> h4) > section:has(> h6))'
+raw:
+  - '^\S'

@@ -33,6 +33,7 @@ from nanahoshi_epub_text_decode import (
     get_epub_declared_encoding,
     get_epub_utf8_recovery,
     get_epub_xml_parser_encoding,
+    parse_epub_tree,
 )
 from nanahoshi_epub_markup_cleanup import (
     EPUB_HEADING_TAGS,
@@ -701,7 +702,7 @@ def _is_legacy_navigation_structure_readable(raw):
         for codec in readings:
             try:
                 # The archive member is bounded. Expat cannot stream every legacy codec.
-                roots.append(ET.fromstring(raw.decode(codec, errors)))  # nosec B314
+                roots.append(parse_epub_tree(raw.decode(codec, errors)))
             except UnicodeDecodeError:
                 undecodable.append(codec)
             except ET.ParseError:
@@ -723,7 +724,7 @@ def _get_visible_navigation_root(text, *, omit_xhtml_head=False, omit_excess_hea
     visible = cut_xml_subtrees(text, skip_tags=_NAVIGATION_SKIP_TAGS, omit_xhtml_head=omit_xhtml_head,
                                limit_navigation_labels=True, omit_excess_headings=omit_excess_headings).visible
     # The caller bounds the member. Parse Unicode so Expat need not stream GBK.
-    return ET.fromstring(visible)  # nosec B314
+    return parse_epub_tree(visible)
 
 
 def _get_navigation_headings_and_labels(text, *, optional_headings=False):

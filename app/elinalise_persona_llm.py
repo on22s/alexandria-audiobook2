@@ -520,3 +520,17 @@ def resolve_persona_system_prompt(prompts_cfg, *, source_text=None, cli_language
     if pack is None:
         return sys_prompt, None
     return append_persona_pack(sys_prompt, pack), get_language_pack_fingerprint(pack)
+
+
+# What Setup shows and what a blank or missing prompts.voice_design_system_prompt means (#3608).
+VOICE_DESIGN_SYSTEM_PROMPT = PERSONA_GROUNDING_RULES.strip()
+
+
+def get_voice_design_system_message(persona_system, voice_design_system=None):
+    """The whole SYSTEM message of an Advanced persona request.
+
+    The shared persona system prompt comes first, so its custom text and
+    language pack apply here too. The Voice Design system prompt follows it.
+    """
+    rules = (voice_design_system or "").strip() or VOICE_DESIGN_SYSTEM_PROMPT
+    return f"{persona_system} {rules}"

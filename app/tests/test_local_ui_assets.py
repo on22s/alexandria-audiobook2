@@ -105,6 +105,7 @@ class LocalUiAssetTests(unittest.TestCase):
                           '/static/js/app-pronunciation.js?v=__APP_BUILD__',
                           '/static/js/app-editor-review.js?v=__APP_BUILD__',
                           '/static/js/app-ui-followups.js?v=__APP_BUILD__',
+            '/static/js/app-persona-parts.js?v=__APP_BUILD__',
                           '/static/js/app-narration-markup.js?v=__APP_BUILD__',
                           '/static/js/app-take-history.js?v=__APP_BUILD__',
                           '/static/js/app-sound-assets.js?v=__APP_BUILD__',

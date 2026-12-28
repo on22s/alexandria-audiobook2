@@ -372,6 +372,14 @@ def get_config_to_save(config: AppConfig, existing: dict) -> AppConfig:
     problem = validate_preset_texts(variant, texts, check_braces=False)
     if problem:
         raise HTTPException(status_code=400, detail=problem)
+    # Setup sends the text on screen with every Save. Keep an unedited copy out
+    # of config.json, so a later update of the shipped text still applies (#3608).
+    from elinalise_persona_llm import VOICE_DESIGN_SYSTEM_PROMPT
+    from language_prompt_packs import is_default
+    prompts = normalized_config.prompts
+    if (prompts is not None and prompts.voice_design_preset == "default"
+            and is_default(prompts.voice_design_system_prompt, (VOICE_DESIGN_SYSTEM_PROMPT,))):
+        normalized_config.prompts = prompts.model_copy(update={"voice_design_system_prompt": None})
     generation = normalized_config.generation or GenerationConfig()
     normalized_config.generation = generation.model_copy(
         update={"three_pass_attribute_prompt_variant": variant})
