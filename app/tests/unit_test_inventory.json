@@ -28146,6 +28146,7 @@
   ]
   , "test_three_pass_shared_preprocessing": [
     "tests.test_three_pass_shared_preprocessing.SharedPreprocessingCliTests.test_apostrophe_repair_and_non_latin_text_keep_existing_policy"
+    , "tests.test_three_pass_shared_preprocessing.SharedPreprocessingCliTests.test_clean_utf16_reaches_both_cli_outputs_and_source_fingerprints"
     , "tests.test_three_pass_shared_preprocessing.SharedPreprocessingCliTests.test_homoglyph_repair_reaches_both_actual_cli_outputs_and_source_fingerprints"
     , "tests.test_three_pass_shared_preprocessing.SharedPreprocessingCliTests.test_source_changed_after_preparation_refuses_publication"
     , "tests.test_three_pass_shared_preprocessing.SharedPreprocessingCliTests.test_utf16_nul_input_is_refused_before_healing_or_provider_dispatch"
