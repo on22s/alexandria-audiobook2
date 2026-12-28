@@ -18,6 +18,9 @@ def _get_json_codec():
 def decode_script_json(raw):
     """Keep the script depth limit and Python's number and error semantics."""
     check_json_depth(raw, SCRIPT_MAX_JSON_DEPTH)
+    # msgspec accepts other buffers that json.loads rejects.
+    if type(raw) not in (str, bytes, bytearray):
+        return json.loads(raw)
     decode, _ = _get_json_codec()
     if decode is not None:
         try:

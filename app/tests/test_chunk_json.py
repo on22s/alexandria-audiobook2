@@ -1,4 +1,5 @@
 """Keep journal recovery, editor reads and compact saves compatible with json."""
+from array import array
 import json
 from pathlib import Path
 import subprocess
@@ -89,6 +90,23 @@ assert journal.ChunkStatusJournal('chunks.json', {}).get_rows_from_bytes(
                 cause = error.exception.__cause__
                 self.assertIs(type(cause), type(original.exception))
                 self.assertEqual(str(original.exception), str(cause))
+
+    def test_snapshot_replay_preserves_the_json_input_types(self):
+        raw = b'[{"uid":"x"}]'
+        decode = Mock(side_effect=lambda data: json.loads(bytes(data)))
+        with patch.object(chunk_json, '_get_json_codec', return_value=(decode, None)):
+            for value in (memoryview(raw), array('B', raw)):
+                with self.subTest(input_type=type(value).__name__):
+                    with self.assertRaises(TypeError) as original:
+                        loads_bounded(value, max_depth=SCRIPT_MAX_JSON_DEPTH)
+                    with self.assertRaises(TypeError) as rejected:
+                        journal.ChunkStatusJournal('chunks.json', {}).get_rows_from_bytes(value, None)
+                    self.assertEqual(original.exception.args, rejected.exception.args)
+            decode.assert_not_called()
+
+            self.assertEqual([{'uid': 'x'}], journal.ChunkStatusJournal(
+                'chunks.json', {}).get_rows_from_bytes(bytearray(raw), None))
+            decode.assert_called_once_with(bytearray(raw))
 
     def test_non_json_types_and_nonfinite_floats_still_fail_before_append(self):
         with tempfile.TemporaryDirectory() as directory:

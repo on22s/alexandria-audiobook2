@@ -4816,6 +4816,7 @@
     , "tests.test_chunk_json.ChunkJsonTests.test_journal_uses_the_codec_only_after_the_depth_check"
     , "tests.test_chunk_json.ChunkJsonTests.test_legacy_documents_keep_python_decoding_and_errors"
     , "tests.test_chunk_json.ChunkJsonTests.test_non_json_types_and_nonfinite_floats_still_fail_before_append"
+    , "tests.test_chunk_json.ChunkJsonTests.test_snapshot_replay_preserves_the_json_input_types"
     , "tests.test_chunk_json.ChunkJsonTests.test_unusual_keys_and_cycles_use_the_original_encoder"
   ]
   , "test_chunk_lock_journal_safety": [
