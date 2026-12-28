@@ -6,11 +6,15 @@ character. These tests run the real page code, routes, chunk store and persona p
 synthetic. `test_replaced_voice_lines` has the lines of a voice that a program replaces.
 """
 import json
+import sys
 import unittest
 
+from hypothesis import example, given, strategies as st
+
+from tests import hypothesis_profile
 from tests.test_voice_candidate_page_save import DESIGNED, LINES, SUGGESTED, VoicesPageCase
 from tests.test_voice_design_text_range import state_book
-from tts import VOICE_RENDER_IDENTITY_FIELDS
+from tts import VOICE_RENDER_IDENTITY_FIELDS, anchored_instruct, get_voice_config_for_version
 
 DESIGNER = {"type": "clone", "ref_audio": "designed_voices/fern.wav", "ref_text": LINES[1], "description": "Soft alto."}
 PRESET = {"type": "custom", "voice": "Ryan", "character_style": "", "seed": "-1"}
@@ -176,6 +180,79 @@ class EditedVoiceTests(FinishedBookCase):
         self.assertEqual(("lora_models/warm_tenor", "Aiden", ["NO NAME"], ["ONE", "TWO"]),
                          (saved["NO PATH", ""]["adapter_path"], saved["NO NAME", ""]["voice"],
                           saved["CROWD", ""]["members"], saved["ONE and TWO", ""]["members"]))
+
+
+OLD = {"type": "custom", "voice": "Ryan", "default_style": "Old style"}
+STYLES = st.sampled_from(["", " ", "Old style", "Hushed, slow.", "\u843d\u3061\u7740\u3044\u305f"])
+SAVED_STYLES = st.fixed_dictionaries({}, optional={key: st.none() | STYLES for key in ("character_style", "default_style")})
+
+
+class OldPresetStyleTests(FinishedBookCase):
+    """A preset of an older book has its style in `default_style`. An emptied style box empties that too (#3948)."""
+
+    def get_style(self, speaker, version=None):
+        """The style that the recording of a line without its own style uses."""
+        entry = json.loads((self.root / "voice_config.json").read_text())[speaker]
+        return anchored_instruct(get_voice_config_for_version(entry, version), "")
+
+    def test_an_emptied_style_stays_empty(self):
+        self.open_finished_book({"OLD": OLD, "BOTH": {**OLD, "character_style": "Hushed"}, "SPACED": OLD, "KEPT": OLD, "NEW": PRESET})
+        before = self.get_voices()
+        self.save_page({"OLD": {"character-style": ""}, "BOTH": {"character-style": ""}, "SPACED": {"character-style": " "}})
+        self.assertEqual({"OLD", "BOTH", "SPACED"}, self.get_reset_speakers())
+        for speaker in ("OLD", "BOTH", "SPACED"):
+            self.assertEqual(("neutral", ""), (self.get_style(speaker), self.get_card(speaker)["default_style"]), speaker)
+        after = self.get_voices()
+        self.assertEqual([before[name, ""] for name in ("KEPT", "NEW")], [after[name, ""] for name in ("KEPT", "NEW")])
+        self.save_page({"OLD": {"voice-select": "Serena"}})  # a page that loaded the result saves the style that it shows
+        self.assertEqual(("Serena", "", "neutral"), (*(self.get_card("OLD")[key] for key in ("voice", "character_style")), self.get_style("OLD")))
+
+    def test_another_style_or_voice_replaces_only_that(self):
+        self.open_finished_book({"STYLE": OLD, "VOICE": OLD})
+        self.save_page({"STYLE": {"character-style": "Hushed"}, "VOICE": {"voice-select": "Serena"}})
+        self.assertEqual([("Ryan", "Hushed"), ("Serena", "Old style")],
+                         [(self.get_card(name)["voice"], self.get_style(name)) for name in ("STYLE", "VOICE")])
+
+    def test_a_style_that_is_typed_again_fits_the_earlier_takes(self):
+        self.open_finished_book({"BOTH": {**PRESET, "character_style": "Hushed", "default_style": "Old style"}})
+        before = self.get_voices()
+        self.save_page({"BOTH": {"character-style": ""}}, {"BOTH": {"character-style": "Hushed"}})
+        self.assertEqual(before, self.get_voices())
+
+    def test_a_damaged_old_style_does_not_stop_the_save(self):
+        self.open_finished_book({"DAMAGED": {**OLD, "character_style": "Hushed", "default_style": 5}, "OTHER": PRESET})
+        self.save_page({"DAMAGED": {"voice-select": "Serena"}, "OTHER": {"voice-select": "Aiden"}})
+        self.assertEqual(["Serena", "Aiden"], [self.get_card(name)["voice"] for name in ("DAMAGED", "OTHER")])
+        self.assertEqual("Hushed", self.get_style("DAMAGED"))
+
+    def test_an_emptied_state_does_not_speak_with_the_old_style_of_its_character(self):
+        self.speaker = "ARTHUR"
+        targets, saved = state_book(self.root)
+        first, second = (target["version_id"] for target in targets)
+        saved["ARTHUR"] |= OLD
+        states = saved["ARTHUR"]["versions"]
+        for key, style in ((first, {"default_style": "Old style"}), (second, {"character_style": "Hushed"})):
+            states[key] = {**PRESET, **{field: states[key][field] for field in ("age_group", "persona_state")}, **style}
+        (self.root / "voice_config.json").write_text(json.dumps(saved))
+        self.save_page({first: {"character-style": ""}, second: {"character-style": ""}})
+        self.assertEqual(["neutral", "neutral", "Old style"], [self.get_style("ARTHUR", key) for key in (first, second, None)])
+
+    @given(st.lists(st.tuples(SAVED_STYLES, STYLES), min_size=1, max_size=6))
+    @example([({"default_style": "Old style"}, "")])
+    def test_a_typed_style_is_the_style_of_the_voice(self, cases):
+        """Any saved pair of styles and any typed text: the voice has what was typed, or it stays as it was."""
+        cards = {f"VOICE {index}": {"type": "custom", "voice": "Ryan", **styles} for index, (styles, _typed) in enumerate(cases)}
+        self.open_finished_book(cards)
+        self.save_page({name: {"character-style": typed} for name, (_styles, typed) in zip(cards, cases, strict=True)})
+        for (name, card), (_styles, typed) in zip(cards.items(), cases, strict=True):
+            if typed == (card.get("character_style") or card.get("default_style") or ""):
+                self.assertEqual(card, self.get_card(name))
+            else:
+                self.assertEqual(typed.strip() or "neutral", self.get_style(name))
+
+    def test_the_rule_runs_under_the_shared_profile(self):
+        found = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertEqual({"OldPresetStyleTests.test_a_typed_style_is_the_style_of_the_voice": hypothesis_profile.ACTIVE_SETTINGS}, found)
 
 
 if __name__ == "__main__":
