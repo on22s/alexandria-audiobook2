@@ -1,15 +1,23 @@
 """Native durable replay, interruption and identity boundaries for chunk deltas."""
+from contextlib import ExitStack
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from hypothesis import example, given, strategies as st
+
+import adapter_publication
 import chunk_status_journal as journal
+import project_scope_files
+from tests import hypothesis_profile  # noqa: F401 - activate the shared CI profile
 
 
 class ChunkStatusJournalTests(unittest.TestCase):
@@ -68,6 +76,44 @@ class ChunkStatusJournalTests(unittest.TestCase):
         self.assertEqual(manager.get_row("one")["text"], "first")
         self.assertEqual(self.path.read_bytes(), original)
 
+    def test_warm_uid_updates_do_not_reread_an_aged_snapshot(self):
+        rows = [dict(uid=str(i), text="x" * 8192) for i in range(128)]
+        self.path.write_bytes(json.dumps(rows).encode())
+        manager = self.manager()
+        open_regular = project_scope_files._open_regular
+        reads = {self.path: 0, manager.path: 0}
+
+        def count_bytes(path, *args, **kwargs):
+            stream, before = open_regular(path, *args, **kwargs)
+            read = stream.read
+
+            def counted(size):
+                block = read(size)
+                reads[path] += len(block)
+                return block
+
+            stream.read = counted
+            return stream, before
+
+        # Simulate an aged file without sleeping or changing the inode's ctime.
+        with patch.object(time, "time_ns", return_value=time.time_ns() + 60_000_000_000), \
+                patch.object(project_scope_files, "_open_regular", count_bytes):
+            manager.ensure_writable()
+            self.assertEqual(reads[self.path], self.path.stat().st_size)
+            reads[self.path] = 0
+            for row in rows:
+                manager.apply_update(row["uid"], {"status": "done"})
+            self.assertEqual(reads[self.path], 0)
+            self.assertEqual(reads[manager.path], 0)
+            final = manager.get_rows()
+            self.assertEqual(final, [dict(row, status="done") for row in rows])
+            journal_size = manager.path.stat().st_size
+            reads[self.path] = reads[manager.path] = 0
+            manager.save_compacted(final)
+            self.assertEqual(reads, {self.path: len(json.dumps(rows).encode()), manager.path: journal_size})
+        self.assertFalse(manager.path.exists())
+        self.assertEqual(json.loads(self.path.read_bytes()), final)
+
     @unittest.skipIf(os.name == "nt", "SIGKILL native process test requires POSIX")
     def test_native_process_death_retains_committed_transition(self):
         code = """import os,signal,sys,json
@@ -114,6 +160,214 @@ os.kill(os.getpid(),signal.SIGKILL)
         with self.assertRaisesRegex(ValueError, "UID"):
             self.manager().get_rows()
         self.assertEqual(manager.path.read_bytes(), evidence)
+
+    def rewrite_same_tick(self, path, data):
+        before = path.stat()
+        path.write_bytes(data)
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        after = path.stat()
+        self.assertEqual((after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns),
+                         (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns))
+        # utime cannot restore ctime. Simulate just that part of a coarse clock.
+        get_version = journal.get_chunk_state_file_version
+
+        def same_tick(candidate):
+            version = get_version(candidate)
+            if candidate == path and version is not None:
+                return (*version[:-1], before.st_ctime_ns)
+            return version
+
+        return patch.object(journal, "get_chunk_state_file_version", same_tick)
+
+    @given(text=st.text(max_size=64), operation=st.sampled_from(("read", "append", "compact")))
+    @example(text="first", operation="read")
+    @example(text="first", operation="append")
+    @example(text="first", operation="compact")
+    def test_same_tick_snapshot_edit_refuses_cached_reads_and_writes(self, text, operation):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "chunks.json"
+            rows = [dict(self.rows[0], text=text), self.rows[1]]
+            path.write_bytes(json.dumps(rows).encode())
+            manager = journal.ChunkStatusJournal(path, self.book)
+            manager.apply_update("one", {"status": "done"})
+            evidence = manager.path.read_bytes()
+            changed = json.dumps(rows[::-1]).encode()
+            with self.rewrite_same_tick(path, changed), self.assertRaisesRegex(ValueError, "outside"):
+                if operation == "read":
+                    manager.get_rows()
+                elif operation == "append":
+                    manager.apply_update("two", {"status": "error"})
+                else:
+                    manager.save_compacted(rows)
+            self.assertEqual(path.read_bytes(), changed)
+            self.assertEqual(manager.path.read_bytes(), evidence)
+
+    def test_same_size_and_mtime_snapshot_replacement_preserves_files(self):
+        manager = self.manager()
+        manager.apply_update("one", {"status": "done"})
+        evidence = manager.path.read_bytes()
+        before = self.path.stat()
+        changed = json.dumps(self.rows[::-1]).encode()
+        replacement = self.path.with_suffix(".new")
+        replacement.write_bytes(changed)
+        os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+        replacement.replace(self.path)
+        after = self.path.stat()
+        self.assertNotEqual(before.st_ino, after.st_ino)
+        self.assertEqual((before.st_size, before.st_mtime_ns), (after.st_size, after.st_mtime_ns))
+        with self.assertRaisesRegex(ValueError, "outside"):
+            manager.get_rows()
+        self.assertEqual(self.path.read_bytes(), changed)
+        self.assertEqual(manager.path.read_bytes(), evidence)
+
+    def test_same_tick_journal_edit_revalidates_cached_updates(self):
+        manager = self.manager()
+        manager.apply_update("one", {"status": "done"})
+        original = manager.path.read_bytes()
+        changed = original.replace(b'"uid":"one"', b'"uid":"bad"')
+        self.assertNotEqual(original, changed)
+        with self.rewrite_same_tick(manager.path, changed), self.assertRaisesRegex(ValueError, "UID"):
+            manager.get_row("one")
+        self.assertEqual(manager.path.read_bytes(), changed)
+
+    def test_unavailable_watch_rechecks_recent_files_even_after_the_clock_advances(self):
+        manager = self.manager()
+        with patch.object(journal, "_JournalWatch", side_effect=OSError("unavailable")):
+            manager.apply_update("one", {"audio_path": "voicelines/old.wav"})
+        original = self.path.read_bytes()
+        changed = manager.path.read_bytes().replace(b"old.wav", b"new.wav")
+        with self.rewrite_same_tick(manager.path, changed), \
+                patch.object(time, "time_ns", return_value=time.time_ns() + 5_000_000_000):
+            with self.assertRaisesRegex(ValueError, "outside"):
+                manager.apply_update("two", {"status": "done"})
+            with self.assertRaisesRegex(ValueError, "outside"):
+                manager.save_compacted(self.rows)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(manager.path.read_bytes(), changed)
+
+    @given(name=st.text(alphabet="abcdef", min_size=3, max_size=3),
+           operation=st.sampled_from(("read", "append", "compact")))
+    @example(name="new", operation="compact")
+    @example(name="new", operation="append")
+    @example(name="new", operation="read")
+    def test_valid_same_tick_journal_edit_cannot_replace_committed_updates(self, name, operation):
+        manager = self.manager()
+        manager.path.unlink(missing_ok=True)
+        self.path.write_bytes(json.dumps(self.rows).encode())
+        original = self.path.read_bytes()
+        manager.apply_update("one", {"audio_path": "voicelines/old.wav"})
+        rows = manager.get_rows()
+        changed = manager.path.read_bytes().replace(b"old.wav", f"{name}.wav".encode())
+        with self.rewrite_same_tick(manager.path, changed), self.assertRaisesRegex(ValueError, "outside"):
+            if operation == "read":
+                manager.get_rows()
+            elif operation == "append":
+                manager.apply_update("two", {"status": "done"})
+            else:
+                manager.save_compacted(rows)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(manager.path.read_bytes(), changed)
+
+    def test_version_one_journal_without_per_update_digests_can_resume(self):
+        manager = self.manager()
+        header = {"version": 1, "book_identity": self.book,
+                  "snapshot_sha256": hashlib.sha256(self.path.read_bytes()).hexdigest()}
+        update = {"sequence": 1, "type": "update", "uid": "one", "changes": {"status": "done"}}
+        original = (json.dumps(header) + "\n" + json.dumps(update) + "\n").encode()
+        manager.path.write_bytes(original)
+        self.assertEqual(manager.get_row("one")["status"], "done")
+        manager.apply_update("two", {"status": "error"})
+        self.assertTrue(manager.path.read_bytes().startswith(original))
+        self.assertEqual([row["status"] for row in self.manager().get_rows()], ["done", "error"])
+
+    def test_compaction_rechecks_the_pair_after_the_publication_callback(self):
+        manager = self.manager()
+        manager.apply_update("one", {"audio_path": "voicelines/old.wav"})
+        rows = manager.get_rows()
+        original = self.path.read_bytes()
+        changed = manager.path.read_bytes().replace(b"old.wav", b"new.wav")
+
+        def edit():
+            stack.enter_context(self.rewrite_same_tick(manager.path, changed))
+
+        with ExitStack() as stack, self.assertRaisesRegex(ValueError, "outside"):
+            manager.save_compacted(rows, before_replace=edit)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(manager.path.read_bytes(), changed)
+
+    def start_compaction(self, identical):
+        done = {"status": "done", "audio_path": "voicelines/old.wav"}
+        initial = [dict(self.rows[0], **done), self.rows[1]] if identical else self.rows
+        self.path.write_bytes(json.dumps(initial, indent=2).encode())
+        writer = self.manager()
+        writer.path.unlink(missing_ok=True)
+        writer.apply_update("one", done)
+        return self.manager()  # A fresh reader has no watch on the writer's journal.
+
+    def test_unwatched_identical_snapshot_checks_journal_after_directory_sync(self):
+        manager = self.start_compaction(identical=True)
+        original = self.path.read_bytes()
+        changed = manager.path.read_bytes().replace(b"old.wav", b"new.wav")
+        sync = adapter_publication.sync_adapter_directory
+
+        def edit_during_sync(directory):
+            self.assertIsNone(manager._journal_watch)
+            stack.enter_context(self.rewrite_same_tick(manager.path, changed))
+            sync(directory)
+
+        with ExitStack() as stack, patch.object(time, "time_ns", return_value=time.time_ns() + 60_000_000_000), \
+                patch.object(adapter_publication, "sync_adapter_directory", edit_during_sync):
+            rows = manager.get_rows()
+            self.assertEqual(json.dumps(rows, indent=2).encode(), original)
+            with self.assertRaisesRegex(ValueError, "outside"):
+                manager.save_compacted(rows)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(manager.path.read_bytes(), changed)
+        recovered = self.manager()
+        self.assertEqual(recovered.get_row("one")["audio_path"], "voicelines/new.wav")
+        recovered.save_compacted(recovered.get_rows())
+        self.assertFalse(manager.path.exists())
+        self.assertEqual(json.loads(self.path.read_bytes())[0]["audio_path"], "voicelines/new.wav")
+
+    def test_direct_compaction_rechecks_files_after_staging_before_replace(self):
+        for identical in (False, True):
+            for target in ("snapshot", "journal"):
+                for guarded in (False, True):
+                    with self.subTest(identical=identical, target=target, guarded=guarded):
+                        self.check_staging_edit(identical, target, guarded)
+
+    def check_staging_edit(self, identical, target, guarded):
+        manager = self.start_compaction(identical)
+        before = self.path.stat()
+        guard = Mock() if guarded else None
+        sync = os.fsync
+        edited = None
+
+        def edit_during_staging(fd):
+            nonlocal edited
+            sync(fd)
+            if any(self.path.parent.glob(".publication-*")):
+                path = self.path if target == "snapshot" else manager.path
+                data = path.read_bytes()
+                changed = data.replace(b"first", b"third") if target == "snapshot" else data.replace(b"old.wav", b"new.wav")
+                self.assertNotEqual(changed, data)
+                stack.enter_context(self.rewrite_same_tick(path, changed))
+                edited = self.path.read_bytes(), manager.path.read_bytes()
+
+        # A guard or an unchanged target requires content checks even for
+        # aged files. Otherwise simulate writes in the same clock tick.
+        now = before.st_mtime_ns + (60_000_000_000 if guarded or identical else 0)
+        with ExitStack() as stack, patch.object(time, "time_ns", return_value=now), \
+                patch.object(os, "fsync", edit_during_staging):
+            with self.assertRaisesRegex(ValueError, "outside"):
+                manager.save_compacted(manager.get_rows(), before_replace=guard)
+        self.assertIsNotNone(edited)
+        self.assertTrue(os.path.samestat(before, self.path.stat()))
+        self.assertEqual((self.path.read_bytes(), manager.path.read_bytes()), edited)
+        if guard is not None:
+            self.assertEqual(guard.call_count, 2)
+        if target == "journal":
+            self.assertEqual(self.manager().get_row("one")["audio_path"], "voicelines/new.wav")
 
     def test_compaction_interrupted_before_snapshot_can_retry_without_losing_updates(self):
         manager = self.manager()

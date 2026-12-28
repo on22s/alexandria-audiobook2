@@ -20,6 +20,7 @@ from paul_cast_parsing import (
     MAX_LOGGED_NAME_CHARS,
     _ABSENT_NAME_REASON,
     _ATTESTATION_TOKEN_RE,
+    _GROUP_EXCLUDED_PERSONAL_TITLES,
     _HELD_NAME_REASON,
     _MAPPING_TOO_MANY_ALIASES_REASON,
     _MAPPING_UNATTESTED_KEYS_REASON,
@@ -254,6 +255,78 @@ def _is_cast_group_alias(alias):
     return is_cast_alias_allowed(alias, "CHARACTER") and _is_cast_group_or_plural_label(alias)
 
 
+def _is_part_of_fuller_name_in_text(label, text):
+    """True when a cased single-word name appears inside a fuller personal name in ``text``."""
+    from pass_quality import _has_cased_letter
+    if not _has_cased_letter(label) or _is_full_name(label):
+        return False
+    cleaned, tokens, index = _get_attestation_tokens(text)
+    keys = [key for key in _get_words(label) if key]
+    if len(keys) != 1:
+        return False
+    refused_pronouns = _get_promotion_refused_pronoun_keys()
+    title_words = _GROUP_EXCLUDED_PERSONAL_TITLES | _NAME_START_WORDS
+    is_noun_cap = _is_noun_capital_book(cleaned)
+    mid_cap = {}
+    after_det = {}
+
+    def has_mid_sentence_capital(token_key):
+        if token_key not in mid_cap:
+            mid_cap[token_key] = any(
+                _is_single_word_attested_by_mid_sentence_capital(cleaned, [tokens[other][1:]])
+                for other in index.get(token_key, ())
+            )
+        return mid_cap[token_key]
+
+    def follows_description_start_word(token_key):
+        if token_key not in after_det:
+            after_det[token_key] = any(
+                other > 0
+                and tokens[other - 1][0] in _DESCRIPTION_START_WORDS
+                and cleaned[tokens[other - 1][1]:tokens[other - 1][1] + 1].islower()
+                and cleaned[tokens[other][1]:tokens[other][1] + 1].isupper()
+                and bool(cleaned[tokens[other - 1][2]:tokens[other][1]])
+                and all(ch in " \t\u00a0" for ch in cleaned[tokens[other - 1][2]:tokens[other][1]])
+                for other in index.get(token_key, ())
+            )
+        return after_det[token_key]
+
+    titles_before = set()
+    for pos in index.get(keys[0], ()):
+        _, start, end = tokens[pos]
+        if not cleaned[start:start + 1].isupper():
+            continue
+        if pos + 1 < len(tokens):
+            next_key, next_start, _ = tokens[pos + 1]
+            gap = cleaned[end:next_start]
+            is_name_gap = (bool(gap) and all(ch in " \t\u00a0" for ch in gap)) or gap in ("-", "\u2010", "\u2011")
+            if (is_name_gap and cleaned[next_start:next_start + 1].isupper()
+                    and next_key not in refused_pronouns
+                    and next_key not in _DESCRIPTION_START_WORDS
+                    and not (is_noun_cap and follows_description_start_word(next_key))):
+                return True
+        if pos > 0:
+            prev_key, prev_start, prev_end = tokens[pos - 1]
+            gap = cleaned[prev_end:start]
+            is_plain_gap = (bool(gap) and all(ch in " \t\u00a0" for ch in gap)) or gap in ("-", "\u2010", "\u2011")
+            is_dotted_title_gap = (
+                prev_key in title_words and len(gap) > 1 and gap[0] == "."
+                and all(ch in " \t\u00a0" for ch in gap[1:])
+            )
+            if (prev_key not in _DESCRIPTION_START_WORDS
+                    and prev_key not in refused_pronouns
+                    and (is_plain_gap or is_dotted_title_gap)
+                    and cleaned[prev_start:prev_start + 1].isupper()):
+                if prev_key in title_words:
+                    titles_before.add(prev_key)
+                    if len(titles_before) >= 2:
+                        return True
+                elif (_is_single_word_attested_by_mid_sentence_capital(cleaned, [(prev_start, prev_end)])
+                      or has_mid_sentence_capital(prev_key)):
+                    return True
+    return False
+
+
 def _get_names_behind(refused, rows, is_free, text):
     """Lists of names, one for each person behind the label ``refused``: CLARA HART, HART for PORTER [HART, CLARA HART] (#3974).
 
@@ -262,6 +335,7 @@ def _get_names_behind(refused, rows, is_free, text):
     proof that they are one person. HART is left out if CLARA HART in its row belongs to another row. A group is several people,
     so each of its names is a person.
     THE GUARD counts only if his row has nothing else. Two rows with CLARA HART are one person, but HART can be two people.
+    A repeated single-owner name that never appears inside a fuller name in ``rows`` or ``text`` still gets its own row (#4251).
     """
     def is_part_of_another(label, labels):
         return any(_is_part_of(label, other) for other in labels if other != label)
@@ -294,6 +368,18 @@ def _get_names_behind(refused, rows, is_free, text):
             elif len(hosts) == 1:
                 hosts[0].append(label)
         result += found
+    from pass_quality import _has_cased_letter
+    all_labels = [other for person in people for other in person.values()]
+    seen_shared = {}
+    for person in people:
+        for key, label in person.items():
+            if count[key] > 1 and key not in seen_shared:
+                seen_shared[key] = label
+    for key, label in seen_shared.items():
+        if (is_free(key) and _has_cased_letter(label) and _get_label_kind(label, text) == "name"
+                and not is_part_of_another(label, all_labels)
+                and not _is_part_of_fuller_name_in_text(label, text)):
+            result.append([label])
     return result
 
 

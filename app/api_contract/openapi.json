@@ -429,6 +429,24 @@
         "title": "AttributionPreviewRequest",
         "type": "object"
       },
+      "AudioCancelRequest": {
+        "properties": {
+          "batch_token": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Token"
+          }
+        },
+        "title": "AudioCancelRequest",
+        "type": "object"
+      },
       "AudioRepairSelection": {
         "additionalProperties": false,
         "properties": {
@@ -480,6 +498,18 @@
       },
       "BatchGenerateRequest": {
         "properties": {
+          "batch_token": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Token"
+          },
           "expected_book_token": {
             "anyOf": [
               {
@@ -8954,6 +8984,23 @@
     "/api/cancel_audio": {
       "post": {
         "operationId": "cancel_audio_api_cancel_audio_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AudioCancelRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -8962,6 +9009,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Cancel Audio"
@@ -17388,6 +17445,23 @@
               "default": false,
               "title": "Include Health",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "batch_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Batch Token"
             }
           }
         ],

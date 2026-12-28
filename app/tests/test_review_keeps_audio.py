@@ -24,15 +24,18 @@ from hypothesis import example, given, strategies as st
 
 import book_state_transaction as books
 import core
+from audio_take_history import AudioTakeHistory
 from project import ProjectManager, group_into_chunks
 from pronunciation import get_occurrence_pronunciation_candidates
 import publication_chunks
 import review_script
 import cliff_speaker_dedupe
 from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from timeline_anchors import resolve_timeline_anchors
 from routers.editor import _refuse_unusable_voices
 from routers import script as script_routes
+from routers import voices as voice_routes
 import script_selection_binding as binding
 from speech_policy import SIGNS_OF_3768
 from speech_verification_receipt import get_speech_verification_chunk_digest
@@ -43,6 +46,7 @@ from tests.test_support import intercept_book_publications
 from tts import (get_chunk_render_voice_selection, get_ensemble_member_names, get_voice_alias,
                  get_voice_config_for_version, resolve_flat_ensemble_members)
 from tests.refactor_patch_helpers import patch_family
+from tests.voice_route_family import VOICE_ROUTE_MODULES
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
@@ -893,7 +897,10 @@ class ReviewMergeNegativeTests(ReviewKeepsAudioCase):
                 else:  # the review changed neither the line nor its card, so the damage is no reason to lose the audio
                     self.assert_kept(book, rows[0], book.rows[0], "Alice")
                 self.assert_kept(book, rows[1], book.rows[1], "Bob")
-                if label in ("versions int", "style_timeline str", "voice int"):
+                if label == "alias cycle":
+                    self.assertEqual(PRESET, json.loads(book.voices_path.read_bytes())["Alice"])
+                    self.assert_kept(book, rows[2], book.rows[2], "Alice")
+                elif label in ("versions int", "style_timeline str", "voice int"):
                     self.assert_kept(book, rows[2], book.rows[2], "Alice")  # the renderer reads both cards alike
                 else:  # neither card speaks, so nothing shows that the line would sound the same
                     self.assert_reset(rows[2], book.rows)
@@ -1963,6 +1970,178 @@ class RealReviewRouteStandInModelTests(ReviewKeepsAudioCase):
         self.assertEqual({"Alice": SERENA}, json.loads(book.voices_path.read_bytes()))
         for row, old, speaker in zip(rows, book.rows, ("Alice", "Álice", "Alice"), strict=True):
             self.assert_kept(book, row, old, speaker)
+
+    def test_a_live_alias_follows_a_versioned_join_and_keeps_only_matching_takes(self):
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("Ally", "It is early."), ("Bob", "Time to leave."), ("Ally", "Already?"), ("Carol", "Yes."))]
+        timed = {**PRESET, "versions": {"old": SERENA},
+                 "version_timeline": [{"from_index": 1, "version_id": "old"}]}
+        book = self.seed_book(entries, {"Bob": timed, "Carol": SERENA, "Ally": {"alias_of": "Bob"}})
+        self.review_through_route(book, entries, registry={"Bob": "Carol"})
+        rows = book.manager.load_chunks()
+        saved = json.loads(book.voices_path.read_bytes())
+        self.assertEqual("Carol", get_voice_alias(saved["Ally"]))
+        self.assert_reset(rows[0], book.rows)
+        for index, speaker in enumerate(("Carol", "Ally", "Carol"), 1):
+            self.assert_kept(book, rows[index], book.rows[index], speaker)
+
+    def select_saved_voice(self, book, speaker, version):
+        app = FastAPI()
+        app.include_router(voice_routes.router)
+        with patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(book.script_path)), \
+             patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(book.voices_path)), \
+             TestClient(app) as client:
+            response = client.post(f"/api/voices/{speaker}/versions/{version}/select")
+        self.assertEqual(200, response.status_code, response.text)
+        return response.json()["config"]
+
+    def test_a_returning_speaker_can_select_the_version_from_before_the_join(self):
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("Ally", "Here we are."), ("Bob", "I need to go."), ("Ally", "Safe travels."), ("Carol", "Bye."))]
+        bob = {**PRESET, "versions": {"old": {"voice": "Vivian", "seed": 11}},
+               "version_timeline": [{"from_index": 1, "version_id": "old"}]}
+        carol = {**SERENA, "versions": {"later": {"voice": "Aiden", "seed": 81}},
+                 "version_timeline": [{"from_index": 2, "version_id": "later"}]}
+        book = self.seed_book(entries, {"Bob": bob, "Carol": carol, "Ally": {"alias_of": "Bob"}})
+        self.review_through_route(book, entries, registry={"Bob": "Carol"})
+        saved = json.loads(book.voices_path.read_bytes())
+        self.assertEqual("Carol", get_voice_alias(saved["Ally"]))
+        published = json.loads(book.script_path.read_bytes())
+        self.assertNotIn("Bob", {row["speaker"] for row in published})
+        self.publish_review(book, [*published, {"speaker": "Bob", "text": "I am back."}])
+        self.assertEqual("Vivian", self.select_saved_voice(book, "Bob", "old")["voice"])
+        self.assertEqual("Aiden", self.select_saved_voice(book, "Carol", "later")["voice"])
+        self.assertEqual((bob, carol), (saved["Bob"], saved["Carol"]))
+
+    def test_review_repairs_a_live_loop_and_keeps_the_unused_voice_selectable(self):
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("Alice", "It is early."), ("Dora", "I know."), ("Al", "Time to go."), ("Bob", "Already?"))]
+        cards = {"Alice": {"alias_of": "Bob", "versions": {"solo": {**PRESET, "alias_of": ""}}},
+                 "Bob": {"alias_of": "Alice", "style_timeline": [{"from_index": 1, "character_style": "Soft"}]},
+                 "Al": SERENA, "Dora": {"alias_of": "Al"}}
+        book = self.seed_book(entries, cards)
+        self.review_through_route(book, entries, registry={"Al": "Alice"})
+        saved = json.loads(book.voices_path.read_bytes())
+        self.assertEqual("Alice", get_voice_alias(saved["Dora"]))
+        rows = book.manager.load_chunks()
+        self.assertEqual(["Alice", "Dora", "Alice", "Bob"], [row["speaker"] for row in rows])
+        for index, row in enumerate(rows):
+            key, voices, _ = get_chunk_render_voice_selection(saved, row["speaker"], row, index)
+            self.assertEqual(("Alice", "Serena"), (key, voices[key]["voice"]))
+        self.assertEqual("Ryan", self.select_saved_voice(book, "Alice", "solo")["voice"])
+
+    def test_review_repairs_the_early_cycle_without_retiring_later_takes(self):
+        self.check_cycle_repair(SERENA, "Alice", {})
+
+    def test_review_repairs_a_cycle_when_the_donor_borrows_its_base_voice(self):
+        self.check_cycle_repair({"alias_of": "SerenaVoice"}, "Alice", {"SerenaVoice": SERENA})
+
+    def test_review_follows_a_live_link_past_an_unused_saved_voice(self):
+        reader = {"alias_of": "Alice", "versions": {"archive": {**SERENA, "alias_of": ""}}}
+        self.check_cycle_repair(SERENA, "Reader", {"Reader": reader})
+
+    def seed_book_with_wavs(self, entries, cards):
+        from tests.property_rules_state_harness import write_tiny_wav
+
+        def record_takes(root, rows, _token):
+            for index, row in enumerate(rows):
+                write_tiny_wav(root / row["audio_path"], frames=800 + index)
+                row["_retained_take"] = make_retained_take(root, row)
+
+        book = self.seed_book(entries, cards, modify_rows=record_takes)
+        book.audio_by_path = {path: (book.root / path).read_bytes() for path in book.audio_by_path}
+        return book
+
+    def check_cycle_repair(self, base, later, extra):
+        speakers = ("Alice", "Zed", "Dora", "Zed", "Al", "Zed", "Bob", "Zed", "Alice")
+        entries = [{"speaker": speaker, "text": f"Read line {index}."} for index, speaker in enumerate(speakers)]
+        cards = {**extra, "Alice": {"alias_of": "Bob"}, "Dora": {"alias_of": "Al"}, "Zed": PRESET,
+                 "Bob": {"alias_of": "Alice", "versions": {"solo": {**PRESET, "alias_of": ""}},
+                         "version_timeline": [{"from_index": 2, "version_id": "solo"}]},
+                 "Al": {**base, "versions": {"later": {"alias_of": later}},
+                        "version_timeline": [{"from_index": 2, "version_id": "later"}]}}
+        book = self.seed_book_with_wavs(entries, cards)
+        self.review_through_route(book, entries, registry={"Al": "Alice"})
+        saved = json.loads(book.voices_path.read_bytes())
+        rows = book.manager.load_chunks()
+        self.assertEqual(["Alice" if s == "Al" else s for s in speakers], [row["speaker"] for row in rows])
+        self.assertEqual("Alice", get_voice_alias(saved["Dora"]))
+        for name, card in extra.items():
+            self.assertEqual(card, saved[name])
+        _refuse_unusable_voices(rows, list(range(len(rows))), voices=saved)
+        retired = {record["uid"] for bundle in AudioTakeHistory(book.root).list_retired_bundles()
+                   for record in bundle["records"]}
+        self.assertEqual({book.rows[0]["uid"]}, retired)  # Only the original cycle had no playable voice.
+        for index, row in enumerate(rows):
+            key, voices, _ = get_chunk_render_voice_selection(saved, row["speaker"], row, index)
+            self.assertEqual("Serena" if index == 0 else "Ryan", voices[key]["voice"])
+            if index:
+                self.assert_kept(book, row, book.rows[index], row["speaker"])
+                self.assertNotIn(book.rows[index]["uid"], retired)
+
+    def test_review_redirects_an_early_link_despite_a_separate_broken_ensemble(self):
+        entries = [{"speaker": speaker, "text": f"Read line {index}."}
+                   for index, speaker in enumerate(("Eve", "Bob", "Ally", "Carol", "Eve"))]
+        group = {"alias_of": "", "type": "ensemble", "members": ["Dora", "Missing"]}
+        cards = {"Bob": {**PRESET, "versions": {"old": {"voice": "Vivian"}},
+                         "version_timeline": [{"from_index": 1, "version_id": "old"}]},
+                 "Carol": SERENA, "Dora": PRESET, "Ally": {"alias_of": "Bob"},
+                 "Eve": {"alias_of": "Ally", "versions": {"group": group},
+                         "version_timeline": [{"from_index": 4, "version_id": "group"}]}}
+        book = self.seed_book_with_wavs(entries, cards)
+        self.review_through_route(book, entries, registry={"Bob": "Carol"})
+        saved = json.loads(book.voices_path.read_bytes())
+        self.assertEqual({**cards, "Ally": {"alias_of": "Carol"}}, saved)
+        for speaker, index in (("Eve", 0), ("Ally", 2)):
+            key, voices, _ = get_chunk_render_voice_selection(saved, speaker, {}, index)
+            self.assertEqual(("Carol", "Serena"), (key, voices[key]["voice"]))
+        for config in (cards, saved):
+            key, voices, _ = get_chunk_render_voice_selection(config, "Eve", {}, 4)
+            with self.assertRaisesRegex(ValueError, "member 'Missing' has no voice"):
+                resolve_flat_ensemble_members(voices, voices[key])
+
+    def test_selecting_a_saved_alias_still_borrows_the_original_timed_voice(self):
+        entries = [{"speaker": speaker, "text": f"Read line {index}."}
+                   for index, speaker in enumerate(("Bob", "Ally", "Keeper", "Carol"))]
+        for field in ("alias", "alias_of"):
+            with self.subTest(field=field):
+                cards = {"Bob": {**PRESET, "versions": {"old": {"voice": "Vivian"}},
+                                 "version_timeline": [{"from_index": 1, "version_id": "old"}]},
+                         "Carol": SERENA, "Ally": {"alias_of": "Bob"},
+                         "Keeper": {"alias_of": "Bob", "versions": {"archive": {field: "Bob"}}}}
+                book = self.seed_book(entries, cards)
+                self.review_through_route(book, entries, registry={"Bob": "Carol"})
+                saved = json.loads(book.voices_path.read_bytes())
+                self.assertEqual("Carol", get_voice_alias(saved["Ally"]))
+                self.assertEqual("Carol", get_voice_alias(saved["Keeper"]))
+                self.select_saved_voice(book, "Keeper", "archive")
+                selected = json.loads(book.voices_path.read_bytes())
+                key, voices, _ = get_chunk_render_voice_selection(selected, "Keeper", {}, 2)
+                self.assertEqual(("Bob", "Vivian"), (key, voices[key]["voice"]))
+
+    def test_review_redirects_only_the_independent_alias_when_a_saved_voice_needs_reader(self):
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("Ally", "Good morning."), ("Bob", "Welcome."), ("Ally", "Who is here?"),
+            ("Carol", "Just us."), ("Reader", "Hello."), ("Keeper", "Come in."))]
+        cards = {"Bob": {**PRESET, "versions": {"old": {"voice": "Vivian", "seed": 11}},
+                         "version_timeline": [{"from_index": 1, "version_id": "old"}]},
+                 "Carol": {"alias_of": "Reader", "versions": {"later": {**PRESET, "voice": "Aiden", "alias_of": ""}},
+                           "version_timeline": [{"from_index": 2, "version_id": "later"}]},
+                 "Reader": {"alias_of": "Bob"}, "Keeper": {**SERENA, "versions": {"archive": {"alias_of": "Reader"}}},
+                 "Ally": {"alias_of": "Bob"}}
+        book = self.seed_book(entries, cards)
+        self.review_through_route(book, entries, registry={"Bob": "Carol"})
+        saved = json.loads(book.voices_path.read_bytes())
+        self.assertEqual({**cards, "Ally": {"alias_of": "Carol"}}, saved)
+        rows = book.manager.load_chunks()
+        self.assert_kept(book, rows[0], book.rows[0], "Ally")
+        self.assert_reset(rows[2], book.rows)
+        self.assert_kept(book, rows[4], book.rows[4], "Reader")
+        self.select_saved_voice(book, "Keeper", "archive")
+        selected = json.loads(book.voices_path.read_bytes())
+        for index, expected in ((2, "Aiden"), (4, "Vivian"), (5, "Vivian")):
+            key, voices, _ = get_chunk_render_voice_selection(selected, rows[index]["speaker"], rows[index], index)
+            self.assertEqual(expected, voices[key]["voice"])
 
     def test_a_linked_voice_version_keeps_its_own_timeline_after_join(self):
         entries = [{"speaker": "Alice", "text": "The door is open."},

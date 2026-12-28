@@ -9,6 +9,7 @@ import os
 import re
 import time
 from json_depth import loads_bounded
+from ariel_editor_views import BatchToken
 from book_state_transaction import ensure_book_state
 from pathlib import Path
 from core import (
@@ -119,14 +120,26 @@ async def get_task_statuses():
 
 
 @router.get("/api/status/{task_name}")
-async def get_status(task_name: str, include_health: bool = False):
+async def get_status(task_name: str, include_health: bool = False, batch_token: BatchToken | None = None):
     if task_name not in process_state:
         raise HTTPException(status_code=404, detail="Task not found")
+    scoped_batch = task_name == 'audio' and batch_token is not None
+    needs_lock = task_name == 'script' or scoped_batch
+
     def get_snapshot():
         import core
-        with (core._gpu_lock if task_name == 'script' else contextlib.nullcontext()):
+        with (core._gpu_lock if needs_lock else contextlib.nullcontext()):
             status = dict(process_state[task_name])
             lifecycle = get_task_lifecycle(task_name, states={task_name: status})
+            # Look up only the caller's batch. Claim release records the
+            # terminal result under this same lock, with no gap between them.
+            results = status.pop('_batch_results', {})
+            if scoped_batch:
+                owner = core._task_claims.get('audio', {})
+                if owner.get('batch_token') == batch_token:
+                    status['batch_status'] = 'pending' if owner['phase'] == 'pending' else 'running'
+                else:
+                    status['batch_status'] = results.get(batch_token)
             if task_name == 'script':
                 owner = core._task_claims.get(task_name, {})
                 if lifecycle.get('worker_pending'):
@@ -139,7 +152,7 @@ async def get_status(task_name: str, include_health: bool = False):
             status.update(lifecycle)
             return status
 
-    state = await asyncio.to_thread(get_snapshot) if task_name == 'script' else get_snapshot()
+    state = await asyncio.to_thread(get_snapshot) if needs_lock else get_snapshot()
     # Export evidence has its own book-token gate and bounded explicit view.
     for key in ('export_quality_reports', 'export_quality_rejections', 'export_quality_attempt'):
         state.pop(key, None)

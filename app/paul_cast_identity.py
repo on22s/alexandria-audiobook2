@@ -73,8 +73,10 @@ def _get_lost_names(cast, rows, text):
                if any(not _is_part_of(label, alias) for label in its)}      # TOBY HART says more than HART.
     count, lost = collections.Counter(key for own, _, _ in keyed for key in own), {}
     for own, its, is_group in keyed:
-        # A cast row with only HART can be a relative. So MABEL of [MABEL, HART] gets a row too, if no other reply row has her.
-        is_hidden = bool(its) and all(len(known[get_speaker_identity_key(label)]) == 1 and not _is_full_name(label) for label in its)
+        # A closed label whose row has only HART can hide a relative, so MABEL gets a row if no other row has her (#3973).
+        # A named lead or ordinary description keeps its claimed aliases out of lost-name promotion (#4252).
+        is_hidden = (bool(its) and _is_closed_cast_label(next(iter(own.values())))
+                     and all(len(known[get_speaker_identity_key(label)]) == 1 and not _is_full_name(label) for label in its))
         has_row = bool(its)
         names = [(key, alias, not number) for number, (key, alias) in enumerate(own.items())
                  if key not in known and not (number and key in claimed and not is_hidden) and is_name(alias)]
@@ -435,18 +437,35 @@ def _get_cast_for_merge(cast, named, rows, answers, labels, text):
     (near, claims), has_answer = _get_row_links(rows, labels), _get_answer_lookup(answers)
     first_keys = {row[0] for _, row in rows}
     kept = [(item, {*map(get_speaker_identity_key, (item["name"], *item["aliases"]))}) for item in cast]
+    owner_of = {key: get_speaker_identity_key(item["name"]) for item, keys in kept for key in keys}
+    by_owner = {}
     for row in named:
         lead, *others = map(get_speaker_identity_key, (row["name"], *row["aliases"]))
-        movable = ({*others} & near.keys()) - first_keys
-        for item, keys in [entry for entry in kept if entry[1] <= movable]:
-            if lead in keys or not all(_is_proof(key, lead, near, claims) for key in keys) or any(
-                    _get_label_kind(labels[host], text) in ("name", "closed") for key in keys for host in claims[key] - {lead}):
-                continue
-            ours = {lead}.union(*(other for _, other in kept if lead in other))
-            listed = {reply for reply, other in rows if other[0] in ours} & {
-                reply for reply, other in rows if lead not in other and not keys.isdisjoint(other)}
-            if not listed and not has_answer(ours, keys, "two people"):
-                kept = [entry for entry in kept if entry[0] is not item]
+        by_owner.setdefault(owner_of.get(lead, lead), {}).setdefault(lead, set()).update(others)
+    for owner, lead_groups in by_owner.items():
+        ours = {owner}.union(*(other for _, other in kept if owner in other))
+        kept_keys = set().union(*(other for _, other in kept))
+        unkept_others = set().union(*lead_groups.values()) - kept_keys
+        eligible = {}
+        for lead, row_others in lead_groups.items():
+            movable = (row_others & near.keys()) - first_keys
+            for item, keys in [entry for entry in kept if entry[1] <= movable]:
+                if owner in keys or lead in keys or not all(_is_proof(key, lead, near, claims) for key in keys) or any(
+                        _get_label_kind(labels[host], text) in ("name", "closed") for key in keys for host in claims[key] - {lead}):
+                    continue
+                listed = {reply for reply, other in rows if other[0] in ours} & {
+                    reply for reply, other in rows if lead not in other and not keys.isdisjoint(other)}
+                if not listed and not has_answer(ours | unkept_others, keys, "two people"):
+                    eligible[id(item)] = (item, keys)
+        # Never absorb two candidates into the same character when they already have a "two people" answer (#4315).
+        blocked = {
+            item_id for item_id, (_, keys) in eligible.items()
+            if any(other_id != item_id and has_answer(keys, other_keys, "two people")
+                   for other_id, (_, other_keys) in eligible.items())
+        }
+        drop_ids = eligible.keys() - blocked
+        if drop_ids:
+            kept = [entry for entry in kept if id(entry[0]) not in drop_ids]
     return [item for item, _ in kept]
 
 
@@ -534,10 +553,20 @@ def _get_people(cast, rows, answers, labels, text):
         found.append({"name": spelled[name], "aliases": [spelled[key] for key in keys if key != name]})
 
     # 4. A question can help if a label with a row of its own fits two people, or if a name does: ANNE KELLER, ANNE OF THE HILL.
-    doubts, rows_of = [], {}
-    for number, (_, row) in enumerate(rows):
+    doubts, rows_of, row_pairs = [], {}, {}
+    for number, (reply, row) in enumerate(rows):
         for key in row:
             rows_of.setdefault(key, []).append(number)
+        if row[0] in owners:
+            # Skip closed groups and people who lead another row in this same reply; only same-row conflicts need confirmation (#4316).
+            row_homes = sorted({
+                home[other] for other in row
+                if other in home
+                and not any(kind.get(member) == "closed" for member in people[home[other]])
+                and not any(member != row[0] and reply in led.get(member, ()) for member in (result[home[other]] or people[home[other]]))
+            })
+            if len(row_homes) >= 2:
+                row_pairs.setdefault(row[0], set()).update(itertools.combinations(row_homes, 2))
     for key, label in labels.items():
         its_rows = rows_of.get(key, ())
         if key in owners:
@@ -546,8 +575,15 @@ def _get_people(cast, rows, answers, labels, text):
             numbers = {*itertools.chain.from_iterable(about[number] for number in its_rows)}
         else:
             continue
-        numbers = sorted(numbers, key=lambda number: min((order.get(other, -1) for other in result[number] or people[number])))
-        for pair in itertools.combinations(numbers, 2):
+
+        def sort_key(number):
+            return min((order.get(other, -1) for other in result[number] or people[number]))
+
+        pairs = {tuple(sorted(pair, key=sort_key)) for pair in itertools.combinations(numbers, 2)}
+        if key in owners and key in led:
+            # A description-led row naming two known characters still raises a confirmation question (#4316).
+            pairs |= {tuple(sorted(pair, key=sort_key)) for pair in row_pairs.get(key, ())}
+        for pair in sorted(pairs, key=lambda pair: (sort_key(pair[0]), sort_key(pair[1]))):
             both = {key} | people[pair[0]] & people[pair[1]]
             sides = [sorted(({*result[number]} or people[number]) - both, key=lambda other: (kind.get(other) != "name", order.get(other, -1)))
                      for number in pair]

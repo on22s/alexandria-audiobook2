@@ -101,8 +101,10 @@ from roxy_quote_vocabulary import (
     _REPORTING_VERBS,
     _SELF_PAIRED,
     _SENTENCE_END,
+    _SIBLING_TAG_INV_SUBJECT_SPLIT,
     _SINGLE_QUOTE_MAX_SPAN,
     _SINGLE_QUOTE_OPEN_CLOSE,
+    _SOURCE_PREP_STOPS,
     _SUBJECT_MODAL_RE,
     _SUBJECT_PRONOUNS,
     _TAG_ABBREVIATIONS,
@@ -154,6 +156,7 @@ from roxy_alias_identity import (
     strip_roster_alias_echo,
 )
 from roxy_speaker_phrases import (
+    _DOTTED_SPEECH_TAG,
     _LOCAL_GLOSSED_OBJECT_RE,
     _SOURCE_SPEECH_TAG,
     _collapse_lead_in_adjuncts,
@@ -883,6 +886,8 @@ _TAG_QUOTE_PAIRS = frozenset(_PAIRED).union(_SINGLE_QUOTE_OPEN_CLOSE.items())
 # a PAIRED convention (’ is also the apostrophe), but Gutenberg texts use it
 # for the next quotation.
 _TAG_NEXT_QUOTE_OPENERS = frozenset(QUOTE_MARKS).union(_SINGLE_QUOTE_OPEN_CLOSE)
+_TAG_STOP = lazy_compile(r"[ \t]*(?:(?P<ellipsis>…+|\.{3,})|[.。])")
+_TAG_ELLIPSIS_CLOSERS = frozenset(close for _, close in _TAG_QUOTE_PAIRS).union(")]}!?。")
 # Gutenberg texts are hard-wrapped, so the tag's comma and the next quotation
 # can be separated by one line break or by one blank line (#2388 gate 3).
 _TAG_NEXT_QUOTE_WRAP = lazy_compile(
@@ -1226,14 +1231,33 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 return name.upper()
         return None
 
+    def has_complete_tag_ending(match, span_pos, after):
+        stop = _TAG_STOP.match(match.string, match.end())
+        if stop is None or stop["ellipsis"] is None:
+            return True
+        suffix = match.string[stop.end():]
+        rest = suffix.lstrip(" \t")
+        if not rest:
+            return (spans[span_pos][1] + len(after) == len(source_text)
+                    or _PARAGRAPH_BREAK.search(after, 1) is not None)
+        # A medial ellipsis can be followed by the rest of the same clause.
+        return (rest[0] in _TAG_ELLIPSIS_CLOSERS
+                or (rest != suffix and (rest[0].isupper() or rest[0] in _TAG_NEXT_QUOTE_OPENERS)))
+
     def is_complete_tag_tail(span_pos, period, after):
         """The period ends a paragraph or precedes an explicitly tagged quote."""
         if after is None:
             # A bare continuation may be a reply or part of the tag subject.
             return False
         close = spans[span_pos][1]
+        if (period["ellipsis"] or "").startswith("."):
+            # Keep #3914's abstention for a folded name before ASCII dots.
+            return False
         tail = period.string
-        rest = tail[period.end():].lstrip()
+        rest = tail[period.end():]
+        if tail[period.end() - 1] in "…。":
+            rest = rest.lstrip("」』")
+        rest = rest.lstrip()
         if not rest:
             # The end of a clipped 160-character window proves nothing.
             return (close + len(after) == len(source_text)
@@ -1246,14 +1270,77 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
             return False
         # A quoted nickname can end in punctuation too. Read the neighboring
         # reporting clause before using the quote as a sentence boundary.
-        next_tail = _get_direct_tag_tail(source_text[end + 1:end + 160])
+        next_after = source_text[end:end + 160]
+        next_tail = _get_direct_tag_tail(next_after[1:])
         next_tag = _get_direct_speech_tag(next_tail, roster_keys)
-        if next_tag is None:
+        if next_tag is None or not has_complete_tag_ending(next_tag, span_pos + 1, next_after):
             return False
         # A surname like "Al Said" or "Said Ali" can match the tag pattern.
         # Require a lowercase verb before using a second quote to end this tag.
         verb = next_tag["verb_before"] or next_tag["verb_told"] or next_tag["verb_after"]
         return verb.islower()
+
+    def is_abbreviation(word):
+        word = unicodedata.normalize("NFC", remove_silent_word_characters(word))
+        return is_rank_name_join(word + ".", len(word), _TAG_ABBREVIATIONS, rank_boundary_policy=None)
+
+    def resolve_dotted_subject(name):
+        # Use only whole established spellings (dots optional). The form
+        # index alone also accepts short forms and ignores word boundaries.
+        matched = form_index.resolve(name)
+        candidates = identities.get(matched, ())
+        if len(candidates) != 1:
+            return None
+        speaker = next(iter(candidates))
+        if speaker is None or speaker not in established_names:
+            return None
+        if get_person_key(name.replace(".", "")) == get_person_key(speaker.replace(".", "")):
+            return speaker
+        return None
+
+    def get_direct_tag(tail, span_pos, after):
+        """Read through a possible abbreviation before accepting a shorter name."""
+        tag = _get_direct_speech_tag(tail, roster_keys)
+        rest = ""
+        if tag:
+            if not has_complete_tag_ending(tag, span_pos, after):
+                return tag, None
+            period = tag["after"] and _TAG_PERIOD.match(tail, tag.end("after"))
+            if period:
+                rest = tail[period.end():].lstrip(" \t")
+            if (not rest or tag.end() != tag.end("after")
+                    or not (rest[0].isupper() or rest[0].isdecimal())):
+                return tag, resolve_tag_speaker(tag, span_pos, after)
+        longer = _DOTTED_SPEECH_TAG.match(tail) if "." in tail else None
+        name = longer and longer["after" if tag else "before"]
+        if name and (not tag or longer.end("after") > tag.end("after")):
+            clean = unicodedata.normalize("NFC", remove_silent_word_characters(name))
+            words = clean.split()
+            letters = words[:-1] if words[-1].isdecimal() else words
+            # Cast punctuation cannot turn a sentence stop into part of a name.
+            if (_is_valid_tag_name(" ".join(letters))
+                    and all(is_abbreviation(w[:-1]) for w in words if w.endswith("."))):
+                # An unestablished leading initial in a series cannot
+                # bypass the period guard (#3914).
+                if (tag and len(words[0]) == 2 and words[0].endswith(".") and words[1].endswith(".")
+                        and words[0][0].casefold() not in roster_keys):
+                    return longer, None
+                # An unresolved tag still blocks inheritance in either word order.
+                speaker = None
+                if has_complete_tag_ending(longer, span_pos, after):
+                    speaker = resolve_dotted_subject(clean)
+                return longer, speaker
+        if not tag:
+            return None, None
+        # A new sentence ("Mira laughed.") leaves the short name intact.
+        # An initial or abbreviation followed by a possible surname, even
+        # one with a modifier outside the direct grammar, proves neither.
+        if is_abbreviation(tag["after"].split()[-1]):
+            subject = _SIBLING_TAG_INV_SUBJECT_SPLIT.split(rest, 1)[0].strip()
+            modifier = next((w for w in subject.split() if w[:1].islower()), "")
+            if rest[0].isdecimal() or not modifier or modifier in _SOURCE_PREP_STOPS:
+                return tag, None
+        return tag, resolve_tag_speaker(tag, span_pos, after)
 
     def resolve_tag_speaker(match, span_pos, after):
         """Speaker named by a direct or continuation tag, or None when unsure."""
@@ -1266,7 +1353,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 return None
             return resolve_name_speaker(label)
         if (match["after"] and len(name.split()) == 1
-                and (period := _TAG_PERIOD.match(match.string, match.end("after")))):
+                and (period := _TAG_STOP.match(match.string, match.end("after")))):
             # Source attestation alone would let "said J. P. Huddle."
             # prove J. Neither a partial roster name nor an alias suffices.
             clean_name = remove_silent_word_characters(name)
@@ -1316,8 +1403,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         after_span = source_text[span_end:span_end + 160]
         if not after_span:
             return None
-        direct = _get_direct_speech_tag(
-            _get_direct_tag_tail(after_span[1:]), roster_keys)
+        direct, speaker = get_direct_tag(
+            _get_direct_tag_tail(after_span[1:]), span_pos, after_span)
         if not direct:
             return None
         if direct.group("adv_before") and (direct.group("adv_after")
@@ -1330,7 +1417,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
             if (obj_clean not in _TAG_OBJECT_PRONOUNS
                     and not _is_valid_tag_name(obj_clean)):
                 return None
-        return resolve_tag_speaker(direct, span_pos, after_span)
+        return speaker
 
     evidence = _AttributionTags()
     continuation_evidence = {}
@@ -1368,7 +1455,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         # spaces (#2391 r5).
         line_tail = _get_direct_tag_tail(after[1:])
         tail = _fold_continuation_line_wraps(after[1:])
-        tag = _get_direct_speech_tag(line_tail, roster_keys)
+        tag, speaker = get_direct_tag(line_tail, span_pos, after)
         if tag:
             # At most one optional -ly adverb, before or after the verb.
             if tag.group("adv_before") and (tag.group("adv_after")
@@ -1392,7 +1479,6 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 if (obj_clean not in _TAG_OBJECT_PRONOUNS
                         and not _is_valid_tag_name(obj_clean)):
                     continue
-            speaker = resolve_tag_speaker(tag, span_pos, after)
             if speaker is None:
                 subject = remove_silent_word_characters(tag["before"] or tag["after"])
                 if _is_valid_tag_name(subject) and _uses_title_lookup(subject):

@@ -19,7 +19,7 @@ function client(){
  const row={dataset:{id:'7',uid:'row-7',bookToken:'book-token'},classList:{add(){}},querySelector:selector=>selector==='.badge'?{}:selector==='.d-flex'?{querySelector:()=>null}:selector==='.chunk-text'?{value:controls.text}:null,querySelectorAll:()=>Object.entries(controls).map(([field,value])=>({value,getAttribute:()=>`updateChunk(7, '${field}', this.value)`}))};
  const calls=[],errors=[],gates=[],gets=[],batches=[];let hold=true,fail=false,holdRead=false,readRelease;
  fs.writeFileSync(artifact,JSON.stringify([{id:7,uid:'row-7',text:'',speaker:'OLD',status:'pending'}]));
- const context={URLSearchParams,chunkRefreshPromise:null,currentBookFilename:'fixture-book',setTimeout(){},refreshDeliveryReview:async()=>null,invalidateEditorIntegrity(){},refreshEditorIntegrity:async()=>{},refreshRuntimeEstimate:async()=>{},window:{},document:{getElementById:()=>({style:{}}),querySelector:()=>row,querySelectorAll:selector=>selector==='#chunks-table-body tr[data-id]'?[row]:[]},console:{error(){},log(){}},showToast:error=>errors.push(error),showConfirm:async()=>true,cancelRender(){},_startPolling(){},loadChunks:async()=>{},runDriftCheck(){},API:{post:async(url,data)=>{
+ const context={URLSearchParams,chunkRefreshPromise:null,currentBookFilename:'fixture-book',setTimeout(){},refreshDeliveryReview:async()=>null,invalidateEditorIntegrity(){},refreshEditorIntegrity:async()=>{},refreshRuntimeEstimate:async()=>{},window:{},document:{getElementById:()=>({style:{}}),querySelector:()=>row,querySelectorAll:selector=>selector==='#chunks-table-body tr[data-id]'?[row]:[]},console:{error(){},log(){}},showToast:error=>errors.push(error),showConfirm:async()=>true,cancelRender(){vm.runInContext("isRenderingAll=false",context);},_startPolling(){},loadChunks:async()=>{},runDriftCheck(){},API:{post:async(url,data)=>{
  calls.push({url,data:JSON.parse(JSON.stringify(data))});
  if(url.startsWith('/api/chunks/7?')){
   if(hold){await new Promise(resolve=>gates.push(resolve));}if(fail){throw new Error('fixture row write failed');}
@@ -191,7 +191,9 @@ class EditorRenderBarrierTests(unittest.TestCase):
  const a=client();const first=a.context.updateChunk(7,'text','earlier line');const second=a.context.updateChunk(7,'speaker','EARLIER SPEAKER');const rendering=a.context[button]();await tick();
  assert.strictEqual(a.gets.length,0,'render must not read server snapshot before pending writes');assert.strictEqual(a.batches.length,0);assert.strictEqual(a.gates.length,1,'same row requests must be serialized');
  a.gates.shift()();await tick();assert.strictEqual(a.gets.length,0);assert.strictEqual(a.gates.length,1);a.gates.shift()();await tick();assert.strictEqual(a.gets.length,0);assert.strictEqual(a.gates.length,1);a.gates.shift()();await Promise.all([first,second,rendering]);
- assert.strictEqual(a.batches.length,1);assert.deepStrictEqual(a.batches[0].data,{indices:[7],expected_book_token:'book-token',expected_uids:['row-7']});assert.strictEqual(a.batches[0].artifact[0].text,'focused new line');assert.strictEqual(a.batches[0].artifact[0].speaker,'NEW SPEAKER');assert.strictEqual(a.batches[0].artifact[0].pause_after,null);assert.strictEqual(a.errors.length,0);
+ assert.strictEqual(a.batches.length,1);
+ const {batch_token,...selection}=a.batches[0].data;assert.match(batch_token,/^[0-9a-f]{32}$/);
+ assert.deepStrictEqual(selection,{indices:[7],expected_book_token:'book-token',expected_uids:['row-7']});assert.strictEqual(a.batches[0].artifact[0].text,'focused new line');assert.strictEqual(a.batches[0].artifact[0].speaker,'NEW SPEAKER');assert.strictEqual(a.batches[0].artifact[0].pause_after,null);assert.strictEqual(a.errors.length,0);
 }finished=true;})().catch(error=>{console.error(error);process.exitCode=1;});
 ''')
 

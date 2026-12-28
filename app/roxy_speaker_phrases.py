@@ -100,6 +100,7 @@ from roxy_quote_vocabulary import (
     _SUBJECT_PRONOUNS,
     _TAG_ADVERB,
     _TAG_ALIAS_TITLE,
+    _TAG_DOTTED_TITLE,
     _TAG_OBJECT_PRONOUNS,
     _TAG_OTHER_TITLE,
     _TAG_OTHER_TITLE_START,
@@ -116,6 +117,7 @@ from roxy_quote_marks import (
     _single_quote_span_limit,
 )
 from roxy_alias_identity import (
+    _COMBINING_MARK_CHARS,
     _CONTINUATION_OWN_TAG_CLAUSE,
     _CONTINUATION_OWN_TAG_DETERMINER_INVERTED,
     _CONTINUATION_OWN_TAG_INVERTED,
@@ -132,14 +134,29 @@ from roxy_alias_identity import (
 # One source for the object-pronoun alternation (Rule 15).
 _TAG_OBJECT = (rf"(?:(?-i:{'|'.join(sorted(_TAG_OBJECT_PRONOUNS))})"
                rf"|{_TAG_NAME})")
-_SOURCE_SPEECH_TAG = lazy_compile(
-    rf"^[ \t]*(?:[,;][ \t]*)?(?:"
-    rf"(?P<before>(?:{_TAG_ALIAS_TITLE}[ \t]+)?{_TAG_NAME})(?:[ \t]+(?P<adv_before>{_TAG_ADVERB}))?[ \t]+"
-    rf"(?:(?P<verb_before>{_SOURCE_TAG_VERBS})(?:[ \t]+(?P<adv_after>{_TAG_ADVERB}))?(?:[ \t]+to[ \t]+(?P<obj_b>{_TAG_OBJECT}))?|"
-    rf"(?P<verb_told>told|tells)[ \t]+(?P<obj_t>{_TAG_OBJECT})(?:[ \t]+(?P<adv_after_t>{_TAG_ADVERB}))?)|"
-    rf"(?P<verb_after>{_SOURCE_TAG_VERBS})[ \t]+(?P<after>(?:{_TAG_OTHER_TITLE}[ \t]+)?{_TAG_NAME})"
-    rf"(?:[ \t]+{_TAG_ADVERB})?(?:[ \t]+to[ \t]+(?P<obj_a>{_TAG_OBJECT}))?)"
-    r"(?=[ \t]*[,.!?:;])", re.IGNORECASE)
+
+
+def _compile_speech_tag(before, after):
+    """Keep the reporting clause and its raw capture bounds the same for both name reads."""
+    return lazy_compile(
+        rf"^[ \t]*(?:[,;][ \t]*)?(?:"
+        rf"(?P<before>{before})(?:[ \t]+(?P<adv_before>{_TAG_ADVERB}))?[ \t]+"
+        rf"(?:(?P<verb_before>{_SOURCE_TAG_VERBS})(?:[ \t]+(?P<adv_after>{_TAG_ADVERB}))?(?:[ \t]+to[ \t]+(?P<obj_b>{_TAG_OBJECT}))?|"
+        rf"(?P<verb_told>told|tells)[ \t]+(?P<obj_t>{_TAG_OBJECT})(?:[ \t]+(?P<adv_after_t>{_TAG_ADVERB}))?)|"
+        rf"(?P<verb_after>{_SOURCE_TAG_VERBS})[ \t]+(?P<after>{after})"
+        rf"(?:[ \t]+{_TAG_ADVERB})?(?:[ \t]+to[ \t]+(?P<obj_a>{_TAG_OBJECT}))?)"
+        r"(?=[ \t]*(?:[,.!?:;。]|…(?!\w)))", re.IGNORECASE)
+
+
+_SOURCE_SPEECH_TAG = _compile_speech_tag(
+    rf"(?:{_TAG_ALIAS_TITLE}[ \t]+)?{_TAG_NAME}", rf"(?:{_TAG_OTHER_TITLE}[ \t]+)?{_TAG_NAME}")
+# A second read can cross a period only inside a complete cast label. Keep
+# the ordinary name grammar for objects, titles and continuation guards.
+_TAG_INITIAL = rf"[^\W\d_][{_COMBINING_MARK_CHARS}{_SILENT_IN_WORD}]*\."
+_DOTTED_SUBJECT = (rf"(?:{_TAG_DOTTED_TITLE}[ \t]+)?(?:{_TAG_WORD}[ \t]+){{0,2}}"
+                   rf"{_TAG_WORD}\.[ \t]+(?:{_TAG_INITIAL}[ \t]+){{0,2}}"
+                   rf"(?:{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,2}}?|\d+)")
+_DOTTED_SPEECH_TAG = _compile_speech_tag(_DOTTED_SUBJECT, _DOTTED_SUBJECT)
 # A lowercase reporting verb the lists do not carry, followed immediately by
 # a capitalised name, is the same inverted own-tag shape ("interposed Kit.",
 # "came Kit's reply.", "was Kit's answer."). The first word must start

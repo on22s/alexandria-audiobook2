@@ -741,7 +741,7 @@ ctx.document.querySelectorAll=selector=>selector==='#chunks-table-body tr.table-
 ctx.ensureEditorRenderSnapshot=async()=>run('cachedChunks');ctx.API.post=async()=>({});ctx.showToast=()=>{};
 let poll,stops=0;
 ctx._startPolling=(key,fetch,options)=>{poll=options;return ()=>{stops++;};};
-ctx.cancelTask=async(path,options)=>{assert.equal(path,'/api/cancel_audio');await options.onSuccess();};
+ctx.cancelTask=async(path,options)=>{assert.equal(path,'/api/cancel_audio');await options.onSuccess({status:'cancelling'});};
 await ctx._runBatchRender('/fixture',false,{label:'fixture',describeStart:()=>''});assert(rows.every(row=>row.badge.innerText==='generating'&&row.classList.contains('table-info')));const count=draws;
 await ctx.cancelRender();assert(rows.every(row=>row.badge.innerText==='pending'&&!row.classList.contains('table-info')));assert.strictEqual(draws,count);assert.strictEqual(body.children,rows);assert(rows.every(row=>row.draft.value==='Unsubmitted draft'));
 assert.strictEqual(stops,1);

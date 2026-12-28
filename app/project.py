@@ -592,7 +592,7 @@ class ProjectManager:
             ids.add(number)
         return chunks
 
-    def _get_saved_chunk_rows_locked(self):
+    def _get_saved_chunk_rows_locked(self, *, compact=False):
         """Read snapshot/journal objects without requiring legacy UID migration.
 
         Both artifacts go through the shared confined, nonblocking seam, so a
@@ -608,7 +608,7 @@ class ProjectManager:
                 raise ValueError(
                     "Chunk status snapshot is missing while its journal is retained")
             chunks = self._get_status_journal_locked().get_rows_from_bytes(
-                snapshot_bytes, journal_bytes)
+                snapshot_bytes, journal_bytes, compact=compact)
         elif snapshot_bytes is None:
             raise FileNotFoundError(self.chunks_path)
         else:
@@ -663,15 +663,15 @@ class ProjectManager:
         chunks = [ChunkStatusJournal.get_row_for_save(row) for row in chunks]
         if (os.path.lexists(os.path.join(self.root_dir, TAKE_HISTORY_POLICY))
                 or any(row.get(RETAINED_TAKE_KEY) is not None for row in chunks)):
-            previous = (self._get_saved_chunk_rows_locked()
+            previous = (self._get_saved_chunk_rows_locked(compact=True)
                         if get_chunk_state_file_version(self.chunks_path) is not None else [])
             preserve_retained_takes(self.root_dir, previous, chunks, updated_uid=retained_update_uid)
         written_bytes = None
-        def save_snapshot(rows):
+        def save_snapshot(rows, *, check_before_replace=before_replace):
             nonlocal written_bytes
             options = {'return_written_bytes': True} if uids_backfilled and sys.platform == 'win32' else {}
             written_bytes = atomic_json_write(rows, self.chunks_path, **options,
-                allow_nonatomic_fallback=False, before_replace=before_replace)
+                allow_nonatomic_fallback=False, before_replace=check_before_replace)
         if get_chunk_state_file_version(get_chunk_status_journal_path(self.chunks_path)) is not None:
             self._get_status_journal_locked().save_compacted(chunks, save_snapshot=save_snapshot,
                                                             before_replace=before_replace)

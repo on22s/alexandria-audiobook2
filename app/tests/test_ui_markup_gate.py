@@ -152,6 +152,10 @@ KEEP_ENGLISH = frozenset({
     # and progress-state attribute observed by MutationObserver; never display copy.
     'aria-valuemin', 'aria-valuetext', 'aria-selected', 'aria-current', 'aria-invalid',
     'data-theme', 'data-tp-state', 'super-night', 'pc98-dark',
+    # #4280 cancel-audio status vocabulary and #3946 console.debug diagnostic;
+    # never rendered as UI copy.
+    'not_running', 'different_task',
+    'Could not refresh the saved narrator strategy',
 })
 
 # Measured 2026-11-10 on the P5 tree by the counters below. A pane or file that

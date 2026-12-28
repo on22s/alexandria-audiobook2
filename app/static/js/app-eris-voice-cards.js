@@ -783,19 +783,14 @@
             if (opts.ownerGeneration !== undefined && loadVoices.generation !== opts.ownerGeneration) {
                 throw obsoleteVoiceLoadError(t('safety.voice.load_superseded', 'A newer voice load superseded this refresh; existing edits were preserved.'));
             }
-            _voiceSaveSnapshot = snapshot;
-            if (snapshotAtReadStart && snapshot.revision !== revisionAtReadStart) {
-                window.refreshEditorForVoiceChange?.();
-            }
             const voices = snapshot.voices;
-            // Cache simple names for alias dropdowns
-            window._voicesNames = voices.map(v => v.name);
-            window._voiceRosterBookToken = snapshot.book_token;
-            window._voiceRosterFilename = rosterFilename;
-            ensureVoiceRosterCache();
-            window._voicesByName = Object.fromEntries(voices.map(v => [v.name, v]));
-            renderVoiceDrafts();
-            if (typeof refreshSingleVoiceSpeakers === 'function') { refreshSingleVoiceSpeakers(); }
+            if (!opts.deferPublication) {
+                // A metadata-only read (including Suggest) can also pick up
+                // another tab's edits. Never pair those values with old inputs.
+                const redraw = typeof _voiceCardsBookToken !== 'undefined' && _voiceCardsBookToken
+                    && !isVoiceSnapshotDisplayed(snapshot);
+                applyVoiceSnapshot(snapshot, rosterFilename, {redraw, skipDefaultSave: true, refreshNarrator: opts.refreshNarrator});
+            }
             // Carry the exact snapshot with the returned rows: the
             // loader must never re-sample the mutable global after an
             // await to label these rows. Non-enumerable, so iteration,
@@ -806,6 +801,112 @@
             Object.defineProperty(voices, 'snapshotRevision', {value: snapshot.revision, enumerable: false, configurable: true, writable: true});
             Object.defineProperty(voices, 'snapshotBookToken', {value: snapshot.book_token, enumerable: false, configurable: true, writable: true});
             return voices;
+        }
+
+        // A save can change the inputs without redrawing. If another tab
+        // restores the last rendered revision, those inputs are stale too.
+        function isVoiceSnapshotDisplayed(snapshot) {
+            return _voiceCardsBookToken === snapshot.book_token && _voiceCardsRevision === snapshot.revision
+                && _voiceSaveSnapshot?.book_token === snapshot.book_token && _voiceSaveSnapshot.revision === snapshot.revision;
+        }
+
+        // Install the controls and their save baseline in the same turn. Build
+        // the markup first: if rendering fails, the old cards must still save
+        // against their old revision and metadata.
+        function applyVoiceSnapshot(ownSnapshot, rosterFilename, {redraw, skipDefaultSave, publishMetadata = true, refreshNarrator = false}) {
+            const {voices, revision: ownRevision, book_token: ownBookToken} = ownSnapshot;
+            const previous = _voiceSaveSnapshot;
+            if (publishMetadata) {
+                window._voicesNames = voices.map(v => v.name);
+                window._voiceRosterBookToken = ownBookToken;
+                window._voiceRosterFilename = rosterFilename;
+                ensureVoiceRosterCache();
+            }
+            const container = redraw && document.getElementById('voices-list');
+            let focus, panels, previousCards;
+            if (redraw) {
+                for (const details of container.querySelectorAll?.('.voice-card-advanced') || []) {
+                    saveVoiceSectionState(details);
+                }
+                pruneVoiceSectionStates(ownBookToken, voices);
+                focus = getVoiceListFocusSnapshot(container, _voiceCardsBookToken);
+                panels = getVoicePanelSnapshot(container, _voiceCardsBookToken);
+                previousCards = _voiceCardsBookToken === ownBookToken
+                    ? [...(container.querySelectorAll?.('.voice-card') || [])] : [];
+                container.innerHTML = voices.length
+                    ? getStateVoiceCardsMarkup(voices, ownBookToken) + getVoiceSeedRepairMarkup(ownSnapshot)
+                    : `<div class="alert alert-info">${escapeHtml(t('voice.list.empty', 'No voices found. Generate a script first.'))}</div>`;
+                _voiceCardsRevision = ownRevision;
+                _voiceCardsBookToken = ownBookToken;
+                _voiceSeedRepairBannerRevision = null;
+                _voiceSeedRepairBannerBookToken = null;
+            }
+            if (publishMetadata) {
+                _voiceSaveSnapshot = ownSnapshot;
+                window._voicesByName = Object.fromEntries(voices.map(v => [v.name, v]));
+                if (previous && ownRevision !== previous.revision) {
+                    window.refreshEditorForVoiceChange?.();
+                }
+                renderVoiceDrafts();
+                if (typeof refreshSingleVoiceSpeakers === 'function') { refreshSingleVoiceSpeakers(); }
+            }
+            if (redraw) { refreshVoicesScope(); }
+            if (!redraw && !refreshNarrator) { return; }
+            const narrator = window._voicesByName.NARRATOR || window._voicesByName.Narrator
+                || voices.find(v => (v.name || '').trim().toLowerCase() === 'narrator');
+            const narratorSelect = document.getElementById('narrator-strategy');
+            const narratorRequest = window._narratorStrategyRequest;
+            const narratorSavePending = window._narratorStrategySave
+                && narratorRequest?.bookToken === ownBookToken;
+            if (narratorSelect) {
+                if (narratorSavePending) {
+                    narratorRequest.refreshSkipped = true;
+                } else {
+                    narratorSelect.value = narrator?.config?.narrator_strategy || 'global';
+                }
+            }
+            updateNarratorPreviewFields();
+            if (!redraw || !voices.length) { return; }
+            window.stopOrphanedVoicePreview?.();
+            window.applyTtsCapabilityGuidance?.();
+            if (typeof renderPersonaRecoveryTargets === 'function') { renderPersonaRecoveryTargets(); }
+            renderReadyCount();
+            onToggleHideReady();
+
+            // If any voice has no saved config, save defaults immediately.
+            // Read-only navigations (task guides) pass skipDefaultSave
+            // so opening Voices never implicitly publishes defaults for
+            // unconfigured speakers; ordinary navigation is unchanged.
+            if (!skipDefaultSave && !_voiceRecoveryDrafts.some(record => record.book_token === ownBookToken) && voices.some(v => !v.config || Object.keys(v.config).length === 0)) {
+                saveVoicesDebounced();
+            }
+
+            // Restore any pending voice suggestions onto the freshly rendered cards
+            if (window._voiceSuggestions && Object.keys(window._voiceSuggestions).length) {
+                renderVoiceSuggestions();
+            }
+            restoreVoicePanels(container, panels, _voiceCardsBookToken);
+            restoreVoiceDesignInputs(container, previousCards);
+            restoreVoiceListFocus(container, focus, _voiceCardsBookToken);
+        }
+
+        function restoreVoiceDesignInputs(container, previousCards) {
+            if (!previousCards.length) { return; }
+            const key = card => JSON.stringify([card.dataset.voice, card.dataset.version || '']);
+            const previousByKey = new Map(previousCards.map(card => [key(card), card]));
+            for (const card of container.querySelectorAll('.voice-card')) {
+                const previous = previousByKey.get(key(card));
+                if (!previous) { continue; }
+                // These inputs belong to the current design action, not the
+                // saved voice. Keep their choices and any pending line lookup.
+                for (const selector of ['.design-line-select', '.design-count']) {
+                    const oldInput = previous.querySelector(selector);
+                    const newInput = card.querySelector(selector);
+                    if (oldInput && newInput && oldInput.disabled === newInput.disabled) {
+                        newInput.replaceWith(oldInput);
+                    }
+                }
+            }
         }
 
         // Explicit local-obsolete classification: ONLY errors produced
@@ -1126,13 +1227,16 @@
                 const refreshedResources = [];
                 const failedResources = [];
                 if (!reuseResources) { _voiceResourcesRefreshedAt = -Infinity; }
-                // Start snapshot + resources together, but capture THIS
-                // load's own snapshot the moment the refresh resolves —
-                // never re-read the mutable global after the resource
-                // awaits to label rows (DSF11019: an ACK can install a
-                // newer snapshot while resources are held, and old rows
-                // must never be stamped with the new revision).
-                const refreshPromise = refreshVoiceMetadata({expectedSelection, expectedIdentityToken: expectedIdentityToken || undefined, ownerGeneration: generation});
+                // Keep the old save baseline while its cards are editable.
+                // On first load there are no cards yet, so other controls
+                // can still use metadata as soon as the GET finishes.
+                const deferPublication = _voiceCardsBookToken !== null;
+                const prior = _voiceSaveSnapshot;
+                const priorRevision = prior?.revision;
+                const priorBookToken = prior?.book_token;
+                const queueRevision = voiceSaveQueue.getRevision();
+                const refreshPromise = refreshVoiceMetadata({expectedSelection, expectedIdentityToken: expectedIdentityToken || undefined,
+                    ownerGeneration: generation, deferPublication});
                 const stagedResources = [];
                 const resources = reuseResources ? [] : [
                     ['_designedVoicesCache', '/api/voice_design/list', 'designed-voices'],
@@ -1162,24 +1266,22 @@
                 if (!ownSnapshot || typeof ownRevision !== 'string' || typeof ownBookToken !== 'string') {
                     throw obsoleteVoiceLoadError('A newer voice load superseded this request; existing edits were preserved.');
                 }
-                // Record THIS load's captured provenance for the
-                // early-coalescing staleness comparison (only while
-                // this load still owns the pending slot).
+                // A staged read still belongs to the previous save baseline
+                // until all resources settle. An ACK or another refresh can
+                // replace that baseline even without a new queue entry.
+                const expectedSnapshot = deferPublication ? prior : ownSnapshot;
+                const expectedRevision = deferPublication ? priorRevision : ownRevision;
+                const expectedBookToken = deferPublication ? priorBookToken : ownBookToken;
                 if (loadVoices.generation === generation) {
-                    loadVoices.pendingOwnRevision = ownRevision;
-                    loadVoices.pendingOwnBookToken = ownBookToken;
+                    loadVoices.pendingOwnRevision = expectedRevision;
+                    loadVoices.pendingOwnBookToken = expectedBookToken;
                 }
-                const ownByName = Object.fromEntries(voices.map(v => [v.name, v]));
                 await resourcesPromise;
-                // A newer write/refresh intervened while resources were
-                // held: these rows belong to ownSnapshot, not to the
-                // current global. Abort without rendering or stamping —
-                // never render old rows under a new revision (that old
-                // DOM would revert the confirmed save on the next
-                // ordinary collector save).
-                if (_voiceSaveSnapshot !== ownSnapshot
-                        || _voiceSaveSnapshot.revision !== ownRevision
-                        || _voiceSaveSnapshot.book_token !== ownBookToken) {
+                if (_voiceSaveSnapshot !== expectedSnapshot
+                        || _voiceSaveSnapshot?.revision !== expectedRevision
+                        || _voiceSaveSnapshot?.book_token !== expectedBookToken
+                        || ownSnapshot.revision !== ownRevision || ownSnapshot.book_token !== ownBookToken
+                        || voiceSaveQueue.isDirty() || voiceSaveQueue.getRevision() !== queueRevision) {
                     throw obsoleteVoiceLoadError('A newer voice load superseded this request; existing edits were preserved.');
                 }
                 if (!isOwner()) {
@@ -1193,14 +1295,14 @@
                         || window._bookSelectionEpoch !== selectionEpoch)) {
                     throw obsoleteVoiceLoadError('Active book changed while loading voices; voice edits were preserved.');
                 }
-                if (expectedSelection && _voiceSaveSnapshot.book_identity_token !== expectedSelection.token) {
+                if (expectedSelection && ownSnapshot.book_identity_token !== expectedSelection.token) {
                     throw new Error('Active book changed while loading voices; voice edits were preserved.');
                 }
                 if (expectedIdentityToken && (window._bookSelectionEpoch !== selectionEpoch
                         || rosterFilename !== currentBookFilename)) {
                     throw obsoleteVoiceLoadError('Active book changed while loading voices; voice edits were preserved.');
                 }
-                if (expectedIdentityToken && _voiceSaveSnapshot.book_identity_token !== expectedIdentityToken) {
+                if (expectedIdentityToken && ownSnapshot.book_identity_token !== expectedIdentityToken) {
                     throw new Error('Active book changed while loading voices; voice edits were preserved.');
                 }
                 if (!isOwner()) {
@@ -1209,68 +1311,10 @@
                 if (!reuseResources) {
                     _voiceResourcesRefreshedAt = resourcesComplete ? performance.now() : -Infinity;
                 }
-                if (reuseResources && _voiceCardsRevision === ownRevision
-                        && _voiceCardsBookToken === ownBookToken) {
-                    loadVoices.publishedGeneration = generation;
-                    loadVoices.publishedIdentity = identityKey;
-                    loadVoices.publishedSnapshot = ownSnapshot;
-                    loadVoices.publishedSkipDefault = !!opts.skipDefaultSave;
-                    loadVoices.publishedResult = {refreshedResources, failedResources};
-                    releaseStaleSingleVoiceFenceLocal();
-                    return loadVoices.publishedResult;
-                }
-                refreshVoicesScope();
-                const narrator = ownByName.NARRATOR || ownByName.Narrator
-                    || voices.find(v => (v.name || '').trim().toLowerCase() === 'narrator');
-                const narratorSelect = document.getElementById('narrator-strategy');
-                if (narratorSelect && narrator?.config?.narrator_strategy) {
-                    narratorSelect.value = narrator.config.narrator_strategy;
-                }
-                updateNarratorPreviewFields();
-                const container = document.getElementById('voices-list');
-                for (const details of container.querySelectorAll?.('.voice-card-advanced') || []) {
-                    saveVoiceSectionState(details);
-                }
-                pruneVoiceSectionStates(ownBookToken, voices);
-                const focus = getVoiceListFocusSnapshot(container, _voiceCardsBookToken);
-                const panels = getVoicePanelSnapshot(container, _voiceCardsBookToken);
-                if (voices.length === 0) {
-                    container.innerHTML = `<div class="alert alert-info">${escapeHtml(t('voice.list.empty', 'No voices found. Generate a script first.'))}</div>`;
-                    _voiceCardsRevision = ownRevision;
-                    _voiceCardsBookToken = ownBookToken;
-                    loadVoices.publishedGeneration = generation;
-                    loadVoices.publishedIdentity = identityKey;
-                    loadVoices.publishedSnapshot = ownSnapshot;
-                    loadVoices.publishedSkipDefault = !!opts.skipDefaultSave;
-                    loadVoices.publishedResult = {refreshedResources, failedResources};
-                    releaseStaleSingleVoiceFenceLocal();
-                    return loadVoices.publishedResult;
-                }
-                container.innerHTML = getStateVoiceCardsMarkup(voices, ownBookToken) + getVoiceSeedRepairMarkup(ownSnapshot);
-                window.stopOrphanedVoicePreview?.();
-                window.applyTtsCapabilityGuidance?.();
-                _voiceCardsRevision = ownRevision;
-                _voiceCardsBookToken = ownBookToken;
-                _voiceSeedRepairBannerRevision = null;
-                _voiceSeedRepairBannerBookToken = null;
-                if (typeof renderPersonaRecoveryTargets === 'function') { renderPersonaRecoveryTargets(); }
-                renderReadyCount();
-                onToggleHideReady();
-
-                // If any voice has no saved config, save defaults immediately.
-                // Read-only navigations (task guides) pass skipDefaultSave
-                // so opening Voices never implicitly publishes defaults for
-                // unconfigured speakers; ordinary navigation is unchanged.
-                if (!opts.skipDefaultSave && !_voiceRecoveryDrafts.some(record => record.book_token === ownBookToken) && voices.some(v => !v.config || Object.keys(v.config).length === 0)) {
-                    saveVoicesDebounced();
-                }
-
-                // Restore any pending voice suggestions onto the freshly rendered cards
-                if (window._voiceSuggestions && Object.keys(window._voiceSuggestions).length) {
-                    renderVoiceSuggestions();
-                }
-                restoreVoicePanels(container, panels, _voiceCardsBookToken);
-                restoreVoiceListFocus(container, focus, _voiceCardsBookToken);
+                const redraw = !reuseResources || !isVoiceSnapshotDisplayed(ownSnapshot);
+                applyVoiceSnapshot(ownSnapshot, rosterFilename, {
+                    redraw, skipDefaultSave: opts.skipDefaultSave, publishMetadata: deferPublication,
+                });
                 loadVoices.publishedGeneration = generation;
                 loadVoices.publishedIdentity = identityKey;
                 loadVoices.publishedSnapshot = ownSnapshot;

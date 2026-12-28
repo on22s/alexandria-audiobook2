@@ -365,6 +365,7 @@ from sylphiette_three_pass_checkpoint import (
     _verify_unmarked_checkpoint_layout,
     _write_manifest,
     get_attribution_prompt_params,
+    get_auto_segment_prompt_fields,
     get_interrupted_checkpoint_cut,
     get_native_three_pass_fingerprint,
     get_segment_chunk_digests,
@@ -373,6 +374,7 @@ from sylphiette_three_pass_checkpoint import (
     get_three_pass_unchecked_count,
     load_three_pass_completion_manifest,
     three_pass_fingerprint,
+    validate_auto_segment_prompt,
 )
 from sylphiette_three_pass_preflight import (
     build_three_pass_request_preflight,
@@ -836,6 +838,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         # Auto's parse gate would now decide quotes differently from admission.
         raise RuntimeError('The quote-role parser changed after admission; saved progress was preserved.')
     if run_spec_receipt:
+        validate_auto_segment_prompt(run_spec_receipt["fingerprint"],
+                                     get_auto_segment_prompt_fields(params.segmentation))
         style = get_run_quotation_style(source_text, plan, params, run_spec_receipt["spec"])
     elif saved is not None or params.quotation_style is None:
         style = get_run_quotation_style(source_text, plan, params, saved and saved["fingerprint"])
@@ -2419,6 +2423,31 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         parser.error(str(exc))
     base_url = llm.get("base_url", "http://localhost:1234/v1")
     llm_mode = config.get("llm_mode", "local")
+    # Check saved instructions before even asking the provider for its context.
+    # A fresh native layout still needs the live context, resolved below.
+    saved_checkpoint = None
+    relocate = get_source_cut_plan(admitted_spec) if admitted_receipt else args.relocate_source_cuts
+    if admitted_receipt is None:
+        strict = args.output is not None or get_segment_auto_quote_policy(generation_settings, True)
+        try:
+            saved_plan, saved_checkpoint, _ = get_output_source_cut_plan(output_path, book, relocate)
+        except (OSError, ValueError) as error:
+            if strict:
+                raise RunRefusal("saved_layout_unreadable",
+                                 f"Cannot read saved generation layout: {get_path_free_text(error)}") from error
+            # A pre-receipt app run leaves this decision to the checkpoint loader.
+        else:
+            if strict or (saved_checkpoint is not None and not relocate):
+                relocate = saved_plan
+    saved_run = admitted_receipt or saved_checkpoint
+    if saved_run is not None and not args.preflight:
+        try:
+            validate_auto_segment_prompt(
+                saved_run["fingerprint"],
+                get_auto_segment_prompt_fields(generation_settings["segmentation"]),
+                None if admitted_receipt else output_path)
+        except RuntimeError as error:
+            raise RunRefusal("auto_segment_prompt_changed", str(error)) from error
     # Self-heal LM Studio: load model_name at its verified context if nothing is
     # loaded / settings are stale, mirroring generate_script.py. Without this a
     # fresh `lms unload` leaves no model loaded and every call 400s.
@@ -2519,33 +2548,13 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
           f"attribute_prompt_variant={attribute_prompt_variant}, "
           f"model={get_safe_model_name(model_name)}, pass2_on_exhaustion={args.pass2_on_exhaustion}, "
           f"pass2_keep_scope={keep_scope}")
-    saved_checkpoint = None
-    relocate = get_source_cut_plan(admitted_receipt['spec']) if admitted_receipt else args.relocate_source_cuts
     # The Step 1 estimate that plans this run's layout: the receipt's or saved
     # checkpoint's when one is replayed, else the new run's (#3433).
     count_unspaced = get_layout_output_estimate(admitted_receipt['spec']) if admitted_receipt else True
-    if not admitted_receipt and not relocate:
+    if saved_checkpoint is not None:
+        count_unspaced = get_layout_output_estimate(saved_checkpoint['fingerprint'])
+    elif not admitted_receipt and not relocate:
         relocate = get_fresh_native_cut_plan(chunk_size, params)
-    if admitted_receipt is None and (args.output or get_segment_auto_quote_policy(params)):
-        try:
-            relocate, saved_checkpoint, _ = get_output_source_cut_plan(output_path, book, relocate)
-            if saved_checkpoint is not None:
-                count_unspaced = get_layout_output_estimate(saved_checkpoint['fingerprint'])
-        except (OSError, ValueError) as error:
-            raise RunRefusal("saved_layout_unreadable",
-                             f"Cannot read saved generation layout: {get_path_free_text(error)}") from error
-    elif admitted_receipt is None:
-        # An app run admitted before receipts keeps main's cut plan here, but
-        # its layout and identity need the saved plan and estimate, or the
-        # checkpoint it resumes no longer matches (#3433, #3480).
-        try:
-            saved_plan, saved_checkpoint, _ = get_output_source_cut_plan(output_path, book, relocate)
-        except (OSError, ValueError):
-            saved_checkpoint = None  # The worker's own checkpoint loader decides, as on main.
-        if saved_checkpoint is not None:
-            if not args.relocate_source_cuts:
-                relocate = saved_plan
-            count_unspaced = get_layout_output_estimate(saved_checkpoint['fingerprint'])
     # The samples that preflight reads can be too short to detect the book's language.
     params = get_book_language_params(params, book)
     params.auto_quote_roles = get_auto_quote_policy(relocate)

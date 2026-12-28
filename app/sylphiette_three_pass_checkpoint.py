@@ -58,6 +58,7 @@ from sylphiette_segment_cut_plan import (
     _is_sha256,
     get_fresh_native_cut_plan,
     get_initial_three_pass_artifacts,
+    get_start_over_advice,
     is_checkpoint_bound_to_spec,
     validate_checkpoint_fingerprint,
     validate_three_pass_checkpoint,
@@ -227,6 +228,24 @@ def _write_manifest(output_path, fingerprint, resolutions, passes, status,
     atomic_json_write(manifest, three_pass_manifest_path(output_path), allow_nonatomic_fallback=False)
 
 
+def get_auto_segment_prompt_fields(segmentation):
+    """Bind the override independently of the default or custom prompt it follows."""
+    if segmentation != "auto":
+        return {}
+    from sylphiette_segment_step import get_auto_segment_prompt
+    return {"auto_segment_prompt_sha256": hashlib.sha256(
+        get_auto_segment_prompt("").encode("utf-8")).hexdigest()}
+
+
+def validate_auto_segment_prompt(saved, expected, output_path=None):
+    """An older Auto run without a digest cannot prove which instructions it used."""
+    key = "auto_segment_prompt_sha256"
+    if key in expected and saved.get(key) != expected[key]:
+        advice = (get_start_over_advice(output_path) if output_path else
+                  "Saved progress was preserved. Use Start over in the app to begin again.")
+        raise RuntimeError("The saved Step 1 Auto prompt is missing or changed. " + advice)
+
+
 def three_pass_fingerprint(source_text, model_name, chunk_size, params=None,
                            on_exhaustion="fail", context_windows=None,
                            context_rescue_retries=None, endpoint=None,
@@ -238,7 +257,11 @@ def three_pass_fingerprint(source_text, model_name, chunk_size, params=None,
                            attribute_target_chars=0, instruct_target_chars=0, instruct_context_chars=0,
                            keep_scope="line"):
     digest = hashlib.sha256(source_text.encode("utf-8")).hexdigest()
+    # Keep the override in the aggregate hash and expose it for workers that
+    # must verify an admitted fingerprint before loading the saved progress.
+    auto_prompt = get_auto_segment_prompt_fields(getattr(params, "segmentation", None))
     settings = {
+        **auto_prompt,
         "model_name": model_name, "chunk_size": chunk_size,
         # 'keep' shares 'fail''s identity: everything a 'fail' run checkpointed
         # passed every check, so it resumes under 'keep' unchanged (the app moved
@@ -334,10 +357,7 @@ def three_pass_fingerprint(source_text, model_name, chunk_size, params=None,
             settings["quoted_must_be_spoken"] = False
         if not getattr(params, "unquoted_must_be_narrator", True):
             settings["unquoted_must_be_narrator"] = False
-        # The pass-1 knob used to be the bool `presegment_quotes`; keep that key
-        # with the same meaning so every checkpoint written before the
-        # three-way mode existed still resumes, and add the mode only in
-        # "quotes", where pass 1 is a different contract.
+        # Keep the original presegment_quotes encoding for existing checkpoints.
         settings["presegment_quotes"] = getattr(params, "segmentation", "llm") != "llm"
         if getattr(params, "segmentation", None) in ("quotes", "lexical"):
             settings["segmentation"] = getattr(params, "segmentation")
@@ -350,7 +370,7 @@ def three_pass_fingerprint(source_text, model_name, chunk_size, params=None,
             settings["response_schema"] = get_attribution_response_schema(speaker_traits)
     encoded = json.dumps(settings, sort_keys=True, ensure_ascii=False).encode("utf-8")
     return {"source_sha256": digest, "settings_sha256": hashlib.sha256(encoded).hexdigest(),
-            "model_name": model_name, "pipeline": "three_pass"}
+            "model_name": model_name, "pipeline": "three_pass", **auto_prompt}
 
 
 def get_attribution_prompt_params(params, variant, texts, narrator):
@@ -479,6 +499,9 @@ def _load_three_pass_checkpoint(output_path, fingerprint, chunk_count=None, *,
                         # file. Unless the file names another book, it must be
                         # one this build can read (#3645, #3646).
                         validate_checkpoint_fingerprint(identity, output_path)
+                        # Recheck under the writer lock even if startup already
+                        # inspected the layout. None would start a fresh run.
+                        validate_auto_segment_prompt(identity, fingerprint, output_path)
                     return None
             validate_three_pass_checkpoint(data, chunk_count)
         except (OSError, ValueError, UnicodeError) as exc:

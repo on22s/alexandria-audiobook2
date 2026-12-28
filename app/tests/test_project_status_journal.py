@@ -8,12 +8,20 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
 import soundfile as sf
+from hypothesis import example, given, strategies as st
+
+import chunk_status_journal as journal
+from book_state_transaction import ensure_book_state
 from project import ProjectManager
 from chunk_status_journal import get_chunk_status_journal_path
+from take_retention import get_take_history_policy, set_take_history_policy
+from tests import hypothesis_profile  # noqa: F401 - activate the shared CI profile
+from utils import file_lock
 
 
 class ProjectStatusJournalTests(unittest.TestCase):
@@ -75,6 +83,52 @@ class ProjectStatusJournalTests(unittest.TestCase):
         audio, rate = sf.read(self.root / final[0]["audio_path"])
         self.assertEqual((len(audio), rate), (2400, 24000))
 
+    def test_completion_preserves_valid_external_journal_edits(self):
+        snapshot = Path(self.manager.chunks_path)
+        original = snapshot.read_bytes()
+        save = self.manager._save_chunks_locked
+
+        def edit_journal():
+            nonlocal edited
+            before = self.journal.stat()
+            data = self.journal.read_bytes()
+            edited = data.replace(b"voicelines/old.wav", b"voicelines/new.wav")
+            self.assertNotEqual(edited, data)
+            target = self.journal.with_suffix(".new") if replace else self.journal
+            target.write_bytes(edited)
+            os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
+            if replace:
+                target.replace(self.journal)
+            self.assertEqual(self.journal.stat().st_mtime_ns, before.st_mtime_ns)
+            self.assertEqual(self.journal.stat().st_ino != before.st_ino, replace)
+
+        def render(*args):
+            active = self.manager._get_status_journal_locked()
+            active.apply_update("0", {"status": "done", "audio_path": "voicelines/old.wav"})
+            if before_read:
+                edit_journal()
+
+        def save_after_read(rows, **kwargs):
+            if not before_read:
+                self.assertEqual(rows[0]["audio_path"], "voicelines/old.wav")
+                edit_journal()
+            save(rows, **kwargs)
+
+        for replace in (False, True):
+            for before_read in (False, True):
+                with self.subTest(replace=replace, before_read=before_read):
+                    snapshot.write_bytes(original)
+                    self.journal.unlink(missing_ok=True)
+                    edited = None
+                    with patch.object(self.manager, "_generate_chunks_parallel_with_status_journal", render), \
+                            patch.object(self.manager, "_save_chunks_locked", save_after_read), \
+                            self.assertRaisesRegex(ValueError, "outside"):
+                        self.manager.generate_chunks_parallel([0], max_workers=1)
+                    self.assertEqual(snapshot.read_bytes(), original)
+                    self.assertEqual(self.journal.read_bytes(), edited)
+                    self.assertEqual(ProjectManager(str(self.root)).load_chunks()[0]["audio_path"],
+                                     "voicelines/new.wav")
+
     def test_editing_target_rejects_old_audio_without_reverting_edit(self):
         result, errors = self.run_during_generation(
             lambda: ProjectManager(str(self.root)).update_chunk(0, {"text": "new input"}))
@@ -87,6 +141,240 @@ class ProjectStatusJournalTests(unittest.TestCase):
         self.assertIsNone(row["audio_path"])
         self.assertEqual(list((self.root / "voicelines").iterdir()), [])
 
+    def start_journal(self, root):
+        manager = ProjectManager(root)
+        manager.save_chunks(self.rows)
+        with manager._chunks_lock, file_lock(manager.chunks_path):
+            manager._get_status_journal_locked().ensure_writable()
+        manager._update_chunk_fields_by_uid("0", status="done", audio_path="voicelines/old.wav")
+        return manager
+
+    def test_final_publication_callback_preserves_edited_journal_before_snapshot_rename(self):
+        for replace in (False, True):
+            with self.subTest(replace=replace), tempfile.TemporaryDirectory() as root:
+                self.check_publication_callback(root, replace)
+
+    def check_publication_callback(self, root, replace):
+        manager = self.start_journal(root)
+        rows = manager.load_chunks()
+        snapshot = Path(manager.chunks_path)
+        original = snapshot.read_bytes()
+        path = Path(get_chunk_status_journal_path(snapshot))
+        calls, edited = 0, None
+
+        def guard():
+            nonlocal calls, edited
+            calls += 1
+            if calls == 2:
+                data = path.read_bytes()
+                self.assertEqual(json.loads(data.splitlines()[-1])["type"], "compact")
+                edited = data.replace(b"voicelines/old.wav", b"voicelines/new.wav")
+                self.assertNotEqual(edited, data)
+                target = path.with_suffix(".new") if replace else path
+                target.write_bytes(edited)
+                if replace:
+                    target.replace(path)
+
+        with self.assertRaisesRegex(ValueError, "outside"):
+            manager.save_chunks(rows, before_replace=guard)
+        self.assertEqual(calls, 2)
+        self.assertEqual(snapshot.read_bytes(), original)
+        self.assertEqual(path.read_bytes(), edited)
+        with self.assertLogs(journal.logger, level="WARNING"):
+            recovered = ProjectManager(root).load_chunks()
+        self.assertEqual(recovered[0]["audio_path"], "voicelines/new.wav")
+
+    def test_identical_snapshot_keeps_final_callback_edit_replayable(self):
+        for replace in (False, True):
+            with self.subTest(replace=replace), tempfile.TemporaryDirectory() as root:
+                self.check_identical_snapshot_edit(root, replace)
+
+    def start_identical_journal(self, root):
+        manager = ProjectManager(root)
+        snapshot = Path(manager.chunks_path)
+        path = Path(get_chunk_status_journal_path(snapshot))
+        done = {"status": "done", "audio_path": "voicelines/old.wav"}
+        # Use the exact compaction encoding, including LF on Windows.
+        original = json.dumps([dict(self.rows[0], **done), self.rows[1]], indent=2).encode()
+        snapshot.write_bytes(original)
+        with manager._chunks_lock, file_lock(manager.chunks_path):
+            manager._get_status_journal_locked().ensure_writable()
+        manager._update_chunk_fields_by_uid("0", **done)
+        return manager, snapshot, path, original
+
+    def check_identical_snapshot_edit(self, root, replace):
+        manager, snapshot, path, original = self.start_identical_journal(root)
+        rows = manager.load_chunks()
+        self.assertEqual(json.dumps(rows, ensure_ascii=False, indent=2).encode(), original)
+        before = snapshot.stat()
+        calls, edited = 0, None
+
+        def guard():
+            nonlocal calls, edited
+            calls += 1
+            if calls == 2:
+                data = path.read_bytes()
+                edited = data.replace(b"voicelines/old.wav", b"voicelines/new.wav")
+                self.assertNotEqual(edited, data)
+                target = path.with_suffix(".new") if replace else path
+                target.write_bytes(edited)
+                if replace:
+                    target.replace(path)
+
+        with self.assertRaisesRegex(ValueError, "outside"):
+            manager.save_chunks(rows, before_replace=guard)
+        self.assertEqual(calls, 2)
+        self.assertTrue(os.path.samestat(before, snapshot.stat()))
+        self.assertEqual(snapshot.read_bytes(), original)
+        self.assertEqual(path.read_bytes(), edited)
+        fresh = ProjectManager(root)
+        recovered = fresh.load_chunks()
+        self.assertEqual(recovered[0]["audio_path"], "voicelines/new.wav")
+        fresh.save_chunks(recovered)
+        self.assertFalse(path.exists())
+        self.assertEqual(json.loads(snapshot.read_bytes()), recovered)
+
+    def test_refused_first_guard_invalidates_identical_snapshot_for_reads_and_updates(self):
+        root = str(self.root)
+        _, snapshot, path, original = self.start_identical_journal(root)
+        manager = ProjectManager(root)
+        version = journal._get_cache_version
+        prior = version(path)
+        changed = path.read_bytes().replace(b"old.wav", b"new.wav")
+        calls = 0
+
+        def same_tick(candidate):
+            current = version(candidate)
+            if candidate == path and current is not None:
+                return (*current[:3], *prior[3:])
+            return current
+
+        def edit():
+            nonlocal calls
+            calls += 1
+            path.write_bytes(changed)
+
+        # The cached files are old enough for a metadata-only hit unless
+        # refusal of the first guard invalidates the cache.
+        with patch.object(time, "time_ns", return_value=time.time_ns() + 60_000_000_000), \
+                patch.object(journal, "_get_cache_version", same_tick):
+            rows = manager.load_chunks()
+            self.assertEqual(rows[0]["audio_path"], "voicelines/old.wav")
+            with self.assertRaisesRegex(ValueError, "outside"):
+                manager.save_chunks(rows, before_replace=edit)
+            self.assertEqual(calls, 1)
+            with self.subTest(operation="reload"), self.assertRaisesRegex(ValueError, "outside"):
+                manager.load_chunks()
+            with self.subTest(operation="update"), self.assertRaisesRegex(ValueError, "outside"):
+                manager._update_chunk_fields_by_uid("1", status="done")
+        self.assertEqual(snapshot.read_bytes(), original)
+        self.assertEqual(path.read_bytes(), changed)
+        self.assertEqual(ProjectManager(root).load_chunks()[0]["audio_path"], "voicelines/new.wav")
+
+    def test_append_rechecks_the_committed_prefix_across_watch_and_sync(self):
+        phases = ["guard", "fsync"]
+        if sys.platform == "linux":
+            phases.append("registration")
+        for phase in phases:
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as root:
+                self.check_append_race(root, phase)
+
+    def check_append_race(self, root, phase):
+        manager = self.start_journal(root)
+        if phase == "registration":
+            manager = ProjectManager(root)  # First append will arm the watch.
+        path = Path(get_chunk_status_journal_path(manager.chunks_path))
+        original = path.read_bytes()
+        version = journal._get_cache_version
+        prior = version(path)
+        watch, sync = journal._JournalWatch, os.fsync
+        guards, edits = 0, 0
+
+        def same_tick(candidate):
+            current = version(candidate)
+            if candidate == path and current is not None:
+                return (*current[:3], *prior[3:])
+            return current
+
+        def edit():
+            nonlocal edits
+            edits += 1
+            with path.open("r+b") as stream:
+                stream.seek(original.index(b"old.wav"))
+                stream.write(b"new.wav")
+
+        def arm(candidate):
+            if phase == "registration":
+                edit()
+            return watch(candidate)
+
+        def guard():
+            nonlocal guards
+            guards += 1
+            if phase == "guard" and guards == 2:
+                edit()
+
+        def flush(fd):
+            if phase == "fsync" and os.path.samestat(os.fstat(fd), path.stat()):
+                edit()
+            sync(fd)
+
+        with patch.object(journal, "_get_cache_version", same_tick), \
+                patch.object(journal, "_JournalWatch", arm), patch.object(os, "fsync", flush):
+            with self.assertRaisesRegex(ValueError, "outside"):
+                manager._update_chunk_fields_by_uid("1", status="done", before_update=guard)
+            self.assertEqual((guards, edits), (2, 1))
+            with self.assertRaisesRegex(ValueError, "outside"):
+                manager.load_chunks()
+        saved = path.read_bytes()
+        changed = original.replace(b"old.wav", b"new.wav")
+        if phase == "fsync":
+            self.assertTrue(saved.startswith(changed))
+            self.assertEqual(json.loads(saved[len(changed):])["uid"], "1")
+        else:
+            self.assertEqual(saved, changed)
+        self.assertEqual(ProjectManager(root).load_chunks()[0]["audio_path"], "voicelines/new.wav")
+
+    def test_failed_append_sync_keeps_the_previous_committed_digest(self):
+        manager = self.start_journal(str(self.root))
+        original = self.journal.read_bytes()
+        with patch.object(os, "fsync", side_effect=OSError("sync failed")), \
+                self.assertRaisesRegex(OSError, "sync failed"):
+            manager._update_chunk_fields_by_uid("1", status="done")
+        data = self.journal.read_bytes()
+        self.assertTrue(data.startswith(original))
+        self.assertEqual(json.loads(data[len(original):])["uid"], "1")
+        changed = data.replace(b"old.wav", b"new.wav")
+        self.journal.write_bytes(changed)
+        with self.assertRaisesRegex(ValueError, "outside"):
+            manager.load_chunks()
+        self.assertEqual(self.journal.read_bytes(), changed)
+        self.assertEqual(ProjectManager(str(self.root)).load_chunks()[0]["audio_path"], "voicelines/new.wav")
+
+    @given(detail=st.text(max_size=32))
+    @example(detail="retry")
+    def test_second_writer_append_is_adopted_for_update_but_not_stale_compaction(self, detail):
+        with tempfile.TemporaryDirectory() as root:
+            first = self.start_journal(root)
+            stale = ProjectManager(root)
+            rows = stale.load_chunks()
+            second = ProjectManager(root)
+            second._update_chunk_fields_by_uid("1", status="error", error=detail)
+            path = Path(get_chunk_status_journal_path(first.chunks_path))
+            extended = path.read_bytes()
+            with self.assertRaisesRegex(ValueError, "outside"):
+                stale.save_chunks(rows)
+            self.assertEqual(path.read_bytes(), extended)
+            first._update_chunk_fields_by_uid("0", audio_revision="revision")
+            self.assertTrue(path.read_bytes().startswith(extended))
+            expected = [dict(rows[0], audio_revision="revision"),
+                        dict(rows[1], status="error", error=detail)]
+            self.assertEqual(first.load_chunks(), expected)
+            self.assertEqual(ProjectManager(root).load_chunks(), expected)
+            first.save_chunks(expected)
+            self.assertFalse(path.exists())
+            self.assertEqual(json.loads(Path(first.chunks_path).read_bytes()), expected)
+
     def test_changed_book_refuses_publication_and_preserves_old_journal(self):
         def change_book():
             (self.root / "state.json").write_text('{"active_book_id":"different"}')
@@ -98,6 +386,34 @@ class ProjectStatusJournalTests(unittest.TestCase):
         self.assertEqual(list((self.root / "voicelines").iterdir()), [])
         (self.root / "state.json").unlink()
         self.assertEqual(self.manager.load_chunks()[0]["status"], "generating")
+
+    @given(detail=st.text(max_size=32))
+    @example(detail="retry")
+    def test_take_history_lookup_cannot_authorize_a_stale_save(self, detail):
+        with tempfile.TemporaryDirectory() as root:
+            first = self.start_journal(root)
+            with ensure_book_state(root):
+                policy = set_take_history_policy(first, True, get_take_history_policy(root)["revision"])
+            self.assertTrue(policy["enabled"])
+            stale = first.load_chunks()
+            self.assertEqual(stale[1]["status"], "pending")
+            second = ProjectManager(root)
+            with ensure_book_state(root):
+                second._update_chunk_fields_by_uid("1", status="error", error=detail)
+            snapshot = Path(first.chunks_path)
+            path = Path(get_chunk_status_journal_path(snapshot))
+            original, extended = snapshot.read_bytes(), path.read_bytes()
+            with self.assertRaisesRegex(ValueError, "outside"):
+                first.save_chunks(stale)
+            self.assertEqual(snapshot.read_bytes(), original)
+            self.assertEqual(path.read_bytes(), extended)
+            expected = [stale[0], dict(stale[1], status="error", error=detail)]
+            self.assertEqual(ProjectManager(root).load_chunks(), expected)
+            current = first.load_chunks()
+            self.assertEqual(current, expected)
+            first.save_chunks(current)
+            self.assertFalse(path.exists())
+            self.assertEqual(json.loads(snapshot.read_bytes()), expected)
 
     @unittest.skipIf(os.name == "nt", "Native SIGKILL test requires POSIX")
     def test_process_death_after_real_pcm_publication_reloads_and_compacts(self):

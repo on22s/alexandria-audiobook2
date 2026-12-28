@@ -64,8 +64,12 @@ from ariel_render_errors import _get_path_free_row
 logger = logging.getLogger("AlexandriaUI")
 
 
+BatchToken = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+
+
 class BatchGenerateRequest(BaseModel):
     indices: List[StrictInt] = Field(min_length=1)
+    batch_token: BatchToken | None = None
     expected_book_token: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     expected_uids: Optional[List[Annotated[str, Field(min_length=1, max_length=128)]]] = None
     expected_repair_revision: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")

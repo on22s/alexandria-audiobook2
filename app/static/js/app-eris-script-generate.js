@@ -528,6 +528,7 @@
         // copy the try/catch+toast pattern by hand.
         async function cancelTask(url, {
             onSuccess,
+            body = {},
             errorMessage = (e) => getActionErrorMessage(t('core.cancel.not-confirmed', 'Cancellation was not confirmed'), e, t('core.cancel.recovery', 'Check the current task state before cancelling again; work may still be running.')),
             toastType = 'warning',
             timeoutMs = null,
@@ -535,8 +536,8 @@
         } = {}) {
             try {
                 const result = timeoutMs !== null
-                    ? await API.post(url, {}, {timeoutMs, ...(timeoutMessage ? {timeoutMessage} : {})})
-                    : await API.post(url, {});
+                    ? await API.post(url, body, {timeoutMs, ...(timeoutMessage ? {timeoutMessage} : {})})
+                    : await API.post(url, body);
                 if (onSuccess) { onSuccess(result); }
                 return true;
             } catch (e) {

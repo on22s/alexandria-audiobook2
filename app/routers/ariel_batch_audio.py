@@ -3,6 +3,8 @@ import asyncio
 import os
 import time
 import uuid
+from collections import deque
+import core
 from file_access import get_task_failure_text
 from review_startup import get_exception_evidence
 from book_state_transaction import ensure_book_state
@@ -20,12 +22,14 @@ from core import (
     _gpu_lock,
     check_global_gpu_lock,
     register_claimed_background_task,
+    release_gpu_task_claim,
     process_state,
     is_task_running,
     set_running_task_flag,
     project_manager,
 )
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
+from pydantic import BaseModel
 from config_settings import load_app_config
 from project_scope_exports import (
     get_export_reader_identity,
@@ -36,6 +40,7 @@ from export_download import ExportFileResponse
 from ariel_render_errors import _get_render_error, _get_render_log_reason, _set_audio_task_state
 from ariel_editor_views import (
     BatchGenerateRequest,
+    BatchToken,
     ensure_audio_generation_claim,
     ensure_audio_generation_requests,
     logger,
@@ -43,6 +48,40 @@ from ariel_editor_views import (
 from ariel_export_helpers import _require_export_download
 
 router = APIRouter(route_class=ScriptJSONRoute)
+
+
+class AudioCancelRequest(BaseModel):
+    batch_token: BatchToken | None = None
+
+
+# A lost start reply can let Cancel reach this process before Render. Keep
+# recent misses under the claim mutex so either order honours the same token.
+_cancelled_batch_tokens: deque[str] = deque(maxlen=256)
+
+
+def _block_late_batch_start(token, status):
+    """Record a scoped miss under _gpu_lock without touching any current task."""
+    if token not in _cancelled_batch_tokens:
+        _cancelled_batch_tokens.append(token)
+    return {"status": status, "start_blocked": True}
+
+
+def _bind_batch_token(claim_id, token):
+    """Bind to this reservation or release it if Cancel arrived first."""
+    if token is None:
+        return True
+    with _gpu_lock:
+        owner = core._task_claims.get("audio")
+        if owner is None or owner["id"] != claim_id:
+            return False
+        owner["batch_token"] = token
+        if token not in _cancelled_batch_tokens:
+            return True
+        # A lost Cancel reply and a lost Render reply can coincide. Leave a
+        # result for the Editor even though no worker will publish one.
+        owner["batch_start_blocked"] = True
+    release_gpu_task_claim("audio", claim_id, pending_only=True)
+    return False
 
 
 @router.get("/api/audiobook_m4b")
@@ -109,6 +148,8 @@ async def generate_batch_endpoint(request: BatchGenerateRequest, background_task
     """Generate multiple chunks in parallel using configured worker count."""
     check_global_gpu_lock("audio")
     with ensure_audio_generation_claim() as claim_id:
+        if not _bind_batch_token(claim_id, request.batch_token):
+            return {"status": "cancelled"}
 
         # Load worker count from config
         workers = 2
@@ -132,7 +173,9 @@ async def generate_batch_endpoint(request: BatchGenerateRequest, background_task
             return process_state["audio"]["cancel"]
 
         def task():
-            _set_audio_task_state(running=True, start_time=time.time(),
+            # A poll can miss the whole worker. Publish its token only once
+            # it actually starts, never on a reservation that might roll back.
+            _set_audio_task_state(running=True, start_time=time.time(), last_batch_token=request.batch_token,
                 status="running", error=None,
                 logs=[f"Starting parallel generation of {total} chunks with {workers} workers..."])
             try:
@@ -171,6 +214,8 @@ async def generate_batch_fast_endpoint(request: BatchGenerateRequest, background
     """Render chunks in batches using saved voice seeds unless a batch seed overrides them."""
     check_global_gpu_lock("audio")
     with ensure_audio_generation_claim() as claim_id:
+        if not _bind_batch_token(claim_id, request.batch_token):
+            return {"status": "cancelled"}
 
         # Load batch_seed and batch_size from config
         batch_seed = -1
@@ -203,7 +248,7 @@ async def generate_batch_fast_endpoint(request: BatchGenerateRequest, background
             return process_state["audio"]["cancel"]
 
         def task():
-            _set_audio_task_state(running=True, start_time=time.time(),
+            _set_audio_task_state(running=True, start_time=time.time(), last_batch_token=request.batch_token,
                 status="running", error=None,
                 logs=[f"Starting batch generation of {total} chunks (batch_size={batch_size}, seed={batch_seed})..."])
             try:
@@ -237,14 +282,16 @@ async def generate_batch_fast_endpoint(request: BatchGenerateRequest, background
 
 
 @router.post("/api/cancel_audio")
-async def cancel_audio():
-    return await asyncio.to_thread(_apply_audio_cancel)
+async def cancel_audio(request: AudioCancelRequest | None = None):
+    return await asyncio.to_thread(_apply_audio_cancel, request.batch_token if request else None)
 
 
-def _apply_audio_cancel():
+def _apply_audio_cancel(batch_token=None):
     """Cancel ongoing audio generation and reset in-progress chunks."""
     def request_owned_cancel():
         if is_task_running("audio", process_state):
+            if batch_token is not None and core._task_claims.get("audio", {}).get("batch_token") != batch_token:
+                return _block_late_batch_start(batch_token, "different_task")
             set_running_task_flag(process_state["audio"], "cancel")
             process_state["audio"]["logs"].append("[CANCEL] Cancellation requested")
             return {"status": "cancelling"}
@@ -282,6 +329,14 @@ def _apply_audio_cancel():
                 if outcome is not None:
                     return outcome
                 raise HTTPException(status_code=409, detail="Another worker owns an active task; cancel it on its owning server")
+            if batch_token is not None:
+                # A scoped Cancel must never repair unrelated rows. The startup
+                # barrier excludes a new lease until its token is recorded.
+                with _gpu_lock:
+                    outcome = request_owned_cancel()
+                    if outcome is not None:
+                        return outcome
+                    return _block_late_batch_start(batch_token, "not_running")
             with ensure_book_state(os.path.dirname(SCRIPT_PATH), timeout=0.25):
                 # The startup admission barrier rejects new task leases while
                 # the idle reset holds it. An Editor writer can hold the chunk

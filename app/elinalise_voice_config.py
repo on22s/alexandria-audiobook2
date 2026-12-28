@@ -42,12 +42,12 @@ class StatePublisher:
         self.path, self.base, self.book_snapshot = path, copy.deepcopy(initial), book_snapshot
         self.roster, self.added = list(roster), {}
 
-    def publish(self, generated, speaker, version_id):
+    def publish(self, generated, speaker, version_id, *, get_current_card=None):
         # Only the completed character's entry is offered for writing; other
         # characters' in-progress work waits for the final save.
         current = save_generated_voice_config(self.path, {speaker: generated[speaker]}, self.base, [speaker, *self.roster], {},
                                               book_snapshot=self.book_snapshot, added=self.added,
-                                              on_added=self.added.update)
+                                              on_added=self.added.update, get_current_card=get_current_card)
         # Refresh only the completed target's version baseline. A user may
         # have edited/deleted a later target while this one was generating.
         base_card = self.base.get(speaker)
@@ -99,13 +99,15 @@ def get_cards_without(added, voices):
 
 
 def save_generated_voice_config(path, generated, initial, roster, alias_proposals,
-                                book_snapshot=None, *, pending_events=(), failed=(), added=(), on_added=None):
+                                book_snapshot=None, *, pending_events=(), failed=(), added=(), on_added=None,
+                                get_current_card=None):
     """Publish generated changes while preserving newer human edits.
 
     This is the one place that keeps the voice of every name in `roster`, the names of the script, and of
     every name that speaks a line (#3674). Only a voice that the run made replaces one: a name in `failed`,
     whose preview was not made, keeps the voice that it has. `added` are the cards that earlier saves of the run
-    added, and `on_added` gets those of this save. A voice that a name has only from them is not one to keep."""
+    added, and `on_added` gets those of this save. A voice that a name has only from them is not one to keep.
+    `get_current_card` can refresh an offered card from the locked voice map before the merge."""
     root = os.path.dirname(path)
     pending_skips = []
     committed_events = []
@@ -136,6 +138,8 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
         merged = copy.deepcopy(get_cards_without({name: added[name] for name in added if name not in initial}, current))
         missing = object()
         for speaker, value in generated.items():
+            if get_current_card is not None:
+                value = get_current_card(saved, speaker, value)
             before = initial.get(speaker, missing)
             latest = (saved if before is missing else current).get(speaker, missing)
             speaking = get_speaking_card(speaker, voices)

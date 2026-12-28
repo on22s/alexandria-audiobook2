@@ -8,7 +8,10 @@ import logging
 import os
 from pathlib import Path
 import stat
+import sys
+import time
 import uuid
+import weakref
 
 from adapter_publication import save_adapter_publication_bytes, sync_adapter_directory
 from audio_take_history import _ensure_metadata_depth
@@ -18,6 +21,7 @@ from take_retention import (KEY as RETAINED_TAKE_KEY, get_retained_audio_paths,
 FIELDS = frozenset(("status", "_prior_done", "audio_path", "audio_revision", "take", "error", "drift", "outlier", "pronunciation_receipt", "synthesis_receipt",
                     "speech_verification", "speech_verification_failure", "speech_verification_recheck", "speech_retry_attempts", "take_publication", RETAINED_TAKE_KEY))
 logger = logging.getLogger(__name__)
+_MAX_CHUNK_STATE_BYTES = 512 * 1024**2
 
 
 def get_chunk_status_journal_path(chunks_path):
@@ -96,7 +100,7 @@ def _ensure_supported_depth(value, what):
         raise JSONDepthError(f"Chunk status {what} is too deeply nested") from error
 
 
-def capture_chunk_state_file(path, *, what, limit=512 * 1024**2):
+def capture_chunk_state_file(path, *, what, limit=_MAX_CHUNK_STATE_BYTES):
     """Read one bounded snapshot/journal through the confined, nonblocking seam.
 
     Returns the exact bytes, or None for a genuinely absent path. A FIFO,
@@ -104,15 +108,76 @@ def capture_chunk_state_file(path, *, what, limit=512 * 1024**2):
     a reader never blocks on a writerless FIFO while holding a book lock and
     never creates or replaces the file it was asked to inspect.
     """
+    _, raw = _capture_chunk_state(path, what=what, limit=limit, include_bytes=True)
+    return raw
+
+
+def _capture_chunk_state(path, *, what, include_bytes, limit=_MAX_CHUNK_STATE_BYTES):
+    """Return the confined file's digest and, only for replay, its bytes."""
     from project_scope_files import capture_scope_file
     path = Path(os.path.abspath(path))
     try:
         proof, raw = capture_scope_file(os.fspath(path.parent), path.name,
-                                        limit=limit, include_bytes=True)
+                                        limit=limit, include_bytes=include_bytes)
     except (ValueError, FileNotFoundError) as error:
         raise ValueError(
             f"Chunk status {what} is unreadable or not a bounded regular file") from error
-    return raw if proof['exists'] else None
+    return proof['sha256'], raw
+
+
+def _get_cache_version(path):
+    version = get_chunk_state_file_version(path)
+    if version is None or sys.platform != "win32":
+        return version
+    # Windows stat reports creation time. Also require native ChangeTime.
+    from utils import get_file_cache_token
+    return (*version, get_file_cache_token(path))
+
+
+def _is_racy(version, checked_at_ns):
+    # Use the start of the last verification, not just the current clock. An
+    # undetected edit in the same tick must not age into a trusted cache hit.
+    if version is None:
+        return False
+    if sys.platform == "win32":
+        from utils import is_file_cache_token_trusted
+        if not is_file_cache_token_trusted(version[5], checked_at_ns):
+            return True
+    return (max(version[3:5]) >= checked_at_ns - 1_000_000_000
+            or time.time_ns() < checked_at_ns)
+
+
+class _JournalWatch:
+    """Avoid rehashing a growing log while every append keeps its stat recent.
+
+    A Linux file watch supplements matching stat data between locked writes.
+    Any unexpected event, lost watch or unavailable API falls back to reading
+    the file. Compaction always checks the bytes independently of this hint.
+    """
+    def __init__(self, path):
+        import ctypes
+        library = ctypes.CDLL(None)
+        initialize = library.inotify_init1
+        watch = library.inotify_add_watch
+        self.fd = initialize(os.O_NONBLOCK | os.O_CLOEXEC)
+        if self.fd < 0:
+            raise OSError("Journal watch unavailable")
+        self.close = weakref.finalize(self, os.close, self.fd)
+        # IN_MODIFY | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF | IN_DONT_FOLLOW
+        if watch(self.fd, os.fsencode(path), 0x2 | 0x4 | 0x400 | 0x800 | 0x02000000) < 0:
+            self.close()
+            raise OSError("Journal watch unavailable")
+
+    def check(self, *, appended=False):
+        try:
+            # An inode watch has no name. Consume at most the single IN_MODIFY
+            # from our own append. Further events invalidate the next hit.
+            event = os.read(self.fd, 16)
+        except BlockingIOError:
+            return not appended
+        except OSError:
+            return False
+        return appended and int.from_bytes(event[4:8], sys.byteorder) == 0x2
 
 
 class ChunkStatusJournal:
@@ -122,6 +187,11 @@ class ChunkStatusJournal:
         self.path = Path(get_chunk_status_journal_path(chunks_path))
         self.book_identity = copy.deepcopy(book_identity)
         self._versions = None
+        self._checked_at_ns = 0
+        self._journal_watch = None
+        self._snapshot_sha256 = None
+        self._journal_hash = None
+        self._journal_size = 0
         self._rows = None
         self._by_uid = None
         self._uid_index = None
@@ -174,31 +244,48 @@ class ChunkStatusJournal:
             return fallback, None
 
     def _get_versions(self):
-        return (get_chunk_state_file_version(self.snapshot),
-                get_chunk_state_file_version(self.path))
+        return _get_cache_version(self.snapshot), _get_cache_version(self.path)
 
-    def _load(self):
+    def _matches_cached_content(self, versions, *, compact):
+        snapshot, journal = versions
+        if compact or _is_racy(snapshot, self._checked_at_ns):
+            digest, _ = _capture_chunk_state(self.snapshot, what="snapshot", include_bytes=False)
+            if digest != self._snapshot_sha256:
+                return False
+        if compact or _is_racy(journal, self._checked_at_ns):
+            if not compact and self._journal_watch is not None:
+                if self._journal_watch.check():
+                    return True
+                self._journal_watch = None
+            digest, _ = _capture_chunk_state(self.path, what="journal", include_bytes=False)
+            return digest == (self._journal_hash.hexdigest() if self._journal_hash is not None else None)
+        return True
+
+    def _load(self, *, compact=False):
+        checked_at_ns = time.time_ns()
         versions = self._get_versions()
-        if versions == self._versions:
-            return
+        cached = versions == self._versions
         self._versions = None
-        raw = capture_chunk_state_file(self.snapshot, what="snapshot")
-        if raw is None:
-            raise ValueError("Chunk status snapshot is missing while a journal is retained")
-        journal = capture_chunk_state_file(self.path, what="journal")
-        self._load_bytes(raw, journal)
+        if not cached or not self._matches_cached_content(versions, compact=compact):
+            self._journal_watch = None
+            raw = capture_chunk_state_file(self.snapshot, what="snapshot")
+            if raw is None:
+                raise ValueError("Chunk status snapshot is missing while a journal is retained")
+            journal = capture_chunk_state_file(self.path, what="journal")
+            self._load_bytes(raw, journal, compact=compact)
         if versions != self._get_versions():
             self._rows = None
             raise ValueError("Chunk status files changed while reading")
         self._versions = versions
+        self._checked_at_ns = checked_at_ns
 
-    def get_rows_from_bytes(self, snapshot_bytes, journal_bytes):
+    def get_rows_from_bytes(self, snapshot_bytes, journal_bytes, *, compact=False):
         """Replay caller-bound immutable file snapshots using the native rules."""
         self._versions = None
-        self._load_bytes(snapshot_bytes, journal_bytes)
+        self._load_bytes(snapshot_bytes, journal_bytes, compact=compact)
         return copy.deepcopy(self._rows)
 
-    def _load_bytes(self, raw, journal):
+    def _load_bytes(self, raw, journal, *, compact=False):
         rows = _decode_json(raw, "snapshot")
         _ensure_supported_depth(rows, "snapshot")
         if (not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows)
@@ -207,6 +294,7 @@ class ChunkStatusJournal:
             raise ValueError("Chunk status snapshot requires unique nonempty UIDs")
         by_uid = {row["uid"]: row for row in rows}
         sequence, prefix, compacted = 0, None, False
+        digest = hashlib.sha256(raw).hexdigest()
         if journal is not None:
             complete = journal[:journal.rfind(b"\n") + 1]
             lines = complete.splitlines()
@@ -219,7 +307,6 @@ class ChunkStatusJournal:
             if (not isinstance(header, dict) or header.get("version") != 1
                     or header.get("book_identity") != self.book_identity):
                 raise ValueError("Chunk status journal book identity mismatch")
-            digest = hashlib.sha256(raw).hexdigest()
             targets = [record.get("snapshot_sha256") for record in records
                        if isinstance(record, dict) and record.get("type") == "compact"]
             compacted = bool(targets and digest == targets[-1])
@@ -250,6 +337,23 @@ class ChunkStatusJournal:
                 logger.warning("Ignoring uncommitted trailing chunk status bytes: %s", self.path)
                 if prefix is None:
                     prefix = complete
+        # Replaying a valid v1 edit does not authorize replacing it with rows
+        # from an earlier read. Keep the last fsynced or cold-loaded pair
+        # pinned, including across get_rows_from_bytes and failed rechecks.
+        journal_hash = hashlib.sha256(journal) if journal is not None else None
+        if compact and self._snapshot_sha256 is not None and (
+                digest != self._snapshot_sha256 or (journal_hash is None) != (self._journal_hash is None)):
+            raise ValueError("Chunk status files changed outside this journal")
+        if self._journal_hash is not None and journal_hash is not None:
+            same = journal_hash.digest() == self._journal_hash.digest()
+            # A second app writer may have appended under the chunk lock.
+            # Replay can adopt a valid extension of our exact bytes. A stale
+            # compaction cannot adopt it on behalf of its caller's rows.
+            if not same and not compact and len(journal) > self._journal_size:
+                known = memoryview(journal)[:self._journal_size]
+                same = hashlib.sha256(known).digest() == self._journal_hash.digest()
+            if digest != self._snapshot_sha256 or not same:
+                raise ValueError("Chunk status files changed outside this journal")
         rows = list(by_uid.values())
         self._rows, self._by_uid = rows, by_uid
         # Status deltas cannot move lines. Rebuild once per snapshot, never
@@ -262,6 +366,9 @@ class ChunkStatusJournal:
         if self._retained_bytes > MAX_BOOK_RECEIPT_BYTES:
             raise ValueError('Retained prior-take metadata exceeds its book limit.')
         self._sequence, self._prefix, self._compacted = sequence, prefix, compacted
+        self._snapshot_sha256 = digest
+        self._journal_hash = journal_hash
+        self._journal_size = len(journal) if journal is not None else 0
 
     def get_rows(self):
         self._load()
@@ -275,30 +382,44 @@ class ChunkStatusJournal:
         self._load()
         return self._audio_references[get_chunk_audio_key(self.snapshot, audio_path)] > 0
 
-    def ensure_writable(self):
+    def _save_journal(self, data):
+        self._versions = None
+        self._journal_watch = None
+        save_adapter_publication_bytes(str(self.path), data)
+        self._journal_hash = hashlib.sha256(data)
+        self._journal_size = len(data)
+        self._versions = self._get_versions()
+
+    def ensure_writable(self, *, compact=False):
         """Preserve a torn journal before repairing; finish published compaction."""
-        self._load()
+        self._load(compact=compact)
         if self._prefix is not None:
             backup = self.path.with_name(self.path.name + ".torn-" + uuid.uuid4().hex)
             save_adapter_publication_bytes(str(backup), self.path.read_bytes())
-            save_adapter_publication_bytes(str(self.path), self._prefix)
+            self._save_journal(self._prefix)
             self._prefix = None
-            self._versions = self._get_versions()
         if self._compacted:
+            self._versions = None
             self.path.unlink()
             sync_adapter_directory(str(self.path.parent))
             self._compacted = False
             self._sequence = 0
-            self._versions = self._get_versions()
         if not self.path.exists():
             header = {"version": 1, "book_identity": self.book_identity,
-                      "snapshot_sha256": hashlib.sha256(self.snapshot.read_bytes()).hexdigest()}
-            save_adapter_publication_bytes(str(self.path), _get_json_bytes(header) + b"\n")
-            self._versions = self._get_versions()
+                      "snapshot_sha256": self._snapshot_sha256}
+            self._save_journal(_get_json_bytes(header) + b"\n")
 
     def _append(self, record, before_append=None):
         record = dict(record, sequence=self._sequence + 1)
         payload = _get_json_bytes(record) + b"\n"
+        armed = False
+        if self._journal_watch is None and sys.platform == "linux":
+            try:
+                self._journal_watch = _JournalWatch(self.path)
+                armed = True
+            except (AttributeError, ImportError, OSError):
+                pass  # Stream recent journals when the kernel cannot watch them.
+        snapshot, journal = self._versions
         self._versions = None  # a failed append must force recovery on the next read
         with self.path.open("ab") as handle:
             # Opening the append stream is the last potentially blocking
@@ -307,11 +428,42 @@ class ChunkStatusJournal:
             # immediately before the first observable write (R2/R5/F01).
             if before_append is not None:
                 before_append()
+            if self._get_versions() != (snapshot, journal):
+                raise ValueError("Chunk status files changed outside this journal")
+            watch = self._journal_watch
+            watch_changed = watch is not None and not watch.check()
+            if (watch_changed
+                    or (watch is None or armed) and _is_racy(journal, self._checked_at_ns)):
+                digest, _ = _capture_chunk_state(self.path, what="journal", include_bytes=False)
+                if digest != self._journal_hash.hexdigest():
+                    raise ValueError("Chunk status files changed outside this journal")
             handle.write(payload)
             handle.flush()
+            # Consume the append event before the blocking sync. An event
+            # during sync must invalidate the prefix even when stat collides.
+            own_event = watch is not None and watch.check(appended=True)
+            after_write = _get_cache_version(self.path)
             os.fsync(handle.fileno())
+        versions = self._get_versions()
+        current = versions[1]
+        if (versions[0] != snapshot or current is None or current[:2] != journal[:2]
+                or current[2] != journal[2] + len(payload)):
+            raise ValueError("Chunk status files changed outside this journal")
+        updated_hash = self._journal_hash.copy()
+        updated_hash.update(payload)
+        if watch is None:
+            uncertain = _is_racy(current, self._checked_at_ns)
+        else:
+            uncertain = not own_event or not watch.check()
+        if current != after_write or uncertain:
+            self._journal_watch = None
+            digest, _ = _capture_chunk_state(self.path, what="journal", include_bytes=False)
+            if digest != updated_hash.hexdigest():
+                raise ValueError("Chunk status files changed outside this journal")
+        self._journal_hash = updated_hash
+        self._journal_size = current[2]
         self._sequence += 1
-        self._versions = self._get_versions()
+        self._versions = versions
 
     def apply_update(self, uid, changes, before_append=None):
         self.ensure_writable()
@@ -341,15 +493,62 @@ class ChunkStatusJournal:
 
     def save_compacted(self, rows, save_snapshot=None, before_replace=None):
         """Journal the target hash before atomically replacing the snapshot."""
-        self.ensure_writable()
         payload = json.dumps(rows, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
-        if before_replace is not None:
-            before_replace()
-        self._append({"type": "compact", "snapshot_sha256": hashlib.sha256(payload).hexdigest()})
-        self._versions = None
-        if save_snapshot is None:
-            save_adapter_publication_bytes(str(self.snapshot), payload)
+        target = hashlib.sha256(payload).hexdigest()
+        self.ensure_writable(compact=True)
+        versions = self._versions
+
+        def check_before_append():
+            # A caller-supplied guard can run arbitrary code after validation.
+            # Recheck its inputs before even the compact record becomes durable.
+            if before_replace is not None:
+                before_replace()
+                if not self._matches_cached_content(versions, compact=True):
+                    raise ValueError("Chunk status files changed outside this journal")
+            if self._get_versions() != versions:
+                raise ValueError("Chunk status files changed outside this journal")
+
+        skipped_compact = target == self._snapshot_sha256
+        if skipped_compact:
+            # A matching digest would make recovery skip the journal before
+            # publication. Keep replay active until the journal is removed.
+            self._versions = None
+            check_before_append()
+            published_from = versions
         else:
-            save_snapshot(rows)
+            self._append({"type": "compact", "snapshot_sha256": target}, before_append=check_before_append)
+            published_from = self._versions
+            self._versions = None
+        journal_version = published_from[1]
+
+        def check_before_replace(*, verify_content=True):
+            if before_replace is not None:
+                before_replace()
+            if (not self._matches_cached_content(published_from, compact=verify_content)
+                    or self._get_versions() != published_from):
+                raise ValueError("Chunk status files changed outside this journal")
+
+        if save_snapshot is None:
+            save_adapter_publication_bytes(
+                str(self.snapshot), payload,
+                before_replace=lambda: check_before_replace(
+                    verify_content=before_replace is not None or skipped_compact))
+        else:
+            save_snapshot(rows, check_before_replace=check_before_replace)
+        self._snapshot_sha256 = target
+        current_journal = _get_cache_version(self.path)
+        if current_journal != journal_version:
+            raise ValueError("Chunk status files changed outside this journal")
+        if self._journal_watch is not None:
+            if not self._journal_watch.check():
+                raise ValueError("Chunk status files changed outside this journal")
+        elif skipped_compact or _is_racy(current_journal, self._checked_at_ns):
+            digest, _ = _capture_chunk_state(self.path, what="journal", include_bytes=False)
+            if (digest != self._journal_hash.hexdigest()
+                    or _get_cache_version(self.path) != journal_version):
+                raise ValueError("Chunk status files changed outside this journal")
+        self._journal_watch = None
         self.path.unlink()
+        self._journal_hash = None
+        self._journal_size = 0
         sync_adapter_directory(str(self.path.parent))

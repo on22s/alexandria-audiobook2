@@ -1787,7 +1787,8 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                             chunk_analysis["initial_depth"] or chunk_analysis.get("html_lines") or "marks" in chunk_analysis
                             or chunk_analysis.get("tagged_single_speech"))
                          else analyze_outer_quote_regions(failed["source"]))
-                entries = [{"type": r["type"], "text": r["text"].strip()}
+                entries = [{"type": r["type"], "text": r["text"].strip(),
+                            **({"source_label": r["source_label"]} if r.get("source_label") else {})}
                            for r in get_settled_marks_regions(failed["source"], marks) if r.get("text", "").strip()]
                 if "marks" in marks:
                     entries = respell_marks(entries, failed["source"])
@@ -1800,6 +1801,10 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                     entries = [{"type": "NARRATOR", "text": failed["source"]}]
                     unmarked_skip = True
             else:
+                # Never trust caller-supplied source_label metadata on manual saves (#4328).
+                if isinstance(entries, list):
+                    entries = [{k: v for k, v in e.items() if k != "source_label"}
+                               if isinstance(e, dict) else e for e in entries]
                 # Persist the divider spelling that the shared Step 1 gate checks.
                 _, _, divider_analysis = get_marks_reading(failed["source"], entries, chunk_analysis)
                 entries = get_divider_reconciled_rows(
@@ -1844,7 +1849,9 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                 return {"accepted": False, "report": {"passed": False, "findings": [{
                     "code": "unvouched_quote_split", "entry_number": 1,
                     "message": "The quote marks do not settle which text is speech."}]}}
-            rows = [{"type": e["type"], "text": e["text"]} for e in entries]
+            rows = [{"type": e["type"], "text": e["text"],
+                     **({"source_label": e["source_label"]} if pass_fallback and e.get("source_label") else {})}
+                    for e in entries]
             if bracket_paragraphs and not unmarked_skip:
                 rows, _ = get_bracket_role_rows(
                     failed["source"], rows, bracket_paragraphs, origin="marks" if pass_fallback else "paste")

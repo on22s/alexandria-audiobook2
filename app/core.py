@@ -1123,6 +1123,21 @@ def release_gpu_task_claim(task_name: str, claim_id=None, pending_only=False):
                 state.update(owner['prior_script_status'])
             state["running"] = False
             if task_name == 'audio' and owner is not None:
+                # Capture the outcome before a rejected reservation restores the
+                # previous task's status. Both batch routes release here, even
+                # when the HTTP request ends before the worker starts.
+                token = owner.get('batch_token')
+                if token is not None:
+                    results = state.setdefault('_batch_results', {})
+                    results.pop(token, None)
+                    result = state.get('status')
+                    if owner['phase'] == 'pending':
+                        result = 'cancelled' if owner.get('batch_start_blocked') else 'rejected'
+                    elif result not in ('done', 'cancelled', 'failed'):
+                        result = 'failed'
+                    results[token] = result
+                    if len(results) > 256:
+                        results.pop(next(iter(results)))
                 # A reservation that never published a terminal audio status
                 # (refused admission, synchronous sound render, crashed worker)
                 # must not leave status=running with no owner. Restore the

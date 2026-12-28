@@ -41,7 +41,7 @@
             updateNarratorPreviewFields();
             const book = currentBookFilename;
             const token = _voiceSaveSnapshot?.book_token;
-            const request = {};
+            const request = {bookToken: token};
             window._narratorStrategyRequest = request;
             const isCurrentBook = () => book === currentBookFilename && token === _voiceSaveSnapshot?.book_token;
             const isLatest = () => isCurrentBook() && window._narratorStrategyRequest === request;
@@ -73,11 +73,23 @@
                 if (isLatest()) { showToast(t('voice.narrator.saved', 'Narrator strategy saved.'), 'success'); }
             })();
             window._narratorStrategySave = saving;
-            try { await saving; }
-            catch (e) {
-                if (isLatest()) { showActionError(t('voice.narrator.failed', 'Narrator strategy failed'), e, t('voice.narrator.failed-recovery', 'Reload Voices to check the saved narrator strategy before changing it again.')); }
+            try {
+                await saving;
+                return;
+            } catch (e) {
+                if (!isLatest()) { return; }
+                showActionError(t('voice.narrator.failed', 'Narrator strategy failed'), e, t('voice.narrator.failed-recovery', 'Reload Voices to check the saved narrator strategy before changing it again.'));
             } finally {
                 if (window._narratorStrategySave === saving) { window._narratorStrategySave = null; }
+            }
+            // A refresh deferred the saved selection to this request. Read
+            // it after releasing the slot, without flushing unsaved edits.
+            if (request.refreshSkipped && isLatest() && !voiceSaveQueue.isDirty()) {
+                try {
+                    await refreshVoiceMetadata({refreshNarrator: true});
+                } catch (error) {
+                    console.debug('Could not refresh the saved narrator strategy', error);
+                }
             }
         };
 

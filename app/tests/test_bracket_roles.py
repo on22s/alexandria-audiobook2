@@ -2,8 +2,8 @@
 
 Every text here is synthetic (Rule 27). The default-parity golden,
 tests/fixtures/bracket_roles_default_golden.json, is
-`tests.bracket_roles_support.get_golden()` run on 8afe4e2c8, the commit before
-this feature, so a default run must stay byte-identical to it.
+`tests.bracket_roles_support.get_golden()` with the original rows from 8afe4e2c8
+and the Auto settings digest updated for the quote override (#4280).
 """
 import asyncio
 import contextlib
@@ -397,7 +397,7 @@ class DefaultParityTests(unittest.TestCase):
 
     def test_identity_gains_a_key_only_off_the_default(self):
         golden = json.loads(GOLDEN.read_text(encoding="utf-8"))["settings_sha256"]
-        self.assertEqual("ea440847c776a9ee59121deae35f82e7617957dffccdcd8437efa1afb4775705", golden)
+        self.assertEqual("3800498dfa6fe7345db5d2fca88b17fb6309442e4c5e610e422525c63f6d6fce", golden)
 
         def fingerprint(roles):
             return tp.three_pass_fingerprint(support.SOURCE, "m", support.CHUNK_SIZE, support.get_params(
@@ -407,7 +407,7 @@ class DefaultParityTests(unittest.TestCase):
             ("other", {"angle": "speech"}))}
         self.assertEqual(golden, prints["default"])
         # The version 1 choice is part of the saved checkpoint identity.
-        self.assertEqual("9f3205bdc02ddc43bbbacbc9e22e16aefabf1908c27684a073466aa9bbf79b86", prints["speech"])
+        self.assertEqual("7a3826ff965591af88a7f5b09e54c7cfb32e9ff32b0b50786dbb26334f31326e", prints["speech"])
         self.assertEqual(4, len(set(prints.values())), prints)
 
         def spec_params(roles):

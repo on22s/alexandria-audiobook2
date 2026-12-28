@@ -43,7 +43,7 @@ context.refreshDeliveryReview=async()=>{};
 context._startPolling=()=>polled++;
 context.loadChunks=async force=>{assert.strictEqual(force,true);refreshed++;badge.innerText='pending';};
 context.ensureEditorRenderSnapshot=async()=>[{id:1,text:'Pending',status:'pending'}];
-context.API.post=async()=>{throw Error('GPU busy');};
+context.API.post=async()=>{throw Object.assign(Error('GPU busy'), {status:400});};
 let completed=false;process.on('beforeExit',()=>assert(completed,'batch refusal assertions must finish'));
 for(const start of [context.renderAll,context.renderBatchFast]){
  await start();assert.strictEqual(badge.innerText,'pending');assert.strictEqual(polled,0);

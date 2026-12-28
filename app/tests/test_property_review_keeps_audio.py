@@ -257,6 +257,17 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
     # 5: the older name of a link.
     @example(get_example({"Al": {"alias": "Bob"}}))
     @example(get_example({"Al": {"alias": "Alice"}, "Carol": {"alias": "Al"}}))
+    @example(get_example({"Alice": {**RYAN, "alias_of": "Bob"}, "Bob": {"alias_of": "Alice"},
+                          "Dora": {"alias_of": "Al"}}))
+    @example(get_example({"Alice": {"alias_of": "Bob"}, "Al": SERENA,
+                          "Bob": {"alias_of": "Bob", "versions": {"solo": {**RYAN, "alias_of": ""}},
+                                  "version_timeline": [{"from_index": 0, "version_id": "solo"}]}}))
+    @example(get_example({"Alice": {"type": "ensemble", "members": ["Al"], "seed": 3}, "Dora": {"alias": "Al"}}))
+    @example(get_example({"Alice": {"type": "ensemble", "members": ["Al", "Ally"], "seed": 3},
+                          "Ally": {}, "Bob": {"alias": "Al"}}))
+    @example(get_example({"Al": {**RYAN, "versions": {"old": SERENA},
+                                 "version_timeline": [{"from_index": 1, "version_id": "old"}]},
+                          "Alice": SERENA, "Carol": {"alias_of": "Al"}}))
     # Nobody chose a voice for Alice. A note on her card is no voice.
     @example(get_example({"Alice": dict(UNSET), "Al": dict(CLONE)}))
     @example(get_example({"Alice": {"description": "A note."}, "Al": dict(CLONE)}))
@@ -314,14 +325,22 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
             through_group = any((cards.get(item) or {}).get("type") == "ensemble" and in_join & get_reached_names(cards, item)
                                 for item in get_reached_names(cards, name))
             # A link to a joined name that has no card leads nowhere, before and after.
-            link = next((item for item in get_link_path(cards, name)[1:] if item in cards.keys() & joined.keys() | set(joined.values())), None)
+            path = get_link_path(cards, name)
+            link = next((item for item in path[1:] if item in cards.keys() & joined.keys() | set(joined.values())), None)
             if through_group:
                 continue
             if link is not None and name not in in_join:
-                self.assertEqual(new_voices[joined.get(link, link)], new, f"{name} does not follow the link to {link}")
-            elif cards.get(name, {}) not in NEVER_SET or name not in in_join:
+                target = joined.get(link, link)
+                if link in joined and link in cards.get(target, {}).get("members", ()):
+                    # Redirecting the member to its own group would create a loop.
+                    self.assertEqual(cards[link], new_cards.get(link))
+                    self.assertEqual(old, new)
+                else:
+                    self.assertEqual(new_voices[target], new, f"{name} does not follow the link to {link}")
+            elif not sources or (cards.get(name, {}) not in NEVER_SET and (old != REFUSED or len(path) == len(set(path)))):
                 self.assertEqual(old, new, f"{name} speaks with another voice")
-            elif sources:
+            else:
+                # A loop cannot supply a chosen voice. A working source can repair it.
                 # The first joined card that somebody chose, that can speak and that does not lead back to this character.
                 chosen = [old_voices[source] for source in sources if cards[source] not in NEVER_SET and old_voices[source] != REFUSED
                           and not in_join & (get_reached_names(cards, source) - {source})]

@@ -4,9 +4,10 @@
 // argv: app-core.js. stdin: {voices, models, steps: [{card: {input class: value}}], switched}.
 // stdout: one save for each step. Edits stay on the page for the steps after them.
 // switched: every card is set to another type of voice and back before the first save.
+// refresh: exercise the asynchronous loader and save queue against a test server instead.
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const source = fs.readFileSync(process.argv[2], 'utf8');
-const {voices, models, steps, switched} = JSON.parse(fs.readFileSync(0, 'utf8'));
+const {voices, models, steps, switched, refresh} = JSON.parse(fs.readFileSync(0, 'utf8'));
 const cards = [];
 const context = {console, document: {querySelectorAll: () => cards, getElementById: () => null},
     localStorage: {getItem: () => null, setItem() {}, removeItem() {}},
@@ -46,30 +47,45 @@ function getFields(html) {
         if (type === 'number' && !/^-?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(value)) {
             value = '';  // a browser empties a number box that doesn't hold a plain number
         }
+        let optionValues;
         if (tag === 'select') {
             const options = [...body.matchAll(new RegExp(`<option\\b${TAG}`, 'g'))].map(match => match[1]);
+            optionValues = options.map(option => ({value: getAttribute(option, 'value')}));
             const chosen = options.findLast(option => hasAttribute(option, 'selected'))
                 ?? options.find(option => !hasAttribute(option, 'disabled'));
             value = chosen === undefined ? '' : getAttribute(chosen, 'value');
         } else if (tag === 'textarea') {
             value = decode(body).replace(/\r\n?/g, '\n').replace(/^\n/, '');
         }
-        return {type, value, checked: hasAttribute(attributes, 'checked'),
+        return {type, value, dataset: {}, options: optionValues,
+            disabled: hasAttribute(attributes, 'disabled'), checked: hasAttribute(attributes, 'checked'),
             classes: getAttribute(attributes, 'class').split(/\s+/)};
     });
 }
 
-const markup = context.getStateVoiceCardsMarkup(voices, 'b'.repeat(64));
-for (const html of markup.split(/(?=<div class="card voice-card)/).slice(1)) {
-    const opening = html.slice(0, html.indexOf('>'));
-    const dataset = {voice: getAttribute(opening, 'data-voice'), version: getAttribute(opening, 'data-version')};
-    const fields = getFields(html);
-    const find = selector => {
-        const [name, checked] = selector.slice(1).split(':');
-        return fields.filter(field => field.classes.includes(name) && (!checked || field.checked));
-    };
-    cards.push({dataset, querySelector: selector => find(selector)[0] ?? null, querySelectorAll: find});
+function renderCards(markup) {
+    cards.length = 0;
+    for (const html of markup.split(/(?=<div class="card voice-card)/).slice(1)) {
+        const opening = html.slice(0, html.indexOf('>'));
+        const dataset = {voice: getAttribute(opening, 'data-voice'), version: getAttribute(opening, 'data-version')};
+        const fields = getFields(html);
+        for (const [index, field] of fields.entries()) {
+            field.replaceWith = replacement => { fields[index] = replacement; };
+        }
+        const find = selector => {
+            const [name, checked] = selector.slice(1).split(':');
+            return fields.filter(field => field.classes.includes(name) && (!checked || field.checked));
+        };
+        cards.push({dataset, querySelector: selector => find(selector)[0] ?? null, querySelectorAll: find});
+    }
 }
+if (refresh) {
+    require('./voice_refresh_save.cjs')(context, source, cards, renderCards, refresh)
+        .then(result => process.stdout.write(JSON.stringify(result)))
+        .catch(error => { console.error(error); process.exitCode = 1; });
+    return;
+}
+renderCards(context.getStateVoiceCardsMarkup(voices, 'b'.repeat(64)));
 function edit(card, name, value) {
     const inputs = card.querySelectorAll('.' + name);
     if (!inputs.length) { throw new Error(`no such input: ${name}`); }
