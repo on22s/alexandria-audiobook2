@@ -231,6 +231,16 @@ def get_compact_entries(rows, units, analyze, *, params=None):
     return {"entries": entries_from_labels(units, types, analyze), "unresolved": []}
 
 
+def get_compact_gate_analysis(analysis, params):
+    """-> the quote analysis that the Step 1 gate reads a compact reply with, or None.
+
+    The worker and checkpoint recovery both ask here (Rule 15), so a compact
+    reply that the worker saved can resume. `params` can be a mapping."""
+    from three_pass_generate import get_segment_auto_quote_policy
+    return analysis if (get_segment_auto_quote_policy(params) or analysis.get("html_lines")
+                        or analysis.get("initial_depth") or analysis.get("unverified_carried_ranges")) else None
+
+
 def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, *, quote_analysis=None):
     """One compact attempt over a chunk the quote parser did not settle.
 
@@ -266,12 +276,11 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, 
             return {"regions": []}
         return analyze_outer_quote_regions(unit)
 
-    use_analysis = (TPG.get_segment_auto_quote_policy(params) or quote_analysis.get("html_lines")
-                    or quote_analysis.get("initial_depth") or quote_analysis.get("unverified_carried_ranges"))
+    gate_analysis = get_compact_gate_analysis(quote_analysis, params)
     return call_llm_for_entries(
         client, model_name, sys_prompt, TPG.get_segment_user_prompt(user_prompt, quote_analysis), bounded,
         log_name="llm_responses.log", label="SEGMENT_COMPACT", max_retries=0,
         transform_entries=lambda rows: get_compact_entries(rows, units, analyze_unit, params=params),
         validate_entries=lambda entries: TPG.validate_segment_for_params(
-            chunk, entries, params, quote_analysis=quote_analysis if use_analysis else None),
+            chunk, entries, params, quote_analysis=gate_analysis),
         attempt_observer=observe, segment_piece=(0, len(chunk))) or []
