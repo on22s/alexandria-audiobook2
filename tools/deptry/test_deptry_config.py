@@ -45,7 +45,7 @@ MODULES = {
     'experiments/probe.py': 'import scipy\nimport aa2_synthetic_experiment_missing\n',
 }
 CLEAN_REQUIREMENTS = {
-    'requirements.txt': 'requests==2.34.2\n',
+    'requirements.txt': 'requests==2.34.2\npyahocorasick==2.3.1\n',
     'requirements-qwen.txt': 'aa2_synthetic_qwen_package==1.0\n',
     'requirements-experiments.txt': 'scipy==1.15.3\n',
     'requirements-test.txt': 'aa2_synthetic_dev_package==1.0\n',
@@ -55,6 +55,7 @@ REQUIREMENTS = {**CLEAN_REQUIREMENTS,
                 'requirements.txt': 'requests==2.34.2\naa2_synthetic_unused_package==1.0\n'}
 CLEAN_MODULES = {
     'declared_user.py': 'import requests\n',
+    'casting_user.py': 'def scan():\n    import ahocorasick\n',
     'qwen_user.py': 'import aa2_synthetic_qwen_package\n',
     'experiments/probe.py': 'import scipy\n',
 }

@@ -4263,6 +4263,9 @@
   , "test_casting_tags": [
     "tests.test_casting_tags.CastingTagTests.test_age_rules_keep_order_and_allow_several"
     , "tests.test_casting_tags.CastingTagTests.test_gender_rules_and_their_traps"
+    , "tests.test_casting_tags.CastingTagTests.test_lazy_startup_and_cached_fallback_without_ahocorasick"
+    , "tests.test_casting_tags.CastingTagTests.test_matches_the_original_regexes"
+    , "tests.test_casting_tags.CastingTagTests.test_overlaps_repeats_and_terms_in_both_vocabularies"
     , "tests.test_casting_tags.CastingTagTests.test_real_shaped_persona_description"
     , "tests.test_casting_tags.CastingTagTests.test_tone_and_texture_match_whole_terms_including_hyphenated_ones"
     , "tests.test_casting_tags.CastingTagTests.test_vocabularies_match_the_concept_sizes"
