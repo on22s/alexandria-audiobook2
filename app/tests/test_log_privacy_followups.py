@@ -42,6 +42,7 @@ import julie_config_secrets
 import julie_config_validation
 import julie_gpu_stats
 import julie_llm_diagnostics
+from tests.lmstudio_settings_family import LMSTUDIO_SETTINGS_FAMILY
 from tests.refactor_patch_helpers import patch_family
 from tests import test_private_task_logs
 from validation_reporting import get_text_fingerprint
@@ -611,11 +612,11 @@ class DiagnosticLogs(unittest.TestCase):
                 (True, None, OSError(MESSAGE), 'ssh_error:OSError')]:
             with self.subTest(expected=expected), redirect_stdout(io.StringIO()) as out, \
                  patch.object(settings, 'get_current_status', return_value=status), \
-                 patch.object(settings, 'find_lms_binary', return_value=binary), \
-                 patch.object(settings, 'get_lmstudio_status', return_value=status), \
-                 patch.object(settings, 'get_safe_local_settings', return_value=settings.DEFAULT_SETTINGS), \
-                 patch.object(settings, 'ensure_remote_server_running', return_value=(result is not None, MESSAGE)), \
-                 patch.object(settings, '_ssh_run', side_effect=[result]), \
+                 patch_family(LMSTUDIO_SETTINGS_FAMILY, 'find_lms_binary', return_value=binary), \
+                 patch_family(LMSTUDIO_SETTINGS_FAMILY, 'get_lmstudio_status', return_value=status), \
+                 patch_family(LMSTUDIO_SETTINGS_FAMILY, 'get_safe_local_settings', return_value=settings.DEFAULT_SETTINGS), \
+                 patch_family(LMSTUDIO_SETTINGS_FAMILY, 'ensure_remote_server_running', return_value=(result is not None, MESSAGE)), \
+                 patch_family(LMSTUDIO_SETTINGS_FAMILY, '_ssh_run', side_effect=[result]), \
                  patch.object(settings.subprocess, 'run', side_effect=[failure, result]):
                 if remote:
                     with tempfile.TemporaryDirectory() as tmp:

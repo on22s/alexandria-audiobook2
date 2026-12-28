@@ -19,6 +19,8 @@ from openai import OpenAI
 import benchmark_runner as runner
 import llm_benchmark_worker as worker
 import llm_provider
+from tests.llm_provider_family import LLM_PROVIDER_FAMILY
+from tests.refactor_patch_helpers import patch_family
 
 for env, name in [('WORKER_SOURCE', 'worker'), ('RUNNER_SOURCE', 'runner')]:
     if os.environ.get(env):
@@ -71,7 +73,7 @@ class BenchmarkProfileTransportTests(unittest.TestCase):
                      patch.object(llm_provider, 'OpenAI', construct), \
                      patch.object(worker, 'OpenAI', construct, create=True), \
                      patch.object(worker.benchmark_runner, function, run_case), \
-                     patch.object(llm_provider, 'time') as provider_clock:
+                     patch_family(LLM_PROVIDER_FAMILY, 'time') as provider_clock:
                     self.assertIs(time.sleep, shared_sleep)
                     self.assertIs(time.monotonic, shared_monotonic)
                     provider_clock.monotonic.return_value = 10

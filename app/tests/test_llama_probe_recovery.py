@@ -8,6 +8,8 @@ from unittest.mock import patch
 import urllib.error
 
 import lmstudio_settings as settings
+from tests.lmstudio_settings_family import LMSTUDIO_SETTINGS_FAMILY
+from tests.refactor_patch_helpers import patch_family
 from tests.test_llama_cpp_status import PROPS, fake_props
 
 
@@ -64,10 +66,10 @@ class LlamaProbeRecoveryTests(unittest.TestCase):
         for error in (TimeoutError('timeout'), OSError('connection refused'),
                       urllib.error.URLError('disconnected')):
             with self.subTest(error=error):
-                with patch.object(settings, 'open_no_redirect', side_effect=error):
+                with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'open_no_redirect', side_effect=error):
                     self.assertIsNone(settings.get_llama_cpp_status('http://fixture/v1', 'qwen3-14b'))
                 self.assertFalse(any(key[0] == 'http://fixture' for key in settings._props_miss))
-                with patch.object(settings, 'open_no_redirect', fake_props(PROPS)):
+                with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'open_no_redirect', fake_props(PROPS)):
                     self.assertTrue(settings.get_llama_cpp_status('http://fixture/v1', 'qwen3-14b')['loaded'])
 
     def test_native_unsupported_routes_keep_existing_cache_and_expiry(self):

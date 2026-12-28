@@ -24,8 +24,6 @@
   "app/export_staging_nested.py: 'export_staging.MARKER' imported but unused": 1,
   "app/export_staging_retirement.py: 'export_staging_records.decode_record' imported but unused": 1,
   "app/export_staging_retirement.py: local variable 'marker' is assigned to but never used": 1,
-  "app/llm_provider.py: 'manual_llm_context.ManualRequestCancelled' imported but unused": 1,
-  "app/llm_provider.py: 'manual_llm_context.apply_manual_cancellation' imported but unused": 1,
   "app/norn_epub_xml_safety.py: 'utils' imported but unused": 1,
   "app/profiling_benchmark.py: 'json' imported but unused": 1,
   "app/prompt_loader.py: 'os' imported but unused": 1,

@@ -1,8 +1,9 @@
 """Only the local ss listener field can prove a wildcard binding."""
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
 import lmstudio_settings as settings
+from tests.lmstudio_settings_family import LMSTUDIO_SETTINGS_FAMILY
+from tests.refactor_patch_helpers import patch_family
 
 
 class RemoteListenerShapeTests(unittest.TestCase):
@@ -12,7 +13,7 @@ class RemoteListenerShapeTests(unittest.TestCase):
                 with self.subTest(address=address,prefix=prefix):
                     output='Decorative SSH banner\nState Recv-Q Send-Q Local Peer\n'+prefix+f'LISTEN 0 511 {address} *:*\n'
                     result=SimpleNamespace(returncode=0,stdout=output,stderr='')
-                    with patch.object(settings,'_ssh_run',return_value=result) as ssh:
+                    with patch_family(LMSTUDIO_SETTINGS_FAMILY,'_ssh_run',return_value=result) as ssh:
                         ok,message=settings.ensure_remote_server_running('fixture',1234)
                     self.assertTrue(ok)
                     self.assertIn('already bound',message)
@@ -26,9 +27,9 @@ class RemoteListenerShapeTests(unittest.TestCase):
                'banner says server at 0.0.0.0:1234 ',
                'LISTEN 0 511 192.0.2.1:1234 *:*')
         for output in cases:
-            with self.subTest(output=output),patch.object(settings,'_ssh_run',return_value=SimpleNamespace(returncode=0,stdout=output,stderr='')):
+            with self.subTest(output=output),patch_family(LMSTUDIO_SETTINGS_FAMILY,'_ssh_run',return_value=SimpleNamespace(returncode=0,stdout=output,stderr='')):
                 self.assertFalse(settings._remote_server_bound('fixture',1234))
 
     def test_failed_probe_is_unknown(self):
-        with patch.object(settings,'_ssh_run',return_value=SimpleNamespace(returncode=1,stdout='LISTEN 0 511 *:1234 *:*',stderr='fixture failure')):
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY,'_ssh_run',return_value=SimpleNamespace(returncode=1,stdout='LISTEN 0 511 *:1234 *:*',stderr='fixture failure')):
             self.assertIsNone(settings._remote_server_bound('fixture',1234))

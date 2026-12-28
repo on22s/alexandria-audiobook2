@@ -5,13 +5,15 @@ import unittest
 from unittest.mock import patch
 
 import lmstudio_settings as settings
+from tests.lmstudio_settings_family import LMSTUDIO_SETTINGS_FAMILY
+from tests.refactor_patch_helpers import patch_family
 
 
 class ManagementBindingTests(unittest.TestCase):
     def test_custom_proxy_command_cannot_claim_direct_host_ownership(self):
         config = subprocess.CompletedProcess([], 0, 'hostname api.example\nproxycommand ssh other-host\n', '')
         with patch.object(settings.subprocess, 'run', return_value=config), \
-             patch.object(settings, '_ssh_run') as ssh:
+             patch_family(LMSTUDIO_SETTINGS_FAMILY, '_ssh_run') as ssh:
             self.assertFalse(settings.get_lmstudio_management_binding('http://api.example:5558/v1', 'alias')[0])
             ssh.assert_not_called()
 
@@ -22,7 +24,7 @@ class ManagementBindingTests(unittest.TestCase):
         with patch.object(settings, 'get_llama_cpp_status', return_value=None), \
              patch.object(settings, 'get_lmstudio_endpoint_status', return_value={'runtime': 'lmstudio'}) as native, \
              patch.object(settings.subprocess, 'run', return_value=config), \
-             patch.object(settings, '_ssh_run', return_value=self.result({'running': True, 'port': 5558})), \
+             patch_family(LMSTUDIO_SETTINGS_FAMILY, '_ssh_run', return_value=self.result({'running': True, 'port': 5558})), \
              patch.object(settings, 'get_remote_lmstudio_status', side_effect=[before, after]), \
              patch.object(settings, 'apply_remote_lmstudio_settings', return_value=(True, 'fixture reload')) as apply:
             _, status, _ = settings.ensure_ideal_settings('remote', 'http://api.example:5558/v1',
@@ -47,7 +49,7 @@ class ManagementBindingTests(unittest.TestCase):
         return subprocess.CompletedProcess([], code, json.dumps(document), '')
 
     def test_local_direct_matching_port_is_verified_without_mutation(self):
-        with patch.object(settings, 'find_lms_binary', return_value='/fixture/lms'), \
+        with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'find_lms_binary', return_value='/fixture/lms'), \
              patch.object(settings.subprocess, 'run', return_value=self.result(
                  {'running': True, 'port': 5558})) as run:
             verified, port, _ = settings.get_lmstudio_management_binding('http://localhost:5558/v1')
@@ -59,7 +61,7 @@ class ManagementBindingTests(unittest.TestCase):
         for text in (json.dumps({'running': True, 'port': 5558}, indent=2),
                      'decorative banner\n' + json.dumps({'running': True, 'port': 5558})):
             with self.subTest(text=text), \
-                 patch.object(settings, 'find_lms_binary', return_value='/fixture/lms'), \
+                 patch_family(LMSTUDIO_SETTINGS_FAMILY, 'find_lms_binary', return_value='/fixture/lms'), \
                  patch.object(settings.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, text, '')):
                 self.assertTrue(settings.get_lmstudio_management_binding('http://localhost:5558/v1')[0])
 
@@ -67,14 +69,14 @@ class ManagementBindingTests(unittest.TestCase):
         for document in ({'running': True, 'port': 8090}, {'running': False, 'port': 5558},
                          {'running': True, 'port': True}, {}, {'running': 'true', 'port': 5558}):
             with self.subTest(document=document), \
-                 patch.object(settings, 'find_lms_binary', return_value='/fixture/lms'), \
+                 patch_family(LMSTUDIO_SETTINGS_FAMILY, 'find_lms_binary', return_value='/fixture/lms'), \
                  patch.object(settings.subprocess, 'run', return_value=self.result(document)):
                 self.assertFalse(settings.get_lmstudio_management_binding('http://localhost:5558/v1')[0])
 
     def test_stale_remote_host_is_rejected_before_any_ssh_request(self):
         config = subprocess.CompletedProcess([], 0, 'hostname unrelated.example\n', '')
         with patch.object(settings.subprocess, 'run', return_value=config), \
-             patch.object(settings, '_ssh_run') as ssh:
+             patch_family(LMSTUDIO_SETTINGS_FAMILY, '_ssh_run') as ssh:
             verified, _, reason = settings.get_lmstudio_management_binding('http://api.example:5558/v1', 'stale-alias')
         self.assertFalse(verified)
         self.assertIn('does not match', reason)
@@ -83,7 +85,7 @@ class ManagementBindingTests(unittest.TestCase):
     def test_direct_remote_host_and_nondefault_port_are_verified(self):
         config = subprocess.CompletedProcess([], 0, 'hostname api.example\n', '')
         with patch.object(settings.subprocess, 'run', return_value=config), \
-             patch.object(settings, '_ssh_run', return_value=self.result({'running': True, 'port': 5558})) as ssh:
+             patch_family(LMSTUDIO_SETTINGS_FAMILY, '_ssh_run', return_value=self.result({'running': True, 'port': 5558})) as ssh:
             verified, port, _ = settings.get_lmstudio_management_binding('http://api.example:5558/v1', 'matching-alias')
         self.assertTrue(verified)
         self.assertEqual(5558, port)
@@ -93,7 +95,7 @@ class ManagementBindingTests(unittest.TestCase):
         for url, alias in (('http://localhost:5558/v1', 'remote-alias'),
                            ('https://api.example/proxy/v1', 'remote-alias')):
             with self.subTest(url=url), patch.object(settings.subprocess, 'run') as run, \
-                 patch.object(settings, '_ssh_run') as ssh:
+                 patch_family(LMSTUDIO_SETTINGS_FAMILY, '_ssh_run') as ssh:
                 self.assertFalse(settings.get_lmstudio_management_binding(url, alias)[0])
                 run.assert_not_called(); ssh.assert_not_called()
 

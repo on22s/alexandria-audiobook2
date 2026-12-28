@@ -13,6 +13,8 @@ from llm_provider import (ConfiguredOpenAI, MissingAPIKeyError, get_profile_time
                           merge_provider_extra_body, classify_llm_error, get_retry_delay,
                           is_failover_eligible, is_official_openai_endpoint, resolve_api_key,
                           resolve_client_api_key)
+from tests.llm_provider_family import LLM_PROVIDER_FAMILY
+from tests.refactor_patch_helpers import patch_family
 
 
 def iter_ambiguous_effort_errors():
@@ -50,7 +52,7 @@ class ServerErrorRetryTests(unittest.TestCase):
                     if closed:
                         response.close()
                     with patch.object(response, "read", wraps=response.read) as read, \
-                            patch.object(llm_provider, "get_reasoning_effort_error",
+                            patch_family(LLM_PROVIDER_FAMILY, "get_reasoning_effort_error",
                                          wraps=llm_provider.get_reasoning_effort_error) as parse:
                         self.assert_sdk_decides(response, retry)
                         read.assert_not_called()
@@ -131,8 +133,8 @@ class ServerErrorRetryTests(unittest.TestCase):
                         self.assertIs(self.client._should_retry(response), False)
                         sdk.assert_not_called()
         for status in (429, 502):
-            with self.subTest(status=status), patch.object(
-                    llm_provider, "get_reasoning_effort_error", wraps=llm_provider.get_reasoning_effort_error) as check:
+            with self.subTest(status=status), patch_family(
+                    LLM_PROVIDER_FAMILY, "get_reasoning_effort_error", wraps=llm_provider.get_reasoning_effort_error) as check:
                 self.assert_sdk_decides(httpx2.Response(status, text="reasoning_effort high is not supported"))
                 check.assert_not_called()
 

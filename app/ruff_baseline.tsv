@@ -30,6 +30,8 @@ alexandria_preparer_rocm_compatible.py	BLE001	aa853fe32f7c5bd5	main - Best-effor
 alexandria_preparer_rocm_compatible.py	BLE001	69f23f928885427b 52ced1c712b95f63 87c73eac739b4bf7	main - Boundary reports failure or records an unavailable result.
 alexandria_preparer_rocm_compatible.py	BLE001	9db21293b1927180	validate_inputs - Boundary reports failure or records an unavailable result.
 alexandria_preparer_rocm_compatible.py	S110	7c4a99582b096ae4	main - Best-effort cleanup preserves the primary outcome.
+app/almanfi_failover.py	BLE001	18f0df707e15df91	close - Boundary reports failure or records an unavailable result.
+app/almanfi_failover.py	BLE001	bcf2e4dffbb85b9e	ensure_active_runtime_profile - Profile status includes the runtime error.
 app/ariel_editor_views.py	B905	9a2dfb41330830e6	Preserve zip truncation until input lengths are checked.
 app/ariel_editor_views.py	BLE001	0b8e788f21496b6c	get_chunk_audio_durations - Unreadable audio increments a counter.
 app/attribution_adapter.py	B904	e7c9fca851464d6c 3591c5a482033771	Preserve exception chains and existing error reporting.
@@ -386,10 +388,6 @@ app/julie_gpu_stats.py	BLE001	ee00e38f50b79b9b f79b3e70be3120ff 05a487269a9275d2
 app/julie_llm_diagnostics.py	BLE001	b93a7f55f90c8012 5f06b8d3cb100bfd	_run_llm_test - Boundary reports failure or records an unavailable result.
 app/linia_token_windows.py	B905	a648a9ba0578462f 8f253d190870602f	Preserve zip truncation until input lengths are checked.
 app/llm_bench.py	BLE001	bb85a7ea273a6f65	measure_throughput - Boundary reports failure or records an unavailable result.
-app/llm_provider.py	BLE001	18f0df707e15df91	close - Boundary reports failure or records an unavailable result.
-app/llm_provider.py	BLE001	bcf2e4dffbb85b9e	ensure_active_runtime_profile - Profile status includes the runtime error.
-app/lmstudio_settings.py	B905	9a4d71f18ebae5e6	Preserve zip truncation until input lengths are checked.
-app/lmstudio_settings.py	BLE001	7517bf316ecf5304	get_llama_cpp_status - Lookup returns unavailable. Preserve caller policy.
 app/local_unit_shards.py	B905	14d1c2970fada446 14d1c2970fada446	Preserve zip truncation until input lengths are checked.
 app/local_unit_shards.py	BLE001	8d0573c99b8d7c50 0372098000a1b0ae 39b06ba95bcf599e 0dc3eeb51d000144	run_local_unit_tests - Boundary reports failure or records an unavailable result.
 app/lora_evidence.py	BLE001	4c12f35b2130f7df	get_engine_lora_serving_identity - Lookup returns unavailable. Preserve caller policy.
@@ -541,6 +539,8 @@ app/subprocess_ownership.py	S110	ebb4a5ceebb7356e	start_owned_subprocess - Best-
 app/sylphiette_annotate_steps.py	B905	6f4bf9ebdfb65fb4 d1fa7da20cd4324f ca358e2538cfc1eb b534f6b3d97382be	Preserve zip truncation until input lengths are checked.
 app/sylphiette_segment_step.py	B905	7659de90ff59ecc1	Preserve zip truncation until input lengths are checked.
 app/sylphiette_three_pass_checkpoint.py	B009	8f8a2cd55e5383e7	Preserve dynamic attribute access.
+app/sylvaril_benchmark_identity.py	B905	9a4d71f18ebae5e6	Preserve zip truncation until input lengths are checked.
+app/sylvaril_llama_props.py	BLE001	7517bf316ecf5304	get_llama_cpp_status - Lookup returns unavailable. Preserve caller policy.
 app/synthesis_audio.py	B007	4cd3b370ac75709c ccf0db14b06576ae	Retain the existing loop unpacking.
 app/synthesis_audio.py	B905	a37df19dbb748ebc	Preserve zip truncation until input lengths are checked.
 app/synthesis_recovery.py	BLE001	0989f1cc1be6b89d	retire_committed_synthesis_recovery - Boundary reports failure or records an unavailable result.

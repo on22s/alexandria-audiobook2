@@ -9,6 +9,8 @@ import unittest
 from unittest.mock import patch
 
 import lmstudio_settings as settings
+from tests.lmstudio_settings_family import LMSTUDIO_SETTINGS_FAMILY
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import run_bash_fixture, write_bash_fixture
 from script_preflight import replacement_repair_hint
 
@@ -51,7 +53,7 @@ class CommandBoundaryTests(unittest.TestCase):
 
     def test_invalid_ports_reject_before_transport(self):
         for port in ('1234; touch injected','$(touch injected)','-1','0','65536','1.5',True,1.5,None,{},'１２３４','9'*5000):
-            with self.subTest(port=port), patch.object(settings,'_ssh_run') as transport:
+            with self.subTest(port=port), patch_family(LMSTUDIO_SETTINGS_FAMILY,'_ssh_run') as transport:
                 ok,message=settings.ensure_remote_server_running('fixture',port)
                 self.assertFalse(ok)
                 self.assertIn('port',message.lower())
@@ -59,7 +61,7 @@ class CommandBoundaryTests(unittest.TestCase):
 
     def test_decimal_ports_form_exact_safe_start_command(self):
         for port in (1,65535,1234,'1234',' 1234 ','0'*5000+'1234'):
-            with self.subTest(port=port),patch.object(settings,'_remote_server_bound',return_value=False),patch.object(settings,'_ssh_run',return_value=subprocess.CompletedProcess([],0,'','')) as run:
+            with self.subTest(port=port),patch_family(LMSTUDIO_SETTINGS_FAMILY,'_remote_server_bound',return_value=False),patch_family(LMSTUDIO_SETTINGS_FAMILY,'_ssh_run',return_value=subprocess.CompletedProcess([],0,'','')) as run:
                 ok,_=settings.ensure_remote_server_running('fixture',port)
                 self.assertTrue(ok)
                 self.assertEqual(['lms','server','start','--port',str(int(port.strip().lstrip('0') or '0') if isinstance(port,str) else port),'--bind','0.0.0.0'],shlex.split(run.call_args.args[1]))

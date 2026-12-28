@@ -5,9 +5,10 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
 
 import lmstudio_settings as settings
+from tests.lmstudio_settings_family import LMSTUDIO_SETTINGS_FAMILY
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import FramedHttpFixtureHandler, write_python_cli_fixture
 
 
@@ -45,8 +46,8 @@ class NativeReloadTests(unittest.TestCase):
                     + 'elif args[0]=="ps":print(json.dumps([{"identifier":"alias","modelKey":"model-key",'
                     + '"contextLength":8192,"parallel":1}] if state.exists() else []))\n'
                     + 'elif args[0]=="load":state.write_text("loaded by CPU fixture")\n')
-                with patch.object(settings, 'find_lms_binary', return_value=str(cli)), \
-                     patch.object(settings, 'get_local_vram_bytes', return_value=None):
+                with patch_family(LMSTUDIO_SETTINGS_FAMILY, 'find_lms_binary', return_value=str(cli)), \
+                     patch_family(LMSTUDIO_SETTINGS_FAMILY, 'get_local_vram_bytes', return_value=None):
                     _, status, message = settings.ensure_ideal_settings('local',
                         'http://127.0.0.1:%d/v1' % server.server_port,
                         'alias', api_key='fixture-token')
