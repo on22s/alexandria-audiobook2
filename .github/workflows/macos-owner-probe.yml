@@ -27,21 +27,26 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.14'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          require-checksums: true
+          enable-cache: false
       - name: Measure ordinary-user native ownership prerequisites
         run: python tools/diagnostics/macos_369_native_probe.py > macos-owner-probe.log 2>&1
       - name: Verify production macOS subprocess owner
         run: python tools/diagnostics/macos_369_owner_checks.py > macos-owner-checks.log 2>&1
       - name: Install CPU caller dependencies
-        run: python -m pip install -c app/constraints-fastapi.txt 'fastapi==0.168.4' 'starlette==1.11.2' 'pydantic==2.14.4' 'aiofiles==24.1.0' 'numpy==2.3.5' 'soundfile==0.14.0'
+        run: uv pip install --system -c app/constraints-fastapi.txt 'fastapi==0.168.4' 'starlette==1.11.2' 'pydantic==2.14.4' 'aiofiles==24.1.0' 'numpy==2.3.5' 'soundfile==0.14.0'
       - name: Verify actual app and benchmark ownership callers
         run: python tools/diagnostics/macos_369_callers_checks.py > macos-caller-checks.log 2>&1
       - name: Retain actual probe measurements and errors
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: macos-owner-prerequisites
           path: |

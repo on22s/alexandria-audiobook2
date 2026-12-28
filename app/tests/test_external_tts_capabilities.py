@@ -484,7 +484,7 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
                                  model_size, max_chunk_chars, chunk_gap, seed):
             raise AssertionError("schema generation must not call the handler")
 
-        with gr.Blocks(analytics_enabled=False) as demo:
+        with patch.dict(os.environ), gr.Blocks(analytics_enabled=False) as demo:
             text, language, speaker, instruct, ref_text = [gr.Textbox() for _ in range(5)]
             model = gr.Dropdown(["1.7B"], value="1.7B")
             seed = gr.Number(value=-1, precision=0)
@@ -715,7 +715,7 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
         def generated(name, component):
             def handler(description, sample_text, value=None):
                 raise AssertionError("schema generation must not call the handler")
-            with gr.Blocks(analytics_enabled=False) as demo:
+            with patch.dict(os.environ), gr.Blocks(analytics_enabled=False) as demo:
                 gr.Button("Preview").click(handler, [gr.Textbox(), gr.Textbox(), component()], gr.File(),
                                            api_name="voice_design")
             entries = demo.get_api_info()["named_endpoints"]["/voice_design"]["parameters"]
@@ -743,7 +743,7 @@ class ExternalDesignCapabilityTests(unittest.TestCase):
         # A required generated Dropdown with no value is still refused.
         def required(description, sample_text, instruct):
             raise AssertionError("schema generation must not call the handler")
-        with gr.Blocks(analytics_enabled=False) as demo:
+        with patch.dict(os.environ), gr.Blocks(analytics_enabled=False) as demo:
             gr.Button("Preview").click(required, [gr.Textbox(), gr.Textbox(), gr.Dropdown(["neutral", "warm"], value=None)],
                                        gr.File(), api_name="voice_design")
         entries = demo.get_api_info()["named_endpoints"]["/voice_design"]["parameters"]
@@ -1084,7 +1084,7 @@ class Round5MainParityTests(unittest.TestCase):
                  "max_chunk_chars, chunk_gap, seed, %s=None):\n    raise AssertionError('not called')\n" % extra_name,
                  namespace)
             generate_voice_clone = namespace["generate_voice_clone"]
-            with gr.Blocks(analytics_enabled=False) as demo:
+            with patch.dict(os.environ), gr.Blocks(analytics_enabled=False) as demo:
                 reference = gr.Audio(type="filepath")
                 ref_text, text, language = [gr.Textbox() for _ in range(3)]
                 gr.Button("Clone").click(generate_voice_clone, [
@@ -1166,7 +1166,7 @@ class Round5MainParityTests(unittest.TestCase):
             return None
 
         def build_blocks(handler, extra_factories):
-            with gr.Blocks(analytics_enabled=False) as demo:
+            with patch.dict(os.environ), gr.Blocks(analytics_enabled=False) as demo:
                 inputs = [
                     gr.File(), gr.Textbox(), gr.Textbox(), gr.Textbox(), gr.Checkbox(),
                     gr.Textbox(), gr.Number(), gr.Number(), gr.Number(),

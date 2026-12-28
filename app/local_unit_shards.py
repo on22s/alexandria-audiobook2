@@ -17,12 +17,12 @@ import time
 from types import SimpleNamespace
 import uuid
 
-from check_shard_reports import get_shard_report_errors
+from check_shard_reports import get_report_seconds, get_shard_report_errors
 from diagnostics import get_redacted_credentials
 from skip_registry import get_shard_verdict
 from subprocess_ownership import (get_owned_exit_result, run_owned_capture,
                                  start_owned_subprocess, stop_owned_subprocess)
-from unit_test_sharding import get_module_durations, get_test_shards
+from unit_test_sharding import get_module_durations, get_test_module_key, get_test_shards, get_worker_shards
 from utils import atomic_json_write, file_lock
 
 
@@ -655,7 +655,7 @@ def cleanup_stale_runs(repo):
 
 
 def aggregate_unit_reports(reports, expected_ids, shard_count, *, platform=None,
-                          registered_sites=None):
+                          registered_sites=None, ci=False):
     """Aggregate shard reports; `platform` defaults to this host's `sys.platform`.
 
     The pass rule for each shard is `skip_registry.get_shard_verdict`, shared
@@ -699,18 +699,32 @@ def aggregate_unit_reports(reports, expected_ids, shard_count, *, platform=None,
         skips_by_registration['registered_skips'] += verdict['registered_skips']
         skips_by_registration['unregistered_skips'] += verdict['unregistered_skips']
         passed = done and report.get('status') == 'passed' and verdict['passed']
+        if ci and report.get('skips'):
+            passed = False
+            problems.append(f"{report.get('shard')}: CI requires zero skips")
         if not passed:
             problems.append(f"{report.get('shard')}: shard did not pass ({report.get('status')})")
             problems.extend(f"{report.get('shard')}: {problem}" for problem in verdict['problems'])
         envelopes.append(dict(shard=report.get('shard'), status='passed' if passed else 'failed',
                               gates=[dict(name='unit_tests', status='passed' if passed else 'failed',
-                                          result=dict(tests_ran=report.get('tests_ran'), test_ids=ids))]))
+                                          result=report)]))
     problems.extend(get_shard_report_errors(envelopes, shard_count, len(expected_ids), expected_ids))
     if not expected_ids or len(set(expected_ids)) != len(expected_ids):
         problems.append('Expected unit inventory must be nonempty and unique')
     complete = (complete and len(identifiers) == len(expected_ids)
                 and set(identifiers) == set(expected_ids))
-    return dict(schema_version=1, status='failed' if problems else 'passed',
+    timings = {}
+    if ci and not problems:
+        try:
+            seconds = get_report_seconds(envelopes)
+            for report in reports:
+                modules = {get_test_module_key(identifier) for identifier in report['test_ids']}
+                if modules != report['module_duration_seconds'].keys():
+                    raise ValueError(f"{report['shard']}: module timings do not match executed tests")
+            timings['module_duration_seconds'] = seconds
+        except ValueError as error:
+            problems.append(str(error))
+    return dict(schema_version=1, status='failed' if problems else 'passed', **timings,
                 **totals, **skips_by_registration, counts_complete=complete, test_ids=identifiers,
                 problems=problems, shards=reports)
 
@@ -737,7 +751,11 @@ def publish_worker_report(job):
     report['owner_exit_code'] = job['process'].returncode
     if job['process'].returncode != 0 and report['exit_code'] == 0:
         report['status'] = 'crashed'
-    if receipt.get('shard') != (job['spec'] if job['worktree'] else None):
+    if job.get('ci_shard'):
+        report['module_duration_seconds'] = receipt.get('module_duration_seconds')
+        if receipt.get('shard') != job['ci_shard'] or receipt.get('worker') != job['spec']:
+            report.update(status='crashed', complete=False, receipt_error='CI shard or worker mismatch')
+    elif receipt.get('shard') != (job['spec'] if job['worktree'] else None):
         report.update(status='crashed', complete=False, receipt_error='shard marker missing or mismatched')
     if type(receipt.get('schema_version')) is not int or receipt['schema_version'] != 1:
         report.update(status='crashed', complete=False, receipt_error='unsupported receipt schema')
@@ -745,8 +763,24 @@ def publish_worker_report(job):
     return report
 
 
+def prepare_worker_environment(app, directory, protected_common, temporary):
+    """Keep child processes and tests that write outside the checkout isolated too."""
+    data = directory / 'data'
+    data.mkdir()
+    gpu_lock_dir = directory / 'aa2-test-gpu-lock-worker'
+    gpu_lock_dir.mkdir()
+    return {**get_git_environment(), 'PYTHONPATH': str(app),
+            'PATH': str(Path(sys.executable).parent) + os.pathsep + os.environ.get('PATH', ''),
+            'AA2_LOCAL_UNIT_COMMON_DIR': protected_common, **CPU_DEVICE_MASK,
+            'TMPDIR': str(temporary), 'TEMP': str(temporary), 'TMP': str(temporary),
+            # Concurrent cold librosa imports can race on numba's on-disk index.
+            'NUMBA_CACHE_DIR': str(Path(temporary) / 'numba'),
+            'ALEXANDRIA_DATA_DIR': str(data), 'GPU_LOCK': str(gpu_lock_dir / 'gpu.lock'),
+            'AA2_TEST_GPU_LOCK_SET': '1'}
+
+
 def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=None,
-                         timeout=None, serial_on_low_disk=False, minimum_tests=1):
+                         timeout=None, serial_on_low_disk=False, minimum_tests=1, ci_shard=None):
     if type(workers) is not int or workers < 0 or type(shard_count) is not int or shard_count < 1:
         raise ValueError('Worker count must be nonnegative and shard count positive')
     if timeout is not None and (not isinstance(timeout, (int, float)) or isinstance(timeout, bool)
@@ -775,7 +809,8 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
     count = shard_count if workers else 1
     workers = min(workers, count)
     print(f'Local unit artifacts: {artifacts}', flush=True)
-    with tempfile.TemporaryDirectory(prefix='snapshot-', dir=artifacts) as temporary:
+    with tempfile.TemporaryDirectory(prefix='snapshot-', dir=artifacts) as temporary, \
+            contextlib.ExitStack() as worker_temps:
         try:
             cleanup_stale_runs(repo)
             if workers:
@@ -818,7 +853,17 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
                 raise ValueError('Unit inventory must contain nonempty, unique test identities')
             if timeout is None:
                 timeout = 3600 if workers else 7200
-            assignment = get_test_shards([name for name, ids in inventory.items() if ids], durations, count)
+            modules = [name for name, ids in inventory.items() if ids]
+            if ci_shard is None:
+                assignment = get_test_shards(modules, durations, count)
+            else:
+                # Even the low-disk fallback runs only the requested matrix shard.
+                selected = get_test_shards(modules, durations, ci_shard[1])[ci_shard[0]]
+                # Keep one partition for empty outer shards so discovery still fails.
+                count = min(count, max(1, len(selected)))
+                workers = min(workers, count)
+                assignment = get_worker_shards(modules, durations, ci_shard, count)
+                expected_ids = [identifier for name in selected for identifier in inventory[name]]
             print(f'Local unit execution: workers={workers}, partitions={count}, GPU devices hidden', flush=True)
             protected_common = os.fsdecode(run_git(
                 repo, 'rev-parse', '--path-format=absolute', '--git-common-dir')).strip()
@@ -839,10 +884,14 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
                     spec = f'{number}/{count}'
                     command = [sys.executable, '-m', 'ci_env', 'discover', '-s', '.', '-p', 'test_*.py', '-v',
                                '--test-report', str(receipt_path)]
-                    if workers:
+                    parent_spec = None
+                    if ci_shard is not None:
+                        parent_spec = f'{ci_shard[0]}/{ci_shard[1]}'
+                        command.extend(['--shard', parent_spec, '--worker', spec])
+                    elif workers:
                         command.extend(['--shard', spec])
                     job = dict(process=None, directory=directory, receipt=receipt_path,
-                               spec=spec, worktree=path, log_path=log_path, log=None,
+                               spec=spec, ci_shard=parent_spec, worktree=path, log_path=log_path, log=None,
                                notice=notice, started=time.monotonic(), closed=False,
                                ownership=ownerships.get(str(path)))
                     jobs.append(job)
@@ -851,12 +900,10 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
                             worktrees.append(path)
                             add_snapshot_worktree(repo, snapshot, path, ownership=job['ownership'], manifest=manifest)
                         job['log'] = log_path.open('wb')
+                        # UNIX socket paths must fit even in a nested readiness test.
+                        worker_temp = worker_temps.enter_context(tempfile.TemporaryDirectory(prefix='aa2-'))
                         job['process'] = start_owned_subprocess(
-                            command, cwd=app, env={**get_git_environment(), 'PYTHONPATH': str(app),
-                                                  'PATH': str(Path(sys.executable).parent) + os.pathsep
-                                                  + os.environ.get('PATH', ''),
-                                                  'AA2_LOCAL_UNIT_COMMON_DIR': protected_common,
-                                                  **CPU_DEVICE_MASK},
+                            command, cwd=app, env=prepare_worker_environment(app, directory, protected_common, worker_temp),
                             stdout=job['log'], stderr=subprocess.STDOUT, exit_notice_path=notice,
                             start_new_session=os.name == 'posix', termination_grace=5,
                             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0)
@@ -872,7 +919,8 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
                         reports.append(setup)
                         atomic_json_write(setup, str(directory / 'shard.json'), allow_nonatomic_fallback=False)
                         raise
-                    job['started'] = time.monotonic()
+                    # CI has one wall bound across setup and all workers.
+                    job['started'] = started if ci_shard is not None else time.monotonic()
                     active.append(job)
                     print(f'Unit shard {spec} started; log: {log_path}', flush=True)
                 for job in list(active):
@@ -942,7 +990,7 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
                     worktrees.remove(path)
                 except BaseException as error:
                     problems.append(f'Worktree cleanup failed for {path}: {type(error).__name__}: {error}')
-    result = aggregate_unit_reports(reports, expected_ids, count)
+    result = aggregate_unit_reports(reports, expected_ids, count, ci=ci_shard is not None)
     result['problems'].extend(problems)
     if result['tests_ran'] < minimum_tests:
         result['problems'].append(f'Unit discovery is under the {minimum_tests} floor')

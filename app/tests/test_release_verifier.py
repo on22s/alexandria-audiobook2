@@ -1,4 +1,4 @@
-from tests.test_support import get_isolated_git_environment, isolate_git_environment
+from tests.test_support import get_isolated_git_environment, isolate_git_environment, run_bash_fixture
 import contextlib
 import io
 import json
@@ -36,8 +36,8 @@ class CiEnvParityTests(unittest.TestCase):
 
     def test_blocked_modules_match_what_ci_omits(self):
         workflow = self._workflow()
-        self.assertIn("python -m pip install -r requirements.txt", workflow)
-        self.assertIn("python -m pip install 'torch==2.14.1+cpu' 'torchaudio==2.11.0+cpu' --index-url https://download.pytorch.org/whl/cpu", workflow)
+        self.assertIn("uv pip install --system -r requirements.txt", workflow)
+        self.assertIn("uv pip install --system 'torch==2.14.1+cpu' 'torchaudio==2.11.0+cpu' --index-url https://download.pytorch.org/whl/cpu", workflow)
         self.assertIn("assert torch.version.cuda is None and torch.version.hip is None", workflow)
         self.assertNotIn("grep -vE", workflow)
         self.assertEqual((), ci_env.BLOCKED_MODULES,
@@ -63,9 +63,9 @@ class CiEnvParityTests(unittest.TestCase):
         import yaml
         workflow = yaml.safe_load(self._workflow())
         unit = workflow["jobs"]["unit"]
-        command = "python -m pip install -r requirements-test.txt"
+        command = "uv pip install --system -r requirements-test.txt"
         installs = [step for step in unit["steps"]
-                    if command in step.get("run", "").splitlines()]
+                    if command in map(str.strip, step.get("run", "").splitlines())]
         self.assertEqual(1, len(installs))
         defaults = unit.get("defaults", workflow.get("defaults", {}))
         directory = installs[0].get(
@@ -102,7 +102,8 @@ class CiEnvParityTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         workflows = {p.name: p.read_text(encoding="utf-8")
                      for p in sorted((root / ".github" / "workflows").glob("*.yml"))}
-        self.assertIn("actions/download-artifact@v8", workflows["tests.yml"])
+        self.assertIn("actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2",
+                      workflows["tests.yml"])
         for name, text in workflows.items():
             with self.subTest(workflow=name):
                 self.assertNotIn("actions/download-artifact@v6", text)
@@ -123,7 +124,8 @@ class CiEnvParityTests(unittest.TestCase):
     def test_ci_runs_the_shared_release_verifier(self):
         workflow = self._workflow()
         self.assertIn(
-            'python verify_release.py --shard "${{ matrix.shard }}" --json-report release-report.json',
+            'python verify_release.py --shard "${{ matrix.shard }}" --workers 2 '
+            '--skip-evidence-recheck --json-report release-report.json',
             workflow)
         self.assertNotIn("python -m unittest discover", workflow)
         # The unit suite is split across a matrix; a final job checks the shards
@@ -133,7 +135,7 @@ class CiEnvParityTests(unittest.TestCase):
         count = len(shards)
         self.assertEqual([f"{i}/{count}" for i in range(1, count + 1)], shards)
         self.assertIn(f"python check_shard_reports.py ../shard-reports --shards {count}", workflow)
-        self.assertIn("actions/upload-artifact@v6", workflow)
+        self.assertIn("actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0", workflow)
         identity = "release-verification-report-run-${{ github.run_id }}-sha-${{ github.sha }}"
         self.assertIn(f"name: {identity}-attempt-${{{{ github.run_attempt }}}}-shard-${{{{ strategy.job-index }}}}", workflow)
         self.assertIn(f"pattern: {identity}-attempt-*-shard-*", workflow)
@@ -250,8 +252,7 @@ class CiEnvParityTests(unittest.TestCase):
 
         - the final `test` job needs the derived-file job as well as every shard,
           and fails on either;
-        - that job runs all four evidence checks the verifier owns, and shard 1
-          still runs them inside the verifier (`verify_release.py` is unchanged);
+        - that job runs all four evidence checks wherever the unit job runs;
         - the installed-package cache is keyed on every pin, the exact Python and
           the week, and the import assertion runs on a hit as well as a miss.
         """
@@ -262,6 +263,7 @@ class CiEnvParityTests(unittest.TestCase):
         self.assertIn("needs.unit.result != 'success'", test_conditions)
         self.assertIn("needs.derived-files.result != 'success'", test_conditions)
         self.assertIn("${{ !inputs.linux_only && needs.windows-portability.result != 'success' }}", test_conditions)
+        self.assertEqual(jobs["unit"]["if"], jobs["derived-files"]["if"])
         derived_runs = "\n".join(step.get("run", "") for step in jobs["derived-files"]["steps"])
         steps = jobs["derived-files"]["steps"]
         self.assertEqual(0, steps[0]["with"]["fetch-depth"])
@@ -279,6 +281,7 @@ class CiEnvParityTests(unittest.TestCase):
         steps = {step.get("name"): step for step in jobs["unit"]["steps"]}
         key = steps["Cache installed Python packages"]["with"]["key"]
         for part in ("hashFiles('app/requirements.txt', 'app/constraints-fastapi.txt', "
+                     "'app/requirements-test.txt', 'app/requirements-test-gradio.txt', "
                      "'.github/workflows/tests.yml')",
                      "steps.setup-python.outputs.python-version",
                      "steps.runner.outputs.image", "steps.env-key.outputs.week"):
@@ -287,6 +290,28 @@ class CiEnvParityTests(unittest.TestCase):
         self.assertIn("steps.env-cache.outputs.cache-hit", install)
         # The assertion line comes after `fi`, so it is outside the skipped branch.
         self.assertGreater(install.index("assert torch.version.cuda is None"), install.index("\nfi\n"))
+
+    def test_cache_hit_runs_both_assertions_and_no_installer(self):
+        import yaml
+        steps = yaml.safe_load(self._workflow())["jobs"]["unit"]["steps"]
+        setup, = [step for step in steps if step.get("uses", "").startswith("astral-sh/setup-uv@")]
+        self.assertEqual("steps.env-cache.outputs.cache-hit != 'true'", setup["if"])
+        install, = [step["run"] for step in steps if step.get("id") == "dependencies"]
+        for hit in ("true", "false", ""):
+            with self.subTest(hit=hit):
+                script = install.replace("${{ steps.env-cache.outputs.cache-hit }}", hit)
+                result = run_bash_fixture(
+                    ["-c", 'set -e\nuv() { echo "uv $*"; }\npython() { echo "python $*"; }\n' + script],
+                    capture_output=True, text=True, check=True, timeout=10)
+                commands = result.stdout.splitlines()
+                self.assertIn("assert version('qwen-tts') == '0.1.1'", commands[-2])
+                self.assertIn("assert torch.version.cuda is None and torch.version.hip is None", commands[-1])
+                installs = [line for line in commands if line.startswith("uv ")]
+                expected = ["'torch==2.14.1+cpu' 'torchaudio==2.11.0+cpu' --index-url https://download.pytorch.org/whl/cpu",
+                            "-r requirements.txt", "-r requirements-test.txt",
+                            "--no-deps -r requirements-test-gradio.txt", "--no-deps qwen-tts==0.1.1"]
+                self.assertEqual([] if hit == "true" else [
+                    "uv pip install --system " + args.replace("'", "") for args in expected], installs)
 
     @unittest.skipUnless(sys.platform == "linux", "native Linux timeout qualification")
     def test_selected_timeout_real_signal_and_grace_contract(self):

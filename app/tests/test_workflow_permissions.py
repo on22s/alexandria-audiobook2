@@ -143,6 +143,33 @@ class WorkflowPermissionsTests(unittest.TestCase):
                         self.assertEqual({"contents": "read"}, get_effective_job_permissions(caller, job))
         self.assertLessEqual({"oldest-python.yml", "rolling-ubuntu.yml"}, callers)
 
+    def test_uv_installs_use_a_pinned_action_before_the_first_install(self):
+        installs = set()
+        for path in self._workflow_paths():
+            source = path.read_text(encoding="utf-8")
+            if path.name != "bandit.yml":
+                for line in source.splitlines():
+                    if re.match(r"^\s+(?:- )?uses: (?!\./)", line):
+                        self.assertRegex(line, r"@([0-9a-f]{40}) # v\d+\.\d+\.\d+$", path.name)
+            for name, job in load_workflow_yaml(source)["jobs"].items():
+                steps = job.get("steps", [])
+                commands = [i for i, step in enumerate(steps) if "uv pip install " in step.get("run", "")]
+                if not commands:
+                    continue
+                with self.subTest(workflow=path.name, job=name):
+                    installs.add((path.name, name))
+                    setups = [i for i, step in enumerate(steps)
+                              if step.get("uses", "").startswith("astral-sh/setup-uv@")]
+                    self.assertEqual(1, len(setups))
+                    self.assertLess(setups[0], min(commands))
+                    options = steps[setups[0]]["with"]
+                    self.assertEqual("latest-known", options["version"])
+                    self.assertEqual("true", options["require-checksums"])
+        self.assertLessEqual({("tests.yml", name) for name in
+                              ("unit", "windows-owner", "windows-portability", "colab-python-313")}, installs)
+        self.assertLessEqual({"qwen-readalong.yml", "old-python-start.yml", "sound-assets.yml",
+                              "external-tts-lifetime.yml"}, {path for path, _ in installs})
+
     def test_permission_validator_accepts_explicit_configs_and_rejects_omissions_or_escalations(self):
         valid_cases = [
             "name: ok\non: push\npermissions:\n  contents: read\njobs:\n  build:\n    runs-on: ubuntu-24.04\n",

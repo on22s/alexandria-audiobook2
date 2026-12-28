@@ -46,16 +46,16 @@ def block_ml_imports(blocked=BLOCKED_MODULES):
         sys.meta_path.insert(0, finder)
 
 
-def pop_shard_option(argv):
-    """Remove '--shard I/N' (or '--shard=I/N') from argv; return (rest, spec or None)."""
+def pop_shard_option(argv, option="--shard"):
+    """Remove an I/N option from argv and return (rest, spec or None)."""
     rest, spec, position = [], None, 0
     while position < len(argv):
-        if argv[position] == "--shard":
+        if argv[position] == option:
             if position + 1 >= len(argv):
-                raise SystemExit("--shard needs a value like 2/3")
+                raise SystemExit(f"{option} needs a value like 2/3")
             spec = argv[position + 1]
             position += 2
-        elif argv[position].startswith("--shard="):
+        elif argv[position].startswith(option + "="):
             spec = argv[position].split("=", 1)[1]
             position += 1
         else:
@@ -67,7 +67,7 @@ def pop_shard_option(argv):
 def main(argv=None):
     """Run unittest with the same import exclusions as CI.
 
-    Usage: python -m ci_env discover -s . -p "test_*.py" [--shard I/N]
+    Usage: python -m ci_env discover -s . -p "test_*.py" [--shard I/N [--worker J/W]]
 
     With --shard, only that shard's test MODULES run (see unit_test_sharding.py);
     without it the behaviour is exactly the plain unittest run.
@@ -115,6 +115,7 @@ def main(argv=None):
         payload = {
             'schema_version': 1,
             'shard': shard,
+            **({'worker': worker} if worker is not None else {}),
             'status': status,
             'complete': complete,
             'tests_ran': result.testsRun if result else 0,
@@ -166,6 +167,9 @@ def main(argv=None):
         def __init__(self, **kwargs):
             super().__init__(resultclass=RecordedResult, **kwargs)
     argv, shard = pop_shard_option(argv)
+    argv, worker = pop_shard_option(argv, "--worker")
+    if worker is not None and shard is None:
+        raise SystemExit("--worker requires --shard")
     publish(force=True)
     try:
         block_ml_imports()
@@ -176,13 +180,14 @@ def main(argv=None):
             from unit_test_sharding import get_module_durations, get_sharded_suite, parse_shard_spec
             try:
                 index, count = parse_shard_spec(shard)
+                part = parse_shard_spec(worker) if worker is not None else None
                 durations = get_module_durations()
             except ValueError as error:
                 raise SystemExit(f"ci_env: {error}") from error
 
             class ShardedProgram(unittest.TestProgram):
                 def runTests(self):
-                    self.test = get_sharded_suite(self.test, index, count, durations)
+                    self.test = get_sharded_suite(self.test, index, count, durations, part)
                     super().runTests()
 
             runner = ShardedProgram(module=None, argv=["python -m ci_env"] + argv,

@@ -36,8 +36,8 @@ OLD_PYTHON_PROMISE = (
     "https://github.com/on22s/alexandria-audiobook2/issues/3923. Only the owner, on22s, can move the day. ")
 # The job installs most packages without an exact version, so a new release can stop it too.
 NEW_RELEASE_HINT = (
-    "If this pull request changes nothing of that kind, a package may have a new release: compare the versions in the lines "
-    "\"Successfully installed\" of this log with those of the last green run. "
+    "If this pull request changes nothing of that kind, a package may have a new release. "
+    "Compare the versions from uv pip freeze with those of the last green run. "
     "If the app only uses an optional package that this check does not install, name it in NOT_INSTALLED in app/tests/old_python_start.py.")
 # What app/requirements.txt does not install on a Linux computer without a GPU. Any other missing package is an error.
 NOT_INSTALLED = {

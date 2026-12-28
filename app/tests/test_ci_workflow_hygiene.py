@@ -344,8 +344,9 @@ class CiWorkflowHygieneTests(unittest.TestCase):
         setup_with = setup_py.get("with") or {}
         self.assertNotIn("python-version", setup_with)
         self.assertEqual("${{ runner.temp }}/colab-python-version", setup_with.get("python-version-file"))
-        self.assertEqual("pip", setup_with.get("cache"))
-        self.assertEqual("app/requirements.txt", setup_with.get("cache-dependency-path"))
+        setup_uv = next(step for step in uses_steps if step["uses"].startswith("astral-sh/setup-uv@"))
+        self.assertEqual("true", setup_uv["with"]["enable-cache"])
+        self.assertEqual("app/requirements.txt", setup_uv["with"]["cache-dependency-glob"])
 
         write_step = _find_step(workflow, "colab-python-313", "Write Colab Python 3.13 version file")
         with tempfile.TemporaryDirectory() as tmp:
@@ -370,9 +371,9 @@ class CiWorkflowHygieneTests(unittest.TestCase):
         )
         self.assertIn("sys.version_info[:2] == (3, 13)", combined_runs)
         self.assertIn("'torch==2.14.1+cpu' 'torchaudio==2.11.0+cpu'", combined_runs)
-        self.assertIn("python -m pip install -r requirements.txt", combined_runs)
-        self.assertIn("python -m pip install -r requirements-test.txt", combined_runs)
-        self.assertIn("python -m pip install --no-deps qwen-tts==0.1.1", combined_runs)
+        self.assertIn("uv pip install --system -r requirements.txt", combined_runs)
+        self.assertIn("uv pip install --system -r requirements-test.txt", combined_runs)
+        self.assertIn("uv pip install --system --no-deps qwen-tts==0.1.1", combined_runs)
         self.assertNotIn("requirements-test-gradio.txt", combined_runs)
         self.assertIn("tests.test_colab_installation", combined_runs)
         self.assertIn("tests.test_colab_ollama", combined_runs)

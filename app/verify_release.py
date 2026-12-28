@@ -152,6 +152,43 @@ def run_report_command(*args, **kwargs):
     return run_command(*args, **kwargs, capture_output=False)
 
 
+def run_ci_workers(app_dir, shard, workers, timeout):
+    """Run isolated parts of one matrix shard and publish only the CI receipt fields."""
+    from local_unit_shards import run_local_unit_tests
+
+    result = run_local_unit_tests(
+        Path(app_dir).parent, workers=workers, shard_count=workers, ci_shard=shard,
+        timeout=timeout, serial_on_low_disk=True, minimum_tests=get_unit_test_floor(shard[1]))
+    problems = list(result['problems'])
+    for worker in result['shards']:
+        # Check each final unittest summary independently of the structured receipt.
+        # The discovery floor applies to the entire shard, not to individual workers.
+        with Path(worker['log_path']).open(encoding='utf-8', errors='backslashreplace') as log:
+            try:
+                count = validate_unittest_output(log, minimum_tests=1)
+                if count != worker['tests_ran']:
+                    raise ValueError('unittest summary disagrees with the executed count')
+            except ValueError as error:
+                problems.append(f"{worker['shard']}: {error}")
+            else:
+                if worker['status'] == 'passed':
+                    continue
+            # A passing sibling's verbose log can bury the failed test's traceback.
+            print(f"== CI shard {shard[0]}/{shard[1]}, worker {worker['shard']} ==", flush=True)
+            log.seek(0)
+            for line in log:
+                print(line, end='')
+            for detail in ('receipt_error', 'active_test', 'failure_ids', 'error_ids'):
+                if worker.get(detail):
+                    problems.append(f"{worker['shard']} {detail}: {worker[detail]}")
+    if result['status'] != 'passed' or problems:
+        for problem in problems:
+            print(problem, file=sys.stderr, flush=True)
+        raise RuntimeError(f"CI shard {shard[0]}/{shard[1]} failed: "
+                           f"failures={result['failures']}, errors={result['errors']}, skips={result['skips']}")
+    return {name: result[name] for name in ('tests_ran', 'test_ids', 'module_duration_seconds')}
+
+
 def run_unit_test_report(label, command, app_dir, *, workers=None, report_dir=None,
                          timeout=None, serial_on_low_disk=False, shard=None):
     """Record executed identities alongside the independently checked count.
@@ -164,6 +201,8 @@ def run_unit_test_report(label, command, app_dir, *, workers=None, report_dir=No
     contain partial totals for stopped tests. This path forwards the totals
     after the gate succeeds. Older receipts omit them.
     """
+    if workers is not None and shard is not None:
+        return run_ci_workers(app_dir, shard, workers, timeout)
     if workers is not None:
         from local_unit_shards import run_local_unit_tests
         result = run_local_unit_tests(Path(app_dir).parent, workers=workers, report_dir=report_dir,
@@ -291,7 +330,7 @@ def get_unit_test_floor(shard_count=1):
     return -(-MINIMUM_UNIT_TESTS // shard_count)
 
 
-def validate_unittest_output(output, shard=None):
+def validate_unittest_output(output, shard=None, *, minimum_tests=None):
     """Return the final unittest count; `shard` is the (index, count) this run covered."""
     lines = io.StringIO(output) if isinstance(output, str) else output
     skipped = ran = None
@@ -314,7 +353,7 @@ def validate_unittest_output(output, shard=None):
         raise ValueError(f"Unit tests reported {skipped.group(1)} skipped test(s)")
     if not ran or not successful:
         raise ValueError("Unit tests did not print a successful summary")
-    floor = get_unit_test_floor(shard[1] if shard is not None else 1)
+    floor = get_unit_test_floor(shard[1] if shard is not None else 1) if minimum_tests is None else minimum_tests
     if int(ran.group(1)) < floor:
         where = f" in shard {shard[0]}/{shard[1]}" if shard is not None else ""
         raise ValueError(
@@ -402,12 +441,16 @@ def main(argv=None):
              "the other gates run on shard 1 only, so N parallel runs cover everything once",
     )
     parser.add_argument(
+        "--workers", type=int, metavar="W",
+        help="run one CI shard in W isolated workers, falling back to serial on low disk",
+    )
+    parser.add_argument(
         "--check-evidence", action="store_true",
         help="check all derived evidence indexes before units, including on later shards",
     )
     parser.add_argument(
         "--skip-evidence-recheck", action="store_true",
-        help="mark the derived-evidence gates skipped because the caller just regenerated "
+        help="mark the derived-evidence gates skipped when the caller checks or regenerates "
              "every derived file; ignored when --check-evidence is explicit; other "
              "unsharded gates still run",
     )
@@ -422,6 +465,8 @@ def main(argv=None):
         parser.error('--unit-workers must be nonnegative')
     if shard is not None and explicit_local_options:
         parser.error('Local unit worker/report/timeout options cannot be combined with --shard')
+    if args.workers is not None and (shard is None or args.workers < 1 or args.local_units):
+        parser.error('--workers needs a positive count and --shard without --local-units')
     if args.unit_shard_timeout is not None and not 0 < args.unit_shard_timeout < float('inf'):
         parser.error('--unit-shard-timeout must be finite and positive')
     unit_options = {}
@@ -433,6 +478,8 @@ def main(argv=None):
                             timeout=args.unit_shard_timeout, serial_on_low_disk=args.serial_on_low_disk)
     elif shard is not None:
         unit_options = dict(timeout=CI_UNIT_SHARD_TIMEOUT_SECONDS, shard=shard)
+        if args.workers is not None and args.workers > 1:
+            unit_options['workers'] = args.workers
     runs_other_gates = shard is None or shard[0] == 1
     app_dir = Path(__file__).resolve().parent
     repo_dir = app_dir.parent
@@ -481,7 +528,7 @@ def main(argv=None):
             report["gates"].extend({
                 "name": gate,
                 "status": "skipped",
-                "reason": "ready.sh regenerated derived evidence before the verifier",
+                "reason": "caller checks or regenerates derived evidence separately",
                 "duration_seconds": 0.0,
             } for gate, _script in evidence_gates)
         unit_command = [sys.executable, "-m", "ci_env", "discover", "-s", ".", "-p", "test_*.py", "-v"]
