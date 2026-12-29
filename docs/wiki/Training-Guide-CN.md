@@ -90,7 +90,9 @@ dataset.zip
 
 ### 方式 3：Voice Lab（整个声音库）
 
-Voice Lab 页把有声书批量变成命名好的 LoRA 声音：Preparer 把有声书与文本对齐，然后依次进行去重、批量训练、画像和命名。见 README 的 [Web interface](../../README.md#web-interface) 一节。
+用[语音实验室](../guides/WEB_INTERFACE.md#advanced-tools)可以从多本有声书中批量制作 LoRA 声音。先用[准备器](../guides/PREPARER_GUIDE_CN.md)对齐录音和原文，再去除重复片段、批量训练、分析声音特征，最后给每个声音命名。
+
+详见[批处理指南](../guides/BATCH_PROCESSOR_GUIDE_CN.md)和 [LoRA 训练指南](../guides/lora_CN.md)。
 
 ### 数据集在磁盘上的样子
 

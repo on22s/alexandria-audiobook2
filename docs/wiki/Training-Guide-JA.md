@@ -90,7 +90,9 @@ dataset.zip
 
 ### 方法 3：ボイスラボ（ライブラリー全体）
 
-**ボイスラボ**タブでは、複数のオーディオブックから名前付き LoRA 音声をまとめて作れます。**プリペアラー**で音声と本文を整列したあと、重複除去、一括学習、プロファイリング、命名を順に進めます。詳しくは英語版 README の [Web interface](../../README.md#web-interface) を参照してください。
+[ボイスラボ](../guides/WEB_INTERFACE.md#advanced-tools)では、複数のオーディオブックから LoRA 音声をまとめて作れます。[プリペアラー](../guides/PREPARER_GUIDE_JA.md)で録音と本文を対応付け、重複を取り除いて一括学習します。その後、音声ごとに特徴を分析し、名前を付けます。
+
+詳しい手順は[一括処理ガイド](../guides/BATCH_PROCESSOR_GUIDE_JA.md)と [LoRA 学習ガイド](../guides/lora_JA.md)を参照してください。
 
 ### ディスク上のデータセット構成
 

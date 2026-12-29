@@ -81,7 +81,7 @@ El guion es un array JSON:
 ]
 ```
 
-- **`speaker`** — `NARRATOR`, o el nombre de un personaje en mayúsculas de la lista de reparto.
+- `speaker` identifica al narrador (`NARRATOR`) o a un personaje del reparto. Revisa las líneas con `UNKNOWN` y corrige los alias si hace falta.
 - **`text`** — exactamente lo que se dice. Las etiquetas de atribución ("she said") pertenecen a la narración,
   y las comillas se eliminan: el campo speaker registra que una línea es habla.
 - **`instruct`** — una dirección de voz breve de una o dos frases (unas 8-15 palabras)
@@ -160,8 +160,7 @@ Configúralos en la pestaña **1. Configuración**:
 | Penalización de presencia | 0 | |
 | Tokens prohibidos | vacío | separados por comas; deja `<think>` fuera |
 
-Los números de precisión publicados se midieron a temperatura 0, donde una ejecución repetida da la
-misma respuesta en cada línea.
+La mayoría de las [pruebas de atribución](Results-ES.md) usan una temperatura de 0. Revisa los ajustes de cada prueba antes de comparar resultados.
 
 ### Cómo se divide el texto
 
@@ -202,14 +201,12 @@ Herramientas relacionadas: **Buscar apodos** descubre nombres alternativos para 
 
 ## Prompts
 
-Cada una de las tres pasadas lee su propio archivo de prompt en `app/`, mientras que la pasada de revisión lee `review_prompts.txt` en la raíz del repositorio:
+Cada archivo contiene un mensaje del sistema, una línea con `---SEPARATOR---` y un mensaje del usuario. Al editarlo, conserva los marcadores de cada paso.
 
-- `app/default_prompts_segment.txt` (paso 1), `app/default_prompts_attribute.txt` (paso 2),
-  `app/default_prompts_instruct.txt` (paso 3);
-- `review_prompts.txt` (raíz del repositorio) para la pasada de revisión.
-
-Cada archivo contiene un mensaje de sistema, una línea `---SEPARATOR---`, y luego un mensaje de usuario con
-los marcadores `{roster}` y `{batch}`.
+- Dividir el texto ([app/default_prompts_segment.txt](../../app/default_prompts_segment.txt)) `{chunk}`
+- Identificar al hablante ([app/default_prompts_attribute.txt](../../app/default_prompts_attribute.txt)) `{roster}`, `{batch}`
+- Añadir instrucciones ([app/default_prompts_instruct.txt](../../app/default_prompts_instruct.txt)) `{batch}`
+- Revisar el guion ([review_prompts.txt](../../review_prompts.txt)) `{context}`, `{batch}`
 
 Para cambiarlos:
 
@@ -227,15 +224,11 @@ Ver [Prompts y adaptadores](Prompts-and-Adapters-ES.md).
 
 ### Libros en otros idiomas
 
-Los prompts por defecto están escritos para inglés. Para otros idiomas, adáptalos a las
-convenciones de ese idioma (comillas francesas « »), corchetes japoneses (「」), las formas habituales de
-atribuir el habla, y ajusta **Idioma del TTS** para que coincida.
+Los prompts predeterminados están en inglés. Adáptalos a la puntuación y a las formas de indicar quién habla en el libro. Por ejemplo, ten en cuenta las rayas de diálogo en español, las comillas « » en francés y los signos 「」 en japonés. Elige el idioma del libro en **Idioma del TTS**.
 
 ## Qué modelo usar
 
-Las recomendaciones medidas, por memoria de GPU y con puntuaciones, están en
-[Qué modelo para tu tarjeta](Which-Model-For-Your-Card-ES.md) y en los
-[Modelos de LLM recomendados](../../README_ES.md#modelos-de-llm-recomendados) del README. En resumen:
+Consulta [qué modelo conviene para tu tarjeta](Which-Model-For-Your-Card-ES.md) y compara los [resultados de las pruebas](Results-ES.md).
 
 - **Qwen3.8-27B** en UD-Q3_K_XL es el modelo local más preciso que cabe en una tarjeta de 16 GB.
 - **Qwen3.6-35B-A3B** es la opción rápida: aproximadamente tan rápido como un modelo 8B y unos 11 puntos más

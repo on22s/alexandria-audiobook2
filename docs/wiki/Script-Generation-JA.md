@@ -47,7 +47,7 @@
 ]
 ```
 
-- **`speaker`**：`NARRATOR`、または登場人物一覧にある大文字のキャラクター名。
+- `speaker` は地の文（`NARRATOR`）または登場人物の名前です。レビューでは `UNKNOWN` の行と別名を確認します。
 - **`text`**：実際に読み上げる言葉。「she said」のような話者タグは地の文に回し、会話の引用符は取り除きます（会話であることは `speaker` フィールドが表します）。
 - **`instruct`**：感情、話し方、声質を伝える 1〜2 文（約 8〜15 語）の短い演技指示。
 
@@ -112,7 +112,7 @@
 | 存在ペナルティ | 0 | |
 | 禁止トークン | 空欄 | カンマ区切り。`<think>` は入れない |
 
-公開している精度スコアは温度 0 で測定したもので、同じ条件で再実行すると全行が同じ答えになります。
+[話者判定のテスト](Results-JA.md)では多くの場合、温度を 0 に設定しています。結果を比較する前に、各テストの設定を確認してください。
 
 ### 本文の分割のされ方
 
@@ -141,12 +141,12 @@
 
 ## プロンプト
 
-3 つのパスはそれぞれ `app/` 内の専用プロンプトファイルを読み込み、レビューパスはリポジトリ直下の `review_prompts.txt` を読み込みます。
+各ファイルでは、システムメッセージとユーザーメッセージの間に `---SEPARATOR---` だけの行を置きます。編集するときは、処理ごとに次のプレースホルダーを残してください。
 
-- `app/default_prompts_segment.txt`（ステップ 1）、`app/default_prompts_attribute.txt`（ステップ 2）、`app/default_prompts_instruct.txt`（ステップ 3）
-- `review_prompts.txt`（リポジトリ直下）：レビューパス用
-
-各ファイルはシステムメッセージ、`---SEPARATOR---` 行、`{roster}` と `{batch}` プレースホルダーを含むユーザーメッセージで構成されています。
+- 本文の分割 ([app/default_prompts_segment.txt](../../app/default_prompts_segment.txt)) `{chunk}`
+- 話者の判定 ([app/default_prompts_attribute.txt](../../app/default_prompts_attribute.txt)) `{roster}`, `{batch}`
+- 演技指示の追加 ([app/default_prompts_instruct.txt](../../app/default_prompts_instruct.txt)) `{batch}`
+- 台本のレビュー ([review_prompts.txt](../../review_prompts.txt)) `{context}`, `{batch}`
 
 変更するには：
 
@@ -158,11 +158,11 @@
 
 ### 他の言語の本
 
-既定のプロンプトは英語向けに書かれています。他の言語では、その言語の慣習（フランス語のギュメ `« »`、日本語の鉤括弧 `「」`、一般的な発話帰属の表現）に合わせて調整し、**TTS 言語**も一致させてください。
+既定のプロンプトは英語向けです。日本語の本では、かぎ括弧「」や話者を示す表現に合わせて調整し、「TTS 言語」を「日本語」に設定します。英語の評価結果をそのまま当てはめず、会話を数行再生して、話者、読み方、感情の表し方を確認してください。フランス語の « » など、ほかの言語でも引用符の違いに注意してください。
 
 ## どのモデルを使うか
 
-GPU メモリー別の実測おすすめとスコアは[モデル選び（GPU 別）](Which-Model-For-Your-Card-JA.md)と README の[推奨 LLM モデル](../../README_JA.md#推奨-llm-モデル)にまとめています。手短に言うと：
+GPU メモリーの容量に合わせて[モデルを選び](Which-Model-For-Your-Card-JA.md)、[測定結果](Results-JA.md)を比較してください。
 
 - **Qwen3.8-27B**（UD-Q3_K_XL）は 16 GB カードに入るもっとも高精度なローカルモデルです。
 - **Qwen3.6-35B-A3B** は速度重視の選択肢で、8B モデル並みの速さのまま約 11 ポイント高精度です。

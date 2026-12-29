@@ -15,8 +15,11 @@ Empieza por los logs. Casi siempre nombran el problema:
 - `logs/api/start.js/latest`: el log del lanzador; `logs/sessions/` agrupa las ejecuciones relacionadas de
   instalación, arranque y ayudantes.
 
-La sección [Solución de problemas](../../README_ES.md#solución-de-problemas) del README cubre el lanzador (Pinokio
-que no llega a "Open Web UI"). Esta página cubre el resto.
+## Inicio y actualización con Pinokio
+
+Si no aparece **Open Web UI**, [revisa el registro de inicio](../../README_ES.md#solución-de-problemas). Si Pinokio indica que la instalación de Whisper quedó incompleta, detén el instalador si sigue activo y elige **Repair bundled Whisper installation**. Si la verificación falla, guarda el archivo o la carpeta que indica el registro en otro lugar y vuelve a intentarlo. La reparación conserva el entorno y los libros.
+
+Si falla la actualización, puedes seguir con el entorno anterior. Consulta las guías en inglés para [actualizar o volver a la versión anterior](Troubleshooting.md#pinokio-updates) e [informar de un error](Troubleshooting.md#report-a-failure).
 
 ## Libros y guardados
 
@@ -114,8 +117,7 @@ la respuesta.
 
 ### La descarga del modelo falla o es muy lenta
 
-- Los modelos TTS (unos 3.5 GB cada uno) se descargan de Hugging Face la primera vez que renderizas.
-  Una descarga atascada en 0% es un problema de red, no una app congelada.
+- Reserva unos 4,5 GB por modelo de voz. En una Mac con chip de Apple, Pinokio descarga los modelos durante la instalación. En los demás sistemas se descargan al usarlos por primera vez. Si la descarga se queda en el 0 %, revisa el registro del **Editor de líneas**, la red y el proxy.
 - **China o redes restringidas:** apunta las descargas a un espejo antes de lanzar:
 
   ```

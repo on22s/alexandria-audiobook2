@@ -80,7 +80,7 @@ Desactivar la división por ratio de longitud sigue respetando los topes de memo
 códec sin compilar, medido con `torch.cuda.max_memory_allocated()`). Cargado en `bfloat16`, el modelo ocupa
 unos 4.2-4.3 GB (medido en una NVIDIA L4: 4.18 GB asignados por PyTorch, 4.31 GB reservados por PyTorch y un aumento de 4,277 MiB en `nvidia-smi`),
 y los lotes de 4, 8 y 16 líneas alcanzan picos de unos **7.3, 9.6 y 11.8 GB** asignados. Las muestras más cortas
-usan menos (la prueba de rendimiento CustomVoice de 48 líneas en `README_ES.md` midió 5.9, 5.7 y 6.8 GB asignados
+usan menos (la [prueba de CustomVoice con 48 líneas](Batch-Generation.md#tuning) midió 5.9, 5.7 y 6.8 GB asignados
 con 4, 8 y 16 trabajadores, y 4 líneas en una NVIDIA L4 llegaron a 5.08 GB), mientras que la memoria reservada
 por PyTorch y el total del controlador (`nvidia-smi` o `rocm-smi`) son más altos.
 

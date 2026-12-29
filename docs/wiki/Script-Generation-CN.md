@@ -47,7 +47,7 @@
 ]
 ```
 
-- **`speaker`**——`NARRATOR`，或角色表中大写形式的角色名。
+- `speaker` 表示旁白（`NARRATOR`）或角色表中的人物。审阅时检查标为 `UNKNOWN` 的行和角色别名。
 - **`text`**——实际说出的内容。归属标签（"she said"）属于旁白，引号会去掉：说话这个事实由 speaker 字段承载。
 - **`instruct`**——一到两句话的简短声音指示（约 8–15 个词），描述情绪、演绎和音质。
 
@@ -112,7 +112,7 @@
 | 存在惩罚 | 0 | |
 | 禁用令牌 | 空 | 逗号分隔；不要把 `<think>` 放进去 |
 
-已发布的准确率数字是在 temperature 0 下测的，此时重跑在每一行上都会给出相同答案。
+大多数[说话人识别测试](Results-CN.md)把温度设为 0。比较结果前，请核对每次测试的设置。
 
 ### 文本如何切分
 
@@ -141,12 +141,12 @@
 
 ## 提示词
 
-三遍各自读取 `app/` 下自己的提示词文件，而审阅遍读取仓库根目录下的 `review_prompts.txt`：
+每个文件都包含系统消息、单独一行的 `---SEPARATOR---` 和用户消息。编辑时请保留各步骤需要的占位符。
 
-- `app/default_prompts_segment.txt`（第 1 步）、`app/default_prompts_attribute.txt`（第 2 步）、`app/default_prompts_instruct.txt`（第 3 步）；
-- `review_prompts.txt`（仓库根目录）用于审阅遍。
-
-每个文件包含一条系统消息、一行 `---SEPARATOR---`，然后是一条带 `{roster}` 和 `{batch}` 占位符的用户消息。
+- 切分文本 ([app/default_prompts_segment.txt](../../app/default_prompts_segment.txt)) `{chunk}`
+- 判断说话人 ([app/default_prompts_attribute.txt](../../app/default_prompts_attribute.txt)) `{roster}`, `{batch}`
+- 添加朗读指示 ([app/default_prompts_instruct.txt](../../app/default_prompts_instruct.txt)) `{batch}`
+- 审阅脚本 ([review_prompts.txt](../../review_prompts.txt)) `{context}`, `{batch}`
 
 要修改它们：
 
@@ -158,11 +158,13 @@
 
 ### 其他语言的书
 
-默认提示词是为英语写的。其他语言请按该语言的惯例改写——法语引号（« »）、日语括号（「」）、通常的说话归属方式——并把 **TTS 语言**设为对应语言。
+默认提示词面向英文。处理中文书时，请按原文的引号和说话方式调整提示词。在“设置”里把“TTS 语言”设为“中文”或“自动（检测）”。上传时应用会尝试修复常见的编码错误。如果仍有乱码，请在“编辑器”里改正相应的行。
+
+其他语言也要留意对话的标点，例如法语的 « » 和日语的「」。[中文说话人识别测试](Results-CN.md#中文说话人识别测试)使用匿名角色编号。
 
 ## 用哪个模型
 
-按显存给出的实测推荐（带分数）见[适合你显卡的模型](Which-Model-For-Your-Card-CN.md)和 README 的[推荐的 LLM 模型](../../README.md#recommended-llm-models)。简而言之：
+请按显存大小[选择适合你显卡的模型](Which-Model-For-Your-Card-CN.md)，再查看[各模型的实测成绩](Results-CN.md)。
 
 - **Qwen3.8-27B** 的 UD-Q3_K_XL 是能放进 16 GB 显卡的最准本地模型。
 - **Qwen3.6-35B-A3B** 是快的选择：速度约与 8B 模型相当，准确率高约 11 个点。

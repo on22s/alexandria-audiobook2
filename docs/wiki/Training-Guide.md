@@ -256,7 +256,8 @@ because the voice never learns how to move from one sentence to the next. Includ
 ## Other languages
 
 An adapter trained on one language carries that language's accent. An English-trained adapter
-reads German text with English pronunciation. Listen to a sample to decide if the accent fits.
+reads German text with English pronunciation. The accent is sometimes acceptable,
+but often it is not. Listen to a sample to decide if the accent fits.
 
 **Train a separate adapter per language for each speaker**, and set the Training tab's
 **Language** to the dataset's language (English, Chinese, Korean, Japanese, French, German,
