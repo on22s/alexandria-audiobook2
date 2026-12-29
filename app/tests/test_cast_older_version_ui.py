@@ -3,7 +3,6 @@
 This runs the real cast-list code of the page with a small DOM and a small server. A test presses the button by running the
 onclick text of the notice, so a renamed handler fails here too.
 """
-from pathlib import Path
 import subprocess
 import unittest
 
