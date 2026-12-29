@@ -39,8 +39,9 @@ from tests.three_pass_family import THREE_PASS_FAMILY
 
 MATRIX_ARTIFACT = os.environ.get(
     'AA2_RECOVERY_MATRIX_ARTIFACT', '/tmp/opencode/recovery_validation_matrix.json')
+# The first turn needs Pass 2 even with the cast. The second has an explicit tag.
 SOURCE = (
-    '"Where is he?" asked MIRA. "Gone," said DANA. MIRA walked beside the river and '
+    '"Where is he?" MIRA paced. "Gone," said DANA. MIRA walked beside the river and '
     'looked at the door for a long moment. DANA waited outside in the cold. '
     'MIRA closed the door. DANA looked at the window beside the old stone bridge.'
 )

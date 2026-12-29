@@ -11,7 +11,8 @@ from dataclasses import replace
 from llm_provider import apply_script_split_policy
 from generate_script import call_llm_for_entries, ensure_run_request_params
 from bracket_roles import SYSTEM_SPEAKER, is_bracket_system_row
-from speaker_identity import get_normalized_speaker_label, stabilize_speaker_identities
+from speaker_identity import (get_normalized_speaker_label, is_group_speaker_label,
+                              stabilize_speaker_identities)
 from silent_word_characters import remove_silent_word_characters
 from default_prompts import load_attribute_prompts, load_instruct_prompts
 from pass_quality import (
@@ -31,7 +32,8 @@ from language_prompt_packs import (
     validate_prompt_language_mode,
 )
 from lmstudio_settings import TokenBudgetError
-from utils import is_nonverbal_text
+from roxy_quote_vocabulary import NAME_TITLE_PREFIXES, _AUTO_GROUNDED_LEAD, _AUTO_LEAD_WINDOW
+from utils import is_generic_speaker, is_nonverbal_text
 
 from sylphiette_three_pass_settings import (
     ATTRIBUTE_TOKENS_PER_ENTRY,
@@ -468,7 +470,7 @@ def attribute_batch(client, model_name, frozen_batch, params, roster,
                     exhaustion_sink=None, entries_provider=None, surround=None,
                     cast=None, keep_scope="line", speaker_traits=False, roster_traits=None,
                     *, repair_exact_shift=False, targeted_shift_feedback=False,
-                    preceding_entries=None, _batch_offset=0):
+                    preceding_entries=None, _batch_offset=0, _tag_evidence=None):
     """Assign speakers to one batch of frozen {type,text} entries. Enforces the
     text freeze; retries on invalid output. On exhaustion: 'fail' raises
     PassExhausted (testing default); 'fallback' keeps frozen text and labels
@@ -504,6 +506,8 @@ def attribute_batch(client, model_name, frozen_batch, params, roster,
         tag_evidence = get_attribution_tag_evidence_projection(proofs, continuations)
         snapshot = get_attribution_snapshot_digest([
             frozen_batch, sorted(established_names), sorted(known_names), aliases])
+    elif _tag_evidence is not None:
+        tag_evidence = _tag_evidence
     else:
         tag_evidence = get_attribution_tag_evidence(
             frozen_batch, source_text, established_names | known_names, aliases, preceding_entries)
@@ -926,12 +930,89 @@ def _is_full_batch_outage(exhausted, batch_size):
             } == set(range(batch_size)))
 
 
+def _get_sieved_speakers(rows, source, names, aliases, proofs, continuations):
+    """Settle complete quotations with an exact established subject (#2840).
+
+    Validation also accepts fragments, title and surname matches, and new
+    source-attested labels. None alone warrants choosing the voice here.
+    """
+    settled = {}
+    for i, proof in proofs.items():
+        speaker = proof["speaker"]
+        subject = remove_silent_word_characters(source[slice(*proof["name_bounds"])]).upper()
+        if (speaker not in names or aliases.get(subject, subject) != speaker
+                or subject.split()[0].rstrip(".").casefold() in NAME_TITLE_PREFIXES
+                or speaker in ("UNKNOWN", SYSTEM_SPEAKER)
+                or is_generic_speaker(speaker) or is_group_speaker_label(speaker)):
+            continue
+        # A suffix can validate a split quote but cannot speak for its prefix.
+        # Leave competing introductions and tags on another line to the model.
+        opener = proof["opener_offset"]
+        tag = source[proof["closing_offset"] + 1:proof["reporting_tag_bounds"][1]]
+        if (source[opener + 1:proof["quote_bounds"][0]].strip()
+                or len(tag.splitlines()) > 1
+                or _AUTO_GROUNDED_LEAD.search(source[max(0, opener - _AUTO_LEAD_WINDOW):opener])):
+            continue
+        settled[i] = speaker
+
+    # The resolver checks the intervening tag, paragraph, questions, competing
+    # speakers and action beats. Require the same anchor to pass Tier 1 too.
+    anchor = None
+    for i, row in enumerate(rows):
+        if row.get("type") != "SPOKEN":
+            continue
+        if i in continuations and anchor is not None and continuations[i] == settled[anchor]:
+            end = proofs[anchor]["reporting_tag_bounds"][1]
+            text = row["text"].strip()
+            start = source.find(text, end)
+            if start > end and not source[end:start - 1].strip(" .,\t"):
+                settled[i] = continuations[i]
+        anchor = i if i in proofs and i in settled else None
+    return settled
+
+
+def _get_speaker_sieve(batch, roster, options):
+    """Return the validated fixed rows and the evidence for the model pass."""
+    from pass_quality import get_attribution_tag_proofs, get_attribution_tag_evidence_projection
+    source = options.get("source_text")
+    cast = options.get("cast") or {}
+    known = cast.get("known_names") or set()
+    names = set(roster or ()) | set(known)
+    provider = options.get("entries_provider")
+    # A book's System rows must remain in the attribution request as context.
+    # Judge, summary and custom providers can require evidence beyond a name.
+    if (not source or not names or options.get("speaker_traits")
+            or any(is_bracket_system_row(row) for row in batch)
+            or options.get("repair_exact_shift") or options.get("targeted_shift_feedback")
+            or (options.get("surround") or {}).get("entries")
+            or (provider is not None and not hasattr(provider, "remember_speakers"))):
+        return {}, None
+    aliases = cast.get("alias_to_name") or {}
+    proofs, continuations = get_attribution_tag_proofs(
+        batch, source, names, aliases, options.get("preceding_entries"))
+    evidence = get_attribution_tag_evidence_projection(proofs, continuations)
+    speakers = _get_sieved_speakers(batch, source, names, aliases, proofs, continuations)
+    if not speakers:
+        return {}, evidence
+    # Use the native gate even for a window that makes no request. UNKNOWN
+    # stands in only for the unresolved rows, which still go through Pass 2.
+    answers = [{"n": i, "speaker": speakers.get(i, "UNKNOWN" if row["type"] == "SPOKEN" else "NARRATOR")}
+               for i, row in enumerate(batch)]
+    if not validate_attribution(batch, answers, source, known_names=known, tag_evidence=evidence,
+                                speaker_aliases=aliases, established_names=roster)["passed"]:
+        return {}, evidence
+    named = get_named_from_answer(batch, answers, cast)
+    if all(i in speakers or row["type"] == "NARRATOR" for i, row in enumerate(batch)):
+        return dict(enumerate(named)), evidence
+    return {i: named[i] for i in speakers}, evidence
+
+
 def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
                           votes=1, vote_temperature=0.3, **kwargs):
     """Attribute one batch, optionally by majority vote across seeded samples.
 
-    votes=1 is the greedy path and is byte-identical to calling attribute_batch
-    directly, so this is inert unless voting is switched on.
+    Resolve unambiguous speakers once. Only the remaining entries need
+    a greedy call (votes=1) or a ballot for each seed.
 
     Above 1, the batch is attributed once per fixed seed at vote_temperature
     and the majority wins per entry. Greedy commits to a single path with no
@@ -948,6 +1029,48 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
         # Every vote reads the rows again.
         kwargs["preceding_entries"] = get_aligned_preceding_entries(
             frozen_batch, kwargs["preceding_entries"])
+    fixed, evidence = _get_speaker_sieve(frozen_batch, roster, kwargs)
+    if not fixed:
+        if evidence is not None:
+            kwargs["_tag_evidence"] = evidence
+        return _attribute_model_votes(client, model_name, frozen_batch, params, roster,
+                                      votes, vote_temperature, **kwargs)
+
+    pending = [i for i in range(len(frozen_batch)) if i not in fixed]
+    exhausted = []
+    confidence = [1.0] * len(frozen_batch)
+    if pending:
+        # Keep the actual script neighbors even when two filtered rows become
+        # adjacent. Exhaustion positions belong to the caller's original batch.
+        previous = get_aligned_preceding_entries(frozen_batch, kwargs.get("preceding_entries"))
+        kwargs["preceding_entries"] = [previous[i] for i in pending]
+        kwargs["neighbor_contexts"] = get_missing_entry_contexts(
+            frozen_batch, pending, neighbor_contexts=kwargs.get("neighbor_contexts"))
+        # Unresolved titles carry a separate index map. Let the native gate
+        # rebuild both maps in that case rather than lose a title conflict.
+        if not evidence.unresolved_titles:
+            kwargs["_tag_evidence"] = {j: evidence[i] for j, i in enumerate(pending) if i in evidence}
+        sink = kwargs.get("exhaustion_sink")
+        kwargs["exhaustion_sink"] = exhausted
+        try:
+            result, shares = _attribute_model_votes(
+                client, model_name, [frozen_batch[i] for i in pending], params, roster,
+                votes, vote_temperature, **kwargs)
+        finally:
+            if sink is not None:
+                sink.extend((pending[i], attempt) for i, attempt in exhausted)
+        for i, row, share in zip(pending, result, shares, strict=True):
+            fixed[i] = row
+            confidence[i] = share
+    rows = [fixed[i] for i in range(len(frozen_batch))]
+    provider = kwargs.get("entries_provider")
+    if provider is not None and not exhausted:
+        provider.remember_speakers(frozen_batch, rows)
+    return rows, confidence
+
+
+def _attribute_model_votes(client, model_name, frozen_batch, params, roster,
+                           votes, vote_temperature, **kwargs):
     if votes == 1:
         result = attribute_batch(client, model_name, frozen_batch, params,
                                  roster, **kwargs)
