@@ -1134,8 +1134,9 @@ async def drift_check_endpoint(request: DriftCheckRequest, background_tasks: Bac
             flagged = voice_drift.apply_drift_results(
                 project_manager, report["results"], threshold, expected_chunks=chunks)
             scored = sum(1 for r in report["results"] if r["score"] is not None)
+            errors = sum(1 for r in report["results"] if r.get("error"))
             state["logs"].append(
-                f"Checked {scored} chunk(s) at threshold {threshold}: {flagged} flagged.")
+                f"Checked {scored} chunk(s) at threshold {threshold}: {flagged} flagged. {errors} with errors.")
             for r in report["results"]:
                 if r["flagged"]:
                     state["logs"].append(f"  Chunk {r['index']} drifted: {r['score']} vs {get_safe_file_name(r['reference'])}")

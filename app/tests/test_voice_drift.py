@@ -1199,12 +1199,9 @@ class DriftLineErrorIsolationTests(unittest.TestCase):
         from pydub import AudioSegment
         from pydub.exceptions import CouldntDecodeError
         real = AudioSegment.from_file
-        # A missing program keeps its own reason instead of blaming the file.
         for error, reason in (
             *((error, f"no readable audio in this file: {type(error).__name__}") for error in (
                 IndexError("x"), KeyError("codec_type"), struct.error("x"), TypeError("x"), ZeroDivisionError("x"))),
-            (FileNotFoundError(2, "No such file or directory", "ffmpeg"),
-             "FileNotFoundError (No such file or directory)"),
             (CouldntDecodeError("long " * 100), "CouldntDecodeError (long long"),
         ):
             calls = []
@@ -1240,7 +1237,7 @@ class DriftLineErrorIsolationTests(unittest.TestCase):
                 selected = self._check(indices=[0])
                 self.assertIsNone(selected["error"])
                 self.assertEqual([("u0", 0.8)], [(row["uid"], row["score"]) for row in selected["results"]])
-                # The outlier check shares this index and still refuses the book.
+                # The strict grouping API still refuses the book.
                 with self.assertRaisesRegex(exc_type, reason):
                     voice_drift.get_drift_voice_groups(self.chunks, self.config)
                 # No other line can take the bad line as its reference.
@@ -1336,17 +1333,13 @@ class DriftLineErrorIsolationTests(unittest.TestCase):
         after = json.loads(Path(manager.chunks_path).read_text(encoding="utf-8"))
         self.assertEqual(prior_drift, after[0]["drift"])
 
-    def test_route_saves_the_good_scores_beside_the_line_errors(self):
+    def _run_drift_task(self):
         import asyncio
         from functools import partial
         from fastapi import BackgroundTasks
         from routers import editor
         from tests.refactor_patch_helpers import get_editor_family, patch_family
 
-        (self.root / "text.mp3").write_bytes(b"not audio")
-        self.config["BAD"] = {"type": "clone", "ref_audio": "../x.wav"}
-        self.config["WORSE"] = {"type": "clone", "ref_audio": "ref.wav"}
-        self.chunks.append({**self.chunks[1], "id": 3, "uid": "u3", "speaker": "WORSE", "audio_path": "text.mp3"})
         manager = ProjectManager(str(self.root))
         Path(manager.chunks_path).write_text(json.dumps(self.chunks), encoding="utf-8")
         Path(manager.voice_config_path).write_text(json.dumps(self.config), encoding="utf-8")
@@ -1366,10 +1359,77 @@ class DriftLineErrorIsolationTests(unittest.TestCase):
              patch.object(voice_drift, "get_speaker_model_python", return_value=sys.executable), \
              patch.object(voice_drift, "check_voice_drift", check):
             asyncio.run(invoke())
-        logs = "\n".join(state["logs"])
+        self.assertFalse(state["running"])
+        return "\n".join(state["logs"]), Path(manager.chunks_path).read_bytes()
+
+    def test_route_preserves_saved_scores_if_the_decoder_cannot_start(self):
+        import errno
+        from pydub import AudioSegment
+
+        for row in self.chunks:
+            row["drift"] = {"score": 0.91, "flagged": False, "reference": "clone:GOOD"}
+        original = json.dumps(self.chunks).encode()
+        # Use the real probe, then fail at the converter launch.
+        with patch.object(AudioSegment, "converter", str(self.root / "missing" / "ffmpeg")):
+            logs, after = self._run_drift_task()
+        self.assertEqual(original, after)
+        self.assertIn("ffmpeg", logs)
+        self.assertNotIn(self.temp.name, logs)
+        self.assertNotIn("Checked ", logs)
+
+        real = AudioSegment.from_file
+        for error in (FileNotFoundError(errno.ENOENT, "No such file or directory", "ffmpeg"),
+                      PermissionError(errno.EACCES, "Permission denied", "ffprobe"),
+                      OSError(errno.ENOEXEC, "Cannot start converter")):
+            # A later batch can lose its decoder after a successful batch.
+            with self.subTest(error=error), patch.object(voice_drift, "DRIFT_BATCH_SIZE", 1), \
+                 patch.object(AudioSegment, "from_file", side_effect=[
+                     real(str(self.root / name), format="wav") for name in ("good0.wav", "ref.wav")
+                 ] + [error]) as decode:
+                logs, after = self._run_drift_task()
+                self.assertEqual(3, decode.call_count)
+                self.assertEqual(original, after)
+                self.assertNotIn("Checked ", logs)
+                self.assertIn("ffmpeg", logs)
+
+    def test_missing_clip_and_open_failure_only_replace_the_bad_score(self):
+        import errno
+        logs, _ = self._run_drift_task()
+        self.assertIn("0 with errors", logs)
+        for row in self.chunks:
+            row["drift"] = {"score": 0.91, "flagged": False}
+        real = voice_drift._open_regular_audio_file
+
+        def vanish(src):
+            if Path(src).name == "bad.wav":
+                raise FileNotFoundError(errno.ENOENT, "No such file or directory", src)
+            return real(src)
+
+        with patch.object(voice_drift, "_open_regular_audio_file", side_effect=vanish):
+            report = self._check()
+            self._assert_only_bad_line_failed(report, "clone:BAD", "audio decode failed",
+                                              "FileNotFoundError (No such file or directory)")
+            self.assertLessEqual(len(report["results"][1]["error"]), len("audio decode failed: ") + 160)
+            logs, after = self._run_drift_task()
+        self.assertEqual([0.8, None, 0.8], [row["drift"]["score"] for row in json.loads(after)])
+        self.assertIn("FileNotFoundError", json.loads(after)[1]["drift"]["error"])
+        self.assertNotIn(self.temp.name, logs + after.decode())
+        (self.root / "bad.wav").unlink()
+        logs, after = self._run_drift_task()
+        self.assertEqual([0.8, None, 0.8], [row["drift"]["score"] for row in json.loads(after)])
+        self.assertEqual("chunk audio missing", json.loads(after)[1]["drift"]["error"])
+        self.assertIn("1 with errors", logs)
+
+    def test_route_saves_the_good_scores_beside_the_line_errors(self):
+        (self.root / "text.mp3").write_bytes(b"not audio")
+        self.config["BAD"] = {"type": "clone", "ref_audio": "../x.wav"}
+        self.config["WORSE"] = {"type": "clone", "ref_audio": "ref.wav"}
+        self.chunks.append({**self.chunks[1], "id": 3, "uid": "u3", "speaker": "WORSE", "audio_path": "text.mp3"})
+        logs, after = self._run_drift_task()
         self.assertIn("Checked 2 chunk(s) at threshold 0.45: 0 flagged.", logs)
+        self.assertIn("2 with errors", logs)
         self.assertNotIn("Voice-drift check error", logs)
-        saved = json.loads(Path(manager.chunks_path).read_text(encoding="utf-8"))
+        saved = json.loads(after)
         self.assertEqual([0.8, None, 0.8, None], [row["drift"]["score"] for row in saved])
         self.assertIn(self.TRAVERSAL, saved[1]["drift"]["error"])
         self.assertIn("audio decode failed", saved[3]["drift"]["error"])

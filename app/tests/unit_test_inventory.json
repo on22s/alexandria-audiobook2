@@ -4941,7 +4941,8 @@
     , "tests.test_chunk_outlier_check.OutlierEvidenceTests.test_source_switch_and_voice_config_reject_batch"
   ]
   , "test_chunk_outlier_routes": [
-    "tests.test_chunk_outlier_routes.OutlierRouteTests.test_audio_running_refuses_before_admission"
+    "tests.test_chunk_outlier_routes.OutlierRouteTests.test_alias_cycle_is_unavailable_beside_eight_measured_takes"
+    , "tests.test_chunk_outlier_routes.OutlierRouteTests.test_audio_running_refuses_before_admission"
     , "tests.test_chunk_outlier_routes.OutlierRouteTests.test_cancel_owner_and_mid_scan_cancel_publish_nothing"
     , "tests.test_chunk_outlier_routes.OutlierRouteTests.test_claim_is_cpu_only_before_worker_runs"
     , "tests.test_chunk_outlier_routes.OutlierRouteTests.test_completed_facts_fence_actual_voice_change_and_missing_audio"
@@ -4962,6 +4963,7 @@
     , "tests.test_chunk_outlier_scan.OutlierScanTests.test_different_characters_do_not_create_a_comparison_population"
     , "tests.test_chunk_outlier_scan.OutlierScanTests.test_effective_voice_timeline_states_are_not_pooled"
     , "tests.test_chunk_outlier_scan.OutlierScanTests.test_full_population_one_decode_per_take_and_no_input_mutation"
+    , "tests.test_chunk_outlier_scan.OutlierScanTests.test_legacy_speaker_cycle_is_unavailable_even_when_render_inputs_resolve"
     , "tests.test_chunk_outlier_scan.OutlierScanTests.test_outside_audio_is_never_decoded_and_missing_stays_unavailable"
     , "tests.test_chunk_outlier_scan.OutlierScanTests.test_unsafe_paths_rejected_before_realpath"
     , "tests.test_chunk_outlier_scan.OutlierScanTests.test_vanishing_take_is_unavailable"
@@ -7878,7 +7880,10 @@
     "tests.test_drift_voice_states.DriftVoiceStateTests.test_alias_and_dynamic_narrator_use_same_effective_inputs_as_generation"
     , "tests.test_drift_voice_states.DriftVoiceStateTests.test_clone_and_lora_timeline_states_choose_their_own_configured_reference"
     , "tests.test_drift_voice_states.DriftVoiceStateTests.test_custom_design_and_ensemble_fallbacks_only_use_compatible_states"
+    , "tests.test_drift_voice_states.DriftVoiceStateTests.test_fallback_cannot_borrow_an_identical_uid_from_another_voice"
+    , "tests.test_drift_voice_states.DriftVoiceStateTests.test_first_readable_reference_belongs_to_the_same_timeline_state"
     , "tests.test_drift_voice_states.DriftVoiceStateTests.test_late_compatible_reference_change_still_refuses_publication"
+    , "tests.test_drift_voice_states.DriftVoiceStateTests.test_no_readable_reference_never_scores_a_damaged_clip_against_itself"
     , "tests.test_drift_voice_states.DriftVoiceStateTests.test_single_state_self_reference_is_explicitly_unmeasured"
     , "tests.test_drift_voice_states.DriftVoiceStateTests.test_timeline_alias_uses_selected_root_reference_before_ensemble_members"
     , "tests.test_drift_voice_states.DriftVoiceStateTests.test_unselected_compatible_reference_survives_batch_boundaries"
@@ -31406,8 +31411,10 @@
     , "tests.test_voice_drift.DriftLineErrorIsolationTests.test_adapter_store_faults_fail_the_voice_but_a_busy_store_stops_the_check"
     , "tests.test_voice_drift.DriftLineErrorIsolationTests.test_faults_of_the_whole_check_are_not_written_on_every_line"
     , "tests.test_voice_drift.DriftLineErrorIsolationTests.test_file_without_audio_fails_only_its_own_line"
+    , "tests.test_voice_drift.DriftLineErrorIsolationTests.test_missing_clip_and_open_failure_only_replace_the_bad_score"
     , "tests.test_voice_drift.DriftLineErrorIsolationTests.test_path_the_system_cannot_resolve_is_refused_for_its_own_line"
     , "tests.test_voice_drift.DriftLineErrorIsolationTests.test_refused_reference_path_fails_only_its_own_line"
+    , "tests.test_voice_drift.DriftLineErrorIsolationTests.test_route_preserves_saved_scores_if_the_decoder_cannot_start"
     , "tests.test_voice_drift.DriftLineErrorIsolationTests.test_route_saves_the_good_scores_beside_the_line_errors"
     , "tests.test_voice_drift.DriftLineErrorIsolationTests.test_undecodable_file_error_types_stay_on_the_line"
     , "tests.test_voice_drift.DriftLineErrorIsolationTests.test_unreadable_voice_settings_fail_only_their_own_line"
@@ -31432,6 +31439,7 @@
     "tests.test_voice_drift_batches.VoiceDriftBatchTests.test_batches_bound_pcm_files_and_keep_owner_order"
     , "tests.test_voice_drift_batches.VoiceDriftBatchTests.test_default_scorer_preserves_one_total_deadline_across_subprocesses"
     , "tests.test_voice_drift_batches.VoiceDriftBatchTests.test_later_batch_error_returns_no_partial_measurement_and_cleans_files"
+    , "tests.test_voice_drift_batches.VoiceDriftBatchTests.test_short_last_batch_and_short_references_never_reach_ecapa"
     , "tests.test_voice_drift_batches.VoiceDriftBatchTests.test_unselected_first_chunk_stays_fallback_reference_across_batches"
   ]
   , "test_voice_drift_boundaries": [
@@ -31450,6 +31458,7 @@
     , "tests.test_voice_drift_properties.VoiceDriftPropertyTests.test_get_drift_threshold_always_returns_valid_open_interval_float"
     , "tests.test_voice_drift_properties.VoiceDriftPropertyTests.test_get_reference_for_speaker_never_raises_type_or_nul_error"
     , "tests.test_voice_drift_properties.VoiceDriftPropertyTests.test_one_bad_line_never_costs_another_line_its_score"
+    , "tests.test_voice_drift_properties.VoiceDriftPropertyTests.test_only_embeddable_lengths_reach_the_scorer"
     , "tests.test_voice_drift_properties.VoiceDriftPropertyTests.test_the_shared_profile_is_in_force"
     , "tests.test_voice_drift_properties.VoiceDriftPropertyTests.test_voice_groups_enforces_exact_depth_boundary"
   ]
