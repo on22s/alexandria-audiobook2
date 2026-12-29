@@ -2855,22 +2855,38 @@ class SpeechVerificationNumberAndSignTests(unittest.TestCase):
                 ('U. S. $50', 'U.S. 51', ['50'], ['51']), ('U.S.$50', 'US 51', ['50'], ['51']),
                 ('U.S.$50', '51 U.S. dollars', ['50'], ['51']), ('$50 C.A.D.', 'C A D fifty-one', ['50'], ['51']),
                 ('H.K.$5 million', 'H K 6 million', ['5', 'million'], ['6000000']),
-                ('U.S.$50 and $20 U.S.', 'U S 51 and 30 U.S.', ['50'], ['51'])):
+                ('U.S.$50 and $20 U.S.', 'U S 51 and 30 U.S.', ['50'], ['51']),
+                ('A$50', 'A 51', ['50'], ['51']), ('A$50-60', 'A 51-60', ['50', '60'], ['5160']),
+                ('U.S.$50-60', 'U S 51-60', ['50', '60'], ['5160']),
+                ('U.S.$50-60', '51-61 U.S.', ['50', '60'], ['5161'])):
             for line in self.LINES:
                 with self.subTest(source=source, heard=heard, line=line):
                     result = get_speech_comparison(line.format(source), line.format(heard), language='en')
                     regions = get_corroborated_regions(result, result)
                     self.assertIn((expected, observed),
                                   [(region['expected_tokens'], region['observed_tokens']) for region in regions])
-        # Other letters or extra words beside the amount still leave the difference unproven.
+        # Other letters, extra or reused code tokens, or out-of-window codes leave the difference unproven.
         for source, heard in (('U.S.$50', 'A U 51'), ('U.S.$50', 'S U 51'), ('U.S.$50', 'X U S 51'),
                               ('U.S.$50', 'U S B 51'), ('$50 U.S.', '51 U.S.B.'), ('U.S.$50', 'S 51'),
-                              ('R.X.$50', 'R X 51'), ('U S U.S.$50', 'U S 51'), ('U.S.$5 million', '6 million U S B')):
+                              ('R.X.$50', 'R X 51'), ('U S U.S.$50', 'U S 51'), ('U.S.$50 U S', '51 U S'),
+                              ('U.S.$5 million', '6 million U S B'), ('A$50', '51 a'),
+                              ('U.S.$50 million', 'U.S. 50 billion U.S.'),
+                              ('$50 million CAD and $50 CAD', '50 billion cad CAD and 50 CAD'),
+                              ('U.S.$50 U.S.$20', '51 U S 21'), ('$50 U.S.$20', '51 U S U S 21')):
             for line in self.LINES:
                 with self.subTest(unproven=source, heard=heard, line=line):
                     result = get_speech_comparison(line.format(source), line.format(heard), language='en')
                     self.assertEqual('review', result['status'])
                     self.assertNotIn('replace', [region['kind'] for region in get_corroborated_regions(result, result)])
+        # Matching amounts must never silently erase extra code words or broken punctuation to clean.
+        for source, heard in (('US$50,000', 'US $50 thousand US'), ('U.S.$50,000', 'U.S. $50 thousand U.S.'),
+                              ('$50 thousand CAD and $50 CAD', '$50,000 cad CAD and 50 CAD'),
+                              ('U.S.$50', 'U! S? $fifty'), ('US$50', '$fifty us'), ('A$50', '$fifty a')):
+            for line in self.LINES:
+                with self.subTest(keep_review=source, heard=heard, line=line):
+                    result = get_speech_comparison(line.format(source), line.format(heard), language='en')
+                    self.assertEqual('review', result['status'])
+                    self.assertTrue(result['differences'])
 
     def test_4578_an_unspaced_signed_list_keeps_every_sign(self):
         for source, heard, lost in (
@@ -4084,6 +4100,20 @@ class SpeechVerificationNumberPropertyTests(unittest.TestCase):
         self.assertEqual([([str(value)], [str(heard)])] if value != heard else [],
                          [(region['expected_tokens'], region['observed_tokens'])
                           for region in get_corroborated_regions(result, result)])
+
+    @given(thousands=st.integers(1, 999), code=st.sampled_from(('U.S.', 'US', 'H.K.', 'C.A.D.', 'CAD')),
+           suffix=st.booleans(), dots=st.booleans(), sign=st.sampled_from(('', '$')), figures=st.booleans())
+    @example(thousands=50, code='US', suffix=False, dots=True, sign='$', figures=False)
+    @example(thousands=50, code='U.S.', suffix=True, dots=False, sign='', figures=False)
+    def test_4578_a_repeated_code_beside_the_same_amount_is_reported(
+            self, thousands, code, suffix, dots, sign, figures):
+        spoken_code = code if dots else ' '.join(code.replace('.', ' ').split())
+        source = f'${thousands},000 {code}' if suffix else f'{code}${thousands},000'
+        amount = f'{sign}{thousands},000' if figures else f'{sign}{thousands} thousand'
+        result = get_speech_comparison(self.LINE.format(source),
+                                       self.LINE.format(f'{spoken_code} {amount} {spoken_code}'), language='en')
+        self.assertEqual('review', result['status'])
+        self.assertTrue(result['differences'])
 
     @given(values=st.lists(st.tuples(st.sampled_from('+-−'), st.integers(1, 9999)), min_size=2, max_size=4),
            kept=st.lists(st.booleans(), min_size=4, max_size=4), unit=st.sampled_from(('', ' dollars', '%', '€')),

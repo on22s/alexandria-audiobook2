@@ -27959,6 +27959,7 @@
     , "tests.test_speech_verification_compare.SpeechVerificationNumberPropertyTests.test_4433_matching_digits_do_not_hide_changed_notation"
     , "tests.test_speech_verification_compare.SpeechVerificationNumberPropertyTests.test_4433_retained_codes_cover_the_dollar_sign_only"
     , "tests.test_speech_verification_compare.SpeechVerificationNumberPropertyTests.test_4578_a_dotted_code_never_hides_a_changed_amount"
+    , "tests.test_speech_verification_compare.SpeechVerificationNumberPropertyTests.test_4578_a_repeated_code_beside_the_same_amount_is_reported"
     , "tests.test_speech_verification_compare.SpeechVerificationNumberPropertyTests.test_4578_the_space_in_a_signed_list_changes_no_verdict"
     , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4297_sound_note_digits_do_not_add_numeric_ambiguity"
     , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4323_currency_rate_shorthand_swaps_and_signed_approximate_rates"
