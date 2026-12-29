@@ -453,17 +453,24 @@ class ChosenVoiceTests(unittest.TestCase):
                                             {"from_index": 5, "from_uid": "@5", "version_id": "old"}]}})
     @given(get_linked_cast())
     def test_a_joined_speaker_sounds_the_same_on_every_line_outside_a_loop(self, cast):
-        cards = {"Alice": self.UNSET, **cast}
+        # Zed is not on the way to the voice of Ally. The lines that his changes were saved on are gone.
+        zed = {**self.CLONE, "versions": {"new": self.SERENA, "old": self.RYAN}, "version_timeline": [
+            {"from_index": line, "from_uid": "@gone", "version_id": ("new", "old")[line % 2]} for line in range(7)]}
+        cards = {"Alice": self.UNSET, **cast, "Zed": zed}
         before = copy.deepcopy(cards)
         old = [self.get_sound(cards, "Ally", line) for line in range(7)]
         event(f"loops={old.count(None) > 0} speaks={any(old)}")
         saved = self.join(cards, {"Ally": "Alice"})
         self.assertEqual(before, cards)
         if any(old):
+            spoken = next(filter(None, old))
             for line, sound in enumerate(old):
                 new = self.get_sound(saved, "Alice", line)
                 self.assertNotIn(new, (None, {"type": "custom", "voice": "Aiden", "seed": "-1"}))
                 self.assertIn(sound, (new, None), f"line {line}")
+                if None in old:  # In a loop the voice from before it goes on. A loop on the first line has only the voice after it.
+                    spoken = sound or spoken
+                    self.assertEqual(spoken, new, f"line {line}")
             for point in saved["Alice"].get("version_timeline", ()):
                 self.assertEqual({"from_index": point["from_index"], "from_uid": f"@{point['from_index']}", "version_id": point["version_id"]}, point)
         else:
@@ -592,6 +599,78 @@ class ChosenVoiceTests(unittest.TestCase):
                  "Al": {**self.RYAN, "versions": {"old": {"alias_of": "Dora"}, "solo": self.SERENA},
                         "version_timeline": [{"from_index": 1, "version_id": "old"}]}, "Dora": {"alias_of": "Al"}}
         self.assertEqual(cards["Alice"]["versions"], self.join(cards)["Alice"]["versions"])
+
+    def test_a_repaired_loop_keeps_the_pre_loop_voice_instead_of_an_earlier_base_voice(self):
+        cases = (
+            ("unset base behind line-zero version", self.UNSET,
+             {"v0": self.SERENA, "v2": {"alias_of": "Dora"}},
+             [{"from_index": 0, "version_id": "v0"}, {"from_index": 2, "version_id": "v2"}],
+             ["Serena", "Serena", "Serena", "Serena"]),
+            ("earlier base voice behind a later pre-loop version", self.RYAN,
+             {"v1": self.SERENA, "v2": {"alias_of": "Dora"}},
+             [{"from_index": 1, "version_id": "v1"}, {"from_index": 2, "version_id": "v2"}],
+             ["Ryan", "Serena", "Serena", "Serena"]),
+            ("line-zero loop starts with the first working voice", self.RYAN,
+             {"v0": {"alias_of": "Dora"}, "v1": self.SERENA},
+             [{"from_index": 0, "version_id": "v0"}, {"from_index": 1, "version_id": "v1"}],
+             ["Serena", "Serena", "Serena", "Serena"]),
+        )
+        for label, base, versions, timeline, expected in cases:
+            with self.subTest(label):
+                cards = {"Alice": self.UNSET, "Al": self.UNSET, "Dora": {"alias_of": "Ally"},
+                         "Ally": {**base, "versions": versions, "version_timeline": timeline}}
+                saved = self.join(cards, {"Al": "Alice", "Ally": "Alice"})
+                self.assertEqual(expected, [self.get_heard(saved, "Alice", line) for line in range(4)])
+
+    def test_an_unrelated_speaker_timeline_anchor_cannot_hijack_a_repaired_loop(self):
+        zed = {**self.SERENA, "versions": {"z1": self.CLONE},
+               "version_timeline": [{"from_index": 4, "from_uid": "@99", "version_id": "z1"}]}
+        for label, dora_uid in (("live anchor", {"from_uid": "@4"}), ("index-only anchor", {})):
+            dora = {**self.RYAN, "versions": {"loop": {"alias_of": "Ally"}, "later": self.SERENA},
+                    "version_timeline": [{"from_index": 2, "from_uid": "@2", "version_id": "loop"},
+                                         {"from_index": 4, **dora_uid, "version_id": "later"}]}
+            for order in (("Alice", "Ally", "Dora", "Zed"), ("Zed", "Alice", "Ally", "Dora")):
+                with self.subTest(label=label, order=order):
+                    base = {"Alice": self.UNSET, "Ally": {"alias_of": "Dora"}, "Dora": dora, "Zed": zed}
+                    saved = self.join({name: base[name] for name in order}, {"Ally": "Alice"})
+                    self.assertEqual([{"from_index": 4, **dora_uid, "version_id": "later"}], saved["Alice"]["version_timeline"])
+
+    def test_a_change_that_nobody_hears_does_not_move_the_change_of_a_repaired_loop(self):
+        # The line that "@gone" was saved on is gone, so that change stays at line 4. The change that is heard moves with its line.
+        gone, angry = {"from_index": 4, "from_uid": "@gone"}, {"character_style": "angry"}
+        dora = {**self.RYAN, "versions": {"loop": {"alias_of": "Ally"}, "later": self.SERENA},
+                "version_timeline": [{"from_index": 2, "from_uid": "@2", "version_id": "loop"}, {"from_index": 4, "from_uid": "@4", "version_id": "later"}]}
+        link, after_loop = {**self.RYAN, "alias_of": "Dora"}, ["Ryan", "Serena"]
+        rows = [{"speaker": "Bob", "text": str(line), "uid": f"@{line}"} for line in range(6)]
+        for label, more, expected in (
+                ("a style of Ally, but Dora speaks", {"Ally": {**link, "style_timeline": [{**gone, **angry}]}, "Dora": dora}, after_loop),
+                ("a change of Ally that keeps her link", {"Ally": {**link, "versions": {"note": {"label": "Note"}},
+                                                                   "version_timeline": [{**gone, "version_id": "note"}]}, "Dora": dora}, after_loop),
+                ("a style of Dora that changes nothing", {"Ally": link, "Dora": {**dora, "style_timeline": [{**gone, "character_style": ""}]}}, after_loop),
+                ("a style of Dora, and the same voice once more", {"Ally": link, "Dora": {
+                    **dora, "style_timeline": [{"from_index": 4, "from_uid": "@4", **angry}],
+                    "version_timeline": [dora["version_timeline"][0], {"from_index": 3, "from_uid": "@3", "version_id": "later"},
+                                         {**gone, "version_id": "later"}]}}, ["Serena", "Serena"]),
+                ("a voice and a style of Dora", {"Ally": link, "Dora": {**dora, "style_timeline": [{**gone, **angry}]}}, after_loop),
+                ("a member of a group", {"Ally": link, "Bob": {**self.RYAN, "versions": {"new": self.SERENA}, "version_timeline": [{**gone, "version_id": "new"}]},
+                                         "Dora": {**dora, "versions": {**dora["versions"], "later": {"type": "ensemble", "members": ["Bob"]}}}}, ["Ryan", ["Serena"]])):
+            with self.subTest(label):
+                saved = self.join({"Alice": self.UNSET, **more}, {"Ally": "Alice"})
+                self.assertEqual([4, "@4"], [saved["Alice"]["version_timeline"][-1][key] for key in ("from_index", "from_uid")])
+                moved = resolve_timeline_anchors(saved, [{"speaker": "Bob", "text": "New.", "uid": "@new"}, *rows])
+                self.assertEqual(expected, [self.get_heard(moved, "Alice", line) for line in (4, 5)])
+        # The change to a group has no line identity of its own, and does not get the one of a member.
+        group = {**more["Dora"], "version_timeline": [dora["version_timeline"][0], {"from_index": 4, "version_id": "later"}]}
+        saved = self.join({"Alice": self.UNSET, **more, "Dora": group}, {"Ally": "Alice"})
+        self.assertEqual([{"from_index": 4, "version_id": "later"}], saved["Alice"]["version_timeline"])
+
+    def test_a_damaged_point_does_not_hide_the_changes_after_it_from_a_repaired_loop(self):
+        cards = {"Alice": self.UNSET, "Ally": {"alias_of": "Dora"}, "Dora": {
+            **self.RYAN, "versions": {"loop": {"alias_of": "Ally"}, "later": {**self.SERENA, "description": "Keep note."}},
+            "version_timeline": [7, {"from_index": 1, "version_id": "loop"}, {"from_index": 3, "version_id": "later"}]}}
+        saved = self.join(cards, {"Ally": "Alice"})
+        self.assertEqual(["Ryan", "Ryan", "Ryan", "Serena"], [self.get_heard(saved, "Alice", line) for line in range(4)])
+        self.assertEqual("Keep note.", saved["Alice"]["versions"]["later"]["description"])
 
     def test_a_damaged_preset_cannot_hide_a_separate_loop(self):
         bad = {"version_timeline": [{"from_index": -1, "version_id": "bad"}]}

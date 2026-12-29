@@ -872,18 +872,14 @@ class ProjectManager:
         The result has each card once, but a group mixes a card once for every member that uses it.
         If a card is in the mix more than once, `member_cards` of the group names the card of each member (#3920).
         """
-        cards = {}
-
-        def resolve_alias(name, effective):
-            cards[name] = self._resolve_alias(name, effective)
-            return cards[name]
-
-        inputs = get_chunk_voice_inputs(voices, chunk, index, resolve_alias=resolve_alias)
+        # A render reads this for its recovery record, and code that `take_code_identity` covers may not call back here.
+        inputs = get_chunk_voice_inputs(voices, chunk, index)
         root, *members = inputs.values()
         # A new import line here would change `take_code_identity`, as in `_get_timeline_module`.
         names = sys.modules["tts"].get_ensemble_member_names(root) if members else ()
         if len(names) > len(members):
-            root["member_cards"] = sorted(cards.get(name, name) for name in names)
+            _, cards, _ = get_chunk_render_voice_selection(voices, chunk.get("speaker"), chunk, index)
+            root["member_cards"] = sorted(get_resolved_speaker(name, cards) if name in cards else name for name in names)
         return inputs
 
     def _is_same_voice(self, previous, proposed, chunk=None):

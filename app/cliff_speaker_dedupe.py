@@ -447,7 +447,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
     from speaker_identity import get_joined_names, get_person_key
     from timeline_anchors import TIMELINE_KEYS, get_style_timeline_index, resolve_timeline_anchors
     from tts import (VERSION_OVERLAY_EXCLUDED, active_version_id, get_chunk_render_voice_selection,
-                     get_effective_saved_alias, get_ensemble_member_names,
+                     get_effective_saved_alias, get_ensemble_member_names, get_materialized_voice_entry,
                      get_resolved_speaker, get_shared_voice_name, get_version_fields, get_voice_alias,
                      get_voice_change_lines, get_voice_config_for_version, get_voice_config_key,
                      get_voice_render_identity, iter_dispatch_voice_names, resolve_flat_ensemble_members,
@@ -597,38 +597,57 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
     def get_voice_without_loops(name, root):
         """The voice of `name` for `root`, if only a loop of links stops it on some lines. None: something else is wrong.
 
-        `root` speaks as `name` did. On a line in a loop, `root` takes the voice under the change that closes the loop,
-        or the voice before that line. If the first line is in a loop, the first voice of `name` starts there."""
+        `root` speaks as `name` did. On a line in a loop, `root` keeps the voice from before that line.
+        If the first line is in a loop, the first voice of `name` starts there."""
         # A delivery clip is another take for one line. The join moves it separately.
         plain = {key: {**card, "delivery_lines": None} if isinstance(card, dict) else card for key, card in cfg.items()}
-        voices, changes = get_scheduled(plain), {0: {}}
-        for card in voices.values():
-            timelines = [card.get(key) for key in TIMELINE_KEYS] if isinstance(card, dict) else ()
-            for point in (point for points in timelines if isinstance(points, (list, tuple)) for point in points):
-                try:
-                    line = get_style_timeline_index(point)
-                except (AttributeError, ValueError):
-                    continue  # Generation reports a damaged point to its own speaker.
-                if line not in changes or point.get("from_uid"):
-                    changes[line] = point
+        voices, points = get_scheduled(plain), {}
+        for key, card in voices.items():
+            for field in TIMELINE_KEYS if isinstance(card, dict) else ():
+                for point in card[field] if isinstance(card.get(field), (list, tuple)) else ():
+                    try:
+                        points[key, field, get_style_timeline_index(point)] = point
+                    except (AttributeError, ValueError):
+                        pass  # Generation reports a damaged point to its own speaker.
+        lines = sorted({0, *(line for _, _, line in points)})
 
-        own, heard, proposals = cfg[name], [], []
+        def get_card_effect(card, line):
+            """What a card on the way to the voice does on this line: it links to another card, or it speaks."""
+            entry = get_materialized_voice_entry({name: card}, name, line)
+            return get_voice_alias(entry) or get_voice_render_identity(entry)
+
+        def get_line_uid(line):
+            """The saved identity of this line, from a change that is heard here. A change on another card does not count."""
+            for key, member in iter_dispatch_voice_names(voices, name, line):
+                for field in () if member else ("version_timeline", "style_timeline"):
+                    point = points.get((key, field, line))
+                    if point is None or not point.get("from_uid"):
+                        continue
+                    card = voices[key]
+                    others = [other for other in card[field] if other != point]
+                    if get_card_effect(card, line) != get_card_effect({**card, field: others}, line):
+                        return point["from_uid"]
+            return None
+
+        own, heard, spoken, proposals = cfg[name], [], [], []
         loops = get_linked_card(own, root)[1]
-        for line in sorted(changes):
+        for line in lines:
             if has_voice(voices, name, line):
                 owner, cards, _ = get_chunk_render_voice_selection(voices, name, {}, line)
                 if not isinstance(cards[owner], dict):
                     return None
-                if not heard or get_voice_render_identity(cards[owner]) != get_voice_render_identity(heard[-1][2]):
+                if not heard or get_voice_render_identity(cards[owner]) != spoken[-1]:
                     heard.append((line, owner, cards[owner]))
             elif is_circular(voices, name, line):
                 loops = True
             else:
                 return None
+            spoken.append(get_voice_render_identity(heard[-1][2]) if heard else None)
         if not heard or not loops:
             return None
+        spoken = [voice or get_voice_render_identity(heard[0][2]) for voice in spoken]
         if isinstance(own.get("versions"), dict):  # Her card can stay as it is, without the link that closes the loop.
-            proposals.append({**own, "versions": get_joined_versions(own, get_scheduled({**plain, root: own}), root, sorted(changes))})
+            proposals.append({**own, "versions": get_joined_versions(own, get_scheduled({**plain, root: own}), root, lines)})
         # Otherwise each voice on the way to her voice becomes a saved change of `root`.
         flat = {key: value for key, value in heard[0][2].items()
                 if key not in (*TIMELINE_KEYS, "versions", "active_version", "active_candidate")}
@@ -640,12 +659,15 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
                 version = f"{version}_{line}"
             # The change has every field that can be heard, so nothing of the first voice is left.
             versions[version] = {**(get_version_fields(voices[owner], saved) or {}), **get_voice_render_identity(voice, canonical=False)}
-            timeline.append({**{key: value for key, value in changes[line].items() if key == "from_uid"},
-                             "from_index": line, "version_id": version})
+            uid = get_line_uid(line)
+            timeline.append({**({"from_uid": uid} if uid else {}), "from_index": line, "version_id": version})
         if versions:
             flat.update(versions=versions, version_timeline=timeline)
         for card in (*proposals, flat):
-            if can_speak(root, {**plain, root: {**card, "delivery_lines": None}}):
+            trial = get_scheduled({**plain, root: {**card, "delivery_lines": None}})
+            # A card without its link can fall back to a voice that nobody heard, such as the default one.
+            if can_speak(root, trial) and spoken == [
+                    get_voice_render_identity(get_line_voices(trial, root, line)[0]) for line in lines]:
                 return card
         return None
 

@@ -7,6 +7,7 @@ A group mixes a voice once for each member. A link that moves from one member to
 changes the mix, although the same cards speak (#3920).
 """
 import contextlib
+import copy
 import io
 import json
 import os
@@ -14,12 +15,14 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import wave
 
 from hypothesis import event, example, given, strategies as st
 
 from project import ProjectManager
 import pronunciation
-from replaced_voice_lines import lock_book_lines, reset_replaced_voice_lines_locked
+from publication_chunks import get_interrupted_chunk_status, get_prior_done_evidence
+from replaced_voice_lines import get_chunk_voice_sound, lock_book_lines, reset_replaced_voice_lines_locked
 import speech_text
 from tests import hypothesis_profile  # noqa: F401 - activates deterministic CI profile
 from tests.test_voice_alias_saved import save
@@ -253,6 +256,57 @@ class LinkedSpellingTests(unittest.TestCase):
             self.assertEqual([0], reset, "old audio on a group that sounds different now")
         elif cards_before == cards_after:
             self.assertEqual([], reset, "the same cards speak, but the group lost its audio")
+
+    def test_interrupted_recovery_invalidates_a_group_whose_member_alias_moved(self):
+        from tests.test_take_code_identity import RenderTrace
+        voices = {"ANNA": RYAN, "BEN": {**VIVIAN, "alias_of": "ANNA"}, "CARL": SERENA,
+                  "CROWD": get_group("ANNA", "BEN", "CARL")}
+        manager = self.save_book(voices, ("CROWD",))
+        wav_path = Path(manager.root_dir) / "voicelines" / "0.wav"
+        with wave.open(str(wav_path), "wb") as stream:
+            stream.setnchannels(1)
+            stream.setsampwidth(2)
+            stream.setframerate(24000)
+            stream.writeframes(b"\x00\x00" * 2400)
+        row = manager.load_chunks()[0]
+        with RenderTrace() as trace:
+            prior = get_prior_done_evidence(manager, row, 0, voices)
+        # A render makes this record, so code that `take_code_identity` covers may not call back into the manager.
+        self.assertEqual([], [key for key in trace.escaped if key.startswith("project.")])
+        self.assertIsNotNone(prior)
+        moved = {**voices, "BEN": {**VIVIAN, "alias_of": "CARL"}}
+        self.assertNotEqual(prior, get_prior_done_evidence(manager, row, 0, moved))
+        generating = {**row, "status": "generating", "_prior_done": prior}
+        for target_voices, expected in ((voices, "done"), (moved, "pending")):
+            with self.subTest(ben_target=target_voices["BEN"]["alias_of"]):
+                Path(manager.voice_config_path).write_text(json.dumps(target_voices))
+                manager.save_chunks([generating])
+                self.assertEqual(expected, get_interrupted_chunk_status(manager, [generating], 0))
+
+    def test_get_chunk_voice_sound_handles_member_cards_directly(self):
+        manager = ProjectManager(str(self.root))
+        voices = {"ANNA": RYAN, "BEN": {**VIVIAN, "alias_of": "ANNA"}, "CARL": SERENA,
+                  "CROWD": get_group("ANNA", "BEN", "CARL")}
+        moved = {**voices, "BEN": {**VIVIAN, "alias_of": "CARL"}}
+        inputs_before = manager.get_chunk_voice_inputs(voices, {"speaker": "CROWD"}, 0)
+        snapshot = copy.deepcopy(inputs_before)
+        sound_before = get_chunk_voice_sound(inputs_before)
+        sound_after = get_chunk_voice_sound(manager.get_chunk_voice_inputs(moved, {"speaker": "CROWD"}, 0))
+        self.assertEqual(snapshot, inputs_before)
+        self.assertTrue({"members", "member_cards"}.isdisjoint(sound_before[0]))
+        self.assertEqual(4, len(sound_before))
+        self.assertNotEqual(sound_before, sound_after)
+        # Moving a member link between two cards with the same voice keeps the same sound.
+        same_voice_before = {**voices, "CARL": RYAN}
+        same_voice_after = {**same_voice_before, "BEN": {**VIVIAN, "alias_of": "CARL"}}
+        self.assertEqual(
+            get_chunk_voice_sound(manager.get_chunk_voice_inputs(same_voice_before, {"speaker": "CROWD"}, 0)),
+            get_chunk_voice_sound(manager.get_chunk_voice_inputs(same_voice_after, {"speaker": "CROWD"}, 0)),
+        )
+        # A member that the cast does not have stays missing, also when a card has the same letters.
+        missing = {**voices, "CROWD": get_group("ANNA", "BEN", "anna")}
+        self.assertEqual(["ANNA", "ANNA", "anna"],
+                         manager.get_chunk_voice_inputs(missing, {"speaker": "CROWD"}, 0)["CROWD"]["member_cards"])
 
     def test_only_an_external_server_hears_the_name_of_a_cloned_voice(self):
         for mode, card, expected in (("local", CLONE, []), ("external", CLONE, [1, 3]), ("external", RYAN, [])):
