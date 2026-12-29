@@ -81,6 +81,28 @@ class ShortDefectTests(unittest.TestCase):
                 self.assertEqual(3, result['voiced_seconds'])
                 self.assertEqual([], result['repetition_candidates'])
 
+    def test_a_take_without_detected_voice_gets_its_gap_and_tail_from_energy(self):
+        from hypothesis import example, given, strategies as st
+        from tests import hypothesis_profile
+
+        def infer(outputs, inputs):
+            return np.array([[0.]], np.float32), inputs['state']
+
+        @given(st.integers(min_value=0, max_value=300), st.integers(min_value=0, max_value=48000))
+        @example(0, 23999)
+        @example(0, 24000)
+        @example(149, 0)
+        @example(150, 0)
+        @example(150, 24000)
+        def check(gap_frames, tail):
+            self.write(np.r_[self.tone, np.zeros(gap_frames * 160), self.tone, np.zeros(tail)])
+            with patch.object(acoustic, '_load_vad_session', return_value=Mock(run=infer)):
+                result = acoustic.get_short_acoustic_evidence(self.path)
+            self.assertEqual('silero', result['activity_source'])
+            self.assertEqual(['no_speech'] + ['long_tail'] * (tail >= 24000) + ['long_gap'] * (gap_frames >= 150),
+                             result['defect_candidates'])
+        check()
+
     def test_missing_model_and_runtime_use_energy_without_importing_torch(self):
         self.write(self.tone)
         loader = acoustic._load_vad_session
@@ -172,19 +194,29 @@ class ShortDefectTests(unittest.TestCase):
 
     def test_missed_voice_needs_review_only_when_the_transcript_differs_or_the_take_is_silent(self):
         """Silero finds no voice in many whispers and in sounds such as "Shh!" that the transcriber hears."""
+        self.check_missed_voice((
+                (self.tone[:8960], 'Shh!', 'no_content_candidate', 1),
+                (self.tone[:8960], 'Go!', 'review', 2),
+                (np.zeros(8960), 'Shh!', 'review', 2)))
+
+    def test_missed_voice_still_needs_review_for_a_long_gap_or_dead_tail(self):
+        voice = self.tone[:8960]
+        self.check_missed_voice((
+                (np.r_[voice, np.zeros(24000)], 'Shh!', 'review', 2, 'long_tail'),
+                (np.r_[voice, np.zeros(24000), voice], 'Shh!', 'review', 2, 'long_gap'),
+                (np.r_[voice, np.zeros(16000), voice, np.zeros(16000)], 'Shh!', 'no_content_candidate', 1)))
+
+    def check_missed_voice(self, rows):
         def identity(runtime, role, cancel):
             return {'role': role, 'model': {'sha256': role}, 'decoder': {'resolved_path': 'fixture'}}
         def infer(outputs, inputs):
             return np.array([[0.]], np.float32), inputs['state']
-        for samples, heard, status, calls in (
-                (self.tone[:8960], 'Shh!', 'no_content_candidate', 1),
-                (self.tone[:8960], 'Go!', 'review', 2),
-                (np.zeros(8960), 'Shh!', 'review', 2)):
+        for samples, heard, status, calls, *silences in rows:
             with self.subTest(heard=heard, silent=not samples.any()):
                 self.write(samples)
                 with patch('speech_verification.CPUASRScratch') as scratch, \
                         patch('speech_verification.get_verifier_identity', side_effect=identity), \
-                        patch('speech_verification.decode_asr_audio', return_value=(self.path, .56)), \
+                        patch('speech_verification.decode_asr_audio', return_value=(self.path, len(samples)/16000)), \
                         patch('speech_verification.transcribe_asr_audio', side_effect=[
                             {'transcription': [{'text': heard}]}, {'transcription': [{'text': 'Shh!'}]}]) as transcribe, \
                         patch.object(acoustic, '_load_vad_session', return_value=Mock(run=infer)):
@@ -192,6 +224,6 @@ class ShortDefectTests(unittest.TestCase):
                     audio = get_verifier_file_identity(self.path, 100000, lambda: False)
                     scratch.return_value.__enter__.return_value.capture.return_value = self.path, audio
                     report = verify_finished_speech(self.path, 'Shh!', 'English', {}, {})
-                self.assertEqual(['no_speech'], report['short_acoustic']['defect_candidates'])
+                self.assertEqual(['no_speech', *silences], report['short_acoustic']['defect_candidates'])
                 self.assertEqual(status, report['status'])
                 self.assertEqual(calls, transcribe.call_count)

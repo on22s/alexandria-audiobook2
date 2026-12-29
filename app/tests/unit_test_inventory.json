@@ -27530,10 +27530,12 @@
     , "tests.test_speech_verification_settings_js.SpeechVerificationSettingsJsTests.test_off_default_roundtrip_and_unloaded_save_does_not_override_settings"
   ]
   , "test_speech_verification_short_acoustic": [
-    "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_energy_fallback_detects_stalls_and_tails_at_the_sample_boundary"
+    "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_a_take_without_detected_voice_gets_its_gap_and_tail_from_energy"
+    , "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_energy_fallback_detects_stalls_and_tails_at_the_sample_boundary"
     , "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_invalid_or_partial_inference_discards_all_model_frames"
     , "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_matching_transcript_still_requests_confirmation_only_for_a_defect"
     , "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_missed_voice_needs_review_only_when_the_transcript_differs_or_the_take_is_silent"
+    , "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_missed_voice_still_needs_review_for_a_long_gap_or_dead_tail"
     , "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_missing_model_and_runtime_use_energy_without_importing_torch"
     , "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_noise_can_hide_a_stall_or_trailing_dead_air_from_energy_alone"
     , "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_onnx_context_state_last_block_and_reset_between_takes"

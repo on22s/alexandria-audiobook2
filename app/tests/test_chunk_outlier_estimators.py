@@ -56,6 +56,11 @@ class EstimatorTests(unittest.TestCase):
         below_gate = self.measure(tone(16000), package)
         self.assertEqual('k_weighted_rms', below_gate['loudness_method'])
         self.assertAlmostEqual(below_gate['active_rms_db'] - 12.0412 - .691, below_gate['loudness_db'], places=4)
+        for value in (np.nan, np.inf):  # A failed meter, not a level below the gate.
+            meter.integrated_loudness.return_value = value
+            failed = self.measure(tone(16000), package)
+            self.assertEqual('active_rms', failed['loudness_method'])
+            self.assertEqual(failed['active_rms_db'], failed['loudness_db'])
 
     def test_yin_only_refines_periodic_frames(self):
         library = Mock()

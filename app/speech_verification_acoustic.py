@@ -69,14 +69,16 @@ def _get_vad_frames(values, cancel_check):
 
 def _get_activity_evidence(values, voiced, cancel_check):
     activity = _get_vad_frames(values, cancel_check)
-    if activity is None:
-        activity, step, source = voiced, FRAME, 'energy'
+    source = 'energy' if activity is None else 'silero'
+    defects = ['no_speech'] if activity is not None and not activity.any() else []
+    if activity is None or defects:
+        # Silero can miss a whole whisper. Its energy still shows a stall or dead tail.
+        activity, step = voiced, FRAME
     else:
-        step, source = VAD_FRAME, 'silero'
+        step = VAD_FRAME
     indices = np.flatnonzero(activity)
-    defects = []
     if not len(indices):
-        defects.append('no_speech' if source == 'silero' else 'no_signal')
+        defects = defects or ['no_signal']
     else:
         if len(values) - (int(indices[-1]) + 1) * step >= LONG_PAUSE_SAMPLES:
             defects.append('long_tail')
