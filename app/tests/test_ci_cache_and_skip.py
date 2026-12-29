@@ -112,12 +112,22 @@ class WorkflowTests(unittest.TestCase):
             else:
                 self.assertEqual("windows-latest", seed["runs-on"])
                 self.assertEqual(self.jobs["windows-owner"]["runs-on"], seed["runs-on"])
-                wanted = job["steps"][1:4]
+                wanted = job["steps"][1:6]
                 self.assertIn("uv pip install", wanted[-1]["run"])
+                cpu = job["steps"][6]
+                self.assertIn("torch.version.cuda is None", cpu["run"])
+                self.assertNotIn("if", cpu)
+                archive, ffmpeg = job["steps"][9:11]
+                self.assertIn("ffmpeg", archive["with"]["key"])
+                self.assertIn("tools/ci/install_ffmpeg_windows.ps1", ffmpeg["run"])
+                wanted.extend([cpu, archive, ffmpeg])
             checkout, *install = seed["steps"]
             self.assertEqual(job["steps"][0]["uses"], checkout["uses"])
             paths = checkout["with"]["sparse-checkout"].splitlines()
-            self.assertEqual(["app", ".github/workflows"] if os_name == "linux" else ["app"], paths)
+            expected_paths = ["app", ".github/workflows"]
+            if os_name == "windows":
+                expected_paths.append("tools/ci")
+            self.assertEqual(expected_paths, paths)
             self.assertEqual(wanted, install)
 
     def test_disable_only_the_duplicate_wheel_cache_and_log_topology_once(self):

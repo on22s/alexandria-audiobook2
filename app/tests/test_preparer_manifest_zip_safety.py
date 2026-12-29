@@ -3,7 +3,9 @@
 Zero top-level hypothesis imports so this module stays bare-Python CI safe.
 """
 
+import ast
 import json
+import lzma
 import math
 import os
 from pathlib import Path
@@ -22,6 +24,7 @@ if str(ROOT) not in sys.path:
 import alexandria_batch_processor as batch
 import alexandria_run_manifest as run_manifest
 import alexandria_zip_publication as publication
+from tests.test_take_code_identity import get_loaded_modules
 
 
 def _make_wav_bytes() -> bytes:
@@ -172,6 +175,19 @@ class DatasetZipMetadataStreamingTests(unittest.TestCase):
         # Truncated member raising EOFError must return False cleanly (kills I05).
         with patch.object(zipfile.ZipFile, "open", side_effect=EOFError("truncated stream")):
             self.assertFalse(batch._is_complete_dataset_zip_locked(str(bad_deflate)))
+
+    def test_zip_errors_include_available_zstd_without_importing_compression(self):
+        tree = ast.parse(Path(publication.__file__).read_bytes())
+        imports = {module.partition(".")[0] for _, module, _ in get_loaded_modules(tree)}
+        self.assertNotIn("compression", imports)
+
+        expected = [OSError, zipfile.BadZipFile, RuntimeError, zlib.error, lzma.LZMAError, EOFError]
+        zstd = getattr(zipfile, "zstd", None)
+        if zstd is not None:
+            self.assertIn(zstd.ZstdError, publication._CORRUPT_ZIP_ERRORS)
+            expected.append(zstd.ZstdError)
+        # A wider tuple would report a programming error as a damaged dataset.
+        self.assertEqual(tuple(expected), publication._CORRUPT_ZIP_ERRORS)
 
     def test_complete_dataset_zip_rejects_corrupt_lzma_and_zstd_members_cleanly(self):
         """Corrupt ZIP_LZMA (and ZIP_ZSTANDARD on Py 3.14+) must return False, never leak codec errors."""

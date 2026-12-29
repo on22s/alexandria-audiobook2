@@ -5,10 +5,12 @@ Part of the roxy_single_quote_spans split (#4403).
 
 import bisect
 import re
+from lazy_regex import lazy_compile
 from dialogue_spans import (
     BLANK_LINE as _BLANK_LINE,
     HORIZONTAL_SPACE as _HORIZONTAL_SPACE,
     LINE_BREAK as _LINE_BREAK,
+    _PAIRED_MARK_RE,
     _is_closer_shaped as _is_straight_closer_shaped,
     get_dash_mark as _get_dash_mark,
     get_guillemet_direction as _get_guillemet_direction,
@@ -22,9 +24,11 @@ from roxy_quote_vocabulary import (
     _DOUBLE_QUOTE_PAIRS,
     _PAIRED_CLOSERS,
     _PAIRED_QUOTE_CHARS,
+    _PAIR_OPENERS,
     _SELF_PAIRED,
     _SENTENCE_END,
     _SIBLING_TAG_VERB_RE,
+    _SINGLE_QUOTE_MARKS,
 )
 from roxy_quote_marks import (
     _contains_paired_quote,
@@ -246,6 +250,68 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None,
         stop = _get_unpaired_opener_stop(text, outer_open, end, pairs)
         unpaired.append((outer_open, stop))
         begin = stop
+
+
+# A closer that was printed as an opener (`“Go on,“ he said.`). A quotation behind the space makes it an opener (`—“ ‘No.’`).
+_OPENER_AS_CLOSER = lazy_compile(r"(?<=[^\s(\[{])[“»](?:\s*\Z|\s+[^\s" + re.escape("".join(sorted(
+    _PAIR_OPENERS | _SINGLE_QUOTE_MARKS))) + r"]|[,;:!?)\]}—–-]|\.(?!\.))")
+
+
+def find_speech_closer(texts, opener, *, is_lead_in=False):
+    """-> (text number, offset) of the mark that closes a speech, or None when it lost its closer (#3244).
+
+    `texts` start at the first paragraph that the open speech runs into without a mark. An inner quotation closes in
+    its own paragraph. A paragraph that opens with a quotation is the next turn: a speech that repeats its opener does so in
+    every paragraph (`_paired_quote_intervals`), and this one did not. Such a speech, like one that no mark ends,
+    stops with the paragraph it was opened in, and so does one with an inner quotation that is open where a text ends.
+    A straight mark that can open or close settles nothing, so it counts as the closer.
+    A closing mark of another kind also ends the speech (`“Go on," he said.`), unless its own opener stands before it.
+    With `is_lead_in` that paragraph was only the start (`“Dear Ann,`), and the next quotation ends the speech.
+
+    `_get_unclosed_openers` can't answer this: it reports a quoted letter that closes, and it reads no straight marks.
+    """
+    closers = {closer for left, closer in _DOUBLE_QUOTE_PAIRS if left == opener}
+    level = 1
+    for number, text in enumerate(texts):
+        inner_end = len(text)  # where the paragraph of the open inner quotation ends
+        others, others_end = [], 0  # the open quotations of another kind, and where their paragraph ends
+        for match in _PAIRED_MARK_RE.finditer(text):
+            mark, at = match[0], match.start()
+            if _is_inch_mark(text, at, mark, True, opener=opener):
+                continue
+            if at > inner_end:
+                return None
+            if at < others_end and others and (others[-1], mark) in _DOUBLE_QUOTE_PAIRS:
+                others.pop()
+                continue
+            if mark == "”" and is_paragraph_initial_opener(text, at):
+                mark = "“"
+            if mark not in _SELF_PAIRED:
+                is_opener = mark in _PAIR_OPENERS and mark not in closers and not _OPENER_AS_CLOSER.match(text, at)
+            else:
+                is_opener = _is_straight_opener_shaped(text, at)
+                if is_opener == _is_straight_closer_shaped(text, at):
+                    return number, at
+            if not is_opener:
+                level -= 1
+                if not level:
+                    return number, at
+                if level == 1:
+                    inner_end = len(text)
+                continue
+            if mark == opener and _is_paragraph_continuation_opener(text, at):
+                return (number, at) if is_lead_in else None
+            blank = _BLANK_LINE.search(text, at)
+            end = blank.start() if blank else len(text)
+            if mark == opener:
+                inner_end = end
+                level += 1
+            else:
+                others = [*others, mark] if at < others_end else [mark]
+                others_end = end
+        if level > 1:
+            return None
+    return None
 
 
 def _get_reopened_closer(char, pairs):

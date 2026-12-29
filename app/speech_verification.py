@@ -89,7 +89,7 @@ def verify_finished_speech(audio_path, actual_text, language, primary_runtime,
             transcript = get_asr_transcript(payload)
             if get_verifier_identity(primary_runtime, 'primary', cancelled) != primary:
                 raise ValueError('Primary verifier changed during execution.')
-            comparison = get_speech_comparison(actual_text, transcript,
+            comparison = get_speech_comparison(actual_text, transcript, language=language,
                 ambiguous_expected_tokens=ambiguous_expected_tokens,
                 reading_break_positions=reading_break_positions,
                 ambiguous_expected_regions=ambiguous_expected_regions)
@@ -110,7 +110,7 @@ def verify_finished_speech(audio_path, actual_text, language, primary_runtime,
                 transcript = get_asr_transcript(payload)
                 if get_verifier_identity(confirmation_runtime, 'confirmation', cancelled) != confirmation:
                     raise ValueError('Confirmation verifier changed during execution.')
-                comparison2 = get_speech_comparison(actual_text, transcript,
+                comparison2 = get_speech_comparison(actual_text, transcript, language=language,
                     ambiguous_expected_tokens=ambiguous_expected_tokens,
                     reading_break_positions=reading_break_positions,
                     ambiguous_expected_regions=ambiguous_expected_regions)

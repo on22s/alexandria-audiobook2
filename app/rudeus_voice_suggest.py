@@ -50,6 +50,8 @@ from rudeus_voice_common import (
     _get_voice_with_checked_archive,
     _has_damaged_candidates,
     _read_voice_json,
+    _refuse_unverified_adapter_identity,
+    _require_versions_dict,
     _voice_adapter_identity_same,
     get_script_speaker,
     logger,
@@ -60,6 +62,7 @@ from rudeus_voice_save_preview import get_masking_override_changes, get_masking_
 from rudeus_voice_matching import (
     AGE_GROUPS,
     _build_lora_candidates,
+    _get_matching_text,
     _infer_character_traits,
     _is_authoritative_confidence,
     _is_stronger_authoritative_confidence,
@@ -69,6 +72,22 @@ from rudeus_voice_matching import (
     get_voice_allocation,
     get_voice_matching_profile,
 )
+
+
+def _get_verified_lora_catalog():
+    try:
+        catalog = _build_lora_candidates()
+        identities = get_lora_candidate_id_map(catalog)
+    except (ValueError, OSError) as exc:
+        _refuse_unverified_adapter_identity(exc)
+    return catalog, identities
+
+
+def _get_assigned_lora_adapter_id(card):
+    adapter_id = card.get("adapter_id") if isinstance(card, dict) else None
+    if not isinstance(adapter_id, str) or not adapter_id or voice_category(card) != "lora":
+        return None
+    return adapter_id
 
 
 def _refuse_invalid_suggestion_script():
@@ -94,12 +113,16 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
             script = _read_voice_json(SCRIPT_PATH, max_depth=SCRIPT_MAX_JSON_DEPTH)
         except (json.JSONDecodeError, ValueError):
             _refuse_invalid_suggestion_script()
+        if not isinstance(script, list):
+            _refuse_invalid_suggestion_script()
 
         # Existing config (for persona descriptions/styles + only_unset filtering)
         voice_config = {}
         if os.path.exists(VOICE_CONFIG_PATH):
             try:
                 voice_config = _read_voice_json(VOICE_CONFIG_PATH)
+                if not isinstance(voice_config, dict):
+                    raise ValueError("Voice config must be an object")
             except (json.JSONDecodeError, ValueError) as e:
                 _warn_corrupted_json("voice config", VOICE_CONFIG_PATH, "treating as empty", e)
                 voice_config = {}
@@ -115,7 +138,7 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
             target = require_current_state_target(speaker, request.state_version, request.book_token,
                                                   script=script, snapshot_token=book_token)
             _, speaker_entry = get_voice_card_entry(voice_config, speaker, same_person_only=True)
-            version = (speaker_entry if isinstance(speaker_entry, dict) else {}).get("versions", {}).get(request.state_version)
+            version = _require_versions_dict(speaker, speaker_entry).get(request.state_version)
             if not is_state_version_current(version, target):
                 raise HTTPException(status_code=409, detail="Generate the current state persona before suggesting voices")
             script = get_persona_state_entries(script, target)
@@ -142,13 +165,12 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
     if not samples:
         return {"method": "none", "suggestions": {}, "message": "No characters found in script."}
 
-    candidates = _build_lora_candidates()
+    candidates, identities = _get_verified_lora_catalog()
     if not candidates:
         raise HTTPException(status_code=400, detail="No downloaded LoRA voices available. Download a built-in voice or train an adapter first.")
 
     line_limit = max(1, min(int(request.max_lines or 8), 30))
     lib = _load_voice_library()
-    identities = get_lora_candidate_id_map(candidates)
     favorites = {identities.get(os.path.normcase(name), name)
                  for name in lib.get("favorites") or []}
     for c in candidates:
@@ -180,11 +202,11 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
         resolved_key, resolved_cfg = get_voice_card_entry(voice_config, speaker, same_person_only=True)
         if request.only_unset:
             existing = get_speaking_card(resolved_key, voice_config) if resolved_key is not None else {}
-            if voice_category(existing) == "lora" and existing.get("adapter_id"):
+            if _get_assigned_lora_adapter_id(existing):
                 continue
         cfg = resolved_cfg if isinstance(resolved_cfg, dict) else {}
-        persona_bits = [cfg.get("description") or "", cfg.get("character_style") or "", cfg.get("default_style") or ""]
-        profile = " ".join(b for b in persona_bits if b)
+        persona_bits = (cfg.get(key) for key in ("description", "character_style", "default_style"))
+        profile = " ".join(bit for bit in persona_bits if isinstance(bit, str) and bit)
         traits = _infer_character_traits(speaker, profile, lines)
         count = line_counts.get(speaker, len(lines))
         try:
@@ -215,8 +237,8 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
     if request.only_unset:
         cast_members = cast_pools[0] if cast_name else {}
         for name, cfg in voice_config.items():
-            adapter_id = (cfg or {}).get("adapter_id")
-            if not adapter_id or voice_category(cfg) != "lora":
+            adapter_id = _get_assigned_lora_adapter_id(cfg)
+            if not adapter_id:
                 continue
             adapter_id = identities.get(os.path.normcase(adapter_id), adapter_id)
             try:
@@ -465,8 +487,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                              clear_overrides: bool = False) -> dict:
     if any(value.get("state_version") for value in suggestions.values()):
         raise HTTPException(status_code=409, detail="State suggestions must be saved and selected on their state card")
-    catalog = _build_lora_candidates()
-    identities = get_lora_candidate_id_map(catalog)
+    catalog, identities = _get_verified_lora_catalog()
     candidates = {c["adapter_id"]: c for c in catalog}
     with translate_voice_storage_errors(book=True), ensure_book_state(os.path.dirname(SCRIPT_PATH)):
         counts = _get_suggestion_line_counts()
@@ -568,7 +589,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                     })
                     cfg["persona_voice_audit"] = {
                         "persona_ref": cfg.get("persona_ref"),
-                        "persona_description": (cfg.get("description") or "")[:1000],
+                        "persona_description": _get_matching_text(cfg.get("description"))[:1000],
                         "voice_adapter_id": adapter_id,
                         "suggestion_reason": (suggestion.get("reason") or "")[:240],
                     }

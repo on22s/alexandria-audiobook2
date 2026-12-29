@@ -567,13 +567,21 @@ def make_provider(variant, alias_groups=None, texts=None):
             variant, frozen_batch, params, roster, alias_groups, neighbor_contexts,
             surround, memory, texts, roster_traits)
 
+    def remember_speakers(frozen_batch, ordered):
+        """Keep the whole accepted passage, including speakers settled before the call."""
+        spoken = [(i, item["speaker"], row["text"])
+                  for i, (row, item) in enumerate(zip(frozen_batch, ordered, strict=True))
+                  if row["type"] == "SPOKEN" and item.get("speaker")]
+        memory["previous"] = [(i, speaker) for i, speaker, _ in spoken[-8:]]
+        if variant == "continuity" or variant.startswith("michel2"):
+            memory["tail"] = [(speaker, text) for _, speaker, text in spoken[-TAIL_LINES:]]
+
     def provider(client, model_name, sys_prompt, user_prompt, params, log_name, label,
                  max_retries, validate_entries, attempt_observer, frozen_batch,
                  roster=None, neighbor_contexts=None, surround=None, roster_traits=None,
                  retry_decider=None, transform_entries=None, **_ignored):
         from dataclasses import replace
         from three_pass_generate import get_exact_index_schema
-        michel2_family = variant.startswith("michel2")
         sys_prompt, body = build_request(
             frozen_batch, params, roster, neighbor_contexts, surround, roster_traits)
         validator = validate_entries
@@ -615,13 +623,7 @@ def make_provider(variant, alias_groups=None, texts=None):
         from pass_quality import index_head_check
         aligned, _reason, ordered = index_head_check(frozen_batch, named)
         if named and aligned:
-            spoken = [(i, item.get("speaker")) for i, (f, item) in enumerate(zip(frozen_batch, ordered))
-                      if f["type"] == "SPOKEN" and item.get("speaker")]
-            memory["previous"] = spoken[-8:]
-            if variant == "continuity" or michel2_family:
-                memory["tail"] = [(item.get("speaker"), f["text"])
-                                  for f, item in zip(frozen_batch, ordered)
-                                  if f["type"] == "SPOKEN"][-TAIL_LINES:]
+            remember_speakers(frozen_batch, ordered)
         if variant == "judge":
             record_judge_reasons(frozen_batch, named, run_id)
         if variant == "continuity" and (not transform_entries or (named and aligned)):
@@ -632,6 +634,8 @@ def make_provider(variant, alias_groups=None, texts=None):
 
     provider.supports_attribution_transform = True
     provider.fills_immutable_narration = is_spoken_only_variant(variant)
+    if variant not in ("judge", "continuity"):
+        provider.remember_speakers = remember_speakers
     provider.variant = variant
     provider.build_request = build_request
     return provider

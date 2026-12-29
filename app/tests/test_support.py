@@ -697,15 +697,17 @@ def get_stale_preload_variables(server_environment, caller_environment):
                   and server_environment.get(name) != caller_environment.get(name))
 
 
-def _run_adapter_fixture_process(ready, environment, target_payload, args, preload_peft: bool = True):
-    stale = get_stale_preload_variables(os.environ, environment)
-    if stale:
-        # Names only: values can be tokens such as HF_TOKEN.
-        print(f'Adapter fixture server started with different {", ".join(stale)}; '
-              'spawning this child instead', file=sys.stderr, flush=True)
-        sys.exit(_STALE_PRELOAD_EXIT)
-    # A forkserver child keeps the server's start-time environment. Apply the
-    # caller's, as spawn would, before the target's module is imported.
+def _run_adapter_fixture_process(ready, environment, target_payload, args, preload_peft: bool = True,
+                                 check_stale_preload: bool = True):
+    if check_stale_preload:
+        stale = get_stale_preload_variables(os.environ, environment)
+        if stale:
+            # Names only: values can be tokens such as HF_TOKEN.
+            print(f'Adapter fixture server started with different {", ".join(stale)}; '
+                  'spawning this child instead', file=sys.stderr, flush=True)
+            sys.exit(_STALE_PRELOAD_EXIT)
+    # Spawn has no server preloads. Restore the caller's environment before
+    # imports even when Windows dropped empty device masks at startup.
     os.environ.clear()
     os.environ.update(environment)
     tempfile.tempdir = None
@@ -729,7 +731,8 @@ def _start_adapter_fixture_child(context, payload, args, deadline, attempt, prel
     """Start one child; return None when its forkserver read a stale environment."""
     ready = context.Event()
     process = context.Process(target=_run_adapter_fixture_process,
-                              args=(ready, dict(os.environ), payload, args, preload_peft))
+                              args=(ready, dict(os.environ), payload, args, preload_peft,
+                                    context.get_start_method() != 'spawn'))
     process.start()
     while not ready.wait(min(0.1, max(0, deadline - time.monotonic()))):
         alive = process.is_alive()

@@ -2300,13 +2300,15 @@ def _assert_transaction_contract(case):
     case.assertIn('and not result.skipped', source)
     case.assertIn('result.wasSuccessful()', source)
     case.assertNotIn('skipUnless', source)
-    workflow = (ROOT / '.github/workflows/tests.yml').read_text().split('  windows-owner:', 1)[1]
-    case.assertIn('run: python tests/native_windows_transaction_checks.py', workflow)
+    from tests.native_windows_workers import OWNER_SCRIPTS
+    workflow = (ROOT / '.github/workflows/tests.yml').read_text().split(
+        '  windows-owner:', 1)[1].split('\n  windows-portability:', 1)[0]
+    case.assertIn((sys.executable, 'tests/native_windows_transaction_checks.py'), OWNER_SCRIPTS)
     install = workflow.index(
         'run: pwsh -NoProfile -ExecutionPolicy Bypass -File '
         '"${{ github.workspace }}/tools/ci/install_ffmpeg_windows.ps1"')
     verify = workflow.index('name: Verify native Windows transaction codec executables')
-    transaction = workflow.index('run: python tests/native_windows_transaction_checks.py')
+    transaction = workflow.index('run: python -m tests.native_windows_workers --owner')
     case.assertLess(workflow.index('windows_import_checks.py'), install)
     case.assertLess(install, verify)
     case.assertLess(verify, transaction)
@@ -4956,12 +4958,14 @@ class NativeWindowsCiTests(unittest.TestCase):
         self.assertIn('result.testsRun == 10 and not result.skipped', source)
         workflow = (ROOT / '.github/workflows/tests.yml').read_text().split('  windows-owner:', 1)[1]
         self.assertIn('runs-on: windows-latest', workflow)
-        self.assertIn('run: python tests/native_windows_owner_checks.py', workflow)
+        from tests.native_windows_workers import OWNER_SCRIPTS
+        self.assertIn((sys.executable, 'tests/native_windows_owner_checks.py'), OWNER_SCRIPTS)
+        run = workflow.index('run: python -m tests.native_windows_workers --owner')
         self.assertLess(workflow.index('Verify native Windows transaction codec executables'),
-                        workflow.index('run: python tests/native_windows_owner_checks.py'))
+                        run)
         self.assertIn('python -m venv --system-site-packages .native-owner-venv', workflow)
-        self.assertIn('assert sys.executable != sys._base_executable', workflow)
-        self.assertIn('.native-owner-venv/Scripts/python.exe tests/native_windows_owner_checks.py', workflow)
+        self.assertLess(workflow.index('assert sys.executable != sys._base_executable'), run)
+        self.assertIn(('.native-owner-venv/Scripts/python.exe', 'tests/native_windows_owner_checks.py'), OWNER_SCRIPTS)
         self.assertIn('run: python -m unittest tests.test_export_staging -v', workflow)
         self.assertIn('run: python -m unittest tests.test_windows_file_identity -v', workflow)
         self.assertIn('PYTHONPATH: .', workflow)
