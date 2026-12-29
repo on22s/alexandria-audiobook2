@@ -1,6 +1,7 @@
 """Step 1 reads verse lines, lost closers, cited words, nested turns and doubled closers (#3091, #3198 to #3200, #4536, #4541)."""
 import itertools
 import json
+import textwrap
 import unittest
 from unittest.mock import Mock, patch
 
@@ -42,6 +43,7 @@ def _get_nested_rows(source, mode, *, narrated=False):
     return (*lead, *sibling, "-Stop!" if mode == "lexical" else "+Stop!")
 
 
+PLAIN = "The rain fell on the roofs of the old town, and nobody in the long street saw the lamp go out that night."
 DOUBLED = "He asked her “Ready?”” ‘Keep going,’ Inez said."
 
 
@@ -216,6 +218,90 @@ class VerseLinesTests(_GateCase):
         self.assertLessEqual(wrapped.search.call_count, 2)
         odd_tail = ('"s\n"b" x "c\n' * 60) + 'w' * 200
         rqr.analyze_outer_quote_regions(NoScanStr(odd_tail), auto_quote_roles=False, earlier_reading=False)
+
+    def test_a_full_line_above_a_signature_needs_an_indent(self):
+        first, sign = '"Come home soon and bring the lamp to me.', '"DICK."'
+        for room, indent, verse in ((0, "", True), (-1, "", False), (-1, "    ", True)):  # characters left behind the next word
+            last = "Tor " + "o" * (len(first) - len("Tor ") - len(" " + sign) - room)
+            chunk = f"{first}\n{last}\n{indent}{sign}\n\nThe door shut."
+            with self.subTest(room=room, indent=indent):
+                self.assertEqual(verse, bool(_get_analyses([chunk], "lexical")[0].get("reads_later_marks")))
+
+    def test_a_cut_behind_a_term_reads_like_the_whole_chunk(self):
+        chunks = ['"He cried\n"Amen!" and nobody moved.', '"Then he left," she said.']
+        rows = ("+He cried Amen! and nobody moved.",)
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                self.assertTrue(_passes(chunks, rows, mode, at=0))
+                self.assertTrue(_get_analyses(chunks, mode)[0].get("unverified_quote_split"))
+
+    def test_spaces_behind_a_verse_are_no_words(self):
+        for spaces in ("", "  ", " \t"):
+            chunk = f'"Verse one\n"Verse two" she hummed. "Go."{spaces}\n\n"Run," he said.'
+            with self.subTest(spaces=spaces):
+                self.assertEqual([["+Verse one\nVerse two", "-she hummed.", "+Go.", "+Run,", "-he said."]], _get_quotes_rows([chunk]))
+
+    def test_a_line_layout_is_read_once_and_a_tag_only_near_the_break(self):
+        speech = '"' + "Go on, then, " * 400 + '\n"Run."\n"Now."'
+        with (patch.object(rqr, "_get_line_layout", wraps=rqr._get_line_layout) as layout,
+              patch.object(rqr, "_is_quote_reporting_tag", wraps=rqr._is_quote_reporting_tag) as tag):
+            rqr.analyze_outer_quote_regions("\n\n".join([speech] * 3), auto_quote_roles=False, earlier_reading=False)
+        self.assertEqual(1, layout.call_count)
+        self.assertLessEqual(max(len(call.args[0]) for call in tag.call_args_list), 240)
+
+    def test_a_tag_before_the_break_ends_the_speech_that_lost_its_closer(self):
+        for first, tag, second in (("Stop that.", "He added,", "So there!"),
+                                   ("Wait for me,", "he said.", "I will come."),
+                                   ("Paul,", "she said, in a quiet voice at the gate,", "Mary left early."),
+                                   ("Wait! Wait!", "yelled the boy, and he ran to the gate;", "Wait, here I am."),
+                                   ("I know,", "said Mr. Vale.", "Go on."),
+                                   ("I know.", "he said gravely.", "Go on.")):
+            for line_break, behind in itertools.product(("\n", "\r\n", "\n  "), ("", " The door shut.", "\n\n" + PLAIN)):
+                chunk = f'"{first} {tag}{line_break}"{second}"{behind}'
+                voiced = (f"+{first} {tag} {second}", *(["-" + behind.strip()] if behind else []))
+                for mode in MODES:
+                    with self.subTest(chunk=chunk, mode=mode):
+                        analysis = _get_analyses([chunk], mode)[0]
+                        self.assertFalse(_passes([chunk], voiced, mode))
+                        self.assertFalse(analysis.get("reads_later_marks"))
+                        if mode in ("auto", "lexical"):
+                            self.assertIsNone(tp.quote_regions_decision(mode, chunk, analysis)[0])
+
+    def test_a_signature_under_a_wrapped_letter_stays_in_the_letter(self):
+        body = "Come home before the first snow, and bring the lamp that stood on the table by the door.\nI wait."
+        letter = '"' + "\n".join(textwrap.fill(part, 44) for part in body.split("\n"))
+        lead = "Then, he said, "  # a tag before the letter is no tag in it
+        for start, sign, line_break in itertools.product(("", lead), (('"DICK."',), ('"Your friend,', '"DICK."'), ('"P.S. Go now.', 'Run."')),
+                                                         ("\n", "\r\n", "\n      ")):
+            chunk = (start + "\n".join((letter, *sign))).replace("\n", line_break) + "\n\nThe door shut."
+            words = [" ".join(part.replace('"', "").split()) for part in (body, " ".join(sign))]
+            rows = [*(["-" + lead.strip()] if start else []), "+" + words[0], "+" + words[1], "-The door shut."]
+            wrong = [*rows]
+            wrong[-2] = "-" + words[1]
+            with self.subTest(chunk=chunk):
+                self.check_gate([chunk], rows, [wrong])
+
+    @given(st.sampled_from(("Go home", "I can’t stay here", "Wait for me at the gate, boy", "All is well")),
+           st.sampled_from(("The lamp went out behind Ada.", "Tom sat down on the step and shut the old book.", "Rain fell.")),
+           st.integers(30, 76), st.sampled_from(("", "  ")), st.booleans())
+    def test_a_wrap_between_two_speeches_makes_no_verse(self, first, beat, width, indent, carried):
+        """A full line above the mark is a wrap, so a speech that lost its closer before plain narration stays a question."""
+        def wrap(words):
+            return textwrap.fill(words, width, initial_indent=indent, subsequent_indent=indent)
+
+        for lead in range(4 * width):  # move the second mark until the wrap puts it at the start of a line
+            words = "Go, " * (lead // 4) + "N" + "o" * (lead % 4) + ", "
+            paragraph = wrap(f'"{words}{first}. {beat} "Run, all of you, before they shut the gate."')
+            if '\n' + indent + '"' in paragraph:
+                break
+        else:
+            self.fail("no wrap before the second mark")
+        chunks = [*(['The door shut.'] if carried else []), wrap(PLAIN) + "\n\n" + paragraph]
+        voiced = ("-" + PLAIN, "+" + " ".join(paragraph.replace('"', "").split()))
+        for mode in MODES:
+            analysis = _get_analyses(chunks, mode)[-1]
+            self.assertFalse(_passes(chunks, voiced, mode), mode)
+            self.assertFalse(analysis.get("reads_later_marks"), mode)
 
     @given(st.lists(st.sampled_from(("Lamp one", "Snow, snow", "Won’t you wait", "Go on;", "All is well.")),
                     min_size=2, max_size=5),
@@ -459,6 +545,18 @@ class DoubledCloserTests(_GateCase):
 
         stripped = rqr._get_text_without_marks("He asked “Ready?”” now.", NoContainsList([16]))
         self.assertEqual("He asked “Ready? ” now.", stripped)
+
+    def test_the_extra_closers_are_looked_up_by_hash(self):
+        class Mark(int):
+            compared = 0
+            __hash__ = int.__hash__
+
+            def __eq__(self, other):
+                Mark.compared += 1
+                return int(self) == int(other)
+
+        self.assertEqual("x " * 200, rqr._get_text_without_marks("x”" * 200, [Mark(at) for at in range(1, 400, 2)]))
+        self.assertLess(Mark.compared, 1000)
 
     @given(st.sampled_from(("””", "” ”", "”””")), st.sampled_from(("He asked her", "Tom said:")), st.sampled_from(("Ready?", "Go!", "Wait,")),
            st.sampled_from(("‘Keep going,’ Inez said.", "'Not now!' he said.", "“Go on,” she said.")),
