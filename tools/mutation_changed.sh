@@ -80,6 +80,9 @@
 #   * fermut --diff-only fails when PATH is a single file: PATH is app, tools, or .
 #   * Per-test coverage must be built by pytest from the repository root, or
 #     every mutant is a pytest usage error.
+#   * A test that must stop the process with os._exit (a stuck coverage lock)
+#     loses captured output and unprinted failures: the coverage build runs
+#     with -s, and -x reports the first failure at once.
 #   * fermut's schemata mode collects all of app/tests and fails: --no-schemata.
 #   * fermut's unittest runner gives false kills: --runner pytest.
 #   * fermut's baseline runs the whole tests directory, which is not green in a
@@ -563,7 +566,7 @@ if [ "$run_fermut" = 1 ]; then
     fi
     t0=$(date +%s.%N)
     run_group "$OUT/coverage_build.log" "$REPO" \
-        env COVERAGE_CORE=ctrace COVERAGE_FILE="$REPO/.coverage" "$TOOLS_PY" -m pytest -q -p no:cacheprovider "${cov_args[@]}" --cov-context=test --cov-report= \
+        env COVERAGE_CORE=ctrace COVERAGE_FILE="$REPO/.coverage" "$TOOLS_PY" -m pytest -q -s -x -p no:cacheprovider "${cov_args[@]}" --cov-context=test --cov-report= \
         "${test_files[@]}" || \
         fail_keep coverage_build.log "pytest baseline (coverage build) failed"
     pytest_secs=$(elapsed "$t0")

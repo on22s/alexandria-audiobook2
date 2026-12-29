@@ -128,10 +128,13 @@ class SpeakerSieveTests(unittest.TestCase):
             ('“Run,” she said.', "Run,", ["MARA"]),
             ('“Run,” Mara said. “Run,” Tom said.', "Run,", ["MARA", "TOM"]),
             ('“Run,” Mara said.', "Run,", ["MARA VALE", "MARA BELL"]),
+            ('“Run,” Mara said.', "Run,", ["MARA VALE"]),
             ('“Run,” said Miss Vale.', "Run,", ["MISS VALE", "LUCY VALE"]),
+            ('“Run,” said Mr. Vale.', "Run,", ["MR. VALE"]),
             ('“Run,” Zoë said.', "Run,", ["ZOE"]),
             ('“Run,” Unknown said.', "Run,", ["UNKNOWN"]),
             ('“Run,” Guards said.', "Run,", ["GUARDS"]),
+            ('“Run,” Twins said.', "Run,", ["TWINS"]),
             ('“Run,” System said.', "Run,", ["SYSTEM"]),
             ('“Run,”\nMara said.', "Run,", ["MARA"]),
             ('Tom called, “Run,” Mara said.', "Run,", ["MARA", "TOM"]),
@@ -144,6 +147,67 @@ class SpeakerSieveTests(unittest.TestCase):
                 rows, _, calls = self.attribute([spoken(text)], source, [answer("UNKNOWN")], roster=names)
                 self.assertEqual(1, len(calls))
                 self.assertEqual("UNKNOWN", rows[0]["speaker"])
+
+    def test_an_accent_only_cast_match_stays_with_model(self):
+        cast = tp.get_cast_from_data([{"name": "Zoe", "aliases": []}])
+        _, _, calls = self.attribute([spoken("Run,")], '“Run,” Zoë said.', [answer("ZOE")], roster=[], cast=cast)
+        self.assertEqual(1, len(calls))
+
+    def test_a_deferred_tag_does_not_hide_a_later_known_tag(self):
+        rows = [spoken("Run,"), spoken("Stop,")]
+        for source, roster in [
+            ('“Run,” Twins said.\n“Stop,” Tom replied.', ("TWINS", "TOM")),
+            ('“Run,”\nMara said.\n“Stop,” Tom replied.', ("MARA", "TOM")),
+        ]:
+            with self.subTest(source=source):
+                result, _, calls = self.attribute(rows, source, [answer(roster[0])], roster=roster)
+                self.assertEqual(list(roster), [r["speaker"] for r in result])
+                self.assertEqual(["Run,"], [r["text"] for r in json.loads(calls[0]["messages"][-1]["content"])])
+
+    def test_a_continuation_needs_its_own_tagged_quotation_in_the_batch(self):
+        # The nearer tag proves the last quotation. The batch leaves out the quotation it follows.
+        for source, texts, settled in [
+            ('“Run,” Mara said. “Stop,” Mara said. “Take the lantern.”', ["Run,", "Take the lantern."], 1),
+            ('“Run,” Mara said. “Go left.” “Stop,” Mara said. “Take the lantern.”',
+             ["Run,", "Go left.", "Take the lantern."], 2),
+        ]:
+            with self.subTest(source=source):
+                rows = [spoken(text) for text in texts]
+                reply = answer(*["MARA"] * (len(texts) - settled))
+                result, _, calls = self.attribute(rows, source, [reply])
+                self.assertEqual(["MARA"] * len(texts), [r["speaker"] for r in result])
+                self.assertEqual(texts[settled:],
+                                 [r["text"] for r in json.loads(calls[0]["messages"][-1]["content"])])
+
+    def test_silent_characters_do_not_hide_a_continuation(self):
+        for source, text in [
+            ('“Run,” Mara said. “Take the lan\u00adtern.”', "Take the lantern."),
+            ('“Run,” Mara said. “Take the lantern.”', "Take the lan\u00adtern."),
+            # Offsets shift after earlier silent characters.
+            ('Tom wait\u00aded\u2060 near\u00adby in\u00adside.\n“Run,” Mara said. “Take the lantern.”', "Take the lantern."),
+        ]:
+            with self.subTest(source=source, text=text):
+                result, _, calls = self.attribute([spoken("Run,"), spoken(text)], source, [])
+                self.assertEqual([], calls)
+                self.assertEqual(["MARA", "MARA"], [r["speaker"] for r in result])
+
+    def test_an_unresolved_title_on_a_remaining_row_still_fails_validation(self):
+        rows = [spoken("Run,"), spoken("Wait,")]
+        with self.assertRaises(tp.PassExhausted) as raised:
+            self.attribute(rows, 'Mrs. Vale sat.\n“Run,” Mara said.\n“Wait,” said Mr. Vale.',
+                           [answer("MRS. VALE")], roster=["MARA", "MRS. VALE"])
+        self.assertEqual(answer("MRS. VALE"), raised.exception.last_entries)
+
+    def test_an_exhausted_batch_leaves_the_provider_memory_alone(self):
+        batch = [spoken("Run,"), spoken("Why?")]
+        for policy in ("keep", "fallback"):
+            for reply, remembered in [(answer("NARRATOR"), 0), (answer("TOM"), 1)]:
+                with self.subTest(policy=policy, reply=reply):
+                    provider = prompts.make_provider("michel2_full")
+                    with patch.object(provider, "remember_speakers") as remember:
+                        self.attribute(batch, 'Tom sat.\n“Run,” Mara said.\n“Why?”', [reply],
+                                       on_exhaustion=policy, entries_provider=provider, surround={"before": "", "after": ""})
+                    self.assertEqual(remembered, remember.call_count)
 
     def test_source_proof_does_not_promote_a_fragment_or_a_detached_continuation(self):
         for source, rows, previous in [
@@ -173,8 +237,10 @@ class SpeakerSieveTests(unittest.TestCase):
         for options, extra in [
             ({"speaker_traits": True}, {"gender": "female", "age_group": "adult", "ageless": False}),
             ({"entries_provider": prompts.make_provider("judge")}, {"why": "Mara said it."}),
+            ({"entries_provider": prompts.make_provider("continuity")}, {}),
         ]:
-            with self.subTest(options=options), patch.object(prompts, "record_judge_reasons"):
+            with self.subTest(options=options), patch.object(prompts, "record_judge_reasons"), \
+                    patch.object(prompts, "rolling_summary", return_value=""):
                 result, _, calls = self.attribute(
                     [BATCH[0]], SOURCE, [[dict(n=0, speaker="MARA", **extra)]], **options)
                 self.assertEqual(1, len(calls))

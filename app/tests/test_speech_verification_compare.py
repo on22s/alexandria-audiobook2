@@ -3204,6 +3204,60 @@ class SpeechVerificationNumberAndSignTests(unittest.TestCase):
         self.assertEqual([], get_speech_comparison(
             line.format('1,000,000'), line.format('1.000.000'), language='en')['differences'])
 
+    def test_4433_score4_kept_codes_signed_lists_and_spoken_signs_keep_the_currency(self):
+        line = 'The clerk carefully recorded {} in the heavy leather ledger this Tuesday morning.'
+        for source, heard in (
+                # An initial of the next or previous sentence is not part of the kept code.
+                ('The clerk paid $50 U.S. A. Smith signed the ledger.',
+                 'The clerk paid 50 U.S. A. Smith signed the ledger.'),
+                ('See Section C. C.A.D.$50 was paid to the clerk today.',
+                 'See Section C. C.A.D. 50 was paid to the clerk today.'),
+                # Every item of a list with one trailing code can carry its own sign.
+                (line.format('$50 and -$10 USD'), line.format('50 and -10 USD')),
+                (line.format('-$50, -$20 and +$10 USD'), line.format('-50, -20 and +10 USD'))):
+            with self.subTest(clean_source=source, heard=heard):
+                self.assertEqual([], get_speech_comparison(source, heard, language='en')['differences'])
+
+        for source, heard in (
+                ('-$50 and -$10', '-50 and -10 dollars'), ('+$50 and -$10', '+50 and -10 dollars'),
+                ('-$50 or -$10', '-50 or -10 dollars'), ('-$50, -$10', '-50, -10 dollars'),
+                ('-$50, -$20, and -$10', '-50, -20, and -10 dollars'),
+                ('-$5 million and -$10 million', '-5 million and -10 million dollars'),
+                # A signed range can share a spoken unit too.
+                ('-$50 to -$10', '-50 to -10 dollars'), ('-$50 - -$10', '-50 - -10 dollars'),
+                # The sign word separates periodless initials from the digits.
+                ('U.S.$-50', 'U S minus 50'), ('-U.S.$50', 'U S minus 50'), ('C.A.D.$-50', 'C A D minus 50'),
+                ('U.S.$+50', 'U S plus 50'),
+                # Another change in the sentence must not hide a kept code.
+                ('U.S.$50 today', 'U S 50 yesterday'), ('U.S.$-50 today', 'U S minus 50 yesterday')):
+            with self.subTest(nonmaterial_source=source, heard=heard):
+                result = get_speech_comparison(line.format(source), line.format(heard), language='en')
+                self.assertEqual([], get_material_regions(result), result['differences'])
+                self.assertTrue(result['differences'])
+
+        for source, heard, expected, observed in (
+                # A dropped sign stays visible beside a kept code and inside a list.
+                ('-$50 U.S.', '50 U.S.', '-50', '50'),
+                ('-$50 and -$10', '50 and -10 dollars', '-50', '50'),
+                ('-$50 and -$10', '-50 and 10 dollars', '-10', '10'),
+                # A clause dash, a semicolon or a full stop still ends the reading.
+                ('$50 and - $10', '50 and - 10 dollars', '$50', '50'),
+                ('-$50; -$10', '-50; -10 dollars', '-$50', '-50'),
+                ('$50. And -$10', '50. And -10 dollars', '$50', '50'),
+                # Another sign word, no written sign, another code or a stop does not keep the code.
+                ('U.S.$-50', 'U S plus 50', '-US$50', '50'), ('U.S.$50', 'U S minus 50', 'US$50', '50'),
+                ('U.S.$-50', 'C A D minus 50', '-US$50', '50'), ('U.S.$-50', 'U S. minus 50', '-US$50', '50'),
+                # A code attached to more letters is not that code, kept or not.
+                ('$50 U.S.', '50 U.S.B.', 'US$50', '50'), ('U.S.$50', 'X.U.S. 50', 'US$50', '50'),
+                ('$50', '50 U.S.B', '$50', '50'), ('$50', '50 USD.com', '$50', '50'), ('$50', 'foo.USD 50', '$50', '50'),
+                # A stop after the sign word drops the sign and the currency together.
+                ('USD$-50', 'USD minus. 50', '-US$50', '50'), ('£-50', 'USD minus. 50', '-£50', '50')):
+            with self.subTest(material_source=source, heard=heard):
+                result = get_speech_comparison(line.format(source), line.format(heard), language='en')
+                self.assertEqual([([expected], [observed])],
+                                 [(r['expected_tokens'], r['observed_tokens']) for r in get_material_regions(result)])
+                self.assertEqual(1, len(get_corroborated_regions(result, result)))
+
     def test_4433_a_shared_unit_does_not_rescan_every_prefix_of_each_amount_list(self):
         amounts = [f'${n}' for n in range(1, 33)]
         source = ' '.join(amounts) + ' USD'

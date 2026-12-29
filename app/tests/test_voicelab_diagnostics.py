@@ -264,6 +264,16 @@ class IOErrorRedactionTests(unittest.TestCase):
              "[Errno 2] No such file: 'x.epub'"),
             ("[Errno 5] Remote (Input/output error: '/home/alice/books/x.epub'",
              "[Errno 5] Remote (Input/output error: 'x.epub'"),
+            # A NUL byte or a home path without a name must not pass as a file in home.
+            ("[Errno 2] No such file: '/home/alice/books\x00/etc/secret/x.epub'", "[Errno 2] No such file: 'x.epub'"),
+            ("[Errno 2] No such\x00file: '/home/alice/books/x.epub'", "[Errno 2] No such\x00file: 'x.epub'"),
+            ("[Errno 2] No such file: '/home/alice/'", "[Errno 2] No such file: '<redacted>'"),
+            (r"[Errno 21] Is a directory: 'C:\\Users\\alice\\'", "[Errno 21] Is a directory: '<redacted>'"),
+            # The last octet decides: 255 ends an address, and 256 or a fourth digit does not.
+            ("[Errno 2] No such file: '/home/alice/10.0.0.255/x.epub'", "[Errno 2] No such file: 'x.epub'"),
+            ("[Errno 2] No such file: '/home/alice/10.0.0.256/x.epub'", "[Errno 2] No such file: '~/10.0.0.256/x.epub'"),
+            ("[Errno 2] No such file: '/home/alice/10.0.0.1234/x.epub'", "[Errno 2] No such file: '~/10.0.0.1234/x.epub'"),
+            ("[Errno 2] No such file: '/home/alice/256.0.0.1/x.epub'", "[Errno 2] No such file: '~/256.0.0.1/x.epub'"),
             # Benign dot and tilde names inside home stay relative to home.
             ("[Errno 2] No such file: '/home/alice/books/vol..2/ch..1.epub'",
              "[Errno 2] No such file: '~/books/vol..2/ch..1.epub'"),

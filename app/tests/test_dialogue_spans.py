@@ -78,22 +78,22 @@ def _call_with_deadline(call, label, timeout=5.0):
         started = time.monotonic()
         deadline = started + timeout
         outer = started + remaining if remaining else None
-        deferred_at = None
+        deferrals = 0
 
         def arm():
             due = min(deadline, outer) if outer is not None else deadline
             signal.setitimer(signal.ITIMER_REAL, max(due - time.monotonic(), 1e-6))
 
         def expire(signum, frame):
-            nonlocal outer, deferred_at
+            nonlocal outer, deferrals
             # Raising between coverage's lock_data and unlock_data deadlocks
             # the next traced call (#4498). Retry delivery without changing
             # either deadline.
             if _is_in_coverage_collector(frame):
-                now = time.monotonic()
-                if deferred_at is None:
-                    deferred_at = now
-                elif now - deferred_at >= 1:
+                # Count the retries that ran, not the seconds that passed: a
+                # process that got no CPU has not shown a stuck collector.
+                deferrals += 1
+                if deferrals > 1000:
                     # A stuck collector cannot safely run even test teardown.
                     try:
                         os.write(2, f"Deadline expired inside coverage during {label}\n".encode())
@@ -101,7 +101,7 @@ def _call_with_deadline(call, label, timeout=5.0):
                         os._exit(1)
                 signal.setitimer(signal.ITIMER_REAL, .001)
                 return
-            deferred_at = None
+            deferrals = 0
             if outer is not None and outer <= deadline:
                 outer = outer + interval if interval else None
                 # Both deadlines may now be overdue. Let our enclosing
@@ -129,7 +129,7 @@ def _call_with_deadline(call, label, timeout=5.0):
             finally:
                 # A fast return (or exception) can beat the retry. Deliver
                 # the pending alarm here before restoring the caller's timer.
-                if deferred_at is not None:
+                if deferrals:
                     signal.setitimer(signal.ITIMER_REAL, 0)
                     expire(signal.SIGALRM, sys._getframe())
         except DeadlineExpired:
@@ -335,11 +335,17 @@ class ScannerDeadlineTests(unittest.TestCase):
 
     def test_a_stuck_coverage_collector_cannot_defer_the_deadline_forever(self):
         collector = SimpleNamespace(f_globals={"__name__": "coverage.collector"}, f_back=None)
+        exits_before_the_last_retry = []
 
         def scan():
             handler = timer.signal.call_args.args[1]
             handler(timer.SIGALRM, collector)
-            clock.monotonic.return_value += 1
+            # An hour without CPU is not a stuck collector. A thousand
+            # retries that all ran inside it are.
+            clock.monotonic.return_value += 3600
+            for _ in range(999):
+                handler(timer.SIGALRM, collector)
+            exits_before_the_last_retry.append(process._exit.call_count)
             handler(timer.SIGALRM, collector)
 
         with patch(__name__ + ".signal") as timer, patch(__name__ + ".time") as clock, \
@@ -349,8 +355,44 @@ class ScannerDeadlineTests(unittest.TestCase):
             # Only the mock returns from _exit, reaching the pending alarm.
             with self.assertRaisesRegex(AssertionError, "stuck scan did not return"):
                 _call_with_deadline(scan, "stuck scan")
+            self.assertEqual([0], exits_before_the_last_retry)
             process._exit.assert_called_once_with(1)
             self.assertIn(b"stuck scan", process.write.call_args.args[1])
+
+    def test_only_a_collector_frame_defers_a_deadline(self):
+        def frame(name, back=None):
+            return SimpleNamespace(f_globals={"__name__": name}, f_back=back)
+
+        self.assertTrue(_is_in_coverage_collector(frame("threading", frame("coverage.collector"))))
+        # `coverage run` leaves coverage's command line under every frame.
+        # Deferring there would turn each deadline into a forced exit.
+        for name in ("coverage", "coverage.cmdline", "coverage.collector_data", "tests.coverage.collector"):
+            with self.subTest(name=name):
+                self.assertFalse(_is_in_coverage_collector(frame(__name__, frame(name))))
+
+    def test_a_deadline_delivered_by_hand_cancels_its_retry_first(self):
+        # A retry still armed after the hand delivery would fire while the
+        # helper unwinds, and leave it as a raw interrupt.
+        collector = SimpleNamespace(f_globals={"__name__": "coverage.collector"}, f_back=None)
+        clock = SimpleNamespace(handler=None, remaining=0)
+
+        def set_timer(_, seconds, interval=0):
+            pending, clock.remaining = clock.remaining, seconds
+            if pending == .001:  # the retry lands as the timer is next touched
+                clock.handler(1, sys._getframe())
+            return pending, 0
+
+        timer = SimpleNamespace(SIGALRM=1, ITIMER_REAL=0, setitimer=set_timer, getsignal=lambda _: None,
+                                signal=lambda _, handler: setattr(clock, "handler", handler))
+        with patch(__name__ + ".signal", timer), patch(__name__ + ".time", SimpleNamespace(monotonic=lambda: 0)):
+            try:
+                _call_with_deadline(lambda: clock.handler(1, collector), "scan", 1)
+                outcome = "returned"
+            except AssertionError as error:
+                outcome = str(error)
+            except KeyboardInterrupt as error:  # the raw deadline is an interrupt, not an Exception
+                outcome = type(error).__name__
+        self.assertEqual("scan did not return within 1s", outcome)
 
     def test_stalled_scan_fails_and_restores_the_enclosing_deadline(self):
         release = threading.Event()

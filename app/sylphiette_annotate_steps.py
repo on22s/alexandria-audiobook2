@@ -6,6 +6,7 @@ Layer 4 of the three_pass_generate split (#4261); depends on settings, cast cont
 import itertools
 import json
 import math
+from bisect import bisect_left
 from collections import Counter
 from dataclasses import replace
 from llm_provider import apply_script_split_policy
@@ -957,15 +958,18 @@ def _get_sieved_speakers(rows, source, names, aliases, proofs, continuations):
 
     # The resolver checks the intervening tag, paragraph, questions, competing
     # speakers and action beats. Require the same anchor to pass Tier 1 too.
+    # Like the resolver, ignore silent characters. It caches this index (#2316).
+    from pass_quality import _get_tag_source_index
+    _, _, folded, offsets, _ = _get_tag_source_index(source)
     anchor = None
     for i, row in enumerate(rows):
         if row.get("type") != "SPOKEN":
             continue
         if i in continuations and anchor is not None and continuations[i] == settled[anchor]:
-            end = proofs[anchor]["reporting_tag_bounds"][1]
-            text = row["text"].strip()
-            start = source.find(text, end)
-            if start > end and not source[end:start - 1].strip(" .,\t"):
+            end = bisect_left(offsets, proofs[anchor]["reporting_tag_bounds"][1])
+            text = remove_silent_word_characters(row["text"].strip())
+            start = folded.find(text, end)
+            if start > end and not folded[end:start - 1].strip(" .,\t"):
                 settled[i] = continuations[i]
         anchor = i if i in proofs and i in settled else None
     return settled

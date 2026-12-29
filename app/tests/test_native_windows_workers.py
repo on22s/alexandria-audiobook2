@@ -176,6 +176,9 @@ class NativeWorkerTests(unittest.TestCase):
         self.assertIn('TimeoutExpired', report['setup_error'])
         self.assertIn('partial stdout', output.getvalue())
         self.assertIn('partial stderr', output.getvalue())
+        # The exit status exists only after the owner has stopped and reaped the tree.
+        self.assertRegex(output.getvalue(), r' exited -?\d+\n')
+        self.assertNotIn(' exited None', output.getvalue())
 
     def test_worker_limit_bounds_the_launches_that_run_at_once(self):
         def finish(command, **kwargs):

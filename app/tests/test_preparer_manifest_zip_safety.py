@@ -5,6 +5,7 @@ Zero top-level hypothesis imports so this module stays bare-Python CI safe.
 
 import ast
 import json
+import lzma
 import math
 import os
 from pathlib import Path
@@ -180,9 +181,13 @@ class DatasetZipMetadataStreamingTests(unittest.TestCase):
         imports = {module.partition(".")[0] for _, module, _ in get_loaded_modules(tree)}
         self.assertNotIn("compression", imports)
 
+        expected = [OSError, zipfile.BadZipFile, RuntimeError, zlib.error, lzma.LZMAError, EOFError]
         zstd = getattr(zipfile, "zstd", None)
         if zstd is not None:
             self.assertIn(zstd.ZstdError, publication._CORRUPT_ZIP_ERRORS)
+            expected.append(zstd.ZstdError)
+        # A wider tuple would report a programming error as a damaged dataset.
+        self.assertEqual(tuple(expected), publication._CORRUPT_ZIP_ERRORS)
 
     def test_complete_dataset_zip_rejects_corrupt_lzma_and_zstd_members_cleanly(self):
         """Corrupt ZIP_LZMA (and ZIP_ZSTANDARD on Py 3.14+) must return False, never leak codec errors."""

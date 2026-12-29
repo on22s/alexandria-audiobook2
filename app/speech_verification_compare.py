@@ -101,6 +101,9 @@ _WRITTEN_DOLLAR_CODE = re.compile(rf'(?<![\w.])(?<!\b[a-zA-Z]\.{_AMOUNT_SPACE})'
 _SIGNED_RANGE = re.compile(
     rf'(?<=\d)(?:{_AMOUNT_SPACE}*([-‐‑‒–—−－﹣]){_AMOUNT_SPACE}*|{_AMOUNT_SPACE}+(?ai:to){_AMOUNT_SPACE}+)'
     rf'([{_AMOUNT_SIGNS}]|(?ai:minus|negative|plus|positive)(?={_AMOUNT_SPACE})){_AMOUNT_SPACE}*(?=\d)')
+# The items of "-50, -20, and -10 dollars" share one unit but keep their own signs.
+_SIGNED_LIST_ITEM = re.compile(rf'(?<=\w)(?:,{_AMOUNT_SPACE}*|,?{_AMOUNT_SPACE}+(?ai:and|or){_AMOUNT_SPACE}+)'
+                               rf'([{_AMOUNT_SIGNS}])(?=\d)')
 _CURRENCY_MODIFIERS = frozenset(word for name in _DOLLAR_NAMES for word in name.split()) | {'british'}
 _CURRENCY_UNIT_WORDS = _CURRENCY_UNITS | _CURRENCY_MODIFIERS
 _KNOWN_WORD_BOUNDARY_VARIANTS = frozenset((
@@ -400,7 +403,7 @@ def _has_reading_break(text, start, stop, *, skip_sound_notes=False, currency_un
     gap = map_word_boundaries_to_spaces(gap)
     range_dashes = {m.start(1) for m in _RANGE_DASH.finditer(gap)}
     if allow_signed_ranges:
-        for match in _SIGNED_RANGE.finditer(gap):
+        for match in (*_SIGNED_RANGE.finditer(gap), *_SIGNED_LIST_ITEM.finditer(gap)):
             range_dashes.update(match.start(i) for i, mark in enumerate(match.groups(), 1) if mark)
     for index, char in enumerate(gap):
         category = unicodedata.category(char)
@@ -707,10 +710,13 @@ def _unmask_matching_side_codes(words, keys, side, other_words, other_side):
         code_tokens = [words[i] for i in code_indices]
         amount_word = words[amount_idx]
         span = len(code_tokens)
+        # The transcript can speak the sign of "U.S.$-50" after the code, as in "U S minus 50".
+        # The notation check still compares the sign.
+        code_ends = (k - ((other_words[k - 1],) in _SPOKEN_PREFIX_SIGNS)
+                     for k in range(span, len(other_words)) if other_words[k] == amount_word)
         other_hits = sum(
-            1 for k in range(span, len(other_words))
-            if other_words[k] == amount_word
-            and other_words[k - span:k] == code_tokens
+            1 for k in code_ends
+            if other_words[k - span:k] == code_tokens
             and all(not other_side.notes[pos] and pos not in other_side.code_indices for pos in range(k - span, k))
         )
         self_plain_hits = sum(
@@ -913,18 +919,22 @@ def _get_kept_dollar_codes(authored, aligned):
     return kept
 
 
-def _is_inside_dotted_initialism(heard, first, end):
-    """True when (first, end) is a subslice of a longer dotted initialism like U.S.B. or X.U.S."""
+def _is_inside_dotted_initialism(heard, first, end, *, kept):
+    """True when (first, end) is a subslice of a longer dotted initialism like U.S.B. or X.U.S.
+
+    A spaced initial beside a kept code belongs to the next words, as in "$50 U.S. A. Smith signed".
+    """
+    spaced = end - first > 1 and not kept
     if first > 0:
         before = heard.text[heard.rows[first - 1][2]:heard.rows[first][1]]
         prev_word = heard.rows[first - 1][0]
-        if before == '.' or (end - first > 1 and before.strip(_AMOUNT_SPACES) == '.'
+        if before == '.' or (spaced and before.strip(_AMOUNT_SPACES) == '.'
                              and len(prev_word) == 1 and prev_word.isascii() and prev_word.isalpha()):
             return True
     if end < len(heard.rows):
         after = heard.text[heard.rows[end - 1][2]:heard.rows[end][1]]
         next_word = heard.rows[end][0]
-        if after == '.' or (end - first > 1 and after.strip(_AMOUNT_SPACES) == '.'
+        if after == '.' or (spaced and after.strip(_AMOUNT_SPACES) == '.'
                             and len(next_word) == 1 and next_word.isascii() and next_word.isalpha()
                             and heard.text.startswith('.', heard.rows[end][2])):
             return True
@@ -933,10 +943,10 @@ def _is_inside_dotted_initialism(heard, first, end):
 
 def _get_transcript_dollar_code(heard, first, end, aligned_heard, kept_codes):
     """A retained code or a new, known multi-letter code. An isolated A or a cup is prose."""
-    if _is_inside_dotted_initialism(heard, first, end):
+    name = kept_codes.get((first, end))
+    if _is_inside_dotted_initialism(heard, first, end, kept=bool(name)):
         return None
     raw = heard.text[heard.rows[first][1]:heard.rows[end - 1][2]]
-    name = kept_codes.get((first, end))
     if name:
         if end - first > 1:
             for pos in range(first, end - 1):
