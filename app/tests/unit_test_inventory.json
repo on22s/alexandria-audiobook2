@@ -28967,8 +28967,11 @@
   ]
   , "test_test_support_adapter_spawn": [
     "tests.test_test_support_adapter_spawn.AdapterSpawnTests.test_all_recovery_crashes_reach_their_exit_points_without_peft"
+    , "tests.test_test_support_adapter_spawn.AdapterSpawnTests.test_forkserver_rejects_missing_empty_device_mask_before_ready_by_default"
+    , "tests.test_test_support_adapter_spawn.AdapterSpawnTests.test_fresh_child_skips_preload_check_and_restores_empty_device_mask"
     , "tests.test_test_support_adapter_spawn.AdapterSpawnTests.test_opted_out_child_blocks_peft_imports"
     , "tests.test_test_support_adapter_spawn.AdapterSpawnTests.test_promotion_targets_import_without_http_stack"
+    , "tests.test_test_support_adapter_spawn.AdapterSpawnTests.test_spawn_applies_missing_empty_device_mask_before_running_target"
     , "tests.test_test_support_adapter_spawn.AdapterSpawnTests.test_spawn_fallback_keeps_the_opt_out"
     , "tests.test_test_support_adapter_spawn.AdapterSpawnTests.test_spawn_preloads_both_dependencies_unless_disabled"
   ]
