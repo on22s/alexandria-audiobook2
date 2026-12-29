@@ -411,6 +411,21 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
     @example(get_looping_example({"Ally": {**RYAN, **get_change({"alias_of": "Dora"})}, "Dora": {"alias_of": "Ally"}}))
     @example(get_looping_example({"Ally": {**RYAN, "alias_of": "Dora"}, "Dora": {**RYAN, **get_change({"alias_of": "Ally"})}},
                                  {"Ally": "Al", "Al": "Alice"}))
+    # #4485 + #4233: joining a group into a member of another group must not nest groups.
+    @example(([("Alice", "The train number 0 came.", "", "keep"), ("Alice", "The train number 1 came.", "", "keep")],
+              {"Bob": "Carol"},
+              {"Alice": dict(RYAN), "Al": dict(RYAN), "Ally": {"type": "ensemble", "members": ["Carol"], "seed": 3},
+               "Bob": {"type": "ensemble", "members": ["Alice"], "seed": 3}, "Carol": dict(UNSET), "Dora": dict(RYAN)}, None))
+    @example(([("Alice", "The train number 0 came.", "", "keep"), ("Alice", "The train number 1 came.", "", "keep")],
+              {"Bob": "Carol", "Al": "Carol"},
+              {"Alice": dict(RYAN), "Al": dict(SERENA), "Ally": {"type": "ensemble", "members": ["Carol"], "seed": 3},
+               "Bob": {"type": "ensemble", "members": ["Alice"], "seed": 3}, "Carol": dict(UNSET), "Dora": dict(RYAN)}, None))
+    @example(get_example({"Alice": {"type": "ensemble", "members": ["Bob"], "seed": 3},
+                          "Carol": {"type": "ensemble", "members": ["Dora"], "seed": 3},
+                          "Dora": {"alias_of": "Al"}}))
+    @example(get_example({"Alice": {"type": "ensemble", "members": ["Bob"], "seed": 3},
+                          "Carol": {"type": "ensemble", "members": ["Al", "Bob"], "seed": 3},
+                          "Dora": {"alias_of": "Al"}}))
     @given(get_book())
     def test_a_join_keeps_chosen_voices_and_the_audio_of_every_line_that_sounds_the_same(self, book):
         lines, mapping, cards, scope = copy.deepcopy(book)
@@ -457,6 +472,18 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
                 self.assertTrue(reached or index in in_circle, "a line that no join reaches lost its audio")
                 self.assertFalse(same_request and old_requests[index] != REFUSED, "the line sounds the same but lost its audio")
 
+        def leads_to_group(card_map, speaker):
+            return any((card_map.get(item) or {}).get("type") == "ensemble"
+                       or any(isinstance(st_card, dict) and st_card.get("type") == "ensemble"
+                              for st_card in ((card_map.get(item) or {}).get("versions") or {}).values()
+                              if isinstance((card_map.get(item) or {}).get("versions"), dict))
+                       for item in get_reached_names(card_map, speaker))
+
+        def containing_groups(card_map, speaker):
+            return [owner for owner, card in card_map.items()
+                    if owner != speaker and (card or {}).get("type") == "ensemble"
+                    and speaker in get_reached_names(card_map, owner)]
+
         for name in set(NAMES) - set(joined):
             old, new = old_voices[name], new_voices[name]
             sources = [source for source, root in joined.items() if root == name and source in cards]
@@ -470,8 +497,12 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
                 continue
             if link is not None and name not in in_join:
                 target = joined.get(link, link)
-                if link in joined and link in cards.get(target, {}).get("members", ()):
-                    # Redirecting the member to its own group would create a loop.
+                self_group_member = (link in joined and (cards.get(target) or {}).get("type") == "ensemble"
+                                     and link in get_reached_names(cards, target))
+                group_member_link = (bool(containing_groups(cards, name))
+                                     and (leads_to_group(cards, target) or leads_to_group(new_cards, target)))
+                if self_group_member or group_member_link:
+                    # Redirecting a member into its own group (loop) or another group (nesting) is refused (#4233, #4485).
                     self.assertEqual(cards[link], new_cards.get(link))
                     self.assertEqual(old, new)
                 else:
@@ -480,10 +511,20 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
                 self.assertEqual(old, new, f"{name} speaks with another voice")
             else:
                 # A loop cannot supply a chosen voice. A working source can repair it.
-                # The first joined card that somebody chose, that can speak and that does not lead back to this character.
-                chosen = [old_voices[source] for source in sources if cards[source] not in NEVER_SET and old_voices[source] != REFUSED
-                          and not in_join & (get_reached_names(cards, source) - {source})]
-                self.assertIn(new, chosen[:1] or [old, *(old_voices[source] for source in sources)], f"{name} does not get a chosen voice")
+                # The first joined card that somebody chose, that can speak, does not lead back to this character,
+                # and does not nest a group inside a surviving working group (#4233, #4485).
+                working_parents = [owner for owner in containing_groups(cards, name)
+                                   if owner not in joined and old_voices[owner] != REFUSED]
+                candidates = [source for source in sources if cards[source] not in NEVER_SET and old_voices[source] != REFUSED
+                              and not in_join & (get_reached_names(cards, source) - {source})]
+                chosen = [old_voices[source] for source in candidates
+                          if not (working_parents and leads_to_group(cards, source))]
+                for parent in working_parents:
+                    self.assertNotEqual(REFUSED, new_voices[parent], f"working group {parent} broke after join into {name}")
+                if candidates and not chosen:
+                    self.assertEqual(old, new, f"{name} should keep its voice instead of nesting a group")
+                else:
+                    self.assertIn(new, chosen[:1] or [old, *(old_voices[source] for source in sources)], f"{name} does not get a chosen voice")
 
 
 class FileReadingEngine(RecordingEngine):
