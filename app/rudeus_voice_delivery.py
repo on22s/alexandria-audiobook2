@@ -16,7 +16,7 @@ from core import (
     _safe_subpath,
     _save_manifest,
 )
-from voice_storage import translate_voice_storage_errors
+from voice_storage import translate_book_storage_errors
 from tts import get_voice_config_for_version
 from replaced_voice_lines import get_voice_card_entry
 from delivery_clips import (
@@ -167,7 +167,7 @@ def _get_delivery_design(speaker, clip, request):
     """Validation shared by preview and freeze: no GPU, and no lock kept."""
     from routers.voice_design import DESIGNED_VOICES_MANIFEST, MAX_DESIGN_SEED
     root = os.path.dirname(VOICE_CONFIG_PATH)
-    with translate_voice_storage_errors(book=True), ensure_book_state(root):
+    with translate_book_storage_errors(), ensure_book_state(root):
         _require_book_token(root, request.book_token)
         if speaker == "NARRATOR":
             speaker = get_script_narrator_speaker()

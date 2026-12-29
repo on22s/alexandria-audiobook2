@@ -555,13 +555,23 @@ def _get_chapter_export_listing():
         raise AppError(409, "Saved book state is unreadable. Reload or switch books before continuing; saved progress and audio have been preserved.", key='error.book.chunk_snapshot_unreadable') from error
 
 
+_HISTORICAL_CHAPTER_KEYS = frozenset((
+    "safety.export.previous_book",
+    "safety.export.pending_recovery",
+    "safety.export.previous_scope",
+))
+
+
 def _get_chapter_export_listing_locked():
     manifest = safe_load_json(os.path.join(_chapter_export_dir(), "manifest.json"), {}) or {}
     rows = []
     for row in get_chapter_export_rows(manifest):
         try:
             path, _ = _exported_chapter_path(row["file"])
-        except HTTPException:
+        except HTTPException as error:
+            historical = error.status_code == 409 and getattr(error, "message_key", None) in _HISTORICAL_CHAPTER_KEYS
+            if error.status_code != 404 and not historical:
+                raise
             rows.append({**row, "exists": False, "bytes": 0})
         else:
             rows.append({**row, "exists": True, "bytes": os.path.getsize(path)})

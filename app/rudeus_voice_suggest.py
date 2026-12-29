@@ -1,5 +1,6 @@
 """Voice suggestion orchestration and bulk application helpers for voice routes (#4261)."""
 
+from contextlib import ExitStack
 import copy
 import json
 import os
@@ -86,7 +87,7 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
     # Sync implementation that makes a blocking LLM call and file I/O.
     # Called via asyncio.to_thread from the async endpoint above.
     data_dir = os.path.dirname(SCRIPT_PATH)
-    with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
+    with translate_book_storage_errors(), ensure_book_state(data_dir):
         if not os.path.exists(SCRIPT_PATH):
             raise HTTPException(status_code=400, detail="No script found. Generate a script first.")
 
@@ -468,7 +469,9 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
     catalog = _build_lora_candidates()
     identities = get_lora_candidate_id_map(catalog)
     candidates = {c["adapter_id"]: c for c in catalog}
-    with translate_book_storage_errors(), ensure_book_state(os.path.dirname(SCRIPT_PATH)):
+    with translate_voice_storage_errors(book=True), ExitStack() as locks:
+        with translate_book_storage_errors():
+            locks.enter_context(ensure_book_state(os.path.dirname(SCRIPT_PATH)))
         counts = _get_suggestion_line_counts()
         book_id = get_active_book_id()
         if cast_name and not book_id:
@@ -477,8 +480,9 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
         with _lock_voice_library(VOICE_LIBRARY_PATH):
             current_token = None
             if any(value.get("book_token") is not None for value in suggestions.values()):
-                current_token = get_book_snapshot_token(get_book_snapshot(
-                    os.path.dirname(SCRIPT_PATH), allow_missing_script=True, include_voices=False))
+                with translate_book_storage_errors():
+                    current_token = get_book_snapshot_token(get_book_snapshot(
+                        os.path.dirname(SCRIPT_PATH), allow_missing_script=True, include_voices=False))
             lib = _load_voice_library(for_update=bool(cast_name))
             if cast_name and cast_name not in lib["casts"]:
                 raise HTTPException(status_code=404, detail=f"Cast '{cast_name}' not found.")
