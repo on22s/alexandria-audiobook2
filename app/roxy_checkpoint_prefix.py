@@ -2000,9 +2000,14 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
         # the model. Also admit the exact split the marks settled before #4466.
         for i, now in enumerate(analyses):
             if resolutions[i] == "resumed" and now.get("lexical_dash_singles"):
-                rows, label = get_prior_decision(admitted_chunks[i], dict(now, lexical_dash_singles=None))
-                if label == QUOTE_PRESEGMENTED:
-                    splits[i] = [_get_plain_rows(rows)]
+                for before in (dict(now, lexical_dash_singles=None), pre_carry[i]):
+                    if before is None:
+                        continue
+                    rows, label = get_prior_decision(admitted_chunks[i], before)
+                    if label in STEP1_QUOTE_MARK_RESOLUTIONS:
+                        plain = _get_plain_rows(rows)
+                        if plain not in splits[i]:
+                            splits[i] = [*splits[i], plain]
     if not all(reading or split for reading, split in zip(readings, splits, strict=True)):
         return False
     # The run's own format decides this. A label alone cannot ask for it.

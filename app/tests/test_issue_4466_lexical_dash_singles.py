@@ -343,6 +343,74 @@ class LexicalDashSinglesTests(unittest.TestCase):
         lex_carried = tp.classify_lexical_quote_regions(STRAIGHT, carried)
         self.assertEqual([{"type": "SPOKEN", "text": STRAIGHT}], lex_carried["regions"])
         self.assertEqual([], lex_carried["outer_quote_pairs"])
+        # A quote carried into the chunk still establishes double marks beside an untagged single.
+        chunks = ["“Hello there,", "friend.”\n" + CURLY + "\n‘Is that all?’"]
+        analysis = list(tp.iter_chunk_quote_analyses(chunks, auto_quote_roles=False, style=""))[1]
+        self.assertTrue(analysis.get("lexical_dash_singles"))
+        self.assertEqual(_rows(("S", "friend."), ("N", "—He left."), ("S", "Go!"),
+                               ("N", "—said Paul.\n‘Is that all?’")),
+                         tp.classify_lexical_quote_regions(chunks[1], analysis)["regions"])
+
+    @given(st.booleans(), st.booleans(), st.sampled_from(("Go!", "Stay here.", "Ready?", "Don't move!")))
+    @example(True, False, "Go!")
+    @example(False, False, "Go!")
+    def test_compact_pass1_classifies_lexical_dash_singles_with_carried_depth_and_html_lines(
+            self, carried, model_system, speech):
+        source = "—I stay.\n" + CURLY.replace("Go!", speech)
+        params = gs.LLMGenParams(
+            segmentation="lexical", pass1_format="compact", model_system=model_system,
+            quoted_must_be_spoken=True, unquoted_must_be_narrator=True)
+        if carried:
+            chunks = ["“Hello there,", "friend.”\n" + source]
+            chunk = chunks[1]
+            analysis = list(tp.iter_chunk_quote_analyses(chunks, auto_quote_roles=False, style=""))[1]
+            self.assertEqual(1, analysis["initial_depth"])
+            prefix = _rows(("S", "friend."))
+        else:
+            html = '<div class="box">\n<p>Note</p>\n</div>'
+            chunk = html + "\n" + source
+            params.bracket_roles = {"angle": "skip"}
+            analysis = tp.get_segment_analysis(chunk, params)
+            self.assertTrue(analysis["html_lines"])
+            prefix = _rows(*[("N", line) for line in html.splitlines()])
+
+        units, _ = cp1.get_compact_units(chunk, analysis)
+        payload = [dict(n=i, type="SPOKEN" if carried and i == 1 else "NARRATOR")
+                   for i in range(1, len(units) + 1)]
+        attempts = []
+        self.assertEqual([], cp1.segment_chunk_compact(
+            _stub_client([payload]), "stub", chunk, params, attempt_sink=attempts, quote_analysis=analysis))
+        self.assertIn("crosses_quote_boundary", attempts[0]["failure_codes"])
+        faithful = prefix + _rows(("S", "I stay."), ("N", "—He left."), ("S", speech), ("N", "—said Paul."))
+        self.assertEqual(faithful, tp.segment_chunk(
+            _stub_client([faithful]), "stub", chunk, params, max_retries=0, quote_analysis=analysis))
+
+    def test_unlabelled_checkpoint_resumes_repaired_continuation_and_pre3215_splits(self):
+        params = _get_params("lexical")
+        turn = "—He left. 'She yelled \"Go!\"'—said Paul.\n"
+        prior = _rows(("S", "He left. 'She yelled \"Go!\"'"), ("N", "said Paul."))
+        cases = [
+            ([turn + "“Wait for me."], prior + _rows(("S", "Wait for me."))),
+            ([turn + "“Wait for", "me now.”"], prior + _rows(("S", "Wait for"))),
+            ([turn + "‘Hello!’ Bob said.\nIt was named “Stop!”"],
+             prior + _rows(("N", "‘Hello!’ Bob said.\nIt was named"), ("N", "Stop!"))),
+        ]
+        for chunks, saved in cases:
+            records = [{"text": chunk} for chunk in chunks]
+            spec = dict(chunk_digests=tp.get_segment_chunk_digests(records), params=vars(params),
+                        **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+            for counted in (True, False):
+                with self.subTest(chunks=chunks, counted=counted):
+                    ckpt = dict(stage="segment", chunks_done=1, segmented=saved)
+                    if counted:
+                        ckpt["segment_chunk_counts"] = [len(saved)]
+                    self.assertIsNone(script._get_verified_checkpoint_cut(ckpt, records, spec))
+                    for i, row in enumerate(saved):
+                        changed = list(saved)
+                        changed[i] = dict(row, type="NARRATOR" if row["type"] == "SPOKEN" else "SPOKEN")
+                        with self.assertRaises(HTTPException) as err:
+                            script._get_verified_checkpoint_cut(dict(ckpt, segmented=changed), records, spec)
+                        self.assertEqual(409, err.exception.status_code)
 
 
 if __name__ == "__main__":

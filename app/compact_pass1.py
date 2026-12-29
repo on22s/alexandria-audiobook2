@@ -277,9 +277,9 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, 
             return {"regions": []}
         return analyze_outer_quote_regions(unit)
 
-    gate_analysis = get_compact_gate_analysis(quote_analysis, params)
     tagged_analysis = (classify_lexical_quote_regions(chunk, quote_analysis)
                        if params.segmentation == "lexical" else quote_analysis)
+    gate_analysis = get_compact_gate_analysis(tagged_analysis, params)
 
     def validate(entries):
         quality = TPG.validate_segment_for_params(chunk, entries, params, quote_analysis=gate_analysis)

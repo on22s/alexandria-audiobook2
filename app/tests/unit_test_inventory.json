@@ -14127,6 +14127,7 @@
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_a_tag_does_not_settle_another_quotation_or_an_earlier_dash_clause"
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_auto_still_asks_and_resumes_its_saved_reply"
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_classify_lexical_quote_regions_is_idempotent"
+    , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_compact_pass1_classifies_lexical_dash_singles_with_carried_depth_and_html_lines"
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_en_dash_live_voice_carried_depth_and_metadata_invariants"
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_inch_mark_does_not_certify_untagged_single_speech_as_narration"
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_nested_double_quotes_in_dash_single_keep_adopted_spans"
@@ -14139,6 +14140,7 @@
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_two_single_quoted_turns_use_their_own_offsets"
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_unclaimed_tagged_curly_dash_defers_and_double_dash_splits"
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_unlabelled_checkpoint_requires_the_whole_prior_split_or_a_valid_reply"
+    , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_unlabelled_checkpoint_resumes_repaired_continuation_and_pre3215_splits"
   ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
