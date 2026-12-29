@@ -320,6 +320,79 @@ class PersonaSampleCutTests(unittest.TestCase):
         link = "See (digital) (https://example.test/guide)/chapter)"
         self.assert_last_cut(link, "については Help をご覧ください。", 0)
 
+    @given(st.sampled_from((("()", "."), ("()", "!"), ("()", "?"), ("()", "..."),
+                            ("[]", "!"), ("“”", "!"), ("（）", "。"), ("「」", "。"))),
+           st.sampled_from(("https://example.test/ebook", "https://en.wikipedia.org/wiki/Foo_(bar)",
+                            "https://example.test/go?q=(a))&b=(c)")))
+    @example(("()", "."), "https://example.test/ebook")
+    @example(("（）", "。"), "https://example.test/ebook")
+    def test_wrapped_link_keeps_terminal_sentence_stop_inside_its_wrapper(self, pair_stop, url):
+        (opener, closer), stop = pair_stop
+        first = f"See {opener}{url}{stop}{closer}"
+        rest = " Next sentence." if stop.isascii() else " 次の文が続きます。"
+        # At " Next" ordinary word wrapping can hide a swallowed sentence stop.
+        for extra in ((5, 9) if stop.isascii() else (5,)):
+            cap = len(first) + extra
+            for latest in (False, True):
+                self.assertEqual(first, validation.get_bounded_sample(first + rest, cap, latest))
+            self.assertEqual([first], validation.get_design_text_candidates([first + rest], 1, cap))
+
+    def test_slash_label_cuts_stay_monotonic_at_the_outer_closer(self):
+        compact = "資料（電子版 （https://example.test/ebook）/紙版）"
+        prefix = "Formats (digital (https://example.test/ebook)"
+        english = prefix + "/print) later."
+        for latest in (False, True):
+            for cap in range(len(compact) - 2, len(compact) + 1):
+                self.assertEqual(compact[:cap], validation.get_bounded_sample(compact, cap, latest))
+            for cap in range(len(prefix), len(prefix + "/print)") + 1):
+                self.assertEqual(prefix, validation.get_bounded_sample(english, cap, latest))
+        stopped = "Formats (digital (https://example.test/ebook)/print!) Next sentence."
+        self.assertEqual("Formats (digital (https://example.test/ebook)/print!)",
+                         validation.get_bounded_sample(stopped, len(stopped) - 5, True))
+
+    def test_slash_label_uses_only_unclosed_outer_labels_on_the_same_line(self):
+        nested = "補足（資料（電子版 （https://example.test/ebook）/紙版））については Help をご覧ください。"
+        nested_prefix = "補足（資料（電子版 （https://example.test/ebook）"
+        self.assert_last_cut(nested_prefix, nested[len(nested_prefix):], 0)
+        # An extra closer beyond the outer depth still belongs to the link.
+        extra = "Formats (digital (https://example.test/guide)/chapter)) later."
+        self.assertEqual("Formats (digital", validation.get_bounded_sample(extra, len("Formats (digital (https://example.test/guide)"), True))
+        self.assertEqual("Formats (digital (https://example.test/guide)/chapter)",
+                         validation.get_bounded_sample(extra, len("Formats (digital (https://example.test/guide)/chapter)"), True))
+        # Outer wrappers do not cross line breaks, empty wrappers, or query segments.
+        multiline = "Formats (digital\n(https://example.test/ebook)/print)については Help をご覧ください。"
+        self.assertEqual("Formats (digital", validation.get_bounded_sample(multiline, len("Formats (digital\n(https://example.test/ebook)"), True))
+        blank = "Formats ( (https://example.test/ebook)/print)については Help をご覧ください。"
+        self.assertEqual("Formats (", validation.get_bounded_sample(blank, len("Formats ( (https://example.test/ebook)"), True))
+        queried = "Formats (digital (https://example.test/ebook)/print?a=1)については Help をご覧ください。"
+        self.assertEqual("Formats (digital", validation.get_bounded_sample(queried, len("Formats (digital (https://example.test/ebook)"), True))
+
+    def test_adjacent_slash_separated_wrapped_links_stay_distinct(self):
+        pair_jp = "資料（https://example.test/a）/（https://example.test/b）については Help をご覧ください。"
+        self.assert_last_cut("資料（https://example.test/a）", pair_jp[len("資料（https://example.test/a）"):], 0)
+        self.assert_last_cut("資料（https://example.test/a）/（https://example.test/b）", "については Help をご覧ください。", 0)
+        labeled_jp = "資料（電子版（https://example.test/ebook）/紙版（https://example.test/print））については Help をご覧ください。"
+        self.assert_last_cut("資料（電子版（https://example.test/ebook）", labeled_jp[len("資料（電子版（https://example.test/ebook）"):], 0)
+        self.assert_last_cut("資料（電子版（https://example.test/ebook）/紙版（https://example.test/print）", "）については Help をご覧ください。", 0)
+        self.assert_last_cut("See (https://example.test/a)", "/(https://example.test/b) next.", 0)
+        self.assert_last_cut("See (https://example.test/a)/(https://example.test/b)", " next.", 0)
+        # A nested URL inside a query after a slash path stays inside the first link.
+        nested_query = "See (https://example.test/a(b))/go?next=(https://other.test/x))については Help をご覧ください。"
+        self.assertEqual("See", validation.get_bounded_sample(nested_query, len("See (https://example.test/a(b))"), True))
+        self.assert_last_cut("See (https://example.test/a(b))/go?next=(https://other.test/x))", "については Help をご覧ください。", 0)
+
+    def test_adjacent_links_share_one_scan_of_the_trailing_punctuation(self):
+        from unittest.mock import patch
+
+        import regex
+
+        chain = "/".join(["(https://example.test/a)"] * 32)
+        first = chain + " (www.example.test/end!)"
+        with patch.object(regex, "search", wraps=regex.search) as search:
+            self.assertEqual(first, validation.get_bounded_sample(first + " Next sentence.", len(first) + 9))
+        # Each of the two runs needs one backward scan, regardless of the link count.
+        self.assertEqual(2, sum(call.args[0] == validation._LINK_LAST for call in search.call_args_list))
+
     @given(st.sampled_from(tuple("。、！？」』】），；：")), st.sampled_from(("&lang=zh", "/", "%20", "#more", "=")))
     @example("！", "&lang=zh")
     @example("！？", "&lang=zh")
