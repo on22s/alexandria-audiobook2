@@ -176,7 +176,7 @@ from books the project has no right to republish.
 
 ### Check Python types with ty
 
-Linux unit shard `1/6` runs ty on the files listed in [ty-pilot.toml](../tools/typecheck/ty-pilot.toml).
+Linux unit shard `1/8` runs ty on the files listed in [ty-pilot.toml](../tools/typecheck/ty-pilot.toml).
 A type error fails the shard and the aggregate `test` check.
 The test requirements in `app/requirements-test.txt` provide `uvx`.
 The external TTS tests also need `python -m pip install --no-deps -r app/requirements-test-gradio.txt`. Without `--no-deps`, that command replaces Pillow with an older version.

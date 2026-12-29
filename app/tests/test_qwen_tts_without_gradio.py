@@ -155,7 +155,7 @@ class TestServerRequirementTests(unittest.TestCase):
                     self.assertLessEqual({'requirements.txt', 'requirements-test.txt'},
                                          {name for command in names[:position] for name in command})
         self.assertEqual(
-            {('tests.yml', 'unit'), ('tests.yml', 'seed-linux-cache'),
+            {('tests.yml', 'unit'), ('tests.yml', 'sparse-census'), ('tests.yml', 'seed-linux-cache'),
              ('mutation.yml', 'mutation'), ('test-env-image.yml', 'publish-test-env')},
             found,
             'tests.yml, mutation.yml, and test-env-image.yml install the test server',
