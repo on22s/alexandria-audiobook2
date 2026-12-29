@@ -808,6 +808,7 @@
     , "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_empty_scope_is_rejected"
     , "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_one_complete_pair_is_accepted"
     , "tests.test_arm_audio_statistics.ArmAudioStatisticsScopeTests.test_regular_file_sha256_rejects_nonregular_and_toctou_without_blocking"
+    , "tests.test_arm_audio_statistics.DescriptorCountTests.test_only_the_steps_change_the_count"
   ]
   , "test_artifact_provenance_integrity": [
     "tests.test_artifact_provenance_integrity.ArtifactIntegrityTests.test_tracked_artifacts_are_parseable_reproducible_and_consistent"
@@ -7783,6 +7784,7 @@
     , "tests.test_dialogue_spans.ScannerDeadlineTests.test_a_hang_in_these_tests_does_not_shorten_the_tests_after_them"
     , "tests.test_dialogue_spans.ScannerDeadlineTests.test_a_longer_scan_deadline_cannot_postpone_the_outer_alarm"
     , "tests.test_dialogue_spans.ScannerDeadlineTests.test_a_stuck_coverage_collector_cannot_defer_the_deadline_forever"
+    , "tests.test_dialogue_spans.ScannerDeadlineTests.test_an_alarm_between_a_return_and_the_disarm_is_still_a_timeout"
     , "tests.test_dialogue_spans.ScannerDeadlineTests.test_only_a_collector_frame_defers_a_deadline"
     , "tests.test_dialogue_spans.ScannerDeadlineTests.test_only_a_hang_gives_the_tests_after_it_the_short_limit"
     , "tests.test_dialogue_spans.ScannerDeadlineTests.test_stalled_scan_fails_and_restores_the_enclosing_deadline"
@@ -16417,8 +16419,10 @@
     "tests.test_lora_evaluation_io.EvaluationIoTests.test_cached_tail_updates_after_an_evaluated_row_are_not_lost"
     , "tests.test_lora_evaluation_io.EvaluationIoTests.test_cached_updates_are_still_persisted"
     , "tests.test_lora_evaluation_io.EvaluationIoTests.test_empty_manifest_still_has_one_final_write"
+    , "tests.test_lora_evaluation_io.EvaluationIoTests.test_freshly_written_weights_are_hashed_again_before_grouping"
     , "tests.test_lora_evaluation_io.EvaluationIoTests.test_hash_reuse_is_scoped_to_unchanged_native_file_identity"
     , "tests.test_lora_evaluation_io.EvaluationIoTests.test_new_evaluation_hashes_captured_weights_once_and_saves_manifest_once"
+    , "tests.test_lora_evaluation_io.EvaluationIoTests.test_rewrite_in_the_clock_tick_of_the_capture_is_hashed_again"
     , "tests.test_lora_evaluation_io.EvaluationIoTests.test_windows_creation_time_cannot_authorize_cached_bundle_hashes"
   ]
   , "test_lora_evidence_containment": [
@@ -17219,7 +17223,9 @@
     , "tests.test_muse_gpu_lock.MuseGpuLockTests.test_rest_recipe_queues_before_owned_server_and_requests"
   ]
   , "test_mutation_changed_report": [
-    "tests.test_mutation_changed_report.CosmicRayTests.test_session_left_mid_write_is_still_read"
+    "tests.test_mutation_changed_report.CosmicRayTests.test_damaged_saved_kills_are_not_a_shorter_recheck"
+    , "tests.test_mutation_changed_report.CosmicRayTests.test_large_outputs_are_read_one_at_a_time"
+    , "tests.test_mutation_changed_report.CosmicRayTests.test_session_left_mid_write_is_still_read"
     , "tests.test_mutation_changed_report.CosmicRayTests.test_skipped_and_pending_rows_are_not_executed"
     , "tests.test_mutation_changed_report.CosmicRayTests.test_upper_case_enum_names_are_normal_results"
     , "tests.test_mutation_changed_report.FermutTests.test_dropped_item_after_a_comma_merges_on_its_own_line"
@@ -17248,10 +17254,13 @@
     , "tests.test_mutation_changed_report.ReportTests.test_saved_kill_with_no_row_is_not_confirmed"
     , "tests.test_mutation_changed_report.ReportTests.test_skipped_tool_and_wrapper_notes_are_warnings"
     , "tests.test_mutation_changed_report.ReportTests.test_unexpected_recheck_outcomes_are_a_warning"
+    , "tests.test_mutation_changed_report.ReportTests.test_unreadable_fermut_report_keeps_the_cosmic_ray_results"
+    , "tests.test_mutation_changed_report.ReportTests.test_unreadable_fermut_report_with_no_other_results_still_fails"
   ]
   , "test_mutation_copy_common": [
     "tests.test_mutation_copy_common.MutationCopyContractTests.test_both_wrappers_source_shared_helper_without_duplicating_exclusions"
     , "tests.test_mutation_copy_common.MutationCopyContractTests.test_changed_selftest_pins_all_four_runtime_env_vars_and_non_tmpfs_note"
+    , "tests.test_mutation_copy_common.MutationCopyHelperBehaviorTests.test_a_workflow_test_passes_its_baseline_inside_the_copy"
     , "tests.test_mutation_copy_common.MutationCopyHelperBehaviorTests.test_copies_tracked_edits_and_named_runtime_files_only"
     , "tests.test_mutation_copy_common.MutationCopyHelperBehaviorTests.test_copy_named_github_and_runtime_refuses_untracked_traversal_and_symlinks"
     , "tests.test_mutation_copy_common.MutationCopyHelperBehaviorTests.test_inaccessible_tracked_file_invokes_fail_callback"
@@ -26044,7 +26053,9 @@
     , "tests.test_second_english_selection.SecondEnglishSelectionTests.test_validated_snapshot_survives_input_replacement_during_generation"
   ]
   , "test_secure_filename_portability": [
-    "tests.test_secure_filename_portability.PortableFilenameTests.test_reserved_device_check_matches_windows_component_rules"
+    "tests.test_secure_filename_portability.PortableFilenameTests.test_leading_dots_and_spaces_are_removed"
+    , "tests.test_secure_filename_portability.PortableFilenameTests.test_no_name_starts_or_ends_with_a_dot_or_space"
+    , "tests.test_secure_filename_portability.PortableFilenameTests.test_reserved_device_check_matches_windows_component_rules"
     , "tests.test_secure_filename_portability.PortableFilenameTests.test_reserved_devices_and_trailing_dots_spaces_are_normalized"
     , "tests.test_secure_filename_portability.PortableFilenameTests.test_utf8_byte_cap_preserves_complete_codepoints_and_actual_staging_file"
   ]
@@ -28592,7 +28603,8 @@
     , "tests.test_subprocess_owner_portability.SubprocessOwnerPortabilityTests.test_standalone_deployment_runs_owned_child_without_optional_identity_helper"
   ]
   , "test_subprocess_ownership_proc_stat": [
-    "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_dead_state_rechecks_and_force_after_grace_orphan_wait_floor"
+    "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_a_process_group_that_refuses_the_probe_is_running"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_dead_state_rechecks_and_force_after_grace_orphan_wait_floor"
     , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_killpg_rechecks_leader_identity_and_wakes_group_before_term"
     , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_non_linux_and_normal_exits_skip_proc_orphan_checks"
     , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_permission_error_on_worker_stat_propagates_loudly"
@@ -28602,6 +28614,7 @@
     , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_send_subprocess_signal_routes_live_orphan_before_control_and_raises_esrch"
     , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_start_owned_subprocess_rejects_bool_and_zero_worker_pids"
     , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_stop_owned_subprocess_handles_graceful_and_force_channel_close_races"
+    , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_stopping_a_group_that_refuses_signals_ends_after_its_grace"
     , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_tracked_worker_group_validation_rejects_invalid_values"
     , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_verified_pid_signal_rejects_recycled_pid_and_closes_fd"
     , "tests.test_subprocess_ownership_proc_stat.OrphanWorkerGroupUnitTests.test_wait_for_orphaned_worker_group_raises_timeout_if_worker_stays_live"
