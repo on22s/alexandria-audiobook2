@@ -279,22 +279,19 @@ def _get_chunk_marks(chunk, style, is_open, is_cut, next_head, before=""):
 
 def get_book_marks(chunks, style, is_cut=False):
     """-> the `BookMarks` of each chunk of a book in `style`, or None for a chunk that has other marks."""
-    return get_cut_marks(chunks, style, is_cut)[0]
-
-
-def get_cut_marks(chunks, style, is_cut, *, is_open=False, previous="", next_head=""):
-    """Return the marks for part of a book and whether the speech continues past its last cut."""
-    result = []
+    result, is_open = [], False
     for index, chunk in enumerate(chunks):
-        following = chunks[index + 1] if index + 1 < len(chunks) else next_head
         found = _get_chunk_marks(
-            chunk, style, is_open, is_cut or index + 1 < len(chunks), following,
-            chunks[index - 1] if index else previous) if is_open or has_style_opener(chunk, style) else None
+            chunk, style, is_open, is_cut or index + 1 < len(chunks), "".join(chunks[index + 1:index + 2]),
+            chunks[index - 1] if index else "") if is_open or has_style_opener(chunk, style) else None
         # A long speech can fill a whole chunk, and then the chunk has none of its marks.
         is_open = found is not None and (
             _is_left_open(found.copy) or is_open and not _COPY_OUTER_MARK.search(found.copy) and "\n\n" not in found.copy)
         result.append(found)
-    return result, is_open
+    return result
+
+
+_LOOSE_MARK = lazy_compile(r"(?!(?<=\w)['’]\w)[\"＂“”„‘’‚'«»‹›「」『』]")  # Any quotation mark but the apostrophe inside a word.
 
 
 class AdmittedSpeechStart(str):

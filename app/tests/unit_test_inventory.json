@@ -314,15 +314,19 @@
     , "tests.test_admitted_speech_cuts.AdmittedSpeechTests.test_proof_requires_both_flags_and_exact_source_offsets"
     , "tests.test_admitted_speech_cuts.AdmittedSpeechTests.test_proven_speech_keeps_every_word_and_makes_no_requests"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_a_closed_turn_does_not_charge_the_next_move_for_an_ending"
+    , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_a_later_reading_of_the_books_own_marks_does_not_move_its_cuts"
+    , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_a_mark_before_the_proposed_pieces_counts_across_an_unmarked_chunk"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_a_move_in_a_book_with_its_own_marks_leaves_room_for_the_ending"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_context_plan_keeps_the_limit_and_replays_older_layouts"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_copy_style_proposals_keep_book_marks_past_the_first_chunk"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_only_fresh_short_input_limited_plans_get_the_new_rank_marker"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_proposal_uses_the_runs_brackets_and_ending_with_the_fixed_reading"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_short_proposal_includes_the_ending_even_without_a_context_size"
+    , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_word_apostrophes_do_not_add_an_ending_to_narration"
   ]
   , "test_admitted_speech_recovery": [
-    "tests.test_admitted_speech_recovery.AdmittedSpeechRecoveryTests.test_cancelled_after_a_speech_can_resume_without_requesting_its_last_words"
+    "tests.test_admitted_speech_recovery.AdmittedSpeechRecoveryTests.test_a_book_in_its_own_marks_resumes_after_an_update_reads_them_in_another_way"
+    , "tests.test_admitted_speech_recovery.AdmittedSpeechRecoveryTests.test_cancelled_after_a_speech_can_resume_without_requesting_its_last_words"
     , "tests.test_admitted_speech_recovery.AdmittedSpeechRecoveryTests.test_stripped_line_feed_still_refuses_skip_after_model_failure"
   ]
   , "test_advanced_tool_intros_js": [

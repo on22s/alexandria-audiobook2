@@ -16,7 +16,7 @@ from dataclasses import replace
 from itertools import islice
 from qwen_align import is_scene_quote_policy
 from generate_script import split_into_chunk_records
-from roxy_system_quotes import AdmittedSpeechStart, get_book_marks, get_cut_marks
+from roxy_system_quotes import _LOOSE_MARK, AdmittedSpeechStart
 from dialogue_spans import _PAIRED_MARK_RE
 from bracket_roles import (
     get_bracket_paragraphs,
@@ -492,6 +492,20 @@ def get_context_cut_plan(plan, chunk_size, params):
     return plan
 
 
+def _iter_with_endings(analyses, chunks, continues, previous="", is_marked=False):
+    """Count the previous ending before each chunk whose paragraph can hold a speech that is open at the cut.
+
+    This sizes a book with its own marks. The reader of those marks can change, and a saved book must keep its cuts, so
+    this asks only for a mark earlier in the paragraph. `is_marked` says that the paragraph has one before the first chunk.
+    """
+    for analysis, chunk, is_inside in zip(analyses, chunks, continues, strict=True):
+        is_marked = is_inside and is_marked
+        yield {**analysis, "previous_quote_tail": previous[-240:] if is_marked else "",
+               "unmarked_start": is_marked} if is_inside else analysis
+        is_marked = is_marked or _LOOSE_MARK.search(chunk) is not None
+        previous = chunk
+
+
 def _is_single_speech(text, first):
     """A mixed ending such as a reporting tag still needs the model and paste path."""
     marks = list(islice(_PAIRED_MARK_RE.finditer(text), 3))
@@ -629,18 +643,23 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
     mixed_siblings = is_scene_quote_policy(rank_policy)
 
     grounded = _is_grounded_quote_policy(get_segment_auto_quote_policy(params))
-    # Size a move with the book's marks. Only an open speech needs the previous ending.
-    copy_style = fresh and check_short and get_segment_auto_quote_policy(params) is True and (
+    # The fixed reading can miss an open speech in a book with its own marks. With None the reader looks for the style itself.
+    own_style = fresh and check_short and get_segment_auto_quote_policy(params) is True and (
         get_book_style(source_text) if params.quotation_style is None else params.quotation_style)
 
     def read_quotes(group, *, proposal=False, **context):
-        if copy_style and not proposal:
-            context["marks"] = get_book_marks(group, copy_style)
         # Earlier planners omitted bracket roles on proposed cuts. Keep that for replay.
         return iter_chunk_quote_analyses(
             group, auto_quote_roles=get_segment_auto_quote_policy(params), mixed_siblings=mixed_siblings,
             bracket_roles=params.bracket_roles if check_short or not proposal else None,
             earlier_reading=True, **context)
+
+    def read_layout(records, chunks):
+        read = read_quotes(chunks)
+        if not own_style:
+            return read
+        continues = (record["continues_paragraph_from_previous"] for record in records)
+        return _iter_with_endings(read, chunks, continues)
 
     def fits_pass_one(text, analysis, *, context_only=False):
         regions, _ = quote_regions_decision(params.segmentation, text, analysis,
@@ -649,37 +668,33 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
                                              model_system=is_model_system_allowed(params))
         return regions is not None or fits_context(text, analysis, context_only=context_only)
 
-    def fits_pieces(pieces, index, prior_text, last):
-        nonlocal cursor, depth, prior_analysis, prior_marks_open, prior_copy_tail
+    def fits_pieces(pieces, index, prior_text, last, paragraph_start=0):
+        nonlocal cursor, depth, prior_analysis, last_mark
         if params.segmentation == 'quotes':
             return True
         if count_tail:
             # Only accepted pieces advance the quote state. A rejected
             # proposal must leave the next candidate the same previous tail.
-            def analyses(group, final, marks):
+            def analyses(group, start, final):
                 return read_quotes(
                     group, proposal=True, initial_depth=prior_analysis.get("final_depth", 0),
                     initial_outer_opener=prior_analysis.get("final_outer_opener"),
                     unverified_parent=prior_analysis.get("unverified_open_end", False),
-                    previous_tail=prior_copy_tail, allow_open_end=not final, marks=marks)
+                    previous_tail=prior_text(start - 1) if start else "", allow_open_end=not final)
 
             while cursor < index:
                 piece = prior_text(cursor)
-                marks = None
-                if copy_style:
-                    marks, prior_marks_open = get_cut_marks(
-                        [piece], copy_style, True, is_open=prior_marks_open,
-                        previous=prior_text(cursor - 1) if cursor else "",
-                        next_head=prior_text(cursor + 1))
-                prior_analysis = next(analyses([piece], False, marks))
-                prior_copy_tail = marks[0].copy if marks and marks[0] else piece
+                prior_analysis = next(analyses([piece], cursor, False))
+                # Count a mark once, even if several moves in this paragraph fail.
+                if own_style and cursor >= paragraph_start and _LOOSE_MARK.search(piece):
+                    last_mark = cursor
                 cursor += 1
-            marks = None
-            if copy_style:
-                marks, _ = get_cut_marks(pieces, copy_style, not last, is_open=prior_marks_open,
-                                         previous=prior_text(index - 1) if index else "")
-            return all(fits_pass_one(piece, analysis)
-                       for piece, analysis in zip(pieces, analyses(pieces, last, marks), strict=True))
+            read = analyses(pieces, index, last)
+            if own_style:
+                read = _iter_with_endings(
+                    read, pieces, [True] * len(pieces), prior_text(index - 1) if index > paragraph_start else "",
+                    last_mark >= paragraph_start)
+            return all(fits_pass_one(piece, analysis) for piece, analysis in zip(pieces, read, strict=True))
         if not grounded and all(fits_context(piece) for piece in pieces):
             return True
         if params.segmentation == 'llm':
@@ -710,7 +725,7 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
         if params.segmentation == 'quotes':
             return 0
         chunks = [record["text"] for record in records]
-        analyses = read_quotes(chunks)
+        analyses = read_layout(records, chunks)
         for text, analysis in zip(chunks, analyses, strict=True):
             if not fits_pass_one(text, analysis, context_only=small_target):
                 return None
@@ -721,17 +736,17 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
 
     cursor = depth = 0
     prior_analysis = {}
-    prior_marks_open, prior_copy_tail = False, ""
+    last_mark = -1
     planned = {}
 
     def plan_for(target):
-        nonlocal cursor, depth, prior_analysis, prior_marks_open, prior_copy_tail
+        nonlocal cursor, depth, prior_analysis, last_mark
         cached = planned.get(target)
         if cached is not None:
             return cached
         cursor = depth = 0
         prior_analysis = {}
-        prior_marks_open, prior_copy_tail = False, ""
+        last_mark = -1
         result = split_into_chunk_records(
             source_text, max_size=target, relocate_source_cuts=relocate, legacy_spelling=legacy,
             fits_relocated_chunk=fits_context if relocate_source_cuts == BOUNDED_CUT_PLAN else None,
@@ -765,7 +780,7 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
             seen_analyses = []
 
             def lazy_analyses():
-                for analysis in read_quotes(chunks):
+                for analysis in read_layout(records, chunks):
                     seen_analyses.append(analysis)
                     yield analysis
 

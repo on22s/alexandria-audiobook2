@@ -6,6 +6,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 import pass_quality as pq
+import roxy_system_quotes as quotes
 import sylphiette_segment_cut_plan as planner
 import sylphiette_segment_step as step
 import three_pass_generate as tp
@@ -39,6 +40,13 @@ def get_prompt_sizes(chunks, params, roles=False):
             user = tp.get_segment_user_prompt(template.format(chunk=chunk), analysis)
             sizes.append(get_prompt_token_estimate([{"content": system}, {"content": user}]))
     return sizes
+
+
+def get_own_marks_book(style):
+    """-> a book in its own marks that is one request for one reading of them and several for another."""
+    walk = "Mira saw the dog sleeping by the old gate in the dark and she walked on. " * 4
+    return "\n\n".join([f"{style[0]}Good morning, all of you.{style[1]} She sat down. {walk}".strip(),
+                        f"{style[0]}The lamps are lit,{style[1]} said Idris. {walk}".strip()] * 21)
 
 
 class AdmittedSpeechTests(unittest.TestCase):
@@ -235,12 +243,61 @@ class RelocationBudgetTests(unittest.TestCase):
         original = [r["text"] for r in split_into_chunk_records(book, 601)]
         moved = [r["text"] for r in split_into_chunk_records(book, 601, relocate_source_cuts=True)]
         limit = max(get_prompt_sizes(moved, params, True))
-        self.assertLess(limit, max(get_prompt_sizes(original, params, True)))
-        for context in (None, 4096):
+        # With a context size every chunk has to fit, and the fixed reading also asks the model about the opening turns.
+        opening, = get_prompt_sizes(moved[:1], replace(params, quotation_style=""), True)
+        self.assertEqual(intro, moved[0])
+        self.assertLess(max(limit, opening), max(get_prompt_sizes(original, params, True)))
+        for context, bound in ((None, limit), (4096, max(limit, opening))):
             for style in ("‘’", None):
                 with self.subTest(context=context, style=style):
-                    tight = replace(params, quotation_style=style, max_input_tokens=limit, context_length=context)
+                    tight = replace(params, quotation_style=style, max_input_tokens=bound, context_length=context)
                     self.assertEqual(moved, get_chunks(book, 601, tight))
+
+    def test_a_later_reading_of_the_books_own_marks_does_not_move_its_cuts(self):
+        for style in ("‘’", "””", "''", "»»", "‚‘", "›‹"):
+            book = get_own_marks_book(style)
+            self.assertEqual(style, get_book_style(book))
+            for context, output, size in ((8192, 1024, 24000), (4096, 1024, 12000)):
+                params = replace(AUTO, context_length=context, max_tokens=output, hard_max_tokens=output,
+                                 quotation_style=style)
+                for plan in (True, tp.NATIVE_AUTO_QUOTE_PLAN):
+                    with self.subTest(style=style, context=context, plan=plan):
+                        with patch.object(quotes, "_get_chunk_marks", return_value=None):
+                            before = get_chunks(book, size, params, plan)
+                        self.assertEqual(before, get_chunks(book, size, params, plan))
+
+    def test_word_apostrophes_do_not_add_an_ending_to_narration(self):
+        intro = "\n\n".join(f"‘Short turn {n},’ said Alice." for n in range(6))
+        params = replace(AUTO, segment_system_prompt="Segment the source.", segment_user_prompt_template="{chunk}",
+                         max_input_tokens=198)
+        for sentence in ("Keep walking.", "Don't follow.", "Don’t follow."):
+            book = intro + "\n\n" + BOOK[1:].replace("Keep walking.", sentence)
+            self.assertEqual("‘’", get_book_style(book))
+            moved = [r["text"] for r in split_into_chunk_records(book, 601, relocate_source_cuts=True)]
+            self.assertEqual([172, 574, 564], list(map(len, moved)))
+            self.assertEqual(params.max_input_tokens, max(get_prompt_sizes(moved, params, True)))
+            for context in (None, 4096):
+                with self.subTest(sentence=sentence, context=context):
+                    self.assertEqual(moved, get_chunks(book, 601, replace(params, context_length=context)))
+
+    def test_a_mark_before_the_proposed_pieces_counts_across_an_unmarked_chunk(self):
+        params = replace(AUTO, segment_system_prompt="Segment the source. " * 25, segment_user_prompt_template="{chunk}")
+        for style in ("‘’", "””", "''", "»»", "‚‘", "›‹"):
+            intro = "\n\n".join(f"{style[0]}Short turn {n},{style[1]} said Alice." for n in range(6))
+            opening = style[0] + "The paper fell. " * 28 + "The door was locked."
+            middle = "We walked on. " + "The clerks set the papers aside. " * 13
+            last = "Nora hurried past the Rev. Green. " + "go " * 130 + "home." + style[1]
+            book = intro + "\n\n" + opening + " " + middle + last
+            moved = [intro, opening, middle.strip(), last]
+            limit = max(get_prompt_sizes(moved, params, True))
+            with self.subTest(style=style), patch.object(
+                    planner, "get_segment_request_prompts", wraps=tp.get_segment_request_prompts) as prompts:
+                self.assertEqual(style, get_book_style(book))
+                self.assertEqual(moved, get_chunks(book, 470, replace(params, max_input_tokens=limit)))
+                endings = [call.kwargs["quote_analysis"]["previous_quote_tail"] for call in prompts.call_args_list]
+                self.assertEqual([chunk[-240:] for chunk in moved[1:3]], endings)
+                with self.assertRaisesRegex(TokenBudgetError, "Pass-1"):
+                    get_chunks(book, 470, replace(params, max_input_tokens=limit - 1, context_length=4096))
 
     def test_copy_style_proposals_keep_book_marks_past_the_first_chunk(self):
         for style in ("‘’", "””", "''", "»»", "‚‘", "›‹"):
