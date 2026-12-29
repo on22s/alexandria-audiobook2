@@ -669,7 +669,7 @@
 
         async function persistPromptPresets(overrides, onSaved) {
             syncCurrentLlmProfile();
-            const workers = Math.max(1, parseInt(document.getElementById('parallel-workers').value) || 2);
+            const workers = Math.max(1, parseInt(document.getElementById('parallel-workers').value, 10) || 2);
             const payload = buildConfigPayload(workers);
             payload.prompts = {...payload.prompts, ...overrides.prompts};
             if (overrides.prompt_presets) { payload.prompt_presets = overrides.prompt_presets; }
@@ -1478,7 +1478,7 @@
         // The whole payload in one place, so a bad field (a non-numeric rescue
         // window, malformed JSON) throws here and is shown, not swallowed.
         function getParallelWorkersInput() {
-            return Math.max(1, parseInt(document.getElementById('parallel-workers').value) || 2);
+            return Math.max(1, parseInt(document.getElementById('parallel-workers').value, 10) || 2);
         }
 
         function getConfigPreviewProposal() {
@@ -1518,7 +1518,7 @@
                     device: document.getElementById('tts-device').value,
                     language: document.getElementById('tts-language').value,
                     parallel_workers: parallelWorkers,
-                    batch_seed: document.getElementById('batch-seed').value ? parseInt(document.getElementById('batch-seed').value) : null,
+                    batch_seed: document.getElementById('batch-seed').value ? parseInt(document.getElementById('batch-seed').value, 10) : null,
                     compile_codec: document.getElementById('compile-codec').checked,
                     max_new_tokens: getNumFieldValue('tts-max-new-tokens', 2048, true),
                     batch_group_by_type: document.getElementById('batch-group-by-type').checked,
@@ -1552,7 +1552,7 @@
                 prompt_presets: presetPayload.own,
                 generation: {
                     chunk_size: legacyChunkSize,
-                    max_tokens: parseInt(document.getElementById('max-tokens').value) || 4096,
+                    max_tokens: parseInt(document.getElementById('max-tokens').value, 10) || 4096,
                     max_input_tokens: getOptionalTokenInput('max-input-tokens', 'Global input ceiling'),
                     temperature: getNumFieldValue('temperature', 0.6),
                     top_p: getNumFieldValue('top-p', 0.8),

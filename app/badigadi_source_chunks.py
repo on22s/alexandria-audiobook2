@@ -234,8 +234,7 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
             if not unit.strip():
                 continue
             if len(unit.strip()) > max_size:
-                for piece in split_long_piece(unit, protected, unit_start):
-                    out.append((piece, True, unit_start))
+                out.extend((piece, True, unit_start) for piece in split_long_piece(unit, protected, unit_start))
                 continue
             if out and len(out[-1][0]) + len(unit) <= max_size:
                 previous, flagged, offset = out[-1]

@@ -979,7 +979,7 @@ def _save_voice_library_sync(request):
             try:
                 key = get_cast_member_key(char, book_id)
             except ValueError as e:
-                raise HTTPException(status_code=400, detail=str(e))
+                raise HTTPException(status_code=400, detail=str(e)) from e
             identity = get_cast_member_identity(key)
             is_shared = ((identity in SHARED_DEFAULT_NAMES or identity in shared_override)
                          and identity not in cast_specific)

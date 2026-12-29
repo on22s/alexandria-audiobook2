@@ -178,9 +178,9 @@ def run_ci_workers(app_dir, shard, workers, timeout):
             log.seek(0)
             for line in log:
                 print(line, end='')
-            for detail in ('receipt_error', 'active_test', 'failure_ids', 'error_ids'):
-                if worker.get(detail):
-                    problems.append(f"{worker['shard']} {detail}: {worker[detail]}")
+            problems.extend(f"{worker['shard']} {detail}: {worker[detail]}"
+                            for detail in ('receipt_error', 'active_test', 'failure_ids', 'error_ids')
+                            if worker.get(detail))
     if result['status'] != 'passed' or problems:
         for problem in problems:
             print(problem, file=sys.stderr, flush=True)

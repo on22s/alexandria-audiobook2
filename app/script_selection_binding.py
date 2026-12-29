@@ -11,7 +11,6 @@ import logging
 import math
 import os
 import re
-import stat
 from pathlib import Path
 
 _DIGEST = re.compile(r'^[0-9a-f]{64}$')
@@ -932,8 +931,8 @@ def _staged_registry_path(data_dir, staging):
     _validate_names([portable_name])
     name = portable_name.casefold()
     if (name in {item.casefold() for item in reserved} or name.endswith('.lock')
-            or name.startswith('.book-switch-')
-            or name.startswith(('annotated_script.json.review_checkpoint.json.parts-',
+            or name.startswith(('.book-switch-',
+                                'annotated_script.json.review_checkpoint.json.parts-',
                                 'annotated_script.json.generation_checkpoint.json.parts-',
                                 'annotated_script.json.threepass_checkpoint.json.parts-'))):
         raise ValueError('Review alias registry collides with a book artifact')

@@ -1424,6 +1424,38 @@ class EslintGateTests(unittest.TestCase):
         self.assertIn("app/static/index.html:3:13: aa2/no-duplicate-global-decl", output)
         self.assertIn("inlineDup", output)
 
+    def test_equality_radix_and_finally_rules(self):
+        cases = {
+            "eqeqeq": ("if (a == b) { ping(); }\n", "app/static/js/b.js:1:7: eqeqeq"),
+            "eqeqeq negated": ("if (a != 'x') { ping(); }\n", "app/static/js/b.js:1:7: eqeqeq"),
+            "radix": ("parseInt(a);\n", "app/static/js/b.js:1:1: radix"),
+            "radix member": ("Number.parseInt(a);\n", "app/static/js/b.js:1:1: radix"),
+            "finally return": ("function run() { try { ping(); } finally { return 1; } }\n",
+                               "app/static/js/b.js:1:44: no-unsafe-finally"),
+            "finally throw": ("function run() { try { ping(); } finally { throw a; } }\n",
+                              "app/static/js/b.js:1:44: no-unsafe-finally"),
+        }
+        for name, (source, expected) in cases.items():
+            with self.subTest(name):
+                self.assertIn(expected, self.check(source, 1))
+        # The null comparison is the existing idiom for null or undefined.
+        self.check("if (a == null || b != null) { ping(); }\n"
+                   "if (a === b && parseInt(a, 10) !== 2) { pong(); }\n"
+                   "function run() { try { ping(); } finally { pong(); } }\n", 0)
+
+    def test_equality_radix_and_finally_rules_cover_inline_scripts(self):
+        for kind in ("", ' type="module"'):
+            with self.subTest(kind=kind):
+                self.write_page(raw_html=(
+                    "<!DOCTYPE html><html><body>\n"
+                    f"<script{kind}>var a = 1; if (a == 1) {{ parseInt(a); }}</script>\n"
+                    '<script src="/static/js/b.js?v=__APP_BUILD__"></script>\n'
+                    "</body></html>\n"))
+                output = self.check(CLEAN_B, 1)
+                self.assertIn(": eqeqeq", output)
+                self.assertIn(": radix", output)
+                self.assertIn("app/static/index.html:2:", output)
+
     def test_cli_passes_on_repository_head(self):
         result = subprocess.run([sys.executable, str(eslint_gate.APP / "eslint_gate.py")],
                                 cwd=eslint_gate.APP, capture_output=True, text=True)

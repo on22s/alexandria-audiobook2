@@ -57,6 +57,53 @@ class RuffGateTests(unittest.TestCase):
         for code in ("B006", "BLE001", "S112"):
             self.assertIn(code, output)
 
+    def test_unused_name_exception_and_async_rules(self):
+        sources = {
+            "ASYNC230": "async def run(path):\n    with open(path) as handle:\n        return handle.read()\n",
+            "B904": "try:\n    print()\nexcept OSError:\n    raise ValueError('x')\n",
+            "F401": "import os\n",
+            "F541": "print(f'plain')\n",
+            "F811": "def run():\n    pass\ndef run():\n    pass\n",
+            "F841": "def run():\n    unused = print()\n",
+            "LOG014": "import logging\nlogging.error('x', exc_info=True)\n",
+            "PERF102": "def run(rows):\n    for _, value in rows.items():\n        print(value)\n",
+            "PERF401": "def run(rows):\n    out = []\n    for row in rows:\n        out.append(row + 1)\n    return out\n",
+            "PIE810": "def run(name):\n    return name.startswith('b') or name.startswith('c')\n",
+            "PLW0127": "value = 1\nvalue = value\n",
+            "PLW1508": "import os\nprint(os.environ.get('X', 1))\n",
+            "RUF024": "print(dict.fromkeys(('a', 'b'), []))\n",
+        }
+        for code, source in sources.items():
+            with self.subTest(code=code):
+                self.assertIn(f": {code} ", self.check(source, 1))
+
+    def test_late_imports_are_reported_in_app_code_only(self):
+        source = "import sys\nROOT = '.'\nsys.path.insert(0, ROOT)\nimport json\nprint(json)\n"
+        for name in ("app/new.py", "app/routers/new.py", "new.py"):
+            with self.subTest(name=name):
+                self.script = self.root / name
+                self.script.parent.mkdir(parents=True, exist_ok=True)
+                self.assertIn(f"{name}:4:1: E402", self.check(source, 1))
+                self.script.unlink()
+        for name in ("app/tests/new.py", "app/experiments/new.py", "tools/voice_lab/new.py"):
+            with self.subTest(name=name):
+                self.script = self.root / name
+                self.script.parent.mkdir(parents=True, exist_ok=True)
+                self.check(source, 0)
+                # The directory exemption covers this rule only.
+                self.assertIn("F401", self.check("import os\n" + source, 1))
+                self.script.unlink()
+
+    def test_redefinition_allowance_survives_edits_above_it(self):
+        source = "def run():\n    pass\ndef run():\n    pass\n"
+        output = self.check(source, 1)
+        self.assertIn("F811", output)
+        signature = output.split("[")[1].split("]")[0]
+        self.baseline.write_text(
+            f"tools/new file.py\tF811\t{signature}\tFixture\n", encoding="utf-8")
+        self.assertNotIn("Stale", self.check("print(1)\n" + source, 0))
+        self.assertIn("F811", self.check(source + "def run():\n    pass\n", 1))
+
     def test_allowance_survives_line_shifts_but_not_another_or_changed_handler(self):
         source = "try:\n    print(1)\nexcept Exception:\n    print(0)\n"
         output = self.check(source, 1)

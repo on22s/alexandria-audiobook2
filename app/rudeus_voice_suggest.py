@@ -578,7 +578,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                         try:
                             key = get_cast_member_key(character, book_id)
                         except ValueError as e:
-                            raise HTTPException(status_code=400, detail=str(e))
+                            raise HTTPException(status_code=400, detail=str(e)) from e
                         members = get_cast_storage_pool(lib, cast_name, character)
                         key = get_stored_member_key(members, key)
                         casting = {

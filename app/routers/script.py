@@ -173,7 +173,6 @@ from three_pass_generate import (
     get_prepared_source,
     validate_instruct_context_chars,
     default_instruct,
-    read_source_text,
     resolve_three_pass_generation_settings,
     three_pass_checkpoint_path,
     three_pass_manifest_path,

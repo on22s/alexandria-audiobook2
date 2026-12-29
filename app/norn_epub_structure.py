@@ -239,7 +239,7 @@ def _resolve_uri_path(raw_path, base_dir, what):
     decoded = _decode_uri_path(raw_path, what)
     base = base_dir if base_dir else "."
     joined = posixpath.normpath(posixpath.join(base, decoded))
-    if joined == ".." or joined.startswith("../") or joined.startswith("/"):
+    if joined == ".." or joined.startswith(("../", "/")):
         raise ValueError(f"URI escapes the archive in {what}: {raw_path!r}")
     return joined
 
@@ -850,8 +850,7 @@ def _first_visible_body(root, excluded=_XHTML_EXCLUDE):
                             empty_body = element
                         continue
                 return True, element, in_head
-        for child in reversed(list(element)):
-            stack.append((child, element_hidden, in_head))
+        stack.extend((child, element_hidden, in_head) for child in reversed(list(element)))
     if empty_body is not None:
         return True, empty_body, True
     return saw_body, None, False

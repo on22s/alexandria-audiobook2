@@ -68,7 +68,7 @@ jobs:
       # Last, because the errors of the other steps say more.
       - name: Look for names that Python 3.10 does not have
         run: |
-          uv pip install --system ty==1.0.0
+          uv pip install --system ty==1.5.0
           python -m tests.old_python_start names
       # The Python of the runner, because a change can stop 3.10 here too.
       # GitHub shows %0A as a new line.

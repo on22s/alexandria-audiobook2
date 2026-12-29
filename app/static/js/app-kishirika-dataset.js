@@ -1066,7 +1066,7 @@
         window.dsbStopOthers = (index) => {
             document.querySelectorAll('#dsb-table-body audio').forEach(audio => {
                 const row = audio.closest('tr');
-                if (row && parseInt(row.getAttribute('data-dsb-idx')) !== index) { audio.pause(); }
+                if (row && parseInt(row.getAttribute('data-dsb-idx'), 10) !== index) { audio.pause(); }
             });
         };
 
@@ -1460,7 +1460,7 @@
             const doneSamples = dsbRows.filter(row => row.status === 'done');
             if (!doneSamples.length) { showToast(t('workbench.training.no-completed', 'No completed samples to save. Generate some first.'), 'warning'); return; }
             const snapshot = JSON.stringify(dsbRows);
-            const refIdx = parseInt(document.getElementById('dsb-ref-select').value) || 0;
+            const refIdx = parseInt(document.getElementById('dsb-ref-select').value, 10) || 0;
             const status = document.getElementById('dsb-save-status');
             dsbTrainingSavePending = true;
             try {
@@ -1468,7 +1468,7 @@
                     ? t('workbench.training.save.one', 'Save "{project}" as training dataset with {count} sample?', {project: name, count: doneSamples.length})
                     : t('workbench.training.save.many', 'Save "{project}" as training dataset with {count} samples?', {project: name, count: doneSamples.length}), {title: t('workbench.training.save.title', 'Save training dataset?'), actionLabel: t('workbench.training.save.action', 'Save dataset'), danger: false})) { return; }
                 const isCurrent = () => isDatasetProjectSelected(name) && snapshot === JSON.stringify(dsbRows)
-                    && refIdx === (parseInt(document.getElementById('dsb-ref-select').value) || 0) && !dsbBatchRunning;
+                    && refIdx === (parseInt(document.getElementById('dsb-ref-select').value, 10) || 0) && !dsbBatchRunning;
                 if (!isCurrent()) { showToast(t('workbench.training.changed', 'The dataset changed. Review the current samples before saving.'), 'warning'); return; }
                 await Promise.all([dsbSaveMetaQueue?.flush(), dsbSaveRowsQueue?.flush()]);
                 if (!isCurrent()) { showToast(t('workbench.training.changed-while-saving', 'The dataset changed while saving edits. Review it before saving the training dataset.'), 'warning'); return; }

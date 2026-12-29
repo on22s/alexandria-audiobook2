@@ -46,7 +46,7 @@ from project_scope_exports import (PUBLICATIONS_FILE,
                                    get_scope_export_inventory, get_waiting_export_fault, read_book_state_bounded,
                                    read_publication_receipts, write_publication_ledger)
 from translated_edition import PROPOSALS_DIR as TRANSLATION_PROPOSALS_DIR
-from review_script import _checkpoint_path, clear_checkpoint
+from review_script import _checkpoint_path
 from link_check import is_link_or_junction
 from completed_review_receipt import get_review_receipt_path
 from generate_script import get_generation_checkpoint_path, get_generation_quality_path
@@ -58,13 +58,11 @@ from script_selection_binding import (BINDING_NAME, MAX_BINDING_BYTES,
     make_script_selection_binding, saved_binding_matches, updated_saved_binding,
     _read_selection_state, saved_script_is_active_source, is_script_selection_pending,
     carry_scope_cut_evidence)
-from editor_poll_snapshot import get_snapshot_digest
 from completed_review_receipt import get_review_entries_fingerprint
 from speaker_repair import apply_speaker_selections, build_speaker_review
 from content_repair import apply_content_selections, build_content_review
 from json_metadata import safe_load_json
-from utils import (atomic_json_write, backup_file_with_timestamp, file_lock,
-                   get_timestamped_backup_path, is_generic_speaker,
+from utils import (file_lock, get_timestamped_backup_path, is_generic_speaker,
                    secure_filename)
 from sound_design_registry import (ACTIVE_CUES, get_saved_sound_design_path,
                                    MAX_REGISTRY_BYTES)

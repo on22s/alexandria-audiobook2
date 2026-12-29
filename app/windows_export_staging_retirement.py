@@ -23,8 +23,7 @@ from audio_take_history import _version
 from export_file_io import EXPORT_RETIREMENT_DIRECTORY as DIRECTORY
 from export_staging_directory import (OWNER_FILE, StageDirectoryChanged, identity,
                                       stage_directory, stage_owner_lock)
-from export_staging_records import (decode_creation_receipt, decode_receipt,
-                                    receipt_owner_identity)
+from export_staging_records import decode_creation_receipt, decode_receipt
 from utils import file_lock
 
 LOCK = 'owner.lock'
@@ -360,7 +359,6 @@ class WindowsRetirement:
                                      recovery=False, settled=False):
         from export_staging import (_remove_contents, retire_interrupted_recovery_guard,
                                     retire_registered_stage_marker)
-        from export_staging_directory import OWNER_FILE
         raw, guard, _, _ = self._validate_creation(authority, stream, settled=settled)
         if (guard is None and authority.has_recovery_guard()
                 or recovery and authority.has_rollback_backup()):
@@ -412,7 +410,6 @@ class WindowsRetirement:
 
     def recover_slot(self, name, *, settled_stage=None, expected_slot=None):
         from export_staging import MARKER
-        from export_staging_directory import OWNER_FILE
         if self.slot is None:
             self.open_slot(name)
         elif self.slot != name:
@@ -454,8 +451,8 @@ class WindowsRetirement:
                         try:
                             owner = stage_owner_lock(authority)
                             stream = owner.__enter__()
-                        except TimeoutError:
-                            raise LiveOwnerPreserved('Live staging owner preserved')
+                        except TimeoutError as error:
+                            raise LiveOwnerPreserved('Live staging owner preserved') from error
                         try:
                             release = owner.__exit__
                             release(None, None, None)
@@ -479,8 +476,8 @@ class WindowsRetirement:
                         try:
                             owner = stage_owner_lock(authority)
                             stream = owner.__enter__()
-                        except TimeoutError:
-                            raise LiveOwnerPreserved('Live staging owner preserved')
+                        except TimeoutError as error:
+                            raise LiveOwnerPreserved('Live staging owner preserved') from error
                         released = False
                         def release_owner():
                             nonlocal released

@@ -1091,9 +1091,9 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                         recovery_proof=recovery_proof,
                         expected_source_sha256=(captured['source_sha256']
                                                 if saved_receipt is not None else None))
-                except (OSError, ValueError, UnicodeError):
+                except (OSError, ValueError, UnicodeError) as error:
                     raise AppError(409, 'The source could not be prepared for this run; saved progress was preserved.',
-                                   key='safety.generation.recovery_source_preparation_failed')
+                                   key='safety.generation.recovery_source_preparation_failed') from error
                 prior_manifest_sha256 = None
                 legacy_checkpoint_sha256 = None
                 pending_manifest_recovery = False
@@ -1135,9 +1135,9 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                                 _refuse_source_cut()
                         except HTTPException:
                             raise
-                        except (OSError, ValueError, TypeError, KeyError):
+                        except (OSError, ValueError, TypeError, KeyError) as error:
                             raise AppError(409, 'Saved progress could not be verified against the source.',
-                                           key='safety.generation.recovery_source_mismatch')
+                                           key='safety.generation.recovery_source_mismatch') from error
                     progress = (saved_manifest or {}).get('progress')
                     if (provenance != 'predecessor' and isinstance(progress, dict)
                             and isinstance(saved_segments, list)):

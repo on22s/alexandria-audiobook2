@@ -75,9 +75,8 @@ def compile_all(target: object) -> int:
             compiled_ids.add(obj_id)
         elif isinstance(current, types.ModuleType):
             seen.add(obj_id)
-            for value in vars(current).values():
-                if not isinstance(value, types.ModuleType):
-                    stack.append(value)
+            stack.extend(value for value in vars(current).values()
+                         if not isinstance(value, types.ModuleType))
         elif isinstance(current, Mapping):
             seen.add(obj_id)
             stack.extend(current.values())

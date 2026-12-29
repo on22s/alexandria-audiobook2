@@ -100,7 +100,7 @@ def _compute_eta(state: dict) -> dict:
             # otherwise be mistaken for a "current/total" progress marker.
             continue
         stripped = line.strip()
-        if stripped.startswith("---") or stripped.startswith(">>>") or stripped.startswith("==="):
+        if stripped.startswith(("---", ">>>", "===")):
             # Per-book banner/summary lines (e.g. "--- [4/10] Reviewing
             # '...' ---" or ">>> [4/10] '...' done: ... <<<") also match
             # N/M but describe book-level progress, not the current item's

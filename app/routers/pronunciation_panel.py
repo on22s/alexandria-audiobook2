@@ -461,8 +461,8 @@ def _get_date_order_view_locked(data_dir):
     """The status and the token from one book selection; caller holds ensure_book_state."""
     try:
         token = get_book_operation_token(data_dir)
-    except ValueError:
-        raise HTTPException(status_code=422, detail=INVALID_STATE_DETAIL)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=INVALID_STATE_DETAIL) from error
     return {**get_book_date_order_status(data_dir), 'book_token': token}
 
 
