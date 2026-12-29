@@ -3,7 +3,7 @@
 from functools import lru_cache
 import re
 
-from english_noun_heads import get_canonical_noun_head
+from english_noun_heads import HUMAN_ROLE_NOUNS, get_canonical_noun_head
 from lazy_regex import lazy_compile
 from aisha_quote_conventions import (
     HORIZONTAL_SPACE, PAIRED, _BOOK_DASH_SPACE, _CLOSERS_BY_OPENER, _DASH_SENTENCE_END,
@@ -1235,17 +1235,20 @@ def _get_clause_quote(text, pos, limit, after_quote):
     return after_quote
 
 
-def _dash_tag_candidate(text, pos, limit, introducer, *, after_quote_close=False, after_quote=None):
+def _dash_tag_candidate(
+    text, pos, limit, introducer, *, after_quote_close=False, after_quote_stop=False, after_quote=None,
+):
     """Could a reporting-verb tag start at `pos`?
 
     A comma is only a break candidate when a listed verb follows within the
     subject limit; ordinary commas inside speech are not breaks. A dash is
     always a candidate (#1216), because it can introduce a turn with no tag.
-    `!`, `?` and an ellipsis are candidates only before a lower-case verb
-    (optionally behind one clitic, or a subject pronoun right after a closing
-    quote mark such as `“Never again…” she replied.`).
+    `!`, `?` and an ellipsis are candidates before a lower-case verb
+    (optionally behind one clitic), or before a lower-case third-person
+    pronoun + verb on a plain dash line (`—That do? he asked, turning.`) or
+    directly after a closing quote mark (`“Never again…” she replied.`).
     """
-    clause_end, _delimiter = _dash_tag_clause_end(text, pos, limit)
+    clause_end, delimiter = _dash_tag_clause_end(text, pos, limit)
     words = _dash_tag_tokens(text, pos, clause_end)
     found = _dash_tag_verb(words, after_quote=_get_clause_quote(text, pos, limit, after_quote))
     if found is None:
@@ -1256,8 +1259,12 @@ def _dash_tag_candidate(text, pos, limit, introducer, *, after_quote_close=False
             return False
         if _dash_introducer_precedes_verb(text, words, index):
             return True
-        return (after_quote_close and index == 1 and len(words) == 2
-                and _dash_preverb_is_subject([words[0].group()]))
+        if index != 1:
+            return False
+        if after_quote_stop:
+            return (after_quote_close and len(words) == 2
+                    and _dash_preverb_is_subject([words[0].group()]))
+        return delimiter not in ("!", "?") and _dash_preverb_is_real_subject([words[0].group()])
     return True
 
 
@@ -1590,11 +1597,13 @@ def _split_dash_line_with_break(text, start, end, *, quote_stops=(), quotes=None
             continue
         close_end = match.end()
         after_quote_close = False
+        after_quote_stop = False
         if sep in _DASH_TAG_INTRODUCERS or sep == "...":
             quote_end = after
             while quote_end < limit and text[quote_end] in _DASH_CLOSE_QUOTES:
                 quote_end += 1
             if quote_end > after:
+                after_quote_stop = True
                 after_quote = quote_end
                 while after_quote < limit and text[after_quote] in HORIZONTAL_SPACE:
                     after_quote += 1
@@ -1607,12 +1616,14 @@ def _split_dash_line_with_break(text, start, end, *, quote_stops=(), quotes=None
                     close_end = quote_end
                     after = after_quote
                     after_quote_close = True
-            elif (match.start() in quote_stops
-                  and _dash_tag_clause_end(text, after, limit)[1] != ","):
-                after_quote_close = True
+            elif match.start() in quote_stops:
+                after_quote_stop = True
+                if _dash_tag_clause_end(text, after, limit)[1] != ",":
+                    after_quote_close = True
         after_quote = quote_gaps.get(match.start()) if quote_gaps else None
-        if not _dash_tag_candidate(text, after, limit, sep, after_quote_close=after_quote_close,
-                                   after_quote=after_quote):
+        if not _dash_tag_candidate(
+                text, after, limit, sep, after_quote_close=after_quote_close,
+                after_quote_stop=after_quote_stop, after_quote=after_quote):
             # An ordinary comma is punctuation inside speech, and `!`/`?`/
             # ellipsis is speech punctuation unless a lower-case reporting
             # verb follows (#2329 finding 3). A dash with no tag is the
@@ -1884,25 +1895,40 @@ _DASH_QUOTED_SUBJECT_OR_SPEECH = lazy_compile(
     rf"|(?:hung|became|appeared|stood)[{HORIZONTAL_SPACE}]+(?:above|over|on|beside|across|by|at|the|a|an|its|his|her|their))\b")
 
 
+_WRITTEN_CLAUSE_WORDS = frozenset({"who", "whom", "whose", "which", "without"})
+
+
+def _is_written_participle_modifier(word):
+    """-> True when `word` is a lowercase or all-caps `-ing` participle modifier."""
+    return (word.islower() or word.isupper()) and len(word) > 4 and word.casefold().endswith("ing")
+
+
 @lru_cache(maxsize=1)
 def _get_written_reading_matcher():
     # The shared vocabulary imports dialogue_spans. Use its noun head,
     # not the last word of a location ('read the guard by the sign').
     from roxy_quote_vocabulary import (
         _AUTO_DETERMINER, _AUTO_NP_WORD, _AUTO_PLACEMENT_PREP, _AUTO_REPORT_DET,
-        _INANIMATE_WRITTEN_SOURCE_NOUNS, _MARKING,
+        _INANIMATE_WRITTEN_SOURCE_NOUNS, _MARKING, _OTHER_TITLE_PREFIXES,
     )
 
     # Keep the narrower 'in the' and 'from the' for 'in a whisper' and 'from a distance'.
     place = rf"(?:(?:in|from)\s+the|(?!(?:in|from)\b){_AUTO_PLACEMENT_PREP}\s+{_AUTO_DETERMINER})"
     location = rf"(?:\s+{place}(?:\s+{_AUTO_NP_WORD}){{1,3}})"
+    # A predeterminer ('both') may precede a central determiner ('both her letters', 'both these signs').
+    central_det = r"(?:the|my|your|his|her|its|our|their|these|those|[\w’'-]+[’']s)"
+    det = rf"(?:both(?:\s+{central_det})?|{_AUTO_REPORT_DET})"
     # A second determiner starts another phrase ('read the boy holding his book'). These words can
-    # also follow the first one ('the king’s letter', 'his every letter', 'the no entry sign').
-    repeated = rf"(?![\w’'-]+[’']s\b|(?i:every|many|several|no)\b)(?i:{_AUTO_REPORT_DET}|its)(?![\w’'-])"
+    # also follow the first one ('the king’s letter', 'his every letter', 'the no entry sign',
+    # 'the This Way Up label').
+    title_det = r"[A-Z][a-z]*(?=\s+[A-Z])"
+    repeated = rf"(?![\w’'-]+[’']s\b|(?i:every|many|several|no)\b|{title_det})(?i:{_AUTO_REPORT_DET}|its)(?![\w’'-])"
     modifier = rf"(?!(?i:{_AUTO_PLACEMENT_PREP})\b|{repeated}){_AUTO_NP_WORD}"
-    subject = rf"{_AUTO_REPORT_DET}\s+(?:{modifier}\s+){{0,3}}({_AUTO_NP_WORD}){location}?"
+    subject = rf"{det}\s+((?:{modifier}\s+){{0,3}})({_AUTO_NP_WORD}){location}?"
     pattern = re.compile(rf"(?:reads?\s+{subject}|{subject}\s+reads?)(?=[,.!?;…]|$)")
-    return pattern, _INANIMATE_WRITTEN_SOURCE_NOUNS, re.compile(rf"{_MARKING}s?", re.I)
+    reader_nouns = HUMAN_ROLE_NOUNS | (_OTHER_TITLE_PREFIXES - {"the", "his", "her"})
+    det_word = re.compile(rf"(?:{_AUTO_REPORT_DET}|its)", re.I)
+    return pattern, _INANIMATE_WRITTEN_SOURCE_NOUNS, re.compile(rf"{_MARKING}s?", re.I), reader_nouns, det_word
 
 
 def _is_written_reading(clause):
@@ -1911,12 +1937,23 @@ def _is_written_reading(clause):
     """
     if "read" not in clause:
         return False
-    pattern, nouns, marking = _get_written_reading_matcher()
+    pattern, nouns, marking, reader_nouns, det_word = _get_written_reading_matcher()
     match = pattern.match(clause)
     if not match:
         return False
-    head = match[1] or match[2]
-    return bool(get_canonical_noun_head(head, nouns) or marking.fullmatch(head))
+    mods = (match[1] or match[3] or "").split()
+    head = match[2] or match[4]
+    if not (get_canonical_noun_head(head, nouns) or marking.fullmatch(head)):
+        return False
+    for index, word in enumerate(mods):
+        if (word.islower() or word.isupper()) and word.casefold() in _WRITTEN_CLAUSE_WORDS:
+            return False
+        if index > 0 and _is_written_participle_modifier(word):
+            if get_canonical_noun_head(mods[index - 1], reader_nouns):
+                return False
+            if index + 1 < len(mods) and det_word.fullmatch(mods[index + 1]):
+                return False
+    return True
 
 
 def _is_clause_behind_speech(line, start, end, clause):
