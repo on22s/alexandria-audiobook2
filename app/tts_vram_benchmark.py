@@ -19,6 +19,7 @@ import contextlib
 import io
 from adapter_publication import save_adapter_publication_bytes
 from config_settings import load_app_config
+from review_startup import ensure_stdout_prints_all_text
 from utils import atomic_json_write, is_path_inside
 import os
 import random
@@ -256,6 +257,7 @@ def save_benchmark_results(output, out_path):
 # ---------------------------------------------------------------------------
 
 def main():
+    ensure_stdout_prints_all_text()
     parser = argparse.ArgumentParser(description="TTS VRAM benchmark")
     parser.add_argument("--sizes", nargs="+", type=int,
                         default=[4, 8, 12, 16, 24],

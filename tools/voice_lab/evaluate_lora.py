@@ -35,7 +35,7 @@ from lora_evidence import (EVALUATION_EVIDENCE_VERSION, get_evidence_error,
                            validate_serving_identity, get_engine_lora_serving_identity)
 from device_utils import normalize_device, resolve_device
 from link_check import is_link_or_junction
-from review_startup import get_path_free_text, get_safe_error, get_safe_file_name
+from review_startup import ensure_stdout_prints_all_text, get_path_free_text, get_safe_error, get_safe_file_name
 from tts import TTSEngine
 from utils import atomic_json_write, is_path_inside
 from voicelab_language import (
@@ -681,6 +681,7 @@ def get_retained_candidate_records(records: list[dict], recommended: str,
 
 
 def main() -> int:
+    ensure_stdout_prints_all_text()
     import torch
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", required=True)

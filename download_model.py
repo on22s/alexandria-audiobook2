@@ -11,7 +11,8 @@ import json
 import stat
 from pathlib import Path
 
-sys.path.append(str(Path(__file__).resolve().parent / "app"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "app"))
+from review_startup import ensure_stdout_prints_all_text
 from windows_file_identity import ensure_windows_file_identity
 
 ensure_windows_file_identity()  # The recovery receipt keeps a folder's identity.
@@ -197,6 +198,7 @@ def download_model():
     Publish the directory only after both save operations complete. A failed
     download or replacement must not damage an existing offline bundle.
     """
+    ensure_stdout_prints_all_text()
     script_dir = os.path.dirname(os.path.realpath(__file__))
     model_path = os.path.join(script_dir, "models", "whisper-base")
 

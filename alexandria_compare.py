@@ -925,6 +925,12 @@ def run(
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 def main():
+    app_dir = str(Path(__file__).resolve().parent / "app")
+    if app_dir not in sys.path:
+        sys.path.insert(0, app_dir)
+    from review_startup import ensure_stdout_prints_all_text
+
+    ensure_stdout_prints_all_text()
     parser = argparse.ArgumentParser(
         description="Compare metadata.jsonl transcriptions against an original EPUB or text file"
     )
