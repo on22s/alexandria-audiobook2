@@ -107,6 +107,9 @@ class SynthesisWorkspaceRegistry:
     """
     def __init__(self, root, *, create=False, expected_root_identity=None,
                  lock_timeout=REGISTRY_LOCK_TIMEOUT):
+        # file_lock adds the timeout to a floating-point monotonic clock.
+        if type(lock_timeout) not in (int, float) or not 0 <= lock_timeout <= sys.float_info.max:
+            raise ValueError('lock_timeout must be a finite non-negative number')
         self.root = Path(root)
         self.create = create
         self.lock_timeout = lock_timeout
