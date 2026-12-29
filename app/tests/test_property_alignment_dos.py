@@ -308,6 +308,19 @@ class AlignmentDosPropertyTests(unittest.TestCase):
                     self.assertRaises(alignment.EpubMarkupRefusal):
                 alignment.parse_epub_tree(markup)
 
+    @given(count=st.integers(2040, 2056), prefix=st.sampled_from(['', *_EXPAT_STOPS]))
+    @example(count=5000, prefix='')
+    @example(count=2049, prefix=_EXPAT_STOPS[0])
+    @example(count=2048, prefix=_EXPAT_STOPS[1])
+    def test_plain_attribute_limit_survives_package_recovery(self, count, prefix):
+        attrs = ''.join(f' a{i}="v"' for i in range(count))
+        raw = _make_package_epub('', f'{prefix}<meta{attrs}/>')
+        if count > 2048:
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'too many attributes'):
+                alignment.load_epub(io.BytesIO(raw))
+        else:
+            self.assertEqual('Prose.', alignment.load_epub(io.BytesIO(raw)).strip())
+
     @given(package=package_metadata())
     @example(package=(f' xmlns:p="{"u" * 5000}"', '<dc:creator p:a=""/>' * 20))
     @example(package=(f' xmlns:p="{"u" * 5000}"', _EXPAT_STOPS[0] + '<dc:creator p:a=""/>' * 20))

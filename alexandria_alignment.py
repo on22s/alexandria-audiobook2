@@ -27,11 +27,14 @@ import io
 import sys
 import os
 import posixpath
+import re
 import stat
+import xml.parsers.expat as expat
 import zipfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import BinaryIO
 
+import nanahoshi_epub_text_decode
 from nanahoshi_alignment_text_match import (
     EPUB_AVAILABLE,
     ParserError,
@@ -342,6 +345,68 @@ def is_linear_spine_value(value):
     return value != 'no'
 
 
+def _get_epub_package_reader():
+    # The CLI starts with only the root on sys.path, and epub_package imports this module.
+    try:
+        import epub_package
+    except ModuleNotFoundError as error:
+        if error.name != 'epub_package':
+            raise
+        from app import epub_package
+    return epub_package
+
+
+# Allow large manifests and thousands of chapter durations, but bound the
+# quadratic cost of EbookLib copying one element's attributes (#4444).
+_MAX_OPF_ATTRIBUTES_PER_ELEMENT = 2048
+_MAX_OPF_ATTRIBUTES = 65_536
+
+
+def _check_opf_names(raw, path):
+    """Check attributes and namespaces before either lxml parse of the OPF."""
+    total = 0
+
+    def count_attributes(count):
+        nonlocal total
+        total += count
+        if count > _MAX_OPF_ATTRIBUTES_PER_ELEMENT or total > _MAX_OPF_ATTRIBUTES:
+            raise EpubMarkupRefusal(f'EPUB package has too many attributes or namespace names: {path!r}')
+
+    # Count ordered name/value pairs, including namespace declarations, in
+    # the same pass that checks namespace expansion. Never expand a DTD here.
+    guard = nanahoshi_epub_text_decode.EpubNamespaceGuard(
+        path, get_epub_xml_parser_encoding(raw), lambda _, attrs: count_attributes(len(attrs) // 2))
+    guard.parser.StartDoctypeDeclHandler = nanahoshi_epub_text_decode._skip_internal_subset
+    try:
+        guard.parser.Parse(raw, True)
+        return
+    except EpubMarkupRefusal:
+        raise
+    except (expat.ExpatError, LookupError, ValueError):
+        # lxml can read past an error, an internal subset or a legacy encoding
+        # that stops Expat. Bound the whole input, including the unread suffix.
+        pass
+    finally:
+        guard.close()
+
+    # Each written attribute requires '=' and a start tag cannot contain '<'.
+    # Count conservatively when the exact XML parse above was not possible.
+    total = 0
+    text = raw.decode(_decode_head_encoding(raw)[0], errors='replace')
+    for part in re.finditer(r'[^<]+', text):
+        count_attributes(text.count('=', *part.span()))
+
+
+def _read_epub_opf(archive, path):
+    package = _get_epub_package_reader()
+    raw = package._read_bounded_zip_member(
+        archive, path, package.MAX_PACKAGE_XML_BYTES,
+        size_error='EPUB package XML exceeds the size limit',
+        changed_error='EPUB package XML exceeds the size limit or changed')
+    _check_opf_names(raw, path)
+    return raw
+
+
 if EPUB_AVAILABLE:
     class _MissingToc(Exception):
         pass
@@ -353,8 +418,9 @@ if EPUB_AVAILABLE:
 
         def read_file(self, name):
             # Use the actual ZIP path, including for EbookLib's manifest reads.
-            path = (_get_epub_package_path(self.zf, name) if name == getattr(self, 'opf_file', None)
-                    else posixpath.normpath(name))
+            if name == getattr(self, 'opf_file', None):
+                return _read_epub_opf(self.zf, _get_epub_package_path(self.zf, name))
+            path = posixpath.normpath(name)
             if not is_safe_epub_member_name(path):
                 raise ValueError(f"Unsafe EPUB archive member: {name}")
             if hasattr(self, 'resolver'):
@@ -362,7 +428,7 @@ if EPUB_AVAILABLE:
                 if resolved is not None:
                     path = resolved
             raw = super().read_file(path)
-            if name in ('META-INF/container.xml', getattr(self, 'opf_file', None)):
+            if name == 'META-INF/container.xml':
                 check_epub_package_namespaces(raw, path)
             return raw
 
@@ -386,17 +452,15 @@ if EPUB_AVAILABLE:
             # EbookLib also adds the default namespace of this element to a name for each child.
             check_epub_element_namespaces(metadata, self.opf_file)
             check_epub_metadata_names(metadata, self.opf_file)
+            # EbookLib calls rfind on each tag. Instructions and unresolved
+            # entities have callable tags and carry no metadata fields (#4478).
+            for child in metadata:
+                if not isinstance(child.tag, str):
+                    metadata.remove(child)
             super()._load_metadata()
 
         def _load_manifest(self):
-            # Import lazily: the CLI starts with only the root on sys.path,
-            # and epub_package imports this module's decoder.
-            try:
-                import epub_package
-            except ModuleNotFoundError as error:
-                if error.name != 'epub_package':
-                    raise
-                from app import epub_package
+            epub_package = _get_epub_package_reader()
             self.package_reader = epub_package
             self.namespace = f"{{{epub.NAMESPACES['OPF']}}}"
             manifest = self._require_package_element(self.container, 'manifest')
@@ -462,10 +526,14 @@ if EPUB_AVAILABLE:
                 for path, fragment, label in entries]
 
         def _parse_nav(self, data, base_path, navtype="toc"):
-            if navtype == "toc":
+            # The text loader only needs the spine. Keep pages for callers
+            # that request a book, including the diagnostic readers (#4458).
+            if navtype == "toc" or self.options.get("skip_page_list"):
                 return
             from lxml import etree
 
+            if isinstance(data, str):
+                data = data.encode('utf-8')
             try:
                 # EbookLib 0.21 reads a well-formed page with this parser, and builds the
                 # name of every element in a page list several times (#4430).
@@ -613,7 +681,7 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
     try:
         with zipfile.ZipFile(path) as archive:
             raw = archive.read('META-INF/container.xml')
-            check_epub_package_namespaces(raw)
+            check_epub_package_namespaces(raw, 'META-INF/container.xml')
             container = parse_string(raw)
             if container.getroot() is None:
                 return
@@ -624,10 +692,8 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
             opf_path = rootfiles[-1].get('full-path') if rootfiles else None
             if opf_path is None:
                 return
-            raw = archive.read(_get_epub_package_path(archive, opf_path))
-            check_epub_package_namespaces(raw)
-    except (XMLSyntaxError, KeyError, LookupError, OSError, RuntimeError,
-            ValueError, zipfile.BadZipFile):
+            raw = _read_epub_opf(archive, _get_epub_package_path(archive, opf_path))
+    except (XMLSyntaxError, LookupError, OSError, RuntimeError, zipfile.BadZipFile):
         # The book reader owns errors that prevent package discovery.
         return
 
@@ -635,6 +701,8 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
     repaired = repair_sigil_opf_identifier(raw)
     opf = f"{{{epub.NAMESPACES['OPF']}}}"
     for xml in (raw,) if repaired == raw else (raw, repaired):
+        if xml is not raw:
+            _check_opf_names(xml, opf_path)
         try:
             package = parse_string(xml)
         except (XMLSyntaxError, LookupError, ValueError):
@@ -663,7 +731,7 @@ def _load_epub(path, html5_reader):
         )
     validate_epub_archive(path)
     _validate_epub_package_manifest_ids(path)
-    book = _read_epub_book(path, options=None, recover_manifest_properties=True,
+    book = _read_epub_book(path, options={'skip_page_list': True}, recover_manifest_properties=True,
                            validate_recovered_naming=False)
     parts = []
     considered_documents = 0
