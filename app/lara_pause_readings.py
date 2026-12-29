@@ -8,6 +8,7 @@ import re
 from functools import lru_cache
 from lazy_regex import lazy_compile
 from recall_core import tokens
+from aisha_dash_dialogue import _DASH_ENGLISH_FORMS
 from dialogue_spans import (
     BLANK_LINE as _BLANK_LINE,
     LOCAL_ELISION_RE as _LOCAL_ELISION,
@@ -57,11 +58,14 @@ from roxy_auto_quote_roles import (
     _AUTO_AUDIBLE_PREDICATE,
     _AUTO_CLAUSE_INTRODUCER,
     _AUTO_NEGATION,
+    _AUTO_ORIGIN_PREDICATE,
+    _AUTO_PLAIN_NAME_ADJS,
     _AUTO_QUALIFIER_FRONTED_ADJUNCT,
     _AUTO_READING_HEAD,
     _AUTO_REPORT_ADVERB,
     _AUTO_VOCAL_NOUNS,
     _get_legacy_auto_quote_choice,
+    _is_auto_plain_speaker_subject,
     _is_auto_speaker_word,
     _mask_auto_abbreviation_dots,
     _singular_auto_noun,
@@ -379,11 +383,12 @@ def _get_writing_verb_pattern():
     `noted` can mean "noticed", so it says nothing about the words behind it. The stem gets its silent `e` back or loses its
     doubled consonant, because `eras`, `taps` and `past` are no forms of `erased`, `taped` and `pasted`.
     """
+    non_writing = frozenset({"bolded", "faded", "glued", "mounted", "nailed", "noted", "peeled", "pictured"})
     silent_e = re.compile(r"(?:[aeiouy][bcdfgjklmnpqrstvz]|ast|rv|dg|bl|u|\[sz\])$")
     no_silent_e = re.compile(r"(?:(?<![aeiou])[aeiou]{2}[bcdfgjklmnpqrstvz]|er|edit)$")
     forms = [r"(?:re)?w(?:rites?|rote|riting|ritten)"]
     for verb in _AUTO_WRITTEN_VERB_WORDS.split("|"):
-        if not verb.endswith("ed") or verb == "noted":
+        if not verb.endswith("ed") or verb in non_writing:
             continue
         stem = verb[:-2]
         if verb.endswith("ied"):
@@ -425,6 +430,13 @@ _SHARED_OBJECT_VERB = lazy_compile(rf"{_MEDIUM_VERB}\s+(?:and|or|but)\s+(?:\w+(?
 _BARE_WRITING_LEAD = lazy_compile(rf"(?<![\w’'-])(?P<verb>{_WRITING_VERB})\s*:?\s*$", re.I)
 _CLAUSE_EDGE = lazy_compile(
     r"[,;:—–()]|\b(?:and|or|but|then|so|yet|while|when|as|after|before|because|until|that|which|who)\b", re.I)
+_NEGATION = rf"(?:{_AUTO_NEGATION.pattern}|{_LISTENER_NEGATION_RE.pattern}|\bwithout\b)"
+# `had not yet heard`, `no one had, until that day, heard`: the negated verb is still to come, so none of these words ends
+# the clause. In `not until she heard the “…”` one of them has its own subject and does.
+_ADVERBS_BEHIND_NEGATION = lazy_compile(
+    rf"(?P<negation>{_NEGATION})(?:,?\s+(?:(?:until|before)\s+(?:that|this)(?:\s+\w+)?"
+    rf"|{_AUTO_REPORT_ADVERB}|{_AUTO_AUXILIARY}|have|ever|even|as|yet|until|before)(?![\w’'-]))+,?"
+    rf"(?!\s+(?:(?:{_PERSONAL_PRONOUN_SUBJECT}|{_AUTO_DETERMINER})(?![\w’'-])|(?-i:[A-Z])))", re.I)
 
 # `past`, `letters`, `cries` or `hearing` can also be no verb. Only the words before one of these forms can prove that it is,
 # and without a proof the quotation has no role here. Forms that no noun shares need none.
@@ -432,7 +444,7 @@ _VERB_FORM = lazy_compile(r"(?:re)?wr|(?:over)?hear|listen|[\w-]+ed$|said$", re.
 _PREPOSITIONS = "|".join(sorted(_SOURCE_PREP_STOPS | _AUTO_CLAUSE_INTRODUCER))
 _CLAUSE_START = r"(?:^|[,;:—–(\"”’»]|\b(?i:and|or|but|as|when|while|if|because)\b)\s*"
 _LEAD_ADVERBS = rf"(?:\s+{_AUTO_MODIFIER}){{0,2}}\s+$"
-_CLAUSE_SUBJECT = (rf"{_CLAUSE_START}(?:(?i:{_AUTO_DETERMINER})(?:\s+(?!(?i:{_PREPOSITIONS})\b)[\w’'-]+){{1,3}}%s"
+_CLAUSE_SUBJECT = (rf"{_CLAUSE_START}(?P<subject>(?i:{_AUTO_DETERMINER})(?:\s+(?!(?i:{_PREPOSITIONS})\b)[\w’'-]+){{1,3}}%s"
                    r"%s)(?:\s+(?:that|who|which))?")
 # `the guard that shouts the order`, `Nela copies the notice`. A subject in `-s` takes no `-s` form: `the boy's cries`.
 _THIRD_PERSON_LEAD = lazy_compile(
@@ -461,8 +473,10 @@ _TEXT_OBJECT = lazy_compile(
     rf"(?P<named>\s+(?:{_DEVICE_NAMING_VERB_PAT}|entitled|headed))?$", re.I)
 _WORDS_OBJECT = lazy_compile(rf"(?:^|\s)(?!(?:sign|placard|plaque|board|card|page)$){_AUTO_READING_HEAD}$", re.I)
 # What somebody can hear without a colon before the words: an utterance (`heard a voice say “…”`), or just what it was like
-# (`heard a muffled “…”`).
-_UTTERANCE_OBJECT = lazy_compile(rf"(?:^|\s)(?:{_AUTO_READING_HEAD}|{_UTTERING_VERB}|say(?:ing)?|tell(?:ing)?)$", re.I)
+# (`heard a muffled “…”`). Physical written carriers (`sign`, `plaque`, `board`, `notice`) are no utterances.
+_UTTERANCE_OBJECT = lazy_compile(
+    rf"(?:^|\s)(?:(?!(?:sign|placard|plaque|board|card|page|passage|inscription|notice|posting|text)$)"
+    rf"{_AUTO_READING_HEAD}|{_UTTERING_VERB}|say(?:ing)?|tell(?:ing)?)$", re.I)
 _MODIFIER_OBJECT = lazy_compile(rf"\s*(?:{_AUTO_REPORT_ADVERB}\s+)?[\w’'-]+$", re.I)
 _LAST_ADVERB = lazy_compile(rf"\s+{_AUTO_MODIFIER}$")
 # `heard the man read “…”`: the quotation belongs to the second verb. In `heard a loudly shouted “…”` there is no second one.
@@ -470,17 +484,34 @@ _VERB_END = lazy_compile(
     rf"(?:\w(?<!ly)\s+{_AUTO_FINITE_VERB}|(?:^|\s)(?:{_WRITING_VERB}|reads?)(?:\s+(?:aloud|down|out|over))?)$", re.I)
 # `“…,” said the man`: a tag of the speech before it.
 _TAG_LEAD = lazy_compile(r"""(?:^|["”'’»」』])\s*$""")
-# `“…!” she gasped.`, `“…!” the crowd cheered.`: a speech with its own tag, behind an act with no comma or stop after it.
+# `“…!” she gasped.`, `“…!” one of the old guards shouted at her.`, `“…!” came the reply.`: a speech with its own tag. A later
+# clause is none (`“…” twice and shouted`), and neither is a new sentence (`“…!” He shouted for her.`).
+_VOCAL_TAG_VERB = "(?:" + "|".join(
+    rf"{v[:-1]}(?:ed|es?|ing)" if v.endswith("e") else rf"{v}(?:{v[-1]}?(?:ed|ing)|e?s)?"
+    for v in sorted(_AUTO_VOCAL_NOUNS)) + ")"
+_OWN_TAG_WORD = (rf"(?:(?:{_PREPOSITIONS})\s+(?={_PERSONAL_PRONOUN_SUBJECT}\b|{_AUTO_DETERMINER}\s|[A-Z])"
+                 rf"|(?!(?:{_PREPOSITIONS})\b)(?:[A-Z][\w’'-]*\.|[\w’'-]+)\s+)")
 _OWN_TAG = lazy_compile(
-    rf"\s*(?:{_AUTO_SPEECH_VERB}\b|(?:he|she|we|they|(?:some|every)(?:one|body)|{_AUTO_DETERMINER}\s+[\w’'-]+)\s+\w+"
-    rf"(?:\s+{_AUTO_MODIFIER})?\s*(?:[^\w\s]|$))")
+    rf"\s*(?!(?i:{_PREPOSITIONS})\b|(?=[A-HJ-Z])(?i:{_PERSONAL_PRONOUN_SUBJECT}|the|an?)\b)"
+    rf"(?:{_OWN_TAG_WORD}{{0,8}}?(?:{_UTTERING_VERB}|{_VOCAL_TAG_VERB}|{'|'.join(sorted(_DASH_ENGLISH_FORMS))})\b"
+    rf"|(?:I|he|she|we|they|(?:some|every)(?:one|body)|{_AUTO_DETERMINER}\s+[\w’'-]+)\s+"
+    rf"\w+(?:\s+{_AUTO_MODIFIER})?\s*(?:[^\w\s]|$))")
 # A relative clause behind the quote can name the other medium: `heard the “…” that was printed on the sign`.
 _WRITTEN_RELATIVE = lazy_compile(
     rf"\s*,?\s*(?:which|that)\s+(?:(?:{_AUTO_AUXILIARY}|been|being)\s+)+(?:{_AUTO_MODIFIER}\s+)?{_WRITING_VERB}", re.I)
 _SPOKEN_RELATIVE = lazy_compile(rf"\s*,?\s*(?:which|that)\s+(?:\w+\s+){{0,4}}?(?:{_HEARING_VERB}|{_AUTO_SPEECH_VERB}\b)", re.I)
+# `But when he copied the notice “…” fell off the wall`: the quote is the subject of the next clause. In `he had left before
+# she copied the notice “…”` that clause came first, and `“…” printed on the card` can also describe the quote.
+_FRONTED_CLAUSE = lazy_compile(
+    rf"(?:(?!(?:{_AUTO_FINITE_VERB}|{_PERSONAL_PRONOUN_SUBJECT})\b)[\w’'-]+\s+){{0,6}}?"
+    rf"(?:{_AUTO_QUALIFIER_FRONTED_ADJUNCT.pattern}|(?:if|unless)\b)", re.I)
+_FRONTED_GERUND = lazy_compile(rf"(?:{_PREPOSITIONS})\s+(?:{_AUTO_MODIFIER}\s+)*$", re.I)
+_MAIN_FINITE_TAIL = lazy_compile(
+    rf"^\s*(?:{_AUTO_MODIFIER}\s+){{0,2}}(?!{_WRITING_VERB}){_AUTO_FINITE_VERB}\b", re.I)
+_LETTERING_OBJECT = lazy_compile(r"(?:^|\s)(?:words?|lines?|inscription|text|phrase|motto|slogan)$", re.I)
 
 
-def _is_verb_use(verb, before):
+def _is_verb_use(verb, before, *, noun=""):
     """True when `verb` is certainly a verb behind the words `before`, or names what words are written with."""
     verb = verb.casefold()
     last = "".join(before.casefold().split()[-1:])
@@ -492,9 +523,18 @@ def _is_verb_use(verb, before):
         return True
     is_plural = verb.endswith("s") and not verb.endswith("ss")
     if medium := _WRITTEN_IN_LEAD.search(before):
-        return verb in _AUTO_WRITTEN_VERB_WORDS.split("|") or bool(
-            (is_plural or not medium["kind"]) and re.fullmatch(_AUTO_WRITTEN_MEDIA_WORDS, verb))
-    return (_THIRD_PERSON_LEAD if is_plural else _BASE_FORM_LEAD).search(before) is not None
+        return (verb in ("chalk", "ink", "paint", "pencil")
+                or (verb == "print" and not medium["kind"])
+                or (verb == "letters" and bool(medium["kind"]) and _LETTERING_OBJECT.search(noun) is not None))
+    lead = (_THIRD_PERSON_LEAD if is_plural else _BASE_FORM_LEAD).search(before)
+    if lead is None:
+        return False
+    subject = lead.groupdict().get("subject")
+    if subject is None:
+        return True
+    subject = subject.strip()
+    # `Old posts the order`: the adjective is no name.
+    return subject.casefold() not in _AUTO_PLAIN_NAME_ADJS and _is_auto_plain_speaker_subject(subject)
 
 
 def _is_utterance_object(verb, det, noun):
@@ -527,7 +567,7 @@ def _get_governing_verb_role(text, start, end):
     prefix, colon = re.subn(r"\s*:\s*$", "", text[max(0, start - _AUTO_CONTEXT):start])
     suffix = text[end + 1:end + 1 + _AUTO_CONTEXT]
     clause = _GOVERNING_VERB.search(_AUTO_SENTENCE_BREAK.split(_mask_auto_abbreviation_dots(prefix))[-1])
-    if not clause or not _is_verb_use(clause["verb"], clause["before"]):
+    if not clause or not _is_verb_use(clause["verb"], clause["before"], noun=clause["noun"]):
         return None
     before, noun, is_heard = clause["before"], clause["noun"], bool(clause["spoken"])
     follower = "".join(re.findall(r"^\s*([^\W\d_]+)", suffix)).casefold()
@@ -541,8 +581,16 @@ def _get_governing_verb_role(text, start, end):
     shared = _SHARED_OBJECT_VERB.search(before)
     if shared and bool(shared["spoken"]) != is_heard:
         return None
-    own = _CLAUSE_EDGE.split(before[:shared.start()] if shared else before)[-1]
-    if _AUTO_NEGATION.search(own) or _LISTENER_NEGATION_RE.search(own) or "without" in own.casefold().split():
+    own = _ADVERBS_BEHIND_NEGATION.sub(r"\g<negation>", before[:shared.start()] if shared else before)
+    if re.search(_NEGATION, _CLAUSE_EDGE.split(own)[-1], re.I):
+        return None
+    clause_lead = re.split(r"[,;:—–()]", before)[-1].lstrip()
+    verb_low = clause["verb"].casefold()
+    ambiguous_clause_verb = (not _VERB_FORM.match(verb_low) and not verb_low.endswith("ing")
+                             and not _WRITTEN_IN_LEAD.search(before)
+                             and not re.search(r"\b(?:that|who|which|to)\s+$", before, re.I))
+    if _MAIN_FINITE_TAIL.match(suffix) and (_FRONTED_CLAUSE.match(clause_lead) or ambiguous_clause_verb
+                                            or verb_low.endswith("ing") and _FRONTED_GERUND.match(clause_lead)):
         return None
     if is_heard:
         if clause["place"] or _VERB_END.search(noun) or _WRITTEN_RELATIVE.match(suffix):
@@ -551,10 +599,10 @@ def _get_governing_verb_role(text, start, end):
     if noun:
         text_object = (_WORDS_OBJECT if colon else _TEXT_OBJECT).search(noun)
         # `as she typed the radio called “…”`: the object of the first verb can be the subject of the next one.
-        if not text_object or text_object.groupdict().get("named") and _AUTO_QUALIFIER_FRONTED_ADJUNCT.match(
-                re.split(r"[,;:—–()]", before)[-1].lstrip()):
+        if not text_object or text_object.groupdict().get("named") and _FRONTED_CLAUSE.match(clause_lead):
             return None
     if (_OWN_TAG.match(suffix) or _SPOKEN_RELATIVE.match(suffix) or _AUTO_AUDIBLE_PREDICATE.match(suffix)
+            or _AUTO_ORIGIN_PREDICATE.match(suffix)
             or _AUTO_VOCAL_NOUNS.intersection(clause["place"].casefold().split())):
         return None
     return "NARRATOR"
@@ -654,7 +702,8 @@ def _get_uncut_reading(text, before, after, leading, trailing, trailing_open, an
     from roxy_quote_regions import analyze_outer_quote_regions  # That module imports this one.
     context = analysis.get("chunk_quote_context", {})
     # `before_asked_her` comes with #4305. Until then no context has it.
-    options = {key: context[key] for key in ("mixed_siblings", "earlier_reading", "is_copy", "before_asked_her")
+    options = {key: context[key]
+               for key in ("mixed_siblings", "earlier_reading", "is_copy", "before_post_carry", "before_asked_her")
                if key in context}
     start, end = len(leading), len(text) - len(trailing)
     if not leading:
@@ -687,6 +736,11 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, o
     trailing, suffix = _get_pause_across_cut(text, after)
     if not prefix and not suffix:
         return {}
+    # Up to its closer, a carried double-quoted speech has no narration for a verb to govern. Without one that is all of
+    # the chunk.
+    carry_end = 0
+    if analysis.get("initial_depth"):
+        carry_end = next(iter(analysis.get("outer_quote_closers") or ()), len(text)) + 1
     whole = prefix + text + suffix
     # A punctuation-only opener can look like a closer, especially when
     # the next quote touches this one. The cut already gives us the pair.
@@ -730,7 +784,7 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, o
     intervals = [(a - len(prefix), b - len(prefix)) for a, b in outer
                  if len(prefix) <= a and b < len(prefix) + len(text)]
     spans = analysis.get("auto_quote_spans") or []
-    unsettled = [(a, b) for a, b in intervals if _is_unsettled_pause_neighbor(text, a, b)]
+    unsettled = [(a, b) for a, b in intervals if a >= carry_end and _is_unsettled_pause_neighbor(text, a, b)]
     # Marks that run against those of the cut pause (`«…|!» »Stop!«`) leave open which one opens (#3355).
     marks = {(half[0], half[-1]) for half in (prefix + leading, trailing + suffix) if half and half[0] != half[-1]}
     governed = {(a, b): role for a, b in unsettled if (text[b], text[a]) not in marks

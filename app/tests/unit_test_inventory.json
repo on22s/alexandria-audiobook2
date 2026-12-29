@@ -13257,12 +13257,14 @@
     , "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_script_and_scope_routes_keep_migration_actionable"
   ]
   , "test_issue_3358_split_pause_roles": [
-    "tests.test_issue_3358_split_pause_roles.GoverningVerbTests.test_an_unclear_verb_leaves_the_role_open"
+    "tests.test_issue_3358_split_pause_roles.GoverningVerbTests.test_a_verb_has_only_its_own_forms"
+    , "tests.test_issue_3358_split_pause_roles.GoverningVerbTests.test_an_unclear_verb_leaves_the_role_open"
     , "tests.test_issue_3358_split_pause_roles.GoverningVerbTests.test_the_nearest_verb_with_its_own_object_decides"
     , "tests.test_issue_3358_split_pause_roles.SplitPauseNeighbourTests.test_a_copied_warning_behind_a_complete_pause_is_narration"
     , "tests.test_issue_3358_split_pause_roles.SplitPauseNeighbourTests.test_a_cut_pause_inside_open_speech_resumes_with_system_rows"
     , "tests.test_issue_3358_split_pause_roles.SplitPauseNeighbourTests.test_a_cut_single_half_resumes_with_or_without_its_mark"
     , "tests.test_issue_3358_split_pause_roles.SplitPauseNeighbourTests.test_a_half_without_its_mark_resumes_as_the_live_gate_takes_it"
+    , "tests.test_issue_3358_split_pause_roles.SplitPauseNeighbourTests.test_a_long_book_with_a_mark_row_at_every_edge_resumes"
     , "tests.test_issue_3358_split_pause_roles.SplitPauseNeighbourTests.test_a_lost_mark_stays_an_error_outside_a_cut_pause"
     , "tests.test_issue_3358_split_pause_roles.SplitPauseNeighbourTests.test_a_reply_that_passes_live_also_resumes"
     , "tests.test_issue_3358_split_pause_roles.SplitPauseNeighbourTests.test_a_row_can_keep_one_mark_and_leave_out_another"

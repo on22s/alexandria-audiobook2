@@ -9,6 +9,7 @@ from hypothesis import example, given, strategies as st
 
 import lara_pause_readings
 import pass_quality as pq
+import roxy_checkpoint_prefix
 import roxy_system_quotes
 import three_pass_generate as worker
 from generate_script import LLMGenParams
@@ -263,7 +264,11 @@ class SplitPauseNeighbourTests(unittest.TestCase):
                 (["‘…", "’ “Go,” he said."], [[spoken("…")], [spoken("Go,"), *narrated("he said.")]]),
                 (["‘…", "’ He said, “the ‘old’ man.”"], [[spoken("…")], [*narrated("He said,"), spoken("the ‘old’ man.")]]),
                 # A complete curly pause cannot take the straight mark.
-                (["Mara sat. '...", "?' ‘…?’ “Wait for"], [first, [spoken("?"), spoken("…?"), spoken("Wait for")]])):
+                (["Mara sat. '...", "?' ‘…?’ “Wait for"], [first, [spoken("?"), spoken("…?"), spoken("Wait for")]]),
+                # A complete straight pause cannot take the curly one.
+                (["Mara sat. ‘...", "?’ '...' “Wait for"], [first, [spoken("?"), spoken("..."), spoken("Wait for")]]),
+                (["Mara sat. ‘...", "?’ She ran. '...' He left."],
+                 [first, [spoken("?"), *narrated("She ran."), spoken("..."), *narrated("He left.")]])):
             with self.subTest(chunks=chunks):
                 self.assertEqual(ALL, get_verdicts(chunks, batches))
         for chunks, batches in (
@@ -281,6 +286,66 @@ class SplitPauseNeighbourTests(unittest.TestCase):
                 for chunk, rows, analysis in zip(chunks, batches, pq.iter_chunk_quote_analyses(chunks, style=""), strict=True)]
         self.assertFalse(all(live))
         self.assertFalse(pq.is_completed_prefix_matching(sum(batches, []), chunks, len(chunks), auto_quote_roles=True))
+        # A curly literal cut on one edge still allows stripping a straight-single pause on the other edge,
+        # while keeping the curly mark required.
+        both_chunks = ["‘...", "?’ She wrote “Go home!” today. '...", "?' Mara sat."]
+        both_good = [[spoken("...")],
+                     [spoken("?’"), *narrated("She wrote"), spoken("Go home!"), *narrated("today."), spoken("...")],
+                     [spoken("?"), *narrated("Mara sat.")]]
+        both_stripped_curly = [[spoken("...")],
+                               [spoken("?"), *narrated("She wrote"), spoken("Go home!"), *narrated("today."), spoken("...")],
+                               [spoken("?"), *narrated("Mara sat.")]]
+        for system in (False, True):
+            with self.subTest(both_chunks=both_chunks, system=system):
+                self.assertEqual(ALL, get_verdicts(both_chunks, both_good, system))
+                self.assertFalse(get_verdicts(both_chunks, both_stripped_curly, system)[1])
+        # A lone trailing mark row belonging to the next chunk is not stolen greedily by a cut pause ending in `'`.
+        steal_chunks = ["Mara sat. '...", "?'", "' Mara left. “Go home,” he said."]
+        steal_batches = [[*narrated("Mara sat."), spoken("...")],
+                         [spoken("?")],
+                         [*narrated("'", "Mara left."), spoken("Go home,"), *narrated("he said.")]]
+        for system in (False, True):
+            with self.subTest(steal_chunks=steal_chunks, system=system):
+                self.assertEqual(ALL, get_verdicts(steal_chunks, steal_batches, system))
+        # The other place for that row has the same check behind it.
+        steal_batches[2][1] = spoken("Mara left.")
+        self.assertEqual(NONE, get_verdicts(steal_chunks, steal_batches))
+        # Behind a chunk that ends in a letter or a stop, such a row can only begin the next chunk.
+        chunks = ["“Go!”\n\nThen rain. '...", "' “Go!”\n\nThen rain."]
+        batches = [[spoken("Go!"), *narrated("Then rain."), spoken("...")],
+                   [spoken("'"), spoken("“Go!”"), *narrated("Then rain.")]]
+        self.assertEqual(NONE, get_verdicts(chunks, batches))
+        # A run can stop in the middle of a pause that is cut twice.
+        chunks = ["Mara left. “Go.” '...", "...", "?' “Go home,” she said."]
+        rows = [*narrated("Mara left."), spoken("Go."), spoken("..."), spoken("..."), spoken("?"), spoken("Go home,"),
+                *narrated("she said.")]
+        for done, count in ((1, 3), (2, 4), (3, 7)):
+            with self.subTest(done=done):
+                self.assertTrue(pq.is_completed_prefix_matching(rows[:count], chunks, done, auto_quote_roles=True))
+
+    def test_a_long_book_with_a_mark_row_at_every_edge_resumes(self):
+        # Each lone `'` row can end its chunk or begin the next, so every edge has two readings.
+        def get_book(size):
+            chunks = ["Mara sat. '", *["...' He ran. '"] * size, "...' She left."]
+            return chunks, [*narrated("Mara sat.", "'"), *[spoken("..."), *narrated("He ran.", "'")] * size, spoken("...")]
+
+        chunks, rows = get_book(1100)
+        self.assertTrue(pq.is_completed_prefix_matching(
+            [*rows, *narrated("She left.")], chunks, len(chunks), auto_quote_roles=True))
+        # A word that is wrong at the end refuses all of them. No reading is tried twice.
+        chunks, rows = get_book(12)
+        with mock.patch("roxy_checkpoint_prefix._match_completed_rows",
+                        wraps=roxy_checkpoint_prefix._match_completed_rows) as match:
+            self.assertFalse(pq.is_completed_prefix_matching(
+                [*rows, *narrated("She stayed.")], chunks, len(chunks), auto_quote_roles=True))
+        self.assertGreater(match.call_count, 12)
+        self.assertLess(match.call_count, 60)
+        # Two places are the same one only with the same chunk, the same number of rows left and the same first row.
+        rows, split = narrated("One.", "Two.", "Two."), narrated("One.", "Three.", "Two.")
+        places = [(rows, 1, 1, None), (rows, 2, 1, None), (rows, 1, 2, None), (split, 1, 1, None), (rows, 1, 1, None)]
+        with mock.patch("roxy_checkpoint_prefix._match_completed_rows", side_effect=[places, *[False] * 5]) as match:
+            self.assertFalse(roxy_checkpoint_prefix._matches_exact_completed_prefix(rows, ["One.", "Two.", "Two."], 3))
+        self.assertEqual(5, match.call_count)
 
     def test_a_run_that_resumed_without_the_live_gate_still_does(self):
         # The live gate takes the first chunk alone. The older check compares the words of both chunks together, also with a
@@ -630,6 +695,21 @@ class SplitPauseNeighbourTests(unittest.TestCase):
             rows = [spoken("me,"), *narrated("he added."), *rows, *narrated("I copied the notice", "Return!", "twice."), spoken("…")]
             with self.subTest(chunks=chunks):
                 self.assertEqual(ALL, get_verdicts(chunks, [[*narrated("He said,"), spoken("Wait for")], rows, [spoken("?")]]))
+        # Inside an unclosed carried double-quoted speech, a nested single-quoted pause never narrates the spoken words.
+        unclosed = ["He said, “Wait for", "me. I copied the notice ‘Return!’ twice. ‘…", "?’\n\nHe finished.”"]
+        self.assertIsNone(list(pq.iter_chunk_quote_analyses(unclosed))[1].get("auto_quote_spans"))
+        b0, b2 = [*narrated("He said,"), spoken("Wait for")], [spoken("?"), spoken("He finished.")]
+        self.assertTrue(get_verdicts(unclosed, [b0, [spoken("me. I copied the notice ‘Return!’ twice. …")], b2])[0])
+        self.assertTrue(get_verdicts(unclosed, [b0, [spoken("me. I copied the notice ‘Return!’ twice."), spoken("…")], b2])[0])
+        # So its words are not the narrator's, and the pause is not left out.
+        for system in (False, True):
+            for rows, verdicts in (([spoken("me. I copied the notice ‘Return!’ twice."), spoken("…")], ALL),
+                                   (narrated("me. I copied the notice ‘Return!’ twice."), NONE)):
+                with self.subTest(rows=rows, system=system):
+                    self.assertEqual(verdicts, get_verdicts(unclosed, [b0, rows, b2], system))
+        # A leading single-quoted pause inside a carried speech that closes after a nested quote also keeps speech spoken.
+        carry_inner = ["He said, “Wait for ‘...", "?’ I copied the notice ‘Return!’ twice.”"]
+        self.assertIsNone(list(pq.iter_chunk_quote_analyses(carry_inner))[1].get("auto_quote_spans"))
 
     def test_the_reading_without_the_cut_has_the_options_of_the_chunk(self):
         notice = "I copied the notice “Return!” twice."
@@ -656,6 +736,12 @@ class SplitPauseNeighbourTests(unittest.TestCase):
                     cut = get_reading(["“…", f"?” {text}{tails[0]}", tails[1]], 1, 3, options)
                 self.assertTrue(plain[0])
                 self.assertEqual(plain, cut)
+        # Each option that a chunk can have goes with it, also `before_asked_her`, which no chunk has before #4305.
+        options = dict(mixed_siblings=True, earlier_reading=True, is_copy=True, before_post_carry=True, before_asked_her=True)
+        with mock.patch("roxy_quote_regions.analyze_outer_quote_regions") as analyze:
+            lara_pause_readings._get_uncut_reading(
+                f"?” {notice}", "“…", "", "?”", "", None, {"chunk_quote_context": {**options, "previous_tail": "x"}})
+        self.assertEqual({**options, "auto_quote_roles": True, "next_head": "", "allow_open_end": False}, analyze.call_args.kwargs)
         # A speech that runs out of the chunk is not a part of the rest, and the quotes in it bind nothing there.
         chunks = ["“…", f"?” {notice} Mara yelled ‘Run!’ Tom said. She said, “The ‘old’ man", "me.’” She ran."]
         spans = list(pq.iter_chunk_quote_analyses(chunks))[1]["auto_quote_spans"]
@@ -821,8 +907,55 @@ class GoverningVerbTests(unittest.TestCase):
                 ("NARRATOR", "Mara e-mailed the notice", "twice."), ("NARRATOR", "The clerk was copying the notice", "twice."),
                 ("NARRATOR", "He had been copying the notice", "all day."), ("NARRATOR", "He was quietly copying the notice", "twice."),
                 ("NARRATOR", "Copying the notice", "took an hour."), ("NARRATOR", "As she copied the notice", "twice."),
-                ("NARRATOR", "She copied the notice", "the man had pinned up there.")):
+                ("NARRATOR", "She copied the notice", "the man had pinned up there."),
+                # The negated verb is another one, and this one has its own subject or needs none.
+                ("SPOKEN", "Not until she heard the", "from the bridge did she run."),
+                ("SPOKEN", "Not until Mara heard the", "from the bridge did she run."),
+                ("SPOKEN", "Not until the old guard heard the", "from the bridge did she run."),
+                ("SPOKEN", "He had never slept before Mara heard the", "from the bridge."),
+                ("SPOKEN", "She did not stir until the old guard heard the", "from the bridge."),
+                ("NARRATOR", "It was not late yet he copied the notice", "twice."),
+                ("NARRATOR", "He did not wait before copying the notice", "twice."),
+                ("NARRATOR", "She never spoke as she copied the notice", "twice."),
+                # Another clause, another sentence or the writer of the quote is no tag.
+                ("NARRATOR", "She copied the notice", "and Tom shouted for her."),
+                ("NARRATOR", "She copied the notice", "twice and shouted for Tom."),
+                ("NARRATOR", "She copied the notice", "twice. Tom shouted for her."),
+                ("NARRATOR", "She copied the notice", "He shouted for Tom."),
+                ("NARRATOR", "She copied the notice", "The guard shouted for Tom."),
+                ("NARRATOR", "She copied the notice", "for the guards who shouted."),
+                ("NARRATOR", "She copied the notice", "her brother had printed on the card."),
+                # What follows describes the quote, or the clause before it is not fronted.
+                ("NARRATOR", "They copy the notice", "printed on the card."),
+                ("NARRATOR", "While he slept she copied the notice", "posted by the door."),
+                ("NARRATOR", "In the hall she sat copying the notice", "hung there by Tom."),
+                ("NARRATOR", "The man who copied the notice", "left the room."),
+                ("NARRATOR", "He smiled as he copied the notice", "hung there by Tom."),
+                ("NARRATOR", "He sat down as he copied the notice", "hung there by Tom."),
+                ("SPOKEN", "It was a year before we heard the words", "mentioned again.")):
             self.assert_verb_role(role, lead, tail)
+
+    def test_a_verb_has_only_its_own_forms(self):
+        # The stem gets its silent `e` back, loses its doubled consonant or takes `-es`, and `-ied` comes from `-y`.
+        for pattern, forms, others in (
+                (lara_pause_readings._WRITING_VERB,
+                 "print prints printed printing type types typed typing copy copies copied copying jot jots jotted jotting "
+                 "emboss embosses embossed embossing sketch sketches sketched sketching fax faxes erase erases erased erasing "
+                 "tape tapes taped paste pastes pasted carve carves smudge smudges scribble scribbles italicize italicises "
+                 "engrave engraves edit edits edited editing letter letters paint paints e-mails emailed post posts "
+                 "write writes wrote written writing rewrote",
+                 "typ typs eras tap taps past pasts carv smudg scribbl engrav copi copys copyed jott jotts jote pine pines "
+                 "embosse sketchs faxs edite edites lettere paintes poste note noted noting glue glued mount mounted nail nails "
+                 "bolded fade faded peel peeled picture pictured mail postman printer"),
+                (lara_pause_readings._UTTERING_VERB,
+                 "cry cries cried crying reply replies replied replying shout shouts shouted shouting ask asks said",
+                 "crie cryed crys repli replys say says saying shouter")):
+            for form in forms.split():
+                with self.subTest(form=form):
+                    self.assertRegex(form, rf"^{pattern}$")
+            for form in others.split():
+                with self.subTest(other=form):
+                    self.assertNotRegex(form, rf"^{pattern}$")
 
     def test_an_unclear_verb_leaves_the_role_open(self):
         for lead, tail in (
@@ -931,6 +1064,95 @@ class GoverningVerbTests(unittest.TestCase):
                 ("He heard the singer", "on the radio."), ("She heard the sergeant", "leave the room."),
                 ("He heard the song", "twice."), ("They heard the crowd sing", "all night."),
                 ("She heard the children play", "outside."), ("He listened to the wind", "in the trees."),
+                # Negated verb with an adverb (`never before`, `not yet`, `not then`) still negates the verb.
+                ("The poor girl had never before heard the", "in her life."),
+                ("She had not yet copied the notice", "at dawn."),
+                ("He did not then copy the notice", "onto the card."),
+                ("She hadn't yet copied the notice", "at noon."),
+                # Physical written carriers are no spoken utterances behind hearing or speech verbs.
+                ("She heard the sign", "rattle in the wind."),
+                ("She heard the notice", "flutter in the wind."),
+                ("She heard the plaque", "crack in the cold."),
+                ("He heard the board", "creak under his feet."),
+                ("She heard the card", "slide under the door."),
+                ("He heard the page", "tear in half."),
+                ("She heard the inscription", "scrape against the rock."), ("She heard the passage", "tear."),
+                ("She heard the text", "crackle in the fire."), ("She heard the posting", "flap."),
+                ("When he shouted the sign", "fell from the door."),
+                ("As she whispered the plaque", "dropped to the floor."),
+                ("While he yelled the placard", "blew away."),
+                ("After he replied the notice", "slipped off the door."),
+                ("When he cried the notice", "hung above him."),
+                ("While she whispered the inscription", "glowed on the stone."),
+                ("After hearing the sign", "fell from the wall."),
+                ("Hearing the sign", "creak, she stopped."),
+                # Non-writing physical or state verbs stay open even without a short trailing tag.
+                ("She peeled the tape", "off the wooden crate."),
+                ("She peeled the tape", "she gasped in pain."),
+                ("She peeled the label", "from the glass jar."),
+                ("He mounted the wall", "and leaped down."),
+                ("He mounted the board", "and jumped off."),
+                ("She pictured the story", "in her mind."),
+                ("He nailed the board", "to the wooden shed."),
+                ("He glued the plate", "back together."),
+                # Adjective+noun, possessive, and container `in` phrases are no proven verb subjects or media.
+                ("The loud cries the notice", "provoked all night."),
+                ("The sudden shouts the sign", "caused in the yard."),
+                ("The angry yells the plaque", "drew from the mob."),
+                ("Two letters the command", "carried in the dark."),
+                ("Old posts the order", "shook in the wind."),
+                ("The wooden posts the warning", "shook all night."),
+                ("The boy's shout the sign", "drew from the crowd."),
+                ("The guard's post the order", "reached at dawn."),
+                ("The king's letter the command", "followed at noon."),
+                ("The brass post the command", "shook in the yard."),
+                ("The glass frame the order", "shattered at once."),
+                ("The endless cry the sign", "drew from the mob."),
+                ("The nervous whisper the plaque", "drew from the room."),
+                ("In old tapes the order", "played back aloud."),
+                ("In old letters the command", "reached the tower."),
+                ("In bold the command", "rang from the roof."),
+                ("In brief texts the order", "came from the bridge."),
+                # Own tags with `I`, proper names, or prepositional tails, and fronted/zero-relative finite tails.
+                ("When she copied the notice", "he shouted at her."),
+                ("When she copied the notice", "he gasped in fear."),
+                ("As she typed the letter", "I gasped."),
+                ("She copied the notice", "I froze."),
+                ("While he copied the note", "Mara shouted."),
+                ("While she painted the sign", "Tom yelled."),
+                ("When he shouted the message", "fell from the door."),
+                ("Loud cries the order", "provoked all night."),
+                ("When he wrote the warning", "came from the roof."),
+                ("While he copied the words", "burst from the doorway."),
+                ("As she typed the message", "blared from the horn."),
+                ("In printing the order", "came from the yard."),
+                ("During printing the command", "came from outside."),
+                # The negated verb is still to come behind any run of adverbs, with or without commas.
+                ("She had not ever before heard the", "in her life."), ("She had not as yet heard the", "in her life."),
+                ("She had never until then heard the", "in her life."), ("She had never, until that day, heard the", "in her life."),
+                ("She had never before this evening heard the", "in her life."),
+                ("She had never so much as heard the", "in her life."), ("She had never once before copied the notice", "by hand."),
+                ("She did not even then copy the notice", "by hand."), ("She was not then copying the notice", "by hand."),
+                ("She could no longer so easily copy the notice", "by hand."),
+                ("She left without so much as copying the notice", "by hand."),
+                ("No one had before heard the", "in her life."), ("Nobody could have until then heard the", "in her life."),
+                ("She failed even then to copy the notice", "by hand."), ("He cannot yet have copied the notice", "by hand."),
+                # A tag can have any subject, a verb before its speaker, or an auxiliary.
+                ("She copied the notice", "Mrs. Reed cried."), ("She copied the notice", "Capt. Hale shouted from the stairs."),
+                ("She copied the notice", "Mara and Tom shouted."), ("She copied the notice", "he and Mara shouted."),
+                ("She copied the notice", "Mara and he shouted."), ("She copied the notice", "the guard was screaming."),
+                ("She copied the notice", "both men shouted."), ("She copied the notice", "one of the guards shouted."),
+                ("She copied the notice", "the man in the hall bellowed."), ("She copied the notice", "her mother called from the hall."),
+                ("She copied the notice", "her brother suddenly yelled."), ("She copied the notice", "the guard was shouting."),
+                ("She copied the notice", "came a cry from the hall."), ("She copied the notice", "everyone was cursing."),
+                ("She copied the notice", "I was crying."), ("She copied the notice", "his old aunt from the farm sobbed."),
+                ("She copied the notice", "came the reply."), ("She copied the notice", "was the answer."),
+                # The quote is the subject of the clause behind a fronted one, whatever stands before `when`.
+                ("But when he copied the notice", "fell off the wall."), ("That night when he copied the notice", "fell off the wall."),
+                ("When he copied the notice", "suddenly fell off the wall."), ("In letters the words", "again and again."),
+                ("If he copied the notice", "would ring out."), ("Unless he copied the notice", "would be lost."),
+                ("By copying the notice", "was saved."), ("Upon quickly copying the notice", "fell off the wall."),
+                ("That night as she typed the radio called", "crackled in the hall."),
                 # No verb of hearing or writing. `past` is no form of `pasted`.
                 ("She noticed the", "which echoed."), ("She noted the", "which rang out."), ("I caught the", "that came."),
                 ("She walked past the", "that hung there."), ("It was not the", "that I wanted."), ("She read the notice", "twice.")):
