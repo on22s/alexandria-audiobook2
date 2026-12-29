@@ -1,12 +1,88 @@
 """Bounded short-utterance acoustic evidence, never a lexical or pronunciation verdict."""
+from functools import lru_cache
+import logging
 import math
+from pathlib import Path
 import wave
 
 import numpy as np
 
+logger = logging.getLogger(__name__)
+
 MAX_SHORT_SECONDS = 15
 MAX_ISLANDS = 16
 FRAME = 160  # 10 ms, on the shared 16 kHz PCM16 capture.
+VAD_FRAME = 512
+LONG_PAUSE_SAMPLES = 24000  # 1.5 seconds at 16 kHz.
+
+
+@lru_cache(maxsize=1)
+def _load_vad_session():
+    """Use only the installed Silero model, without importing its torch wrapper."""
+    from importlib.metadata import distribution
+
+    try:
+        model = Path(distribution('silero-vad').locate_file('silero_vad/data/silero_vad.onnx'))
+        if not model.is_file():
+            return None
+        import onnxruntime as ort
+
+        options = ort.SessionOptions()
+        options.inter_op_num_threads = options.intra_op_num_threads = 1
+        return ort.InferenceSession(str(model), sess_options=options, providers=['CPUExecutionProvider'])
+    except (ImportError, OSError):
+        return None
+    except Exception:
+        logger.exception('Silero unavailable, using energy frames.')
+        return None
+
+
+def _get_vad_frames(values, cancel_check):
+    session = _load_vad_session()
+    if session is None:
+        return None
+    # Silero's 16 kHz graph consumes 64 samples of context and 512 new
+    # samples. Only the session is shared. Each take starts with zero state.
+    padded = np.pad(values, (64, -len(values) % VAD_FRAME))
+    state = np.zeros((2, 1, 128), dtype=np.float32)
+    rate = np.array(16000, dtype=np.int64)
+    active = []
+    for start in range(0, len(values), VAD_FRAME):
+        if cancel_check():
+            raise ValueError('Acoustic verification cancelled.')
+        try:
+            output, state = session.run(None, {
+                'input': padded[None, start:start + 64 + VAD_FRAME], 'state': state, 'sr': rate})
+            if output.shape != (1, 1):
+                return None
+            probability = float(output.item())
+            if (not 0 <= probability <= 1 or state.shape != (2, 1, 128)
+                    or not np.isfinite(state).all()):
+                return None
+        except Exception:
+            # Never interpret a partial inference as a silent tail.
+            logger.exception('Silero inference failed, using energy frames.')
+            return None
+        active.append(probability >= .5)
+    return np.asarray(active)
+
+
+def _get_activity_evidence(values, voiced, cancel_check):
+    activity = _get_vad_frames(values, cancel_check)
+    if activity is None:
+        activity, step, source = voiced, FRAME, 'energy'
+    else:
+        step, source = VAD_FRAME, 'silero'
+    indices = np.flatnonzero(activity)
+    defects = []
+    if not len(indices):
+        defects.append('no_speech' if source == 'silero' else 'no_signal')
+    else:
+        if len(values) - (int(indices[-1]) + 1) * step >= LONG_PAUSE_SAMPLES:
+            defects.append('long_tail')
+        if np.any((np.diff(indices) - 1) * step >= LONG_PAUSE_SAMPLES):
+            defects.append('long_gap')
+    return dict(activity_source=source, defect_candidates=defects)
 
 
 def get_short_acoustic_evidence(path, cancel_check=lambda: False):
@@ -90,7 +166,9 @@ def get_short_acoustic_evidence(path, cancel_check=lambda: False):
                 result['repetition_candidates'].append(dict(left_island=left, right_island=right,
                     spectral_similarity=spectral, envelope_correlation=envelope,
                     minimum_spectral_variation=min(first[2], second[2])))
-    result['status'] = 'review' if result['repetition_candidates'] or not len(indices) else 'no_acoustic_candidate'
+    result.update(_get_activity_evidence(values, voiced, cancel_check))
+    review = result['repetition_candidates'] or result['defect_candidates'] or not len(indices)
+    result['status'] = 'review' if review else 'no_acoustic_candidate'
     return result
 
 from loaded_module_code import get_current_loaded_module_code_sha256 as _get_loaded_verification_code

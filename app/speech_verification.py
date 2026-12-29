@@ -97,7 +97,7 @@ def verify_finished_speech(audio_path, actual_text, language, primary_runtime,
                 comparison=comparison, seconds=time.monotonic() - pass_start)
             acoustic = report.get('short_acoustic', {})
             acoustic_unavailable = len(tokens) < 6 and acoustic.get('status', '').startswith('unavailable')
-            suspicious_short = len(tokens) < 6 and (comparison['differences'] or
+            suspicious_short = len(tokens) < 6 and (comparison['differences'] or acoustic.get('defect_candidates') or
                 acoustic.get('repetition_candidates') or acoustic.get('voiced_seconds') == 0)
             needs_confirmation = bool(get_material_regions(comparison) or suspicious_short)
             if needs_confirmation:

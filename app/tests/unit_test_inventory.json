@@ -5017,6 +5017,12 @@
     , "tests.test_chunk_outlier_check.OutlierEvidenceTests.test_sibling_mutation_invalidates_existing_facts"
     , "tests.test_chunk_outlier_check.OutlierEvidenceTests.test_source_switch_and_voice_config_reject_batch"
   ]
+  , "test_chunk_outlier_estimators": [
+    "tests.test_chunk_outlier_estimators.EstimatorTests.test_loudness_boundary_and_short_weighted_rms"
+    , "tests.test_chunk_outlier_estimators.EstimatorTests.test_mixed_group_never_compares_unweighted_rms_to_lufs"
+    , "tests.test_chunk_outlier_estimators.EstimatorTests.test_optional_failure_and_nonfinite_results_fall_back_to_finite_proxies"
+    , "tests.test_chunk_outlier_estimators.EstimatorTests.test_yin_only_refines_periodic_frames"
+  ]
   , "test_chunk_outlier_routes": [
     "tests.test_chunk_outlier_routes.OutlierRouteTests.test_alias_cycle_is_unavailable_beside_eight_measured_takes"
     , "tests.test_chunk_outlier_routes.OutlierRouteTests.test_audio_running_refuses_before_admission"
@@ -27264,6 +27270,7 @@
   , "test_speech_verification_acoustic": [
     "tests.test_speech_verification_acoustic.ShortAcousticEvidenceTests.test_breath_sized_impulses_and_stutter_are_not_utterance_count"
     , "tests.test_speech_verification_acoustic.ShortAcousticEvidenceTests.test_duration_channel_rate_and_cancellation_are_explicit"
+    , "tests.test_speech_verification_acoustic.ShortAcousticEvidenceTests.test_energy_tail_uses_actual_samples_without_counting_frame_padding"
     , "tests.test_speech_verification_acoustic.ShortAcousticEvidenceTests.test_exact_separated_short_repeat_is_suspicion_without_lexical_verdict"
     , "tests.test_speech_verification_acoustic.ShortAcousticEvidenceTests.test_flat_tones_silence_and_distinct_envelopes_do_not_claim_repeated_speech"
     , "tests.test_speech_verification_acoustic.ShortAcousticEvidenceTests.test_pair_budget_refuses_excess_islands_without_partial_candidate_pass"
@@ -27521,6 +27528,15 @@
   , "test_speech_verification_settings_js": [
     "tests.test_speech_verification_settings_js.SpeechVerificationSettingsJsTests.test_actual_index_html_checkbox_inventory"
     , "tests.test_speech_verification_settings_js.SpeechVerificationSettingsJsTests.test_off_default_roundtrip_and_unloaded_save_does_not_override_settings"
+  ]
+  , "test_speech_verification_short_acoustic": [
+    "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_energy_fallback_detects_stalls_and_tails_at_the_sample_boundary"
+    , "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_invalid_or_partial_inference_discards_all_model_frames"
+    , "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_matching_transcript_still_requests_confirmation_only_for_a_defect"
+    , "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_missing_model_and_runtime_use_energy_without_importing_torch"
+    , "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_noise_can_hide_a_stall_or_trailing_dead_air_from_energy_alone"
+    , "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_onnx_context_state_last_block_and_reset_between_takes"
+    , "tests.test_speech_verification_short_acoustic.ShortDefectTests.test_provider_cancellation_is_never_an_optional_failure"
   ]
   , "test_split_quote_evidence": [
     "tests.test_split_quote_evidence.EvidenceLocationTest.test_a_quotation_with_no_referring_expression_is_none"
