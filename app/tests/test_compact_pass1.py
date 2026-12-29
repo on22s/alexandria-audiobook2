@@ -276,6 +276,42 @@ def _client(content):
 class SegmentChunkCompactTest(unittest.TestCase):
     CHUNK = "The door opened. “Who is there?” The wind rose."
 
+    @example(marks="‘’", words="Keep going,", tag="Inez said.", system=False)
+    @example(marks="''", words="Don't stop!", tag="she cried.", system=True)
+    @given(marks=st.sampled_from(("‘’", "''")), words=st.sampled_from(("Keep going,", "Don't stop!", "Ready?")),
+           tag=st.sampled_from(("Inez said.", "she cried.", "asked Ada.")), system=st.booleans())
+    def test_compact_narration_cannot_swallow_tagged_speech(self, marks, words, tag, system):
+        params = LLMGenParams(segmentation="llm", pass1_format="compact", model_system=True)
+        speech = marks[0] + words + marks[1]
+        chunk = ("[Level up.]\n\n" if system else "") + speech + " " + tag
+        labels = [dict(n=i, type="SYSTEM" if system and i == 1 else "NARRATOR")
+                  for i in range(1, len(cp.split_units(chunk)) + 1)]
+        attempts = []
+        self.assertEqual([], cp.segment_chunk_compact(
+            _client(json.dumps(labels)), "m", chunk, params, attempt_sink=attempts))
+        self.assertEqual(["quote_region_misclassified"], attempts[0]["failure_codes"])
+        split = [dict(type="SYSTEM", text="[Level up.]")] if system else []
+        split.extend([dict(type="SPOKEN", text=words), dict(type="NARRATOR", text=tag)])
+        self.assertEqual(split, tp.segment_chunk(_client(json.dumps(split)), "m", chunk, params, max_retries=0))
+
+    def test_compact_keeps_a_spoken_unit_and_its_tag_separate_with_system_allowed(self):
+        params = LLMGenParams(segmentation="llm", pass1_format="compact", model_system=True)
+        chunk = "[Level up.]\n\n‘Don’t go!’ she said."
+        labels = [dict(n=1, type="SYSTEM"), dict(n=2, type="SPOKEN"), dict(n=3, type="NARRATOR")]
+        self.assertEqual([dict(type="SYSTEM", text="[Level up.]"), dict(type="SPOKEN", text="‘Don’t go!’"),
+                          dict(type="NARRATOR", text="she said.")],
+                         cp.segment_chunk_compact(_client(json.dumps(labels)), "m", chunk, params))
+
+    def test_compact_keeps_narrated_single_marks_with_system_allowed(self):
+        params = LLMGenParams(segmentation="llm", pass1_format="compact", model_system=True)
+        for chunk in ("O'Neil couldn't find James' old shoes.", "Maya’s brother hadn’t taken the girls’ coats.",
+                      "He saw the word ‘stop’ on the wall.", "She filed the story 'The Fox' under F.",
+                      "‘The Long Mile’ was her favourite song."):
+            with self.subTest(chunk=chunk):
+                reply = _client('[{"n": 1, "type": "NARRATOR"}]')
+                self.assertEqual([dict(type="NARRATOR", text=chunk)],
+                                 cp.segment_chunk_compact(reply, "m", chunk, params))
+
     def test_accepts_labels_the_gate_passes_and_tags_the_attempt(self):
         attempts = []
         reply = json.dumps([{"n": 1, "type": "NARRATOR"}, {"n": 2, "type": "SPOKEN"}, {"n": 3, "type": "NARRATOR"}])
