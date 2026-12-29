@@ -9,10 +9,12 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from tests.test_cast_identity_graph import (
+    CROWD,
     ENGLISH,
     GUARD,
     ONE_HART,
     TALL,
+    WOMAN,
     build_parts,
     get_groups,
     is_one_row,
@@ -301,3 +303,37 @@ class AliasPairTests(unittest.TestCase):
                 ([[("MILES", []), (cook, [])], [("MILES", [cook]), (cook, ["MILES", TALL])]], [{CLARA}, {GUARD}, {"MILES"}, {cook}], 0),
                 ([[("MILES", [cook]), ("TOBY", [lady])], [(cook, [TALL]), (lady, [TALL])]], [{CLARA}, {GUARD}, {"MILES", cook}, {"TOBY", lady}], 0)):
             self.check_windows([split, pair, *later], *groups, questions=questions)
+
+    def test_a_row_for_somebody_in_the_crowd_is_another_claim(self):
+        """A MAN IN THE CROWD [THE TALL MAN] keeps the tall man. ONE OF THE CROWD can have no alias, but the row still disputes him."""
+        split, pair, old, one = [(CLARA, []), (GUARD, [])], [(CLARA, [GUARD]), (GUARD, [CLARA, TALL])], "THE OLD MAN", "ONE OF THE CROWD"
+        for row, *groups in (((CROWD, [TALL]), {GUARD}, {CROWD, TALL}), ((one, [TALL]), {GUARD}, {one}),
+                             ((WOMAN, [old, TALL]), {GUARD}, {WOMAN, old, TALL}), ((WOMAN, [TALL, old]), {GUARD}, {WOMAN, old, TALL}),
+                             ((CROWD, []), {GUARD, TALL}, {CROWD}), ((CROWD, [old]), {GUARD, TALL}, {CROWD, old})):
+            for windows in ([[row], split, pair], [split, [row], pair], [split, pair, [row]]):
+                self.check_windows(windows, {CLARA}, *groups)
+            self.check_windows([split, [*pair, row]], {CLARA}, *groups)
+
+    def test_a_description_in_two_other_rows_does_not_go_back_to_the_guard(self):
+        """THE COOK [THE GUARD, THE TALL MAN] names the guard, but it is a row for the cook."""
+        split, pair, cook, lady = [(CLARA, []), (GUARD, [])], [(CLARA, [GUARD]), (GUARD, [CLARA, TALL])], "THE COOK", "THE LANDLADY"
+        self.check_windows([split, pair, [("MILES", [cook]), ("TOBY", [lady])], [(cook, [GUARD, TALL]), (lady, [GUARD, TALL])]],
+                           {CLARA}, {GUARD}, {"MILES", cook}, {"TOBY", lady})
+        self.check_windows([split, pair, [(CLARA, []), (TALL, [CLARA, GUARD])]], {CLARA}, {GUARD}, {TALL})
+
+    def test_only_a_row_of_the_same_person_keeps_the_short_name(self):
+        """Edward was the guard before. CLARA HART [THE GUARD] is no claim of Edward's, so THE GUARD [EDWARD, TED] is still him."""
+        self.check_windows([[(CLARA, []), (GUARD, [])], [("EDWARD", [GUARD])], [(CLARA, [GUARD]), (GUARD, ["EDWARD", "TED"])]],
+                           {CLARA}, {"EDWARD", "TED", GUARD}, text=write_text("Clara Hart, Edward, Ted, the guard"))
+
+    def test_a_name_in_the_guards_row_does_not_go_back_to_the_guard(self):
+        """Only the guard's rows have CLARA HART, so she has no row in the cast yet. She is still a person and no description."""
+        self.check_windows([[(GUARD, [HART, CLARA])], [(HART, []), (GUARD, [])], [(HART, [GUARD]), (GUARD, [HART, CLARA, TALL])]],
+                           {CLARA, HART}, {GUARD, TALL})
+
+    def test_a_description_that_named_people_can_own_does_not_go_back_to_the_guard(self):
+        """Rows of the guard give the tall man to Miles, or to Miles and Toby alike."""
+        first = [[(CLARA, []), (GUARD, [])], [(CLARA, [GUARD]), (GUARD, [CLARA, TALL])], [(GUARD, ["MILES", TALL])]]
+        self.check_windows([*first, [(GUARD, [TOBY, TALL])], [(GUARD, ["MILES", TOBY, TALL])]], {CLARA}, {"MILES"}, {GUARD}, {TOBY},
+                           text=ENGLISH, questions=1)
+        self.check_windows([*first, [(GUARD, ["MILES", TALL]), ("MILES", [])]], {CLARA}, {"MILES", TALL}, {GUARD}, text=ENGLISH)

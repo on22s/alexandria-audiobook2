@@ -497,8 +497,9 @@ def _get_reply_rows(reply, cast, people, near_names, text, restated=()):
 
     Only names go through the merge. So THE GUARD [TOBY, MR. HART] merges as TOBY [MR. HART], and the guard waits for
     _get_people. A row for A MAN IN THE CROWD merges as it is: get_cast_with_held_aliases adds its aliases at the end.
-    A row for _get_people is a list of keys with the key of the row's name first. ``near_names`` has the names of the
-    people whom each description can be about, from _get_people. ``restated`` has the descriptions from _get_restated_labels.
+    A row for _get_people is a list of keys with the key of the row's name first. A row for A MAN IN THE CROWD gives a row
+    [None, key] for each label: it only says that somebody else has it. ``near_names`` has the names of the people whom each
+    description can be about, from _get_people. ``restated`` has the descriptions from _get_restated_labels.
     """
     named, described, dropped = [], [], []
     names = {get_speaker_identity_key(item["name"]): item["name"] for item in cast}
@@ -544,6 +545,8 @@ def _get_reply_rows(reply, cast, people, near_names, text, restated=()):
         first = next(iter(own))
         if is_group_mention(row["name"]) or not is_cast_alias_allowed(row["name"], "CHARACTER"):
             named.append(row)
+            if is_group_mention(row["name"]):
+                described += [[None, key] for key in own]
             continue
         kind = {key: "held" if is_group_mention(label) else _get_label_kind(label, text) for key, label in own.items()}
         described.append([key for key in own if kind[key] != "held" and is_cast_alias_allowed(own[key], "CHARACTER")])
@@ -610,6 +613,11 @@ def _get_reply_rows(reply, cast, people, near_names, text, restated=()):
     return named, described, dropped
 
 
+def _get_led_rows(rows):
+    """``rows`` without the labels of A MAN IN THE CROWD, which have None for a lead. Such a row tells nothing about a person."""
+    return [(reply, row) for reply, row in rows if row[0] is not None]
+
+
 def _get_rows_without_repeats(rows, repeated_leads):
     """``rows`` in which HART [THE GUARD] and THE GUARD [HART] no longer link the two, for each reply in ``repeated_leads``."""
     return [(reply, row[:1] if (reply, row[0]) in repeated_leads else [
@@ -624,7 +632,7 @@ def _get_cast_for_merge(cast, named, rows, answers, labels, text, *, repeated_le
     So a later ANNA [FRAU KELLER] gets her, if ANNA shares a row with everybody else who has the name.
     """
     # A repeated description can label a person without becoming proof that another name belongs to that person.
-    rows = _get_rows_without_repeats(rows, repeated_leads)
+    rows = _get_rows_without_repeats(_get_led_rows(rows), repeated_leads)
     (near, claims), has_answer = _get_row_links(rows, labels), _get_answer_lookup(answers)
     first_keys = {row[0] for _, row in rows}
     kept = [(item, {*map(get_speaker_identity_key, (item["name"], *item["aliases"]))}) for item in cast]
@@ -674,6 +682,7 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, resta
     """
     # Keep both original leads for later questions and drop reports. Only this reply says they agree.
     repeated_leads, restated = repeated_leads or {}, restated or {}
+    in_crowd, rows = [item for item in rows if item[1][0] is None], _get_led_rows(rows)
     kind = {key: _get_label_kind(label, text) for key, label in labels.items()}
     order = {key: number for number, key in enumerate(labels)}
     people = [{get_speaker_identity_key(label) for label in (item["name"], *item["aliases"])} for item in cast]
@@ -823,11 +832,12 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, resta
     result += [[key] for key in owners if key in led and key not in placed]
     # THE GUARD [CLARA HART, THE TALL MAN] gives Clara nothing once the guard is apart from her, but the guard is still the tall man.
     # Only the finished cast says so, and only if no other row has the label: a later TOBY [THE TALL MAN] can tell whose it is.
+    # A MAN IN THE CROWD [THE TALL MAN] is another row too.
     for lead, *more in overruled if is_finished else ():
         its = next(keys for keys in result if lead in keys)
         if home.keys().isdisjoint(its):
             its += [key for key in more if key in owners and not owners[key] | others[key] and key not in its
-                    and all(row[0] == lead for _, row in rows if key in row)]
+                    and all(row[0] == lead for _, row in (*rows, *in_crowd) if key in row)]
     spelled = {**labels, **{get_speaker_identity_key(label): label for item in cast for label in (item["name"], *item["aliases"])}}
     names = {get_speaker_identity_key(item["name"]) for item in cast}
     since = {key: number for number, key in enumerate(led)}     # The first label of a person that led a row is the name.
@@ -909,7 +919,7 @@ def _get_people_drops(people, dropped, rows, labels, text):
     named = _get_claims([{"name": name, "aliases": [alias]} for alias, name, _ in dropped])
     lost = {alias for alias, _ in named if alias not in home}
     drops = {}
-    for _, (first, *others) in rows:
+    for _, (first, *others) in _get_led_rows(rows):
         for key in others:
             kinds = [_get_label_kind(labels[other], text) for other in (first, key)]
             if ({None, "words"}.isdisjoint(kinds) or home.get(key, -1) == home.get(first) or key in lost or (key, first) in named):
