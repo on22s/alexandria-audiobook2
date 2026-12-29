@@ -1835,6 +1835,7 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                 state["script_generation_published_run_id"] = state.pop("script_generation_run_id")
                 del state["script_generation_base_sha256"]
                 state["script_binding_required"] = True
+                state["script_bracket_choice"] = {}  # This run's choice is the default (#3403).
                 self.assertEqual(state, json.loads((root / "state.json").read_bytes()))
                 published_bytes = script_path.read_bytes()
                 published = json.loads(published_bytes)
@@ -2052,6 +2053,7 @@ class RouteToWorkerReceiptSeamTests(unittest.TestCase):
                             "script_generation_last_admitted_run_id": claim,
                             "script_generation_receipt_sha256": receipt["sha256"],
                             "script_binding_required": True,
+                            "script_bracket_choice": {"three_pass_bracket_roles": roles, "model_system": True},
                         }, json.loads((root / "state.json").read_bytes()))
                         self._assert_published_binding(root, selection, published_bytes)
 

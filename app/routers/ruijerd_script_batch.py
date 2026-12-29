@@ -6,7 +6,6 @@ import os
 import shutil
 import tempfile
 import threading
-from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 from book_state_transaction import ensure_saved_book_state, raise_if_saved_book_journal_invalid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -42,9 +41,9 @@ from lmstudio_settings import (
     get_planned_request_context,
 )
 from bracket_roles import (
-    BRACKET_ROLES_KEY,
     MODEL_SYSTEM_KEY,
     get_bracket_roles,
+    get_updated_bracket_metadata,
     is_model_system_allowed,
 )
 from three_pass_generate import get_batch_config_digest
@@ -270,27 +269,17 @@ def save_batch_bracket_choice(job):
     """Record a published batch book's admitted bracket choice in its .meta.json (#2987).
 
     Save As and the running snapshot write the same keys, and loading the book
-    restores them. Replacements publish their own metadata in the child. A default
-    choice on a book without metadata writes nothing. Damaged metadata raises
-    ValueError (or RecursionError when nested too deeply) and is left as found.
+    restores them. The child saves the choice with the script (#3403), so this
+    normally finds it there; it still reports metadata the child had to leave.
+    A default choice on a book without metadata writes nothing. Damaged metadata
+    raises ValueError (or RecursionError when nested too deeply) and is left as found.
     """
     path = _saved_book_meta_path(job["safe_stem"])
     roles = get_bracket_roles(job.get("bracket_roles"))
     model_system = is_model_system_allowed(job)
     with file_lock(path):
-        try:
-            meta = loads_bounded(Path(path).read_bytes(), max_depth=SCRIPT_MAX_JSON_DEPTH)
-        except FileNotFoundError:
-            meta = None
-        if meta is not None and not isinstance(meta, dict):
-            raise ValueError("Saved book metadata is not an object")
-        updated = {key: value for key, value in (meta or {}).items()
-                   if key not in (BRACKET_ROLES_KEY, MODEL_SYSTEM_KEY)}
-        if roles:
-            updated[BRACKET_ROLES_KEY] = roles
-        if model_system:
-            updated[MODEL_SYSTEM_KEY] = True
-        if updated != (meta if meta is not None else {}):
+        updated = get_updated_bracket_metadata(path, roles, model_system)
+        if updated is not None:
             atomic_json_write(updated, path, allow_nonatomic_fallback=False)
 
 
