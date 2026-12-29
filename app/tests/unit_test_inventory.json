@@ -30243,6 +30243,7 @@
   ]
   , "test_ui_themes_contrast": [
     "tests.test_ui_themes_contrast.UiThemesContrastTests.test_batch_review_totals_box_meets_aa_in_every_theme"
+    , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_casting_tag_remove_buttons_meet_aa_in_every_theme"
     , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_editor_rows_allow_offscreen_layout_skipping_and_bound_the_review_queue"
     , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_editor_speaker_select_fits_medium_names_at_1280px"
     , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_leek_switch_updates_closed_details_llm_fields_immediately"
