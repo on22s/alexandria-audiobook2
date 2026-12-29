@@ -2846,6 +2846,14 @@ class ContextualDashResumeTests(unittest.TestCase):
                             script._get_verified_checkpoint_cut(checkpoint, records, spec)
                         self.assertEqual(409, error.exception.status_code)
 
+    def test_nested_title_in_comma_tail_stays_narrated_across_modes(self):
+        source = "— Yes, he said, reading “Emma.”"
+        truth = _turn("Yes,", "he said, reading “Emma.”")
+        wrong = _rows(("S", "Yes, he said,"), ("N", "reading “Emma.”"))
+        for mode in ("auto", "lexical", "llm"):
+            with self.subTest(mode=mode):
+                self.check_worker_and_resume(mode, source, truth, wrong, keep_reply=True)
+
     def test_an_inscription_after_a_reporting_clause_stays_narrated(self):
         for sentence in ('“Keep out!” was painted on the wall.', '“Look out!” is the book’s title.',
                          '“Time’s up.” became the school motto.'):

@@ -25,11 +25,20 @@ def _params(mode):
 _COMMA_TAGS = (
     ("Да,", "ответил Кейн,", "чувствуя холод."),
     ("Да,", "ответил Кейн,", "и вышел."),
+    ("Да!", "ответил Кейн,", "чувствуя холод."),
+    ("Да?", "спросил Кейн,", "хмурясь."),
     ("Oui,", "répondit-il,", "en souriant."),
+    ("Oui !", "répondit-il,", "en souriant."),
+    ("Oui ?", "demanda-t-il,", "inquiet."),
     ("Sí,", "dijo Ana,", "sonriendo."),
+    ("¡Sí!", "dijo Ana,", "sonriendo."),
     ("Tak,", "powiedział Jan,", "uśmiechając się."),
     ("Sì,", "disse Marco,", "sorridendo."),
     ("Yes,", "said Jo,", "smiling."),
+    ("Yes!", "said Jo,", "smiling."),
+    ("Why?", "asked Jo,", "frowning."),
+    ("Well…", "whispered Jo,", "backing away."),
+    ("Well...", "muttered Jo,", "stepping back."),
     ("Yes,", "he said,", "I will."),
 )
 
@@ -39,12 +48,19 @@ class DashTagTailTests(unittest.TestCase):
            st.sampled_from((" ", "\t", "\xa0", "\u202f")), st.sampled_from(("auto", "lexical")))
     @example(_COMMA_TAGS[0], "—", " ", "auto")
     @example(_COMMA_TAGS[1], "—", " ", "lexical")
+    @example(_COMMA_TAGS[2], "—", " ", "auto")
+    @example(_COMMA_TAGS[5], "—", " ", "lexical")
+    @example(_COMMA_TAGS[13], "—", " ", "auto")
+    @example(_COMMA_TAGS[14], "—", " ", "auto")
+    @example(_COMMA_TAGS[15], "—", " ", "auto")
     def test_only_the_comma_tail_can_take_either_role(self, parts, dash, gap, mode):
         opening, tag, tail = parts
         source = gap.join((dash, opening, tag, tail))
         params = _params(mode)
         analysis = tp.get_segment_analysis(source, params)
         self.assertEqual((None, None), tp.quote_regions_decision(mode, source, analysis))
+        tail_start = len(source) - len(tail)
+        self.assertEqual([(tail_start, len(source), False)], analysis.get("reply_ranges"))
         self.assertEqual([opening, tail], [source[a:b] for a, b in ds.spoken_spans(source, "dash_lines")])
 
         def passes(rows):
@@ -61,6 +77,7 @@ class DashTagTailTests(unittest.TestCase):
         rows = _rows(("SPOKEN", "Yes,"), ("NARRATOR", "he said, I will,"),
                      ("NARRATOR", "she added."), ("SPOKEN", "Come here,"), ("NARRATOR", "said Ada."))
         analysis = pq.analyze_outer_quote_regions(source, auto_quote_roles=True)
+        self.assertEqual([(source.index("I will"), source.index(", she") + 1, False)], analysis.get("reply_ranges"))
         self.assertTrue(pq.validate_segment_quality(source, rows, quote_analysis=analysis)["passed"])
         for index in (2, 3, 4):
             wrong = rows.copy()
@@ -71,7 +88,8 @@ class DashTagTailTests(unittest.TestCase):
         for source in ("— Yes, said Jo.", "— Yes, — said Jo, smiling — go on.",
                        "— Yes, he said — go on.", "— “Yes,” he said, smiling.",
                        "—“Yes”, — said Jo, “stay,” — he said.",
-                       "— Yes, — said Jo, — go on."):
+                       "— Yes, — said Jo, — go on.",
+                       "— « Va ! », Paul a répondu. « Salut ! »"):
             with self.subTest(source=source):
                 analysis = tp.get_segment_analysis(source, _params("auto"))
                 self.assertEqual("quote_presegmented", tp.quote_regions_decision("auto", source, analysis)[1])
@@ -92,9 +110,19 @@ class DashTagTailTests(unittest.TestCase):
                 self.assertEqual(expected, [line[a:b] for _, a, b in parts])
 
     @given(st.sampled_from(("read the sign.", "reads the old sign.", "read the notice by the door.",
-                            "the sign read.", "read the placard.")),
+                            "the sign read.", "read the placard.", "read the signs.",
+                            "read these notices.", "read the brass plate.", "read the stone tablet.",
+                            "read the sign on a post.", "read the sign above his door.",
+                            "read the sign, faded with rain.", "read the sign from the gate.",
+                            "read the dispatches.", "read the stories.", "the signs by her door read.")),
            st.sampled_from(("!", "?", ".", "")), st.sampled_from(("", " “Come in!”")))
     @example("read the sign.", "!", "")
+    @example("read the signs.", "!", "")
+    @example("read the sign on a post.", "!", "")
+    @example("read the sign, faded with rain.", "!", "")
+    @example("read the sign from the gate.", "!", "")
+    @example("read the brass plate.", "!", "")
+    @example("read the stone tablet.", "!", "")
     def test_written_words_stay_in_the_tag_between_real_speeches(self, predicate, stop, ending):
         sentence = f"said Jo. “Welcome{stop}” {predicate}"
         source = f"— “Go!” {sentence}{ending}"
@@ -113,6 +141,9 @@ class DashTagTailTests(unittest.TestCase):
         for predicate in ("read Jo.", "read the guard.", "read the sign painter.", "read the sign aloud.",
                           "read the guard by the sign.", "read aloud the sign.", "read the sign to the children.",
                           "read the sign with a smile.", "read the note in a whisper.",
+                          "read the sign from a distance.", "read the guard below his sign.",
+                          "read the guard beneath his sign.",
+                          "read the sign’s owner.", "The sign read something else.",
                           "Read the sign.", "said the man beside the sign."):
             with self.subTest(predicate=predicate):
                 source = f"— “Go!” said Jo. “Welcome!” {predicate}"

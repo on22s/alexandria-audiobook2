@@ -17131,6 +17131,7 @@
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_later_words_after_was_are_left_to_the_reply"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_many_quoted_subjects_are_read_in_linear_time"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_mixed_dash_multi_span_turns_keep_second_quote_spoken"
+    , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_nested_title_in_comma_tail_stays_narrated_across_modes"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_nominal_russian_credits_stay_narrated_with_determiners_and_passives"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_period_stopped_and_subject_first_multi_quote_turns"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_russian_alias_credits_do_not_narrate_a_dialogue_clause"

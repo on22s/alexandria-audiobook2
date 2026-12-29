@@ -1,7 +1,9 @@
 """Dash-opened dialogue detection, tagging, and nested-quote masking for dialogue_spans."""
 
+from functools import lru_cache
 import re
 
+from english_noun_heads import get_canonical_noun_head
 from lazy_regex import lazy_compile
 from aisha_quote_conventions import (
     HORIZONTAL_SPACE, PAIRED, _BOOK_DASH_SPACE, _CLOSERS_BY_OPENER, _DASH_SENTENCE_END,
@@ -1882,22 +1884,36 @@ _DASH_QUOTED_SUBJECT_OR_SPEECH = lazy_compile(
     rf"|(?:hung|became|appeared|stood)[{HORIZONTAL_SPACE}]+(?:above|over|on|beside|across|by|at|the|a|an|its|his|her|their))\b")
 
 
+@lru_cache(maxsize=1)
+def _get_written_reading_matcher():
+    # The shared vocabulary imports dialogue_spans. Use its noun head,
+    # not the last word of a location ('read the guard by the sign').
+    from roxy_quote_vocabulary import (
+        _AUTO_DETERMINER, _AUTO_NP_WORD, _AUTO_PLACEMENT_PREP, _AUTO_REPORT_DET,
+        _INANIMATE_WRITTEN_SOURCE_NOUNS, _MARKING,
+    )
+
+    # Keep the narrower 'in the' and 'from the' for 'in a whisper' and 'from a distance'.
+    place = rf"(?:(?:in|from)\s+the|(?!(?:in|from)\b){_AUTO_PLACEMENT_PREP}\s+{_AUTO_DETERMINER})"
+    location = rf"(?:\s+{place}(?:\s+{_AUTO_NP_WORD}){{1,3}})"
+    modifier = rf"(?!{_AUTO_PLACEMENT_PREP}\b){_AUTO_NP_WORD}"
+    subject = rf"{_AUTO_REPORT_DET}\s+(?:{modifier}\s+){{0,3}}({_AUTO_NP_WORD}){location}?"
+    pattern = re.compile(rf"(?:reads?\s+{subject}|{subject}\s+reads?)(?=[,.!?;…]|$)")
+    return pattern, _INANIMATE_WRITTEN_SOURCE_NOUNS, re.compile(rf"{_MARKING}s?", re.I)
+
+
 def _is_written_reading(clause):
     """'Read the sign' can be a command. Only a lower-case reading verb
     with a written subject ('read the sign', 'the sign read') settles it.
     """
     if "read" not in clause:
         return False
-    # The shared vocabulary imports dialogue_spans. Use its noun head,
-    # not the last word of a location ('read the guard by the sign').
-    from roxy_quote_vocabulary import (
-        _AUTO_DETERMINER, _AUTO_NP_WORD, _AUTO_PLACEMENT_PREP, _INANIMATE_WRITTEN_SOURCE_NOUNS,
-    )
-
-    subject = (rf"{_AUTO_DETERMINER}\s+(?:{_AUTO_NP_WORD}\s+){{0,3}}({_AUTO_NP_WORD})"
-               rf"(?:\s+{_AUTO_PLACEMENT_PREP}\s+the(?:\s+{_AUTO_NP_WORD}){{1,3}})?")
-    match = re.match(rf"(?:reads?\s+{subject}|{subject}\s+reads?)(?=[.!?;…]|$)", clause)
-    return bool(match and (match[1] or match[2]).casefold() in _INANIMATE_WRITTEN_SOURCE_NOUNS)
+    pattern, nouns, marking = _get_written_reading_matcher()
+    match = pattern.match(clause)
+    if not match:
+        return False
+    head = match[1] or match[2]
+    return bool(get_canonical_noun_head(head, nouns) or marking.fullmatch(head))
 
 
 def _is_clause_behind_speech(line, start, end, clause):
@@ -2125,11 +2141,15 @@ def get_dash_comma_tails(text, parts):
     """Yield (tag start, tail start, tail end) for undashed comma incises.
 
     The source map keeps the resumed speech. Step 1 also allows narration
-    after the tag (`Yes, he said, smiling.`), up to the next reporting tag.
-    A dialogue dash on either side of the tag settles the boundary instead.
+    after the tag (`Yes, he said, smiling.`, `Yes! said Jo, smiling.`), up to
+    the next reporting tag. A dialogue dash on either side of the tag settles
+    the boundary instead.
     """
-    for (_, _, speech_end), (role, start, end), (_, tail, stop) in zip(parts, parts[1:], parts[2:], strict=False):
-        if (role == "NARRATOR" and text[speech_end - 1] == "," and text[end - 1] == ","
+    for (prev_role, _, speech_end), (role, start, end), (next_role, tail, stop) in zip(
+            parts, parts[1:], parts[2:], strict=False):
+        if (prev_role == "SPOKEN" and role == "NARRATOR" and next_role == "SPOKEN"
+                and (text[speech_end - 1] in "," + _DASH_TAG_INTRODUCERS or text.endswith("...", 0, speech_end))
+                and text[end - 1] == ","
                 and not text[speech_end:start].strip(HORIZONTAL_SPACE)
                 and not text[end:tail].strip(HORIZONTAL_SPACE) and not get_dash_mark_length(text, tail)):
             yield start, tail, stop
