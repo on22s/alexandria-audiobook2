@@ -839,6 +839,7 @@ class ReviewTests(unittest.TestCase):
         'Changes how a crash is printed': (
             'review_script.<import>: _startup_sys.excepthook', 'review_startup.install_path_free_excepthook: sys.excepthook'),
         'Tells a child process who holds the GPU lock': ('subprocess_ownership.<import>: os.environ',),
+        'Turns off the usage reports of ONNX Runtime, which no sound depends on': ('app.<import>: os.environ',),
         'Edits a new XML element': (
             'epub_readaloud._build_epub_readaloud: ET.SubElement().text',
             'norn_readaloud_navigation._prepare_fallback_toc_list: ET.SubElement().text',

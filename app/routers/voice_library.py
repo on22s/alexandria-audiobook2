@@ -988,6 +988,7 @@ def _save_voice_library_sync(request):
             _, config = get_voice_card_entry(voice_config, char, same_person_only=True)
             if not isinstance(config, dict) or not config:
                 continue
+            _require_versions_dict(char, config)
             try:
                 key = get_cast_member_key(char, book_id)
             except ValueError as e:

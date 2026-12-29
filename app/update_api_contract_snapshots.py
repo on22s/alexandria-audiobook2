@@ -2,11 +2,15 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from utils import atomic_json_write, file_lock
 from book_state_transaction import JOURNAL, ensure_book_state, apply_book_state_locked
 
+
+# Opt out of ONNX Runtime default telemetry before importing app modules (#4573).
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
 
 CONTRACT_DIR = Path(__file__).with_name("api_contract")
 OPENAPI_SNAPSHOT = CONTRACT_DIR / "openapi.json"
@@ -162,6 +166,7 @@ def check_snapshots(application, contract_dir=CONTRACT_DIR):
 
 
 def main():
+    os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="report drift without writing snapshots")
     args = parser.parse_args()

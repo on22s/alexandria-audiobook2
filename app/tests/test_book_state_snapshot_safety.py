@@ -16,6 +16,10 @@ from hypothesis import example, given, strategies as st
 
 import book_placeholder
 import book_state_transaction as books
+import collection_overview
+from core import get_active_book_id
+from elinalise_failed_previews import FailedPreviews
+from utils import secure_filename
 from tests.test_support import create_test_symlink_or_skip
 import ghislaine_book_path_identity
 import ghislaine_book_journal
@@ -668,6 +672,57 @@ class BookSnapshotSafetyTests(unittest.TestCase):
             books.get_book_operation_identity(fallback_dir),
         )
 
+    def test_punctuated_active_book_id_and_fallback_match_secure_filename_normalization(self):
+        # Issue #4561: get_book_snapshot must normalize active_book_id and the
+        # input_file_path stem with secure_filename so FailedPreviews and
+        # collection_overview resolve the exact same book_id key.
+        cases = (
+            ("Book: 1/2?", "/tmp/ignored.txt", secure_filename("Book: 1/2?")),
+            ("", "/tmp/My: Story!.txt", secure_filename("My: Story!")),
+            ("...", "/tmp/My: Story!.txt", secure_filename("My: Story!")),
+            ("   ", "/tmp/   .txt", "active_book"),
+        )
+        for index, (active_id, input_path, expected_id) in enumerate(cases):
+            with self.subTest(active_id=active_id, input_path=input_path):
+                book_dir = self.root / f"punctuated_{index}"
+                book_dir.mkdir()
+                state = {"active_book_id": active_id, "input_file_path": input_path}
+                self._write_valid_book(book_dir, state=state)
+                snap = books.get_book_snapshot(book_dir, include_voices=False)
+                self.assertEqual(expected_id, snap["book_id"])
+                self.assertEqual(get_active_book_id(state=state) or "active_book", snap["book_id"])
+                # Raw identity metadata remains intact for snapshot token parity.
+                self.assertEqual(active_id, snap["identity"]["active_book_id"])
+                self.assertEqual(input_path, snap["identity"]["input_file_path"])
+
+        # Cross-check with collection_overview and FailedPreviews for a punctuated ID.
+        raw_id = "Series: Vol. 1/2?"
+        meta_raw = json.dumps({"book_id": raw_id}).encode("utf-8")
+        overview_id, meta_status = collection_overview._saved_book_identity_from_snapshot(
+            {"saved.meta.json": {"exists": True, "sha": "abc", "raw": meta_raw}},
+            "saved",
+        )
+        self.assertEqual("present", meta_status)
+        active_dir = self.root / "overview_parity"
+        active_dir.mkdir()
+        self._write_valid_book(active_dir, state={"active_book_id": raw_id})
+        snap = books.get_book_snapshot(active_dir, include_voices=False)
+        self.assertEqual(overview_id, snap["book_id"])
+        self.assertEqual(
+            FailedPreviews(str(active_dir), overview_id).path,
+            FailedPreviews(str(active_dir), snap["book_id"]).path,
+        )
+
+        # Punctuation-only active_book_id falls through to input_file_path validation.
+        bad_fallback_dir = self.root / "bad_fallback"
+        bad_fallback_dir.mkdir()
+        self._write_valid_book(
+            bad_fallback_dir,
+            state={"active_book_id": "...", "input_file_path": 123},
+        )
+        with self.assertRaises(ValueError):
+            books.get_book_snapshot(bad_fallback_dir, include_voices=False)
+
 
 class SnapshotSafetyPropertyTests(unittest.TestCase):
     @given(
@@ -753,6 +808,25 @@ class SnapshotSafetyPropertyTests(unittest.TestCase):
             os.chmod(target, 0o600)
             evidence = {"kind": "file", "nonce": nonce, "identity": bad_identity}
             self.assertIsNone(ghislaine_book_exchange._read_book_placeholder(evidence, path=target))
+
+    @given(
+        active_book_id=st.one_of(st.none(), _SAFE_TEXT),
+        input_file_path=st.one_of(st.none(), _SAFE_TEXT),
+    )
+    @example(active_book_id="Book: 1/2?", input_file_path="/tmp/other.txt")
+    @example(active_book_id="", input_file_path="/tmp/My: Book!.txt")
+    @example(active_book_id="...", input_file_path="/tmp/My: Book!.txt")
+    @example(active_book_id="...", input_file_path="...")
+    def test_snapshot_book_id_always_matches_active_book_id_normalization(
+        self, active_book_id, input_file_path
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = {"active_book_id": active_book_id, "input_file_path": input_file_path}
+            (root / "state.json").write_text(json.dumps(state), encoding="utf-8")
+            (root / "annotated_script.json").write_bytes(b"[]")
+            snap = books.get_book_snapshot(root, include_voices=False)
+            self.assertEqual(get_active_book_id(state=state) or "active_book", snap["book_id"])
 
 
 if __name__ == "__main__":

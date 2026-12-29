@@ -30,7 +30,7 @@ from book_state_transaction import (
 from script_recovery_guard import RECOVERY_CAST_INVALIDATED, get_fenced_recovery_status
 from script_recovery_facts import get_saved_source_proof
 from file_access import get_task_failure_text
-from review_startup import get_path_free_text
+from review_startup import get_path_free_text, get_safe_load_error
 from functools import partial
 from concurrent.futures import Future
 from pathlib import Path
@@ -411,7 +411,7 @@ async def book_preflight(background_tasks: BackgroundTasks,
     try:
         return await asyncio.to_thread(start_book_preflight, background_tasks, request)
     except (OSError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=get_safe_load_error(exc)) from exc
 
 
 @router.get("/api/generate_script/preflight/{job_id}")
@@ -780,7 +780,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
             settings = get_script_sizing_settings(config)
             capacity = get_three_pass_admission_context(config, settings)
     except (OSError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=get_safe_load_error(exc)) from exc
     if request is not None and getattr(request, "literal_source_preserving", False):
         options["literal_source_preserving"] = True
     if not require_recovery:
@@ -795,11 +795,9 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
         def check_sizing(plan_settings):
             try:
                 return three_pass_refusal([job], config=config, settings=plan_settings, admission=capacity)
-            except OSError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            except ValueError as exc:
+            except (OSError, ValueError) as exc:
                 _validate_saved_script_prompts_for_format_error(config, exc)
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+                raise HTTPException(status_code=400, detail=get_safe_load_error(exc)) from exc
 
         # Size a resumed run only after obtaining its saved plan: Auto can
         # require a model under one issuing policy and skip it under another,
@@ -904,7 +902,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                         "first_person_narrator": options["first_person_narrator"],
                         "strip_front_matter": options["strip_front_matter"], "recovery_proof": recovery_proof})
                 except (OSError, ValueError) as exc:
-                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+                    raise HTTPException(status_code=400, detail=get_safe_load_error(exc)) from exc
             if not require_recovery:
                 if resumes_checkpoint:
                     if recovery_proof is not None:
