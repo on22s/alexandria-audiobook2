@@ -697,7 +697,7 @@ def get_stale_preload_variables(server_environment, caller_environment):
                   and server_environment.get(name) != caller_environment.get(name))
 
 
-def _run_adapter_fixture_process(ready, environment, target_payload, args):
+def _run_adapter_fixture_process(ready, environment, target_payload, args, preload_peft: bool = True):
     stale = get_stale_preload_variables(os.environ, environment)
     if stale:
         # Names only: values can be tokens such as HF_TOKEN.
@@ -711,18 +711,19 @@ def _run_adapter_fixture_process(ready, environment, target_payload, args):
     tempfile.tempdir = None
     # Warm the actual structural-validator dependencies before starting the
     # transaction's existing hang deadline.
-    import peft
-    import safetensors
+    if preload_peft:
+        import peft
+        import safetensors
     target = pickle.loads(target_payload)
     ready.set()
     target(*args)
 
 
-def _start_adapter_fixture_child(context, payload, args, deadline, attempt):
+def _start_adapter_fixture_child(context, payload, args, deadline, attempt, preload_peft):
     """Start one child; return None when its forkserver read a stale environment."""
     ready = context.Event()
     process = context.Process(target=_run_adapter_fixture_process,
-                              args=(ready, dict(os.environ), payload, args))
+                              args=(ready, dict(os.environ), payload, args, preload_peft))
     process.start()
     while not ready.wait(min(0.1, max(0, deadline - time.monotonic()))):
         alive = process.is_alive()
@@ -739,7 +740,7 @@ def _start_adapter_fixture_child(context, payload, args, deadline, attempt):
     return process
 
 
-def start_adapter_fixture_process(target, *args, startup_timeout=HANG_SECONDS):
+def start_adapter_fixture_process(target, *args, startup_timeout=HANG_SECONDS, preload_peft: bool = True):
     """Start a real adapter worker process; bound imports separately from work.
 
     Full-suite discovery followed by a cold Windows spawn can spend over ten
@@ -749,20 +750,22 @@ def start_adapter_fixture_process(target, *args, startup_timeout=HANG_SECONDS):
     are failures, never skips or successful transaction evidence. The target
     must be a module-level function; it is imported in the child only after
     the caller's environment is applied. Arguments must be plain data or
-    synchronization objects from ensure_adapter_fixture_context(). See the
-    comment above _PRELOAD_ENVIRONMENT_PREFIXES for what a Linux child shares
-    with its forkserver.
+    synchronization objects from ensure_adapter_fixture_context().
+
+    Only rollback and recovery workers that never validate adapters can
+    skip the imports with preload_peft=False. Linux forkserver children
+    still inherit the server's preloaded modules.
     """
     import multiprocessing
     payload = pickle.dumps(target)
     context = ensure_adapter_fixture_context()
     deadline = time.monotonic() + startup_timeout
-    process = _start_adapter_fixture_child(context, payload, args, deadline, context.get_start_method())
+    process = _start_adapter_fixture_child(context, payload, args, deadline, context.get_start_method(), preload_peft)
     if process is None:
         if time.monotonic() >= deadline:
             raise AssertionError('Adapter fixture forkserver exhausted startup timeout before spawn fallback')
         process = _start_adapter_fixture_child(multiprocessing.get_context('spawn'), payload, args,
-                                               deadline, 'spawn fallback after forkserver exit 75')
+                                               deadline, 'spawn fallback after forkserver exit 75', preload_peft)
     return process
 
 

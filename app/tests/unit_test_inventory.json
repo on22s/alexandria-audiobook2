@@ -28279,6 +28279,12 @@
     , "tests.test_teacher_forcing_language.TeacherForcingLanguageTests.test_typo_or_missing_language_map_fails_before_embedding_work"
     , "tests.test_teacher_forcing_language.TeacherForcingLanguageTests.test_zero_language_token_is_valid_conditioning"
   ]
+  , "test_test_support_adapter_spawn": [
+    "tests.test_test_support_adapter_spawn.AdapterSpawnTests.test_all_recovery_crashes_reach_their_exit_points_without_peft"
+    , "tests.test_test_support_adapter_spawn.AdapterSpawnTests.test_promotion_targets_import_without_http_stack"
+    , "tests.test_test_support_adapter_spawn.AdapterSpawnTests.test_spawn_fallback_keeps_the_opt_out"
+    , "tests.test_test_support_adapter_spawn.AdapterSpawnTests.test_spawn_preloads_both_dependencies_unless_disabled"
+  ]
   , "test_text_check_growth": [
     "tests.test_text_check_growth.ContextGrowthTests.test_a_device_named_after_a_run_of_spaces"
     , "tests.test_text_check_growth.ContextGrowthTests.test_a_last_sentence_of_one_letter_is_found"
