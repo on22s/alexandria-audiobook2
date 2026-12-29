@@ -3,6 +3,7 @@ and explicit UTF-8 text I/O in locale-sensitive test modules (#4149).
 """
 
 import ast
+import hashlib
 import math
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ from tests.test_qwen_readalong_workflow import (
     _matches_gha_paths,
     _matches_single_pattern,
 )
+from tests.test_support import get_isolated_git_environment
 from tests.test_workflow_permissions import load_workflow_yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -191,6 +193,81 @@ def _get_unencoded_text_io_calls(path: Path) -> list[tuple[int, str]]:
             continue
         missing.append((node.lineno, f"{func.attr}(non-utf8)"))
     return sorted(missing)
+
+
+class TestEnvironmentImageTests(unittest.TestCase):
+    def setUp(self):
+        workflow = _load_workflow("test-env-image.yml")
+        job = workflow["jobs"]["publish-test-env"]
+        step = next(step for step in job["steps"] if step.get("id") == "envkey")
+        self.env = job["env"]
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.stage = self.root / "aa2-test-env-ctx"
+        output = self.root / "output"
+        environment = get_isolated_git_environment({
+            **self.env, "RUNNER_TEMP": folder.name, "GITHUB_OUTPUT": str(output),
+        })
+        subprocess.run(["bash", "-s"], input=step["run"], cwd=ROOT, env=environment,
+                       capture_output=True, text=True, encoding="utf-8", timeout=30, check=True)
+        self.output = output.read_text(encoding="utf-8").strip()
+        self.dockerfile = (self.stage / "Dockerfile").read_text(encoding="utf-8")
+
+    def test_recipe_hash_and_context_include_both_preparation_inputs(self):
+        self.assertEqual("6", self.env["ENV_RECIPE"])
+        digest = hashlib.sha256(f"image={self.env['BASE_IMAGE']} recipe=6 torch=2.14.1+cpu\n".encode())
+        requirements = ["app/requirements.txt", "app/requirements-test.txt"]
+        requirements.extend(sorted(name for name in _get_tracked_files()
+                                   if re.fullmatch(r"app/(constraints[^/]*|requirements-test-gradio)\.txt", name)))
+        helpers = ["tools/prepare_librosa_cache.py", "app/subprocess_ownership.py"]
+        for name in requirements + helpers:
+            digest.update(f"== {name}\n".encode())
+            content = subprocess.check_output(["git", "show", f"HEAD:{name}"], cwd=ROOT,
+                                              env=get_isolated_git_environment(), timeout=15)
+            digest.update(content)
+            if name in helpers:
+                self.assertEqual(content, (self.stage / Path(name).name).read_bytes())
+        self.assertEqual(f"env_key={digest.hexdigest()[:16]}", self.output)
+
+    def test_build_warms_one_portable_template_without_a_shared_runtime_cache(self):
+        docker = self.dockerfile.replace("\\\n", " ")
+        self.assertNotRegex(docker, r"(?m)^ENV .*?\bNUMBA_CACHE_DIR\b")
+        command = "/opt/aa2env/bin/python /tmp/prepare_librosa_cache.py"
+        self.assertEqual(1, docker.count(command))
+        run = next(line for line in docker.splitlines() if line.startswith("RUN ") and command in line)
+        self.assertGreater(docker.index(run), docker.rindex("pip install"))
+        before = docker[:docker.index(run)].splitlines()
+        self.assertIn("ENV NUMBA_CPU_NAME=generic", before)
+        self.assertIn("ENV AA2_NUMBA_CACHE_TEMPLATE=/opt/aa2env/numba-cache", before)
+        for name in ("prepare_librosa_cache.py", "subprocess_ownership.py"):
+            self.assertIn(f"--mount=type=bind,source={name},target=/tmp/{name}", run)
+        self.assertIn('NUMBA_CACHE_DIR="$AA2_NUMBA_CACHE_TEMPLATE" ' + command, run)
+        self.assertIn('SHELL ["/bin/bash", "-o", "pipefail", "-c"]', docker)
+        # The installer reports failure in its output and still exits zero.
+        script = run[run.index("mkdir "):].replace(command, "prepare")
+        for case in ("existing", "warning", "nonzero", "no-index", "no-code", "success"):
+            with self.subTest(case=case):
+                cache = self.root / case
+                if case == "existing":
+                    cache.mkdir()
+                probe = """
+prepare() {
+    if [ "$CASE" != no-index ]; then touch "$NUMBA_CACHE_DIR/pitch.nbi"; fi
+    if [ "$CASE" != no-code ]; then touch "$NUMBA_CACHE_DIR/pitch.1.nbc"; fi
+    if [ "$CASE" = warning ]; then echo 'The install continues.'; return 0; fi
+    echo 'librosa is ready.'
+    [ "$CASE" != nonzero ]
+}
+"""
+                done = subprocess.run(["bash", "-o", "pipefail", "-s"], input=probe + script,
+                                      env=dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=str(cache), CASE=case),
+                                      text=True, capture_output=True, timeout=15)
+                self.assertEqual(case == "success", done.returncode == 0, done.stderr)
+                if case == "success":
+                    for path in [cache, *cache.iterdir()]:
+                        self.addCleanup(path.chmod, 0o700)
+                        self.assertFalse(path.stat().st_mode & 0o222)
 
 
 class CiWorkflowHygieneTests(unittest.TestCase):

@@ -206,6 +206,85 @@ class LocalAggregationTests(unittest.TestCase):
             self.assertFalse(result['counts_complete'])
 
 
+class NumbaWorkerTests(unittest.TestCase):
+    def setUp(self):
+        self.local = importlib.import_module('local_unit_shards')
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.template = self.root / 'image template'
+        self.index = Path('librosa_123/core/pitch.nbi')
+        self.code = self.index.with_suffix('.1.nbc')
+        (self.template / self.index).parent.mkdir(parents=True)
+        (self.template / self.index).write_bytes(b'index')
+        (self.template / self.code).write_bytes(b'code')
+
+    def worker(self, name, template):
+        directory = self.root / name
+        temporary = directory / 'temp'
+        temporary.mkdir(parents=True)
+        with patch.dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=template, NUMBA_CACHE_DIR='shared'):
+            env = self.local.prepare_worker_environment(APP, directory, 'common', str(temporary))
+            self.assertEqual('shared', os.environ['NUMBA_CACHE_DIR'])
+        cache = Path(env['NUMBA_CACHE_DIR'])
+        self.assertEqual(temporary / 'numba', cache)
+        return cache
+
+    def test_workers_can_update_private_copies_of_a_read_only_template(self):
+        for path in [*self.template.rglob('*'), self.template]:
+            path.chmod(0o555 if path.is_dir() else 0o444)
+            self.addCleanup(path.chmod, 0o700)
+        first, second = (self.worker(name, str(self.template)) for name in ('a', 'b'))
+        for cache in (first, second):
+            for path in [cache, cache / self.index.parent, cache / self.index, cache / self.code]:
+                self.assertTrue(path.stat().st_mode & 0o200, str(path))
+            self.assertEqual(b'index', (cache / self.index).read_bytes())
+            self.assertEqual(b'code', (cache / self.code).read_bytes())
+        (first / self.index).write_bytes(b'changed')
+        (first / self.code).write_bytes(b'changed')
+        (first / 'extra').touch()
+        for cache in (self.template, second):
+            self.assertEqual(b'index', (cache / self.index).read_bytes())
+            self.assertEqual(b'code', (cache / self.code).read_bytes())
+            self.assertFalse((cache / 'extra').exists())
+        self.assertFalse((self.template / self.index).stat().st_mode & 0o200)
+
+    def test_without_a_template_workers_keep_their_private_cold_cache(self):
+        for name, template in [('empty', ''), ('missing', str(self.root / 'absent')),
+                               ('file', str(self.template / self.index))]:
+            with self.subTest(name=name):
+                cache = self.worker(name, template)
+                self.assertFalse(cache.exists())
+
+    def test_direct_unittest_process_seeds_its_cache_and_respects_an_inherited_one(self):
+        # The HF module runner launches unittest directly, outside prepare_worker_environment.
+        env = dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=str(self.template))
+        env.pop('NUMBA_CACHE_DIR', None)
+        command = [sys.executable, '-c',
+                   "import os, tests; from pathlib import Path; "
+                   "cache = Path(os.environ['NUMBA_CACHE_DIR']); "
+                   "print(cache); print((cache / 'librosa_123/core/pitch.nbi').read_text(encoding='ascii'))"]
+
+        def run():
+            return subprocess.check_output(command, cwd=APP, env=env, text=True, timeout=30).splitlines()
+
+        first, second = run(), run()
+        self.assertNotEqual(first[0], second[0])
+        for folder, content in (first, second):
+            self.assertEqual('index', content)
+            self.assertFalse(Path(folder).exists())
+        inherited = self.worker('parent', str(self.template))
+        (inherited / self.index).write_bytes(b'parent')
+        env['NUMBA_CACHE_DIR'] = str(inherited)
+        self.assertEqual([str(inherited), 'parent'], run())
+        env.pop('AA2_NUMBA_CACHE_TEMPLATE')
+        env.pop('NUMBA_CACHE_DIR')
+        output = subprocess.check_output(
+            [sys.executable, '-c', "import os, tests; print('NUMBA_CACHE_DIR' in os.environ)"],
+            cwd=APP, env=env, text=True, timeout=30)
+        self.assertEqual('False', output.strip())
+
+
 class RegisteredWindowsSkipTests(unittest.TestCase):
     """A native Windows shard passes on skips only when the registry names them.
 
