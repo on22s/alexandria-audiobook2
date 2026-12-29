@@ -1688,6 +1688,131 @@ class ParserOutputLimitTests(unittest.TestCase):
             self.assertEqual(svg, archive.read("OEBPS/s.svg"))
         self.assertTrue(er._svg_has_text(io.BytesIO(svg.replace(b"</svg>", b"<text>Label</text></svg>"))))
 
+    def test_large_non_ascii_svg_spine_page_exports_across_chunk_boundary(self):
+        first = er.EPUB_XML_DECL_MAX_BYTES + 3
+        for label, value in (
+            ("cyrillic", "П" * 40),
+            ("cjk", "界" * 26),
+            ("emoji", "🎶" * 20),
+        ):
+            styles = f'<!ENTITY st0 "{value}">'
+            paths = "".join(
+                f'<path style="&st0;" d="M1{i:04d},2c3.2,1.1,4.5,6.6,1.2,9.9z"/>'
+                for i in range(1500))
+            svg = (
+                f'<?xml version="1.0" encoding="utf-8"?><!DOCTYPE svg [{styles}]>'
+                f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">{paths}</svg>'
+            ).encode("utf-8")
+            self.assertGreater(len(svg), first)
+            with self.subTest(script=label):
+                self.assertFalse(er._svg_has_text(io.BytesIO(svg), resource=f"OEBPS/{label}.svg"))
+        cyr_style = f'<!ENTITY st0 "{"П" * 40}">'
+        cyr_paths = "".join(
+            f'<path style="&st0;" d="M1{i:04d},2c3.2,1.1,4.5,6.6,1.2,9.9z"/>'
+            for i in range(1500))
+        cyr_xml = (
+            f'<?xml version="1.0" encoding="utf-16"?><!DOCTYPE svg [{cyr_style}]>'
+            f'<svg xmlns="http://www.w3.org/2000/svg">{cyr_paths}</svg>'
+        )
+        self.assertFalse(er._svg_has_text(io.BytesIO(cyr_xml.encode("utf-16")), resource="OEBPS/u16le.svg"))
+        self.assertFalse(
+            er._svg_has_text(io.BytesIO(b"\xfe\xff" + cyr_xml.encode("utf-16-be")), resource="OEBPS/u16be.svg"))
+        # Cut a two-byte UTF-8 character across the exact first-read boundary.
+        head = (
+            f'<?xml version="1.0" encoding="utf-8"?><!DOCTYPE svg [{cyr_style}]>'
+            '<svg xmlns="http://www.w3.org/2000/svg">'
+        ).encode("utf-8")
+        chunk1 = "".join(
+            f'<path style="&st0;" d="M1{i:04d},2c3.2,1.1,4.5,6.6,1.2,9.9z"/>'
+            for i in range(1100)).encode("utf-8")
+        pad = b"a" * (first - len(head) - len(chunk1) - len(b"<!--") - 1)
+        tail = "".join(
+            f'<path style="&st0;" d="M2{i:04d},2c3.2,1.1,4.5,6.6,1.2,9.9z"/>'
+            for i in range(300)).encode("utf-8")
+        split_svg = head + chunk1 + b"<!--" + pad + "П".encode("utf-8") + b"-->" + tail + b"</svg>"
+        self.assertEqual(split_svg[first - 1:first + 1], "П".encode("utf-8"))
+        epub = _make_epub(
+            extra_manifest='<item id="s" href="s.svg" media-type="image/svg+xml"/>',
+            extra_spine='<itemref idref="s"/>',
+            extra_entries=[("OEBPS/s.svg", split_svg, zipfile.ZIP_DEFLATED, 0)])
+        built = self._build(epub)
+        er.validate_epub_readaloud(built)
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            self.assertEqual(split_svg, archive.read("OEBPS/s.svg"))
+
+    def test_svg_late_doctype_attlist_entity_expansion_refused_across_chunks(self):
+        class _ExactSplit(io.BytesIO):
+            def __init__(self, data, cuts):
+                super().__init__(data)
+                self._cuts = list(cuts)
+
+            def read(self, size=-1):
+                if self._cuts:
+                    take = min(size, self._cuts.pop(0)) if size >= 0 else self._cuts.pop(0)
+                    return super().read(take)
+                return super().read(size)
+
+        first = er.EPUB_XML_DECL_MAX_BYTES + 3
+        lead = b"<!--" + b"a" * (first - 7) + b"-->"
+        ent = b'<!DOCTYPE svg [<!ENTITY x "' + b"A" * 4000 + b'">'
+        atts = b"".join(
+            f'<!ATTLIST g{i} a CDATA "{"&x;" * 16}">'.encode("ascii")
+            for i in range(4))
+        pad = b"<!--" + b"b" * (65536 - len(ent) - len(atts) + 100) + b"-->"
+        next_chunk_end = lead + ent + atts + pad + b"]><svg/>"
+        with self.assertRaisesRegex(er.UnsafeXmlEntityError, "ATTLIST"):
+            er._svg_has_text(io.BytesIO(next_chunk_end), resource="OEBPS/late_att.svg")
+        epub = _make_epub(
+            extra_manifest='<item id="s" href="s.svg" media-type="image/svg+xml"/>',
+            extra_spine='<itemref idref="s"/>',
+            extra_entries=[("OEBPS/s.svg", next_chunk_end, zipfile.ZIP_DEFLATED, 0)])
+        with self.assertRaisesRegex(er.UnsafeXmlEntityError, "ATTLIST"):
+            self._build(epub)
+
+        for case, dtd_a, dtd_b in (
+            ("split_attlist", ent + b"<!ATT", b'LIST g a CDATA "&x;">]><svg/>'),
+            ("split_ref", ent + b'<!ATTLIST g a CDATA "&', b'x;">]><svg/>'),
+            ("split_comment_close", ent + b"<!-- note --", b'><!ATTLIST g a CDATA "&x;">]><svg/>'),
+        ):
+            with self.subTest(case=case), self.assertRaisesRegex(er.UnsafeXmlEntityError, "ATTLIST"):
+                er._svg_has_text(_ExactSplit(lead + dtd_a + dtd_b, [len(lead), len(dtd_a)]))
+
+        u16_pre = ("<!--" + "a" * 35000 + "--><!DOCTYPE svg [").encode("utf-16")
+        u16_post = ('<!ENTITY x "' + "A" * 4000 + '"><!ATTLIST g a CDATA "' + "&x;" * 20 + '">]><svg/>').encode("utf-16-le")
+        with self.assertRaisesRegex(er.UnsafeXmlEntityError, "ATTLIST"):
+            er._svg_has_text(_ExactSplit(u16_pre + u16_post, [first, len(u16_pre) - first - 1]))
+
+        harmless_cdata = lead + b'<!DOCTYPE svg [<!ENTITY x "' + b"A" * 100 + b'">]><svg><![CDATA[<!ATTLIST g a CDATA "&x;">]]></svg>'
+        harmless_comment = lead + b'<!DOCTYPE svg [<!ENTITY x "' + b"A" * 100 + b'"><!-- <!ATTLIST g a CDATA "&x;"> -->]><svg><g d="&x;"/></svg>'
+        self.assertFalse(er._svg_has_text(io.BytesIO(harmless_cdata)))
+        self.assertFalse(er._svg_has_text(io.BytesIO(harmless_comment)))
+
+    def test_attlist_reference_scan_keeps_memory_bounded_and_spans_its_slices(self):
+        size = 4 * 1024 * 1024
+        names = "".join(f"&n{i:06x};" for i in range(size // 9))
+        lead = "<!--" + "a" * er.EPUB_XML_DECL_MAX_BYTES + "-->"
+        # An external DTD makes Expat skip the undeclared names instead of failing.
+        svg = f'{lead}<!DOCTYPE svg SYSTEM "x.dtd" [<!ATTLIST g a CDATA "{names}">]><svg/>'.encode()
+        page = self._page('<!DOCTYPE html [<!ENTITY x "abc">]>', "<p>🎶" + "a" * size + "</p>").encode()
+        for case, scan, limit in (
+            ("distinct names", lambda: er._svg_has_text(io.BytesIO(svg)), 40),
+            ("one wide character", lambda: norn_epub_xml_safety._get_attlist_entity_refs(
+                page, page.index(b"[") + 1), 1),
+        ):
+            with self.subTest(case=case):
+                tracemalloc.start()
+                try:
+                    self.assertFalse(scan())
+                    self.assertLess(tracemalloc.get_traced_memory()[1], limit * 1024 * 1024)
+                finally:
+                    tracemalloc.stop()
+        # The reference sits across the end of the scan's first slice.
+        for shift in range(5):
+            filler = "c" * (er.EPUB_XML_DECL_MAX_BYTES - len('<!----><!ATTLIST p a CDATA "') - shift)
+            dtd = f'<!--{filler}--><!ATTLIST p a CDATA "&я;">]>'.encode()
+            with self.subTest(shift=shift):
+                self.assertEqual({"я".encode()}, norn_epub_xml_safety._get_attlist_entity_refs(dtd, 0))
+
     def test_mislabelled_utf8_chapter_preserves_non_ascii_text_and_literal_reference(self):
         raw = (
             '<?xml version="1.0" encoding="utf-16"?>'
