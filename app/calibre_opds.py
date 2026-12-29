@@ -31,6 +31,8 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import requests
 
+from xml_namespace_limits import check_xml_names
+
 EPUB_MIME = "application/epub+zip"
 _ACQ_RELS = {"http://opds-spec.org/acquisition", "acquisition"}
 _DRM_MARKERS = ("drm", "protected", "adobe.adept", "obfuscated-swdrm",
@@ -690,11 +692,13 @@ class _FeedTreeBuilder(ET.TreeBuilder):
 def parse_feed(data, feed_url):
     if not isinstance(data, (bytes, bytearray)):
         raise OpdsError("feed payload must be bytes")
-    if b"<!DOCTYPE" in bytes(data).upper():
+    raw = bytes(data)
+    if b"<!DOCTYPE" in raw.upper():
         raise OpdsError("DOCTYPE is not allowed in OPDS feeds (entity-expansion defence)")
     try:
-        # feed cap + DOCTYPE rejected.
-        root = ET.fromstring(bytes(data), parser=ET.XMLParser(target=_FeedTreeBuilder()))  # nosec B314
+        check_xml_names(raw)
+        # The feed reader caps bytes. Both passes reject DTDs.
+        root = ET.fromstring(raw, parser=ET.XMLParser(target=_FeedTreeBuilder()))  # nosec B314
     except (ET.ParseError, ValueError) as exc:
         raise OpdsError(f"invalid OPDS XML: {exc}") from exc
     if _local(root.tag) != "feed":
