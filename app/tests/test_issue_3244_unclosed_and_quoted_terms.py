@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import re
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace
@@ -345,6 +346,72 @@ class SpeechCloserTests(unittest.TestCase):
         self.check((0, 3), ['He " said'], '"')
         self.check((0, 15), ['I read "Hamlet " twice," he said.'], '"')
 
+    def test_directional_openers_and_paragraph_initial_right_curly_never_close(self):
+        self.check(None, ["Il a lu l'« autre » hier.\n\nLa pluie tomba."], "«")
+        self.check((0, 27), ["Il dit —« Bonjour ».\n\nNon, » dit-il."], "«")
+        self.check(None, ["--«¡Qué sorpresa!--\n\nLa lluvia cayó."], "«")
+        self.check(None, ["他驚訝道：「\n這件事完了」\n\n雨下了。"], "「")
+        self.check(None, ["説明「、」がある\n\n雨だった。"], "「")
+        self.check(None, ["He said—“‘No’”.\n\nRain fell."], "“")
+        self.check(None, ["The wind rose.\n\n”Who is there?” Tom asked."], "“")
+        self.check(None, ["I read “Hamlet twice.", "It stopped,” he said.” Rain fell."], "“")
+        # Inside open speech, a digit-preceded quote without a later closer ends the speech (`inside_speech=True`).
+        self.check((0, 16), ['I reached page 6" he said.'], '"')
+
+    def test_what_stands_behind_a_curly_opener_shows_a_misprint(self):
+        self.check((0, 13), ["But I was so—“ he said."])
+        self.check((0, 9), ["It rained“."])
+        self.check((0, 17), ["»—Then it rained.» he said."], '"')
+        # A quotation or a reply follows, so the mark opens one.
+        for text in ("She said—“ ‘No.’ Rain fell.", "She said, “...no and left.", "She said:“...no and left.", "(“ Go) he said."):
+            self.check(None, [text])
+        self.check(None, ["»—Then it rained."], '"')  # a paragraph that a mark starts goes on with a speech
+
+    def test_many_unclosed_openers_in_one_chunk_stay_linear(self):
+        original = roxy_system_quotes._analyze_chunk_quotes
+        for lost in ("“Wait {0}, she called.\n\nNarration {0}.", "He said “wait {0}.\n\nNarration {0}."):
+            chunk = "\n\n".join(lost.format(i) for i in range(120))
+            reads = []
+
+            def count(text, *args, reads=reads):
+                reads.append(len(text))
+                return original(text, *args)
+
+            with self.subTest(lost=lost), patch.object(roxy_system_quotes, "_analyze_chunk_quotes", count):
+                rows = get_rows([chunk], "quotes")[0]
+                self.assertLess(sum(reads), 6 * len(chunk))
+                self.assertEqual([(N, f"Narration {i}.") for i in range(120)],
+                                 [(kind, part) for kind, text in rows for part in re.findall(r"Narration \d+\.", text)])
+        # A closed carried speech followed by a new unclosed opener in the same chunk must still cut narration.
+        rows = get_rows(["“First speech", "ends here.” He paused. “Second speech\n\nRain fell."], "quotes")
+        self.assertEqual((N, "Rain fell."), rows[1][-1])
+        self.assertEqual("unclosed_quote", get_decisions(["“Wait, she called.\n\nRain fell."], "quotes")[0][2])
+
+    def test_the_rows_of_a_part_say_whether_its_speech_is_still_open(self):
+        # `“she left”` alone would close the German speech. In its whole part it is a quoted term.
+        chunks = ["Rain fell.\n\n„Wait!\n\n„She left!", "He slept?\n\n„He slept?“ she said.\n\nRain fell… „Go.“ he said. "
+                  "It was late.\n\n„Rain fell!\n\nI know —“the gate swung” too.\n\nWe go home!“\n\n„She left.\n\n"
+                  "Nobody came “she left” too.", "The gate swung.“"]
+        self.assertEqual([(S, "The gate swung.")], get_rows(chunks, "quotes")[2])
+
+    def test_the_closer_of_one_speech_never_stands_for_the_next(self):
+        # The next speech opens before, at or behind the mark that the last search found, with no narration between them.
+        for chunks, narration in (
+                (['"It was late,\n\nhe knew”".\n\nRain fell.'], "Rain fell."),
+                (["It was late.“\n\nRain fell.", "Nobody came.“\n\nThe gate swung."], "The gate swung."),
+                (['"It was late,\n\nRain fell. "Nobody came."\n\nThe gate swung.\n\n"He left'], "The gate swung.")):
+            with self.subTest(chunks=chunks):
+                self.assertEqual(N, get_role(get_rows(chunks, "quotes")[-1], narration))
+
+    def test_a_quotation_that_can_stand_inside_the_speech_ends_nothing(self):
+        # On labelled novels, an end here lost more speech than it saved narration. Auto and Lexical ask the model.
+        letter = "“I expect an answer.\n\n“It is late.\n\nYours faithfully,\n“JOHN HALL.”\n\nHe folded it."
+        rows = get_rows([letter], "quotes")[0]
+        self.assertEqual((S, "Yours faithfully, JOHN HALL."), (rows[-2][0], " ".join(rows[-2][1].split())))
+        self.assertEqual((N, "He folded it."), rows[-1])
+        for mode in ("auto", "lexical"):
+            self.assertIsNone(get_rows([letter], mode)[0])
+
 
 class QuotedTermTests(unittest.TestCase):
     """(b) A quoted word or phrase inside narration."""
@@ -617,6 +684,74 @@ class QuotedTermTests(unittest.TestCase):
                                                       replace(get_params("lexical"), **controls))
                 self.assertFalse(report["passed"])
 
+    def test_lexical_asks_when_a_quoted_term_precedes_a_stray_closer(self):
+        cases = (
+            ["He had heard the word “tomorrow” so often.\n\nHe was tired.” “Go,” she said."],
+            ["Each page repeated “DRAFT” in red.\n\nHe was tired.” “Go,” she said."],
+            ["She was no “hero” to them.\n\nHe was tired.” “Go,” she said."],
+            ["“I walked on.", "“No” was the answer.\n\nIt was late,” he said."],
+        )
+        for chunks in cases:
+            with self.subTest(chunks=chunks):
+                self.assertIsNone(get_rows(chunks, "lexical")[-1])
+
+    def test_a_stray_closer_changes_nothing_else_that_lexical_settles(self):
+        # Only the model can tell the label of a speech, or a title in dash dialogue.
+        for text in ("He was tired.”\n\nAnne “Wait!” she said.\n\n‘Go,’ he said.",
+                     "‘Go,’ he said.\n\n”— Relisez «Le Cid», dit-il."):
+            with self.subTest(text=text):
+                self.assertIsNotNone(roxy_system_quotes.get_lexical_question(text, get_analyses([text], "lexical")[0]))
+        # Without the stray mark lexical asks nothing about a single-quoted term or the quote marks of an HTML tag.
+        for chunk, angle in (("He was tired.” Rain fell.\n\nThe ‘hero’ left.", "narration"),
+                             ('He was tired.” Rain fell.\n\n<p class="note">\nThe gate swung.\n</p>', "system")):
+            for text in (chunk, chunk.replace("”", "")):
+                analysis = next(pq.iter_chunk_quote_analyses([text], auto_quote_roles=False, bracket_roles={"angle": angle}))
+                with self.subTest(text=text):
+                    self.assertIsNone(roxy_system_quotes.get_lexical_question(text, analysis))
+
+    def test_lexical_live_and_recovery_gates_agree_on_single_quoted_chunks(self):
+        params = get_params("lexical")
+        cases = (
+            ("‘Go now,’ she said.", make_rows((S, "Go now, she said."))),
+            ("‘Go now,’ she said.", make_rows((S, "‘Go now,’"), (N, "she said."))),
+            ("‘…’ he said.", make_rows((N, "‘…’ he said."))),
+            ("She whispered ‘tomorrow’ softly.", make_rows((N, "She whispered ‘tomorrow’ softly."))),
+        )
+        for chunk, rows in cases:
+            analysis = get_analyses([chunk], "lexical")[0]
+            q_params, q_analysis = sylphiette_segment_step.get_question_params(chunk, params, analysis)
+            with self.subTest(chunk=chunk, rows=rows):
+                self.assertIs(params, q_params)  # the prompt from before #3244
+                self.assertEqual(
+                    sylphiette_segment_step.validate_segment_for_params(chunk, rows, q_params, quote_analysis=q_analysis)["passed"],
+                    pq.get_segment_chunk_quality(chunk, rows, analysis, params)["passed"])
+
+    def test_lexical_unasked_marks_split_uses_asked_prompt_budget(self):
+        chunk = "\n\n".join([self.LONG, (self.FILLER * 28).strip(), "“Wait here,” Mara said."])
+        params = get_params("lexical", max_tokens=2048, hard_max_tokens=2048, context_length=8192, max_input_tokens=1685)
+        settings = dict(chunk_size=len(chunk) + 100, max_tokens=2048, hard_max_tokens=2048, segmentation="lexical",
+                        segment_output_ratio=1.5, attribute_batch_size=25, pass1_format="ordinary", max_input_tokens=1685)
+        report = tp.build_three_pass_request_preflight(chunk, settings, 8192, 1, params=params)
+        self.assertEqual([], [req for req in report["requests"] if req["stage"] == "segment"])
+        # When the chunk fits, preflight uses the Auto-role system prompt and lexical returns a string reason.
+        fit_settings = dict(chunk_size=4000, max_tokens=2048, hard_max_tokens=2048, segmentation="lexical",
+                            segment_output_ratio=1.5, attribute_batch_size=25, pass1_format="ordinary")
+        fit_params = get_params("lexical", max_tokens=2048, hard_max_tokens=2048, context_length=8192)
+        term_report = tp.build_three_pass_request_preflight("She was no “hero” to them.", fit_settings, 8192, 1, params=fit_params)
+        plain_report = tp.build_three_pass_request_preflight("The road was empty all day.", fit_settings, 8192, 1, params=fit_params)
+        term_tokens = [req["prompt_tokens"] for req in term_report["requests"] if req["stage"] == "segment"][0]
+        plain_tokens = [req["prompt_tokens"] for req in plain_report["requests"] if req["stage"] == "segment"][0]
+        self.assertGreater(term_tokens, plain_tokens + 50)
+        self.assertEqual("auto_quote_role_undecided", get_decisions(["She was no “hero” to them."], "lexical")[0][2])
+        # Compact Pass 1 preserves a passed multi-chunk carried quote_analysis.
+        carried_chunks = ["“First paragraph of speech", "Second paragraph still spoken.”\n\nShe was no “hero” to them."]
+        carried_analyses = get_analyses(carried_chunks, "lexical")
+        with contextlib.redirect_stdout(io.StringIO()):
+            compact_rows = compact_pass1.segment_chunk_compact(
+                get_client([{"n": 1, "type": S}, {"n": 2, "type": N}]), "stub",
+                carried_chunks[1], get_params("lexical"), quote_analysis=carried_analyses[1])
+        self.assertTrue(compact_rows and compact_rows[0]["type"] == S)
+
 
 class ResumeTests(unittest.TestCase):
     """A book that stopped half way before #3244 goes on with its rows, and changed rows are still refused."""
@@ -695,6 +830,28 @@ class ResumeTests(unittest.TestCase):
                 self.assertTrue(is_resumed(chunks, "lexical", rows, ["quote_presegmented", "clean"], counts))
                 self.assertFalse(is_resumed(chunks, "lexical", rows, ["clean", "clean"], counts))
 
+    def test_a_book_that_saved_no_labels_resumes_again_after_new_chunks(self):
+        # The first resume labels its old chunks "resumed" and saves that with the next chunk (#3645).
+        chunks, rows = [self.TERM[0]] * 2, [*self.OLD_TERM[:5], *self.NEW_TERM[:3]]
+        for counts in ([5, 3], None):
+            with self.subTest(counts=counts):
+                self.assertTrue(is_resumed(chunks, "lexical", rows, ["resumed", "clean"], counts))
+                self.assertFalse(is_resumed(chunks, "lexical", [(N, rows[0][1]), (S, "DRAFT in red."), *rows[3:]],
+                                            ["resumed", "clean"], counts and [4, 3]))
+                # A chunk that lexical never asked about keeps its label.
+                self.assertTrue(is_resumed([*self.TERM, self.TERM[0]], "lexical", [*self.OLD_TERM, *self.NEW_TERM[:3]],
+                                           ["resumed", "resumed", "clean"], counts and [5, 1, 3]))
+
+    def test_old_rows_need_a_label_for_every_asked_chunk(self):
+        chunks, rows = [self.TERM[0]] * 2, [*self.OLD_TERM[:5]] * 2
+        self.assertTrue(is_resumed(chunks, "lexical", rows, ["quote_presegmented"] * 2, [5, 5]))
+        # Only an absent key means that a run saved no labels. A saved null is damage (`is_missing_resolutions`).
+        for labels in (["quote_presegmented"], ["quote_presegmented", None], ["quote_presegmented", ["clean"]], "xy", 2, None):
+            with self.subTest(labels=labels):
+                self.assertFalse(pq.is_completed_prefix_matching(
+                    make_rows(*rows), chunks, 2, auto_quote_roles=False, segment_controls=get_params("lexical"),
+                    quote_resolutions=[None, None], resolutions=labels, segment_chunk_counts=[5, 5]))
+
     def test_lexical_refuses_changed_roles(self):
         old, new = (["quote_presegmented", "clean"], [5, 1]), (["clean", "clean"], [3, 1])
         for rows, (labels, counts) in (
@@ -704,6 +861,46 @@ class ResumeTests(unittest.TestCase):
                 ([self.NEW_TERM[0], self.NEW_TERM[1], (S, "Mara said."), self.NEW_TERM[3]], new)):
             with self.subTest(rows=rows):
                 self.assertFalse(is_resumed(self.TERM, "lexical", rows, labels, counts))
+
+    def test_the_learned_reasoning_never_decides_that_a_chunk_is_too_long(self):
+        # A run counts it as it goes. A resume starts without it and would refuse rows that depend on it.
+        chunk = "\n\n".join([QuotedTermTests.LONG, (QuotedTermTests.FILLER * 12).strip(), "“Wait here,” Mara said."])
+        for allowance in (0, 6000):
+            params, labels = get_params("lexical", max_tokens=2048, hard_max_tokens=4096, context_length=8192,
+                                        reasoning_allowance=allowance), []
+            with self.subTest(allowance=allowance), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual([], tp.segment_chunk_adaptively(get_client("no answer"), "stub", chunk, params, resolution_sink=labels))
+                self.assertEqual(["fail"], labels)
+
+    def test_lexical_overflow_fallback_resumes_multi_chunk_and_refuses_tampered_labels(self):
+        c0 = self.TERM[0]
+        c1 = "\n\n".join([
+            'Each page repeated "DRAFT" in red.',
+            (QuotedTermTests.FILLER * 80).strip(),
+            "“Wait here,” Mara said.",
+        ])
+        params = get_params("lexical", max_tokens=1024, hard_max_tokens=1024, context_length=4096)
+        rows0 = make_rows(*self.NEW_TERM[:3])
+        labels1 = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            rows1 = tp.segment_chunk_adaptively(get_client("no answer"), "stub", c1, params, resolution_sink=labels1)
+            expected = tp.get_step1_quote_resolutions([c0, c1], params)
+        self.assertEqual(["quote_continuation_fallback"], labels1)
+        for counts in ([len(rows0), len(rows1)], None):
+            with self.subTest(counts=counts):
+                self.assertTrue(pq.is_completed_prefix_matching(
+                    rows0 + rows1, [c0, c1], 2, auto_quote_roles=False, segment_controls=params,
+                    quote_resolutions=expected, resolutions=["clean", "quote_continuation_fallback"],
+                    segment_chunk_counts=counts))
+                self.assertFalse(pq.is_completed_prefix_matching(
+                    rows0 + rows1, [c0, c1], 2, auto_quote_roles=False, segment_controls=params,
+                    quote_resolutions=expected, resolutions=["clean", "clean"], segment_chunk_counts=counts))
+        # Exact fast path must refuse tampered non-prior labels on pre-#3244 splits that voice "DRAFT".
+        old0 = self.OLD_TERM[:5]
+        for bad_label in ("clean", "fail", "compact", "adaptive_split", "quote_continuation_fallback"):
+            with self.subTest(bad_label=bad_label):
+                self.assertFalse(is_resumed([c0], "lexical", old0, [bad_label], [len(old0)]))
+                self.assertFalse(is_resumed([c0, c0], "lexical", [*old0, *old0], [bad_label, bad_label], [len(old0), len(old0)]))
 
 
 WORDS = st.sampled_from(("the gate swung", "rain fell", "he walked on", "nobody came", "it was late"))

@@ -1491,6 +1491,24 @@ def _are_asked_chunks_settled(prior, labels):
     return all(label is not None for before, label in zip(prior, labels or (), strict=False) if before)
 
 
+def _get_overflow_split(chunk, analysis, controls):
+    """-> the split that a run with these saved `controls` falls back on for a chunk too long for one request, or []."""
+    from sylphiette_segment_step import LLMGenParams, _get_unasked_marks_split
+    saved = controls if isinstance(controls, dict) else vars(controls)
+    return _get_unasked_marks_split(chunk, analysis, LLMGenParams(
+        **{name: saved[name] for name in LLMGenParams.__dataclass_fields__ if name in saved}))
+
+
+def _is_marks_split_claimed(prior, resolutions):
+    """Do the labels of a save say that the marks settled each chunk that has a `prior` reading?
+
+    A lexical run asks the model about these chunks now, so rows that voice a quoted term need such a label.
+    """
+    return isinstance(resolutions, list) and all(
+        before is None or isinstance(saved, str) and saved in STEP1_QUOTE_MARK_RESOLUTIONS
+        for before, saved in itertools.zip_longest(prior, resolutions[:len(prior)]))
+
+
 def _get_prior_resolutions(chunks, prior, controls, *, auto_quote_roles, model_system):
     """-> per chunk the label that the quote marks gave it under its `prior` reading, or None."""
     if not any(prior):
@@ -1673,9 +1691,7 @@ def get_segment_chunk_quality(source_text, entries, quote_analysis, controls, *,
     segmentation = _get_control_value(controls, "segmentation", "auto")
     auto_quote_roles = _get_control_value(controls, "auto_quote_roles", False)
     if segmentation == "lexical":
-        # A chunk that no quote mark splits went to the model before #3244 too, and its pasted replies keep that gate.
-        if (quote_analysis["regions"] and _has_quote_controls(controls)
-                and (asked := get_lexical_question(source_text, quote_analysis))):
+        if _has_quote_controls(controls) and (asked := get_lexical_question(source_text, quote_analysis)):
             quote_analysis, auto_quote_roles = asked[0], True
         else:
             quote_analysis = classify_lexical_quote_regions(source_text, quote_analysis)
@@ -2031,6 +2047,10 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
         splits = [_get_marks_splits(chunk, plain, now) if once else []
                   for chunk, plain, now, once in zip(
                       admitted_chunks, plain_analyses, analyses, once_settled, strict=False)]
+    elif segmentation == "lexical":
+        splits = [[_get_plain_rows(rows)] if resolution == "quote_continuation_fallback"
+                  and (rows := _get_overflow_split(chunk, now, segment_controls)) else []
+                  for chunk, now, resolution in zip(admitted_chunks, analyses, resolutions, strict=False)]
     if not all(reading or split for reading, split in zip(readings, splits, strict=True)):
         return False
     # The run's own format decides this. A label alone cannot ask for it.
@@ -2244,14 +2264,19 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
                               for i, analysis in enumerate(itertools.islice(analyses, chunks_done)))
     check_llm_roles = expected is not None and _requires_llm_quote_roles(segment_controls)
     prior = ()
-    if expected is not None and segmentation in ("quotes", "lexical"):
+    if expected is not None and segmentation == "lexical":
         prior = _get_unasked_analyses(admitted_chunks, itertools.islice(iter_chunk_quote_analyses(
             admitted_chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style=""), chunks_done), segment_controls)
     decisions = [expected]
     if any(prior):
         labels = _get_prior_resolutions(
             admitted_chunks, prior, segment_controls, auto_quote_roles=auto_quote_roles, model_system=model_system)
-        decisions.append([label if before else value for before, label, value in zip(prior, labels, expected, strict=True)])
+        if isinstance(resolutions, list):
+            # Only a run from before #3244 saved no labels (#3645), and the marks settled these chunks in it.
+            resolutions = [label if label and saved == "resumed" else saved
+                           for label, saved in zip(labels, resolutions, strict=False)]
+        if _is_marks_split_claimed(prior, resolutions):
+            decisions.append([label if before else value for before, label, value in zip(prior, labels, expected, strict=True)])
     if not check_label:
         for labels in decisions:
             if not _are_asked_chunks_settled(prior, labels):

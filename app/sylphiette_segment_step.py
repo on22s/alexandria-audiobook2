@@ -1035,9 +1035,13 @@ def _get_unasked_marks_split(chunk, analysis, params):
 
     Earlier builds never asked about such a chunk, so its length was never a reason to refuse a book. The cuts still
     don't count it. The forecast sizes the chunk with these rows. The run first asks about its halves."""
-    is_lexical = get_question_params(chunk, params, analysis)[0] is not params
+    asked, reading = get_question_params(chunk, params, analysis)
+    is_lexical = asked is not params
+    if is_lexical:
+        # The run learns the size of the hidden reasoning as it goes. The forecast and a resume don't know it, so it can't decide here.
+        asked = replace(asked, reasoning_allowance=0)
     if (not (is_lexical or get_segment_auto_quote_policy(params) is True) or is_speech_end_doubtful(analysis)
-            or _does_segment_request_fit(chunk, analysis, params)):
+            or _does_segment_request_fit(chunk, reading, asked)):
         return []
     earlier = get_unasked_analysis(analysis) if is_lexical else get_earlier_quote_analysis(chunk, analysis)
     return quote_regions_decision(

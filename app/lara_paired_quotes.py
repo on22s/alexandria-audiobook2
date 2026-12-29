@@ -5,6 +5,7 @@ Part of the roxy_single_quote_spans split (#4403).
 
 import bisect
 import re
+from lazy_regex import lazy_compile
 from dialogue_spans import (
     BLANK_LINE as _BLANK_LINE,
     HORIZONTAL_SPACE as _HORIZONTAL_SPACE,
@@ -250,13 +251,18 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None,
         begin = stop
 
 
+# A closer that was printed as an opener (`“Go on,“ he said.`). A quotation behind the space makes it an opener (`—“ ‘No.’`).
+_OPENER_AS_CLOSER = lazy_compile(r"(?<=[^\s(\[{])[“»](?:\s*\Z|\s+[^\s“\"‘’']|[,;:!?)\]}—–-]|\.(?!\.))")
+
+
 def find_speech_closer(texts, opener, *, is_lead_in=False):
     """-> (text number, offset) of the mark that closes a speech, or None when it lost its closer (#3244).
 
     `texts` start at the first paragraph that the open speech runs into without a mark. An inner quotation closes in
     its own paragraph. A paragraph that opens with a quotation is the next turn: a speech that repeats its opener does so in
     every paragraph (`_paired_quote_intervals`), and this one did not. Such a speech, like one that no mark ends,
-    stops with the paragraph it was opened in. A mark that can open or close settles nothing, so it counts as the closer.
+    stops with the paragraph it was opened in, and so does one with an inner quotation that is open where a text ends.
+    A straight mark that can open or close settles nothing, so it counts as the closer.
     A closing mark of another kind also ends the speech (`“Go on," he said.`), unless its own opener stands before it.
     With `is_lead_in` that paragraph was only the start (`“Dear Ann,`), and the next quotation ends the speech.
 
@@ -276,11 +282,14 @@ def find_speech_closer(texts, opener, *, is_lead_in=False):
             if at < others_end and others and (others[-1], mark) in _DOUBLE_QUOTE_PAIRS:
                 others.pop()
                 continue
-            is_opener, is_closer = _is_straight_opener_shaped(text, at), _is_straight_closer_shaped(text, at)
+            if mark == "”" and is_paragraph_initial_opener(text, at):
+                mark = "“"
             if mark not in _SELF_PAIRED:
-                is_opener = mark in _PAIR_OPENERS and mark not in closers and (is_opener or not is_closer)
-            elif is_opener == is_closer:
-                return number, at
+                is_opener = mark in _PAIR_OPENERS and mark not in closers and not _OPENER_AS_CLOSER.match(text, at)
+            else:
+                is_opener = _is_straight_opener_shaped(text, at)
+                if is_opener == _is_straight_closer_shaped(text, at):
+                    return number, at
             if not is_opener:
                 level -= 1
                 if not level:
@@ -298,6 +307,8 @@ def find_speech_closer(texts, opener, *, is_lead_in=False):
             else:
                 others = [*others, mark] if at < others_end else [mark]
                 others_end = end
+        if level > 1:
+            return None
     return None
 
 

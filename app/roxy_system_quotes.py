@@ -19,6 +19,7 @@ from silent_word_characters import (
     remove_silent_word_characters_with_offsets,
 )
 from chunk_quality import is_segment_near_miss
+from source_normalization import iter_source_paragraph_ranges
 from bracket_roles import is_model_system_row
 from dialogue_spans import (
     BLANK_LINE as _BLANK_LINE,
@@ -326,7 +327,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     doubles = None  # the same for its double-quoted speeches
     prev_depth, prev_opener, prev_turns = 0, None, ()
     carry_cut_roles = False
-    unclosed = (initial_depth, initial_outer_opener), -1  # what `_get_unclosed_reading` carries
+    unclosed = (initial_depth, initial_outer_opener), (-1, 0)  # what `_get_unclosed_reading` carries
     for index, chunk in enumerate(chunks):
         before = chunks[index - 1] if index else previous_tail
         if depth and marks and marks[index] and _is_new_speech_first(chunk):
@@ -400,12 +401,14 @@ def get_unasked_analysis(analysis):
     return {key: value for key, value in analysis.items() if key != UNCLOSED_REGIONS_KEY}
 
 
-def _get_unclosed_reading(chunks, index, analysis, carried, closes_in):
-    """-> (regions, carried, closes_in): the split of a chunk where each speech that lost its closer ends at its paragraph (#3244).
+def _get_unclosed_reading(chunks, index, analysis, carried, closer_at):
+    """-> (regions, carried, closer_at): the split of a chunk where each speech that lost its closer ends at its paragraph (#3244).
 
     `regions` is None where the split of the marks stands. The analysis goes on with the open speech, because the cuts
     and the saved rows were made with it. `carried` is the (depth, opener) that this reading takes into the chunk, and
-    `closes_in` the chunk that has the closer of the open speech.
+    `closer_at` the (chunk, offset) of the mark that closes the open speech.
+
+    It reads one paragraph at a time, so a chunk with many lost closers is not read again to its end for each of them.
     """
     chunk, context = chunks[index], analysis["chunk_quote_context"]
 
@@ -423,32 +426,29 @@ def _get_unclosed_reading(chunks, index, analysis, carried, closes_in):
         return (reading["final_depth"], reading["final_outer_opener"]) if reading["final_depth"] else (0, None)
 
     agrees = carried == (analysis["initial_depth"], analysis.get("initial_outer_opener"))
-    reading = analysis if agrees else read(0, len(chunk), *carried)
-    start, regions = 0, []
-    while True:
-        for first, _ in reading.get("unverified_carried_ranges", ()):
-            if not first and index <= closes_in:
-                continue
-            stop = start + first
-            head = read(start, stop, *carried) if first else None
-            opener = (get_open_speech(head) if first else carried)[1]
-            if opener not in _PAIR_OPENERS:
-                continue
-            following = (chunk[stop:] if number == index else chunks[number] for number in range(index, len(chunks)))
-            opened = (chunk[:stop].strip() or context["previous_tail"]).rstrip(" \n_*")
-            closer = find_speech_closer(following, opener, is_lead_in=opened.endswith((",", ":", "—", "–")))
+    if agrees and not analysis.get("unverified_carried_ranges"):
+        return None, get_open_speech(analysis), closer_at
+    parts = [(0, carried)]  # where each part of the split starts, and the speech that runs into it
+    for start, stop in iter_source_paragraph_ranges(chunk):
+        reading = read(start, stop, *carried)
+        if reading.get("unverified_carried_ranges") and carried[1] in _PAIR_OPENERS and closer_at < (index, start):
+            following = (chunk[start:] if number == index else chunks[number] for number in range(index, len(chunks)))
+            opened = (chunk[:start].strip() or context["previous_tail"]).rstrip(" \n_*")
+            closer = find_speech_closer(following, carried[1], is_lead_in=opened.endswith((",", ":", "—", "–")))
             if closer is None:
-                break
-            closes_in = index + closer[0]
-        else:
-            break
-        if first:
-            regions.extend(get_regions(head, start, stop))
-        start, carried, agrees = stop, (0, None), False
-        reading = read(start, len(chunk), *carried)
+                carried, agrees = (0, None), False
+                parts.append((start, carried))
+                reading = read(start, stop, *carried)
+            else:
+                closer_at = index + closer[0], closer[1] + (0 if closer[0] else start)
+        carried = get_open_speech(reading)
+        if not carried[0] or any(region["type"] != "SPOKEN" for region in reading["regions"]):
+            closer_at = -1, 0  # that speech is over
     if agrees:
-        return None, get_open_speech(reading), closes_in
-    return [*regions, *get_regions(reading, start, len(chunk))], get_open_speech(reading), closes_in
+        return None, get_open_speech(analysis), closer_at
+    split = [(read(start, stop, *before), start, stop)
+             for (start, before), (stop, _) in itertools.pairwise([*parts, (len(chunk), None)]) if start < stop]
+    return [region for part in split for region in get_regions(*part)], get_open_speech(split[-1][0]), closer_at
 
 
 def _has_straight_closer_ahead(chunks, start, opener):
@@ -597,22 +597,23 @@ def get_lexical_question(chunk, analysis):
 
     Lexical knows few quoted terms, and it called every other one speech. So it asks what Auto asks: `reading` is Auto's
     analysis for the prompt and the gate, and the rest is the answer of `get_auto_role_question`. A term that lexical
-    narrates is no question, and a reading from before #3244 asks nothing.
+    narrates is no question, and a reading from before #3244 asks nothing. A chunk that no double quote mark splits went
+    to the model before too, and it keeps the prompt and the gate that it had.
 
     A chunk with dash dialogue asks nothing. Auto's gate refuses the right reply for a quoted term there, so the question
     could only stop the book.
     """
-    if UNCLOSED_REGIONS_KEY not in analysis or has_strong_dash_line(chunk):
+    if UNCLOSED_REGIONS_KEY not in analysis or not analysis["regions"] or has_strong_dash_line(chunk):
         return None
     reading = _analyze_chunk_quotes(chunk, analysis["chunk_quote_context"], True,
                                     analysis.get("html_lines"), analysis.get("html_roles"))
     spans, reason = get_auto_role_question(chunk, reading, True)
-    if (start := _get_paired_start(chunk, analysis)) is not None:
-        rest = _analyze_chunk_quotes(chunk[start:], {**analysis["chunk_quote_context"], "initial_depth": 0,
-                                                     "initial_outer_opener": None}, True, None, None)
-        roles, doubt = get_auto_role_question(chunk[start:], rest, True)
-        if not doubt or roles and all(role == "SPOKEN" or chunk[start + first] in _SINGLE_QUOTE_OPEN_CLOSE
-                                      for first, _, role in roles):
+    if paired := _get_paired_text(chunk, analysis):
+        rest = _analyze_chunk_quotes(paired, {**analysis["chunk_quote_context"], "initial_depth": 0, "initial_outer_opener": None},
+                                     True, analysis.get("html_lines"), analysis.get("html_roles"))
+        roles, doubt = get_auto_role_question(paired, rest, True)
+        if not doubt or (roles and not rest.get("source_label_hints") and not rest.get("dash_title_hint")
+                         and all(role == "SPOKEN" or paired[first] in _SINGLE_QUOTE_OPEN_CLOSE for first, _, role in roles)):
             return None
     if not reason or _is_narrated_by_lexical_rules(chunk, analysis, reading, spans):
         return None
@@ -629,14 +630,18 @@ def _is_narrated_by_lexical_rules(chunk, analysis, reading, spans):
                                          reading.get("auto_quote_continuations", ())))
 
 
-def _get_paired_start(chunk, analysis):
-    """-> where the marks of a chunk start to pair, or None in a chunk that Auto reads alike or where one lost its partner.
+def _get_paired_text(chunk, analysis):
+    """-> a chunk whose marks pair as they stand, or None for a chunk that Auto reads alike or where one lost its partner.
 
-    They pair behind a closer that nothing opened, and in a chunk that repeats the opener of the speech that runs into it.
+    They pair without the closers that nothing opened, so a space takes the place of each. They also pair in a chunk that
+    repeats the opener of the speech that runs into it.
     """
     if repairs := analysis["repairs"]:
-        return (repairs[-1]["offset"] + 1 if {repair["code"] for repair in repairs} == {"ignored_unmatched_close_quote"} else None)
-    return 0 if chunk.lstrip()[:1] == analysis.get("initial_outer_opener") else None
+        if analysis["initial_depth"] or any(repair["code"] != "ignored_unmatched_close_quote" for repair in repairs):
+            return None
+        strays = {repair["offset"] for repair in repairs}
+        return "".join(" " if at in strays else char for at, char in enumerate(chunk))
+    return chunk if chunk.lstrip()[:1] == analysis.get("initial_outer_opener") else None
 
 
 def _get_pre_carry_analysis(chunk, analysis, auto_quote_roles):
