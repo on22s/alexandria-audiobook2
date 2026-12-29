@@ -31565,6 +31565,15 @@
     , "tests.test_voice_navigation_reuse_js.VoiceNavigationReuseJsTests.test_snapshot_resolution_microtask_ack_never_labels_old_rows"
     , "tests.test_voice_navigation_reuse_js.VoiceNavigationReuseJsTests.test_waiter_secondary_pending_stale_after_write_falls_through_to_fresh"
   ]
+  , "test_voice_page_legacy_styles": [
+    "tests.test_voice_page_legacy_styles.LegacyStyleTests.test_a_refused_ready_edit_keeps_voice_fields_out_of_the_draft"
+    , "tests.test_voice_page_legacy_styles.LegacyStyleTests.test_clearing_a_trained_voice_does_not_restore_the_old_style"
+    , "tests.test_voice_page_legacy_styles.LegacyStyleTests.test_lora_state_clears_the_fallback_of_its_character"
+    , "tests.test_voice_page_legacy_styles.LegacyStyleTests.test_retyping_a_preset_style_preserves_the_state_fallback"
+    , "tests.test_voice_page_legacy_styles.LegacyStyleTests.test_switching_to_lora_uses_only_the_style_on_the_card"
+    , "tests.test_voice_page_legacy_styles.LegacyStyleTests.test_the_rule_runs_under_the_shared_profile"
+    , "tests.test_voice_page_legacy_styles.LegacyStyleTests.test_unedited_trained_voice_loses_only_a_hidden_style"
+  ]
   , "test_voice_page_unedited_save": [
     "tests.test_voice_page_unedited_save.EditedVoiceTests.test_a_value_that_cannot_be_rendered_or_shown_is_still_repaired"
     , "tests.test_voice_page_unedited_save.EditedVoiceTests.test_an_edit_of_each_compared_field_resets_that_character"
