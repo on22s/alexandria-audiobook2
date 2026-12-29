@@ -10977,7 +10977,11 @@
     , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_replay_file_does_not_gain_a_corpus"
     , "tests.test_fuzz_harness_corpus.FuzzEpubPackageRefusalTests.test_changed_package_xml_size_refusal_is_expected"
     , "tests.test_fuzz_harness_corpus.FuzzEpubPackageRefusalTests.test_negative_controls_still_crash_harness"
+    , "tests.test_fuzz_harness_corpus.FuzzEpubPackageRefusalTests.test_nonregular_zip_member_refusal_ignores_permission_bits"
     , "tests.test_fuzz_harness_corpus.FuzzEpubPackageRefusalTests.test_oversized_stored_package_xml_refusal_is_expected"
+    , "tests.test_fuzz_harness_corpus.FuzzEpubPackageRefusalTests.test_package_names_and_declarations_require_their_own_site"
+    , "tests.test_fuzz_harness_corpus.FuzzEpubPackageRefusalTests.test_repaired_opf_keeps_the_typed_declaration_refusal"
+    , "tests.test_fuzz_harness_corpus.FuzzEpubPackageRefusalTests.test_zip_checks_accept_only_their_own_refusals"
   ]
   , "test_gate_campaign": [
     "tests.test_gate_campaign.GateCampaignTests.test_campaign_writers_serialize_and_preserve_durable_results"
