@@ -134,6 +134,7 @@ class CastListTest(unittest.TestCase):
                 provenance = self.read_provenance()
                 self.assertEqual(cast_list.CAST_BUILDER_VERSION, provenance["builder_version"])
                 self.assertFalse(cast_list.is_cast_from_older_builder(provenance))
+                self.assertTrue(cast_list.is_cast_from_older_builder({**provenance, "builder_version": 0}))      # Real versions start at 1.
                 with patch.object(cast_list, "CAST_BUILDER_VERSION", cast_list.CAST_BUILDER_VERSION + 1):
                     self.assertTrue(cast_list.is_cast_from_older_builder(provenance))
                     self.assertEqual(0, self.run_main(_Client(), *extra)[0])

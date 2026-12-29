@@ -115,9 +115,13 @@
             },
         });
 
+        let castListRebuildPending = false;
+
         // Only a click on the notice starts this (#3778). The server keeps the saved list until the new one is complete.
         async function rebuildCastList() {
+            if (castListRebuildPending) { return; }
             const source = getLoadedScriptSourceFilename();
+            if (!source) { showToast(t('script.cast_list.no-book', 'Select or upload a book before building its cast list.'), 'warning'); return; }
             const isBlocked = () => {
                 if (document.querySelector('#btn-build-cast-list').disabled) {
                     showToast(t('script.cast_list.rebuild-running', 'A cast list is already being built. Wait until it is done, or press Cancel.'), 'warning');
@@ -130,13 +134,18 @@
                 return false;
             };
             if (isBlocked()) { return; }
-            if (!await showConfirm(formatUiSafetyText('safety.script.cast_list.rebuild', 'Rebuild this book’s cast list? The new list replaces the saved one, with all changes you made by hand. When you next generate the script, speaker names can change and finished lines can become pending. If the rebuild stops or fails, you keep the saved list.'), {title: t('safety.script.cast_list.rebuild.title', 'Rebuild cast list?'), actionLabel: t('safety.script.cast_list.rebuild.action', 'Rebuild'), danger: true})) { return; }
-            if (source !== getLoadedScriptSourceFilename()) {
-                showToast(t('safety.script.cast_list.book_changed_build', 'The loaded book changed. Review it before building its cast list.'), 'warning');
-                return;
+            castListRebuildPending = true;      // Two quick clicks would ask twice and build twice.
+            try {
+                if (!await showConfirm(formatUiSafetyText('safety.script.cast_list.rebuild', 'Rebuild this book’s cast list? The new list replaces the saved one, with all changes you made by hand. When you next generate the script, speaker names can change and finished lines can become pending. If the rebuild stops or fails, you keep the saved list.'), {title: t('safety.script.cast_list.rebuild.title', 'Rebuild cast list?'), actionLabel: t('safety.script.cast_list.rebuild.action', 'Rebuild'), danger: true})) { return; }
+                if (source !== getLoadedScriptSourceFilename()) {
+                    showToast(t('safety.script.cast_list.book_changed_build', 'The loaded book changed. Review it before building its cast list.'), 'warning');
+                    return;
+                }
+                if (isBlocked()) { return; }
+                await buildCastList();
+            } finally {
+                castListRebuildPending = false;
             }
-            if (isBlocked()) { return; }
-            await buildCastList();
         }
 
         function renderCastListStatus(result) {

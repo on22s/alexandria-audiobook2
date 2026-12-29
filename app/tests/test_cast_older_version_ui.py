@@ -110,6 +110,22 @@ class CastOlderVersionUiTests(unittest.TestCase):
  page=await start();page.run('clearCastListEditor()');page.rows=[];await page.c.loadCastList(false);await page.press();assert.strictEqual(page.posts.length,1,'after a book switch the empty editor has nothing to lose');
  page=await start();page.c.confirmIfRemote=async()=>false;await page.press();assert.strictEqual(page.posts.length,0,'the question about costs still counts');''')
 
+    def test_quick_clicks_ask_once_and_a_missing_book_asks_nothing(self):
+        self.run_page(r'''
+ const page=open(OLD);await page.c.loadCastList(true);
+ page.c.currentBookFilename='';await page.press();
+ assert.deepStrictEqual([page.confirms.length,page.posts.length,page.toasts.length],[0,0,1]);assert(page.toasts[0][0].includes('Select or upload a book'));
+ page.c.currentBookFilename='A.txt';
+ for(const question of ['showConfirm','confirmIfRemote']){       // the question about the list, then the one about costs
+  const real=page.c[question];let answer,asked=0;page.posts.length=0;page.confirms.length=0;page.el('btn-build-cast-list').disabled=false;
+  page.c[question]=()=>{asked++;return new Promise(done=>{answer=done;});};
+  const clicks=[page.press(),page.press()];for(let turn=0;turn<5;turn++){await null;}clicks.push(page.press());
+  assert.strictEqual(asked,1,question);answer(true);await Promise.all(clicks);
+  assert.deepStrictEqual([page.posts.length,page.confirms.length],[1,question==='showConfirm'?0:1],question);page.c[question]=real;
+ }
+ page.el('btn-build-cast-list').disabled=false;page.c.showConfirm=async()=>{throw new Error('the dialog failed');};
+ await assert.rejects(page.press());page.c.showConfirm=async()=>true;await page.press();assert.strictEqual(page.posts.length,2,'an error doesn\'t block the button for good');''')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -455,7 +455,7 @@ def _get_restated_labels(rows, prior, text, contested, retry_disputes):
         if any(not ties.isdisjoint(own) and (own[0] not in ours or not prior.keys().isdisjoint({*own} - ours)) for own in keys):
             continue
         leads = [own[0] for own in keys if len(own) > 1 and own[0] in ties - {key}]
-        if leads and (said - {key}).isdisjoint({*contested, *retry_disputes}):
+        if leads and (ties - {key}).isdisjoint({*contested, *retry_disputes}):
             # A name says more than a description: HART, not THE TALL MAN.
             lead = min(leads, key=lambda other: (kind[other] != "name", other not in said))
             result[key], tied[key] = (labels[lead], ours), ties
@@ -620,10 +620,24 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, resta
     home = {key: number for number, keys in enumerate(people) for key in keys}
     owners = {key: set() for key in labels if key not in home and kind[key] not in ("name", "closed")}
     # A later window can introduce a second Hart. Then the original rows no longer tell us which Hart was the guard, or was not.
-    agreed, unclear = {}, {}
+    agreed, unclear, strangers, tied = {}, {}, {}, {}
+    heads = {(reply, row[0]) for reply, row in rows}
+    for reply, row in rows if restated else ():
+        if any((reply, key) in restated for key in row):
+            tied.setdefault(reply, set()).update(row)
     for reply, row in rows if repeated_leads else ():
         alias = repeated_leads.get((reply, row[0]))
-        if alias in home:
+        if ours := restated.get((reply, row[0])):       # The cast says whose description it is, so there is no doubt about which Hart.
+            # HART can have a row of his own since then. The description stays with the one whom this reply names, and the other is a
+            # stranger. A reply that names both decides nothing.
+            hers = sorted((key for key in labels if key in ours and key in home), key=lambda key: key not in tied[reply])
+            if hers and len({home[key] for key in hers if key in tied[reply]}) < 2:
+                person = home[hers[0]]
+                for key in ours.intersection(row):
+                    strangers.setdefault(key, set()).update({home[other] for other in hers} - {person})
+                # One name for all her rows of this reply: two would look like two people.
+                agreed[reply, row[0]] = next((key for key in hers if home[key] == person and (reply, key) in heads), hers[0])
+        elif alias in home:
             is_shared = _is_shared_short_name(alias, people[home[alias]], row[1:], labels, text)
             (unclear if is_shared else agreed)[reply, row[0]] = alias
         elif alias:
@@ -668,7 +682,7 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, resta
     independent = {key: set() for _, key in repeated_leads}
     for (reply, row), found in zip(rows, about, strict=True):
         for key in owners.keys() & {*row}:
-            others[key] |= {home[other] for other in row if other in home and fits(key, home[other])} - found
+            others[key] |= {home[other] for other in row if other in home and fits(key, home[other])} - found - strangers.get(key, set())
             matches = {number for number in found if fits(key, number)}
             owners[key] |= matches
             if key in independent and (reply, key) not in repeated_leads:
