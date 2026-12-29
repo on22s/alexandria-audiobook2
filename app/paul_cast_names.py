@@ -596,7 +596,7 @@ def _get_romanized_name_stem(label):
     normalized = _normalize_group_dashes(label)
     end = len(normalized)
     while (dash := normalized.rfind("-", 0, end)) > 0:
-        if not (normalized[dash - 1].isalnum() or normalized[dash - 1] == "\u0304"):
+        if not (normalized[dash - 1].isalnum() or unicodedata.category(normalized[dash - 1])[0] == "M"):
             break
         if _get_romanized_title_key(normalized[dash + 1:end]) not in _ROMANIZED_HONORIFICS:
             break
@@ -632,7 +632,7 @@ def _is_kanji_name_part(char, full):
         return False
     if full.endswith(char) and (full[:-1] in _JA_STANDALONE_SURNAMES or re.fullmatch(_ZH_COMPOUND_SURNAME, full[:-1])):
         return True
-    if full[:2] in _JA_STANDALONE_SURNAMES or re.match(_ZH_COMPOUND_SURNAME, full):
+    if full[:2] in _JA_STANDALONE_SURNAMES or full[:3] in _JA_STANDALONE_SURNAMES or re.match(_ZH_COMPOUND_SURNAME, full):
         return False
     if len(full) == 2:
         return (bool(_ZH_SHORT_NAME_RE.fullmatch(full)) and full not in _JA_SPOKEN_ROLES
@@ -679,7 +679,7 @@ def _has_kanji_name_in_text(label, text):
     pattern = rf"(?:^|{_JA_NAME_BOUNDARY})({re.escape(label)}{ending})(?=$|{_JA_NAME_BOUNDARY})"
     for match in re.finditer(pattern, text, re.I):
         marked = match[1]
-        if len(marked) == len(label) or (_get_untitled_name(marked) == key and _get_dot_speaker_kind(marked) != "role"):
+        if _get_dot_speaker_kind(marked) != "role" and (len(marked) == len(label) or _get_untitled_name(marked) == key):
             return True
     return False
 
@@ -688,12 +688,18 @@ def _is_part_of(label, other):
     """A single kanji needs a boundary, a title or a recognizable family and given name."""
     from pass_quality import _has_cased_letter
     if not _has_cased_letter(label):
+        key = get_speaker_identity_key(label)
         stem = _get_untitled_name(label)
         if not _is_kanji(stem):
-            return get_speaker_identity_key(label) in get_speaker_identity_key(other)
-        if _is_kanji_name_part(stem, _get_untitled_name(other)):
-            return True
-        if any(stem == _get_untitled_name(part) for part in other.split()):
+            return key in get_speaker_identity_key(other)
+        title = key.removeprefix(stem)
+        parts = other.split()
+        if len(parts) > 1:
+            if any((not title or get_speaker_identity_key(part).endswith(title))
+                   and _is_kanji_name_part(stem, _get_untitled_name(part)) for part in parts):
+                return True
+        elif ((not title or get_speaker_identity_key(other).endswith(title))
+              and _is_kanji_name_part(stem, _get_untitled_name(other))):
             return True
     words = _get_name_words(label)
     full_words = _get_name_words(other)
@@ -714,7 +720,7 @@ def _is_form_of(label, other):
 def _is_first_name_of(label, other):
     """True if ``label`` is the first name in the full name ``other``: ANNA in ANNA KELLER, 太郎 in 田中太郎, ノラ in ノラ・ベルク."""
     from pass_quality import _has_cased_letter
-    if not _has_cased_letter(label) and (not _FOREIGN_NAME_RE.search(other) or _get_romanized_name_stem(other)):
+    if not _has_cased_letter(label) and not _FOREIGN_NAME_RE.search(_get_romanized_name_stem(other) or other):
         return _is_part_of(label, other) and _get_untitled_name(other).endswith(_get_untitled_name(label))
     words = _get_name_words(label)
     return any(full[:len(words)] == words for full in _iter_name_forms(other))

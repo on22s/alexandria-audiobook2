@@ -313,3 +313,96 @@ class CastNameBoundaryTests(unittest.TestCase):
         self.assertFalse(paul_cast_names._can_be_one_name(label, "葵" + suffix))
         self.assertTrue(cast_list.get_cast_label_attestation(label.upper(), f"駅から{label}{particle}。"))
         self.assertFalse(cast_list.get_cast_label_attestation(label.upper(), f"駅から花{label}{particle}。"))
+
+    def test_japanese_role_honorifics_stay_descriptions_and_separate_characters(self):
+        filler = "これは普通の長い物語の文章です。" * 250
+        for role in ("王様", "神様", "姫様", "母さん", "父さん", "兄さん", "姉さん", "奥さん", "娘さん"):
+            with self.subTest(role=role):
+                short_text = f"{role}が話した。佐藤が答えた。田中も笑った。"
+                long_text = filler + short_text + "佐藤が笑った。田中が答えた。" * 5
+                self.assertEqual("words", paul_cast_names._get_label_style(role, short_text))
+                self.assertEqual("words", paul_cast_names._get_label_style(role, long_text))
+                cast, _ = build_whole([(role, ["佐藤"]), (role, ["田中"])], long_text)
+                self.assertCountEqual([{"name": name, "aliases": []} for name in (role, "佐藤", "田中")], cast)
+        self.assertEqual("name", paul_cast_names._get_label_style("王先生", "王先生が話した。"))
+        self.assertEqual("name", paul_cast_names._get_label_style("蓮さん", "蓮さんが話した。"))
+
+    def test_single_kanji_honorific_direction_preserves_lost_and_refused_names(self):
+        for titled, bare in (("蓮さん", "蓮"), ("蓮君", "蓮"), ("蓮先輩", "蓮"), ("蓮殿", "蓮")):
+            with self.subTest(titled=titled, bare=bare):
+                self.assertTrue(paul_cast_names._is_part_of(bare, titled))
+                self.assertFalse(paul_cast_names._is_part_of(titled, bare))
+                self.assertFalse(paul_cast_names._is_first_name_of(titled, bare))
+        for left, right in (("蓮君", "蓮先輩"), ("蓮先輩", "蓮君"), ("蓮さん", "佐藤蓮"), ("蓮君", "蓮さん")):
+            self.assertFalse(paul_cast_names._is_part_of(left, right), (left, right))
+        self.assertTrue(paul_cast_names._is_part_of("蓮さん", "佐藤蓮さん"))
+        self.assertTrue(paul_cast_names._is_part_of("蓮さん", "佐藤 蓮さん"))
+        for lead, alias in (("蓮君", "蓮"), ("蓮先輩", "蓮"), ("蓮殿", "蓮"), ("蓮君", "蓮先輩")):
+            with self.subTest(lead=lead, alias=alias):
+                text = f"{lead}が来た。{alias}も笑った。"
+                self.assertEqual([lead], paul_cast_identity._get_lost_names([], [{"name": lead, "aliases": [alias]}], text))
+        contested_text = "蓮君が来た。蓮も笑った。庭の男が言った。門の男が答えた。" * 3
+        contested_cast, _ = build_whole([("庭の男", ["蓮君", "蓮"]), ("門の男", ["蓮君", "蓮"])], contested_text)
+        self.assertCountEqual([{"name": name, "aliases": []} for name in ("庭の男", "門の男", "蓮君")], contested_cast)
+        refused_text = "蓮君が来た。蓮先輩も笑った。蓮君は話した。蓮先輩は答えた。" * 5
+        self.assertEqual(
+            [["蓮君"], ["蓮先輩"]],
+            paul_cast_names._get_names_behind("THE TWINS", [{"蓮君": "蓮君", "蓮先輩": "蓮先輩"}], lambda _: True, refused_text),
+        )
+        self.assertEqual(
+            [["蓮君"]],
+            paul_cast_names._get_names_behind(
+                "THE STRANGER", [{"蓮君": "蓮君", "蓮先輩": "蓮先輩"}], lambda key: key != "蓮先輩", refused_text,
+            ),
+        )
+        self.assertCountEqual(
+            [{"name": "蓮君", "aliases": []}, {"name": "蓮先輩", "aliases": []}],
+            build_whole([("THE TWINS", ["蓮君", "蓮先輩"])], refused_text)[0],
+        )
+
+    @given(
+        st.sampled_from(["蓮", "蓮さん", "蓮君", "蓮先輩", "蓮殿", "蓮-san", "佐藤蓮", "佐藤蓮さん", "森 蓮"]),
+        st.sampled_from(["蓮", "蓮さん", "蓮君", "蓮先輩", "蓮殿", "蓮-san", "佐藤蓮", "佐藤蓮さん", "森 蓮"]),
+    )
+    @example("蓮", "蓮君")
+    @example("蓮君", "蓮先輩")
+    def test_is_part_of_is_antisymmetric_for_distinct_identity_keys(self, first, second):
+        if paul_cast_names.get_speaker_identity_key(first) != paul_cast_names.get_speaker_identity_key(second):
+            self.assertFalse(
+                paul_cast_names._is_part_of(first, second) and paul_cast_names._is_part_of(second, first),
+                (first, second),
+            )
+
+    def test_foreign_middle_dot_names_with_romanized_titles_keep_first_name_order(self):
+        for given, family, full in (
+                ("ノラ", "ベルク", "ノラ・ベルク-san"),
+                ("ジョン", "スミス", "ジョン・スミス-san"),
+                ("ノラ", "ベルク", "ノラ・ベルクさん"),
+        ):
+            with self.subTest(full=full):
+                self.assertTrue(paul_cast_names._is_first_name_of(given, full))
+                self.assertFalse(paul_cast_names._is_first_name_of(family, full))
+        self.assertTrue(paul_cast_names._is_family_name_of_two("ベルク", ["ノラ・ベルク-san"], ["アナ"]))
+        self.assertFalse(paul_cast_names._is_family_name_of_two("ノラ", ["ノラ・ベルク-san"], ["アナ"]))
+        held = [
+            ("ノラ・ベルク-san", "ノラ・ベルク-san", "the reply had it next to a refused name"),
+            ("ベルク", "ノラ・ベルク-san", "the reply had it next to a refused name"),
+        ]
+        cast_by_family, _ = paul_cast_identity._get_cast_with_waiting_names([{"name": "ベルク", "aliases": []}], held)
+        self.assertEqual([{"name": "ベルク", "aliases": []}, {"name": "ノラ・ベルク-san", "aliases": []}], cast_by_family)
+        held_given = [
+            ("ノラ・ベルク-san", "ノラ・ベルク-san", "the reply had it next to a refused name"),
+            ("ノラ", "ノラ・ベルク-san", "the reply had it next to a refused name"),
+        ]
+        cast_by_given, _ = paul_cast_identity._get_cast_with_waiting_names([{"name": "ノラ", "aliases": []}], held_given)
+        self.assertEqual([{"name": "ノラ", "aliases": []}], cast_by_given)
+
+    def test_combining_marks_three_kanji_surnames_and_spaced_boundaries(self):
+        for labeled, expected in (("Jose\u0301-san", "Jose\u0301"), ("Sato\u0302-san", "Sato\u0302"), ("सीता-san", "सीता")):
+            with self.subTest(labeled=labeled):
+                self.assertEqual(expected, paul_cast_names._get_romanized_name_stem(labeled))
+        for short, full in (("大", "大久保蓮"), ("大", "大久保花子"), ("田", "久保田"), ("美", "美和 太郎"), ("蓮", "蓮正 太郎")):
+            with self.subTest(short=short, full=full):
+                self.assertFalse(paul_cast_names._is_part_of(short, full))
+        self.assertTrue(paul_cast_names._is_part_of("蓮", "大久保蓮"))
+        self.assertEqual("words", paul_cast_names._get_label_kind("SATO-SAN", "Now sato-san spoke."))
