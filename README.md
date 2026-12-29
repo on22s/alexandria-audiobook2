@@ -70,7 +70,9 @@ a language model that fits your card. If you have no suitable GPU, try
 - **Update** builds and tests a new environment before switching to it.
   Your books, voices and settings stay in place. Pinokio normally installs
   Python 3.14, or 3.12 on an Intel Mac.
-- Allow up to 5 GB for the download, or 8 GB on Linux with AMD graphics. You also need 20% more free space than `app/env` and `preparer_env` use together.
+- Downloads take up to 5 GB (8 GB on Linux with AMD graphics). If `preparer_env`
+  exists, add its size to the size of `app/env`. You also need 20% more
+  free space than that total.
 - If the check fails, the installer can keep the old environment.
   See [update and rollback steps](docs/wiki/Troubleshooting.md#pinokio-updates)
   before you switch back to an older release.
@@ -81,8 +83,9 @@ a language model that fits your card. If you have no suitable GPU, try
 
 Open the [notebook in Colab](https://colab.research.google.com/github/on22s/alexandria-audiobook2/blob/main/alexandria_colab.ipynb).
 Choose a T4 GPU if available. You'll need an [ngrok account](https://dashboard.ngrok.com/signup)
-for the public tunnel. [Set a password](#authentication-optional) before
-you start the server. Save your work before the session ends.
+for the public tunnel. The notebook starts the app without a password, and
+its start check fails if you set one. Keep the tunnel address private.
+Save your work before the session ends.
 
 The [Colab guide](docs/guides/COLAB.md) explains how to run the cells,
 find the logs and free GPU memory after using Ollama.
@@ -112,10 +115,13 @@ See [Docker file ownership](docs/guides/PROJECT_STRUCTURE.md#docker-storage).
 
 ### Authentication (optional)
 
-Alexandria starts without a password. Before you publish a port beyond
-localhost or open a tunnel, set `ALEXANDRIA_AUTH_PASSWORD` in the server
-environment. HTTP Basic authentication uses `alexandria` as the username
-unless you set `ALEXANDRIA_AUTH_USERNAME`.
+Alexandria starts without a password. Anyone with the public
+[Colab tunnel address](#google-colab) can use that session.
+
+If you host the app yourself, set `ALEXANDRIA_AUTH_PASSWORD` in the server
+environment before you publish a port beyond localhost or open a tunnel.
+HTTP Basic authentication uses `alexandria` as the username unless you set
+`ALEXANDRIA_AUTH_USERNAME`.
 
 <a name="requests-from-other-sites"></a>
 

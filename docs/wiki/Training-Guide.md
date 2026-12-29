@@ -20,15 +20,16 @@ rank 32, alpha 128, gradient accumulation 8.
 
 ## Overview
 
-The Training tab ships with built-in LoRA voices, so you can use LoRA voices without training
-anything. To make your own:
+You can use the built-in LoRA voices without training. To make your own,
+open the Training tab and follow these steps.
 
-1. **Create a dataset** — voice samples (WAV) with transcripts.
-2. **Configure training** — set the parameters.
-3. **Train** — runs as a separate process. It needs the GPU to itself, so the app unloads its
-   TTS models first.
-4. **Test** — listen to the trained voice.
-5. **Assign** — use the adapter in the Voices tab.
+1. **Create a dataset** of WAV samples and their transcripts.
+2. **Choose the training settings** for your dataset.
+3. **Start training.** The app unloads its speech models first because the
+   training process needs the GPU to itself.
+4. **Test the voice.** Listen for clear speech and check that it stops
+   at the end of the line.
+5. **Assign the adapter** to a character in the Voices tab.
 
 ## Creating a dataset
 
@@ -43,8 +44,8 @@ Training tab, or open the Dataset tab. See [Dataset builder](Dataset-Builder.md)
 A good synthetic dataset:
 
 - has **6–25 samples**;
-- has **real emotional variety** — neutral-only data produces flat voices that resist emotion
-  instructions;
+- includes **a range of emotions** because neutral samples alone can produce a flat
+  voice that ignores emotion instructions;
 - keeps one **root description** for the voice's identity, and uses each row's emotion for
   delivery (the two are combined into the VoiceDesign prompt);
 - includes **short utterances** ("Oh!", "Hmm.", "Right.") so the voice learns to stop on short
@@ -57,7 +58,7 @@ Example rows for a soldier's voice:
 
 | emotion | text |
 |---|---|
-| *(empty — neutral)* | The patrol route has been secured and all positions are accounted for. |
+| *(leave empty for neutral)* | The patrol route has been secured and all positions are accounted for. |
 | Barking orders sharply | Move out! I want that perimeter locked down in sixty seconds! |
 | Quiet, tense warning | Keep your voice down. There's movement in the treeline, fifty meters out. |
 | Exhausted, catching breath | We've been marching for twelve hours. The men need rest or we'll lose them. |
@@ -100,15 +101,16 @@ dataset.zip
   first training sample.
 
 **No emotion field.** Real recordings already carry their emotion, so `metadata.jsonl` has no
-`emotion` field — in the Dataset Builder the emotion is only a prompt for *generating* audio.
+`emotion` field. Dataset Builder uses emotion only as a prompt for *generating* audio.
 Your recordings still need **emotional variety**, because the voice learns its range from the
 audio itself (see [Emotional range](#emotional-range)).
 
 ### Option 3: Voice Lab (a whole library)
 
-The Voice Lab tab turns audiobooks into named LoRA voices in bulk: the Preparer aligns an
-audiobook with its text, then deduplication, batch training, profiling and naming follow. See
-the README's [Web interface](../../README.md#web-interface) section.
+Use [Voice Lab](../guides/WEB_INTERFACE.md#advanced-tools) to create named
+LoRA voices from several audiobooks. The Preparer aligns each recording
+with its text. You can then remove duplicates, train the voices in batches,
+build profiles and name the voices.
 
 ### What a dataset looks like on disk
 
@@ -147,14 +149,14 @@ sounds wrong, lower the rank before changing anything else.
 ## Reading the training loss
 
 These loss bands come from upstream Alexandria's tests on small datasets. Use them as a rough
-guide only — **a good loss does not prove a good voice.** The runaway at 5e-6 is invisible in
-the loss; only listening, or the stop check, catches it.
+guide. **A good loss does not prove a good voice.** The loss at 5e-6 gave no
+warning that the voice would keep talking. Listen to the audio or run the stop check.
 
 | loss | audio | follows instructions | verdict |
 |---|---|---|---|
 | 4.4 and above | clear | faintly | undertrained |
 | 4.1–4.2 | clear, expressive | well | the sweet spot |
-| 3.9–4.1 | expressive, may garble | strongly | on the edge — runs vary |
+| 3.9–4.1 | expressive, may garble | strongly | borderline, varies by run |
 | 3.4–3.8 | garbled but understandable | strongly | overfitting |
 | 3.0–3.3 | garbled, or never stops | — | overfit, unusable |
 
@@ -254,7 +256,7 @@ because the voice never learns how to move from one sentence to the next. Includ
 ## Other languages
 
 An adapter trained on one language carries that language's accent. An English-trained adapter
-reads German text with English pronunciation — sometimes acceptable, often not.
+reads German text with English pronunciation. Listen to a sample to decide if the accent fits.
 
 **Train a separate adapter per language for each speaker**, and set the Training tab's
 **Language** to the dataset's language (English, Chinese, Korean, Japanese, French, German,
@@ -277,7 +279,7 @@ identity.
 | reference mismatch | `ref_text.txt` does not match `ref.wav` | make the transcript exact |
 | wrong accent in another language | language setting mismatch | set **Language** to match the data |
 
-Do **not** raise the learning rate to fix a high loss — check the data first.
+If the loss is high, check the data first. **Do not raise the learning rate** to fix it.
 
 ## Upstream's tested configurations
 
@@ -293,10 +295,10 @@ and are not recommended.
 | female-lora-04 | 121 | 2 | 5e-6 | 128 | 3.86 | understandable, garbles, odd tones |
 | female-lora-05 | 121 | 1 | 5e-6 | 128 | 4.43 | clear, weak instruction following |
 | female-lora-06 | 121 | 3 | 2e-6 | 64 | 3.46 | garbled but understandable |
-| **female-lora-07** | **121** | **3** | **2e-6** | **128** | **4.11** | **best — clear audio, follows instructions** |
+| **female-lora-07** | **121** | **3** | **2e-6** | **128** | **4.11** | **Best in this group. Clear audio, follows instructions.** |
 | male-lora-01 | 61 | 5 | 1e-6 | 128 | 4.44 | clear but flat, barely follows instructions |
 | male-lora-02 | 61 | 7 | 1e-6 | 128 | 4.31 | emotive, responsive |
-| **male-lora-03** | **61** | **10** | **1e-6** | **128** | **4.11** | **best — expressive, rich, follows instructions** |
+| **male-lora-03** | **61** | **10** | **1e-6** | **128** | **4.11** | **Best in this group. Expressive, rich, follows instructions.** |
 | male-lora-04 | 61 | 10 | 1e-6 | 128 | 4.12 | same settings as 03; a few garbled lines (run-to-run variation) |
 | male-lora-05 | 61 | 9 | 1e-6 | 128 | 4.17 | clean, expressive, a safe margin |
 | male-lora-06 | 61 | 12 | 1e-6 | 128 | 3.99 | very expressive but half the lines garbled |

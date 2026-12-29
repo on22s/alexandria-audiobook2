@@ -121,7 +121,7 @@ saving aliases. In **Saved Scripts**, save, audit, load or delete a script.
 ## Voices
 
 Use **Hide ready** to focus on unfinished cards. **Alias of** lets two
-names share a voice. A **Style timeline** changes a character's style
+names share a voice. A style timeline changes a character's style
 at a chosen line. See [voice types](../wiki/Voice-Types.md) for the
 identity anchor and how to apply voice changes.
 

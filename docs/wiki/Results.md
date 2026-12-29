@@ -40,7 +40,7 @@ later prompt change in #616. The figures show speaker accuracy.
 |---|---:|---:|---:|---|
 | DeepSeek v4-pro | Hosted | 91.1% | 94.9% | Both with thinking off. Low thinking with an 8k budget scored 95.4%. Each run cost about $0.50 to $0.75 at the time. |
 | Qwen3.8-27B UD-Q4_K_M | 16.5 GB | 82.9% | 89.8% | `michel2` scored 90.9%. The worked example in `michel2_shot` scored 94.4% on one book. |
-| Qwen3.6-35B-A3B UD-Q4_K_XL | 22.4 GB | No result | 89.6% | At temperature 0.6, `michel2` scored 87.5% and `michel2_shot` scored 86.6%. |
+| Qwen3.6-35B-A3B UD-Q4_K_XL | 22.4 GB | No result | 89.6% | All results in this row used temperature 0.6. `michel2` scored 87.5% and `michel2_shot` scored 86.6%. |
 | Muse-Glimmer-30B UD-Q3_K_XL | 13.4 GB | 81.5% | 90.5% | `michel2` scored 86.6% with reasoning and 72.1% without it. See [Muse settings](Setup-and-Serving.md#serving-muse-glimmer-30b). |
 | Qwen3-14B Q4_K_M | 9.0 GB | 66.1% | 82.0% | The larger prompt added about 16 percentage points. |
 | Qwen3.5-9B Q4_K_M | 5.7 GB | 62.6% | 74.9% | Before #616 the full prompt scored 71.9% overall and 46.9% on the hardest book. |
