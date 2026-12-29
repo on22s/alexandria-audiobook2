@@ -89,6 +89,7 @@ from roxy_single_quote_spans import (
 )
 from roxy_quote_regions import (
     _analyze_quote_remainder,
+    _get_text_without_marks,
     _is_enclosing_cut_speech,
     analyze_outer_quote_regions,
 )
@@ -161,6 +162,9 @@ def _get_carried_paragraph_reading(text, analysis, *, model_system=False):
         # A term can follow a full stop inside continued speech. A later
         # closer without its own opener still belongs to that speech.
         terms_end = _get_same_mark_terms_end(text, mark, end, stop_at_speech=True)
+        if not terms_end and any(start == mark for start, _ in analysis.get("inner_quote_terms", ())):
+            # The pair looks like speech, but a later closer without an opener ends the speech around it (#3199).
+            return analysis
         if ((_follows_sentence_end(text, 0, mark) and not terms_end)
                 or _is_straight_utterance(text, close, end)):
             local = analyze_outer_quote_regions(text, auto_quote_roles=False)
@@ -349,7 +353,12 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     prev_depth, prev_opener, prev_turns = 0, None, ()
     carry_cut_roles = False
     unclosed = (initial_depth, initial_outer_opener), (-1, 0)  # what `_get_unclosed_reading` carries
+    older = None  # the same state before #3091 and #3200, where it differs: (depth, opener, unverified), unclosed
     speech_end = -1
+
+    def get_carry(analysis):
+        return analysis["final_depth"], analysis.get("final_outer_opener"), analysis.get("unverified_open_end", False)
+
     for index, chunk in enumerate(chunks):
         before = chunks[index - 1] if index else previous_tail
         if (auto_quote_roles is True and isinstance(chunk, AdmittedSpeechStart)
@@ -405,18 +414,33 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
             analysis["marks"] = marks[index]
             if marks[index].doubts:
                 analysis["auto_quote_unverified"] = True
+        older_carry, older_unclosed = older or ((depth, outer_opener, unverified), unclosed)
         if auto_quote_roles is False and not earlier_reading:
             regions = None
             if html is None:
                 regions, *unclosed = _get_unclosed_reading(chunks, index, analysis, *unclosed)
             analysis[UNCLOSED_REGIONS_KEY] = regions
+        if older or analysis.get("reads_later_marks"):
+            # Rows that were saved before still have to match the reading that accepted them, also in the chunks behind.
+            before = _get_analysis_before("before_post_carry", chunk, {**analysis, "chunk_quote_context": {
+                **context, "initial_depth": older_carry[0], "initial_outer_opener": older_carry[1],
+                "unverified_continuation": unverified_parent or older_carry[2],
+                "straight_close_ahead": (older_carry[1] in _SELF_PAIRED and older_carry[1] in chunk
+                                         and _has_straight_closer_ahead(chunks, index + 1, older_carry[1]))}}, auto_quote_roles)
+            if UNCLOSED_REGIONS_KEY in analysis:
+                regions = None
+                if html is None:
+                    regions, *older_unclosed = _get_unclosed_reading(chunks, index, before, *older_unclosed)
+                before[UNCLOSED_REGIONS_KEY] = regions or before.get(UNCLOSED_REGIONS_KEY)
+            analysis["older_quote_analysis"] = before
+            older = get_carry(before), older_unclosed
+            if older == (get_carry(analysis), unclosed):
+                older = None
         if analysis.get("unverified_quote_split") or analysis.get("auto_quote_unverified") or analysis["repairs"]:
             speech_end = -1
         yield analysis
         prev_depth, prev_opener, prev_turns = depth, outer_opener, chunk_turns
-        depth = analysis["final_depth"]
-        unverified = analysis.get("unverified_open_end", False)
-        outer_opener = analysis.get("final_outer_opener")
+        depth, outer_opener, unverified = get_carry(analysis)
         carry_cut_roles = bool(analysis.get("carry_cut_word_roles"))
         offset += len(chunk) + 1
 
@@ -426,7 +450,8 @@ UNCLOSED_REGIONS_KEY = "unclosed_quote_regions"
 
 
 def get_unasked_analysis(analysis):
-    """-> the reading of a chunk of a quotes or lexical run from before #3244."""
+    """-> the reading of a chunk of a quotes or lexical run from before #3244, so also from before #3091 and #3200."""
+    analysis = analysis.get("older_quote_analysis") or analysis
     return {key: value for key, value in analysis.items() if key != UNCLOSED_REGIONS_KEY}
 
 
@@ -649,7 +674,9 @@ def get_lexical_question(chunk, analysis):
             return None
         if paired != chunk:
             reading, spans, reason = {**rest, "paired_text": paired}, roles, doubt
-    if not reason or _is_narrated_by_lexical_rules(chunk, analysis, reading, spans):
+    # The spans come from the text without the extra one of two closers, so compare them with that text (#4541).
+    if not reason or _is_narrated_by_lexical_rules(
+            _get_text_without_marks(chunk, analysis.get("doubled_quote_closers", ())), analysis, reading, spans):
         return None
     return reading, spans, reason
 
@@ -670,19 +697,21 @@ def _is_narrated_by_lexical_rules(chunk, analysis, reading, spans):
 def _get_paired_text(chunk, analysis):
     """-> a chunk whose marks pair as they stand, or None for a chunk that Auto reads alike or where one lost its partner.
 
-    They pair without the closers that nothing opened, so a space takes the place of each. They also pair in a chunk that
-    repeats the opener of the speech that runs into it.
+    They pair without the closers that nothing opened and without the first of two closers (#4541), so a space takes the
+    place of each. They also pair in a chunk that repeats the opener of the speech that runs into it.
     """
-    if repairs := analysis["repairs"]:
+    repairs, doubled = analysis["repairs"], analysis.get("doubled_quote_closers", ())
+    if repairs or (doubled and not analysis["initial_depth"]):
         if analysis["initial_depth"] or any(repair["code"] != "ignored_unmatched_close_quote" for repair in repairs):
             return None
-        strays = {repair["offset"] for repair in repairs}
-        return "".join(" " if at in strays else char for at, char in enumerate(chunk))
+        return _get_text_without_marks(chunk, {*doubled, *(repair["offset"] for repair in repairs)})
     return chunk if chunk.lstrip()[:1] == analysis.get("initial_outer_opener") else None
 
 
 def _get_pre_carry_analysis(chunk, analysis, auto_quote_roles):
     """-> the reading of one chunk from before #3787 and #3215, or None where this chunk still has it."""
+    if older := analysis.get("older_quote_analysis"):
+        return older
     return _get_analysis_before("before_post_carry", chunk, analysis, auto_quote_roles) if analysis.get("reads_post_carry") else None
 
 
@@ -694,6 +723,8 @@ def _get_analysis_before(change, chunk, analysis, auto_quote_roles):
         before["marks"] = analysis["marks"]
         if analysis["marks"].doubts:
             before["auto_quote_unverified"] = True
+    if regions := before.pop("older_nested_regions", None):
+        before[UNCLOSED_REGIONS_KEY] = regions  # the split of a run without a model
     return before
 
 

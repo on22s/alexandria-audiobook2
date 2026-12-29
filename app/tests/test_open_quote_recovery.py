@@ -530,16 +530,13 @@ class OpenQuoteTests(unittest.TestCase):
             ending = rows(("NARRATOR", narration), *(("SPOKEN", part.strip()) for part in paragraphs),
                           ("NARRATOR", tag.strip()))
             wrong_ending = ending[:-1] + rows(("SPOKEN", tag.strip()))
-            # Straight marks cannot prove whether the second paragraph reopens the speech.
-            ambiguous = quote[0] == '"' and len(paragraphs) > 1
             if second:
                 prose, speech, attribution = second
                 target += "\n\n" + prose + " " + speech + attribution
                 later = rows(("NARRATOR", prose), ("SPOKEN", speech[1:-1].strip()), ("NARRATOR", attribution.strip()))
                 ending += later
                 wrong_ending += later
-            self.check_segment_replies(first, target, ending, wrong_ending, ambiguous=ambiguous,
-                                       layouts=(True,) if ambiguous else (True, False))
+            self.check_segment_replies(first, target, ending, wrong_ending)
 
     def check_segment_replies(self, first, target, ending, wrong_ending, *, ambiguous=False, layouts=(True, False),
                               opening=None):
@@ -604,7 +601,7 @@ class OpenQuoteTests(unittest.TestCase):
             ending = rows(("NARRATOR", prose), *(("SPOKEN", part.strip()) for part in parts),
                           ("NARRATOR", later), ("SPOKEN", turn[1:-1].strip()), ("NARRATOR", tag.strip()))
             wrong = ending[:-1] + rows(("SPOKEN", tag.strip()))
-            if first[0] in ('"', "”"):
+            if first[0] == "”":
                 self.check_ambiguous_replies(first, target, ending, wrong)
             else:
                 self.check_segment_replies(first, target, ending, wrong)
