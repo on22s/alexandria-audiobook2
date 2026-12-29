@@ -530,23 +530,34 @@ class ProviderSplitTests(unittest.TestCase):
             for t in server_threads:
                 t.join(2.0)
 
+        # Count requests at close so a slow client setup cannot look like a
+        # stalled body. Record reads even if the caller swallows the error.
+        events = []
+
         class QuickRelayBody(httpx2.SyncByteStream):
             def __iter__(self):
-                raise AssertionError('arbitrary SyncByteStream must not be entered during peek')
+                events.append('read')
+                return iter((b'{}',))
 
-        class BlockingBody(httpx2.SyncByteStream):
+            def close(self):
+                events.append(('close', send.call_count))
+
+        class BlockingBody(QuickRelayBody):
             def __iter__(self):
+                events.append('read')
                 raise AssertionError('arbitrary blocking SyncByteStream must not be entered')
 
         for phase in ('segment', 'attribute'):
             for label, factory in (('quick', QuickRelayBody), ('blocking', BlockingBody)):
-                with self.subTest(phase=phase, body=label):
-                    started = time.monotonic()
-                    calls, attempts = self._run_streamed_502(phase, None, None, body=factory, once=True)
-                    elapsed = time.monotonic() - started
+                with self.subTest(phase=phase, body=label), patch.object(
+                        httpx2.MockTransport, 'handle_request', autospec=True,
+                        side_effect=httpx2.MockTransport.handle_request) as send:
+                    events.clear()
+                    calls, attempts = self._run_streamed_502(phase, None, None, body=factory,
+                                                             once=True, app_retries=0)
+                    self.assertEqual([('close', 1)], events)
                     self.assertEqual([2, 2], calls)
-                    self.assertLess(elapsed, 1.0)
-                    self.assertEqual([], [a for a in attempts if a['outcome'] != 'accepted'])
+                    self.assertEqual(['accepted'], [a['outcome'] for a in attempts])
 
     def test_unread_502_close_failure_stays_an_app_failure(self):
         # Arbitrary SyncByteStream generators are never entered during peek, so
