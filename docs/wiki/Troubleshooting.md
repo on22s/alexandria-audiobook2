@@ -1,20 +1,84 @@
 # Troubleshooting
 
-Start with the logs. They almost always name the problem:
+## Find the error
 
-- the **activity line** under the Script tab's Generate button — what a run is waiting on, the
-  attempt, and the time left;
-- `logs/api/<task>-latest.log` — the full log of each background task (for example
-  `logs/api/audio-latest.log`);
-- `logs/llm_responses.log` and `logs/review_responses.log` — every language-model reply during
-  script generation and review, with the finish reason, token counts and time taken. The
-  `*.requests.log` file beside each holds the exact request behind every reply, matched by its
-  `request=` id, so a bad reply can be replayed;
-- `logs/api/start.js/latest` — the launcher's log; `logs/sessions/` groups related install,
-  start and helper runs.
+- The activity line under **Generate Annotated Script** shows what the run
+  is waiting for, the attempt and the estimated time left. To check by API,
+  use `GET /api/status/eta` or `GET /api/status/<task>`.
+- For a background task, read the first error in `logs/api/<task>-latest.log`.
+  **Reports** lists past runs, files and review checkpoints.
+- For model replies, check `logs/llm_responses.log` and `logs/review_responses.log`
+  for the finish reason, token counts and elapsed time. Match the `request=`
+  ID to the neighboring `*.requests.log` to find the original request.
+  These files can contain book text and provider details.
 
-The README's [Troubleshooting](../../README.md#troubleshooting) section covers the launcher (Pinokio
-not reaching "Open Web UI"). This page covers the rest.
+### Report a failure
+
+In **Setup**, open **Speech engine** and select **Download failure log**.
+The API equivalent is `GET /api/logs/diagnostics?download=true`.
+The download includes `logs/api/diagnostics-latest.log` and one previous
+file (`.previous`) if available. It covers recent failures only.
+If the download is empty, check the server console for a full or read-only disk.
+
+The records include the task and stage, exception type, traceback locations,
+available status or exit codes, and hashed resource identifiers. They omit
+exception messages, source lines, request bodies, credentials, book text
+and full user paths.
+
+For system and GPU details, expand **TTS timing, loaded models and support report**.
+Choose **Refresh report** to review the [support report](../support-report.md)
+before you download it. Neither download submits a report. Review attachments
+for private information. Include your version or commit, what you did and when.
+The [platform status page](https://github.com/on22s/alexandria-audiobook2/issues/3775)
+explains how to help with systems outside the usual Linux AMD and Windows NVIDIA setups.
+
+## Pinokio
+
+If **Open Web UI** never appears, follow the [startup checks](../../README.md#troubleshooting).
+The launcher waits for `start.js` to report the web address. Check for an
+import error, port conflict, traceback or FastAPI startup error. Do not start
+another copy to fix a busy port. `env_doctor.py` can identify a missing
+`app/env` or a CPU build of PyTorch that replaced a GPU build.
+
+### Incomplete Whisper installation
+
+Stop a failed installer if Pinokio still shows it running. Select
+**Repair bundled Whisper installation**. Check the install log if it fails again.
+For a checksum mismatch or a modified or unpinned `whisper.cpp` source tree,
+preserve the affected file or folder and move it aside before retrying.
+
+The installer keeps the app environment and book data. It clears the incomplete
+status after it verifies the source and model and starts `whisper-cli`.
+The menu's file check alone cannot verify an older model's checksum.
+
+### Pinokio updates
+
+An update checks free space, starts the replacement app and tests the GPU
+on supported systems. If space runs out, check the reported shortfall.
+If an update stops or fails a check, start with the existing environment or
+try **Update** again. Keep the `.python` folder. Reinstall any extra packages
+you added to `app/env` yourself.
+
+- When a new install fails its check, Pinokio can retry with Python 3.12
+  and older PyTorch. On an Intel Mac, both attempts use the same versions.
+- If the replacement loses GPU or `llama_cpp` support, the installer keeps
+  the working environment and defers another attempt for 30 days.
+  For an old Python 3.10 or 3.11 environment, it can first retry with
+  Python 3.12. This can download PyTorch again.
+- On Linux with AMD graphics, the Preparer has its own `preparer_env`.
+  Pinokio updates it after the app. If that step fails, the updated app
+  still works and the Preparer keeps its old environment.
+
+To return to the previous environment, act before the next update removes
+the backup. Restore it before installing an older app that cannot use Python 3.14.
+
+1. Stop Alexandria. Check that `app/.env-previous` holds the old environment.
+2. Move `app/env` aside and rename `app/.env-previous` to `app/env`.
+3. If Pinokio also replaced the Preparer, check for `.preparer_env-previous`
+   at the repository root. Move `preparer_env` aside and rename the backup
+   to `preparer_env`.
+4. To delay the next Python upgrade for 30 days, create an empty
+   `app/.env-wait` file. Otherwise **Update** tries the upgrade again.
 
 ## Books and saves
 
@@ -66,9 +130,8 @@ summary, and the exit codes.
 
 ### Reasoning ("thinking") models
 
-Reasoning models work well — better, in fact. Set **Reasoning effort** to *low* and let the
-server cap the budget. **Do not** add `<think>` to the banned tokens: reasoning low measured
-better than reasoning off on every model that reasons.
+Set **Reasoning effort** to **low** and let the server cap the budget.
+Leave `<think>` out of the banned tokens. See [the measured settings](Setup-and-Serving.md).
 
 ### A model loaded with too little context
 
@@ -88,8 +151,9 @@ always safe for your VRAM. Count the prompt, response and reasoning budget toget
 Read the activity line: it names the step, the unit, the attempt, and what it is waiting on (the
 model, a rate-limit backoff, a retry).
 
-- If it has said nothing for minutes, the server has stopped answering — test it from Setup.
-- A run paused by **When retries run out → pause** waits for you to click Resume.
+- If the display stops changing for several minutes, test the server from Setup.
+- If you chose **Pause and wait for me** under **When retries run out**,
+  click **Resume** when you are ready.
 
 ### Pause is greyed out
 
@@ -112,8 +176,8 @@ the reply.
 
 ### The model download fails or is very slow
 
-- The TTS models (about 3.5 GB each) download from Hugging Face the first time you render.
-  A download stuck at 0% is a network problem, not a frozen app.
+- Check the Editor log. If a Hugging Face download stays at 0%, check
+  the network and proxy settings.
 - **China or restricted networks:** point downloads at a mirror before launching:
 
   ```
@@ -131,7 +195,7 @@ the reply.
 
 - Read the first traceback in `logs/api/audio-latest.log`.
 - Make sure there is enough GPU memory (see the README's [GPU compatibility](../../README.md#gpu-compatibility)).
-- As a last resort, set **Device** to `cpu` — much slower.
+- Try the slower **CPU** option under **Device**.
 - On an AMD APU the app uses fp32 automatically; if you forced `bf16`, remove it.
 
 ### A clone voice doesn't work
@@ -144,8 +208,8 @@ the reply.
 ### A LoRA adapter isn't found
 
 - Check that training finished (Training tab).
-- Adapter paths are relative to the project folder — check that `lora_models/<adapter_id>`
-  exists.
+- Check that `lora_models/<adapter_id>` exists under the
+  [data folder](../guides/PROJECT_STRUCTURE.md#output-files).
 - Refresh the adapter list in the Voices tab.
 
 ### A trained voice never stops talking
@@ -171,10 +235,11 @@ meanwhile, and retrain at a learning rate of 1e-6 (see the [Training guide](Trai
 ### Rendering is slow
 
 1. Click **Auto-Configure** in Setup.
-2. Turn on **Compile Codec** — 3–4× faster after a one-time 30–60 s warm-up.
-3. Turn on **Sub-batching** — less GPU time wasted on padding.
+2. Turn on **Compile Codec** for long runs. After a 30 to 60 second warm-up,
+   decoding can run three to four times faster.
+3. Turn on **Sub-batching** to reduce padding.
 4. Raise **Parallel Workers** if memory allows.
-5. A language model on the same card halves what the TTS can use. If yours is hosted
+5. A language model on the same card uses some of that memory. If yours runs
    elsewhere, open **Provider request options** and set **Runs on this machine's GPU?** to **No**.
 
 See [Batch generation](Batch-Generation.md).
@@ -202,11 +267,10 @@ speed.
 
 ### Broken or tiny MP3 files (428 bytes)
 
-ffmpeg is missing or cannot encode MP3. The installer builds ffmpeg into the app's environment,
-so this usually means the app is running outside `app/env`: start it from Pinokio, or activate
-`app/env`. Every generated file is checked, and the Editor flags a broken chunk.
+Check whether FFmpeg can encode MP3. Start the app in Pinokio or activate
+`app/env` to use the installed copy. The Editor flags broken audio on its line.
 
-To check an ffmpeg by hand:
+To check the available MP3 encoders, run this command.
 
 ```bash
 ffmpeg -encoders 2>/dev/null | grep mp3
@@ -239,7 +303,7 @@ ffmpeg -encoders 2>/dev/null | grep mp3
 
 ### The voice sounds flat after training
 
-- The training data lacks emotional variety — the most common cause.
+- Check whether the training samples cover different emotions.
 - Rebuild the dataset with varied emotion and text pairs (happy, angry, sad, whispered,
   shouted).
 - Try a lower LoRA rank (8–16) to keep more of the base model's expressiveness.
@@ -264,8 +328,8 @@ and retries with backoff. If errors continue:
 
 ```bash
 cd app
-python run_isolated_api_tests.py          # quick — model-free API checks in a throwaway copy
-python run_isolated_api_tests.py --full   # also generation — needs a GPU and an LLM
+python run_isolated_api_tests.py          # model-free checks in a throwaway copy
+python run_isolated_api_tests.py --full   # generation requires a GPU and a language model
 ```
 
 It starts its own copy of the app with an empty data folder, so your books and voices are not

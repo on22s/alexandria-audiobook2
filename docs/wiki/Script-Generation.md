@@ -5,23 +5,27 @@ a delivery instruction for the voice.
 
 ## The pipeline
 
-1. **Upload** a book (`.txt`, `.md`, `.epub`, or a supported `.docx`; batch mode accepts `.txt`, `.md`, and `.epub`) in the Script tab. EPUB and DOCX files are converted
-   to plain text on upload.
-2. **Generate Annotated Script** runs three passes over the text:
-   1. **Split** — divide the text into narration and spoken lines. Setup → **Step 1:
-      dialogue detection** chooses how:
-      - **Quote marks first, model for the rest** (recommended): use the quote marks when they clearly split a chunk and
-        pass a check; otherwise ask the model. Every published result used this.
-      - **Quote marks only** — never ask the model.
-      - **Quote-aware** — like quote marks, but quoted terms inside narration stay
-        narration.
-      - **Model only** — always ask the model.
-   2. **Attribute** — give every spoken line a speaker from the book's cast list, using the
-      surrounding text.
-   3. **Instruct**: write a delivery instruction for every line.
-   - To control standalone bracketed paragraphs (`[...]`, `<...>`, `《...》`, or `【...】`) for the current book, turn on **Expert settings** in Setup, open **Script strategy**, and configure **Bracketed paragraphs** (narration, speech, or `SYSTEM` voice, plus an option to let Step 1 label any line `SYSTEM`).
-3. **Review** (optional) — a second model pass that fixes common mistakes (see below).
-4. **Voices** — every speaker in the script gets a voice card in the Voices tab.
+1. In **Script**, upload a TXT, Markdown, EPUB or supported DOCX file.
+   The app extracts plain text from EPUB and DOCX. For DOCX, review and
+   accept the preview first. Batch mode excludes DOCX.
+2. Choose **Generate Annotated Script**. The app runs three passes.
+   1. **Split** separates narration and dialogue. In Setup, use
+      **Step 1: dialogue detection** to select a method.
+      - **Quote marks first, model for the rest** uses clear quote boundaries
+        that pass validation. It asks the model about other passages.
+      - **Quote marks only** skips the model.
+      - **Quote-aware** can keep quoted terms in narration and refer
+        ambiguous passages to the model.
+      - **Model only** asks the model for every passage.
+   2. **Attribute** uses the cast list and surrounding text to assign speakers.
+   3. **Instruct** adds a delivery note to each line.
+3. Use **Review Script** to check for common mistakes.
+4. Open **Voices** to see a card for each speaker.
+
+For standalone `[...]`, `<...>`, `《...》` or `【...】` paragraphs, turn on
+**Expert settings** in Setup. In **Script strategy**, open **Bracketed
+paragraphs**. Choose narration, speech or the `SYSTEM` voice for this book.
+You can also let the first pass label any line `SYSTEM`.
 
 Each pass is checkpointed. A run can be paused, resumed after a crash or power cut, saved as
 a snapshot of the finished part, or started over without losing your settings. The activity
@@ -83,22 +87,24 @@ The script is a JSON array:
 ]
 ```
 
-- **`speaker`** — `NARRATOR`, or a character's name in capitals from the cast list.
-- **`text`** — exactly what is spoken. Attribution tags ("she said") belong to the narration,
-  and quote marks are dropped: the speaker field records that a line is speech.
-- **`instruct`** — a short voice direction of one or two sentences (about 8–15 words)
-  describing emotion, delivery and vocal quality.
+- `speaker` identifies the narrator (`NARRATOR`) or a character in the
+  cast. Check `UNKNOWN` lines during review and correct aliases as needed.
+- `text` holds the words to read. Put tags such as "she said" in narration.
+  The speaker field identifies dialogue, so the script can omit quote marks.
+- `instruct` holds the third pass's delivery note, typically one or two
+  sentences of about 8 to 15 words. Where supported, the speech engine adds
+  the speaker's [identity anchor](Voice-Types.md#identity-anchor-and-style-timeline)
+  when it renders the line.
 
 ## Writing good instructions
 
-The `instruct` field is sent to the speech engine as voice direction. Layer up to three things:
+Use `instruct` to describe the sound you want.
 
-1. **Emotional tone** — what the character feels: furious, fearful, triumphant, hollow,
-   desperate, amused.
-2. **Delivery** — how they say it: whispered, low drawl, clipped and curt, measured, rising
-   intensity.
-3. **Vocal quality** — what the voice does: voice cracking, gravelly, tight, raw, breathy,
-   strained.
+1. **Emotional tone.** The character can sound furious, fearful, triumphant,
+   hollow, desperate or amused.
+2. **Delivery.** Try a whisper, a low drawl, clipped words or rising intensity.
+3. **Vocal quality.** Describe a change such as a cracking, tight, breathy
+   or strained voice.
 
 Not every line needs all three. A low-stakes line can be simple ("Casual, offhand remark.");
 save the rich, layered instructions for emotional peaks.
@@ -111,17 +117,17 @@ save the rich, layered instructions for emotional peaks.
 - `"Devastated, voice cracking, struggling to hold composure."`
 - `"Sharp whispered warning, urgent and hushed."`
 
-**The narrator** defaults to `"Neutral, even narration."`. At a change of mood in the scene, one
-modifier is allowed — `"Tense, clipped narration."`, `"Quiet, somber narration."`, `"Wry,
-light narration."` — and the same tone holds across the narrator's lines within that scene.
+The narrator defaults to `"Neutral, even narration."` Change the tone when the
+scene changes. For example, use `"Tense, clipped narration."`, `"Quiet, somber
+narration."` or `"Wry, light narration."` Keep that tone across the scene.
 
 **Avoid**
 
-- Physical actions ("trembling", "leaning forward") — describe the voice, not the body.
+- Physical actions such as "trembling" or "leaning forward". Describe what the listener hears.
 - Two words that mean the same thing ("sneering contempt, dripping with disdain").
-- Weak qualifiers ("slightly", "a bit") — they dilute the direction.
-- Bare speed words ("fast", "slow") — show pace through energy instead ("urgent intensity",
-  "heavy, weighted delivery").
+- Weak qualifiers such as "slightly" or "a bit".
+- Bare speed words such as "fast" or "slow". Try "urgent intensity" or
+  "heavy, weighted delivery".
 - Words that describe the voice itself ("deep", "raspy"). They fight the chosen voice; the
   voice's identity anchor removes them.
 
@@ -131,7 +137,7 @@ drained, gravelly, tight, raw, breathy, hushed, booming, clipped, strained. The
 
 ### Non-verbal sounds
 
-Sounds are written as real, pronounceable text — never as bracketed tags or special tokens:
+Write sounds as pronounceable words with a matching instruction.
 
 - gasps: "Ah!", "Oh!" with an instruction such as "Fearful, sharp gasp.";
 - sighs: "Haah...", "Hff...";
@@ -139,7 +145,7 @@ Sounds are written as real, pronounceable text — never as bracketed tags or sp
 - crying: "Hic... sniff...";
 - exclamations: "Mmm...", "Hmm...", "Ugh...".
 
-Nothing unspeakable — bare tags, pictographic kana — reaches the speech engine.
+Speech preparation removes bare tags and unpronounceable symbols such as pictographic kana.
 
 ## Language-model settings
 
@@ -147,8 +153,8 @@ Set these in the Setup tab:
 
 - **Base URL**, **API Key** (`local` for a local server, or `env:NAME` to read an environment
   variable) and **Model Name**.
-- **Reasoning effort** — use *low* for reasoning models. Do not ban `<think>`: reasoning low
-  measured better than reasoning off on every model that reasons.
+- Set **Reasoning effort** to **low** for reasoning models. Leave `<think>`
+  out of the banned tokens.
 
 ### Sampling defaults
 
@@ -162,31 +168,29 @@ Set these in the Setup tab:
 | Presence penalty | 0 | |
 | Banned tokens | empty | comma-separated; leave `<think>` out |
 
-The published accuracy numbers were measured at temperature 0, where a repeat run gives the
-same answer on every line.
+Most [speaker benchmarks](Results.md) use temperature 0. Check each run's
+settings before you compare results.
 
 ### How the text is divided
 
-- **Step 1** sends about 3,000 characters per request (Setup → **Step 1: text per request**).
-- **Step 2** sends 25 lines per request, plus about 2,000 characters of surrounding text
-  around them. That surrounding block is what the `michel2_full` prompt adds, and it is the
-  biggest single improvement measured. Setting it to 0 reproduces the scores from before
-  2026-09-19.
+- **Step 1: text per request** defaults to 3,000 characters in Setup.
+- **Step 2** sends 25 lines per request by default. The `michel2_full`
+  prompt adds about 2,000 characters of surrounding text. To reproduce
+  the earlier setup from before September 19, 2026, set the extra text to 0.
 - The cast list is carried from request to request so names stay consistent.
 - If a request fails, **context rescue** retries it with wider windows (2,000, 4,000 and 6,000
   characters, two retries each).
 
 ## Reviewing a script
 
-After generation, **Review Script (Optional)** runs a second model pass that fixes:
+**Review Script (Optional)** asks the model to check five kinds of mistake.
 
-1. **Attribution tags inside dialogue**: moves "said he", "she replied" and similar out of dialogue into separate NARRATOR entries without dropping words.
-2. **Narration given to a character** — splits it out as NARRATOR.
-3. **Dialogue hidden in narration** — extracts it as the character's line.
-4. **Narration split too finely** — merges short consecutive narrator lines from the same
-   scene.
-5. **Invalid instructions** — turns physical actions into vocal equivalents, and keeps valid
-   rich instructions.
+1. Move speech tags such as "said he" into separate `NARRATOR` entries
+   without dropping words.
+2. Return narration assigned to a character to `NARRATOR`.
+3. Give dialogue hidden in narration to the speaker.
+4. Merge short, consecutive narrator lines from the same scene.
+5. Replace physical actions with vocal directions and keep valid instructions.
 
 **Contextual Review (+/- N entries)** processes the script in overlapping windows (4 lines either side by
 default), so the model sees the surrounding lines. It is more accurate for speaker and tone
@@ -206,28 +210,35 @@ aliases** lets you correct them, so "Betty" and "BEATRICE" share one voice.
 
 ## Prompts
 
-Each of the three passes reads its own prompt file in `app/`, while the review pass reads `review_prompts.txt` at the repository root:
+In **Setup**, turn on **Expert settings** and open **Prompt studio**.
 
-- `app/default_prompts_segment.txt` (step 1), `app/default_prompts_attribute.txt` (step 2),
-  `app/default_prompts_instruct.txt` (step 3);
-- `review_prompts.txt` (repository root) for the review pass.
+1. Choose a **Step 2 prompt preset (speaker attribution)**. The names match
+   [the benchmark recipes](../../RECIPES.md). The default is `michel2_full`.
+2. Edit the system prompt, user instruction or worked example.
+   **What the model will see** previews the exact messages for step 2.
+   API clients can use `POST /api/prompts/attribution_preview`.
+3. Click **Save preset and Setup** to keep the preset in `config.json`.
+   To remove one, use **Delete preset and save Setup**.
+   **Reset to Defaults** reloads the files without restarting the app.
 
-Each file holds a system message, a `---SEPARATOR---` line, then a user message with
-`{roster}` and `{batch}` placeholders.
+To change the review pass, edit **Review System Prompt** and
+**Review User Prompt Template**. Each template separates the system message and user message with
+`---SEPARATOR---`. Keep the placeholders for that step.
 
-To change them:
+| Step | Default file | Placeholders |
+|---|---|---|
+| Split | [default_prompts_segment.txt](../../app/default_prompts_segment.txt) | `{chunk}` |
+| Assign speakers | [default_prompts_attribute.txt](../../app/default_prompts_attribute.txt) | `{roster}`, `{batch}` |
+| Add delivery notes | [default_prompts_instruct.txt](../../app/default_prompts_instruct.txt) | `{batch}` |
+| Review | [review_prompts.txt](../../review_prompts.txt) | `{context}`, `{batch}` |
 
-- **In Setup**: choose the attribution prompt variant, edit the text, and click **Save preset and Setup**.
-  Presets survive restarts. `michel2_full` is the default. `michel2_spoken`, which asks only
-  about the spoken lines, scored 70.1% against 63.6% on Qwen3-14B without an adapter (a local
-  three-book gold set) with about 3× less step-2 time ([details](../features/spoken-only-attribution.md)).
-  Other models are not measured yet; keep the prompt an attribution adapter was trained on.
-  Hover or focus a setting or its label for half a second for help and, where measured, a recommendation.
-- **What the model will see** shows the exact messages step 2 would send.
-- **Reset to Defaults** reloads the files without a restart.
-
-Changing the prompt changes the measurement: a published score belongs to its prompt
-variant. See [Prompts and adapters](Prompts-and-Adapters.md).
+The [prompt variants](../../app/attribution_prompt_variants.py) change the
+request format. For example, `michel2_shot` adds a worked example.
+`michel2_spoken` asks about spoken lines only. In a
+[three-book comparison](../features/spoken-only-attribution.md) on Qwen3-14B
+without an adapter, it scored 70.1% versus 63.6% and took about a third
+of the time for step 2. Each score belongs to the prompt the test used.
+Serve an [adapter with its training prompt](Prompts-and-Adapters.md).
 
 ### Books in other languages
 
@@ -237,9 +248,8 @@ attributing speech) and set **TTS Language** to match.
 
 ## Which model to use
 
-The measured recommendations — by GPU memory, with scores — are in
-[Which model for your card](Which-Model-For-Your-Card.md) and in the README's
-[Recommended LLM models](../../README.md#recommended-llm-models). In short:
+See [recommended models by GPU memory](Which-Model-For-Your-Card.md)
+and [prompt scores](Results.md#prompt-comparisons).
 
 - **Qwen3.8-27B** at UD-Q3_K_XL is the most accurate local model that fits a 16 GB card.
 - **Qwen3.6-35B-A3B** is the fast choice: about as fast as an 8B model, about 11 points more
