@@ -272,6 +272,54 @@ class PersonaSampleCutTests(unittest.TestCase):
         for cap in range(4, len(link)):
             self.assertEqual("See", validation.get_bounded_sample(link + rest, cap, True))
 
+    @given(st.sampled_from(("()", "（）")), st.sampled_from(("電子版", "digital")),
+           st.sampled_from(("紙版", "print")), st.sampled_from(("", "については Help をご覧ください。")))
+    @example("（）", "電子版", "紙版", "については Help をご覧ください。")
+    def test_slash_between_labels_stays_outside_the_wrapped_link(self, pair, first, second, rest):
+        opener, closer = pair
+        intro = f"資料{opener}{first}"
+        prefix = f"{intro} {opener}https://example.test/ebook{closer}"
+        tail = f"/{second}{closer}{rest}"
+        self.assert_last_cut(prefix, tail, 0)
+        self.assertEqual(intro, validation.get_bounded_sample(prefix + tail, len(prefix) - 1))
+        # Without an enclosing label the same slash continues the path.
+        path = f"See {opener}https://example.test/ebook{closer}"
+        self.assertEqual("See", validation.get_bounded_sample(path + tail, len(path)))
+        self.assert_last_cut(f"{path}/{second}{closer}", rest + " More.", 0)
+
+    @given(st.lists(st.integers(1, 5), min_size=1, max_size=4),
+           st.sampled_from(("east", "東")), st.sampled_from(("", "See ")))
+    @example([1], "east", "See ")
+    def test_nested_query_values_fit_only_with_the_final_wrapper(self, depths, value, intro):
+        params = ["&next=" + "(" * depth + value + ")" * depth for depth in depths]
+        link = intro + "(https://example.test/go?q=(business))" + ")".join(params) + ")"
+        rest = "については Help をご覧ください。"
+        self.assert_last_cut(link, rest, 0)
+        for cap in range(len(intro) + 1, len(link)):
+            self.assertEqual(intro.strip(), validation.get_bounded_sample(link + rest, cap, True))
+
+    def test_deep_query_values_do_not_split_at_an_earlier_closer(self):
+        start = "See (https://example.test/go?q=(business))"
+        incomplete = start + "&next=" + "(" * 4096 + "east"
+        link = incomplete + ")" * 4097
+        rest = "については Help をご覧ください。"
+        for query in (incomplete, link[:-1], link):
+            self.assertEqual("See", validation.get_bounded_sample(query + rest, len(start)))
+        self.assertEqual(link, validation.get_bounded_sample(link + rest, len(link)))
+        self.assertEqual("See", validation.get_bounded_sample(link + " More.", len(link) - 1))
+        self.assertEqual(link, validation.get_bounded_sample(link + " More.", len(link)))
+
+    def test_only_the_outer_label_takes_a_slash_from_a_path(self):
+        intro = "Formats (digital "
+        prefix = intro + "(https://example.test/guide)"
+        link = prefix + "/chapter)"
+        tail = "/print)については Help をご覧ください。"
+        self.assertEqual(intro.strip(), validation.get_bounded_sample(link + tail, len(prefix)))
+        self.assert_last_cut(link, tail, 0)
+        # A closed label before the link cannot take its final parenthesis.
+        link = "See (digital) (https://example.test/guide)/chapter)"
+        self.assert_last_cut(link, "については Help をご覧ください。", 0)
+
     @given(st.sampled_from(tuple("。、！？」』】），；：")), st.sampled_from(("&lang=zh", "/", "%20", "#more", "=")))
     @example("！", "&lang=zh")
     @example("！？", "&lang=zh")

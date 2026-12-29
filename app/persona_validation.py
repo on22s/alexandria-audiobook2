@@ -143,27 +143,63 @@ _ROW_END = rf"{_SPACES}(?:[\[【［]|{_LINE}|$)"
 _TIMESTAMP = r".\d{1,2}:\d\d"
 
 
-def _get_link_wrapper_close(text, url, cap, token_end):
+def _has_outer_link_label(text, start, opener, closer):
+    """Look for an enclosing label before the link's own wrappers."""
+    depth = 0
+    for pos in range(start - 1, -1, -1):
+        char = text[pos]
+        if char in "\r\n\u2028\u2029":
+            break
+        if char == closer:
+            depth += 1
+        elif char == opener:
+            if not depth:
+                return bool(text[pos + 1:start].strip())
+            depth -= 1
+    return False
+
+
+def _get_link_wrapper_close(text, match, cap, end):
     """Find the closer for the opener outside the URL, even before adjacent prose."""
     import regex
+    url, token_end = match.span("link")
     opener = text[url - 1]
     closer = _LINK_WRAPPER_CLOSE.get(opener)
     if closer is None:
         return None
     opening, closing = re.escape(opener), re.escape(closer)
-    continuation = rf"{closing}*+[+/%&=#][^\s<>{opening}{closing}]++{closing}"
-    depth = 1
-    for bracket in regex.finditer(rf"{opening}|{closing}++", text, pos=url, endpos=cap):
-        if bracket[0] == opener:
-            depth += 1
+    # Scan past the cut once. A later unmatched closer after a path or query
+    # continuation supersedes the earlier one, even across nested values.
+    close = previous = None
+    depth = 0
+    for bracket in regex.finditer(rf"{opening}++|{closing}++", text, pos=url, endpos=token_end):
+        if close is None and bracket.start() >= cap:
+            return None
+        count = bracket.end() - bracket.start()
+        if text[bracket.start()] == opener:
+            depth += count
             continue
-        depth -= len(bracket[0])
-        if depth <= 0:
-            # A path or query continuation before a later closer keeps this run inside the link.
-            if not regex.match(continuation, text, pos=bracket.end(), endpos=token_end):
-                return bracket.end() + depth - 1
-            depth = 1
-    return None
+        depth -= count
+        if depth >= 0:
+            continue
+        previous, close = close, bracket.end() + depth
+        if bracket.end() == token_end or text[bracket.end()] not in "+/%&=#":
+            break
+        depth = 0
+    else:
+        # A new parenthesized value without a final wrapper cannot justify
+        # cutting at the earlier closer, even if the value itself balances.
+        if close is None or text.find(opener, close, token_end) >= 0:
+            return None
+    # In "(digital (URL)/print)" the last parenthesis belongs to the label.
+    if (end > cap and previous is not None and depth == -1 and text[previous + 1] == "/"
+            and regex.fullmatch(r"[^/?%&=#]++", text, pos=previous + 2, endpos=close)
+            and _has_outer_link_label(text, match.start(), opener, closer)):
+        return previous
+    # Prefer a trailing wrapper over an earlier closer in a query.
+    if close < end and (end <= cap or text.find(closer, end, token_end) >= 0):
+        return None
+    return close
 
 
 def _get_link_end(text, match, cap):
@@ -174,12 +210,12 @@ def _get_link_end(text, match, cap):
     if not (text[start:url].endswith("<") and text.startswith(">", end)):
         token_end = end
         end = regex.search(_LINK_LAST, text, pos=start, endpos=end).end()
-        if end > cap and url > start:
-            wrapper_close = _get_link_wrapper_close(text, url, cap, token_end)
-            # Prefer a trailing wrapper over an earlier closer in a query.
-            if wrapper_close is not None and text.find(text[wrapper_close], end, token_end) < 0:
-                end = wrapper_close
-        if end > cap:
+        wrapper_close = None
+        if url > start and (end > cap or end < token_end):
+            wrapper_close = _get_link_wrapper_close(text, match, cap, end)
+        if wrapper_close is not None:
+            end = wrapper_close
+        elif end > cap:
             last = max(url, *(text.rfind(mark, url, end) for mark in "/%&=#"))
             ascii_end = regex.match(r"[!-~]*+", text, pos=last, endpos=end).end()
             separator = regex.search(r"[^\x00-\x7f](?<=[\p{Term}\p{Pe}\p{Pf}])",
