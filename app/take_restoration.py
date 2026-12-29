@@ -82,16 +82,21 @@ def _get_candidate(current, record):
     if proof is None:
         raise ValueError('This saved take has no proven generation dependencies; it remains available for audition.')
     take = captured.get('take')
-    if type(take) is not int or take < 0:
-        raise ValueError('The saved take counter is unknown; this snapshot remains available for audition.')
+    recorded = captured.get('generation_inputs')
     candidate = {**current, 'take':take}
+    if take is None and type(recorded) is dict and 'take' not in recorded:
+        # A line gets its counter with its second take. The first receipt hashed
+        # a missing key, so 0 or null here would not match it (#3924).
+        del candidate['take']
+    elif type(take) is not int or take < 0:
+        raise ValueError('The saved take counter is unknown; this snapshot remains available for audition.')
     inputs = get_chunk_generation_inputs(candidate)
     synthesis = captured.get('synthesis_receipt')
     if (proof['book_token'] != record['book_token'] or proof['audio']['sha256'] != record['sha256']
             or proof['audio']['size'] != record['bytes']
             or {key:proof['audio'][key] for key in ('frames','sample_rate','channels')} != record['shape']
             or captured.get('audio_revision') != proof['audio_revision']
-            or inputs != captured.get('generation_inputs')
+            or inputs != recorded
             or get_recovery_digest(inputs) != proof['dependencies']['inputs_sha256']
             or type(synthesis) is not dict or synthesis.get('audio_revision') != proof['audio_revision']
             or get_recovery_digest(synthesis) != proof['synthesis_sha256']):
@@ -310,7 +315,8 @@ def restore_editor_take(manager, index, request, expected):
                             before_update=ensure_audio_generation_commit_active,
                             audio_source=str(path), publication_audio=proof['audio'],
                             restore_speech_receipt=speech is not None,
-                            take=candidate['take'], status='done', audio_revision=proof['audio_revision'],
+                            # None selects a take without a counter; get_row_for_save drops the key.
+                            take=candidate.get('take'), status='done', audio_revision=proof['audio_revision'],
                             error=None, drift=None, outlier=None, pronunciation_receipt=record['captured'].get('pronunciation_receipt'),
                             synthesis_receipt=record['captured']['synthesis_receipt'], speech_verification=speech,
                             speech_verification_failure=None, speech_verification_recheck=None, **{KEY:proof})

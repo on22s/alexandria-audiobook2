@@ -411,8 +411,9 @@ async def create_chunk_word_timing(index: int, request: WordTimingRequest):
                                  else 'Timing ready. ASR spans do not certify pronunciation.')
             return result
         except (ValueError, OSError, KeyError, TypeError) as error:
-            state['logs'].append('Timing failed: ' + get_safe_error(error))
-            raise HTTPException(status_code=409, detail=str(error)) from error
+            reason = get_task_failure_text(error)
+            state['logs'].append('Timing failed: ' + reason)
+            raise HTTPException(status_code=409, detail=reason) from error
     # Both the bounded ffmpeg decode and whisper.cpp --no-gpu provider are CPU
     # work. Keep the per-task lease and cancellation ownership through cleanup.
     return await run_claimed_task_worker('word_timing', run, cpu_only=True)
@@ -430,7 +431,7 @@ def get_word_timing_audio(index: int,
             expected_uid, expected_audio_revision, sha256, check_chunk_identity)
     except (ValueError, OSError) as error:
         raise_book_fault(error)
-        raise HTTPException(status_code=409, detail=str(error)) from error
+        raise HTTPException(status_code=409, detail=get_task_failure_text(error)) from error
     return WordTimingAudioResponse(stream, size, suffix)
 
 
@@ -597,8 +598,9 @@ async def recheck_chunk_speech(index: int, request: SpeechVerificationRequest):
             state['logs'].append('Speech check: '+result['receipt']['status']+'. Listening review is still needed.')
             return result
         except (ValueError,OSError,KeyError,TypeError,RuntimeError) as error:
-            state['logs'].append('Speech check failed: '+get_safe_error(error))
-            raise HTTPException(status_code=409,detail=str(error)) from error
+            reason = get_task_failure_text(error)
+            state['logs'].append('Speech check failed: '+reason)
+            raise HTTPException(status_code=409,detail=reason) from error
     return await run_claimed_task_worker('speech_verification',run,cpu_only=True)
 
 

@@ -91,6 +91,7 @@ from pass_quality import (
     get_checkpoint_segment_cut,
     get_divider_reconciled_rows,
     get_marks_reading,
+    get_preceding_entries,
     get_segment_chunk_quality,
     get_system_mask_views,
     get_system_quote_analysis,
@@ -1635,6 +1636,27 @@ def get_pass2_recovery_destination(checkpoint, frozen, cast=None):
     return destinations
 
 
+def get_pass2_recovery_preceding_entries(checkpoint, frozen):
+    """The saved script row before each failed row, as the live gate read it.
+
+    None when the checkpoint does not place every failed row once. The
+    destination check then decides whether that shape is a supported old
+    checkpoint. A checkpoint with no saved fingerprint gets here before its
+    rows are checked, so a damaged row is refused.
+    """
+    segmented, indices = checkpoint.get("segmented"), checkpoint["failed"].get("indices")
+    if (not isinstance(segmented, list) or not isinstance(indices, list) or len(indices) != len(frozen)
+            or any(type(i) is not int or not 0 <= i < len(segmented) for i in indices)
+            or len(set(indices)) != len(indices)):
+        return None
+    preceding = get_preceding_entries(segmented, indices)
+    if any(index and not (isinstance(row, dict) and isinstance(row.get("type"), str)
+                          and isinstance(row.get("text"), str))
+           for index, row in zip(indices, preceding, strict=True)):
+        _refuse_recovery_evidence(field='checkpoint.segmented.preceding')
+    return preceding
+
+
 def get_pass2_recovery_evidence(checkpoint):
     """The live gate's source and cast inputs, recovered from the failed run.
 
@@ -1717,7 +1739,8 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                 frozen, entries, evidence["source_text"],
                 known_names=evidence["known_names"],
                 established_names=evidence["established_names"],
-                speaker_aliases=evidence["speaker_aliases"])
+                speaker_aliases=evidence["speaker_aliases"],
+                preceding_entries=get_pass2_recovery_preceding_entries(checkpoint, frozen))
             if not report.get("passed"):
                 return {"accepted": False, "report": report}
             destinations = get_pass2_recovery_destination(checkpoint, frozen, cast=evidence["cast"])

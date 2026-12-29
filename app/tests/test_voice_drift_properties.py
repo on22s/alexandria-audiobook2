@@ -3,6 +3,7 @@
 Kept in a dedicated module so Windows-CI test suites never import hypothesis at
 module load time. Deterministic and bounded via tests/hypothesis_profile.py.
 """
+import json
 import math
 import os
 import sys
@@ -83,6 +84,27 @@ _REFERENCE_VALUES = st.one_of(
     _SAFE_TEXT,
     _SAFE_TEXT,
     _PATH_LIKE_VALUES,
+)
+
+
+_RELATIVE_OR_ESCAPING_PATHS = st.one_of(
+    st.lists(st.sampled_from(("..", ".", "a", "lora_models", "")), min_size=1, max_size=4).flatmap(
+        lambda parts: st.sampled_from(("/".join(parts), "\\".join(parts), "/".join(parts) + "/x.wav"))),
+    _PATH_LIKE_VALUES,
+)
+
+_ANY_VOICE_ENTRY = st.one_of(
+    st.builds(lambda kind_field, path: {"type": kind_field[0], kind_field[1]: path},
+              _REFERENCE_KIND_AND_FIELD, _RELATIVE_OR_ESCAPING_PATHS),
+    st.builds(lambda name: {"alias_of": name}, st.sampled_from(("BAD", "GOOD", "BAD2", ""))),
+    st.builds(lambda key, value: {"type": "clone", "ref_audio": "ref.wav", key: value},
+              st.sampled_from(("seed", "description", "style_timeline", "version_timeline", "members")),
+              st.one_of(
+                  _ANY_CONFIG_VALUE,
+                  st.lists(st.fixed_dictionaries({"from_index": _ANY_SCALAR},
+                                                 optional={"character_style": _ANY_SCALAR}), max_size=2),
+              )),
+    _ANY_CONFIG_VALUE,
 )
 
 
@@ -213,9 +235,55 @@ class VoiceDriftPropertyTests(unittest.TestCase):
         else:
             self.assertEqual([], report["results"])
 
+    @example(bad_voice={"type": "clone", "ref_audio": "../x.wav"}, bad_audio="b.wav")
+    @example(bad_voice={"type": "lora", "adapter_path": "../x"}, bad_audio="b.wav")
+    @example(bad_voice={"alias_of": "BAD"}, bad_audio="b.wav")
+    @example(bad_voice={"type": "clone", "ref_audio": "ref.wav", "seed": float("nan")}, bad_audio="b.wav")
+    @example(bad_voice={"type": "clone", "ref_audio": "ref.wav", "seed": b""}, bad_audio="b.wav")
+    @example(bad_voice={"type": "clone", "ref_audio": "ref.wav",
+                        "style_timeline": [{"from_index": 0, "character_style": 123}]}, bad_audio="b.wav")
+    @example(bad_voice={"type": "clone", "ref_audio": "ref.wav"}, bad_audio="../x.wav")
+    @example(bad_voice={"type": "clone", "ref_audio": "ref.wav"}, bad_audio=".")
+    @given(bad_voice=_ANY_VOICE_ENTRY, bad_audio=_RELATIVE_OR_ESCAPING_PATHS)
+    def test_one_bad_line_never_costs_another_line_its_score(self, bad_voice, bad_audio):
+        from tts import _resolve_asset_path
+
+        root = os.path.join(os.path.realpath(self.tmp.name), "book")
+        os.makedirs(root, exist_ok=True)
+        for name in ("ref.wav", "a.wav", "b.wav", "../x.wav"):
+            with open(os.path.join(root, name), "wb") as handle:
+                handle.write(b"RIFF")
+        chunks = [{"uid": f"u{i}", "speaker": speaker, "status": "done", "audio_path": audio}
+                  for i, (speaker, audio) in enumerate((("GOOD", "a.wav"), ("BAD", bad_audio), ("GOOD", "a.wav")))]
+        config = {"GOOD": {"type": "clone", "ref_audio": "ref.wav"}, "BAD": bad_voice}
+        attempted, decoded = [], []
+
+        def fake_decode(src, folder, stem):
+            attempted.append(src)
+            with voice_drift._open_regular_audio_file(src):
+                pass
+            decoded.append(src)
+            return src
+
+        with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": root}), \
+             patch.object(voice_drift, "_decode_to_wav", side_effect=fake_decode):
+            report = voice_drift.check_voice_drift(
+                chunks, config, root, sys.executable, 0.45, resolve_asset_path=_resolve_asset_path,
+                score_pairs=lambda pairs, python: ([0.8] * len(pairs), None))
+        self.assertIsNone(report["error"])
+        rows = {row["uid"]: row for row in report["results"]}
+        self.assertEqual((0.8, 0.8), (rows["u0"]["score"], rows["u2"]["score"]))
+        for row in report["results"]:
+            self.assertNotEqual(row["score"] is None, "error" not in row, row)
+        for path in decoded:
+            self.assertTrue(os.path.realpath(path).startswith(root + os.sep), path)
+        for path in attempted:  # "." names the book folder itself, which the open above refuses
+            self.assertTrue((os.path.realpath(path) + os.sep).startswith(root + os.sep), path)
+        self.assertNotIn(root, json.dumps(report))
+
     def test_the_shared_profile_is_in_force(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(4, len(configured))
+        self.assertEqual(5, len(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 

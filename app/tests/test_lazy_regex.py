@@ -1,8 +1,12 @@
 """Tests for app/lazy_regex.py and deferred regexes in core analysis modules."""
 
+from collections import UserDict, deque, namedtuple
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 import copy
+import enum
 import importlib
+import itertools
 import os
 import pickle
 import re
@@ -11,6 +15,7 @@ import sys
 import threading
 import time
 import types
+import typing
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -23,6 +28,7 @@ import almanfi_script_refusals
 import atofe_redaction_patterns
 import dialogue_spans
 import language_prompt_packs
+import lara_facade
 import lazy_regex
 import linia_sentence_boundaries
 import linia_token_windows
@@ -466,3 +472,208 @@ print(json.dumps(stats))
             self.assertEqual(eager.sub("Z", text), lazy.sub("Z", text))
             self.assertEqual(eager.subn("Z", text), lazy.subn("Z", text))
             self.assertEqual(1, wrapped.call_count)
+
+
+class _Bit(enum.Flag):
+    ONE = 1
+    TWO = 2
+
+
+# Values that are iterable on some Python versions and never hold a pattern. Since 3.11 a
+# one-bit flag yields itself and a generic alias yields a new alias.
+_ITERABLE_VALUES = (
+    re.DEBUG, re.IGNORECASE | re.MULTILINE, _Bit.ONE, _Bit, list, dict[str, int],
+    ContextVar[typing.Optional[int]], typing.List[int], typing.Callable[[int], str],
+    typing.Literal["a"], "text", b"raw", range(3),
+)
+
+
+def _make_module(name: str, **values: object) -> types.ModuleType:
+    module = types.ModuleType(name)
+    vars(module).update(values)
+    return module
+
+
+def _compile_all_bounded(target: object, limit: int = 1_000) -> int:
+    """Run compile_all, but fail instead of hanging when its walk never ends.
+
+    compile_all() calls id() once for each object it takes, so counting those calls needs no timer.
+    """
+    calls = itertools.count(1)
+
+    def get_counted_id(value: object) -> int:
+        if next(calls) > limit:
+            raise AssertionError(f"compile_all took more than {limit} objects")
+        return id(value)
+
+    with patch.object(lazy_regex, "id", get_counted_id, create=True):
+        return lazy_regex.compile_all(target)
+
+
+class CompileAllWalkTests(unittest.TestCase):
+    """compile_all always ends and stays inside its target (#4437)."""
+
+    def test_flags_aliases_and_types_do_not_trap_the_walk(self):
+        for value in _ITERABLE_VALUES:
+            for place, held in (
+                ("module", value), ("tuple", (value,)), ("dict", {"key": [value]}),
+            ):
+                with self.subTest(value=repr(value), place=place):
+                    pattern = lazy_regex.LazyPattern(r"a+")
+                    module = _make_module("probe", HELD=held, PATTERN=pattern)
+                    self.assertEqual(1, _compile_all_bounded(module))
+                    self.assertTrue(_is_compiled(pattern))
+
+    def test_only_containers_are_iterated(self):
+        iterated: list[str] = []
+
+        class SelfYielding:
+            def __iter__(self):
+                iterated.append("self")
+                yield self
+
+        class FreshYielding:
+            def __iter__(self):
+                iterated.append("fresh")
+                yield FreshYielding()
+
+        class PairMember(tuple, enum.Enum):
+            PAIR = (1, 2)
+
+            def __iter__(self):
+                iterated.append("tuple enum")
+                return iter(())
+
+        class IterableType(type):
+            def __iter__(cls):
+                iterated.append("type")
+                return iter(())
+
+        class Plain(metaclass=IterableType):
+            pass
+
+        generator = (number for number in (1, 2))
+        pattern = lazy_regex.LazyPattern(r"a+")
+        values = [SelfYielding(), FreshYielding(), PairMember.PAIR, Plain, generator]
+        for target in (_make_module("probe", HELD=values, PATTERN=pattern), [*values, pattern]):
+            with self.subTest(target=type(target).__name__):
+                self.assertEqual(1, _compile_all_bounded(target))
+        self.assertEqual([], iterated)
+        self.assertEqual([1, 2], list(generator))
+
+    def test_module_annotations_and_builtins_are_not_read(self):
+        annotation, builtin, own = (lazy_regex.LazyPattern(text) for text in ("a", "b", "c"))
+        module = _make_module(
+            "probe",
+            __annotations__={"RULE": annotation, "TABLE": dict[str, int], "STATE": ContextVar[int]},
+            __builtins__={"rule": builtin},
+            OWN=own,
+        )
+        self.assertEqual(1, _compile_all_bounded(module))
+        self.assertEqual([False, False, True], [_is_compiled(p) for p in (annotation, builtin, own)])
+
+    def test_only_the_target_is_opened_as_a_module(self):
+        inner, own = lazy_regex.LazyPattern(r"inner"), lazy_regex.LazyPattern(r"own")
+        child = _make_module("child", INNER=inner)
+        holders = {
+            "direct": child, "tuple": (child,), "list": [child], "set": {child},
+            "frozenset": frozenset({child}), "deque": deque([child]), "dict": {"key": [child]},
+            "proxy": types.MappingProxyType({"key": child}), "values": {"key": child}.values(),
+        }
+        for name, held in holders.items():
+            with self.subTest(holder=name):
+                module = _make_module("probe", HELD=held, OWN=own)
+                vars(module)["ITSELF"] = (module,)
+                self.assertEqual(1, _compile_all_bounded(module))
+                self.assertFalse(_is_compiled(inner))
+        self.assertEqual(1, _compile_all_bounded([child, own]))
+        self.assertFalse(_is_compiled(inner))
+        self.assertEqual(1, _compile_all_bounded(child))
+        self.assertTrue(_is_compiled(inner))
+
+    def test_the_facade_registry_does_not_lead_into_its_parts(self):
+        parts = [part for held in lara_facade._FACADE_PARTS.values() for part in held]
+        self.assertTrue(any(_collect_lazy_patterns(part) for part in parts))
+        self.assertEqual(0, _compile_all_bounded(lara_facade, limit=50_000))
+
+    def test_patterns_in_every_container_are_reached(self):
+        Row = namedtuple("Row", "rule")
+        for name, hold in {
+            "list": lambda p: [p], "tuple": lambda p: (p,), "set": lambda p: {p},
+            "frozenset": lambda p: frozenset({p}), "deque": lambda p: deque([p]),
+            "namedtuple": Row, "dict": lambda p: {"key": p}, "UserDict": lambda p: UserDict(key=p),
+            "proxy": lambda p: types.MappingProxyType({"key": p}), "keys": lambda p: {p: 1}.keys(),
+            "values": lambda p: {"key": p}.values(), "items": lambda p: {"key": p}.items(),
+        }.items():
+            with self.subTest(container=name):
+                pattern = lazy_regex.LazyPattern(r"a+")
+                self.assertEqual(1, _compile_all_bounded(_make_module("probe", HELD=hold(pattern))))
+                self.assertTrue(_is_compiled(pattern))
+
+    def test_the_id_of_a_freed_pair_does_not_hide_a_pattern(self):
+        # An items view makes its pairs on demand, so Python can give a later pair the id of a freed one.
+        patterns = [lazy_regex.LazyPattern(f"v{number}") for number in range(50)]
+        self.assertEqual(50, _compile_all_bounded([{"key": pattern}.items() for pattern in patterns]))
+        self.assertTrue(all(map(_is_compiled, patterns)))
+
+    def test_cycles_end_and_a_shared_pattern_counts_once(self):
+        pattern = lazy_regex.LazyPattern(r"a+")
+        cyclic_list: list[object] = [pattern, (pattern,)]
+        cyclic_deque: deque[object] = deque([pattern, cyclic_list])
+        cyclic_dict: dict[str, object] = {"rule": pattern, "deque": cyclic_deque}
+        cyclic_dict["self"] = cyclic_dict
+        cyclic_deque.append(cyclic_deque)
+        cyclic_list.append((cyclic_list, cyclic_dict))
+        for target in (cyclic_list, cyclic_deque, cyclic_dict, _make_module("probe", HELD=cyclic_dict)):
+            with self.subTest(target=type(target).__name__):
+                self.assertEqual(1, _compile_all_bounded(target))
+
+    @given(
+        trees=st.lists(
+            st.recursive(
+                st.integers(0, 3) | st.sampled_from(_ITERABLE_VALUES),
+                lambda children: st.tuples(
+                    st.sampled_from(["list", "tuple", "deque", "dict", "items", "module", "iterable"]),
+                    st.lists(children, min_size=1, max_size=4),
+                ),
+                max_leaves=12,
+            ),
+            min_size=2,
+            max_size=4,
+        ),
+        as_module=st.booleans(),
+    )
+    def test_hypothesis_walk_ends_with_exactly_the_reachable_patterns(self, trees, as_module):
+        patterns = [lazy_regex.LazyPattern(text) for text in ("a", "b", "c", "d")]
+        reachable: set[int] = set()
+        root: list[object] = []  # Every list and deque below also holds it, so each walk meets cycles.
+
+        class SelfYielding:
+            def __init__(self, held):
+                self.held = held
+
+            def __iter__(self):
+                yield self
+                yield from self.held
+
+        def build(node: object, is_open: bool) -> object:
+            if isinstance(node, int) and not isinstance(node, enum.Enum):
+                if is_open:
+                    reachable.add(node)
+                return patterns[node]
+            if not (isinstance(node, tuple) and len(node) == 2):
+                return node
+            kind, children = node
+            held = [build(child, is_open and kind not in ("module", "iterable")) for child in children]
+            named = {f"N{index}": value for index, value in enumerate(held)}
+            return {
+                "tuple": lambda: tuple(held), "deque": lambda: deque([*held, root]), "dict": lambda: named,
+                "items": named.items, "module": lambda: _make_module("nested", **named),
+                "iterable": lambda: SelfYielding(held),
+                "list": lambda: [*held, root],
+            }[kind]()
+
+        root += [root, *(build(tree, True) for tree in trees)]
+        target = _make_module("probe", ROOT=root) if as_module else root
+        self.assertEqual(len(reachable), _compile_all_bounded(target))
+        self.assertEqual(reachable, {index for index, p in enumerate(patterns) if _is_compiled(p)})

@@ -97,11 +97,15 @@ from nanahoshi_epub_text_decode import (
     _decode_epub_markup_text,
     _decode_head_encoding,
     _get_epub_item_text,
+    check_epub_element_namespaces,
+    check_epub_metadata_names,
+    check_epub_package_namespaces,
     encode_epub_markup_as_utf8,
     get_epub_declared_encoding,
     get_epub_mixed_encoding_count,
     get_epub_utf8_recovery,
     get_epub_xml_parser_encoding,
+    has_long_epub_element_name,
     is_epub_declaration_usable,
     is_unusable_epub_codec,
     parse_epub_tree,
@@ -357,7 +361,10 @@ if EPUB_AVAILABLE:
                 resolved, _ = self.resolver.resolve(path)
                 if resolved is not None:
                     path = resolved
-            return super().read_file(path)
+            raw = super().read_file(path)
+            if name in ('META-INF/container.xml', getattr(self, 'opf_file', None)):
+                check_epub_package_namespaces(raw, path)
+            return raw
 
         def _load_container(self):
             # EbookLib searches this document without a check for a root.
@@ -375,7 +382,10 @@ if EPUB_AVAILABLE:
             return element
 
         def _load_metadata(self):
-            self._require_package_element(self.container, 'metadata')
+            metadata = self._require_package_element(self.container, 'metadata')
+            # EbookLib also adds the default namespace of this element to a name for each child.
+            check_epub_element_namespaces(metadata, self.opf_file)
+            check_epub_metadata_names(metadata, self.opf_file)
             super()._load_metadata()
 
         def _load_manifest(self):
@@ -390,6 +400,8 @@ if EPUB_AVAILABLE:
             self.package_reader = epub_package
             self.namespace = f"{{{epub.NAMESPACES['OPF']}}}"
             manifest = self._require_package_element(self.container, 'manifest')
+            # EbookLib asks for the name of every child, also of an unknown one.
+            check_epub_element_namespaces(manifest, self.opf_file)
             items = manifest.iterfind(self.namespace + 'item')
             self.manifest, _ = epub_package.get_epub_manifest(self.opf_file, items)
             self.resolver = epub_package.EpubResourceResolver(
@@ -452,6 +464,18 @@ if EPUB_AVAILABLE:
         def _parse_nav(self, data, base_path, navtype="toc"):
             if navtype == "toc":
                 return
+            from lxml import etree
+
+            try:
+                # EbookLib 0.21 reads a well-formed page with this parser, and builds the
+                # name of every element in a page list several times (#4430).
+                page = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True))
+            except XMLSyntaxError:
+                pass  # EbookLib reads this page as HTML, which has no namespaces.
+            else:
+                if has_long_epub_element_name(page):
+                    self.book.pages = []
+                    return
             try:
                 super()._parse_nav(data, base_path, navtype=navtype)
             except ParserError:
@@ -588,7 +612,9 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
     """Check ids in the same recovered OPF that EbookLib will load."""
     try:
         with zipfile.ZipFile(path) as archive:
-            container = parse_string(archive.read('META-INF/container.xml'))
+            raw = archive.read('META-INF/container.xml')
+            check_epub_package_namespaces(raw)
+            container = parse_string(raw)
             if container.getroot() is None:
                 return
             container_ns = epub.NAMESPACES['CONTAINERNS']
@@ -599,6 +625,7 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
             if opf_path is None:
                 return
             raw = archive.read(_get_epub_package_path(archive, opf_path))
+            check_epub_package_namespaces(raw)
     except (XMLSyntaxError, KeyError, LookupError, OSError, RuntimeError,
             ValueError, zipfile.BadZipFile):
         # The book reader owns errors that prevent package discovery.

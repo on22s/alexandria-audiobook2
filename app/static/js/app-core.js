@@ -146,9 +146,16 @@
             const english = error?.message || String(error);
             const detail = describeApiError(error);
             const unreachable = !error?.status && /failed to fetch|networkerror|network request failed|load failed/i.test(english);
+            // A caller may have no recovery text. The error still needs its pop-up (#4008).
+            const hint = typeof recovery === 'string' && recovery.trim() ? recovery : '';
             const guidance = unreachable
-                ? t('core.action.unreachable', 'Could not reach Alexandria. Check that the app is running and the connection is available. Review the current status before retrying; a request may have completed even if its reply was lost. {recovery}', {recovery})
-                : recovery;
+                ? t('core.action.unreachable', 'Could not reach Alexandria. Check that the app is running and the connection is available. Review the current status before retrying; a request may have completed even if its reply was lost. {recovery}', {recovery: hint}).trimEnd()
+                : hint;
+            if (!guidance) {
+                // Cut the empty slot out of the translated text before the values go in, so no value is touched.
+                const text = t('core.action.details', '{action}. {guidance} Details: {detail}', {action: '{action}', guidance: '{guidance}', detail: '{detail}'});
+                return text.replace(/\{guidance\} ?/, '').replace(/\{(action|detail)\}/g, (slot, name) => name === 'action' ? action : detail);
+            }
             return t('core.action.details', '{action}. {guidance} Details: {detail}', {action, guidance, detail});
         }
 

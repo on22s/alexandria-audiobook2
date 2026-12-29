@@ -19,6 +19,9 @@ const errors=[],posts=[],revoked=[],toasts=[];context.showToast=(...v)=>toasts.p
 context.URL={createObjectURL:()=> 'blob:synthetic',revokeObjectURL:value=>revoked.push(value)};
 const row={id:0,uid:'u0',speaker:'Hero'};let saved={names:JSON.parse('{"Rom":"Rohm","__proto__":"Literal"}'),revision:'a'.repeat(64)};
 context.API={get:async()=>saved,post:async(url,data)=>{posts.push({url,data});if(url.endsWith('/save')){saved={names:data.names,revision:'c'.repeat(64)};return saved;}return {book_token:context.chunkSnapshotBookToken,counts:JSON.parse('{"Rom":2,"__proto__":1}'),lines:[row]};}};
+// The real shared refusal reader: a stub would hide a failure to use it.
+const coreSource=fs.readFileSync(process.argv[1].replace('app-pronunciation.js','app-core.js'),'utf8');
+context.API._handleError=vm.runInContext('({'+coreSource.slice(coreSource.indexOf('_handleError: async (res) => {'),coreSource.indexOf('get: async (url'))+'})',context)._handleError;
 context.fetch=async()=>({ok:true,blob:async()=>({})});
 vm.runInContext(fs.readFileSync(__I18N__,'utf8'),context);
 vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),context);const run=s=>vm.runInContext(s,context),tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -83,6 +86,25 @@ context.applyUiLocale('es-419');
 assert((await refuse(split)).includes(messages[split.message_key].replace('{people}','"Jose", "JOSE"')));
 const shown=await refuse(clip);assert(shown.includes(messages['delivery.reason.file_missing']),shown);assert(!shown.includes('English'),shown);
 '''.replace('__CORE__', core).replace('__SPANISH__', spanish))
+
+    def test_audition_error_pages_name_the_http_failure_and_sound_still_plays(self):
+        # #4055: a proxy or crash page is not JSON, and its parse error hid the HTTP failure.
+        self.run_js(r'''
+await context.loadPronunciationPanel();await context.previewPronunciationPanel();document.getElementById('pronunciation-line').value='0';document.getElementById('pronunciation-audition-original').value='Rom';
+const player=document.getElementById('pronunciation-player'),refuse=async(body,status,statusText)=>{context.fetch=async()=>new Response(body,{status,statusText});errors.length=0;await context.auditionPronunciation('original');assert.equal(errors.length,1);assert.equal(player.hidden,true);assert.equal(run('pronunciationBusy'),false);assert.equal(errors[0][1].status,status);return errors[0][1];};
+player.hidden=true;
+assert.equal((await refuse('<html>Bad Gateway</html>',502,'Bad Gateway')).message,'Bad Gateway');
+assert.equal((await refuse('<html>Bad Gateway</html>',502,'')).message,'HTTP 502');
+assert.equal((await refuse('Internal Server Error',500,'Internal Server Error')).message,'Internal Server Error');
+assert.equal((await refuse(null,503,'Service Unavailable')).message,'Service Unavailable');
+assert.equal((await refuse('null',500,'Internal Server Error')).message,'Internal Server Error');
+const list=await refuse('{"detail":[{"msg":"too long"}]}',422,'Unprocessable Entity');assert.equal(list.message,'Audition refused (422).');assert.equal(list.detail[0].msg,'too long');
+const keyed=await refuse(JSON.stringify({detail:'English text',message_key:'error.synthetic',message_values:{people:'A, B'},data:{lines:[1]}}),409,'Conflict');
+assert.equal(keyed.message,'English text');assert.equal(keyed.messageKey,'error.synthetic');assert.equal(keyed.messageValues.people,'A, B');assert.equal(keyed.data.lines[0],1);
+let played=null;context.URL.createObjectURL=blob=>{played=blob;return 'blob:audition';};errors.length=0;
+context.fetch=async()=>new Response(new Uint8Array([82,73,70,70]),{headers:{'Content-Type':'audio/wav'}});await context.auditionPronunciation('original');
+assert.equal(errors.length,0);assert.equal(player.hidden,false);assert.equal(player.src,'blob:audition');assert.equal(await played.text(),'RIFF');
+''')
 
     def test_late_date_order_reply_cannot_paint_or_save_after_book_switch(self):
         # #1805: Book A's pending date-order load resolves after the switch to B.

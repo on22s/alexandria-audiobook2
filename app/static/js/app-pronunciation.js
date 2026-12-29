@@ -149,11 +149,10 @@ async function auditionPronunciation(kind) {
         resetPronunciationAudio();
         document.getElementById('pronunciation-status').textContent = t('pron.status.auditioning', 'Generating a pronunciation audition. Follow audio progress in Activity; existing book audio is unchanged.');
         const response = await fetch('/api/pronunciation/audition', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({expected_book_token: book, index: row.id, expected_uid: row.uid, text, replacement})});
-        if (!response.ok) {
-            const data = await response.json();
-            const refusal = new Error(typeof data.detail === 'string' ? data.detail : t('pron.error.audition-refused', 'Audition refused ({status}).', {status: response.status}));
-            // The key and values let the message appear in the user's language (#3413).
-            throw Object.assign(refusal, {messageKey: data.message_key, messageValues: data.message_values, data: data.data});
+        try { await API._handleError(response); } catch (refusal) {
+            // A validation refusal's detail is a list, not a sentence to show (#4055).
+            if (typeof refusal.detail !== 'string') { refusal.message = t('pron.error.audition-refused', 'Audition refused ({status}).', {status: refusal.status}); }
+            throw refusal;
         }
         const blob = await response.blob();
         if (epoch !== pronunciationEpoch || book !== getPronunciationBook()) { return; }

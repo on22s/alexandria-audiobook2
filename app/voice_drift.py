@@ -25,7 +25,7 @@ import time
 from experiments.library_voice_fidelity import ecapa_pairs
 from review_startup import get_safe_error
 from utils import is_path_inside
-from tts import get_chunk_voice_inputs, get_resolved_speaker, _resolve_asset_path
+from tts import get_chunk_voice_inputs, get_resolved_speaker, voice_category, _resolve_asset_path
 from timeline_anchors import resolve_timeline_anchors
 from voice_manifest import get_resolved_adapter_path
 from windows_file_identity import ensure_windows_file_identity
@@ -136,6 +136,14 @@ def _validate_voice_structure(
                 iter(child.values() if isinstance(child, dict) else child),
                 next_depth,
             ))
+
+
+def _is_admitted_path(path, base_dir):
+    """is_path_inside, refusing a path that the system cannot resolve."""
+    try:
+        return is_path_inside(path, base_dir)
+    except OSError:
+        return False
 
 
 def _open_regular_audio_file(src):
@@ -255,13 +263,26 @@ def get_reference_for_speaker(speaker, voice_config, chunks, resolve_alias,
 
 
 def get_drift_voice_groups(chunks, voice_config, resolve_alias=None):
-    """Index compatible rendered states without retaining decoded audio."""
+    """Index compatible rendered states, refusing the book if any line's voice is unreadable."""
+    groups, keys, errors = _get_line_voice_groups(chunks, voice_config, resolve_alias)
+    if errors:
+        raise next(iter(errors.values()))
+    return groups, keys
+
+
+def _get_line_voice_groups(chunks, voice_config, resolve_alias=None):
+    """Index compatible rendered states without retaining decoded audio.
+
+    -> (groups, keys, errors). `errors` maps a line's index to why its own voice
+    cannot be read, such as an alias cycle; that line is in no group. A fault of
+    the whole configuration still raises.
+    """
     _validate_voice_structure(voice_config)
     try:
         voice_config = resolve_timeline_anchors(voice_config, chunks)
     except RecursionError as exc:
         raise ValueError("Voice configuration exceeds maximum nesting depth") from exc
-    groups, keys = {}, {}
+    groups, keys, errors = {}, {}, {}
     encoder = json.JSONEncoder(sort_keys=True, separators=(",", ":"), allow_nan=False)
     for index, chunk in enumerate(chunks):
         if not isinstance(chunk, dict) or chunk.get("status") != "done" or not chunk.get("audio_path"):
@@ -270,6 +291,11 @@ def get_drift_voice_groups(chunks, voice_config, resolve_alias=None):
             inputs = get_chunk_voice_inputs(voice_config, chunk, index, resolve_alias)
         except RecursionError as exc:
             raise ValueError("Voice configuration exceeds maximum nesting depth") from exc
+        except (AttributeError, TypeError, ValueError) as exc:
+            if not isinstance(voice_config, dict):
+                raise
+            errors[index] = exc
+            continue
         _validate_voice_structure(inputs)
         digest = hashlib.sha256()
         try:
@@ -277,22 +303,38 @@ def get_drift_voice_groups(chunks, voice_config, resolve_alias=None):
                 digest.update(part.encode("utf-8"))
         except RecursionError as exc:
             raise ValueError("Voice configuration exceeds maximum nesting depth") from exc
+        except (TypeError, ValueError) as exc:  # NaN, infinity, or non-JSON value in this voice's settings
+            errors[index] = exc
+            continue
         key = digest.hexdigest()
         keys[index] = key
         groups.setdefault(key, []).append(chunk)
-    return groups, keys
+    return groups, keys, errors
 
 
 def _decode_to_wav(src, dest_dir, stem):
     """MP3/anything -> WAV the ECAPA worker's soundfile loader can read."""
     from pydub import AudioSegment
+    from pydub.exceptions import CouldntDecodeError
     out = os.path.join(dest_dir, f"{stem}.wav")
     with _open_regular_audio_file(src) as handle:
         payload = handle.read(MAX_AUDIO_BYTES + 1)
     if len(payload) > MAX_AUDIO_BYTES:
         raise ValueError("Audio file exceeds maximum size")
-    with AudioSegment.from_file(io.BytesIO(payload)).export(out, format="wav"):
-        pass
+    try:
+        audio = AudioSegment.from_file(io.BytesIO(payload))
+        if not audio.frame_count():
+            # The scorer cannot embed an empty clip, and it reports a batch in
+            # which every pair failed as a failed run.
+            raise CouldntDecodeError("audio file has no samples")
+        with audio.export(out, format="wav"):
+            pass
+    except (OSError, CouldntDecodeError, MemoryError, ImportError, RecursionError, SystemError):
+        raise  # The last four are host faults: they stop the check and keep the saved scores.
+    except Exception as exc:
+        # pydub indexes ffprobe's answer unchecked: an image named .mp3 has no
+        # audio stream and raises IndexError.
+        raise CouldntDecodeError(f"no readable audio in this file: {type(exc).__name__}") from exc
     return out
 
 
@@ -342,7 +384,7 @@ def check_voice_drift(chunks, voice_config, root_dir, python_bin, threshold,
                if isinstance(chunk, dict) and chunk.get("status") == "done" and chunk.get("audio_path")
                and (wanted is None or i in wanted)]
     chunks_by_uid = get_chunk_uid_index(chunks)
-    voice_groups, voice_keys = get_drift_voice_groups(chunks, voice_config, resolve_alias)
+    voice_groups, voice_keys, voice_errors = _get_line_voice_groups(chunks, voice_config, resolve_alias)
     results = []
     for offset in range(0, len(targets), DRIFT_BATCH_SIZE):
         report = _check_voice_drift_batch(
@@ -350,7 +392,7 @@ def check_voice_drift(chunks, voice_config, root_dir, python_bin, threshold,
             indices=targets[offset:offset + DRIFT_BATCH_SIZE],
             resolve_alias=resolve_alias, resolve_asset_path=resolve_asset_path,
             score_pairs=score_pairs, chunks_by_uid=chunks_by_uid,
-            voice_groups=voice_groups, voice_keys=voice_keys)
+            voice_groups=voice_groups, voice_keys=voice_keys, voice_errors=voice_errors)
         if report["error"]:
             return {"results": [], "error": report["error"]}
         results.extend(report["results"])
@@ -360,12 +402,13 @@ def check_voice_drift(chunks, voice_config, root_dir, python_bin, threshold,
 def _check_voice_drift_batch(chunks, voice_config, root_dir, python_bin, threshold,
                       indices=None, resolve_alias=None, resolve_asset_path=None,
                       score_pairs=ecapa_pairs, chunks_by_uid=None,
-                      voice_groups=None, voice_keys=None):
+                      voice_groups=None, voice_keys=None, voice_errors=None):
     """Score chunks against their speaker's reference.
 
     Returns {"results": [{index, uid, score, flagged, reference}, ...],
              "error": None | "not measured: ..."}. On error `results` is empty:
-    an unmeasured chunk is not an unflagged chunk.
+    an unmeasured chunk is not an unflagged chunk. A line whose own voice,
+    reference or audio is unusable gets a result with its own "error".
     """
     from pydub.exceptions import CouldntDecodeError
 
@@ -389,7 +432,13 @@ def _check_voice_drift_batch(chunks, voice_config, root_dir, python_bin, thresho
         return {"results": [], "error": None}
 
     if voice_groups is None or voice_keys is None:
-        voice_groups, voice_keys = get_drift_voice_groups(chunks, voice_config, resolve_alias)
+        voice_groups, voice_keys, voice_errors = _get_line_voice_groups(chunks, voice_config, resolve_alias)
+    voice_errors = voice_errors or {}
+    results = [{"index": index, "uid": chunk.get("uid"), "score": None,
+                "flagged": False, "reference": "none",
+                "error": f"voice settings unreadable: {get_safe_error(voice_errors[index])[:160]}"}
+               for index, chunk in targets if index in voice_errors]
+    targets = [(index, chunk) for index, chunk in targets if index not in voice_errors]
     references = {}
     for index, chunk in targets:
         speaker = chunk.get("speaker")
@@ -399,13 +448,20 @@ def _check_voice_drift_batch(chunks, voice_config, root_dir, python_bin, thresho
                 effective_inputs = get_chunk_voice_inputs(voice_config, chunk, index, resolve_alias)
             except RecursionError as exc:
                 raise ValueError("Voice configuration exceeds maximum nesting depth") from exc
-            references[key] = get_reference_for_speaker(
-                speaker, voice_config, voice_groups[key], resolve_alias, resolve_asset_path,
-                effective_inputs)
+            try:
+                references[key] = (*get_reference_for_speaker(
+                    speaker, voice_config, voice_groups[key], resolve_alias, resolve_asset_path,
+                    effective_inputs), None)
+            except TimeoutError:
+                raise  # The adapter store is busy; no line is at fault, so keep the saved scores.
+            except (OSError, ValueError) as exc:
+                root = next(iter(effective_inputs), speaker)
+                references[key] = (None, f"{voice_category(effective_inputs.get(root))}:{root}",
+                                   f"reference audio unavailable: {get_safe_error(exc)[:160]}")
 
     if chunks_by_uid is None:
         chunks_by_uid = get_chunk_uid_index(chunks)
-    results, pairs, pair_owner = [], [], []
+    pairs, pair_owner = [], []
     with tempfile.TemporaryDirectory(prefix="voice_drift_") as tmp:
         decoded = {}
 
@@ -415,7 +471,11 @@ def _check_voice_drift_batch(chunks, voice_config, root_dir, python_bin, thresho
             return decoded[path]
 
         for index, chunk in targets:
-            ref_path, label = references[voice_keys[index]]
+            ref_path, label, ref_error = references[voice_keys[index]]
+            if ref_error:
+                results.append({"index": index, "uid": chunk.get("uid"), "score": None,
+                                "flagged": False, "reference": label, "error": ref_error})
+                continue
             if label.startswith("chunk:"):
                 ref_uid = label.split(":", 1)[1]
                 if chunk.get("uid") == ref_uid:
@@ -428,10 +488,10 @@ def _check_voice_drift_batch(chunks, voice_config, root_dir, python_bin, thresho
             ref_path = _get_valid_path_str(ref_path)
             if ref_path:
                 ref_path = os.path.join(root_dir, ref_path)
-                admitted = is_path_inside(ref_path, root_dir)
+                admitted = _is_admitted_path(ref_path, root_dir)
                 if not admitted and label.startswith("lora:"):
                     try:
-                        admitted = is_path_inside(ref_path, _resolve_asset_path("builtin_lora"))
+                        admitted = _is_admitted_path(ref_path, _resolve_asset_path("builtin_lora"))
                     except ValueError:
                         # An escaped/symlinked installation root is not trusted.
                         pass
@@ -452,7 +512,7 @@ def _check_voice_drift_batch(chunks, voice_config, root_dir, python_bin, thresho
                                 "error": "chunk audio missing"})
                 continue
             chunk_path = os.path.join(root_dir, chunk_audio_path)
-            if not is_path_inside(chunk_path, root_dir):
+            if not _is_admitted_path(chunk_path, root_dir):
                 results.append({"index": index, "uid": chunk.get("uid"), "score": None,
                                 "flagged": False, "reference": label,
                                 "error": "chunk audio path is outside project"})
@@ -466,6 +526,8 @@ def _check_voice_drift_batch(chunks, voice_config, root_dir, python_bin, thresho
                 pairs.append([wav_for(chunk_path, f"chunk_{index}"),
                               wav_for(ref_path, f"ref_{len(decoded)}")])
                 pair_owner.append((index, chunk.get("uid"), label))
+            except RecursionError:
+                raise
             except (OSError, ValueError, RuntimeError, CouldntDecodeError) as exc:
                 results.append({"index": index, "uid": chunk.get("uid"),
                                 "score": None, "flagged": False,

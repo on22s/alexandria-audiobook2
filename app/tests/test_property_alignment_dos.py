@@ -2,11 +2,13 @@
 
 All inputs are synthetic. Runs under ``tests.hypothesis_profile``.
 """
+import io
 import re
 import sys
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
+import zipfile
 
 from hypothesis import example, given, strategies as st
 
@@ -174,6 +176,47 @@ def namespaced_xml(draw, depth=3):
     return f'<{tag}{attributes}>{draw(text)}{"".join(children)}</{tag}>{draw(text) if depth < 3 else ""}'
 
 
+# Expat stops at each of these, and lxml reads on.
+_EXPAT_STOPS = ['<dc:rights>&nope;</dc:rights>', '<dc:rights id="r" id="r"/>', '<dc:rights><\U00010000/></dc:rights>']
+
+
+@st.composite
+def package_metadata(draw):
+    """Return ``(package attributes, metadata children)`` with short and long prefixes and URIs."""
+    size = st.sampled_from([1, 40, 400, 1000, 1001, 5000])
+    declared = f' xmlns:p="{"u" * draw(size)}"'
+    if draw(st.booleans()):
+        declared += f' xmlns:{"r" * draw(size)}="w"'
+    children = []
+    for _ in range(draw(st.integers(0, 4))):
+        prefix, own = 'p', ''
+        if draw(st.booleans()):
+            prefix, own = 'q', f' xmlns:q="{"v" * draw(size)}"'
+        names = ''.join(f' {prefix}:a{index}=""' for index in range(draw(st.integers(0, 4))))
+        child = f'<{draw(st.sampled_from(["dc:creator", "meta", prefix + ":x"]))}{own} plain=""{names}/>'
+        children.append(child * draw(st.sampled_from([1, 3, 20])))
+    if draw(st.booleans()):
+        children.insert(draw(st.integers(0, len(children))), draw(st.sampled_from(_EXPAT_STOPS)))
+    return declared, ''.join(children)
+
+
+def _make_package_epub(attributes, metadata):
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, 'w') as archive:
+        archive.writestr(
+            'META-INF/container.xml',
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile '
+            'full-path="a.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+        archive.writestr(
+            'a.opf',
+            f'<package xmlns="http://www.idpf.org/2007/opf" version="3.0"{attributes}>'
+            f'<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">{metadata}</metadata><manifest>'
+            '<item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest>'
+            '<spine><itemref idref="c"/></spine></package>')
+        archive.writestr('c.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Prose.</p></body></html>')
+    return output.getvalue()
+
+
 class AlignmentDosPropertyTests(unittest.TestCase):
     def test_uses_the_shared_profile(self):
         for item in hypothesis_profile.given_test_settings(sys.modules[__name__]).values():
@@ -264,6 +307,43 @@ class AlignmentDosPropertyTests(unittest.TestCase):
             with patch.object(nanahoshi_epub_text_decode, limit, total - 1), \
                     self.assertRaises(alignment.EpubMarkupRefusal):
                 alignment.parse_epub_tree(markup)
+
+    @given(package=package_metadata())
+    @example(package=(f' xmlns:p="{"u" * 5000}"', '<dc:creator p:a=""/>' * 20))
+    @example(package=(f' xmlns:p="{"u" * 5000}"', _EXPAT_STOPS[0] + '<dc:creator p:a=""/>' * 20))
+    @example(package=(f' xmlns:p="{"u" * 1000}"', '<dc:creator p:a="" p:b="" p:c=""/>' * 20))
+    @example(package=(f' xmlns:p="{"u" * 400}"', _EXPAT_STOPS[2] + '<dc:creator p:a=""/>' * 20))
+    @example(package=(f' xmlns:p="{"u" * 1000}"', _EXPAT_STOPS[1] + '<dc:creator p:a=""/>' * 14))
+    @example(package=(f' xmlns:p="u" xmlns:{"r" * 5000}="w"', ''))
+    @example(package=(f' xmlns:p="{"u" * 5000}"', _EXPAT_STOPS[0]))
+    @example(package=(f' xmlns:p="u" xmlns:{"r" * 1000}="w"', _EXPAT_STOPS[1] + '<meta plain=""/>' * 30))
+    def test_package_metadata_is_read_like_ebooklib_or_refused(self, package):
+        limit = 30_000
+        raw = _make_package_epub(*package)
+        expected = alignment.epub.read_epub(io.BytesIO(raw)).metadata
+        # EbookLib keeps these strings, one for each attribute of each child.
+        kept = [name for tags in expected.values() for rows in tags.values() for _, others in rows for name in others]
+        longest = max(map(len, re.findall('"([uv]+)"', ''.join(package))), default=0)
+        extra_prefix = max(map(len, re.findall('xmlns:(r+)=', package[0])), default=0)
+        max_length = nanahoshi_epub_text_decode.EPUB_MAX_NAMESPACE_URI_CHARS
+        with patch.object(nanahoshi_epub_text_decode, 'EPUB_MAX_EXPANDED_NAME_CHARS', limit):
+            try:
+                book = alignment.read_epub_book(io.BytesIO(raw))
+                text = alignment.load_epub(io.BytesIO(raw))
+            except alignment.EpubMarkupRefusal:
+                # Every child counts the namespaces in scope: opf 29, dc 35, p, q and the extra
+                # prefix. It also counts the longest URI once more than its attributes. lxml
+                # keeps both copies of a repeated attribute, so count them in the markup.
+                children = sum(len(rows) for tags in expected.values() for rows in tags.values())
+                attributes = package[1].count('="') - package[1].count(' xmlns:')
+                in_scope = 29 + 35 + 2 * (longest + 2) + extra_prefix + 2
+                bound = children * in_scope + max(longest, 32) * (children + attributes)
+                self.assertTrue(max(longest, extra_prefix) > max_length or bound > limit)
+            else:
+                self.assertLessEqual(max(longest, extra_prefix), max_length)
+                self.assertEqual(expected, book.metadata)
+                self.assertEqual('Prose.', text.strip())
+                self.assertLessEqual(sum(map(len, kept)), limit + 10 * len(kept))
 
 
 if __name__ == '__main__':
