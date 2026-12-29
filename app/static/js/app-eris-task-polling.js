@@ -42,6 +42,7 @@
 
         function _startPolling(key, fetchFn, { intervalMs = 1000, doneCheck, onTick, onDone, immediate = true, pauseWhenHidden = false, displayLabel = null, scriptRunToken = typeof window !== 'undefined' ? (window._scriptRecoveryRunToken || 0) : 0 } = {}) {
             const myGen = (_pollGen[key] = (_pollGen[key] || 0) + 1);
+            _activePolls.set(key, scriptRunToken);
             const isScriptPoll = key === 'logs:script' || key === 'reattach:script';
             let consecutiveErrors = 0;
             let pendingScriptClaim = null;
@@ -54,7 +55,7 @@
                     return;
                 }
                 pending = true;
-                let completed = false;
+                let repeat = false;
                 try {
                     const data = await fetchFn();
                     if (myGen !== _pollGen[key]) { return; }
@@ -81,7 +82,7 @@
                                 if (!data?.worker_pending && terminalClaim && terminalClaim !== record.claimId) {
                                     notifyScriptCompletion(data, terminalClaim);
                                 }
-                                setTimeout(tick, intervalMs);
+                                repeat = true;
                                 return;
                             }
                             const workerClaim = terminalClaim || (data?.worker_claim_id === liveClaim && liveClaim);
@@ -92,7 +93,7 @@
                                     pendingScriptClaim = data.task_claim_id;
                                     syncScriptReservationControls(data);
                                 }
-                                setTimeout(tick, intervalMs);
+                                repeat = true;
                             } else if (pendingScriptClaim) {
                                 syncScriptReservationControls(data);
                             }
@@ -105,7 +106,7 @@
                             }
                             pendingScriptClaim = data.task_claim_id;
                             syncScriptReservationControls(data);
-                            setTimeout(tick, intervalMs);
+                            repeat = true;
                             return;
                         }
                         if (pendingScriptClaim) {
@@ -116,7 +117,7 @@
                                 && (!record || (record.claimId && data.task_claim_id !== record.claimId))) {
                                 if (!pollConfirmedScriptSuccessor(data, scriptRunToken)) {
                                     pendingScriptClaim = awaitedClaim;
-                                    setTimeout(tick, intervalMs);
+                                    repeat = true;
                                 }
                                 return;
                             }
@@ -138,7 +139,7 @@
                         if (record?.state === 'accepted' && record.claimId && successorClaim
                             && successorClaim !== record.claimId && isCurrentScriptRecoveryRun(record.token)) {
                             if (pollConfirmedScriptSuccessor(data, scriptRunToken)) { return; }
-                            setTimeout(tick, intervalMs);
+                            repeat = true;
                             return;
                         }
                         if (restartBound || record?.observedByPoll) {
@@ -155,7 +156,7 @@
                                     && pollConfirmedScriptSuccessor(data, scriptRunToken)) {
                                     return;
                                 }
-                                setTimeout(tick, intervalMs);
+                                repeat = true;
                                 return;
                             }
                         }
@@ -166,8 +167,8 @@
                         if (onTick) { await onTick(data); }
                         handler = 'doneCheck';
                         if (myGen !== _pollGen[key]) { return; }
-                        if (!data?.ownership_unconfirmed && doneCheck(data)) {
-                            completed = true;
+                        repeat = data?.ownership_unconfirmed || !doneCheck(data);
+                        if (!repeat) {
                             handler = 'onDone';
                             if (isScriptPoll) {
                                 if (typeof window !== 'undefined') { window.onScriptTaskTerminal?.(data, scriptRunToken); }
@@ -175,9 +176,11 @@
                             if (onDone) { await onDone(data); }
                         }
                     } catch (e) {
+                        repeat = handler !== 'onDone';
                         console.error(`Poll ${handler} error (${key}):`, e);
                     }
                 } catch (e) {
+                    repeat = true;
                     consecutiveErrors++;
                     console.error(`Poll error (${key}):`, e);
                     // Re-toast every MAX_SILENT_ERRORS failures, not just the
@@ -191,16 +194,27 @@
                     }
                 } finally {
                     pending = false;
+                    if (myGen === _pollGen[key]) {
+                        if (repeat) { setTimeout(tick, intervalMs); }
+                        else { _activePolls.delete(key); }
+                    }
                 }
-                if (!completed && myGen === _pollGen[key]) { setTimeout(tick, intervalMs); }
             };
             if (immediate) { tick(); } else { setTimeout(tick, intervalMs); }
             // Callers that need to stop a poll before its own doneCheck fires
             // (e.g. a user-initiated cancel) can call the returned function -
             // it just bumps the generation counter, which the next tick (in
             // flight or scheduled) will see and exit on.
-            return () => { _pollGen[key] = (_pollGen[key] || 0) + 1; };
+            return () => {
+                if (myGen !== _pollGen[key]) { return; }
+                _activePolls.delete(key);
+                _pollGen[key]++;
+            };
         }
+
+        // The workbench needs to distinguish a live poll from an old generation.
+        // For Script it also needs to know which run owns the poll.
+        const _activePolls = new Map();
 
         // A run can pause ITSELF (retries exhausted with "pause and wait for me"
         // set), so the Pause/Resume button follows the server's `paused` flag
@@ -217,7 +231,7 @@
                 btn.innerHTML = `<i class="fas fa-play me-1"></i>${escapeHtml(t('core.pause.resume', 'Resume'))}`;
                 btn.classList.remove('btn-outline-warning');
                 btn.classList.add('btn-outline-success');
-                if (!_autoPauseNotified[taskName] && status.logs.some(l => l.includes('[AUTO-PAUSE]'))) {
+                if (!_autoPauseNotified[taskName] && status.logs?.some(l => l.includes('[AUTO-PAUSE]'))) {
                     _autoPauseNotified[taskName] = true;
                     showToast(t('core.task.paused-self', '{task} paused itself: retries ran out. Fix the provider, then press Resume.', {task: getTaskLabel(taskName)}), 'warning', 8000);
                     notifyJobDone(taskName, 'Paused: API retries ran out. Press Resume when the provider is back.', 'paused');

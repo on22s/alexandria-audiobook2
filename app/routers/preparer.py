@@ -1,5 +1,7 @@
 from json_depth import CONFIG_MAX_JSON_DEPTH, loads_bounded
 import asyncio
+import hashlib
+import json
 import logging
 import os
 from pathlib import Path
@@ -43,10 +45,10 @@ from review_startup import get_safe_file_name
 from preparer_numeric_settings import (validate_preparer_numeric_booleans,
                                        validate_preparer_numeric_settings)
 from preparer_enrichment_settings import validate_preparer_enrichment_settings
-from alexandria_run_manifest import get_file_identity, list_unfinished_work
+from alexandria_run_manifest import get_file_identity, list_unfinished_work, write_json_atomic
 from alexandria_zip_publication import (JOURNAL_SUFFIX, MANIFEST_SUFFIX, ensure_recovered_zip_folder,
                                        ensure_zip_archive_readable, ensure_zip_family_readable,
-                                       get_zip_archive_family, ZipPublicationError)
+                                       get_zip_archive_family, is_complete_dataset_zip_locked, ZipPublicationError)
 
 
 router = APIRouter(route_class=BoundedJSONRoute)
@@ -420,6 +422,8 @@ def _has_unfinished_work(audio_path: str) -> bool:
 
 
 _MAX_VOLUME_MANIFEST_BYTES = 1024 * 1024
+_BATCH_RECEIPT_SUFFIX = ".batch.json"
+_MAX_OUTPUT_COLLISIONS = 1000
 
 
 def _reject_duplicate_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -714,7 +718,7 @@ def _is_output_name_used(
     key = _get_preparer_name_key(name)
     base, suffix = os.path.splitext(key)
     owners = volume_owners or {}
-    if key in files or key + JOURNAL_SUFFIX in files:
+    if key in files or key + JOURNAL_SUFFIX in files or key + _BATCH_RECEIPT_SUFFIX in files:
         return True
     if key + MANIFEST_SUFFIX in files and key not in owners.values():
         return True
@@ -737,6 +741,79 @@ def _is_output_name_used(
         )
         for other in files
     )
+
+
+def _get_batch_digest(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def _get_batch_inputs(request: BatchPreparerRequest, audio_path: str, channel: str, output: str) -> dict[str, str]:
+    """Keep credentials, upload tokens, other books and restart controls out of the receipt."""
+    settings = request.model_dump(exclude={"tasks", "hf_token", "force", "resume"})
+    settings["audio_channel"] = channel
+    if not os.path.isfile(audio_path):
+        raise OSError("Expected a regular audio file")
+    return {"format": "preparer-batch-v1", "audio_sha256": get_file_identity(audio_path)["sha256"],
+            "settings_sha256": _get_batch_digest([_get_preparer_name_key(output), settings])}
+
+
+def _get_batch_receipt(output: Path, snapshot: dict, inputs: dict[str, str]) -> dict[str, str]:
+    """Bind the receipt to the exact list of volumes and their bytes, even after a valid ZIP replaces one."""
+    volumes = {name: get_file_identity(output.parent / name)["sha256"] for name in snapshot["files"]}
+    digest = _get_batch_digest([inputs, _get_preparer_name_key(output.name), snapshot["manifest"], volumes])
+    return {**inputs, "dataset_sha256": digest}
+
+
+def _save_batch_receipt(output: Path, inputs: dict[str, str], audio_path: str) -> bool:
+    """Certify a successful run only while the complete published dataset is locked."""
+    try:
+        if not os.path.isfile(audio_path) or get_file_identity(audio_path)["sha256"] != inputs["audio_sha256"]:
+            return False
+        with ensure_zip_family_readable(output) as snapshot:
+            if not snapshot["files"] or not all(is_complete_dataset_zip_locked(output.parent / name)
+                                                for name in snapshot["files"]):
+                return False
+            write_json_atomic(_get_batch_receipt(output, snapshot, inputs), str(output) + _BATCH_RECEIPT_SUFFIX)
+            return True
+    except (OSError, ValueError, RecursionError) as error:
+        logger.warning("Could not save Preparer batch receipt: %s", error)
+        return False
+
+
+def _get_batch_output_names(name: str):
+    yield name
+    base, ext = os.path.splitext(name)
+    for counter in range(1, _MAX_OUTPUT_COLLISIONS + 1):
+        yield f"{base}_{counter}{ext}"
+
+
+def _get_finished_batch_output(name: str, inputs: dict[str, str], files: set[str],
+                               owners: dict[str, str], chosen: set[str]) -> str | None:
+    """Look past gaps in numbered outputs. A receipt never supplies a path to open."""
+    for candidate in _get_batch_output_names(name):
+        key = _get_preparer_name_key(candidate)
+        if key in chosen or key + _BATCH_RECEIPT_SUFFIX not in files:
+            continue
+        output = Path(PREPARER_OUTPUT_DIR, candidate)
+        raw = _read_regular_file_bounded(str(output) + _BATCH_RECEIPT_SUFFIX, 1024)
+        if not raw:
+            continue
+        try:
+            record = loads_bounded(raw, object_pairs_hook=_reject_duplicate_json_keys)
+            if not isinstance(record, dict) or any(record.get(k) != v for k, v in inputs.items()):
+                continue
+            if key + MANIFEST_SUFFIX in files and key not in owners.values():
+                continue
+            with ensure_zip_family_readable(output) as snapshot:
+                if not snapshot["files"] or (snapshot["manifest"] and any(
+                        owners.get(_get_preparer_name_key(volume)) != key for volume in snapshot["files"])):
+                    continue
+                # These bytes passed the dataset and CRC checks when the receipt was written.
+                if record == _get_batch_receipt(output, snapshot, inputs):
+                    return candidate
+        except (OSError, ValueError, RecursionError):
+            continue
+    return None
 
 
 def _get_dataset_file_name(value: str) -> str:
@@ -1088,43 +1165,31 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
     def _run():
         state = process_state["batch_preparer"]
         state["running"] = True
-        state["logs"] = [f"Starting batch of {len(request.tasks)} tasks..."]
-        state["tasks"] = [{"audio": get_safe_file_name(t.audio_filename), "status": "pending"} for t in request.tasks]
+        logs = [f"Starting batch of {len(request.tasks)} tasks..."]
+        tasks = [{"audio": get_safe_file_name(t.audio_filename), "status": "pending"} for t in request.tasks]
+        state["logs"] = logs
+        state["tasks"] = tasks
         state["current_task_idx"] = -1
 
         chosen_outputs = set()
 
         for i, task in enumerate(request.tasks):
             if state["cancel"]:
-                state["logs"].append("Batch cancelled.")
-                break
-
-            # Re-validate before EVERY subprocess launch, not just once before
-            # the loop - this batch makes many sequential launches all reusing
-            # the same captured `interpreter` and models, and background_tasks.add_task's
-            # deferral means even an up-front check only proves the path was
-            # valid when the request was *received*, not at each later launch.
-            # A single pre-loop check (the original version of this fix) left
-            # tasks 2..N unprotected against a config change made after task 1
-            # had already started - exactly the race this exists to close.
-            e = _get_preparer_path_error(interpreter, request)
-            if e:
-                state["logs"].append(f"Aborted: {e.detail}")
-                state["tasks"][i]["status"] = "failed"
+                logs.append("Batch cancelled.")
                 break
 
             state["current_task_idx"] = i
-            state["tasks"][i]["status"] = "running"
+            tasks[i]["status"] = "running"
 
             safe_audio_label = get_safe_file_name(task.audio_filename)
             audio_filename = secure_filename(task.audio_filename)
             audio_path = os.path.join(UPLOADS_DIR, audio_filename) if audio_filename else None
             if not audio_path or not os.path.exists(audio_path):
-                state["logs"].append(f"[{i+1}/{len(request.tasks)}] Skipping — audio not found: {safe_audio_label}")
-                state["tasks"][i]["status"] = "failed"
+                logs.append(f"[{i+1}/{len(request.tasks)}] Skipping — audio not found: {safe_audio_label}")
+                tasks[i]["status"] = "failed"
                 continue
 
-            state["logs"].append(f"--- [{i+1}/{len(request.tasks)}] {safe_audio_label} ---")
+            logs.append(f"--- [{i+1}/{len(request.tasks)}] {safe_audio_label} ---")
 
             # Sanitize output filename to prevent path traversal
             safe_output_label = (
@@ -1133,17 +1198,36 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
             )
             safe_output = _get_dataset_file_name(task.output_filename)
             if not safe_output:
-                state["logs"].append(
+                logs.append(
                     f"[{i+1}] Skipping — invalid output filename: {safe_output_label}")
-                state["tasks"][i]["status"] = "failed"
+                tasks[i]["status"] = "failed"
                 continue
 
             # A stop can interrupt the exchange of the ZIP files. Until that is settled, no name beside them can be used.
             for error in ensure_recovered_zip_folder(PREPARER_OUTPUT_DIR):
                 logger.error("Preparer ZIP recovery failed: %s", error)
 
+            channel = task.audio_channel or request.audio_channel
+            try:
+                inputs = _get_batch_inputs(request, audio_path, channel, safe_output)
+                existing_outputs, volume_owners = _get_preparer_output_inventory(PREPARER_OUTPUT_DIR)
+                if not request.force:
+                    finished = _get_finished_batch_output(
+                        safe_output, inputs, existing_outputs, volume_owners, chosen_outputs)
+                    if finished:
+                        chosen_outputs.add(_get_preparer_name_key(finished))
+                        tasks[i]["status"] = "done"
+                        logs.append(f"[{i+1}] Skipping {safe_audio_label}. The dataset is already complete.")
+                        continue
+                # --resume stops a book that has nothing to go on with, and a batch also has new books.
+                resume = request.resume and _has_unfinished_work(audio_path)
+            except OSError as error:
+                logger.error("Preparer batch audio cannot be read: %s", error)
+                logs.append(f"[{i+1}] Failed (the audio file cannot be read): {safe_audio_label}")
+                tasks[i]["status"] = "failed"
+                continue
+
             # Ensure unique filename across directory and current batch
-            existing_outputs, volume_owners = _get_preparer_output_inventory(PREPARER_OUTPUT_DIR)
             for chosen_key in chosen_outputs:
                 if (
                     chosen_key not in existing_outputs
@@ -1151,58 +1235,49 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
                 ):
                     existing_outputs.add(chosen_key)
                     volume_owners.setdefault(chosen_key, chosen_key)
-            base, ext = os.path.splitext(safe_output)
-            candidate = safe_output
-            counter = 1
-            while (
-                _get_preparer_name_key(candidate) in chosen_outputs
-                or _is_output_name_used(candidate, existing_outputs, volume_owners)
-            ):
-                if counter > 1000:
-                    state["logs"].append(
-                        f"[{i+1}] Skipping — too many filename collisions for: {safe_output_label}")
-                    state["tasks"][i]["status"] = "failed"
-                    candidate = None
+            for candidate in _get_batch_output_names(safe_output):
+                if (_get_preparer_name_key(candidate) not in chosen_outputs
+                        and not _is_output_name_used(candidate, existing_outputs, volume_owners)):
                     break
-                candidate = f"{base}_{counter}{ext}"
-                counter += 1
-            if candidate is None:
+            else:
+                logs.append(f"[{i+1}] Skipping — too many filename collisions for: {safe_output_label}")
+                tasks[i]["status"] = "failed"
                 continue
-            # Keep the original spelling for the actual output path; only the
-            # uniqueness bookkeeping is case-folded.
             safe_output = candidate
-
-            # --resume stops a book that has nothing to go on with, and a batch also has new books.
-            try:
-                resume = request.resume and _has_unfinished_work(audio_path)
-            except OSError as error:
-                logger.error("Preparer batch audio cannot be read: %s", error)
-                state["logs"].append(f"[{i+1}] Failed (the audio file cannot be read): {safe_audio_label}")
-                state["tasks"][i]["status"] = "failed"
-                continue
             if request.resume and not resume:
-                state["logs"].append(f"[{i+1}] No unfinished work for this book. It starts from the beginning.")
-            cmd = get_preparer_command(
-                interpreter, request, audio_path, os.path.join(PREPARER_OUTPUT_DIR, safe_output),
-                audio_channel=task.audio_channel or request.audio_channel, resume=resume)
+                logs.append(f"[{i+1}] No unfinished work for this book. It starts from the beginning.")
+            if state["cancel"]:
+                tasks[i]["status"] = "cancelled"
+                break
+            # Revalidate before every launch. Paths can change while earlier books run or we hash a large file.
+            e = _get_preparer_path_error(interpreter, request)
+            if e:
+                logs.append(f"Aborted: {e.detail}")
+                tasks[i]["status"] = "failed"
+                break
+            output = os.path.join(PREPARER_OUTPUT_DIR, safe_output)
+            cmd = get_preparer_command(interpreter, request, audio_path, output, audio_channel=channel, resume=resume)
 
             rc, _ = _stream_subprocess_to_logs(
                 cmd, BASE_DIR, state, log_prefix=f"[{i+1}] ",
                 env=get_preparer_subprocess_env(request.hf_token))
 
             if state.get("cancel"):
-                state["tasks"][i]["status"] = "cancelled"
+                tasks[i]["status"] = "cancelled"
                 break
             elif rc == 0:
                 chosen_outputs.add(_get_preparer_name_key(safe_output))
-                state["tasks"][i]["status"] = "done"
-                state["logs"].append(f"[{i+1}] Done: {safe_audio_label}")
+                if not _save_batch_receipt(Path(output), inputs, audio_path):
+                    logs.append(f"[{i+1}] Preparer could not save a verified record. "
+                                "A later batch will prepare this book again.")
+                tasks[i]["status"] = "done"
+                logs.append(f"[{i+1}] Done: {safe_audio_label}")
             else:
-                state["tasks"][i]["status"] = "failed"
-                state["logs"].append(f"[{i+1}] Failed (exit {rc}): {safe_audio_label}")
+                tasks[i]["status"] = "failed"
+                logs.append(f"[{i+1}] Failed (exit {rc}): {safe_audio_label}")
 
         state["running"] = False
-        state["logs"].append("Batch processing finished.")
+        logs.append("Batch processing finished.")
 
     try:
         schedule = lambda: register_claimed_background_task(

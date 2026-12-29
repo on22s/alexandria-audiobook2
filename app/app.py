@@ -27,6 +27,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import PlainTextResponse
 from review_startup import get_safe_error, record_failure
 from book_placeholder import BookSwitchPlaceholderError
+from chunk_status_journal import ChunkStatusJournal
 from adapter_static import AdapterStaticFiles, LoraStaticFiles
 from file_access import get_data_folder_warning, get_file_refusal
 from json_depth import JSONDepthError
@@ -69,6 +70,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("AlexandriaUI")
 
 
+@ChunkStatusJournal.recovery_scan()
 def reset_stuck_chunks():
     """Reset chunks left generating by a prior interrupted server process."""
     try:
@@ -84,7 +86,6 @@ def reset_stuck_chunks():
     if not chunks:
         return 0
 
-    from chunk_status_journal import ChunkStatusJournal
     from publication_chunks import get_interrupted_chunk_statuses
     decisions = get_interrupted_chunk_statuses(project_manager, chunks)
     reset_count = len(decisions)

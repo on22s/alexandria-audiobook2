@@ -74,6 +74,7 @@
             }
             el.ariaValueText = valueText;
             el.ariaBusy = indeterminate ? 'true' : 'false';
+            return el;
         }
         window.renderTexturedProgress = renderTexturedProgress;
         // --- End textured progress bars ---

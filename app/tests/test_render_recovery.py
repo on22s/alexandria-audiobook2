@@ -8,7 +8,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from hypothesis import example, given, strategies as st
 
@@ -17,7 +17,7 @@ import publication_chunks
 import take_retention
 import utils
 from audio_generation_owner import AudioGenerationCancelled
-from chunk_status_journal import get_chunk_status_journal_path
+from chunk_status_journal import ChunkStatusJournal, get_chunk_status_journal_path
 from lora_evidence import GENERATION_FILES
 from project import ProjectManager
 from pronunciation import ensure_pronunciation_snapshot
@@ -574,6 +574,290 @@ class RenderRecoveryTests(unittest.TestCase):
                 self.manager._restore_cancelled_generation(row)
             self.assertEqual({"done"}, {row["status"] for row in self.manager.load_chunks()})
             self.assertCountEqual(files, [call.args[0] for call in reads.call_args_list])
+
+    def test_lora_without_change_time_reads_each_file_once_through_the_status_write(self):
+        from routers import editor
+
+        opened, wrapped = [], []
+
+        def open_file(name, access, share, security, disposition, flags_and_attributes, template):
+            self.assertEqual((0x80000000, 1, 0, 3, 0, 0),
+                             (access, share, security, disposition, flags_and_attributes, template))
+            handle = os.open(name, os.O_RDONLY)
+            opened.append((Path(name), handle))
+            return handle
+
+        def open_osfhandle(handle, flags):
+            self.assertIsInstance(flags, int)
+            wrapped.append(handle)
+            return handle
+
+        rows = [{**self.row, "id": i, "uid": f"line-{i}"} for i in range(4)]
+        files = self.write_voice("lora")
+        read = publication_chunks.get_file_sha256
+        hashed = []
+
+        def count(source):
+            file = next(file for file in files if os.path.samefile(file, source))
+            hashed.append(file)
+            digest = read(source)
+            self.assertTrue(os.path.samefile(file, source))
+            if os.name == "nt":
+                with self.assertRaises(PermissionError), open(file, "r+b"):
+                    self.fail("Windows allowed a writer during recovery")
+            return digest
+
+        for route, token in product(("restart", "idle", "live"), (None, (1, 2, 3, 4, 0))):
+            with self.subTest(route=route, token=token), ExitStack() as stack:
+                self.manager.save_chunks(rows)
+                if route != "restart":
+                    self.manager._get_status_journal_locked().ensure_writable()
+                for row in rows:
+                    self.manager._update_generation_fields(row, status="generating")
+                stack.enter_context(patch.object(publication_chunks, "get_file_cache_token", return_value=token))
+                opened.clear()
+                wrapped.clear()
+                if os.name != "nt":
+                    api = SimpleNamespace(CreateFile=open_file, CloseHandle=os.close,
+                                          GENERIC_READ=0x80000000, NULL=0, OPEN_EXISTING=3)
+                    crt = SimpleNamespace(open_osfhandle=open_osfhandle)
+                    stack.enter_context(patch.dict("sys.modules", {"_winapi": api, "msvcrt": crt}))
+                    stack.enter_context(patch.object(publication_chunks, "sys", SimpleNamespace(platform="win32")))
+                hashed.clear()
+                stack.enter_context(patch.object(publication_chunks, "get_file_sha256", count))
+                if route == "restart":
+                    stack.enter_context(patch.object(app, "project_manager", self.manager))
+                    self.assertEqual(len(rows), app.reset_stuck_chunks())
+                elif route == "idle":
+                    for key, value in (("DATA_DIR", str(self.root)), ("project_manager", self.manager),
+                                       ("SCRIPT_PATH", str(self.root / "annotated_script.json"))):
+                        stack.enter_context(patch_family(get_editor_family(), key, value))
+                    self.assertEqual(len(rows), editor._apply_audio_cancel()["reset_chunks"])
+                else:
+                    self.assertEqual((len(rows), []), self.manager._reset_captured_generations(
+                        rows, range(len(rows)), set()))
+                self.assertCountEqual(files, hashed)
+                if os.name != "nt":
+                    self.assertCountEqual([file.resolve() for file in files], [path for path, _ in opened])
+                    self.assertEqual([handle for _, handle in opened], wrapped)
+                self.assertEqual(rows, ProjectManager(str(self.root)).load_chunks())
+
+    @given(offset=st.integers(0, 1023), replace=st.booleans())
+    @example(offset=512, replace=False)
+    @example(offset=512, replace=True)
+    def test_a_new_scan_rejects_lora_edits_with_the_same_size_and_times(self, offset, replace):
+        weights = self.write_voice("lora")[1]
+        data = bytes(1024)
+        weights.write_bytes(data)
+        self.manager.save_chunks([self.row])
+        self.start()
+        saved = self.manager.load_chunks()
+        version = publication_chunks.get_chunk_state_file_version
+        initial = version(weights)
+        readers = []
+
+        def protect(path):
+            reader = open(path, "rb")
+            readers.append(reader)
+            return reader
+
+        def preserved_dates(path):
+            current = version(path)
+            return (*current[:4], initial[4]) if path == weights else current
+
+        with patch.object(publication_chunks, "get_file_cache_token", return_value=None), \
+                patch.object(publication_chunks, "_open_recovery_reader", protect), \
+                patch.object(publication_chunks, "get_chunk_state_file_version", preserved_dates):
+            self.assertEqual(self.row, self.restart())
+            self.assertTrue(readers and all(reader.closed for reader in readers))
+            self.manager.save_chunks(saved)
+            target = weights.with_suffix(".new") if replace else weights
+            target.write_bytes(data[:offset] + b"x" + data[offset + 1:])
+            os.utime(target, ns=(initial[3], initial[3]))
+            if replace:
+                target.replace(weights)
+            self.assertEqual(initial[2:], preserved_dates(weights)[2:])
+            self.assertEqual("pending", self.restart()["status"])
+
+    def test_recovery_rejects_a_different_open_file_and_releases_readers_on_abort(self):
+        first, other = self.write_voice("lora")[:2]
+        # Only the file number should distinguish the two readers.
+        os.utime(other, ns=(first.stat().st_atime_ns, first.stat().st_mtime_ns))
+        wrong = open(other, "rb")
+        right = open(first, "rb")
+        with wrong, right, patch.object(publication_chunks, "get_file_cache_token", return_value=None), \
+                patch.object(publication_chunks, "_open_recovery_reader", side_effect=[wrong, right]):
+            with self.assertRaisesRegex(OSError, "aborted"), ChunkStatusJournal.recovery_scan():
+                with self.assertRaises(ValueError):
+                    publication_chunks._get_voice_file_identity(first)
+                self.assertTrue(wrong.closed)
+                digest, _ = publication_chunks._get_voice_file_identity(first)
+                self.assertEqual(publication_chunks.get_file_sha256(first), digest)
+                self.assertFalse(right.closed)
+                raise OSError("aborted")
+            self.assertTrue(right.closed)
+
+    def test_busy_lora_reader_rechecks_the_content_at_commit(self):
+        weights = self.write_voice("lora")[1]
+        self.start()
+        version = publication_chunks.get_chunk_state_file_version
+        before = version(weights)
+        check = publication_chunks._is_current_voice_file
+
+        with patch.object(publication_chunks, "get_file_cache_token", return_value=None), \
+                patch.object(publication_chunks, "_open_recovery_reader", side_effect=PermissionError):
+            self.assertEqual(self.row, self.restart())
+
+        self.start()
+
+        def edit(path, observed, digest):
+            if path == weights:
+                weights.write_bytes(weights.read_bytes()[:-2] + b"zz")
+                os.utime(weights, ns=(before[3], before[3]))
+            return check(path, observed, digest)
+
+        with patch.object(publication_chunks, "get_file_cache_token", return_value=None), \
+                patch.object(publication_chunks, "_open_recovery_reader", side_effect=PermissionError), \
+                patch.object(publication_chunks, "get_chunk_state_file_version",
+                             lambda path: before if path == weights else version(path)), \
+                patch.object(publication_chunks, "_is_current_voice_file", edit):
+            self.assertEqual("pending", self.restart()["status"])
+
+    def test_failed_descriptor_conversion_closes_the_windows_handle_and_hashes_by_path(self):
+        first = self.write_voice("lora")[0]
+        expected_first = publication_chunks.get_file_sha256(first)
+        api = SimpleNamespace(CreateFile=Mock(return_value=42), CloseHandle=Mock(),
+                              GENERIC_READ=0x80000000, NULL=0, OPEN_EXISTING=3)
+        crt = SimpleNamespace(open_osfhandle=Mock(side_effect=OSError("busy")))
+        with patch.dict("sys.modules", {"_winapi": api, "msvcrt": crt}), \
+                patch.object(publication_chunks, "sys", SimpleNamespace(platform="win32")), \
+                patch.object(publication_chunks, "get_file_cache_token", return_value=None), \
+                ChunkStatusJournal.recovery_scan():
+            self.assertEqual(expected_first, publication_chunks._get_voice_file_identity(first)[0])
+            self.assertEqual({}, ChunkStatusJournal.recovery_voice_files.get()[1])
+        api.CreateFile.assert_called_once_with(str(first.resolve()), 0x80000000, 1, 0, 3, 0, 0)
+        crt.open_osfhandle.assert_called_once()
+        handle, flags = crt.open_osfhandle.call_args.args
+        self.assertEqual(42, handle)
+        self.assertIsInstance(flags, int)
+        api.CloseHandle.assert_called_once_with(handle)
+
+    def test_no_protected_reader_outside_scans_or_for_missing_file_numbers_and_clones(self):
+        first = self.write_voice("lora")[0]
+        expected_first = publication_chunks.get_file_sha256(first)
+        version = publication_chunks.get_chunk_state_file_version(first)
+        zero_ino = (version[0], 0, *version[2:])
+
+        with patch.object(publication_chunks, "get_file_cache_token", return_value=None), \
+                patch.object(publication_chunks, "_open_recovery_reader",
+                             side_effect=AssertionError("unexpected protected open")):
+            self.assertEqual(expected_first, publication_chunks._get_voice_file_identity(first)[0])
+            with ChunkStatusJournal.recovery_scan():
+                with patch.object(publication_chunks, "get_chunk_state_file_version", return_value=zero_ino):
+                    self.assertEqual(expected_first, publication_chunks._get_voice_file_identity(first)[0])
+                clone_ref = self.root / "clone.wav"
+                write_tiny_wav(clone_ref)
+                expected_ref = publication_chunks.get_file_sha256(clone_ref)
+                digest, ref_version = publication_chunks._get_voice_file_identity(clone_ref, reference=True)
+                self.assertEqual(expected_ref, digest)
+                self.assertTrue(publication_chunks._is_current_voice_file(clone_ref, ref_version, digest))
+
+    def test_recovery_scan_hashes_by_path_at_the_reader_limit(self):
+        first, other = self.write_voice("lora")[:2]
+        other.write_bytes(b"distinct adapter data")
+        expected_first = publication_chunks.get_file_sha256(first)
+        expected_other = publication_chunks.get_file_sha256(other)
+        opened = []
+
+        def open_plain(path):
+            reader = open(path, "rb")
+            opened.append(reader)
+            return reader
+
+        with patch.object(publication_chunks, "get_file_cache_token", return_value=None), \
+                patch.object(publication_chunks, "_open_recovery_reader", open_plain):
+            with ChunkStatusJournal.recovery_scan():
+                _, hashes = ChunkStatusJournal.recovery_voice_files.get()
+                for i in range(255):
+                    hashes[(f"dummy-{i}", None, None)] = "0"
+                self.assertEqual(expected_first, publication_chunks._get_voice_file_identity(first)[0])
+                self.assertEqual(1, len(opened))
+                self.assertEqual(256, len(hashes))
+                for count in (256, 257):
+                    if count > 256:
+                        hashes[("overflow", None, None)] = "0"
+                    self.assertEqual(expected_other, publication_chunks._get_voice_file_identity(other)[0])
+                    self.assertEqual(1, len(opened))
+                    self.assertEqual(count, len(hashes))
+            self.assertTrue(all(reader.closed for reader in opened))
+
+    def test_recovery_rejects_size_or_mtime_changes_before_hashing(self):
+        weights = self.write_voice("lora")[1]
+        readers = []
+
+        def edit_and_open(path):
+            info = path.stat()
+            if change == "size":
+                path.write_bytes(path.read_bytes() + b"extra")
+                os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+            else:
+                os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns - 10_000_000_000))
+            reader = open(path, "rb")
+            readers.append(reader)
+            return reader
+
+        for change in ("size", "mtime"):
+            readers.clear()
+            with self.subTest(change=change), ChunkStatusJournal.recovery_scan(), \
+                    patch.object(publication_chunks, "get_file_cache_token", return_value=None), \
+                    patch.object(publication_chunks, "_open_recovery_reader", edit_and_open), \
+                    patch.object(publication_chunks, "get_file_sha256") as read:
+                with self.assertRaisesRegex(ValueError, "Voice changed during recovery"):
+                    publication_chunks._get_voice_file_identity(weights)
+                read.assert_not_called()
+                self.assertEqual(1, len(readers))
+                self.assertTrue(readers[0].closed)
+                self.assertEqual({}, ChunkStatusJournal.recovery_voice_files.get()[1])
+
+    def test_standalone_recovery_checks_each_share_readers_until_the_check_ends(self):
+        files = self.write_voice("lora")
+        rows = [{**self.row, "id": i, "uid": f"line-{i}"} for i in range(2)]
+        self.manager.save_chunks(rows)
+        for row in rows:
+            self.manager._update_generation_fields(row, status="generating")
+        loaded = self.manager.load_chunks()
+        read = publication_chunks.get_file_sha256
+        standalone_readers = []
+
+        def track_open(path):
+            reader = open(path, "rb")
+            standalone_readers.append(reader)
+            return reader
+
+        with patch.object(publication_chunks, "get_file_cache_token", return_value=None), \
+                patch.object(publication_chunks, "_open_recovery_reader", track_open), \
+                patch.object(publication_chunks, "get_file_sha256", wraps=read) as reads:
+            decisions = publication_chunks.get_interrupted_chunk_statuses(self.manager, loaded)
+            self.assertEqual({0: "done", 1: "done"}, dict(decisions))
+            self.assertEqual(len(files), reads.call_count)
+            self.assertEqual(len(files), len(standalone_readers))
+            self.assertTrue(all(reader.closed for reader in standalone_readers))
+            reads.reset_mock()
+            standalone_readers.clear()
+            decisions.ensure_current()
+            self.assertEqual(len(files), reads.call_count)
+            self.assertEqual(len(files), len(standalone_readers))
+            self.assertTrue(all(reader.closed for reader in standalone_readers))
+
+    def test_only_explicit_reuse_shares_a_nested_recovery_scan(self):
+        with ChunkStatusJournal.recovery_scan():
+            outer = ChunkStatusJournal.recovery_voice_files.get()
+            with ChunkStatusJournal.recovery_scan(reuse=True):
+                self.assertIs(outer, ChunkStatusJournal.recovery_voice_files.get())
+            with ChunkStatusJournal.recovery_scan():
+                self.assertIsNot(outer, ChunkStatusJournal.recovery_voice_files.get())
+            self.assertIs(outer, ChunkStatusJournal.recovery_voice_files.get())
+        self.assertIsNone(ChunkStatusJournal.recovery_voice_files.get())
 
     def test_a_same_size_windows_edit_with_preserved_dates_invalidates_a_cached_voice(self):
         asset = self.write_voice("clone")[0]

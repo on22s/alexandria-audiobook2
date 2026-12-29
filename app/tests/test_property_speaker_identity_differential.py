@@ -111,9 +111,8 @@ def _main_tag_proof(tag, known_names, aliases):
     from pass_quality import (_MARRIED_WOMAN_TITLES, _SOURCE_SPEECH_TAG,
                               _get_speaker_title_and_words)
     # main only reads a tag the sentence-level tag matcher recognizes. Without
-    # this guard the reconstruction could claim evidence main abstains on (a
-    # combining mark after the tag's final letter stops the matcher), and the
-    # differential would report a false difference (#2464 r8, reference N6).
+    # this guard the reconstruction could claim evidence main abstains on
+    # (#2464 r8, reference N6). A trailing stress mark can be part of the tag.
     if not _SOURCE_SPEECH_TAG.match(f" said {tag}."):
         return None
     aliases = aliases or {}
@@ -625,6 +624,10 @@ class RecordedBaselineTests(unittest.TestCase):
 
 
 class DifferentialAttributionTests(unittest.TestCase):
+    # The old key already ignores the combining stress mark on ИВАН (#3700).
+    # Only the accent fallback joins JOSE to JOSÉ when JOSE is absent (#3914).
+    @example(context=((), (), {"JOSÉ": "JOSE", "ИВАН\u0301": "JOSE"}), tag="ИВАН")
+    @example(context=((), (), {"JOSÉ": "BOB"}), tag="JOSE")
     @given(context=contexts(), tag=st.sampled_from(_TAG_NAMES))
     def test_tag_evidence_matches_main_where_mains_key_matches(self, context, tag):
         roster, cast, aliases = context
@@ -638,6 +641,11 @@ class DifferentialAttributionTests(unittest.TestCase):
         if _main_resolve(tag, forms) is not None:
             expected = {} if main_proof is None else {0: main_proof}
             self.assertEqual(expected, head_evidence, (known, aliases, tag))
+        elif not any(get_person_key(name) == get_person_key(tag)
+                     and _main_resolve(name, aliases) is None for name in known):
+            # At a final period a new accent match needs a whole, direct
+            # roster name. An alias alone cannot supply the evidence.
+            self.assertEqual({}, head_evidence, (known, aliases, tag))
         # Accept/refuse: main's reference for every known answer.
         for answer in sorted(known):
             main_ok = _main_gate_accepts(answer, main_proof, aliases, known)
@@ -853,6 +861,18 @@ class DeterministicAccentTagEvidenceTests(unittest.TestCase):
     the other established identity exactly as main does, and keep accepting the
     fold's unique fallback when only one spelling is established.
     """
+
+    def test_stressed_alias_before_a_period_needs_a_roster_entry(self):
+        # #3700: pin the answer independently of the reference and the matcher.
+        aliases = {"JOSÉ": "JOSE", "ИВАН\u0301": "JOSE"}
+        entries = [{"type": "SPOKEN", "text": "Yes,"}]
+        source = "“Yes,” said ИВАН."
+        known = {"JOSÉ", "JOSE", "ИВАН\u0301"}
+        self.assertEqual("JOSE", _main_tag_proof("ИВАН", known, aliases))
+        self.assertEqual({0: "JOSE"}, get_attribution_tag_evidence(
+            entries, source, known, aliases))
+        self.assertEqual({}, get_attribution_tag_evidence(
+            entries, source, {"JOSÉ", "JOSE"}, aliases))
 
     def test_split_roster_contradicts_like_main_and_the_fallback_survives(self):
         from pass_quality import validate_attribution
