@@ -19,6 +19,7 @@ from fastapi import BackgroundTasks
 import core
 import archive_utils
 from tests import test_lora_batch_preflight as training_fixtures
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import HANG_SECONDS, use_private_cpu_fixture_lock, write_python_cli_fixture
 from routers import voicelab
 from voicelab_settings import get_deduped_zip_name, get_profiler_paths, get_voice_lab_script_path
@@ -623,7 +624,7 @@ class VoiceLabPipelineScriptTests(unittest.TestCase):
                 request = voicelab.VoiceLabRequest(stages=[stage], preflight_id="test-ready")
                 with patch.object(core, "DATA_DIR", tmp), \
                      patch.object(voicelab, "check_global_gpu_lock"), \
-                     patch.object(voicelab, "claim_gpu_task"), \
+                     patch_family((core, voicelab), "claim_gpu_task", wraps=core.claim_gpu_task) as claim, \
                      patch.object(voicelab, "_load_voicelab_config", return_value=cfg), \
                      patch.object(voicelab, "_validate_voicelab_path"), \
                      patch.object(voicelab, "_build_voicelab_preflight",
@@ -641,6 +642,7 @@ class VoiceLabPipelineScriptTests(unittest.TestCase):
                     task = background.tasks[0]
                     task.func(*task.args, **task.kwargs)
 
+                claim.assert_called_once_with("voicelab")
                 self.assertEqual(1, len(streamed))
                 persisted_stage_states = [
                     update["stages"][0]["status"]

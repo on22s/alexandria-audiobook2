@@ -11,6 +11,7 @@ import weakref
 
 from hypothesis import example, given, strategies as st
 
+import core
 import lora_evidence
 from routers import lora as lora_router
 from routers import voicelab as voicelab_router
@@ -20,6 +21,7 @@ import train_lora
 import voicelab_language as vl
 from voicelab_settings import get_deduped_zip_name
 from tests import hypothesis_profile  # noqa: F401  # registers repo Hypothesis profile
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import write_test_serving_adapter
 from tests.voicelab_language_support import (CAN_RESUME, ENGLISH, GERMAN, JAPANESE, POLISH, UNCLEAR, LanguageLab,
                                              get_rows, write_dataset_zip)
@@ -233,7 +235,7 @@ class ChoiceTests(unittest.TestCase):
         report = lab.get_preflight(**body)
         saved = []
         with patch.object(voicelab_router, "check_global_gpu_lock"), \
-             patch.object(voicelab_router, "claim_gpu_task", return_value="claim"), \
+             patch_family((core, voicelab_router), "claim_gpu_task", return_value="claim") as claim, \
              patch.object(voicelab_router, "schedule_claimed_background_task",
                           lambda tasks, _name, _run, _task, work, **_options: tasks.add_task(work)), \
              patch.object(voicelab_router, "_revalidate_voicelab_runtime", return_value=None), \
@@ -242,6 +244,7 @@ class ChoiceTests(unittest.TestCase):
              patch.object(voicelab_router, "_persist_voicelab_run", side_effect=lambda _run, update: saved.append(json.dumps(update))):
             started = lab.client.post("/api/voicelab/start", json={**body, "preflight_id": report["preflight_id"]})
         self.assertEqual(200, started.status_code, started.text)
+        claim.assert_not_called()
         self.assertIn('"languages": {"german": 1}', "".join(saved))
         self.assertNotIn("Secret", "".join(saved))
 
