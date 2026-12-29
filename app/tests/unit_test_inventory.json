@@ -9582,6 +9582,7 @@
     , "tests.test_epub_recovered_package.RecoveredPackageTests.test_short_container_read_stays_a_size_refusal"
     , "tests.test_epub_recovered_package.RecoveredPackageTests.test_sigil_repair_reports_the_same_package_error_as_the_initial_parse"
     , "tests.test_epub_recovered_package.RecoveredPackageTests.test_silent_characters_do_not_change_emphasis_or_display_offsets"
+    , "tests.test_epub_recovered_package.RecoveredPackageTests.test_total_limit_accepts_its_exact_size_and_stops_at_the_next_declaration"
     , "tests.test_epub_recovered_package.RecoveredPackageTests.test_utf16_recovery_keeps_the_correct_start_tag_offsets"
   ]
   , "test_epub_retention": [
@@ -20241,6 +20242,8 @@
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_opf_recovery_counts_assignments_independently_of_quoted_values"
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_package_metadata_is_read_like_ebooklib_or_refused"
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_plain_attribute_limit_survives_package_recovery"
+    , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_recovered_names_are_refused_only_past_a_limit"
+    , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_silent_characters_never_change_the_source_words"
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_undo_delta_namespaces_match_reference_hidden_cut"
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_uses_the_shared_profile"
   ]

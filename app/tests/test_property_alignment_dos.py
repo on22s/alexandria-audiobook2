@@ -239,6 +239,15 @@ def dtd_pages(draw):
     return f'<!DOCTYPE r [{"".join(declarations)}]><r>{body}{"x" * draw(st.sampled_from((0, 30000)))}</r>'
 
 
+# Visible text, each piece followed by the silent characters that a book may hold there.
+_SILENTLY_MARKED_TEXT = st.lists(st.tuples(
+    st.sampled_from(['', 'a', 'a*', '*b', '*', '&', "'", '\u2019', '.', '-', ' ']),
+    st.sampled_from(['', '\u00ad', '\u2060', '\u00ad\u2060'])), max_size=12)
+
+# The last three also hide the tags that follow from the scan before the parse.
+_RECOVERY_PREFIXES = st.sampled_from(['', _EXPAT_STOPS[0], '<!x [', "<=='", '<?>'])
+
+
 class AlignmentDosPropertyTests(unittest.TestCase):
     @given(page=dtd_pages())
     @example(page='<!DOCTYPE r [<!ENTITY e0 "' + 'v' * 1000 + '">]><r>' + '&e0;' * 99 + '</r>')
@@ -394,6 +403,39 @@ class AlignmentDosPropertyTests(unittest.TestCase):
                 alignment.load_epub(io.BytesIO(raw))
         else:
             self.assertEqual('Prose.', alignment.load_epub(io.BytesIO(raw)).strip())
+
+    @given(tags=st.lists(st.tuples(st.integers(0, 4), st.integers(0, 4)), min_size=1, max_size=5),
+           prefix=_RECOVERY_PREFIXES)
+    @example(tags=[(6, 0)], prefix='<!x [')
+    @example(tags=[(7, 0)], prefix='<!x [')
+    @example(tags=[(4, 2), (4, 2)], prefix="<=='")
+    @example(tags=[(4, 2), (4, 2), (1, 0)], prefix="<=='")
+    def test_recovered_names_are_refused_only_past_a_limit(self, tags, prefix):
+        metadata = prefix + ''.join(
+            '<meta' + ''.join(f' xmlns:p{i}="u"' for i in range(declared))
+            + ''.join(f' a{i}=""' for i in range(plain)) + '/>' for declared, plain in tags)
+        counts = [sum(tag) for tag in tags]
+        # The other tags of this package hold seven names.
+        with patch.object(alignment, '_MAX_OPF_ATTRIBUTES_PER_ELEMENT', 6), \
+                patch.object(alignment, '_MAX_OPF_ATTRIBUTES', 7 + 12):
+            raw = io.BytesIO(_make_package_epub('', metadata))
+            if max(counts) > 6 or sum(counts) > 12:
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'too many attributes'):
+                    alignment.load_epub(raw)
+            else:
+                self.assertEqual('Prose.', alignment.load_epub(raw).strip())
+
+    @given(parts=_SILENTLY_MARKED_TEXT)
+    @example(parts=[('a*', '\u00ad'), ('*b', '')])
+    def test_silent_characters_never_change_the_source_words(self, parts):
+        plain, marked = ''.join(text for text, _ in parts), ''.join(map(''.join, parts))
+        display, words = alignment.get_source_word_lists(plain)
+        marked_display, marked_words = alignment.get_source_word_lists(marked)
+        self.assertEqual(words, marked_words)
+        self.assertEqual(display, [re.sub('[\u00ad\u2060]', '', piece) for piece in marked_display])
+        # The display text keeps every character of each token that holds a word.
+        self.assertEqual(''.join(token for token in re.split('[- ]', marked) if re.search("[ab&'\u2019]", token)),
+                         ''.join(marked_display))
 
     @given(values=st.lists(st.text(alphabet='a=<> ', max_size=40), min_size=1, max_size=12),
            quote=st.sampled_from(['"', "'"]))

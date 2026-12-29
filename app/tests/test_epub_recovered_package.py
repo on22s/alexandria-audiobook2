@@ -175,6 +175,20 @@ class RecoveredPackageTests(unittest.TestCase):
             alignment._check_opf_tree_attributes(root, 'book.opf')
         self.assertEqual(alignment._MAX_OPF_ATTRIBUTES_PER_ELEMENT + 1, check.call_args.args[0])
 
+    def test_total_limit_accepts_its_exact_size_and_stops_at_the_next_declaration(self):
+        names = ''.join(f' xmlns:p{i}="urn:x"' for i in range(2048))
+        exact = f'<b{names}/>' * 32
+        root = alignment.parse_string(f'<a>{exact}</a>'.encode()).getroot()
+        alignment._check_opf_tree_attributes(root, 'book.opf')  # 65,536 names pass.
+        root = alignment.parse_string(
+            f'<a>{exact}<c xmlns:q="urn:x" xmlns:r="urn:x"/></a>'.encode()).getroot()
+        with patch.object(alignment, '_check_opf_attribute_budget',
+                          wraps=alignment._check_opf_attribute_budget) as check, \
+                self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'too many attributes'):
+            alignment._check_opf_tree_attributes(root, 'book.opf')
+        # It stops before the second declaration of <c>.
+        self.assertEqual((1, 65_537), check.call_args.args[:2])
+
     def test_utf16_recovery_keeps_the_correct_start_tag_offsets(self):
         def utf16(xml):
             return xml.replace('utf-8', 'utf-16').encode('utf-16')
