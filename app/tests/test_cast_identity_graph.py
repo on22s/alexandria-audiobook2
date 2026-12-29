@@ -70,7 +70,7 @@ class Model:
                                usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5))
 
 
-def build_parts(windows, text, people=(), clear=True):
+def build_parts(windows, text, people=(), clear=True, **options):
     """(cast, dropped, model, windows of the report) of a build in parts. The finished cast must be one that a book accepts.
 
     ``text`` is the text of each part, or a list with a text of the same length for each part.
@@ -78,7 +78,7 @@ def build_parts(windows, text, people=(), clear=True):
     texts = [text] * len(windows) if isinstance(text, str) else text
     parts, model = [f"Window {number}. {part}\n\n" for number, part in enumerate(texts)], Model(windows, people, clear)
     with patch_family((paul_cast_parts, cast_list), "log_malformed_cast_reply"):
-        cast, report, dropped = cast_list.request_incremental_cast(model, "fixture", "".join(parts), len(parts[0]), 8000)
+        cast, report, dropped = cast_list.request_incremental_cast(model, "fixture", "".join(parts), len(parts[0]), 8000, **options)
     if cast:
         get_cast_from_data(cast)
     return cast, dropped, model, report

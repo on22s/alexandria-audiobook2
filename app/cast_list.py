@@ -66,7 +66,7 @@ from paul_cast_parts import (
 
 # Raise this when a fix lets the builder make another cast from the same book and the same replies. The cast view then tells
 # the user that an older version built the saved cast (#3778). A cast from before this number has none.
-CAST_BUILDER_VERSION = 2
+CAST_BUILDER_VERSION = 3
 
 __all__ = (
     "CAST_BUILDER_VERSION",
