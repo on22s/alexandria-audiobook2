@@ -360,6 +360,84 @@ def _get_epub_package_reader():
 # quadratic cost of EbookLib copying one element's attributes (#4444).
 _MAX_OPF_ATTRIBUTES_PER_ELEMENT = 2048
 _MAX_OPF_ATTRIBUTES = 65_536
+_OPF_DOCTYPE_TOKEN_RE = re.compile(r'<!--|<\?|["\'\[\]>]')
+_OPF_TAG_TOKEN_RE = re.compile(r'''[<>]|=[ \t\r\n]*(["'])?''')
+
+
+def _check_opf_attribute_budget(count, total, path):
+    if count > _MAX_OPF_ATTRIBUTES_PER_ELEMENT or total > _MAX_OPF_ATTRIBUTES:
+        raise EpubMarkupRefusal(f'EPUB package has too many attributes or namespace names: {path!r}')
+
+
+def _skip_opf_until(text, pos, delimiter):
+    end = text.find(delimiter, pos)
+    return len(text) if end < 0 else end + len(delimiter)
+
+
+def _skip_opf_doctype(text, pos):
+    """Return the index past a ``<!...>`` declaration, including ``[...]``."""
+    in_subset = False
+    while match := _OPF_DOCTYPE_TOKEN_RE.search(text, pos):
+        token = match.group(0)
+        pos = match.end()
+        if token == '<!--':
+            pos = _skip_opf_until(text, pos, '-->')
+        elif token == '<?':
+            pos = _skip_opf_until(text, pos, '?>')
+        elif token in ('"', "'"):
+            pos = _skip_opf_until(text, pos, token)
+        elif token == '[':
+            in_subset = True
+        elif token == ']':
+            in_subset = False
+        elif token == '>' and not in_subset:
+            return pos
+    return len(text)
+
+
+def _count_opf_markup_attributes(text, count_attributes):
+    """Count start-tag attributes in recovered OPF text without backtracking."""
+    pos = 0
+    while (pos := text.find('<', pos)) >= 0:
+        if text.startswith('<!--', pos):
+            pos = _skip_opf_until(text, pos + 4, '-->')
+        elif text.startswith('<![CDATA[', pos):
+            pos = _skip_opf_until(text, pos + 9, ']]>')
+        elif text.startswith('<?', pos):
+            pos = _skip_opf_until(text, pos + 2, '?>')
+        elif text.startswith('<!', pos):
+            pos = _skip_opf_doctype(text, pos + 2)
+        elif text.startswith('</', pos):
+            pos = _skip_opf_until(text, pos + 2, '>')
+        else:
+            # Only a quote following '=' opens a value. A stray quote (as
+            # in a damaged Sigil refines attribute) must not hide later tags.
+            count = 0
+            pos += 1
+            while match := _OPF_TAG_TOKEN_RE.search(text, pos):
+                token = text[match.start()]
+                pos = match.end()
+                if token == '>':
+                    break
+                if token == '<':
+                    pos = match.start()
+                    break
+                count += 1
+                if match[1]:
+                    pos = _skip_opf_until(text, pos, match[1])
+            count_attributes(count)
+
+
+def _check_opf_tree_attributes(root, path):
+    """Enforce the OPF attribute limits on the parsed lxml tree after recovery."""
+    if root is None:
+        return
+    total = 0
+    # Select elements without constructing expanded names or copying values.
+    for element in root.iter('*'):
+        count = len(element.attrib)
+        total += count
+        _check_opf_attribute_budget(count, total, path)
 
 
 def _check_opf_names(raw, path):
@@ -369,8 +447,7 @@ def _check_opf_names(raw, path):
     def count_attributes(count):
         nonlocal total
         total += count
-        if count > _MAX_OPF_ATTRIBUTES_PER_ELEMENT or total > _MAX_OPF_ATTRIBUTES:
-            raise EpubMarkupRefusal(f'EPUB package has too many attributes or namespace names: {path!r}')
+        _check_opf_attribute_budget(count, total, path)
 
     # Count ordered name/value pairs, including namespace declarations, in
     # the same pass that checks namespace expansion. Never expand a DTD here.
@@ -389,12 +466,11 @@ def _check_opf_names(raw, path):
     finally:
         guard.close()
 
-    # Each written attribute requires '=' and a start tag cannot contain '<'.
-    # Count conservatively when the exact XML parse above was not possible.
+    # Scan start tags while skipping quoted attribute values (which may contain
+    # '<' or '=' under lxml recovery) and non-tag regions (comments, CDATA, PIs).
     total = 0
     text = raw.decode(_decode_head_encoding(raw)[0], errors='replace')
-    for part in re.finditer(r'[^<]+', text):
-        count_attributes(text.count('=', *part.span()))
+    _count_opf_markup_attributes(text, count_attributes)
 
 
 def _read_epub_opf(archive, path):
@@ -448,13 +524,14 @@ if EPUB_AVAILABLE:
             return element
 
         def _load_metadata(self):
+            _check_opf_tree_attributes(self.container.getroot(), self.opf_file)
             metadata = self._require_package_element(self.container, 'metadata')
             # EbookLib also adds the default namespace of this element to a name for each child.
             check_epub_element_namespaces(metadata, self.opf_file)
             check_epub_metadata_names(metadata, self.opf_file)
             # EbookLib calls rfind on each tag. Instructions and unresolved
             # entities have callable tags and carry no metadata fields (#4478).
-            for child in metadata:
+            for child in list(metadata):
                 if not isinstance(child.tag, str):
                     metadata.remove(child)
             super()._load_metadata()
@@ -533,7 +610,7 @@ if EPUB_AVAILABLE:
             from lxml import etree
 
             if isinstance(data, str):
-                data = data.encode('utf-8')
+                data = encode_epub_markup_as_utf8(data)
             try:
                 # EbookLib 0.21 reads a well-formed page with this parser, and builds the
                 # name of every element in a page list several times (#4430).
@@ -708,6 +785,7 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
         except (XMLSyntaxError, LookupError, ValueError):
             continue
         root = package.getroot()
+        _check_opf_tree_attributes(root, opf_path)
         manifest = root.find(f'{opf}manifest') if root is not None else None
         if manifest is not None:
             validate_epub_manifest_ids(item.get('id')

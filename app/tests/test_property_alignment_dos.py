@@ -321,6 +321,18 @@ class AlignmentDosPropertyTests(unittest.TestCase):
         else:
             self.assertEqual('Prose.', alignment.load_epub(io.BytesIO(raw)).strip())
 
+    @given(values=st.lists(st.text(alphabet='a=<> ', max_size=40), min_size=1, max_size=12),
+           quote=st.sampled_from(['"', "'"]))
+    @example(values=['<=', '><', '==='], quote="'")
+    def test_opf_recovery_counts_assignments_independently_of_quoted_values(self, values, quote):
+        attrs = ''.join(f' a{i} = \t{quote}{value}{quote}' for i, value in enumerate(values))
+        raw = f'<package>&unknown;<meta{attrs}/></package>'.encode()
+        with patch.object(alignment, '_MAX_OPF_ATTRIBUTES_PER_ELEMENT', len(values)):
+            alignment._check_opf_names(raw, 'a.opf')
+        with patch.object(alignment, '_MAX_OPF_ATTRIBUTES_PER_ELEMENT', len(values) - 1), \
+                self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'too many attributes'):
+            alignment._check_opf_names(raw, 'a.opf')
+
     @given(package=package_metadata())
     @example(package=(f' xmlns:p="{"u" * 5000}"', '<dc:creator p:a=""/>' * 20))
     @example(package=(f' xmlns:p="{"u" * 5000}"', _EXPAT_STOPS[0] + '<dc:creator p:a=""/>' * 20))
