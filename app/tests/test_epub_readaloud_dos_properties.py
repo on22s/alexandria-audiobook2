@@ -4,6 +4,7 @@ Kept in a separate module so test_epub_readaloud_dos_safety.py stays bare-Python
 Synthetic inputs only.
 """
 from fractions import Fraction
+import html
 import io
 import unittest
 from unittest.mock import patch
@@ -387,6 +388,59 @@ class EpubReadaloudSecurityProperties(unittest.TestCase):
         for node in (root, *root):
             self.assertEqual(er.ET.tostring(node, encoding="unicode"),
                              norn_readaloud_navigation.get_serialized_xml(node))
+
+    @given(
+        kind=st.sampled_from(('dec', 'hex_lower', 'hex_upper', 'malformed_dec', 'malformed_hex', 'named')),
+        leading_zeros=st.sampled_from((0, 1, 5, 640, 4500)),
+        codepoint=st.one_of(
+            st.sampled_from((0, 65, 99, 117, 128, 0xD800, 0x10FFFF, 0x110000, 9_999_999, 10_000_000)),
+            st.integers(0, 0x120000),
+        ),
+        name_len=st.sampled_from((1, 4, 32, 33, 500)),
+    )
+    @example(kind='dec', leading_zeros=4500, codepoint=65, name_len=4)
+    @example(kind='hex_lower', leading_zeros=4500, codepoint=0x10FFFF, name_len=4)
+    @example(kind='malformed_dec', leading_zeros=4500, codepoint=65, name_len=4)
+    @example(kind='named', leading_zeros=0, codepoint=0, name_len=500)
+    def test_get_markup_char_matches_clamped_unescape_without_overflow(
+        self, kind, leading_zeros, codepoint, name_len
+    ):
+        """_get_markup_char never overflows int_max_str_digits and matches clamped html.unescape."""
+        zeros = '0' * leading_zeros
+        if kind == 'dec':
+            written = f'&#{zeros}{codepoint};'
+            clamped = f'&#{min(codepoint, 0x110000)};'
+            raw_expected = html.unescape(clamped)
+            expected = raw_expected if len(raw_expected) == 1 else '\ufffd'
+        elif kind in ('hex_lower', 'hex_upper'):
+            prefix = 'x' if kind == 'hex_lower' else 'X'
+            written = f'&#{prefix}{zeros}{codepoint:x};'
+            clamped = f'&#x{min(codepoint, 0x110000):x};'
+            raw_expected = html.unescape(clamped)
+            expected = raw_expected if len(raw_expected) == 1 else '\ufffd'
+        elif kind == 'malformed_dec':
+            written = f'&#{zeros}{codepoint}_bad;'
+            expected = '\ufffd'
+        elif kind == 'malformed_hex':
+            written = f'&#x{zeros}{codepoint:x}g;'
+            expected = '\ufffd'
+        else:
+            written = '&quot;' if name_len == 4 else f'&{"a" * name_len};'
+            expected = '"' if name_len == 4 else '\ufffd'
+
+        seen = []
+        real_unescape = norn_epub_xml_safety.unescape
+
+        def spy(value):
+            seen.append(value)
+            return real_unescape(value)
+
+        with patch.object(norn_epub_xml_safety, 'unescape', side_effect=spy):
+            actual = norn_epub_xml_safety._get_markup_char(written)
+        self.assertEqual(expected, actual, f'written={written[:32]!r} len={len(written)}')
+        self.assertEqual(1, len(actual))
+        for arg in seen:
+            self.assertLessEqual(len(arg), 33)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,9 @@ from xml.parsers import expat
 
 MAX_NAMESPACE_CHARS = 1_000
 MAX_DECLARATIONS = 200_000
+MAX_DECLARATIONS_PER_TAG = 64
+MAX_PREFIXED_ATTRS_PER_TAG = 64
+MAX_PREFIXED_ATTRS = 40_000
 # ElementTree caches distinct names. Count repeated uses separately so a
 # large Word document can reuse its ordinary tags up to the DOCX node limit.
 # Budgets count PEP 393 string storage bytes (1, 2, or 4 bytes per char) so a
@@ -35,6 +38,7 @@ class XmlNameUsage:
     distinct_chars: int
     total_chars: int
     plain_attrs: int = 0
+    prefixed_attrs: int = 0
 
 
 def _str_width(text: str) -> int:
@@ -136,16 +140,53 @@ def _check_plain_attrs_before_expat(
     data: str | bytes,
     max_per_tag: int | None,
     max_total: int | None,
+    max_prefixed_per_tag: int | None = None,
+    max_prefixed_total: int | None = None,
+    max_decls_per_tag: int | None = None,
+    max_decls_total: int | None = None,
 ) -> None:
-    """Reject oversized plain-attribute tags before Expat allocates tag tables."""
-    # Each attribute needs an '=' even in UTF-16 and UTF-32. Other occurrences
-    # can only overestimate the count, so skip the scanner when both caps hold.
-    limits = [cap for cap in (max_per_tag, max_total) if cap is not None]
+    """Reject oversized attribute or declaration tags before Expat allocates tag tables."""
+    # Each attribute or xmlns declaration needs an '=' even in UTF-16 and
+    # UTF-32. Other occurrences can only overestimate the count, so skip the
+    # scanner when every active cap holds.
+    limits = [
+        cap
+        for cap in (
+            max_per_tag,
+            max_total,
+            max_prefixed_per_tag,
+            max_prefixed_total,
+            max_decls_per_tag,
+            max_decls_total,
+        )
+        if cap is not None
+    ]
     if not limits:
         return
     equals = data.count('=') if isinstance(data, str) else data.count(b'=')
     if equals <= min(limits):
         return
+
+    # When cumulative limits already hold on a decoded string, a tag exceeding
+    # a wide per-tag cap must span at least 4 * (cap + 1) non-'<' characters.
+    total_limits = [
+        cap
+        for cap in (max_total, max_prefixed_total, max_decls_total)
+        if cap is not None
+    ]
+    per_tag_limits = [
+        cap
+        for cap in (max_per_tag, max_prefixed_per_tag, max_decls_per_tag)
+        if cap is not None
+    ]
+    if (
+        isinstance(data, str)
+        and per_tag_limits
+        and (not total_limits or equals <= min(total_limits))
+    ):
+        min_width = 4 * (min(per_tag_limits) + 1)
+        if min_width >= 4096 and re.search(rf'<[^<]{{{min_width}}}', data) is None:
+            return
 
     # Keep scanning after a lone surrogate or a malformed final byte. Older
     # Expat can consume a delimiter after a lone surrogate, so check the
@@ -159,13 +200,29 @@ def _check_plain_attrs_before_expat(
                 saw_replacement = True
             yield text, final
 
-    _scan_plain_attrs(iter_pieces(), max_per_tag, max_total)
+    _scan_plain_attrs(
+        iter_pieces(),
+        max_per_tag,
+        max_total,
+        max_prefixed_per_tag,
+        max_prefixed_total,
+        max_decls_per_tag,
+        max_decls_total,
+    )
     if saw_replacement:
         for _ in _iter_xml_chunks(data, errors='strict'):
             pass
 
 
-def _scan_plain_attrs(chunks, max_per_tag: int | None, max_total: int | None) -> None:
+def _scan_plain_attrs(
+    chunks,
+    max_per_tag: int | None,
+    max_total: int | None,
+    max_prefixed_per_tag: int | None = None,
+    max_prefixed_total: int | None = None,
+    max_decls_per_tag: int | None = None,
+    max_decls_total: int | None = None,
+) -> None:
     # States: 0=TEXT, 1=TAG_START, 2=COMMENT, 3=CDATA, 4=PI, 5=END_TAG,
     # 6=TAG_NAME, 7=SELF_CLOSE, 8=ATTR_WS, 9=ATTR_NAME, 10=BEFORE_EQ,
     # 11=AFTER_EQ, 12=ATTR_VAL, 13=ATTR_AFTER_VAL
@@ -176,6 +233,10 @@ def _scan_plain_attrs(chunks, max_per_tag: int | None, max_total: int | None) ->
     attr_has_colon = False
     tag_plain = 0
     total_plain = 0
+    tag_prefixed = 0
+    total_prefixed = 0
+    tag_decls = 0
+    total_decls = 0
 
     for piece, final in chunks:
         chunk = carry + piece if carry else piece
@@ -212,6 +273,8 @@ def _scan_plain_attrs(chunks, max_per_tag: int | None, max_total: int | None) ->
                     return
                 else:
                     tag_plain = 0
+                    tag_prefixed = 0
+                    tag_decls = 0
                     state = 6
             elif state == 2:  # COMMENT
                 pos = chunk.find('-->', i)
@@ -327,7 +390,23 @@ def _scan_plain_attrs(chunks, max_per_tag: int | None, max_total: int | None) ->
                 if pos < 0:
                     break
                 i = pos + 1
-                if not attr_has_colon and attr_prefix != 'xmlns':
+                if attr_prefix == 'xmlns' or attr_prefix.startswith('xmlns:'):
+                    tag_decls += 1
+                    total_decls += 1
+                    if max_decls_per_tag is not None and tag_decls > max_decls_per_tag:
+                        raise ValueError('Too many XML namespace declarations on one tag')
+                    if max_decls_total is not None and total_decls > max_decls_total:
+                        raise ValueError('Too many XML namespace declarations')
+                elif attr_has_colon:
+                    tag_prefixed += 1
+                    total_prefixed += 1
+                    if (max_prefixed_per_tag is not None
+                            and tag_prefixed > max_prefixed_per_tag):
+                        raise ValueError('XML tag exceeds namespace-prefixed attribute limit')
+                    if (max_prefixed_total is not None
+                            and total_prefixed > max_prefixed_total):
+                        raise ValueError('XML exceeds namespace-prefixed attribute limit')
+                else:
                     tag_plain += 1
                     total_plain += 1
                     if max_per_tag is not None and tag_plain > max_per_tag:
@@ -357,18 +436,45 @@ def check_xml_names(
     max_nodes: int | None = None,
     max_attributes: int | None = None,
     max_declarations: int | None = None,
+    max_declarations_per_tag: int | None = None,
     max_distinct_expanded_chars: int | None = None,
     max_name_chars: int | None = None,
     max_plain_attrs_per_tag: int | None = None,
     max_plain_attrs: int | None = None,
+    max_prefixed_attrs_per_tag: int | None = None,
+    max_prefixed_attrs: int | None = None,
 ) -> XmlNameUsage:
     """Run Expat without namespaces. Even a single start tag can exceed
     the budget before a namespace-aware parser delivers its attributes.
     """
-    if max_plain_attrs_per_tag is not None or max_plain_attrs is not None:
-        _check_plain_attrs_before_expat(data, max_plain_attrs_per_tag, max_plain_attrs)
-
     decl_limit = MAX_DECLARATIONS if max_declarations is None else max_declarations
+    decl_per_tag_limit = (
+        MAX_DECLARATIONS_PER_TAG
+        if max_declarations_per_tag is None
+        else max_declarations_per_tag
+    )
+    prefixed_per_tag_limit = (
+        MAX_PREFIXED_ATTRS_PER_TAG
+        if max_prefixed_attrs_per_tag is None
+        else max_prefixed_attrs_per_tag
+    )
+    if max_prefixed_attrs is not None:
+        prefixed_limit: int | None = max_prefixed_attrs
+    elif max_attributes is None:
+        prefixed_limit = MAX_PREFIXED_ATTRS
+    else:
+        prefixed_limit = None
+
+    _check_plain_attrs_before_expat(
+        data,
+        max_plain_attrs_per_tag,
+        max_plain_attrs,
+        prefixed_per_tag_limit,
+        prefixed_limit,
+        decl_per_tag_limit,
+        decl_limit,
+    )
+
     distinct_limit = (
         MAX_DISTINCT_EXPANDED_CHARS
         if max_distinct_expanded_chars is None
@@ -380,7 +486,7 @@ def check_xml_names(
         'xml': ('http://www.w3.org/XML/1998/namespace', 1),
     }
     undo: list[tuple[int, str, tuple[str, int] | None]] = []
-    depth = nodes = attributes = declarations = plain_attrs = 0
+    depth = nodes = attributes = declarations = plain_attrs = prefixed_attrs = 0
     distinct: set[tuple[str, str]] = set()
     distinct_chars = total = 0
 
@@ -411,17 +517,22 @@ def check_xml_names(
         return key == 'xmlns' or key.startswith('xmlns:')
 
     def start(name: str, attrs: dict[str, str]) -> None:
-        nonlocal depth, nodes, attributes, declarations, plain_attrs
+        nonlocal depth, nodes, attributes, declarations, plain_attrs, prefixed_attrs
         depth += 1
         nodes += 1
         if ((max_depth is not None and depth > max_depth)
                 or (max_nodes is not None and nodes > max_nodes)):
             raise ValueError('XML exceeds depth or node limit')
         tag_plain_attrs = 0
+        tag_prefixed_attrs = 0
+        tag_declarations = 0
         # Declarations apply to the whole tag, even attributes to their left.
         for key, uri in attrs.items():
             if is_declaration(key):
+                tag_declarations += 1
                 declarations += 1
+                if tag_declarations > decl_per_tag_limit:
+                    raise ValueError('Too many XML namespace declarations on one tag')
                 if declarations > decl_limit:
                     raise ValueError('Too many XML namespace declarations')
                 prefix = key[6:]
@@ -437,6 +548,13 @@ def check_xml_names(
                     raise ValueError('XML tag exceeds plain attribute limit')
                 if max_plain_attrs is not None and plain_attrs > max_plain_attrs:
                     raise ValueError('XML exceeds plain attribute limit')
+            else:
+                tag_prefixed_attrs += 1
+                prefixed_attrs += 1
+                if tag_prefixed_attrs > prefixed_per_tag_limit:
+                    raise ValueError('XML tag exceeds namespace-prefixed attribute limit')
+                if prefixed_limit is not None and prefixed_attrs > prefixed_limit:
+                    raise ValueError('XML exceeds namespace-prefixed attribute limit')
         count_name(name)
         for key in attrs:
             if not is_declaration(key):
@@ -477,4 +595,5 @@ def check_xml_names(
         distinct_chars=distinct_chars,
         total_chars=total,
         plain_attrs=plain_attrs,
+        prefixed_attrs=prefixed_attrs,
     )

@@ -276,6 +276,11 @@ _META_OR_SKIPPED_RE = re.compile(
 _META_ATTR_RE = re.compile(r'([^\s=/>]+)\s*=\s*(["\'])(.*?)\2', re.DOTALL)
 # One character of an attribute value as written: a reference or a character.
 _MARKUP_CHAR_RE = re.compile(r'&#?\w+;|.', re.DOTALL)
+# Strictly bound numeric character references before calling html.unescape so
+# overlong digit runs cannot trigger Python's int_max_str_digits ValueError.
+_NUMERIC_MARKUP_REF_RE = re.compile(
+    r'&#(?:([xX])([0-9a-fA-F]+)|([0-9]+));\Z', re.ASCII)
+_MAX_NAMED_ENTITY_CHARS = 33  # '&' + 32-char longest HTML5 entity (incl. ';')
 _CHARSET_PARAMETER_RE = re.compile(r'charset[\t\n\f\r ]*=[\t\n\f\r ]*',
                                    re.IGNORECASE | re.ASCII)
 _ASCII_WHITESPACE = '\t\n\f\r '
@@ -298,6 +303,23 @@ def _get_markup_char(written):
     """Return the one character a written character or reference stands for."""
     if len(written) == 1:
         return written
+    if written.startswith('&#'):
+        match = _NUMERIC_MARKUP_REF_RE.match(written)
+        if match is None:
+            return '\ufffd'
+        hex_prefix, hex_digits, dec_digits = match.groups()
+        if hex_prefix is not None:
+            digits = hex_digits.lstrip('0')
+            if not digits or len(digits) > 6:
+                return '\ufffd'
+            written = f'&#x{digits};'
+        else:
+            digits = dec_digits.lstrip('0')
+            if not digits or len(digits) > 7:
+                return '\ufffd'
+            written = f'&#{digits};'
+    elif len(written) > _MAX_NAMED_ENTITY_CHARS:
+        return '\ufffd'
     char = unescape(written)
     return char if len(char) == 1 else '\ufffd'
 

@@ -8091,11 +8091,13 @@
   ]
   , "test_docx_opds_limits": [
     "tests.test_docx_opds_limits.DocxBudgetTests.test_all_parts_share_node_and_attribute_limits"
+    , "tests.test_docx_opds_limits.DocxBudgetTests.test_bounded_tree_matches_elementtree_across_chunks_tails_and_widths"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_default_budgets_and_shared_profile"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_nodes_include_each_root_before_building_the_next_tree"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_standalone_attributes_ignore_declarations_and_literal_text"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_standalone_tree_starts_with_a_full_budget"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_tag_width_skips_long_element_text"
+    , "tests.test_docx_opds_limits.DocxBudgetTests.test_text_chunk_and_buffer_limits_refuse_charrefs_cdata_brackets_and_widening"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_wide_tag_stops_before_expat_allocates_its_attribute_map"
     , "tests.test_docx_opds_limits.DocxTagWidthTests.test_each_candidate_reads_its_sections_once"
     , "tests.test_docx_opds_limits.DocxTagWidthTests.test_later_candidates_do_not_read_earlier_sections_again"
@@ -8770,6 +8772,7 @@
     , "tests.test_epub_chapter_limits.ChapterLimitTests.test_html_keeps_overlong_references_literal"
     , "tests.test_epub_chapter_limits.ChapterLimitTests.test_implied_declarations_are_bounded_on_reuse_and_across_names"
     , "tests.test_epub_chapter_limits.ChapterLimitTests.test_late_svg_bursts_use_only_intervening_source_bytes"
+    , "tests.test_epub_chapter_limits.ChapterLimitTests.test_meta_charset_normalization_bounds_overlong_numeric_and_named_references"
     , "tests.test_epub_chapter_limits.ChapterLimitTests.test_names_that_damage_makes_equal_share_one_limit"
     , "tests.test_epub_chapter_limits.ChapterLimitTests.test_shared_declaration_limits_and_nested_diagnostic"
     , "tests.test_epub_chapter_limits.ChapterLimitTests.test_svg_native_limits_allow_the_stream_burst"
@@ -9546,6 +9549,7 @@
   , "test_epub_readaloud_dos_properties": [
     "tests.test_epub_readaloud_dos_properties.EpubReadaloudSecurityProperties.test_a_bomb_that_any_shared_parser_view_expands_is_refused"
     , "tests.test_epub_readaloud_dos_properties.EpubReadaloudSecurityProperties.test_exceeds_expansion_ratio_matches_exact_fraction_without_overflow"
+    , "tests.test_epub_readaloud_dos_properties.EpubReadaloudSecurityProperties.test_get_markup_char_matches_clamped_unescape_without_overflow"
     , "tests.test_epub_readaloud_dos_properties.EpubReadaloudSecurityProperties.test_internal_entity_never_expands_in_get_xhtml_segments"
     , "tests.test_epub_readaloud_dos_properties.EpubReadaloudSecurityProperties.test_nested_entity_chains_are_always_rejected"
     , "tests.test_epub_readaloud_dos_properties.EpubReadaloudSecurityProperties.test_serialized_xml_equals_the_recursive_elementtree_writer"
@@ -18023,12 +18027,16 @@
     , "tests.test_one_serving_harness.OneServingHarnessTest.test_the_670_guards_survived_the_merge"
   ]
   , "test_opds_attribute_scan": [
-    "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_declared_codec_cannot_hide_a_wide_tag"
+    "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_cumulative_prefixed_and_declaration_limits_and_defense_in_depth"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_declared_codec_cannot_hide_a_wide_tag"
     , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_delimiters_split_at_64_kib"
     , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_equals_count_skips_only_feeds_within_both_limits"
     , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_invalid_bytes_do_not_discard_a_wide_tag"
     , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_odd_aligned_closer_does_not_end_a_utf16_declaration"
     , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_plain_attribute_limit_matches_elementtree"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_prefixed_and_declaration_limits_match_elementtree"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_prefixed_and_declaration_prescan_chunk_splits_encodings_sections_and_str_fastpath"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_prefixed_and_declaration_single_tag_limits_refuse_before_expat"
     , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_property_uses_shared_profile"
     , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_scan_never_runs_a_codec_named_by_the_feed"
     , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_slash_after_attribute_whitespace_ends_the_tag"
