@@ -86,7 +86,9 @@ class ScanTest(unittest.TestCase):
 class ReadScriptsTest(unittest.TestCase):
     def test_both_script_shapes_are_read(self):
         import json, os, tempfile
-        root = tempfile.mkdtemp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = directory.name
         flat = os.path.join(root, "a.json")
         wrapped = os.path.join(root, "b.json")
         with open(flat, "w", encoding="utf-8") as h:
@@ -97,7 +99,9 @@ class ReadScriptsTest(unittest.TestCase):
 
     def test_an_unreadable_file_is_skipped_not_fatal(self):
         import os, tempfile
-        bad = os.path.join(tempfile.mkdtemp(), "bad.json")
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        bad = os.path.join(directory.name, "bad.json")
         with open(bad, "w", encoding="utf-8") as h:
             h.write("{ not json")
         self.assertEqual([], read_scripts([bad]))

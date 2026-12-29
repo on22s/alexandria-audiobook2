@@ -75,7 +75,9 @@ class MedianTest(unittest.TestCase):
 
 class ManifestTest(unittest.TestCase):
     def test_clips_are_grouped_by_the_chunk_speaker(self):
-        root = tempfile.mkdtemp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = directory.name
         audio = os.path.join(root, "audio")
         os.makedirs(audio)
         for uid in ("aaa", "bbb", "ccc"):
@@ -93,7 +95,9 @@ class ManifestTest(unittest.TestCase):
                          "a wav with no chunk must be counted, not dropped silently")
 
     def test_a_blank_speaker_is_bucketed_not_discarded(self):
-        root = tempfile.mkdtemp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = directory.name
         audio = os.path.join(root, "audio")
         os.makedirs(audio)
         open(os.path.join(audio, "aaa.wav"), "wb").close()
