@@ -104,14 +104,48 @@ class WindowsAnswers(unittest.TestCase):
         self.assertIsNone(get_file_refusal(build_error(PermissionError, 13, winerror=5)))
 
     def test_unc_roots_hide_the_host_and_share_but_files_keep_their_name(self):
-        for root in (r'\\server\share', r'\\?\UNC\server\share', r'\\?\unc\host\Music$'):
-            for suffix, target in (('', 'this folder'), ('\\', 'this folder'), ('\\book.txt', 'book.txt')):
-                with self.subTest(path=root + suffix):
-                    error = build_error(PermissionError, 13, root + suffix, 5)
-                    refusal = get_file_refusal(error)
-                    self.assertEqual('error.file.denied', refusal.key)
-                    self.assertEqual({'name': target}, refusal.values)
-                    self.assertEqual(file_access.FILE_MESSAGES[refusal.key].format(name=target), refusal.message)
+        roots = (
+            r'\\server\share',
+            r'\\?\UNC\server\share',
+            r'\\?\unc\host\Music$',
+            r'\\?\UNC/server/share',
+            r'\\.\UNC\server\share',
+            r'\\.\unc\host\alice',
+            r'\\?\C:',
+            r'\\.\C:',
+            r'\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}',
+            'C:',
+        )
+        suffixes = (
+            ('', 'this folder'),
+            ('\\', 'this folder'),
+            ('\\.', 'this folder'),
+            ('\\..', 'this folder'),
+            ('\\sub\\..', 'this folder'),
+            ('\\books\\', 'books'),
+            ('\\book.txt', 'book.txt'),
+        )
+        cases = [(root + suffix, target) for root in roots for suffix, target in suffixes]
+        cases.extend([
+            ('//./UNC/server/share', 'this folder'),
+            (r'\\server\\share', 'this folder'),
+            ('\\\\?\\C:\\Users\\alice\\books\\', 'books'),
+            (r'\\server', 'this folder'),
+            (r'\\?\UNC\server', 'this folder'),
+            (r'\\.\UNC\server', 'this folder'),
+            (r'\\?\UNC', 'this folder'),
+            (r'\\.\UNC', 'this folder'),
+            (r'\\?\UNC\\server\share', 'this folder'),
+            ('.', 'this folder'),
+            ('..', 'this folder'),
+        ])
+        for path, target in cases:
+            with self.subTest(path=path):
+                error = build_error(PermissionError, 13, path, 5)
+                refusal = get_file_refusal(error)
+                self.assertEqual('error.file.denied', refusal.key)
+                self.assertEqual({'name': target}, refusal.values)
+                self.assertEqual(file_access.FILE_MESSAGES[refusal.key].format(name=target), refusal.message)
 
     def test_a_missing_file_is_too_long_only_past_the_limit(self):
         def missing(length, winerror):

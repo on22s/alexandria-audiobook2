@@ -10,6 +10,7 @@ from contextlib import contextmanager
 import ctypes
 from dataclasses import dataclass, field
 import errno
+import ntpath
 import os
 import sys
 import time
@@ -71,14 +72,22 @@ class FileProblem:
         """The file name, for a message. Never the folders."""
         if not self.path:
             return None
-        path = os.path.normpath(self.path)
-        if os.name == 'nt':
-            # Python 3.10 treats \\?\UNC as the drive and exposes a bare share as the basename.
-            unc_prefix = '\\\\?\\UNC\\'
-            if path[:len(unc_prefix)].upper() == unc_prefix:
-                path = '\\\\' + path[len(unc_prefix):]
-            return os.path.basename(path) or 'this folder'
-        return os.path.basename(path)
+        if os.name != 'nt':
+            return os.path.basename(os.path.normpath(self.path))
+        path = self.path.replace('/', '\\')
+        # Normalize extended/device prefixes before normpath (Python 3.10 skips \\?\ and \\.\;
+        # Python 3.14 still splits \\.\UNC as a drive) so roots never leak a host or share name.
+        if path.upper().startswith(('\\\\?\\UNC\\', '\\\\.\\UNC\\')):
+            path = '\\\\' + path[len('\\\\?\\UNC\\'):].lstrip('\\')
+        elif path.startswith(('\\\\?\\', '\\\\.\\')):
+            _, sep, tail = path[len('\\\\?\\'):].lstrip('\\').partition('\\')
+            path = '\\' + tail.lstrip('\\') if sep else '\\'
+        if path.startswith('\\\\'):
+            _, sep, rest = path.lstrip('\\').partition('\\')
+            _, sep2, tail = rest.lstrip('\\').partition('\\') if sep else ('', '', '')
+            path = '\\' + tail.lstrip('\\') if sep2 else '\\'
+        name = ntpath.basename(ntpath.normpath(path))
+        return 'this folder' if name in ('', '.', '..') else name
 
 
 @dataclass(frozen=True)
