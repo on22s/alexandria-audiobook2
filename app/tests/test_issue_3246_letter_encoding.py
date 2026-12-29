@@ -18,6 +18,7 @@ from hypothesis import example, given, strategies as st
 import chunk_quality
 import pass_quality as pq
 import roxy_quote_region_match as match
+from script_repair import build_deterministic_repair
 import three_pass_generate as tp
 from tests import hypothesis_profile  # noqa: F401 - register the shared profile
 from tests.test_issue_3938_monotonic_role_match import _auto_params, _codes, _llm_params, _rows, _stub_client
@@ -414,10 +415,9 @@ class LetterEncodingTests(unittest.TestCase):
                 self.assertEqual((readings, indexes), (judge.call_count, speller.call_count))
 
     def test_step1_accepts_the_first_reply_and_the_saved_rows_resume(self):
-        # The repair before the gate refuses a Cyrillic reply in pieces, whatever the source holds.
-        for name, reply_forms in (("issue", FORMS), ("printed speaker labels", FORMS), ("Russian", {"nfc": _nfc})):
+        for name in ("issue", "printed speaker labels", "Russian", "Ukrainian", "two marks on one letter"):
             text, rows = FAITHFUL[name]
-            for (source_form, encode_source), (reply_form, encode_reply) in itertools.product(FORMS.items(), reply_forms.items()):
+            for (source_form, encode_source), (reply_form, encode_reply) in itertools.product(FORMS.items(), repeat=2):
                 with self.subTest(name, source=source_form, reply=reply_form):
                     source, reply = encode_source(text), _encode_rows(rows, encode_reply)
                     attempts = []
@@ -431,6 +431,73 @@ class LetterEncodingTests(unittest.TestCase):
                         self.assertTrue(pq.is_completed_prefix_matching(
                             result, [source], 1, segment_controls={"segmentation": "llm"}, quote_resolutions=[None],
                             resolutions=["clean"], segment_chunk_counts=counts))
+
+
+class ScriptRepairEncodingTests(unittest.TestCase):
+    """#4501. Repair runs before the Step 1 fidelity checks."""
+
+    def test_only_the_source_backed_corrections_change_the_reply(self):
+        source = "Été. Мой ёж. Take a nap\u0332 at the café. Ёлка."
+        for encode in FORMS.values():
+            # Keep the soft hyphen, underline and Latin accent beside the Cyrillic lookalikes.
+            reply = encode("Été. Мой ёж. Ta\u00adke a пар\u0332 at the сafé. Ёлка.")
+            expected = reply.replace("пар", "nap").replace("с", "c")
+            rows = _rows(("NARRATOR", reply))
+            repair = build_deterministic_repair(rows, source)
+            self.assertEqual([], repair["unresolved"])
+            self.assertEqual(reply, rows[0]["text"])
+            self.assertEqual(_rows(("NARRATOR", expected)), repair["entries"])
+            self.assertEqual([{"type": "unicode_homoglyph", "entry_number": 1,
+                               "before": reply, "after": expected}], repair["changes"])
+
+    def test_a_different_word_still_needs_source_evidence(self):
+        for source, reply, reason in (
+                ("и", "й", "unsupported_cyrillic_character"),
+                ("Е", "Ё", "unsupported_cyrillic_character"),
+                ("Мой ёж", "Мой еж", "unsupported_cyrillic_character"),
+                ("Мой ёж", "Мой йож", "unsupported_cyrillic_character"),
+                ("Мой file", "Мой ｆilе", "candidate_not_in_source"),
+                ("Мой café", "Мой сafè", "candidate_not_in_source")):
+            for encode in FORMS.values():
+                with self.subTest(source=source, reply=reply, encoding=encode.__name__):
+                    rows = _rows(("NARRATOR", encode(reply)))
+                    repair = build_deterministic_repair(rows, source)
+                    self.assertEqual([reason], [item["reason"] for item in repair["unresolved"]])
+                    self.assertEqual([], repair["changes"])
+                    self.assertEqual(rows, repair["entries"])
+
+    @example(kept="Мой ёж идёт", missing="домой", source_form="nfc", reply_form="nfd")
+    @given(kept=st.sampled_from(("Юрий", "Ёлка", "Київ", "Їжак", "Йогурт", "ёлка и чай")),
+           missing=st.sampled_from(("домой", "café", "Zoé", "tiếp", "naïve")),
+           source_form=st.sampled_from(sorted(FORMS)), reply_form=st.sampled_from(sorted(FORMS)))
+    def test_missing_words_and_changed_accents_reach_the_fidelity_check_and_fail(
+            self, kept, missing, source_form, reply_form):
+        for source, reply, code in (
+                (f"{kept} {missing}.", f"{kept}.", "low_source_token_recall"),
+                (f"Été. {kept}.", f"Êté. {kept}.", "unsupported_unicode_character")):
+            rows = _rows(("NARRATOR", FORMS[reply_form](reply)))
+            attempts = []
+            with contextlib.redirect_stdout(io.StringIO()):
+                result = tp.segment_chunk(_stub_client(itertools.repeat(rows)), "stub-model", FORMS[source_form](source),
+                                          _llm_params(), max_retries=1, attempt_sink=attempts)
+            self.assertEqual([], result)
+            self.assertEqual("quality_rejected", attempts[0]["outcome"])
+            self.assertIn(code, attempts[0]["failure_codes"])
+
+    @example(words=["Йогурт", "Мой", "ёж", "Ёлка"], source_form="nfc", reply_form="nfd")
+    @given(words=st.lists(st.sampled_from(("Юрий", "Ёлка", "Київ", "Їжак", "быў", "цёплы", "Ѓорѓи",
+                                          "café", "Zoé", "tiếp", "naïve")), min_size=1, max_size=6),
+           source_form=st.sampled_from(sorted(FORMS)), reply_form=st.sampled_from(sorted(FORMS)))
+    def test_repair_keeps_faithful_spelling_and_refuses_an_invented_word(self, words, source_form, reply_form):
+        sentence = " ".join(words)
+        source = FORMS[source_form](sentence)
+        reply = FORMS[reply_form](sentence)
+        repair = build_deterministic_repair([{"text": reply}], source)
+        self.assertEqual([], repair["unresolved"])
+        self.assertEqual([], repair["changes"])
+        self.assertEqual([{"text": reply}], repair["entries"])
+        changed = build_deterministic_repair([{"text": reply + " " + FORMS[reply_form]("чужой")}], source)
+        self.assertEqual(["unsupported_cyrillic_character"], [item["reason"] for item in changed["unresolved"]])
 
 
 WORDS = ("café", "Où", "señor", "tiếp", "がんばって", "닫혔다", "Zoé", "plain", "naïve", "ÉTÉ")

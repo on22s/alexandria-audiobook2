@@ -3,7 +3,12 @@
 All fixtures are synthetic. This module intentionally does not import Hypothesis
 so bare Python CI runs it without optional property-testing dependencies.
 """
+import codecs
+import contextlib
+import encodings
+import html
 import io
+import pkgutil
 import sys
 import time
 import tracemalloc
@@ -13,10 +18,12 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 import alexandria_alignment as alignment
+import epub_package
 import nanahoshi_epub_html_flow
 import nanahoshi_epub_markup_cleanup
 import nanahoshi_epub_navigation_text
 import nanahoshi_epub_text_decode
+import norn_epub_xml_safety
 
 
 def _make_exponential_entity_doc(depth, leaf_value='x', fanout=2):
@@ -246,6 +253,409 @@ class EntityExpansionDosTests(unittest.TestCase):
         # Parameter entity referencing a damaged general entity counts as narrated.
         self.assertTrue(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(
             f'<!DOCTYPE html [<!ENTITY b "{mark}"><!ENTITY % p "&b;"> %p;]><p>ok</p>'))
+
+
+class NavigationXmlSafetyTests(unittest.TestCase):
+    """Protect both the navigation byte readers and the final chapter tree."""
+
+    def assert_dtd_refused(self, raw):
+        with patch.object(ET, 'fromstring', side_effect=AssertionError('unsafe tree build')):
+            for errors in ('strict', 'replace'):
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal, "DTD.*'nav.xhtml'"):
+                    epub_package.parse_epub_xhtml_chapter(raw, 'nav.xhtml', errors=errors)
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, "DTD.*'nav.xhtml'"):
+                alignment.parse_epub_tree(raw, 'nav.xhtml')
+            self.assertEqual((None, []), alignment.get_epub_navigation_import_bytes(raw, 'nav.xhtml'))
+            for retained_only in (False, True):
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal, "DTD.*'nav.xhtml'"):
+                    alignment.get_epub_navigation_export_bytes(raw, 'nav.xhtml', retained_only=retained_only)
+
+    def assert_dtd_kept(self, raw):
+        root = epub_package.parse_epub_xhtml_chapter(raw, 'nav.xhtml')
+        self.assertEqual((raw, []), alignment.get_epub_navigation_import_bytes(raw, 'nav.xhtml'))
+        self.assertEqual(raw, alignment.get_epub_navigation_export_bytes(raw, 'nav.xhtml'))
+        return root
+
+    def test_nested_nav_entities_stop_before_tree_creation(self):
+        subset, label = _make_exponential_entity_doc(9, leaf_value='lol', fanout=10).split('<p>')
+        page = _make_deep_nav_xhtml(0, inner_text='Start', encoding='utf-8')
+        page = page.replace('>Start</a>', '>' + label.removesuffix('</p>') + '</a>')
+        raw = page.replace('<html', subset + '<html').encode().ljust(1400)
+        self.assertEqual(1400, len(raw))
+        tracemalloc.start()
+        try:
+            self.assert_dtd_refused(raw)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 2 * 1024**2)
+
+    def test_unsafe_dtd_in_navigation_and_chapter_encodings(self):
+        for kind, dtd, body in (
+            ('nested', '[<!ENTITY a "A"><!ENTITY b "&#38;a;">]', '&b;'),
+            ('quadratic', '[<!ENTITY a "' + 'a' * 1024 + '">]', '&a;' * 128),
+            ('attribute', '[<!ENTITY a "' + 'a' * 1024 + '">]', '<p title="' + '&a;' * 128 + '"/>'),
+            ('default attribute', '[<!ATTLIST p title CDATA "' + 'x' * 1024 + '">]', '<p/>' * 128),
+            ('default entity', '[<!ENTITY a "' + 'a' * 100 + '"><!ATTLIST p title CDATA "&a;">]', '<p/>'),
+            ('external entity', '[<!ENTITY e SYSTEM "chapter.txt">]', '&e;'),
+            ('external parameter', '[<!ENTITY % p SYSTEM "local.dtd">%p;]', 'Text'),
+            ('internal parameter', """[<!ENTITY % p "<!ENTITY x 'value'>">%p;]""", 'Text'),
+        ):
+            for codec in ('utf-8', 'utf-16', 'utf_16', 'utf-16-be', 'windows-1251', 'shift_jis'):
+                with self.subTest(kind=kind, codec=codec):
+                    page = (f'<?xml version="1.0" encoding="{codec}"?><!DOCTYPE html {dtd}>'
+                            f'<html><body><nav>{body}</nav></body></html>')
+                    self.assert_dtd_refused(page.encode(codec))
+        # A non-ASCII XML name can be malformed in the byte-preserving Latin-1 view.
+        self.assert_dtd_refused('<!DOCTYPE html [<!ENTITY 章 SYSTEM "other">]><html/>'.encode())
+        legacy = ('<?xml version="1.0" encoding="windows-1251"?>'
+                  '<!DOCTYPE html [<!ENTITY Я SYSTEM "other">]><html/>').encode('cp1251')
+        with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'DTD'):
+            alignment.get_epub_navigation_export_bytes(legacy, 'toc.ncx', retained_only=True)
+
+    def test_no_encoding_or_damage_hides_an_unsafe_dtd(self):
+        nested = '<!DOCTYPE html [<!ENTITY a "A"><!ENTITY b "&a;&a;">]><html><body>&b;</body></html>'
+        growing = ('<!DOCTYPE html [<!ENTITY a "' + 'A' * 4000 + '">]><html><body><p title="'
+                   + '&a;' * 30 + '">Hello</p></body></html>')
+        for kind, dtd in (('nested', nested), ('growing', growing)):
+            cases = {
+                'bare UTF-16LE': (' ' + dtd).encode('utf-16-le'),
+                'bare UTF-16BE': ('\r\n\t' + dtd).encode('utf-16-be'),
+                'cut UTF-16LE': (' ' + dtd).encode('utf-16-le') + b' ',
+                'cut UTF-16BE': (' ' + dtd).encode('utf-16-be') + b'\0',
+                'UTF-7': b'<?xml version="1.0" encoding="utf-7"?>' + dtd.replace('<', '+ADw-').encode(),
+                'UTF-7 and NUL': b'<?xml version="1.0" encoding="utf-7"?>' + dtd.replace('<', '+ADw-').encode() + b'\0',
+                'damaged comment': b'<?xml version="1.0" encoding="utf-8"?><!-- \xe9 -->' + dtd.encode(),
+                'no declaration': b'<!-- \xe9 -->' + dtd.encode(),
+            }
+            # Expat builds the tree up to a forbidden character. The shared decode reads the page as UTF-8.
+            for codec, surrogate in (('utf-16-le', b'\0\xd8'), ('utf-16-be', b'\xd8\0')):
+                for end, tail in (('control', '\x0b'.encode(codec)), ('NUL', b'\0\0'),
+                                  ('surrogate', '<!-- '.encode(codec) + surrogate + ' -->'.encode(codec))):
+                    cases[f'{codec} and {end}'] = (' ' + dtd).encode(codec) + tail
+                    cases[f'cut {codec} and {end}'] = (' ' + dtd).encode(codec) + tail + b'x'
+            for count in (1, 2, 3, 5):
+                cases[f'{count} byte order marks'] = codecs.BOM_UTF8 * count + dtd.encode()
+            # Expat's Latin-1 view refuses these letters as the start of a name.
+            for codec, letter in (('windows-1251', 'Ё'), ('windows-1252', 'Š'), ('gb18030', '章')):
+                cases[codec] = (f'<?xml version="1.0" encoding="{codec}"?>'
+                                + dtd.replace('[', f'[<!ENTITY {letter} "x">')).encode(codec)
+            for case, raw in cases.items():
+                with self.subTest(kind=kind, case=case):
+                    self.assert_dtd_refused(raw)
+        # Text that decodes to a tree build needs the same check.
+        with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'DTD'):
+            alignment.parse_epub_tree('\ufeff' + nested)
+
+    def test_simple_doctypes_and_character_entities_keep_text_and_bytes(self):
+        for codec in ('utf-8', 'utf-16', 'windows-1251'):
+            for doctype, label in (
+                ('<!DOCTYPE html>', '&#160;&#x2014;'),
+                ('<!DOCTYPE html SYSTEM "about:legacy-compat">', '&#160;&#x2014;'),
+                ('<!DOCTYPE html SYSTEM "urn:html">', '&#160;&#x2014;'),
+                ('<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" '
+                 '"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">', '&#160;&#x2014;'),
+                # Expat never loads an external DTD, so every identifier is inert.
+                ('<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "xhtml11.dtd">', '&#160;&#x2014;'),
+                ('<!DOCTYPE html PUBLIC "-//W3C//DTD SVG 1.1//EN" '
+                 '"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">', '&#160;&#x2014;'),
+                ('<!DOCTYPE html PUBLIC "+//ISBN 0-9673008-1-9//DTD OEB 1.2 Document//EN" '
+                 '"http://openebook.org/dtds/oeb-1.2/oebdoc12.dtd">', '&#160;&#x2014;'),
+                ('<!DOCTYPE html SYSTEM "https://example.invalid/nav.dtd">', '&#160;&#x2014;'),
+                ('<!DOCTYPE html [<!ENTITY nbsp "&#160;"><!ENTITY mdash "&#x2014;">]>', '&nbsp;&mdash;'),
+            ):
+                with self.subTest(codec=codec, doctype=doctype):
+                    raw = (f'<?xml version="1.0" encoding="{codec}"?><!-- <!DOCTYPE x SYSTEM "x"> -->'
+                           f'{doctype}<html><body><p>Я{label}&amp;A</p>'
+                           '<![CDATA[<!ENTITY test "not a declaration">]]></body></html>').encode(codec)
+                    root = epub_package.parse_epub_xhtml_chapter(raw, 'chapter.xhtml')
+                    self.assertEqual('Я\xa0—&A', root.find('body/p').text)
+                    self.assertEqual((raw, []), alignment.get_epub_navigation_import_bytes(raw, 'nav.xhtml'))
+                    self.assertEqual(raw, alignment.get_epub_navigation_export_bytes(raw, 'nav.xhtml'))
+        chapter = '<!DOCTYPE html><html><body><p>North&nbsp;&mdash; South&#33;</p></body></html>'
+        flow = alignment.HtmlFlowParser.read_chapter(chapter, omit_hidden=True)
+        self.assertIn('North\xa0— South!', ''.join(flow.parts))
+        apostrophe = b'<!DOCTYPE html [<!ENTITY a "&apos;"><!ENTITY % flag "INCLUDE">]><html>&a;</html>'
+        self.assertEqual("'", epub_package.parse_epub_xhtml_chapter(apostrophe).text)
+        # DTD syntax in literal text alone must not trigger a refusal.
+        page = b'<html><![CDATA[<!DOCTYPE html SYSTEM "external.dtd">]]></html>'
+        self.assertEqual((page, []), alignment.get_epub_navigation_import_bytes(page, 'nav.xhtml'))
+        self.assertEqual(page, alignment.get_epub_navigation_export_bytes(page))
+
+    def test_ordinary_book_declarations_are_kept(self):
+        page = '<!DOCTYPE html [%s]><html><body><p>%s</p></body></html>'
+        for case, declarations, body, expected in (
+            # Other references must not count as copies of the one long entity.
+            ('publisher', '<!ENTITY pub "Standard Ebooks Press"><!ENTITY nbsp "&#160;">',
+             '&pub;' + '&nbsp;' * 500, 'Standard Ebooks Press' + '\xa0' * 500),
+            ('ampersand', '<!ENTITY co "Smith &amp; Sons">', '&co;', 'Smith & Sons'),
+            ('predefined', '<!ENTITY lt "&#38;#60;"><!ATTLIST b title CDATA "a &lt; b">', '&lt;', '<'),
+            ('namespaces', '<!ATTLIST html xmlns:epub CDATA "http://www.idpf.org/2007/ops" '
+             'xmlns:xlink CDATA "http://www.w3.org/1999/xlink">', 'Ok', 'Ok'),
+            # Expat never reads the value of a parameter entity.
+            ('parameter', '<!ENTITY co "Standard Ebooks"><!ENTITY % q "&co;">', '&co;', 'Standard Ebooks'),
+            ('same name twice', '<!ENTITY a "A"><!ENTITY a "' + 'a' * 4000 + '">', '&a;' * 100, 'A' * 100),
+        ):
+            for codec in ('utf-8', 'utf-16'):
+                with self.subTest(case=case, codec=codec):
+                    root = self.assert_dtd_kept((page % (declarations, body)).encode(codec))
+                    self.assertEqual(expected, root.find('body/p').text)
+        # A damaged comment costs a valid entity value nothing extra.
+        value = 'Я' * 2000
+        damaged = b'<!-- \xe9 -->' + (page % (f'<!ENTITY a "{value}">', '&a;')).encode()
+        self.assertEqual(value, epub_package.parse_epub_xhtml_chapter(damaged).find('body/p').text)
+
+    def test_dtd_limits_and_results_match_read_aloud(self):
+        decode = nanahoshi_epub_text_decode
+        for ours, theirs in (
+            ('_MAX_DTD_ENTITY_DECLARATIONS', '_MAX_XML_ENTITY_DECLARATIONS'),
+            ('_MAX_DTD_ATTRIBUTE_DECLARATIONS', '_MAX_XML_ATTRIBUTE_DECLARATIONS'),
+            ('_MAX_DTD_ENTITY_VALUE_BYTES', '_MAX_XML_ENTITY_TOTAL_VALUE_BYTES'),
+            ('_MAX_DTD_EXPANSION_BYTES', '_MAX_XML_ENTITY_EXPANSION_BYTES'),
+            ('_MAX_DTD_AMPLIFICATION_FACTOR', '_MAX_XML_ENTITY_AMPLIFICATION_FACTOR'),
+            ('_DTD_FREE_ATTRIBUTE_NAME_BYTES', '_XML_ATTLIST_FREE_NAME_BYTES'),
+            ('_ASCII_MARKUP_CODECS', '_ASCII_PRESERVING_CODECS'),
+            ('_DTD_BYTE_VIEW', '_XML_BYTE_VIEW'),
+        ):
+            with self.subTest(limit=ours):
+                self.assertEqual(getattr(norn_epub_xml_safety, theirs), getattr(decode, ours))
+
+        def make(declarations, body='', pad=0):
+            return f'<!DOCTYPE html [{declarations}]><html>{body}{"x" * pad}</html>'
+
+        def defaults(count, value='', name='a'):
+            return '<!ATTLIST p ' + ' '.join(f'{name}{i} CDATA "{value}"' for i in range(count)) + '>'
+
+        entity = '<!ENTITY a "' + 'v' * 1003 + '">'
+        emoji = '\U0001F600' * 60
+        # Each row passes with the first number and is refused with the second.
+        for case, build, accepted, refused in (
+            ('entities', lambda n: make(''.join(f'<!ENTITY e{i} "">' for i in range(n))), 256, 257),
+            ('parameter entities', lambda n: make(''.join(f'<!ENTITY % e{i} "">' for i in range(n))), 256, 257),
+            ('value bytes', lambda n: make(f'<!ENTITY a "{"v" * (n - 96)}"><!ENTITY % b "{"v" * 96}">'), 4096, 4097),
+            ('value UTF-8 bytes', lambda n: make(f'<!ENTITY a "{emoji * 17}{"v" * (n - 4080)}">'), 4096, 4097),
+            ('implied', lambda n: make('<!ATTLIST p ' + ' '.join(f'a{i} CDATA #IMPLIED' for i in range(n)) + '>'),
+             4096, 4097),
+            ('default bytes', lambda n: make(f'<!ATTLIST q a CDATA "{"v" * n}">'), 65536, 65537),
+            ('repeated default', lambda n: make(f'<!ATTLIST q a CDATA "{"v" * 40000}">' * 2
+                                                + f'<!ATTLIST r a CDATA "{"v" * n}">'), 65536, 65537),
+            ('default name', lambda n: make(f'<!ATTLIST q {"n" * n} CDATA "">'), 65552, 65553),
+            # A default may name an entity that is no longer than its reference.
+            ('default reference', lambda n: make(f'<!ENTITY nb "{"v" * n}"><!ATTLIST p a CDATA "&nb;">', '<p/>'), 4, 5),
+            # A document of n bytes may grow by 4 KiB, or by 4n while that is under 64 KiB.
+            ('4 KiB text', lambda n: make('<!ENTITY a "' + 'v' * 515 + '">', '&a;' * n), 8, 9),
+            ('4 KiB defaults', lambda n: make(f'<!ATTLIST p ab CDATA "{"v" * n}">', '<p/>' * 9), 518, 519),
+            ('short text', lambda n: make(entity, '&a;' * n), 4, 5),
+            ('short attribute', lambda n: make(entity, '<p title="' + '&a;' * n + '"/>'), 4, 5),
+            ('64 KiB text', lambda n: make(entity, '&a;' * n, 20000), 65, 66),
+            ('long attribute', lambda n: make(entity, '<p title="' + '&a;' * n + '"/>', 50000), 102, 103),
+            # 64 empty defaults add 64 attributes for every four bytes.
+            ('empty defaults', lambda n: make(defaults(64), '<p/>' * n), 256, 257),
+            ('long empty defaults', lambda n: make(defaults(64), '<p/>' * n, 100000), 319, 320),
+            ('long default name', lambda n: make(defaults(1, name='n' * 500), '<p/>' * n), 9, 10),
+            ('markup in an entity', lambda n: make('<!ENTITY a "' + "<b t='1234567890'/>" * 50 + '">', '&a;' * n), 4, 5),
+        ):
+            for size, safe in ((accepted, True), (refused, False)):
+                raw = build(size).encode()
+                # Newer Expat builds add a check of their own to read-aloud. Compare the shared limits.
+                with (self.subTest(case=case, size=size),
+                      patch.object(norn_epub_xml_safety, '_tighten_expat_amplification')):
+                    if safe:
+                        norn_epub_xml_safety._validate_raw_xml_entities(raw, 'nav.xhtml')
+                        epub_package.parse_epub_xml(raw, 'nav.xhtml')
+                    else:
+                        with self.assertRaises(norn_epub_xml_safety.UnsafeXmlEntityError):
+                            norn_epub_xml_safety._validate_raw_xml_entities(raw, 'nav.xhtml')
+                        self.assert_dtd_refused(raw)
+
+    def test_growth_limit_counts_utf8_bytes_for_every_script(self):
+        # Every value takes 240 bytes. The 40,000 filler bytes set the limit.
+        for value in ('Y' * 240, 'Я' * 120, '章' * 80, '\U0001F600' * 60):
+            for declaration, use in ((f'<!ENTITY a "{value}">', '&a;'), (f'<!ATTLIST p t CDATA "{value}">', '<p/>')):
+                page = f'<!DOCTYPE html [{declaration}]><html>{"x" * 40000}%s</html>'
+                with self.subTest(value=value[0], use=use):
+                    self.assert_dtd_kept((page % (use * 348)).encode())
+                    self.assert_dtd_refused((page % (use * 349)).encode())
+                    # The limit stays the same if a damaged byte forces the byte view.
+                    damaged = b'<!-- \xe9 -->' + (page % (use * 348)).encode()
+                    self.assertIsNotNone(epub_package.parse_epub_xhtml_chapter(damaged))
+                    self.assert_dtd_refused(b'<!-- \xe9 -->' + (page % (use * 349)).encode())
+        # This reference takes six bytes, so a default may expand it to six.
+        page = '<!DOCTYPE html [<!ENTITY éé "%s"><!ATTLIST p t CDATA "&éé;">]><html/>'
+        self.assert_dtd_kept((page % ('v' * 6)).encode())
+        self.assert_dtd_refused((page % ('v' * 7)).encode())
+
+    def test_growth_limit_counts_utf8_bytes_of_latin_1_and_windows_1252(self):
+        value = b'<!DOCTYPE html [<!ENTITY a "%b">]><html>&a;</html>'
+        default = b'<!DOCTYPE html [<!ATTLIST p t CDATA "%b">]><html><p/></html>'
+        reference = b'<!DOCTYPE html [<!ENTITY e "%b"><!ATTLIST p t CDATA "&e;">]><html><p/></html>'
+        growth = b'<!DOCTYPE html [<!ENTITY a "%b">]><html>' + b'x' * 40000 + b'&a;' * 348 + b'</html>'
+        # A Latin-1 letter takes two bytes in UTF-8, and the Windows-1252 euro sign takes three.
+        for codec, char, page, accepted, refused in (
+            (b'iso-8859-1', b'\xe9', value, 2048, 2049), (b'cp1252', b'\x80', value, 1365, 1366),
+            (b'iso-8859-1', b'\xe9', default, 32768, 32769), (b'cp1252', b'\x80', default, 21845, 21846),
+            (b'iso-8859-1', b'\xe9', reference, 1, 2), (b'cp1252', b'\x80', reference, 1, 2),
+            (b'iso-8859-1', b'\xe9', growth, 120, 121), (b'cp1252', b'\x80', growth, 80, 81),
+        ):
+            head = b'<?xml version="1.0" encoding="' + codec + b'"?>'
+            with self.subTest(codec=codec, page=page[16:40], size=refused):
+                self.assert_dtd_kept(head + page % (char * accepted))
+                self.assert_dtd_refused(head + page % (char * refused))
+                with self.assertRaises(alignment.EpubMarkupRefusal):
+                    epub_package.parse_epub_xml(head + page % (char * refused), package=True)
+
+    def test_every_single_byte_codec_counts_its_utf8_bytes(self):
+        # Expat reads a declared single-byte codec through a table of 256 characters.
+        # It refuses a table in which ASCII bytes move or a high byte is an ASCII character.
+        decode, tested = nanahoshi_epub_text_decode, set()
+        for module in pkgutil.iter_modules(encodings.__path__):
+            if decode.is_unusable_epub_codec(module.name):
+                continue
+            name = codecs.lookup(module.name).name
+            table = bytes(range(256)).decode(name, 'replace')
+            if (name in tested or len(table) != 256 or table[:128].encode() != bytes(range(128))
+                    or min(table[128:]) < '\x80'):
+                continue
+            size, byte = max(((len(char.encode()), number) for number, char in enumerate(table)
+                              if number > 127 and char != '\ufffd'), default=(0, 0))
+            if not size:
+                continue
+            tested.add(name)
+            head = f'<?xml version="1.0" encoding="{name}"?>'.encode()
+            for page, limit in ((b'<!DOCTYPE r [<!ENTITY a "%b">]><r>&a;</r>', decode._MAX_DTD_ENTITY_VALUE_BYTES),
+                                (b'<!DOCTYPE r [<!ATTLIST r t CDATA "%b">]><r/>', decode._MAX_DTD_EXPANSION_BYTES)):
+                with self.subTest(codec=name, limit=limit):
+                    count = limit // size
+                    root = alignment.parse_epub_tree(head + page % (bytes([byte]) * count))
+                    self.assertEqual(table[byte] * count, root.text or root.get('t'))
+                    with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'DTD'):
+                        alignment.parse_epub_tree(head + page % (bytes([byte]) * (count + 1)))
+        self.assertLessEqual({'iso8859-1', 'cp1252', 'cp1251', 'iso8859-15', 'koi8-r', 'mac-roman'}, tested)
+
+    def test_a_legacy_page_that_cannot_grow_is_not_decoded_again(self):
+        decode, head = nanahoshi_epub_text_decode, b'<?xml version="1.0" encoding="cp1252"?>'
+        with patch.object(decode, '_decode_epub_markup_text', side_effect=AssertionError('extra decode')):
+            for page in (b'<html>\x80</html>', b'<!DOCTYPE html [<!ENTITY nbsp "&#160;">]><html>&nbsp;</html>'):
+                with self.subTest(page=page):
+                    decode.check_epub_xml_dtd(head + page)
+
+    def test_byte_view_counts_a_numeric_reference_as_its_character(self):
+        # The damaged comment forces the byte view. A reference can name one of its letters.
+        letter, entity = b'&#x0410;', b'<!DOCTYPE html [<!ENTITY a "%b">]><html>&a;</html>'
+        default = b'<!DOCTYPE html [<!ATTLIST p t CDATA "%b">]><html>%b</html>'
+        for case, build, accepted, refused, same_as_read_aloud in (
+            ('value', lambda n: entity % (letter * n), 2048, 2049, True),
+            ('value with source bytes', lambda n: entity % (letter * 1000 + b'\xe9' * n), 2096, 2097, False),
+            ('default', lambda n: default % (letter * n, b''), 32768, 32769, True),
+            ('repeated default', lambda n: default % (letter * 100, b'<p/>' * n), 24, 25, True),
+            ('name', lambda n: b'<!DOCTYPE html [<!ENTITY \xe9\xe9 "%b"><!ATTLIST p t CDATA "&\xe9\xe9;">]><html/>'
+             % (b'v' * n), 4, 5, False),
+        ):
+            for size, safe in ((accepted, True), (refused, False)):
+                raw = b'<!-- \xe9 -->' + build(size)
+                with self.subTest(case=case, size=size):
+                    if safe:
+                        nanahoshi_epub_text_decode.check_epub_xml_dtd(raw)
+                    else:
+                        self.assert_dtd_refused(raw)
+                    if same_as_read_aloud:
+                        with contextlib.nullcontext() if safe else self.assertRaises(
+                                norn_epub_xml_safety.UnsafeXmlEntityError):
+                            norn_epub_xml_safety._validate_raw_xml_entities(raw)
+
+    def test_large_attribute_growth_stops_early(self):
+        names = [chr(code) for code in (*range(65, 91), *range(97, 123), 95, *range(0xE0, 0xEB))]
+        empty = '<!ATTLIST p ' + ' '.join(f'{name} CDATA ""' for name in names) + '>'
+        damaged = b'<?xml version="1.0" encoding="utf-8"?><!-- \xe9 -->'
+        for case, raw in (
+            ('empty defaults', f'<!DOCTYPE html [{empty}]><html>{"<p/>" * 100000}</html>'.encode()),
+            ('damaged comment', damaged + b'<!DOCTYPE html [<!ENTITY a "' + b'A' * 4000 + b'">]><html><p title="'
+             + b'&a;' * 9000 + b'"/></html>'),
+        ):
+            with self.subTest(case=case):
+                tracemalloc.start()
+                try:
+                    self.assert_dtd_refused(raw)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                # The parent needed 231 MiB and 34 MiB for the chapter alone.
+                self.assertLess(peak, 4 * 1024**2)
+
+    def test_dtd_checks_release_their_parsers(self):
+        handlers = ('StartDoctypeDeclHandler', 'EndDoctypeDeclHandler', 'EntityDeclHandler', 'AttlistDeclHandler',
+                    'StartElementHandler', 'CharacterDataHandler')
+        create = nanahoshi_epub_text_decode.expat.ParserCreate
+        made = []
+        for case, body, refused in (('read', '&a;', False), ('refused', '&a;' * 99, True), ('malformed', '<b>', False)):
+            made.clear()
+            with patch.object(nanahoshi_epub_text_decode.expat, 'ParserCreate',
+                              side_effect=lambda *args: made.append(create(*args)) or made[-1]):
+                try:
+                    nanahoshi_epub_text_decode.check_epub_xml_dtd(
+                        f'<!DOCTYPE a [<!ENTITY a "{"a" * 1000}"><!ATTLIST b c CDATA "">]><a>{body}</a>'.encode())
+                    raised = False
+                except alignment.EpubMarkupRefusal:
+                    raised = True
+            with self.subTest(case=case):
+                self.assertEqual(refused, raised)
+                self.assertEqual([[None] * 6], [[getattr(parser, name) for name in handlers] for parser in made])
+        # Without a default, the scan ends at the root element.
+        self.assertTrue(nanahoshi_epub_text_decode._scan_epub_dtd(b'<!DOCTYPE a [<!ENTITY a "letters">]><a><', None))
+        guard = alignment.EpubNamespaceGuard()
+        guard.parser.StartDoctypeDeclHandler = print
+        guard.close()
+        self.assertIsNone(guard.parser.StartDoctypeDeclHandler)
+
+    def test_numeric_reference_conversion_and_visible_spans_are_bounded(self):
+        decode = nanahoshi_epub_text_decode
+        for prefix, digits, expected in (
+            ('', '9' * 4500, None), ('x', 'f' * 4500, None),
+            ('', '0' * 4500 + '65', 'A'), ('x', '0' * 4500 + '41', 'A'),
+            ('', '1114111', chr(0x10FFFF)), ('x', '10FFFF', chr(0x10FFFF)),
+            ('', '1114112', None), ('x', '110000', None), ('x', 'D800', None),
+            ('', '10000000', None), ('x', '1000000', None), ('', '0000', '\0'),
+        ):
+            ref = f'&#{prefix}{digits};'
+            with self.subTest(ref=ref[:20]), patch.object(decode, 'int', wraps=int, create=True) as convert:
+                text, spans = decode._decode_xml_visible_chars(ref + '&amp;', decode._XML_NAMED_ENTITIES)
+                self.assertEqual((expected if expected is not None else ref) + '&', text)
+                self.assertEqual((len(ref), len(ref) + 5), spans[-1])
+                self.assertEqual([(0, len(ref))] if expected is not None else
+                                 [(i, i + 1) for i in range(len(ref))], spans[:-1])
+                for call in convert.call_args_list:
+                    self.assertLessEqual(len(call.args[0]), 6 if prefix else 7)
+                # The byte-level declaration reader uses the same bounded captures.
+                numeric = decode._XML_NUMERIC_CHAR_REF_RE.fullmatch(ref.encode())
+                if len(digits.lstrip('0')) > (6 if prefix else 7):
+                    self.assertIsNone(numeric)
+                else:
+                    self.assertEqual((digits.lstrip('0') or '0').encode(), numeric[1] or numeric[2])
+
+    def test_mixed_windows_navigation_keeps_long_references(self):
+        for ref in (b'&#' + b'9' * 4500 + b';', b'&#x' + b'f' * 4500 + b';',
+                    b'&#' + b'0' * 4500 + b'65;', b'&#x' + b'0' * 4500 + b'41;'):
+            for site in ('cdata', 'comment', 'paragraph', 'declaration'):
+                if site in ('paragraph', 'declaration') and b'000' not in ref:
+                    continue  # Out-of-range references are not legal XML outside literal text.
+                with self.subTest(ref=ref[:6], site=site):
+                    text = 'А'.encode() + b' ' + ref
+                    subset = b''
+                    if site == 'cdata':
+                        text = b'<![CDATA[' + text + b']]>'
+                    elif site == 'comment':
+                        text = b'<!-- ' + text + b' -->'
+                    elif site == 'declaration':
+                        subset = b'<!DOCTYPE html [<!ENTITY az "' + ref + b'">]>'
+                        text = b'&az; ' + 'А'.encode()
+                    raw = (b'<?xml version="1.0" encoding="windows-1251"?>' + subset
+                           + b'<html><body><p>' + text + b'</p><p>\xcf\xf0</p></body></html>')
+                    # HTMLParser can convert the same reference during the encoding check.
+                    with patch.object(html, 'int', wraps=int, create=True) as convert:
+                        self.assertEqual((raw, []), alignment.get_epub_navigation_import_bytes(raw, 'nav.xhtml'))
+                        self.assertEqual(raw, alignment.get_epub_navigation_export_bytes(raw, 'nav.xhtml'))
+                    for call in convert.call_args_list:
+                        self.assertLess(len(call.args[0]), 640)
 
 
 class NamespaceStackDosTests(unittest.TestCase):
@@ -786,12 +1196,322 @@ class PackageNamespaceDosTests(unittest.TestCase):
         self.assertEqual(alignment.epub.read_epub(io.BytesIO(raw)).metadata,
                          alignment.read_epub_book(io.BytesIO(raw)).metadata)
 
+    def assert_opf_refused_before_parse(self, raw, reason):
+        from ebooklib import utils
+        from tools.fuzz import _common as common
+
+        reader_module = sys.modules[alignment.epub.EpubReader.__module__]
+
+        def parse(markup):
+            self.assertNotIn(b'<package', markup[:256].replace(b'\0', b''))
+            return utils.parse_string(markup)
+
+        for read in (alignment.load_epub, alignment.read_epub_book, alignment._validate_epub_package_manifest_ids):
+            with self.subTest(read=read.__name__), patch.object(alignment, 'parse_string', parse), \
+                    patch.object(reader_module, 'parse_string', parse):
+                with self.assertRaisesRegex(ValueError, reason):
+                    try:
+                        read(io.BytesIO(raw))
+                    except ValueError as error:
+                        self.assertTrue(common.is_expected_load_epub_value_error(error))
+                        try:
+                            raise ValueError(str(error))
+                        except ValueError as wrong_site:
+                            self.assertFalse(common.is_expected_load_epub_value_error(wrong_site))
+                        raise
+
+    def test_opf_byte_limit_precedes_both_package_parses(self):
+        limit = 2 * 1024**2
+        self.assertEqual('Prose.', self.load(self.make_epub(change=lambda xml: xml.ljust(limit))))
+        oversized = self.make_epub(change=lambda xml: xml.ljust(limit + 1))
+        self.assert_opf_refused_before_parse(oversized, 'package XML exceeds')
+
+    def test_opf_read_checks_the_actual_byte_count(self):
+        import epub_package
+
+        raw = self.make_epub()
+        with patch.object(epub_package, 'read_epub_member_chunk', return_value=b'<package/>') as read:
+            self.assert_opf_refused_before_parse(raw, 'package XML exceeds the size limit or changed')
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            size = archive.getinfo('book.opf').file_size
+        self.assertEqual(size + 1, read.call_args.args[2])
+
+    def test_sigil_repair_is_checked_before_the_second_package_parse(self):
+        raw = self.make_epub('<meta property="identifier" refines">"#pub-i">ID</meta>')
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            original = archive.read('book.opf')
+        repaired = alignment.repair_sigil_opf_identifier(original)
+        self.assertNotEqual(original, repaired)
+        with patch.object(alignment, '_check_opf_names', wraps=alignment._check_opf_names) as check:
+            alignment._validate_epub_package_manifest_ids(io.BytesIO(raw))
+        self.assertEqual([original, repaired], [call.args[0] for call in check.call_args_list])
+
+    def test_opf_guard_releases_handlers_on_success_recovery_and_refusal(self):
+        for xml in (b'<package/>', b'<package>', f'<package xmlns:p="{self.LONG}"/>'.encode()):
+            guard = alignment.EpubNamespaceGuard()
+            with self.subTest(length=len(xml)), \
+                    patch.object(nanahoshi_epub_text_decode, 'EpubNamespaceGuard', return_value=guard):
+                if self.LONG.encode() in xml:
+                    with self.assertRaises(alignment.EpubMarkupRefusal):
+                        alignment._check_opf_names(xml, 'a.opf')
+                else:
+                    alignment._check_opf_names(xml, 'a.opf')
+                self.assertIsNone(guard.parser.StartElementHandler)
+                self.assertIsNone(guard.parser.EndElementHandler)
+
+    def test_opf_attribute_limit_applies_before_recovery_and_on_each_element(self):
+        attributes = ''.join(f' a{i}=""' for i in range(2048))
+        fits = self.make_epub(f'<meta{attributes}/>')
+        self.assertEqual('Prose.', self.load(fits))
+        # Equals signs in a value or in character data are not attributes.
+        self.assertEqual('Prose.', self.load(self.make_epub(
+            f'<dc:rights id="{"=" * 3000}">{"=" * 66000}</dc:rights>')))
+        for tag in ('meta ', 'metadata ', 'item ', 'package '):
+            def change(xml, tag=tag):
+                return xml.replace('<' + tag, f'<{tag}{attributes} extra="1" ', 1)
+            with self.subTest(tag=tag):
+                self.assert_opf_refused_before_parse(self.make_epub('<meta />', change=change),
+                                                     'too many attributes')
+        child = f'<meta{attributes} extra="1"/>'
+        for label, options in (
+                ('utf16', {'change': lambda xml: xml.replace('utf-8', 'utf-16').encode('utf-16')}),
+                ('legacy', {'change': lambda xml: xml.replace('utf-8', 'shift_jis')}),
+                ('repair', {'change': lambda xml: xml.replace('<package', '<package a="1" a="1"')}),
+                ('dtd', {'prolog': '<!DOCTYPE package [<!ENTITY e "text">]>'})):
+            with self.subTest(case=label):
+                self.assert_opf_refused_before_parse(self.make_epub(child, **options), 'too many attributes')
+
+    def test_opf_total_includes_the_manifest_and_spine(self):
+        def make(count, repair):
+            full, rest = divmod(count, 32)
+
+            def row(width):
+                return '<meta' + ''.join(f' a{i}=""' for i in range(width)) + '/>'
+
+            # Make Expat stop after the many valid rows. Count those rows only once.
+            stop = '<dc:rights>&unknown;</dc:rights>' if repair else ''
+            return self.make_epub(row(32) * full + row(rest) + stop,
+                                  change=lambda xml: xml.split('?>', 1)[1])
+
+        # The package has 2 attributes, metadata 1, manifest items 6, spine and itemref 2.
+        for repair in (False, True):
+            with self.subTest(repair=repair):
+                self.assertEqual('Prose.', self.load(make(65536 - 11, repair)))
+                self.assert_opf_refused_before_parse(make(65536 - 10, repair), 'too many attributes')
+
+    def test_metadata_ignores_non_elements_between_real_fields(self):
+        before = '<dc:creator id="a">Ada</dc:creator>'
+        after = '<dc:creator id="b">Bea</dc:creator><dc:title>Second</dc:title>'
+        expected = alignment.read_epub_book(io.BytesIO(self.make_epub(before + after)))
+        for node in ('<?i i?>', '&e;', '&unknown;', '<!--c--><?pi?>&e;<?end?>'):
+            raw = self.make_epub(before + node + after, prolog='<!DOCTYPE package [<!ENTITY e "ignored">]>')
+            with self.subTest(node=node):
+                self.assertEqual('Prose.', self.load(raw))
+                book = alignment.read_epub_book(io.BytesIO(raw))
+                self.assertEqual(expected.metadata, book.metadata)
+                self.assertEqual(['Ada', 'Bea'], [name for name, _ in book.get_metadata('DC', 'creator')])
+
+    def test_metadata_removal_preserves_adjacent_fields_with_a_live_iterator(self):
+        # ElementTree exposes the skipped sibling if we remove during iteration.
+        parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True))
+        root = ET.fromstring(
+            '<package xmlns="http://www.idpf.org/2007/opf"><metadata>'
+            '<?a?><?b?><meta id="a"/><!--c--><?d?><meta id="b"/></metadata></package>', parser)
+        reader = alignment._NavigationReader('unused')
+        reader.container = ET.ElementTree(root)
+        reader.opf_file = 'a.opf'
+        with patch.object(alignment, 'check_epub_element_namespaces'), \
+                patch.object(alignment, 'check_epub_metadata_names'), \
+                patch.object(alignment.epub.EpubReader, '_load_metadata'):
+            reader._load_metadata()
+        self.assertEqual(['a', 'b'], [child.get('id') for child in root[0]])
+
     def make_page_list(self, attributes='', inner='', prolog=''):
         return self.make_epub(nav=(
             f'{prolog}<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
             '<nav epub:type="toc"><ol><li><a href="c.xhtml">One</a></li></ol></nav>'
             f'<nav epub:type="page-list"><ol{attributes}>{inner}<li><a href="c.xhtml">7</a></li></ol></nav>'
             '</body></html>').encode('shift_jis' if 'shift_jis' in prolog else 'utf-8'))
+
+    def test_text_only_load_skips_page_lists_with_and_without_a_toc(self):
+        for toc in ('', '<nav epub:type="toc"><ol><li><a href="c.xhtml">One</a></li></ol></nav>'):
+            for inner in ('<p:x/>', '<li><ol>' * 100 + '<li/>' + '</ol></li>' * 100):
+                nav = ('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+                       f'<body>{toc}<nav epub:type="page-list"><ol>{inner}</ol></nav></body></html>')
+                raw = self.make_epub(nav=nav)
+                reader = alignment.epub.EpubReader
+                with self.subTest(toc=bool(toc), inner=inner[:10]), \
+                        patch.object(reader, '_parse_nav', autospec=True, side_effect=reader._parse_nav) as parse:
+                    self.assertEqual('Prose.', self.load(raw))
+                    parse.assert_not_called()
+
+    def test_navigation_accepts_declared_unicode_as_utf8(self):
+        raw = self.make_page_list(prolog='<?xml version="1.0" encoding="utf-8"?>')
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            text = archive.read('nav.xhtml').decode().replace('>7<', '>Séptimo<')
+        reader = alignment._NavigationReader('unused')
+        reader._parse_nav(text, '', navtype='pages')
+        self.assertEqual(['Séptimo'], [page.title for page in reader.book.pages])
+
+    def test_navigation_str_normalizes_non_utf8_declaration_for_namespace_guard(self):
+        long_uri = 'u' * (nanahoshi_epub_text_decode.EPUB_MAX_NAMESPACE_URI_CHARS + 1)
+        for encoding, label in (('ascii', 'Séptimo'), ('shift_jis', '第1頁')):
+            benign = (
+                f'<?xml version="1.0" encoding="{encoding}"?>'
+                '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+                f'<body><nav epub:type="page-list"><ol><li><a href="c.xhtml">{label}</a></li></ol></nav></body></html>'
+            )
+            guarded = benign.replace(
+                'xmlns:epub="http://www.idpf.org/2007/ops"',
+                f'xmlns:epub="http://www.idpf.org/2007/ops" xmlns:p="{long_uri}"',
+            ).replace('<ol>', '<ol><p:x/>')
+            with self.subTest(encoding=encoding):
+                reader = alignment._NavigationReader('unused')
+                reader._parse_nav(benign, '', navtype='pages')
+                self.assertEqual([label], [page.title for page in reader.book.pages])
+
+                blocked = alignment._NavigationReader('unused')
+                with patch.object(alignment.epub.EpubReader, '_parse_nav') as super_parse:
+                    blocked._parse_nav(guarded, '', navtype='pages')
+                super_parse.assert_not_called()
+                self.assertEqual([], blocked.book.pages)
+
+    def test_opf_attribute_limit_keeps_quoted_angle_brackets_inside_one_tag(self):
+        for name, quote in (('a', '"'), ('a', "'"), ('xmlns:p', '"')):
+            chunks = []
+            for index in range(2500):
+                if index and index % 1000 == 0:
+                    chunks.append(f' x{index}={quote}<{quote}')
+                chunks.append(f' {name}{index}={quote}v{quote}')
+            attrs = ''.join(chunks)
+            if name == 'a':
+                raw = self.make_epub(f'<meta{attrs}/>')
+            else:
+                raw = self.make_epub(
+                    change=lambda xml, attrs=attrs: xml.replace('<metadata ', f'<metadata{attrs} ', 1))
+            with self.subTest(name=name, quote=quote):
+                self.assert_opf_refused_before_parse(raw, 'too many attributes')
+
+    def test_recovered_opf_tree_is_checked_independently_before_ebooklib_copies_attributes(self):
+        many = ''.join(f' a{index}="v"' for index in range(2049))
+        raw_many = self.make_epub(f'<meta{many}/>')
+        with patch.object(alignment, '_check_opf_names', return_value=None):
+            for read in (alignment.load_epub, alignment.read_epub_book,
+                         alignment._validate_epub_package_manifest_ids):
+                with self.subTest(post_parse=read.__name__), \
+                        self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'too many attributes'):
+                    read(io.BytesIO(raw_many))
+
+        root = alignment.parse_string('<a id="1"><?pi?><b x="2" y="3"/></a>').getroot()
+        with patch.object(alignment, '_MAX_OPF_ATTRIBUTES', 3):
+            alignment._check_opf_tree_attributes(root, 'book.opf')
+        with patch.object(alignment, '_MAX_OPF_ATTRIBUTES', 2), \
+                self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'too many attributes'):
+            alignment._check_opf_tree_attributes(root, 'book.opf')
+
+    def test_opf_recovery_counts_only_start_tags_even_in_incomplete_markup(self):
+        ignored = '<fake a="1"/>'
+        for fragment in (
+                f'<!-- > {ignored}-->', f'<![CDATA[]> {ignored}]]>', f'<?pi {ignored}?>',
+                f'<!DOCTYPE a [<!ELEMENT a EMPTY><!ENTITY e \'{ignored}\'>]>',
+                f'<!DOCTYPE a [<!-- ]> --> <!ENTITY e \'{ignored}\'>]>',
+                f'<!DOCTYPE a [<?pi ]> ?> <!ENTITY e \'{ignored}\'>]>',
+                f'<!DOCTYPE a [<!ENTITY x "]>"> <!ENTITY e \'{ignored}\'>]>'):
+            with self.subTest(fragment=fragment):
+                if fragment.startswith('<!DOCTYPE'):
+                    self.assertEqual(len(fragment), alignment._skip_opf_doctype(fragment + '<a/>', 2))
+                counts = []
+                alignment._count_opf_markup_attributes(fragment + '<a x="="/>', counts.append)
+                self.assertEqual([1], counts)
+        for text, expected in (
+                ('<!--' + ignored, []), ('<!DOCTYPE a [' + ignored + ' more <b', []), ('<a b="unterminated', [1]),
+                ('<a x=1 <b y="2" z="3"/>', [1, 2]), ('<a>===</a>', [0])):
+            with self.subTest(text=text):
+                counts = []
+                alignment._count_opf_markup_attributes(text, counts.append)
+                self.assertEqual(expected, counts)
+
+    def test_recovered_opf_ignores_equals_outside_attribute_assignments(self):
+        equals = '=' * 3000
+        snippets = (
+            ('comment', f'<!-- {equals} -->'),
+            ('cdata', f'<dc:description><![CDATA[{equals}]]></dc:description>'),
+            ('pi', f'<?pi {equals}?>'),
+            ('text', f'<dc:description>{equals}</dc:description>'),
+            ('attrval', f'<dc:rights id="{equals}">ok</dc:rights>'),
+        )
+        modes = (
+            ('shift_jis', lambda xml: xml.replace('utf-8', 'shift_jis'), ''),
+            ('dtd', None, '<!DOCTYPE package [<!ENTITY e "x">]>'),
+            ('nbsp', lambda xml: xml.replace('</metadata>', '<dc:rights>&nbsp;</dc:rights></metadata>'), ''),
+        )
+        for kind, snippet in snippets:
+            for mode, change, prolog in modes:
+                with self.subTest(kind=kind, mode=mode):
+                    raw_ok = self.make_epub(snippet, prolog=prolog, change=change)
+                    self.assertEqual('Prose.', self.load(raw_ok))
+
+    def test_stray_sigil_quote_keeps_separate_manifest_tags(self):
+        items = ''.join(
+            f'<item id="x{index}" href="c.xhtml" media-type="application/xhtml+xml"/>'
+            for index in range(800))
+        sigil_raw = self.make_epub(
+            '<meta property="identifier" refines">"#pub-i">ID</meta>',
+            change=lambda xml: xml.replace('</manifest>', items + '</manifest>'))
+        with zipfile.ZipFile(io.BytesIO(sigil_raw)) as archive:
+            opf = archive.read('book.opf')
+        alignment._check_opf_names(opf, 'book.opf')
+        # Count all 800 three-attribute items even after the malformed field.
+        with patch.object(alignment, '_MAX_OPF_ATTRIBUTES', 2400), \
+                self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'too many attributes'):
+            alignment._check_opf_names(opf, 'book.opf')
+
+    def test_opf_non_regular_zip_entry_refusals_are_classified_for_fuzzing(self):
+        from tools.fuzz import _common as common
+
+        for label, mode_bits, expected in (
+                ('fifo', 0o010644, 'Unsafe EPUB archive member: not a regular file'),
+                ('dir_mode', 0o040755, 'Unsafe EPUB archive member: directory')):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, 'w') as archive:
+                archive.writestr(
+                    'META-INF/container.xml',
+                    '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                    '<rootfiles><rootfile full-path="book.opf"'
+                    ' media-type="application/oebps-package+xml"/></rootfiles></container>')
+                info = zipfile.ZipInfo('book.opf')
+                info.external_attr = mode_bits << 16
+                archive.writestr(info, b'<package/>')
+            with self.subTest(entry=label):
+                with self.assertRaisesRegex(ValueError, expected):
+                    try:
+                        alignment.load_epub(io.BytesIO(buf.getvalue()))
+                    except ValueError as error:
+                        self.assertTrue(common.is_expected_load_epub_value_error(error))
+                        other = ValueError(expected + ' suffix').with_traceback(error.__traceback__)
+                        self.assertFalse(common.is_expected_load_epub_value_error(other))
+                        try:
+                            raise ValueError(str(error))
+                        except ValueError as wrong_site:
+                            self.assertFalse(common.is_expected_load_epub_value_error(wrong_site))
+                        raise
+
+    def test_navigation_parser_disables_entities_and_network_explicitly(self):
+        from lxml import etree
+
+        reader = alignment._NavigationReader('unused')
+        xml_parser = etree.XMLParser(resolve_entities=False, no_network=True)
+        with patch.object(alignment.epub.EpubReader, '_parse_nav') as parse, \
+                patch.object(etree, 'XMLParser', return_value=xml_parser) as parser, \
+                patch.object(etree, 'fromstring', wraps=etree.fromstring) as read:
+            reader._parse_nav(b'<html/>', '', navtype='toc')
+            parser.assert_not_called()  # The shared TOC reader already handled this.
+            reader._parse_nav(b'<html/>', '', navtype='pages')
+        parser.assert_called_once()
+        self.assertIs(parser.call_args.kwargs['resolve_entities'], False)
+        self.assertIs(parser.call_args.kwargs['no_network'], True)
+        read.assert_called_once_with(b'<html/>', xml_parser)
+        parse.assert_called_once_with(b'<html/>', '', navtype='pages')
 
     def test_page_list_with_a_long_name_is_left_out(self):
         limit = nanahoshi_epub_text_decode.EPUB_MAX_NAMESPACE_URI_CHARS

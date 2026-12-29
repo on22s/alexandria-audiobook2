@@ -449,6 +449,7 @@ class ProviderSplitTests(unittest.TestCase):
 
         req_count = [0]
         release_stall = threading.Event()
+        eof_recorded = threading.Condition()
         server_saw_eof = []
         created_threads = []
         real_thread = threading.Thread
@@ -479,7 +480,9 @@ class ProviderSplitTests(unittest.TestCase):
                     except OSError:
                         eof_at = time.monotonic() - t0
                         break
-                server_saw_eof.append(eof_at)
+                with eof_recorded:
+                    server_saw_eof.append(eof_at)
+                    eof_recorded.notify()
             else:
                 payload = json.dumps({'choices': [{'index': 0, 'finish_reason': 'stop',
                     'message': {'role': 'assistant', 'content': '[{"type":"NARRATOR","text":"ok"}]'}}]}).encode()
@@ -515,6 +518,9 @@ class ProviderSplitTests(unittest.TestCase):
             self.assertEqual(req_count[0], len([t for t in created_threads if t.name != 'accept']))
             self.assertEqual(6, req_count[0])
             self.assertTrue(all(elapsed < 1.0 for elapsed in elapsed_list), elapsed_list)
+            # The retry can finish before the stalled handler records EOF.
+            with eof_recorded:
+                self.assertTrue(eof_recorded.wait_for(lambda: len(server_saw_eof) >= 3, timeout=1.0), server_saw_eof)
             self.assertEqual(3, len(server_saw_eof))
             self.assertTrue(all(eof is not None and eof < 1.0 for eof in server_saw_eof), server_saw_eof)
         finally:
@@ -524,23 +530,34 @@ class ProviderSplitTests(unittest.TestCase):
             for t in server_threads:
                 t.join(2.0)
 
+        # Count requests at close so a slow client setup cannot look like a
+        # stalled body. Record reads even if the caller swallows the error.
+        events = []
+
         class QuickRelayBody(httpx2.SyncByteStream):
             def __iter__(self):
-                raise AssertionError('arbitrary SyncByteStream must not be entered during peek')
+                events.append('read')
+                return iter((b'{}',))
 
-        class BlockingBody(httpx2.SyncByteStream):
+            def close(self):
+                events.append(('close', send.call_count))
+
+        class BlockingBody(QuickRelayBody):
             def __iter__(self):
+                events.append('read')
                 raise AssertionError('arbitrary blocking SyncByteStream must not be entered')
 
         for phase in ('segment', 'attribute'):
             for label, factory in (('quick', QuickRelayBody), ('blocking', BlockingBody)):
-                with self.subTest(phase=phase, body=label):
-                    started = time.monotonic()
-                    calls, attempts = self._run_streamed_502(phase, None, None, body=factory, once=True)
-                    elapsed = time.monotonic() - started
+                with self.subTest(phase=phase, body=label), patch.object(
+                        httpx2.MockTransport, 'handle_request', autospec=True,
+                        side_effect=httpx2.MockTransport.handle_request) as send:
+                    events.clear()
+                    calls, attempts = self._run_streamed_502(phase, None, None, body=factory,
+                                                             once=True, app_retries=0)
+                    self.assertEqual([('close', 1)], events)
                     self.assertEqual([2, 2], calls)
-                    self.assertLess(elapsed, 1.0)
-                    self.assertEqual([], [a for a in attempts if a['outcome'] != 'accepted'])
+                    self.assertEqual(['accepted'], [a['outcome'] for a in attempts])
 
     def test_unread_502_close_failure_stays_an_app_failure(self):
         # Arbitrary SyncByteStream generators are never entered during peek, so

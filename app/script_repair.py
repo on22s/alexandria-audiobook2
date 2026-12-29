@@ -2,7 +2,10 @@
 
 import copy
 import re
+import unicodedata
 
+from literal_fidelity import _normalized_with_offsets
+from silent_word_characters import SILENT_WORD_CHARACTERS
 from script_preflight import find_adjacent_duplicate_blocks, _normalize, get_source_phrase_occurrences, get_source_block_occurrences, audit_unicode_text
 from zenith_text_normalization import _normalize_words
 from source_normalization import KNOWN_SOURCE_CORRUPTIONS
@@ -39,8 +42,10 @@ def build_deterministic_repair(entries, source_text, merge_empty_into_pause=True
         if not isinstance(entry, dict) or not isinstance(entry.get("text"), str):
             continue
         original = entry["text"]
+        # Match the source's NFC spelling before the regex splits й or ё at its mark.
+        composed = unicodedata.normalize("NFC", original)
         replacements = []
-        for match in _WORD_WITH_CYRILLIC_RE.finditer(original):
+        for match in _WORD_WITH_CYRILLIC_RE.finditer(composed):
             old_word = match.group(0)
             known_corruption = old_word.casefold() in KNOWN_SOURCE_CORRUPTIONS
             if old_word.casefold() in source_words and (
@@ -65,10 +70,21 @@ def build_deterministic_repair(entries, source_text, merge_empty_into_pause=True
                 unresolved.append({"entry_number": index + 1, "text": old_word,
                                    "candidate": new_word, "reason": "candidate_not_in_source"})
             else:
-                replacements.append((match.start(), match.end(), old_word, new_word))
+                replacements.append((match.start(), match.end(), known_corruption, new_word))
         if replacements:
             updated = original
-            for start, end, _old, new in reversed(replacements):
+            spans = None
+            if composed != original:
+                # The literal offset map drops silent characters. Keep their positions
+                # and word boundaries here, just as the repair regex does.
+                _, spans = _normalized_with_offsets(original.translate(
+                    {ord(char): " " for char in SILENT_WORD_CHARACTERS}))
+            for start, end, known_corruption, new in reversed(replacements):
+                if spans:
+                    # Leave any trailing marks after the last base letter in place.
+                    start, end = spans[start][0], spans[end - 1][0] + 1
+                    if not known_corruption:
+                        new = original[start:end].translate(_CYRILLIC_HOMOGLYPHS)
                 updated = updated[:start] + new + updated[end:]
             entry["text"] = updated
             changes.append({

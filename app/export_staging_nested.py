@@ -17,7 +17,7 @@ def admit_staging_parent(parent):
     the parent after acquiring it, before it can create any nested namespace.
     Ordinary export destinations have no staging marker and need no extra lock.
     """
-    from export_staging import MARKER, PREFIXES, decode_staging_marker, owner_identity_matches
+    from export_staging import PREFIXES, decode_staging_marker, owner_identity_matches
     from export_staging_retirement import DIRECTORY, PosixRetirement
     parent = Path(parent)
     expected = identity(parent.stat())
@@ -26,7 +26,7 @@ def admit_staging_parent(parent):
     with stage_directory(parent, expected) as authority:
         try:
             raw = authority.read_marker_bytes(4096)
-        except FileNotFoundError:
+        except FileNotFoundError as error:
             # render-* is also an ordinary user-selected project name. New
             # sound delivery stages use receipt-bound private paths; only the
             # old hidden staging prefixes provide a missing-marker signal.
@@ -38,7 +38,7 @@ def admit_staging_parent(parent):
                 owner_present = False
             if (private or owner_present or any(parent.name.startswith(prefix)
                     for prefix in PREFIXES.values() if prefix.startswith('.'))):
-                raise StageDirectoryChanged('Parent staging marker is missing')
+                raise StageDirectoryChanged('Parent staging marker is missing') from error
             yield
             return
         marker = decode_staging_marker(raw)
@@ -85,10 +85,10 @@ def _retire_empty_unlocked_registry(authority, expected, retirement):
             raise StageDirectoryChanged('Unsafe interrupted nested registry')
         try:
             os.stat(LOCK, dir_fd=descriptor, follow_symlinks=False)
-        except FileNotFoundError:
+        except FileNotFoundError as error:
             with os.scandir(descriptor) as entries:
                 if next(entries, None) is not None:
-                    raise StageDirectoryChanged('Unlocked nested registry has retained contents')
+                    raise StageDirectoryChanged('Unlocked nested registry has retained contents') from error
             from export_staging_nested_quarantine import retire_registry
             retire_registry(authority, expected, retirement, None)
             return True

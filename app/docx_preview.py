@@ -9,6 +9,9 @@ import zipfile
 import zlib
 import xml.etree.ElementTree as ET
 
+import xml_namespace_limits
+from xml_namespace_limits import check_xml_names
+
 POLICY = 'aa2-docx-body-v2'
 POLICY_TEXT = ('Paragraphs and headings remain in body order, separated by two LF characters. '
                'Headings have no added markers. Literal Unicode, punctuation, numbers and spaces '
@@ -189,20 +192,37 @@ class BoundedTree(ET.TreeBuilder):
         raise ValueError('DOCX XML comments are unsupported')
 
 
-def parse_xml(raw):
+def _parse_xml_part(raw, *, max_declarations=None, max_distinct_expanded_chars=None,
+                    max_name_chars=None):
     if len(raw) > MAX_XML:
         raise ValueError('DOCX XML exceeds member limit')
     try:
         value = raw.decode('utf-8-sig')
     except UnicodeError as error:
         raise ValueError('DOCX XML requires UTF-8 encoding') from error
+    # BOM-less UTF-16 can decode as UTF-8 with NULs and trigger Expat's
+    # encoding detection again. XML never permits a literal NUL.
+    if '\x00' in value:
+        raise ValueError('DOCX XML requires UTF-8 encoding')
     declaration = re.match(r'<\?xml\s+[^?]*\?>', value)
     if declaration:
         encoding = re.search(r'encoding\s*=\s*[\'"]([^\'"]+)', declaration.group())
         if encoding and encoding[1].lower() not in ('utf-8', 'utf8'):
             raise ValueError('DOCX XML requires UTF-8 encoding')
-    # BoundedTree + MAX_XML cap.
-    return ET.fromstring(value, parser=ET.XMLParser(target=BoundedTree()))  # nosec B314
+    usage = check_xml_names(
+        value,
+        max_depth=MAX_DEPTH,
+        max_nodes=MAX_NODES,
+        max_declarations=max_declarations,
+        max_distinct_expanded_chars=max_distinct_expanded_chars,
+        max_name_chars=max_name_chars,
+    )
+    # MAX_XML and both passes bound the tree and reject DTDs.
+    return ET.fromstring(value, parser=ET.XMLParser(target=BoundedTree())), usage  # nosec B314
+
+
+def parse_xml(raw):
+    return _parse_xml_part(raw)[0]
 
 
 def require_structure(node, tag, attributes=()):
@@ -248,6 +268,9 @@ def extract_docx_preview(raw):
             if len(entries) > MAX_ENTRIES:
                 raise ValueError('DOCX has too many entries')
             seen, parts, total = set(), {}, 0
+            remaining_declarations = xml_namespace_limits.MAX_DECLARATIONS
+            remaining_distinct = xml_namespace_limits.MAX_DISTINCT_EXPANDED_CHARS
+            remaining_name_chars = xml_namespace_limits.MAX_NAME_CHARS
             for entry in entries:
                 name = entry.filename
                 mode = entry.external_attr >> 16
@@ -271,7 +294,15 @@ def extract_docx_preview(raw):
                     content = source.read(min(MAX_XML, MAX_EXPANDED) + 1)
                 if len(content) != entry.file_size or len(content) > MAX_XML:
                     raise ValueError('DOCX member exceeds actual size limit')
-                parts[name] = parse_xml(content)
+                parts[name], usage = _parse_xml_part(
+                    content,
+                    max_declarations=remaining_declarations,
+                    max_distinct_expanded_chars=remaining_distinct,
+                    max_name_chars=remaining_name_chars,
+                )
+                remaining_declarations -= usage.declarations
+                remaining_distinct -= usage.distinct_chars
+                remaining_name_chars -= usage.total_chars
     except (zipfile.BadZipFile, ET.ParseError, UnicodeError, RuntimeError, zlib.error, EOFError) as error:
         raise ValueError('Malformed DOCX ZIP/XML: ' + str(error)) from error
     if not {'[Content_Types].xml', '_rels/.rels', 'word/document.xml'} <= parts.keys():

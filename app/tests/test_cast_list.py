@@ -126,6 +126,24 @@ class CastListTest(unittest.TestCase):
                 with open(out, 'rb') as stream:
                     self.assertEqual(previous, stream.read())
 
+    def test_a_build_records_the_version_of_the_builder(self):
+        """#3778: a later version can tell that this one built the cast. A new build with the later version ends that."""
+        for extra in ((), ("--incremental",)):
+            with self.subTest(extra=extra):
+                self.assertEqual(0, self.run_main(_Client(), *extra)[0])
+                provenance = self.read_provenance()
+                self.assertEqual(cast_list.CAST_BUILDER_VERSION, provenance["builder_version"])
+                self.assertFalse(cast_list.is_cast_from_older_builder(provenance))
+                self.assertTrue(cast_list.is_cast_from_older_builder({**provenance, "builder_version": 0}))      # Real versions start at 1.
+                with patch.object(cast_list, "CAST_BUILDER_VERSION", cast_list.CAST_BUILDER_VERSION + 1):
+                    self.assertTrue(cast_list.is_cast_from_older_builder(provenance))
+                    self.assertEqual(0, self.run_main(_Client(), *extra)[0])
+                    self.assertFalse(cast_list.is_cast_from_older_builder(self.read_provenance()))
+
+    def read_provenance(self):
+        with open(os.path.join(self.dir, "lists", "cast.json"), encoding="utf-8") as handle:
+            return json.load(handle)["provenance"]
+
     def test_source_over_the_limit_is_refused_before_any_request(self):
         client = _Client()
         with patch.object(cast_list, "MAX_SOURCE_CHARS", 100):

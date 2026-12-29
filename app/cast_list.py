@@ -64,7 +64,12 @@ from paul_cast_parts import (
     request_incremental_cast,
 )
 
+# Raise this when a fix lets the builder make another cast from the same book and the same replies. The cast view then tells
+# the user that an older version built the saved cast (#3778). A cast from before this number has none.
+CAST_BUILDER_VERSION = 1
+
 __all__ = (
+    "CAST_BUILDER_VERSION",
     "CAST_LISTS_DIRNAME",
     "INCREMENTAL_PROMPT",
     "MAX_ATTEMPTS",
@@ -82,6 +87,7 @@ __all__ = (
     "get_cast_without_chance_joins",
     "get_cast_without_refused_aliases",
     "get_refused_name_lines",
+    "is_cast_from_older_builder",
     "iter_source_windows",
     "log_malformed_cast_reply",
     "main",
@@ -108,6 +114,18 @@ def get_cast_list_path(input_file, data_dir):
 
 def get_cast_list_path_for_digest(source_sha256, data_dir):
     return os.path.join(data_dir, CAST_LISTS_DIRNAME, f"{source_sha256}.json")
+
+
+def is_cast_from_older_builder(provenance):
+    """True if an older version of the builder made the cast with this ``provenance`` (#3778).
+
+    Every build records "written". A cast that the user typed or approved in the roster has no such record, and a rebuild
+    is no fix for it. None stands for a file without any provenance: nothing says which version made it, so it counts as old.
+    """
+    if not isinstance(provenance, dict):
+        return True
+    version = provenance.get("builder_version")
+    return "written" in provenance and (type(version) is not int or version < CAST_BUILDER_VERSION)
 
 
 class _CastAdmissionError(ValueError):
@@ -275,6 +293,7 @@ def main(argv=None):
     refused = [w for w in windows if w["status"] == "refused"]
     provenance = {
         "written": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "builder_version": CAST_BUILDER_VERSION,
         "model": llm.get("model_name"), "transport": llm.get("transport", "http"),
         "prompt_sha256": hashlib.sha256(
             prompt_settings["incremental_prompt" if settings["incremental"] else "whole_book_prompt"].encode()).hexdigest(),

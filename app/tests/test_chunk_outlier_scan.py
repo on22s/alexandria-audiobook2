@@ -40,9 +40,25 @@ class OutlierScanTests(unittest.TestCase):
     def test_different_characters_do_not_create_a_comparison_population(self):
         for index, row in enumerate(self.rows):
             row['speaker'] = 'A' if index < 7 else f'Other{index}'
-        with patch('voice_drift.get_drift_voice_groups', return_value=({}, dict.fromkeys(range(16), 'same'))):
+        with patch('voice_drift._get_line_voice_groups', return_value=({}, dict.fromkeys(range(16), 'same'), {})):
             results = check_chunk_outliers(self.snapshot, lambda: None, decode=self.decode)
         self.assertTrue(all(item['error'] and not item['flagged'] for item in results))
+
+    def test_legacy_speaker_cycle_is_unavailable_even_when_render_inputs_resolve(self):
+        self.rows[0].pop('speaker')
+        self.rows[0]['type'] = 'Loop'
+        # Only the legacy label reaches the cycle on row 0. Only the
+        # effective ensemble inputs reach it on row 1.
+        self.rows[1]['speaker'] = 'Group'
+        self.snapshot['book']['voices'] = {'Loop': {'alias_of': 'Loop'},
+                                           'Group': {'type': 'ensemble', 'members': ['Loop']}}
+        with patch('chunk_outliers.decode_take_acoustics', side_effect=self.decode) as decode:
+            results = check_chunk_outliers(self.snapshot, lambda: None)
+        self.assertEqual(14, decode.call_count)
+        for item in results[:2]:
+            self.assertIn('voice', item['error'].lower())
+            self.assertFalse(item['flagged'])
+        self.assertTrue(all(item['error'] is None for item in results[2:]))
 
     def test_effective_voice_timeline_states_are_not_pooled(self):
         self.snapshot['book']['voices'] = {'A': {'type': 'custom', 'voice': 'before',

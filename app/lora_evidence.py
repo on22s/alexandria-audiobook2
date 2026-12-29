@@ -73,9 +73,10 @@ def get_engine_lora_serving_identity(engine, expected_synthesis_settings=None) -
         return None
 
 
-def get_file_sha256(path: str) -> str:
+def get_file_sha256(path: str | os.PathLike[str] | int) -> str:
+    """Read a path or borrow a freshly opened descriptor that must stay protected."""
     digest = hashlib.sha256()
-    with open(path, "rb") as handle:
+    with open(path, "rb", closefd=not isinstance(path, int)) as handle:
         for block in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()

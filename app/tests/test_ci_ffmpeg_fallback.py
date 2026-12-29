@@ -14,14 +14,10 @@ INVOCATION = ('pwsh -NoProfile -ExecutionPolicy Bypass -File '
               '"${{ github.workspace }}/tools/ci/install_ffmpeg_windows.ps1"')
 INSTALL_WINDOWS_WORKFLOWS = (
     'tests.yml',
-    'qwen-readalong.yml',
-    'sound-assets.yml',
-    'external-tts-lifetime.yml',
+    'xplat-native.yml',
 )
 PATH_FILTERED_WORKFLOWS = (
-    'qwen-readalong.yml',
-    'sound-assets.yml',
-    'external-tts-lifetime.yml',
+    'xplat-native.yml',
 )
 
 

@@ -9,6 +9,8 @@ and marked "THE PRIEST" wrong for gold "A PRIEST".
 """
 import unittest
 
+from hypothesis import example, given, strategies as st
+
 import pass_quality
 import roxy_alias_identity
 import sylphiette_cast_context
@@ -17,6 +19,8 @@ from pass_quality import (NAME_ATTESTATION_UNATTESTED,
                           get_name_attestation_verdict, validate_attribution)
 from experiments import background_speakers as bs
 from experiments import background_speakers_ab as ab
+from speaker_identity import is_group_speaker_label
+from tests import hypothesis_profile  # noqa: F401 - use the shared bounded profile
 
 
 SUN_ALIASES = [{"A PRIEST", "PRIEST"}, {"A WAITER", "WAITER"},
@@ -58,12 +62,21 @@ class DescriptiveLabelTest(unittest.TestCase):
     def test_descriptive_forms(self):
         for label in ("THE MARINER", "A HIGH PIPING VOICE", "AN OLD MAN",
                       "ONE OF THE MEN", "GIRL", "GUARD 2", "CROWD",
-                      "THE FIRST POLICEMAN"):
+                      "THE FIRST POLICEMAN", "ALICE AND BOB", "EMILIA/PUCK"):
             self.assertTrue(bs.is_descriptive_label(label), label)
+
+    @example(label="MAN IN CROWD")
+    @given(label=st.sampled_from(("MAN IN CROWD", "MOTHER OF TWINS", "LEADER OF GROUP",
+                                  "WOMAN IN THE CROWD", "SINGER IN THE CHORUS")))
+    def test_one_person_in_a_group_has_a_descriptive_label(self, label):
+        for spelling in (label, label.lower(), "  " + label.title().replace(" ", "\t")):
+            self.assertFalse(is_group_speaker_label(spelling), spelling)
+            self.assertTrue(bs.is_descriptive_label(spelling), spelling)
+            self.assertEqual("other_descriptive", bs.get_outcome(spelling, False))
 
     def test_names_and_titled_names_are_not_descriptive(self):
         for label in ("LADY BERTRAM", "DOCTOR MANDELET", "JONATHAN SMALL",
-                      "MR. THOMAS MARVEL", "UNKNOWN", "NARRATOR", ""):
+                      "MR. THOMAS MARVEL", "MIRA CROWDEN", "UNKNOWN", "NARRATOR", ""):
             self.assertFalse(bs.is_descriptive_label(label), label)
 
 
@@ -120,7 +133,9 @@ class AbScoringTest(unittest.TestCase):
         import json
         import os
         import tempfile
-        self.dir = tempfile.mkdtemp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dir = directory.name
         self.book = "pdnc_tiny"
         gold = {"entries": [
             {"id": "1", "line": "Where is she?", "expected_speaker": "BRENDA"},

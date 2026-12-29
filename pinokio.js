@@ -167,9 +167,23 @@ module.exports = {
         return error.killed === true
       }
     }
+    // Check only interpreter startup. Run both MLX entry points within one timeout.
+    const canRunOptionalPython = async (...interpreters) => {
+      if (!interpreters.every(file => usableFile(file, true))) {
+        return false
+      }
+      // A bad executable can throw before execFile returns a promise. Keep
+      // that error and a failure of the other MLX process in the same check.
+      const results = await Promise.allSettled(interpreters.map(async file => runFile(
+        path.resolve(__dirname, file),
+        ["-I", "-B", "-c", "pass"],
+        { timeout: 1000, killSignal: "SIGKILL", windowsHide: true }
+      )))
+      return results.every(result => result.status === "fulfilled")
+    }
     const moving = info.exists("app/.env-next")
     const ready = await canStartApp()
-    const getRepairText = () => {
+    const getRepairText = async () => {
       if (moving) {
         return "Finish the Python update"
       }
@@ -180,7 +194,7 @@ module.exports = {
       const platform = kernel.platform ?? process.platform
       const arch = kernel.arch ?? process.arch
       if (platform === "darwin" && arch === "arm64" && info.exists("mlx_env") &&
-          (!usableFile("mlx_env/bin/python", true) || !usableFile("mlx_env/bin/python3.11", true))) {
+          !await canRunOptionalPython("mlx_env/bin/python", "mlx_env/bin/python3.11")) {
         return "Repair MLX Python environment"
       }
       // The Preparer comes last, when the app and its Whisper are complete.
@@ -188,7 +202,7 @@ module.exports = {
         return "Finish installing the Preparer"
       }
       if (platform === "linux" && kernel.gpu === "amd" && info.exists("preparer_env") &&
-          !usableFile("preparer_env/bin/python", true)) {
+          !await canRunOptionalPython("preparer_env/bin/python")) {
         return "Repair the Preparer and bundled Whisper"
       }
       return "Repair bundled Whisper installation"
@@ -196,7 +210,7 @@ module.exports = {
     const repair = {
       default: moving && !ready,
       icon: "fa-solid fa-triangle-exclamation",
-      text: getRepairText(),
+      text: await getRepairText(),
       href: "install.js"
     }
     const start = {

@@ -145,12 +145,14 @@ class CiEnvParityTests(unittest.TestCase):
         self.assertIn("default: ubuntu-24.04", workflow)
         self.assertIn("linux_only:\n        type: boolean\n        default: false", workflow)
         self.assertIn(
-            "windows-owner:\n    if: ${{ !inputs.linux_only && !(github.event_name == 'schedule' && github.workflow == 'tests') }}",
+            "windows-owner:\n    needs: [same-tree]\n"
+            "    if: ${{ !cancelled() && needs.same-tree.outputs.skip != 'true' && !inputs.linux_only "
+            "&& !(github.event_name == 'schedule' && github.workflow == 'tests') }}",
             workflow,
         )
         self.assertNotIn('continue-on-error', workflow)
-        # unit, derived-files and test all honour the rolling-Ubuntu canary's runner.
-        self.assertEqual(3, workflow.count("runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}"))
+        # The Linux seed uses the same runner as unit, derived-files and test.
+        self.assertEqual(4, workflow.count("runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}"))
         self.assertIn('sha256sum "$executable"', workflow)
         self.assertIn('"$executable" --version', workflow)
         self.assertIn('apt-ffmpeg-${{ steps.runner.outputs.image }}-v1', workflow)
@@ -258,11 +260,15 @@ class CiEnvParityTests(unittest.TestCase):
         """
         import yaml
         jobs = yaml.safe_load(self._workflow())["jobs"]
-        self.assertEqual(["unit", "derived-files", "windows-portability"], jobs["test"]["needs"])
-        test_conditions = [step.get("if", "") for step in jobs["test"]["steps"]]
-        self.assertIn("needs.unit.result != 'success'", test_conditions)
-        self.assertIn("needs.derived-files.result != 'success'", test_conditions)
-        self.assertIn("${{ !inputs.linux_only && needs.windows-portability.result != 'success' }}", test_conditions)
+        self.assertEqual(["same-tree", "unit", "derived-files", "windows-portability"], jobs["test"]["needs"])
+        checks = jobs["test"]["steps"]
+        for name in ("unit", "derived-files", "windows-portability"):
+            windows = "!inputs.linux_only && " if name == "windows-portability" else ""
+            condition = ("always() && needs.same-tree.outputs.skip != 'true' && "
+                         f"{windows}needs.{name}.result != 'success'")
+            failure, = [step for step in checks if step.get("if") == condition]
+            self.assertEqual("exit 1", failure["run"].strip().splitlines()[-1])
+            self.assertEqual(".", failure["working-directory"])
         self.assertEqual(jobs["unit"]["if"], jobs["derived-files"]["if"])
         derived_runs = "\n".join(step.get("run", "") for step in jobs["derived-files"]["steps"])
         steps = jobs["derived-files"]["steps"]

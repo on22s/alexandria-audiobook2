@@ -280,8 +280,7 @@ def get_shard_verdict(platform=None, *, tests_ran, complete, exit_code, failures
             registered = count - len(unregistered)
         else:
             unregistered = list(ids)
-        for identifier in unregistered:
-            problems.append(f'unregistered skip: {identifier}')
+        problems.extend(f'unregistered skip: {identifier}' for identifier in unregistered)
         if platform != 'win32' and count:
             problems.append(f'{count} skipped test(s); only a native Windows shard may skip')
     return dict(passed=not problems, registered_skips=registered,

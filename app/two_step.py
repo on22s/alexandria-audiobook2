@@ -19,6 +19,7 @@ STAGE 2 NEVER SEES THE SOURCE. It is given only stage 1's output, which keeps
 it a serialisation task; handing it the chunk as well would let it quietly
 re-do stage 1's job and the arms would stop being comparable.
 """
+from response_codecs import PromptShapeError, build_output_format_prompt
 
 FREEFORM_BLOCK = """FORMAT — write the script plainly, one segment per paragraph, no JSON:
 
@@ -50,9 +51,6 @@ CONVERSION_SYSTEM = (
     "4. If a segment is malformed, still emit it with your best reading of its "
     "three fields rather than skipping it.\n"
 )
-
-
-from response_codecs import PromptShapeError, build_output_format_prompt
 
 
 def build_freeform_prompt(system_prompt):

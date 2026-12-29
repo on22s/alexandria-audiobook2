@@ -248,9 +248,8 @@ def get_problems(report, expected_targets=None):
             if not scanned and not errored:
                 problems.append("bandit scanned 0 files")
             else:
-                for missing in sorted(set(expected_targets) - scanned - errored):
-                    problems.append(
-                        "target not reported by bandit: %s" % missing)
+                problems.extend("target not reported by bandit: %s" % missing
+                                for missing in sorted(set(expected_targets) - scanned - errored))
     return problems
 
 

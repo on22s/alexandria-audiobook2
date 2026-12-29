@@ -1408,8 +1408,10 @@ def mask_block_quotes(text):
     lines = split_lines(text)
     # Markers interrupt quoted text. A closing marker would otherwise start
     # seven nested quotes and swallow the next paragraph. Classify the lines
-    # with a heading in each marker's place, but give Vale the source.
-    reading = read_markdown([CONFLICT_PREFIX.sub("# marker", line) for line in lines])
+    # with a heading in each marker's place, but give Vale the source. A marker
+    # in a footnote's later paragraph starts its line once the indent is gone.
+    unindented, _ = get_footnotes_as_paragraphs(lines)
+    reading = read_markdown([CONFLICT_PREFIX.sub("# marker", line) for line in unindented])
     return "\n".join(
         "" if quoted and not alert and kind in ("prose", "definition") else line
         for line, (kind, _, quoted, alert) in zip(lines, reading, strict=True)

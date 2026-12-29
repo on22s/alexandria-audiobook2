@@ -297,7 +297,28 @@
             }
         }
 
+        // Apply All overlaps every individual apply. Different cards can still run together.
+        const pendingSuggestionApplies = new Set();
+        const disabledBySuggestionApply = new WeakSet();
+        let applyingAllSuggestions = false;
+        function syncSuggestionApplyButtons() {
+            const all = document.getElementById('btn-apply-all-suggestions');
+            const buttons = Array.from(document.querySelectorAll('.voice-suggestion button[data-voice]'));
+            if (all) { buttons.push(all); }
+            for (const button of buttons) {
+                const busy = applyingAllSuggestions || (button === all
+                    ? pendingSuggestionApplies.size > 0 : pendingSuggestionApplies.has(button.dataset.voice));
+                if (busy && !button.disabled) {
+                    disabledBySuggestionApply.add(button);
+                    button.disabled = true;
+                } else if (!busy && disabledBySuggestionApply.delete(button)) {
+                    button.disabled = false;
+                }
+            }
+        }
+
         async function applyVoiceSuggestion(name) {
+            if (applyingAllSuggestions || pendingSuggestionApplies.has(name)) { return; }
             if (window._voiceSuggestionContext && !window._voiceSuggestionContext.isCurrent()) {
                 showToast(t('safety.voice.suggestion_stale', 'The cast or book changed. Request current voice suggestions before applying.'), 'warning');
                 return;
@@ -305,7 +326,9 @@
             const sugg = window._voiceSuggestions[name];
             if (!sugg) { return; }
             const snapshot = getSuggestionApplySnapshot(name, sugg);
+            pendingSuggestionApplies.add(name);
             try {
+                syncSuggestionApplyButtons();
                 const result = await postVoiceSuggestionApply('/api/suggest_voices/apply', {
                     character: name, cast: window._selectedCast || null, suggestion: snapshot.submitted,
                 });
@@ -315,10 +338,14 @@
                 await loadVoices();
             } catch (e) {
                 showActionError(t('safety.voice.apply_failed', 'Failed to apply suggestion'), e, t('safety.voice.apply_failed_recovery', 'Check the current character voice and cast library before applying the suggestion again.'));
+            } finally {
+                pendingSuggestionApplies.delete(name);
+                syncSuggestionApplyButtons();
             }
         }
 
         async function applyAllVoiceSuggestions() {
+            if (applyingAllSuggestions || pendingSuggestionApplies.size) { return; }
             if (window._voiceSuggestionContext && !window._voiceSuggestionContext.isCurrent()) {
                 showToast(t('safety.voice.suggestion_stale', 'The cast or book changed. Request current voice suggestions before applying.'), 'warning');
                 return;
@@ -327,7 +354,9 @@
                 .map(([name, suggestion]) => [name, getSuggestionApplySnapshot(name, suggestion)]));
             const pending = Object.fromEntries(Object.entries(snapshots).map(([name, snapshot]) => [name, snapshot.submitted]));
             if (!Object.keys(pending).length) { return; }
+            applyingAllSuggestions = true;
             try {
+                syncSuggestionApplyButtons();
                 const result = await postVoiceSuggestionApply('/api/suggest_voices/apply_bulk', {
                     cast: window._selectedCast || null, suggestions: pending,
                 });
@@ -340,6 +369,9 @@
                 await loadVoices();
             } catch (e) {
                 showActionError(t('safety.voice.apply_all_failed', 'Failed to apply suggestions'), e, t('safety.voice.apply_all_failed_recovery', 'Check the current character voices and cast library before applying the suggestions again.'));
+            } finally {
+                applyingAllSuggestions = false;
+                syncSuggestionApplyButtons();
             }
         }
 

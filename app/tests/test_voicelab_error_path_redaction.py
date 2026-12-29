@@ -46,13 +46,7 @@ class VoiceLabErrorPathRedactionTests(unittest.TestCase):
         self.stack.enter_context(
             patch.dict(voicelab.VOICELAB_DEFAULTS, {"zips_dir": str(self.default_zips)})
         )
-        self.stack.enter_context(
-            patch.object(
-                voicelab,
-                "_load_voicelab_config",
-                side_effect=lambda: json.loads(self.config_path.read_text(encoding="utf-8")),
-            )
-        )
+        self.stack.enter_context(patch.object(core, "VOICELAB_CONFIG_PATH", str(self.config_path)))
         app = FastAPI()
         app.include_router(voicelab.router)
         self.client = self.stack.enter_context(TestClient(app))

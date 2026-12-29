@@ -8,8 +8,8 @@ never names, and it names them descriptively and persistently: "THE DETECTIVE"
 speaks 30 quotes across The Sport of the Gods, "THE FIRST/SECOND/THIRD
 HOUSEMAID" are numbered within one scene. A gold label is *descriptive* here
 when its form says so - it opens with an article or quantifier, is one of the
-app's own generic words (`utils.is_generic_speaker`), or is a group
-(`speaker_identity.is_group_speaker_label`). Form is not use: THE INVISIBLE MAN
+app's own generic words (`utils.is_generic_speaker`), or names or mentions
+a group. MAN IN CROWD describes one person. THE INVISIBLE MAN
 is descriptive in form and the protagonist in use. Rather than judge use by
 hand, every result is split by how many quotes the gold label carries, which is
 measured, and the labels that are titles-used-as-names are listed in
@@ -47,7 +47,7 @@ from experiments.private_data_guard import (               # noqa: E402
 )
 from experiments.provenance import provenance               # noqa: E402
 from generation_checkpoint_deltas import load_generation_delta_checkpoint  # noqa: E402
-from speaker_identity import is_group_speaker_label          # noqa: E402
+from speaker_identity import is_group_mention, is_group_speaker_label  # noqa: E402
 from utils import is_generic_speaker                         # noqa: E402
 
 REPO = os.path.dirname(APP)
@@ -69,7 +69,8 @@ def is_descriptive_label(label):
         return False
     return bool(_DESCRIPTIVE_OPENING.match(value)
                 or is_generic_speaker(_NUMBERED.sub("", value))
-                or is_group_speaker_label(value))
+                or is_group_speaker_label(value)
+                or is_group_mention(value))
 
 
 def get_title_names(path=TITLE_NAMES_PATH):

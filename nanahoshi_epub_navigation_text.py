@@ -29,6 +29,7 @@ from nanahoshi_epub_text_decode import (
     _has_mixed_navigation_bytes,
     _is_epub_utf8_reading_plausible,
     _mask_cp1251_visible_spans,
+    check_epub_xml_dtd,
     encode_epub_markup_as_utf8,
     get_epub_declared_encoding,
     get_epub_utf8_recovery,
@@ -1038,6 +1039,7 @@ def _is_damaged_navigation_bounded(raw):
 
 def _get_checked_navigation_labels(raw, resource, *, exporting, on_ambiguous, retained_only=False):
     """Return safe label repairs, or None if the contents remain unreadable."""
+    check_epub_xml_dtd(raw, resource)
     # Retained NCX files need no label collection for unmixed single-byte
     # text. Still check the declaration and any UTF-8 recovery for publication.
     if retained_only:

@@ -620,7 +620,6 @@ async def llm_test(profile: Optional[LLMConfig] = None):
         profile_data = cfg
     if not profile_data.get("base_url"):
         raise HTTPException(status_code=400, detail="No LLM base_url configured")
-    state = process_state["llm_test"]
     claim_id = claim_gpu_task("llm_test")
 
     def probe():

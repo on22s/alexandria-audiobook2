@@ -1252,7 +1252,10 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
         terms = _get_unverified_entry_numbers(source_text, entries, (), speech_starts=speech_starts,
                                               narrated_ranges=_iter_term_paragraphs(source_text, range_analysis))
         # A row without words has no place in a paragraph.
-        unverified_numbers |= {number for number in terms if _ROW_PLACEMENT_WORDS.search(str(entries[number - 1].get("text")))}
+        for number in terms:
+            entry = entries[number - 1]
+            if isinstance(entry, dict) and _ROW_PLACEMENT_WORDS.search(str(entry.get("text") or "")):
+                unverified_numbers.add(number)
     german_inches = {_number_mark_token(source_text, at)
                      for at in source_analysis.get("carried_german_inches", _classify_german_high_marks(source_text)[2])}
     content_ranges = [(start, end) for _, start, end, _ in adopted_spans]

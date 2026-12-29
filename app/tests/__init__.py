@@ -27,8 +27,10 @@ import tempfile
 # the code under test reports or requires resolved paths. Give every test, and
 # every process a test starts, the resolved folder (#1681, #1682). Linux /tmp is
 # not a link, so this changes nothing there.
-_resolved = os.path.realpath(tempfile.gettempdir())
-if os.name != 'nt' and _resolved != tempfile.gettempdir():
+# The native suite dispatcher needs the original spelling to start fresh test processes.
+RUNNER_TEMP_DIR = tempfile.gettempdir()
+_resolved = os.path.realpath(RUNNER_TEMP_DIR)
+if os.name != 'nt' and _resolved != RUNNER_TEMP_DIR:
     os.environ['TMPDIR'] = _resolved
     tempfile.tempdir = _resolved
 
@@ -78,3 +80,13 @@ if not os.environ.get('ALEXANDRIA_DATA_DIR', '').strip():
 from tests import lock_watch
 
 lock_watch.install()
+
+# The HF runner starts unittest directly. Local shards and their children
+# already have a private cache. Seed direct workers before tests import librosa.
+# This import comes after the lock watch, which replaces the functions that the
+# shard runner imports by name.
+if os.environ.get('AA2_NUMBA_CACHE_TEMPLATE') and not os.environ.get('NUMBA_CACHE_DIR'):
+    from local_unit_shards import prepare_numba_cache
+    _numba_dir = tempfile.TemporaryDirectory(prefix='aa2-test-numba-')
+    atexit.register(_numba_dir.cleanup)
+    os.environ['NUMBA_CACHE_DIR'] = prepare_numba_cache(_numba_dir.name)

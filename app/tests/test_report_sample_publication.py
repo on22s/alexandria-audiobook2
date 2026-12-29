@@ -208,14 +208,16 @@ class BoundedBatchHighlightsTests(unittest.TestCase):
                     stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,attr,value))
                 prepare_report_task_ownership(stack,state,root)
                 check=stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY,'check_global_gpu_lock'))
-                claim=stack.enter_context(patch.object(script,'claim_gpu_task'))
+                claim=stack.enter_context(patch.object(core,'claim_gpu_task',wraps=core.claim_gpu_task))
                 app=FastAPI(); app.include_router(script.router)
                 with TestClient(app) as client:
                     response=client.post('/api/review_script/batch/start',json={'script_names':names,
                         'find_nicknames':True,'dedupe_speakers':True,'bidirectional':bidirectional})
                 self.assertEqual(200,response.status_code,response.text)
                 current=state['batch_review']; observe(current)
-                check.assert_called_once_with('batch_review'); claim.assert_not_called()
+                check.assert_called_once_with('batch_review')
+                destinations = tuple(core.get_saved_book_destination_path(books / (name + '.json')) for name in names)
+                claim.assert_called_once_with('batch_review', resources=destinations)
                 self.assertEqual({},core._task_claims)
                 self.assertFalse(current['running'])
                 self.assertGreater(len(snapshots),14)

@@ -867,8 +867,20 @@ class ProjectManager:
         return get_resolved_speaker(speaker, voice_config)
 
     def get_chunk_voice_inputs(self, voices, chunk, index):
-        """Read the effective TTS inputs, including aliases and ensemble members."""
-        return get_chunk_voice_inputs(voices, chunk, index, resolve_alias=self._resolve_alias)
+        """Read the effective TTS inputs, including aliases and ensemble members.
+
+        The result has each card once, but a group mixes a card once for every member that uses it.
+        If a card is in the mix more than once, `member_cards` of the group names the card of each member (#3920).
+        """
+        # A render reads this for its recovery record, and code that `take_code_identity` covers may not call back here.
+        inputs = get_chunk_voice_inputs(voices, chunk, index)
+        root, *members = inputs.values()
+        # A new import line here would change `take_code_identity`, as in `_get_timeline_module`.
+        names = sys.modules["tts"].get_ensemble_member_names(root) if members else ()
+        if len(names) > len(members):
+            _, cards, _ = get_chunk_render_voice_selection(voices, chunk.get("speaker"), chunk, index)
+            root["member_cards"] = sorted(get_resolved_speaker(name, cards) if name in cards else name for name in names)
+        return inputs
 
     def _is_same_voice(self, previous, proposed, chunk=None):
         """Whether two results of `get_chunk_voice_inputs` render a line alike.
@@ -1808,17 +1820,18 @@ class ProjectManager:
     def _reset_captured_generations(self, captured, indices, done_indices):
         """Reset generating owners; count unfinished requests and report stale inputs."""
         count, failed = 0, []
-        for idx in indices:
-            if idx in done_indices:
-                continue
-            chunk = get_captured_chunk(captured, idx)
-            # Owned and direct workers both need the saved take check. A queued
-            # worker may never have entered generating, in which case this only reads.
-            current = self._restore_cancelled_generation(chunk) if chunk else None
-            if current is None:
-                failed.append((idx, GENERATION_INPUTS_CHANGED))
-            else:
-                count += 1
+        with ChunkStatusJournal.recovery_scan():
+            for idx in indices:
+                if idx in done_indices:
+                    continue
+                chunk = get_captured_chunk(captured, idx)
+                # Owned and direct workers both need the saved take check. A queued
+                # worker may never have entered generating, in which case this only reads.
+                current = self._restore_cancelled_generation(chunk) if chunk else None
+                if current is None:
+                    failed.append((idx, GENERATION_INPUTS_CHANGED))
+                else:
+                    count += 1
         return count, failed
 
     def generate_chunk_audio(self, index, admitted_chunk=None):

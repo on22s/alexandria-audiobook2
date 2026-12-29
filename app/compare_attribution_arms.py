@@ -6,7 +6,6 @@ should look only at entries where the arms actually disagree.
 
 import argparse
 import difflib
-import json
 import random
 from collections import Counter
 

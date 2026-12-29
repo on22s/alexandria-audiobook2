@@ -164,7 +164,7 @@ class NicknameRegressionTests(unittest.TestCase):
                  patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPTS_DIR", tmp), \
                  patch_family(SCRIPT_ROUTER_FAMILY, "process_state", state), \
                  patch_family(SCRIPT_ROUTER_FAMILY, "check_global_gpu_lock"), \
-                 patch.object(routes, "claim_gpu_task"), \
+                 patch.object(core, "claim_gpu_task", wraps=core.claim_gpu_task) as claim, \
                  patch_family(SCRIPT_ROUTER_FAMILY, "_init_task_log", return_value=str(Path(tmp, "task.log"))), \
                  patch_family(SCRIPT_ROUTER_FAMILY, "_write_batch_review_report", return_value=None), \
                  patch_family(SCRIPT_ROUTER_FAMILY, "_stream_subprocess_to_logs", return_value=(1, ["Nickname discovery failed"])) as stream:
@@ -173,6 +173,7 @@ class NicknameRegressionTests(unittest.TestCase):
                     bidirectional=False), background))
                 # Execute the registered ownership wrapper, including lease cleanup.
                 asyncio.run(background())
+                claim.assert_called_once_with("batch_review", resources=(core.get_saved_book_destination_path(book),))
                 self.assertEqual({}, core._task_claims)
                 self.assertFalse(state["batch_review"]["running"])
             stream.assert_called_once()

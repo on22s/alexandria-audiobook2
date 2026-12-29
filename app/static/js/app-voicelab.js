@@ -529,6 +529,7 @@
             _startPolling('voicelab', () => API.get('/api/status/voicelab?include_health=true', {timeoutMs: 10000}), {
                 doneCheck: s => !s.running,
                 onTick: s => {
+                    if (s.running && s.paused !== undefined) { syncPauseButton('voicelab', s); }
                     if (s.health) {
                         _vlHealthGeneration++;
                         renderVoicelabHealth(s.health);

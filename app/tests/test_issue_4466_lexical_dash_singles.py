@@ -115,6 +115,50 @@ class LexicalDashSinglesTests(unittest.TestCase):
         self.assertTrue(_resumes(title, saved, "lexical", LABEL))
         self.assertFalse(_resumes(title, [*saved[:-1], dict(saved[-1], type="SPOKEN")], "lexical", LABEL))
 
+    @given(st.sampled_from((STRAIGHT, CURLY)), st.booleans(), st.booleans())
+    @example(STRAIGHT, True, True)
+    @example(CURLY, False, False)
+    def test_tagged_singles_resume_with_either_reading_of_asked_her(self, turn, labelled, counted):
+        source = turn + "\n‘Hello!’ Bob said.\nHe asked her “Where are you going?”"
+        records = [{"text": source}]
+        params = _get_params("lexical")
+        spec = dict(chunk_digests=tp.get_segment_chunk_digests(records), params=vars(params),
+                    **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+        # Before #4466 the first line stayed together. Before #4305 the narrator read the question.
+        older = _rows(("N", turn))
+        current = _rows(("N", "—He left."), ("S", "Go!"), ("N", "—said Paul."))
+        middle = _rows(("S", "Hello!"), ("N", "Bob said.\nHe asked her"))
+        question = _rows(("S", "Where are you going?"))
+        narrated = [dict(question[0], type="NARRATOR", quote_role="LEXICAL_QUOTE")]
+        self.assertEqual((current + middle + question, LABEL), _get_decision(source, "lexical"))
+        for first in (older, current):
+            for last in (narrated, question):
+                rows = first + middle + last
+                save = dict(stage="segment", chunks_done=1, segmented=rows)
+                if labelled:
+                    save["resolutions"] = [LABEL]
+                if counted:
+                    save["segment_chunk_counts"] = [len(rows)]
+                self.assertIsNone(script._get_verified_checkpoint_cut(save, records, spec))
+                for index, change in ((-3, dict(type="NARRATOR")), (-2, dict(type="SPOKEN")),
+                                      (-1, dict(text="Where are you?"))):
+                    edited = list(rows)
+                    edited[index] = dict(rows[index], **change)
+                    with self.assertRaises(HTTPException) as error:
+                        script._get_verified_checkpoint_cut(dict(save, segmented=edited), records, spec)
+                    self.assertEqual(409, error.exception.status_code)
+
+    def test_cached_dash_singles_follow_the_requested_reading_of_asked_her(self):
+        source = STRAIGHT + "\n‘Hello!’ Bob said.\nHe asked her “Where are you going?”"
+        raw = tp.get_segment_analysis(source, _get_params("lexical"))
+        current = tp.classify_lexical_quote_regions(source, raw)
+        earlier = tp.classify_lexical_quote_regions(source, raw, earlier_reading=True)
+        self.assertEqual("SPOKEN", current["regions"][-1]["type"])
+        self.assertEqual("NARRATOR", earlier["regions"][-1]["type"])
+        for cached, requested, expected in ((current, True, earlier), (earlier, False, current)):
+            switched = tp.classify_lexical_quote_regions(source, cached, earlier_reading=requested)
+            self.assertEqual(expected["regions"], switched["regions"])
+
     def test_two_single_quoted_turns_use_their_own_offsets(self):
         source = STRAIGHT + "\n—She stood. ‘Go!’—cried Mrs. Brown."
         rows = _rows(("N", "—He left."), ("S", "Go!"), ("N", "—said Paul.\n—She stood."),

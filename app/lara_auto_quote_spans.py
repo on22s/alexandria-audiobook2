@@ -136,7 +136,8 @@ def _get_auto_quoted_lead(text, spans, index):
 
 def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
                           default_sink=None, label_hints=(), continuations=(), soft_hint_sink=None, open_ranges=(),
-                          spoken_openers=(), keeps_defaults=False, is_copy=False, earlier_reading=False):
+                          spoken_openers=(), keeps_defaults=False, is_copy=False, earlier_reading=False,
+                          before_asked_her=False):
     """-> one `(open, close, role)` per outer quote of `paired` and `single_spans`.
 
     Each `(start, stop, role)` of `open_ranges` is one span too, with that role for its rows. A quotation that opens at
@@ -196,7 +197,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
             try:
                 role = _get_grounded_auto_quote_role(
                     prefix, body, suffix, has_next, auto_quote_roles, suffix_truncated=suffix_truncated,
-                    earlier_reading=earlier_reading,
+                    earlier_reading=earlier_reading, before_asked_her=before_asked_her,
                     quoted_lead=_get_auto_quoted_lead(text, outer, i)
                     if i and auto_quote_roles is True and not earlier_reading else None)
             except AutoQuoteRoleAbstention as abstention:

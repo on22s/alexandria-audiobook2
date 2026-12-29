@@ -555,23 +555,35 @@ def _validate_voicelab_path(path: str, what: str) -> None:
                        f"uploaded/generated content, not trusted pipeline code.")
 
 
-def _load_voicelab_config() -> dict:
+def _load_voicelab_config(*, for_update=False) -> dict:
+    """Allow read-only defaults, but only start a new file on first use."""
     cfg = {**VOICELAB_DEFAULTS, "epub_dirs": list(VOICELAB_DEFAULTS["epub_dirs"])}
-    if os.path.exists(VOICELAB_CONFIG_PATH):
-        try:
-            with open(VOICELAB_CONFIG_PATH, "r", encoding="utf-8") as f:
-                data = load_bounded(f, max_depth=CONFIG_MAX_JSON_DEPTH)
-            if isinstance(data, dict):
-                cfg["rocm_python"] = get_voicelab_python(data, cfg["rocm_python"])
-                for key in ("profiler_model", "zips_dir"):
-                    if isinstance(data.get(key), str):
-                        cfg[key] = data[key]
-                epub_dirs = data.get("epub_dirs")
-                if isinstance(epub_dirs, list) and all(
-                        isinstance(path, str) for path in epub_dirs):
-                    cfg["epub_dirs"] = list(epub_dirs)
-        except (json.JSONDecodeError, ValueError, OSError) as e:
-            _warn_corrupted_json("voicelab config", VOICELAB_CONFIG_PATH, "using defaults", e)
+    try:
+        with open(VOICELAB_CONFIG_PATH, "r", encoding="utf-8") as f:
+            data = load_bounded(f, max_depth=CONFIG_MAX_JSON_DEPTH)
+        if not isinstance(data, dict):
+            raise ValueError("Voice Lab settings must be a JSON object")
+        if for_update and _has_invalid_manifest_json(data, max_depth=CONFIG_MAX_JSON_DEPTH):
+            raise ValueError("Invalid JSON value in Voice Lab settings")
+    except (OSError, ValueError, RecursionError) as error:
+        # Opening a dangling symlink also raises FileNotFoundError.
+        if isinstance(error, FileNotFoundError) and not os.path.lexists(VOICELAB_CONFIG_PATH):
+            return cfg
+        if for_update:
+            _warn_corrupted_json("voicelab config", VOICELAB_CONFIG_PATH, "leaving unchanged", error)
+            name = os.path.basename(VOICELAB_CONFIG_PATH)
+            raise AppError(409, f"The settings file {name} could not be read. Check its permissions, then try again.",
+                           key="error.settings.unreadable", values={"name": name}) from error
+        _warn_corrupted_json("voicelab config", VOICELAB_CONFIG_PATH, "using defaults", error)
+        return cfg
+
+    cfg["rocm_python"] = get_voicelab_python(data, cfg["rocm_python"])
+    for key in ("profiler_model", "zips_dir"):
+        if isinstance(data.get(key), str):
+            cfg[key] = data[key]
+    epub_dirs = data.get("epub_dirs")
+    if isinstance(epub_dirs, list) and all(isinstance(path, str) for path in epub_dirs):
+        cfg["epub_dirs"] = list(epub_dirs)
     return cfg
 
 
@@ -1615,8 +1627,8 @@ def _cancel_task(state_key: str, not_running_msg: str, exited_msg: str):
     try:
         # Signal the whole group (grandchildren too); proc when we have it, else pid.
         _send_signal_tree(proc if proc is not None else pid, signal.SIGTERM)
-    except ProcessLookupError:
-        raise HTTPException(status_code=400, detail=exited_msg)
+    except ProcessLookupError as error:
+        raise HTTPException(status_code=400, detail=exited_msg) from error
     except OSError as error:
         if (sys.platform == 'win32'
                 and getattr(proc, '_alexandria_windows_owner', None) is not None):
@@ -1628,8 +1640,21 @@ def _cancel_task(state_key: str, not_running_msg: str, exited_msg: str):
                     logs.append(message)
                 log_subprocess_stop_fallback(error, message)
                 return {"status": "cancel requested", "pid": pid}
-        raise HTTPException(status_code=400, detail=exited_msg)
+        raise HTTPException(status_code=400, detail=exited_msg) from error
     return {"status": "cancel signal sent", "pid": pid}
+
+
+def _has_surviving_workers(process):
+    """After exit, only follow an owned tree or a recorded private POSIX group."""
+    from subprocess_ownership import is_subprocess_tree_running
+    if sys.platform == 'win32':
+        if getattr(process, '_alexandria_windows_owner', None) is None:
+            return False  # Never run taskkill on a reaped PID.
+    elif getattr(process, '_alexandria_control', None) is None:
+        pgid = getattr(process, '_alexandria_pgid', None)
+        if type(pgid) is not int or pgid <= 0 or pgid != process.pid:
+            return False
+    return is_subprocess_tree_running(process)
 
 
 def _batch_cancel_helper(state_key: str):
@@ -1637,13 +1662,10 @@ def _batch_cancel_helper(state_key: str):
     set_running_task_flag(state, "cancel")
     processes = list(state.get("processes") or ([state.get("process")] if state.get("process") else []))
     for proc in processes:
-        _resume_if_paused(state, proc)
-
-    # Also terminate the current subprocess (whole group) if it's running
-    for proc in processes:
-        if not proc or proc.poll() is not None:
-            continue
         try:
+            if not proc or (proc.poll() is not None and not _has_surviving_workers(proc)):
+                continue
+            _resume_if_paused(state, proc)
             _send_signal_tree(proc, signal.SIGTERM)
         except (ProcessLookupError, OSError):
             pass
@@ -1929,6 +1951,12 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
                 # Log the error so we know why the reader died
                 record_failure('worker_reader_failed', e, task=task_name, resource=log_file)
             finally:
+                # Only the reader can close a buffered pipe without waiting
+                # on its own outstanding read, even if EOF comes late.
+                try:
+                    stream.close()
+                except OSError:
+                    pass
                 # Always put None sentinel even if iteration failed
                 try:
                     q.put(None)
@@ -1941,8 +1969,23 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
         own_lines: List[str] = []
         terminate_requested_at = None
         kill_sent = False
-        max_idle_cycles = 600  # Max consecutive Empty polls before assuming reader died (600 * 0.2s = 120s)
-        idle_cycles = 0
+        workers_stopped = False
+
+        def _stop_surviving_workers():
+            nonlocal workers_stopped
+            if workers_stopped or not _has_surviving_workers(process):
+                return
+            _resume_if_paused(state, process)
+            # Owner exit must not restart a cancellation already in progress.
+            grace = CANCEL_TERMINATE_GRACE_SECONDS
+            if kill_sent:
+                grace = 0.0
+            elif terminate_requested_at is not None:
+                grace = max(0.0, grace - (time.monotonic() - terminate_requested_at))
+            stop_owned_subprocess(
+                process, timeout=grace,
+                force_after_grace=(grace == 0.0 or sys.platform != 'win32'))
+            workers_stopped = True
 
         def publish_logs(log_entries):
             # Preserve the shared list and publish the exact bounded tail once
@@ -1962,7 +2005,7 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
             # Graceful group termination first; force-kill the same group if a child
             # or grandchild ignores SIGTERM and keeps the output pipe open.
             nonlocal terminate_requested_at, kill_sent
-            if state.get("cancel"):
+            if state.get("cancel") and not workers_stopped:
                 was_killed = kill_sent
                 terminate_requested_at, kill_sent = apply_cancel_escalation(
                     process, terminate_requested_at, kill_sent)
@@ -1978,7 +2021,6 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
         while True:
             try:
                 line = log_queue.get(timeout=0.2)  # Increased from 0.05 to reduce CPU spinning
-                idle_cycles = 0  # Reset on successful get
             except queue.Empty:
                 if log_fh and log_lines_since_flush:
                     # The worker went quiet, e.g. waiting for a Manual reply.
@@ -1997,20 +2039,14 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
                         log_fh = None
                     log_lines_since_flush = 0
                     last_flush_time = time.time()
-                if not state.get("paused"):
-                    idle_cycles += 1
-                else:
-                    idle_cycles = 0  # Reset during pause to prevent false-positive reader thread timeouts
-                if idle_cycles > max_idle_cycles:
-                    if process.poll() is not None:
-                        # Process has exited but the reader thread hasn't delivered
-                        # its output/None sentinel - it may have crashed.
-                        logger.warning(f"Queue polling timed out after {max_idle_cycles * 0.2}s after process exit - assuming reader thread died")
+                if process.poll() is not None:
+                    # A surviving worker can hold the writer open indefinitely.
+                    # Stop it before waiting for EOF, then drain any final lines.
+                    _stop_surviving_workers()
+                    reader.join(timeout=1)
+                    if log_queue.empty():
+                        logger.warning("Subprocess exited without a final stdout marker")
                         break
-                    # Process is still running (e.g. a slow LLM call with no stdout
-                    # output) - keep waiting rather than dropping output that
-                    # arrives later.
-                    idle_cycles = 0
                 _honor_cancel()
                 continue
             # Drain only lines already available, without delaying slow output.
@@ -2065,18 +2101,12 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
 
             if log_entries:
                 publish_logs(log_entries)
+            # A surviving writer can keep the queue busy indefinitely.
+            if process.poll() is not None:
+                _stop_surviving_workers()
             if pending_lines[-1] is None:
                 break
 
-        reader.join(timeout=1)
-        if reader.is_alive():
-            # The owner has exited, but a failed reader may still need cleanup.
-            logger.warning("Subprocess reader did not finish; closing inherited stdout pipe")
-        try:
-            process.stdout.close()
-        except OSError:
-            pass
-        reader.join(timeout=1)
         while True:
             _honor_cancel()
             try:
@@ -2408,7 +2438,7 @@ AUTO_PAUSE_MARKER = "[AUTO-PAUSE]"
 def llm_timeout_seconds():
     """-> seconds any single LLM request may take before it is an error."""
     try:
-        timeout = float(os.environ.get("ALEXANDRIA_LLM_TIMEOUT", 600))
+        timeout = float(os.environ.get("ALEXANDRIA_LLM_TIMEOUT", "600"))
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("timeout must be positive and finite")
         return timeout
@@ -2618,10 +2648,10 @@ def _posix_signal(proc, signame):
     try:
         sig = getattr(signal, signame)
         _send_signal_tree(proc, sig)
-    except AttributeError:
-        raise HTTPException(status_code=400, detail=f"Invalid signal name: {signame}")
+    except AttributeError as error:
+        raise HTTPException(status_code=400, detail=f"Invalid signal name: {signame}") from error
     except (ProcessLookupError, OSError) as e:
-        raise HTTPException(status_code=400, detail=f"Signal failed: {e}")
+        raise HTTPException(status_code=400, detail=f"Signal failed: {e}") from e
 
 
 def _pause_task(state_key: str, not_running_msg: str, starting_up_msg: str, log_label: str):

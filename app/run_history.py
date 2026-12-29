@@ -156,8 +156,7 @@ def _is_valid_run_json_tree(root, max_depth=MAX_RUN_RECORD_DEPTH):
                     return False
                 stack.append((value, depth + 1))
         elif isinstance(node, list):
-            for item in node:
-                stack.append((item, depth + 1))
+            stack.extend((item, depth + 1) for item in node)
     return True
 
 

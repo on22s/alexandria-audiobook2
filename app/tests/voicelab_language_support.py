@@ -127,9 +127,7 @@ class LanguageLab:
             (lora_router, {**shared, "BUILTIN_LORA_DIR": str(self.root / "builtin"),
                            "EVALUATION_REVIEWS_DIR": str(self.root / "reviews"),
                            "_load_builtin_lora_manifest": lambda: [], "_load_voice_library": lambda: {},
-                           "check_global_gpu_lock": Mock(), "claim_gpu_task": Mock(return_value="claim"),
-                           "release_gpu_task_claim": Mock(),
-                           "schedule_claimed_background_task": lambda tasks, _name, work: tasks.add_task(work),
+                           "check_global_gpu_lock": Mock(),
                            "project_manager": SimpleNamespace(engine=None, get_engine=self._build_engine)}),
         ):
             for name, value in values.items():
@@ -272,7 +270,9 @@ class LanguageLab:
         saved = dict(state)
         tasks = BackgroundTasks()
         try:
-            with patch.object(lora_router, "run_process", side_effect=lambda command, _task: self._train_voice(command) or 0):
+            with patch.object(lora_router, "schedule_claimed_background_task",
+                              lambda tasks, _name, work: tasks.add_task(work)), \
+                 patch.object(lora_router, "run_process", side_effect=lambda command, _task: self._train_voice(command) or 0):
                 request = lora_router.LoraTrainingRequest(name=dataset_id, dataset_id=dataset_id, epochs=1, **body)
                 result = asyncio.run(lora_router.lora_start_training(request, tasks))
                 asyncio.run(tasks())
@@ -302,7 +302,9 @@ class LanguageLab:
     def preview(self, adapter_id):
         """Return (engine language, sentence) of a new preview."""
         self.spoken.clear()
-        response = self.client.post(f"/api/lora/preview/{adapter_id}")
+        with patch_family((core, lora_router, pursena_lora_serving), "claim_gpu_task", return_value="claim"), \
+             patch_family((lora_router, pursena_lora_serving), "release_gpu_task_claim"):
+            response = self.client.post(f"/api/lora/preview/{adapter_id}")
         assert response.status_code == 200, response.text
         return self.spoken[-1][1:] if self.spoken else response.json()["status"]
 

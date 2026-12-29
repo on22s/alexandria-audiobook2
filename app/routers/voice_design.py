@@ -16,6 +16,7 @@ import time
 import threading
 import subprocess
 from typing import Optional
+import uuid
 
 from core import BoundedJSONRoute
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Request
@@ -37,15 +38,16 @@ from core import (
     _save_manifest,
     _save_upload_limited,
     run_claimed_task_worker,
-    process_state,
     project_manager,
 )
 from delivery_clip_design import get_references_in_use, is_delivery_clip_filename
 from link_check import is_link_or_junction
+import reference_cleanup
+from reference_cleanup import acquire_cleanup_slot, apply_affine_cleanup, plan_digest, sha256_file, verify_affine_candidate, validate_cleanup_plan
 from utils import atomic_json_write, file_lock, get_unique_id
 from voice_file_removal import finish_interrupted_removals, get_files_aside, set_files_aside
 from voice_storage import translate_disk_full, translate_voice_storage_errors
-from voice_reference_import import import_reference_audio
+from voice_reference_import import check_reference_audio, import_reference_audio, measure_reference_audio
 from audio_channel_staging import AudioChannelStaging
 from audio_channel_preview import render_audio_channel_preview
 from audio_channels import get_audio_channel_filter, get_audio_channel_count
@@ -682,11 +684,6 @@ def _delete_voice_design(voice_id):
 
 CLONE_VOICES_MANIFEST = os.path.join(CLONE_VOICES_DIR, "manifest.json")
 ALLOWED_AUDIO_EXTS = {".wav", ".mp3", ".flac", ".ogg"}
-import uuid
-
-import reference_cleanup
-from reference_cleanup import acquire_cleanup_slot, apply_affine_cleanup, plan_digest, sha256_file, verify_affine_candidate, validate_cleanup_plan
-from voice_reference_import import check_reference_audio, measure_reference_audio
 
 CLEANUP_SECONDS = 1800
 CLEANUP_MAX = 8

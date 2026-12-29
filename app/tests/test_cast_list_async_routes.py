@@ -11,6 +11,7 @@ from unittest.mock import call, patch
 import httpx
 from fastapi import FastAPI
 
+import cast_list
 from cast_list import get_cast_list_path, save_cast_list
 from routers import script
 from tests.test_support import get_deep_json_array
@@ -103,6 +104,38 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('identity_collisions', refused)
         self.cast_path.unlink()
         self.assertEqual({'cast': None}, (await self.client.get('/api/cast_list')).json())
+
+    async def test_only_a_cast_from_an_older_builder_says_so(self):
+        """#3778: a build has "written". Without a builder version, it is from before there was one. Other replies stay the same."""
+        written, version = {'written': '2026-10-03T10:00:00', 'model': 'fixture'}, cast_list.CAST_BUILDER_VERSION
+        for name, document, is_older, is_older_after_edit in (
+                ('no version', {'provenance': written}, True, True),
+                ('an older version', {'provenance': {**written, 'builder_version': version - 1}}, True, True),
+                ('a version in quotes', {'provenance': {**written, 'builder_version': str(version)}}, True, True),
+                ('a version that is no number', {'provenance': {**written, 'builder_version': True}}, True, True),
+                ('an old cast with edits', {'provenance': {**written, 'edited': '2026-10-04T10:00:00'}}, True, True),
+                ('no provenance', {}, True, False),
+                ('an empty record', {'provenance': None}, True, False),
+                ('this version', {'provenance': {**written, 'builder_version': version}}, False, False),
+                ('a newer version', {'provenance': {**written, 'builder_version': version + 1}}, False, False),
+                ('typed by the user', {'provenance': {'edited': '2026-10-04T10:00:00'}}, False, False),
+                ('approved in the roster', {'provenance': {'character_roster': 1}}, False, False)):
+            with self.subTest(name):
+                atomic_json_write({'cast': CAST, **document}, self.cast_path)
+                before = self.cast_path.read_bytes()
+                provenance = document.get('provenance') or {}
+                self.assertEqual(
+                    {'cast': CAST, 'count': 1, 'written': provenance.get('edited') or provenance.get('written'),
+                     'edited': 'edited' in provenance, **({'built_by_older_version': True} if is_older else {})},
+                    (await self.client.get('/api/cast_list')).json())
+                self.assertEqual(before, self.cast_path.read_bytes())
+                note = {'built_by_older_version': True} if is_older_after_edit else {}
+                saved = (await self.client.post('/api/cast_list', json={'cast': CAST})).json()
+                self.assertEqual({'status': 'saved', 'count': 1, **note}, saved)
+                after = json.loads(self.cast_path.read_bytes())['provenance']
+                kept = {key: value for key, value in provenance.items() if key != 'edited'}
+                self.assertEqual(kept, {key: after.get(key) for key in kept})
+                self.assertEqual(is_older_after_edit, (await self.client.get('/api/cast_list')).json().get('built_by_older_version', False))
 
     async def test_editor_reads_legacy_group_alias_but_refuses_a_new_one(self):
         legacy = [{'name': '张三', 'aliases': ['众人']}]

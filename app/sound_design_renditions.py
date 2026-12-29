@@ -72,7 +72,7 @@ def validate_sound_rendition_definition(composition, origin, derivation):
 
 def _validate_record_structure(record):
     from source_evidence import _require_keys, _require_text
-    from sound_design_cues import _require_digest, _require_choice, _validate_book
+    from sound_design_cues import _require_digest, _validate_book
     _require_keys(record, ('schema', 'source', 'composition', 'origin', 'derivation',
                            'master', 'stems', 'rendition_id'), 'Sound rendition')
     if type(record['schema']) is not int or record['schema'] != 1:

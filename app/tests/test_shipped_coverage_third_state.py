@@ -34,7 +34,9 @@ def _candidates(path, entries=(), unfixable=(), plain_ok=None):
 
 class ThirdState(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.tmp = directory.name
 
     def test_plain_already_works_is_loaded_as_its_own_state(self):
         p = os.path.join(self.tmp, "c.json")

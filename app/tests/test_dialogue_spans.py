@@ -18,6 +18,7 @@ import unicodedata
 import unittest
 import warnings
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from hypothesis import example, given, settings as hypothesis_settings, strategies as st
@@ -115,15 +116,117 @@ def _call_with_deadline(call, label, timeout=5.0):
     return outcome["value"]
 
 
+_scanner_test_hung = False   # a whole test of this module used up its limit
+
+
 class _ScannerTestCase(unittest.TestCase):
-    # Bound older scans too, including calls made indirectly by the map.
+    # End a scan that hangs, including calls made indirectly by the map. This is no
+    # limit for the speed: assert_linear_time compares growth, on any computer.
     # Keep the shorter per-call guards on individual large inputs.
     def _callTestMethod(self, method):
+        global _scanner_test_hung
         invoke = super()._callTestMethod
-        _call_with_deadline(lambda: invoke(method), self.id(), timeout=15)
+        # A fault that hangs one test often hangs many, and CI could stop the job before it
+        # reports. So the tests after the first hang get less time (see tests.lock_watch).
+        limit = 15 if _scanner_test_hung else HANG_SECONDS
+        try:
+            _call_with_deadline(lambda: invoke(method), self.id(), limit)
+        except AssertionError as error:
+            # Not by the clock: a timed wait on Windows can end before the clock shows the limit.
+            if str(error) == f"{self.id()} did not return within {limit:g}s":
+                _scanner_test_hung = True
+            raise
 
 
 class ScannerDeadlineTests(unittest.TestCase):
+    def setUp(self):
+        # A test here can set the flag, and a real hang before it must not change the result.
+        flag = patch(__name__ + "._scanner_test_hung", False)
+        flag.start()
+        self.addCleanup(flag.stop)
+
+    def test_only_a_hang_gives_the_tests_after_it_the_short_limit(self):
+        release, skipped, limits, run_in_time = threading.Event(), [0], [], _call_with_deadline
+        self.addCleanup(release.set)
+
+        def note(call, label, timeout=5.0):
+            limits.append(timeout)
+            return run_in_time(call, label, timeout)
+
+        def get_failure(end, seconds=0):
+            """Run a test that takes `seconds` and then calls end(). -> its message, or None."""
+            class Case(_ScannerTestCase):
+                def runTest(self):
+                    skipped[0] += seconds
+                    end()
+            try:
+                Case().debug()
+            except AssertionError as error:
+                return str(error).partition("runTest ")[2] or str(error)
+            return None
+
+        def succeed():
+            pass
+
+        def fail():
+            raise AssertionError("ordinary")
+
+        slow, clock = HANG_SECONDS - 10, time.monotonic
+        with patch(__name__ + "._call_with_deadline", side_effect=note), \
+                patch(__name__ + ".time", SimpleNamespace(monotonic=lambda: clock() + skipped[0])):
+            failures = [get_failure(succeed, slow), get_failure(fail), get_failure(fail, slow)]
+            with patch(__name__ + ".HANG_SECONDS", .05):
+                failures.append(get_failure(lambda: release.wait(5)))
+            failures += [get_failure(succeed), get_failure(fail), get_failure(succeed)]
+        self.assertEqual([None, "ordinary", "ordinary", "did not return within 0.05s", None, "ordinary", None],
+                         failures)
+        self.assertEqual([HANG_SECONDS] * 3 + [.05] + [15] * 3, limits)
+
+    def test_a_hang_counts_without_a_signal_and_with_a_wait_that_ends_early(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        class Hung(_ScannerTestCase):
+            def runTest(self):
+                release.wait(5)
+
+        # No setitimer, as on Windows, and a clock on which the wait took no time at all.
+        with patch(__name__ + ".signal", SimpleNamespace()), patch(__name__ + ".HANG_SECONDS", .05), \
+                patch(__name__ + ".time", SimpleNamespace(monotonic=lambda: 0.0)), \
+                self.assertRaisesRegex(AssertionError, "runTest did not return within 0.05s"):
+            Hung().debug()
+        self.assertTrue(_scanner_test_hung)
+
+    def test_a_hang_in_these_tests_does_not_shorten_the_tests_after_them(self):
+        class Hung(ScannerDeadlineTests):
+            def runTest(self):
+                globals()["_scanner_test_hung"] = True
+
+        result = unittest.TestResult()
+        Hung().run(result)
+        self.assertEqual((1, True), (result.testsRun, result.wasSuccessful()))
+        self.assertFalse(_scanner_test_hung)
+
+    def test_the_whole_test_gets_no_less_time_than_a_scan_in_it(self):
+        # #3694: 15 seconds for the whole test ended the growth tests on a slow computer
+        # with coverage, before they could compare the two sizes.
+        class Growth(_ScannerTestCase):
+            def runTest(self):
+                assert_linear_time(self, lambda text: _call_with_deadline(text.split, "scan", HANG_SECONDS),
+                                   "word ".__mul__, 10)
+
+        limits = {}
+
+        def note(call, label, timeout=5.0):
+            limits[label] = timeout
+            return call()
+
+        case = Growth()
+        with patch(__name__ + "._call_with_deadline", side_effect=note):
+            case.debug()
+        self.assertEqual({case.id(), "scan"}, set(limits))
+        self.assertGreaterEqual(limits[case.id()], limits["scan"])
+
     def test_a_longer_scan_deadline_cannot_postpone_the_outer_alarm(self):
         release = threading.Event()
         try:

@@ -17,7 +17,7 @@ def save_pcm(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(path), 'wb') as handle:
         handle.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
-        handle.writeframes(struct.pack('<h', value) * 400)
+        handle.writeframes(struct.pack('<h', value) * 800)
 
 
 def get_pcm(path):
@@ -155,6 +155,65 @@ class DriftVoiceStateTests(unittest.TestCase):
             self.assertFalse(row['flagged'])
             self.assertEqual('self', row['reference'])
             self.assertIn('not measured', row['error'])
+
+    def test_first_readable_reference_belongs_to_the_same_timeline_state(self):
+        from unittest.mock import patch
+
+        for kind in ('design', 'custom'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                rows = self.rows(root, 6)
+                config = {'Hero': {'type': kind, 'description': 'Young', 'voice': 'Ryan',
+                                   'versions': {'adult': {'voice': 'Vivian', 'description': 'Adult'}},
+                                   'version_timeline': [{'from_index': 1, 'version_id': 'adult'}]}}
+                (root / 'line-1.wav').write_bytes(b'broken')
+                (root / 'line-2.wav').unlink()
+                with patch.object(voice_drift, 'DRIFT_BATCH_SIZE', 2), \
+                     patch.object(voice_drift, '_decode_to_wav', wraps=voice_drift._decode_to_wav) as decode:
+                    report, pairs = self.run_check(root, config, rows, [1, 2, 3, 4, 5])
+                self.assertEqual(1, sum(Path(call.args[0]).name == 'line-1.wav' for call in decode.call_args_list))
+                self.assertEqual(3, sum(Path(call.args[0]).name == 'line-3.wav' for call in decode.call_args_list))
+                self.assertEqual([(104, 103), (105, 103)], pairs)
+                broken, missing, reference, *scored = report['results']
+                self.assertIn('decode failed', broken['error'])
+                self.assertIn('missing', missing['error'])
+                self.assertEqual('self', reference['reference'])
+                self.assertIn('not measured', reference['error'])
+                self.assertEqual([('chunk:u3', .8)] * 2, [(r['reference'], r['score']) for r in scored])
+                selected, pairs = self.run_check(root, config, rows, [5])
+                self.assertEqual([(105, 103)], pairs)
+                self.assertEqual('chunk:u3', selected['results'][0]['reference'])
+
+    def test_fallback_cannot_borrow_an_identical_uid_from_another_voice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = self.rows(root, 4)
+            rows[0].update(speaker='Other', uid='u2')
+            (root / 'line-1.wav').write_bytes(b'broken')
+            for uid in ('u2', ['bad']):
+                rows[2]['uid'] = uid
+                report, pairs = self.run_check(root, {'Hero': {'type': 'design'}}, rows, [3])
+                self.assertEqual([], pairs)
+                self.assertEqual('reference audio missing', report['results'][0]['error'])
+
+    def test_no_readable_reference_never_scores_a_damaged_clip_against_itself(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = self.rows(root)
+            for row in rows:
+                (root / row['audio_path']).write_bytes(b'broken')
+            report, pairs = self.run_check(root, {'Hero': {'type': 'design'}}, rows)
+            self.assertEqual([], pairs)
+            for row in report['results']:
+                self.assertIn('decode failed', row['error'])
+                self.assertIsNone(row['score'])
+                self.assertFalse(row['flagged'])
+                self.assertNotEqual('self', row['reference'])
+            for row in rows:
+                (root / row['audio_path']).unlink()
+            report, pairs = self.run_check(root, {'Hero': {'type': 'design'}}, rows)
+            self.assertEqual([], pairs)
+            self.assertEqual(['reference audio missing'] * 3, [row['error'] for row in report['results']])
 
     def test_late_compatible_reference_change_still_refuses_publication(self):
         with tempfile.TemporaryDirectory() as tmp:

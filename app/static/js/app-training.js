@@ -289,8 +289,8 @@
                         const line = status.logs[i];
                         const epochMatch = line.match(/\[EPOCH\]\s*(\d+)\/(\d+)\s+avg_loss=([\d.]+)/);
                         if (epochMatch) {
-                            const epoch = parseInt(epochMatch[1]);
-                            const maxEpoch = parseInt(epochMatch[2]);
+                            const epoch = parseInt(epochMatch[1], 10);
+                            const maxEpoch = parseInt(epochMatch[2], 10);
                             const loss = epochMatch[3];
                             const pct = Math.round((epoch / maxEpoch) * 100);
                             epochDisplay.innerText = `${epoch}/${maxEpoch}`;
@@ -302,8 +302,8 @@
                         }
                         const trainMatch = line.match(/\[TRAIN\]\s*epoch=(\d+)\/(\d+)\s+step=\d+\/\d+\s+loss=([\d.]+)/);
                         if (trainMatch) {
-                            const epoch = parseInt(trainMatch[1]);
-                            const maxEpoch = parseInt(trainMatch[2]);
+                            const epoch = parseInt(trainMatch[1], 10);
+                            const maxEpoch = parseInt(trainMatch[2], 10);
                             const loss = trainMatch[3];
                             const pct = Math.round(((epoch - 1) / maxEpoch) * 100);
                             epochDisplay.innerText = `${epoch}/${maxEpoch}`;

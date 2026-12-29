@@ -168,6 +168,28 @@ class OutlierRouteTests(unittest.TestCase):
         self.assertEqual([], background.tasks)
         self.assertEqual({}, core._task_claims)
 
+    def test_alias_cycle_is_unavailable_beside_eight_measured_takes(self):
+        voices = {'Loop': {'alias_of': 'Other'}, 'Other': {'alias_of': 'Loop'}}
+        (self.root / 'voice_config.json').write_text(json.dumps(voices))
+        rows = self.manager.load_chunks()
+        rows.insert(3, dict(rows[0], uid='cycle', speaker='Loop', audio_path='cycle.wav'))
+        (self.root / 'cycle.wav').write_bytes(b'synthetic')
+        self.manager.save_chunks(rows)
+        background = self.start(token=get_book_operation_token(self.root))
+        with patch('chunk_outliers.decode_take_acoustics', side_effect=self.decode) as decode:
+            asyncio.run(background())
+        state = self.state['outlier_check']
+        self.assertEqual('done', state['status'], state)
+        self.assertEqual({'done': 9, 'total': 9}, state['progress'])
+        self.assertEqual(8, decode.call_count)
+        self.assertEqual(['measured'] * 3 + ['unavailable'] + ['measured'] * 5,
+                         [row['outlier']['status'] for row in self.facts()])
+        saved = self.manager.load_chunks()[3]['outlier']
+        self.assertEqual(('cycle', 3, False), (saved['uid'], saved['index'], saved['flagged']))
+        self.assertIn('voice', saved['error'].lower())
+        self.assertNotIn(str(self.root), saved['error'])
+        self.assertEqual({}, core._task_claims)
+
     def test_stale_snapshot_fails_without_partial_publication(self):
         background = self.start()
         (self.root / "voice_config.json").write_text(json.dumps({"A": {"type": "custom"}}))

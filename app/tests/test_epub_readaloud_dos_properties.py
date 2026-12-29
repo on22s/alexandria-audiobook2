@@ -31,6 +31,67 @@ _ENTITY_VALUE = st.from_regex(r"[A-Za-z0-9 ]{1,32}", fullmatch=True)
 
 class EpubReadaloudSecurityProperties(unittest.TestCase):
     @given(
+        letter=st.sampled_from(["A", "П", "é", "界", "🎶"]),
+        name=st.sampled_from(["a", "й", "例"]),
+        count=st.integers(min_value=160, max_value=220),
+    )
+    @example(letter="П", name="a", count=166)
+    @example(letter="A", name="a", count=166)
+    def test_xhtml_entity_growth_counts_each_utf8_byte_once(self, letter, name, count):
+        """A long chapter may grow by twice its byte size, regardless of script."""
+        ref = f"&{name};"
+        value_size = len(ref.encode()) + 500
+        copies, tail = divmod(value_size, len(letter.encode()))
+        value = letter * copies + "a" * tail
+        head = (
+            f'<!DOCTYPE html [<!ENTITY {name} "{value}">]>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><body><!--'
+        ).encode()
+        body = ("--><p>" + " ".join([ref] * count) + "</p></body></html>").encode()
+        # Put the padding first so Expat sees the source before the growth.
+        size = 500 * count // 2
+        padding = b"x" * (size - len(head) - len(body))
+        page = head + padding + body
+        self.assertEqual(size, len(page))
+        _, _, full = er.get_xhtml_segments(_make_epub(chapter_bytes=page), "OEBPS/ch1.xhtml")
+        self.assertEqual([ref] * count, full.split())
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er.get_xhtml_segments(_make_epub(chapter_bytes=head + padding[1:] + body), "OEBPS/ch1.xhtml")
+
+    @given(
+        letter=st.sampled_from(["A", "П", "é", "界", "🎶"]),
+        tag=st.sampled_from(["path", "фигура", "界界"]),
+        codec=st.sampled_from(["utf-8", "utf-16-le", "utf-16-be"]),
+        shift=st.integers(min_value=0, max_value=80),
+        count=st.integers(min_value=1200, max_value=1500),
+    )
+    @example(letter="П", tag="path", codec="utf-8", shift=0, count=1400)
+    @example(letter="界", tag="path", codec="utf-8", shift=0, count=1400)
+    @example(letter="🎶", tag="path", codec="utf-8", shift=0, count=1400)
+    @example(letter="П", tag="path", codec="utf-16-le", shift=0, count=1400)
+    @example(letter="П", tag="path", codec="utf-16-be", shift=2, count=1400)
+    @example(letter="🎶", tag="界界", codec="utf-8", shift=27, count=1400)
+    def test_svg_entity_growth_counts_each_utf8_byte_once_across_chunk_boundary(
+        self, letter, tag, codec, shift, count
+    ):
+        """A harmless SVG passes in any script, wherever its first read ends."""
+        ref = "&st0;"
+        value_size = 80
+        copies, tail = divmod(value_size, len(letter.encode()))
+        value = letter * copies + "a" * tail
+        paths = "".join(
+            f'<{tag} style="{ref}" d="M1{i:04d},2c3.2,1.1,4.5,6.6,1.2,9.9z"/>'
+            for i in range(count)
+        )
+        svg = (
+            f'<?xml version="1.0" encoding="{codec[:6].rstrip("-")}"?>'
+            f'<!DOCTYPE svg [<!ENTITY st0 "{value}">]>'
+            f'<!--{" " * shift}--><svg xmlns="http://www.w3.org/2000/svg">{paths}</svg>'
+        ).encode(codec)
+        self.assertGreater(len(svg), er.EPUB_XML_DECL_MAX_BYTES + 3)
+        self.assertFalse(er._svg_has_text(io.BytesIO(svg), resource="OEBPS/nonascii.svg"))
+
+    @given(
         name=_ENTITY_NAME,
         value=_ENTITY_VALUE,
         media_type=st.sampled_from(["application/xhtml+xml", "text/html"]),
@@ -168,6 +229,64 @@ class EpubReadaloudSecurityProperties(unittest.TestCase):
         with patch_family((norn_epub_xml_safety, norn_readaloud_markup), "_tighten_expat_amplification"), \
                 self.assertRaises(er.UnsafeXmlEntityError):
             er._svg_has_text(_ShortReads(svg.encode("ascii")))
+
+    @given(
+        source=st.sampled_from([
+            ("utf-8", "a"), ("utf-8", "é"), ("utf-8", "界"), ("utf-8", "🎶"), ("utf-8-sig", "a"),
+            ("utf-16-le", "a"), ("utf-16-le", "界"), ("utf-16-be", "界"), ("utf-16-be", "🎶"),
+            ("iso-8859-1", "é"), ("iso-8859-1", "\xa0"), ("windows-1252", "€"), ("koi8-r", "П"),
+        ]),
+        count=st.integers(min_value=0, max_value=450),
+    )
+    @example(source=("windows-1252", "€"), count=400)
+    @example(source=("iso-8859-1", "\xa0"), count=400)
+    @example(source=("utf-16-le", "界"), count=400)
+    @example(source=("utf-8-sig", "a"), count=0)
+    def test_svg_burst_limit_counts_source_bytes_in_every_codec(self, source, count):
+        """References may outgrow twice their nonblank source bytes by 64 KiB, and by no more."""
+        codec, letter = source
+        text_codec = codec.removesuffix("-sig")
+        step = "&x;" + letter * count
+        excess = 300
+        add = 2 * len(step.encode(text_codec)) + excess
+        allowed = 1 + (64 * 1024 - add) // excess
+        head = (
+            f'<?xml version="1.0" encoding="{"utf-16" if "16" in codec else codec}"?>'
+            f'<!DOCTYPE svg [<!ENTITY x "{"A" * (add + len("&x;"))}">]>'
+            f'<!--{"a" * 100_000}--><svg><g a="'
+        )
+        within, over = (
+            io.BytesIO((head + (step + " \t\r\n") * refs + '"/></svg>').encode(text_codec))
+            for refs in (allowed, allowed + 1)
+        )
+        self.assertFalse(er._svg_has_text(within))
+        with self.assertRaisesRegex(er.UnsafeXmlEntityError, "expansion exceeds"):
+            er._svg_has_text(over)
+
+    @given(
+        first_read=st.integers(min_value=1, max_value=400),
+        read_size=st.integers(min_value=1, max_value=400),
+        codec=st.sampled_from(["utf-8", "utf-16"]),
+    )
+    @example(first_read=7, read_size=1, codec="utf-8")
+    @example(first_read=7, read_size=400, codec="utf-8")
+    @example(first_read=16, read_size=1, codec="utf-16")
+    def test_svg_attlist_default_never_expands_an_entity_for_any_split_into_reads(
+        self, first_read, read_size, codec
+    ):
+        """A default is refused only if an entity in it can grow, however the bytes arrive."""
+        class _ShortReads(io.BytesIO):
+            def read(self, size=-1):
+                return super().read(min(size, read_size if self.tell() else first_read))
+
+        # Only the last default differs. A comment, an instruction and a parameter
+        # entity expand nothing, and neither z nor the standard lt can grow a page.
+        svg = """<!----><!DOCTYPE svg [<!ENTITY x "AAAAAAAA"><!ENTITY z "q"><!ENTITY lt "&#38;#60;">
+            <!-- ' " ] <!ATTLIST g a CDATA "&x;"> --><?n ' " ] <!ATTLIST g a CDATA "&x;"> ?>
+            <!ATTLIST g b CDATA 'z' a CDATA "%s"><!ENTITY %% p "&x;">]><svg/>"""
+        self.assertFalse(er._svg_has_text(_ShortReads((svg % "&z;&lt;").encode(codec))))
+        with self.assertRaisesRegex(er.UnsafeXmlEntityError, "ATTLIST"):
+            er._svg_has_text(_ShortReads((svg % "&x;").encode(codec)))
 
     @given(
         payload_len=st.integers(min_value=64, max_value=4096),

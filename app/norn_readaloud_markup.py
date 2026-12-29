@@ -13,6 +13,7 @@ from pathlib import PurePosixPath
 from norn_epub_xml_safety import (
     UnsafeXmlEntityError,
     XHTML_NS,
+    _DtdAttlistRefScanner,
     _EXPAT_AMPLIFICATION_ERROR,
     _EXTRA_CORRUPT_ZIP_ERRORS,
     _MAX_XML_ATTRIBUTE_DECLARATIONS,
@@ -20,11 +21,13 @@ from norn_epub_xml_safety import (
     _UTF16_32_CODECS,
     _XML_ATTLIST_FREE_NAME_BYTES,
     _XML_GENERAL_ENTITY_REF_RE,
+    _XML_GROWTH_PER_BYTE,
     _check_xml_entity_decl,
     _exceeds_expansion_ratio,
     _get_attribute_limit,
     _get_retained_archive_limit,
     _get_retained_svg_limit,
+    _get_xml_growth_limit,
     _read_member_chunk,
     _tighten_expat_amplification,
     _validate_max_ratio,
@@ -264,6 +267,9 @@ def _clone_atom(source, emitted_ids):
     return clone
 
 
+_XML_WHITESPACE_TABLE = str.maketrans("", "", " \t\r\n")
+
+
 def _svg_has_text(stream, cancel_check=None, resource=None, *,
                   max_bytes=None, compress_size=None, member=None):
     """Streaming SVG text probe with a bounded no-tree Expat parser.
@@ -307,7 +313,7 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
         raise ValueError(f"SVG document has an excessive expansion ratio{label}.")
     if chunk:
         # Validate DTD entities before the markup refusal below can parse a damaged prefix.
-        _validate_raw_xml_entities(chunk, resource)
+        _validate_raw_xml_entities(chunk, resource, partial=total_read == first_limit)
         # ``partial``: this is a bounded slice, so a BOM-less UTF-16 document
         # cut mid code unit is not truncated input (review 6 NIT-2).
         refusal = get_epub_markup_refusal(chunk, resource, partial=True)
@@ -341,6 +347,12 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
     except LookupError:
         scan_codec = 'utf-8'
         scan_decoder = codecs.getincrementaldecoder('utf-8')('replace')
+    # Expat reads any codec but UTF-8 and UTF-16 as one byte for each character.
+    # Encoding with that codec would not measure it: utf-8-sig adds a BOM each time.
+    source_codec = scan_codec.removesuffix('-sig') if scan_codec.startswith('utf-') else 'latin-1'
+    dtd_bracket_width = 2 if scan_codec in ('utf-16-le', 'utf-16-be') else 1
+    dtd_scanner = None
+    dtd_decoder = None
 
     found = False
     text_depth = 0
@@ -349,6 +361,8 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
     seen_attlist_attrs = set()
     attlist_defaults = {}
     entity_growth = 0
+    burst_growth = 0
+    default_growth = 0
     attlist_total_growth = 0
     attlist_decls = attributes = emitted_chars = 0
     entity_tail = ""
@@ -357,33 +371,63 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
     max_entity_token = 0
     chunk_start_offset = 0
 
-    def _scan_entity_growth(raw_slice):
-        nonlocal entity_growth, entity_tail, current_chunk_text, current_window_tail
-        if not raw_slice:
-            current_chunk_text = ""
-            current_window_tail = entity_tail
-            return
-        piece = scan_decoder.decode(raw_slice, False)
-        current_chunk_text = piece
-        window = entity_tail + piece
-        current_window_tail = window
+    def check_growth():
+        if (entity_growth > growth_limit
+                or burst_growth + default_growth > _MAX_XML_ENTITY_EXPANSION_BYTES):
+            raise UnsafeXmlEntityError(f"XML entity expansion exceeds the safety limit{label}.")
+
+    def consume_source(text):
+        # Limit concentrated expansion even after a large prefix. Only
+        # nonblank source bytes between references reduce the running excess.
+        nonlocal burst_growth
+        if burst_growth:
+            size = len(text.translate(_XML_WHITESPACE_TABLE).encode(source_codec, "replace"))
+            burst_growth = max(0, burst_growth - _XML_GROWTH_PER_BYTE * size)
+
+    def _scan_entity_growth():
+        nonlocal entity_growth, entity_tail, burst_growth
         if not any(entities.values()):
             return
+        window = current_window_tail
+        start = len(window) - len(current_chunk_text)
+        cursor = start
         str_entities = entity_state["str_entities"]
         for match in _XML_GENERAL_ENTITY_REF_RE.finditer(window):
-            if match.end() <= len(entity_tail):
+            if match.end() <= start:
                 continue
             add = str_entities.get(match.group(1), 0)
             if add:
+                consume_source(window[cursor:match.end()])
+                cursor = match.end()
                 entity_growth += add
-                if entity_growth > _MAX_XML_ENTITY_EXPANSION_BYTES:
-                    raise UnsafeXmlEntityError(
-                        f"XML entity expansion exceeds the safety limit{label}.")
+                burst_growth += add
+                check_growth()
+        consume_source(window[cursor:])
         entity_tail = window[-max_entity_token:] if max_entity_token else ""
+
+    def start_doctype(_name, _system_id, _public_id, has_internal_subset):
+        nonlocal dtd_scanner, dtd_decoder
+        if not has_internal_subset:
+            return
+        rel = guard.parser.CurrentByteIndex - chunk_start_offset
+        after_bracket = max(0, rel + dtd_bracket_width)
+        dtd_scanner = _DtdAttlistRefScanner()
+        dtd_decoder = codecs.getincrementaldecoder(scan_codec)('replace')
+        dtd_scanner.feed(dtd_decoder.decode(chunk[after_bracket:], False))
+
+    def end_doctype():
+        # The declarations below preflight references as soon as each name
+        # becomes known. Now scan this read once in source order, before the
+        # first element, including any reference split across two reads.
+        nonlocal entity_growth, burst_growth, dtd_scanner, dtd_decoder
+        dtd_scanner = None
+        dtd_decoder = None
+        entity_growth, burst_growth = previous_growth
+        _scan_entity_growth()
 
     def check_element(name, attrs):
         # The guard has each DTD default too, so stop its growth there.
-        nonlocal entity_growth, attlist_total_growth, attributes
+        nonlocal entity_growth, default_growth, attlist_total_growth, attributes
         attributes += len(attrs) // 2
         if attributes > _get_attribute_limit(total_read):
             raise UnsafeXmlEntityError(
@@ -393,9 +437,8 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
             attlist_total_growth += add
             if any(entities.values()) or add >= _XML_ATTLIST_LITERAL_MIN_BYTES:
                 entity_growth += add
-                if entity_growth > _MAX_XML_ENTITY_EXPANSION_BYTES:
-                    raise UnsafeXmlEntityError(
-                        f"XML entity expansion exceeds the safety limit{label}.")
+                default_growth += add
+                check_growth()
             if attlist_total_growth > max(_MAX_XML_ENTITY_EXPANSION_BYTES, total_read * 2):
                 raise UnsafeXmlEntityError(
                     f"XML ATTLIST default expansion exceeds the safety limit{label}.")
@@ -436,13 +479,14 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
             return
         max_entity_token = max(max_entity_token, len(name) + 2)
         add = entity_state["str_entities"].get(name, 0)
+        if dtd_scanner is not None and add > 0 and name in dtd_scanner.refs:
+            raise UnsafeXmlEntityError(
+                f"XML ATTLIST default entity expansion is disallowed{label}.")
         if is_new and add > 0:
             refs = current_chunk_text.count(f"&{name};")
             if refs:
                 entity_growth += refs * add
-                if entity_growth > _MAX_XML_ENTITY_EXPANSION_BYTES:
-                    raise UnsafeXmlEntityError(
-                        f"XML entity expansion exceeds the safety limit{label}.")
+                check_growth()
             entity_tail = current_window_tail[-max_entity_token:] if max_entity_token else ""
 
     def attlist_decl(elname, attname, _typ, default, _required):
@@ -475,7 +519,9 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
         # after its declaration, and the references in between would go uncounted.
         if hasattr(reader, "SetReparseDeferralEnabled"):
             reader.SetReparseDeferralEnabled(False)
+    guard.parser.StartDoctypeDeclHandler = start_doctype
     guard.parser.EntityDeclHandler = entity_decl
+    guard.parser.EndDoctypeDeclHandler = end_doctype
     guard.parser.AttlistDeclHandler = attlist_decl
     parser.StartElementHandler = start_element
     parser.EndElementHandler = end_element
@@ -491,7 +537,20 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
             if not chunk:
                 break
             scan_slice = chunk[scan_skip:] if chunk_start_offset == 0 and scan_skip else chunk
-            _scan_entity_growth(scan_slice)
+            growth_limit = _get_xml_growth_limit(total_read)
+            current_chunk_text = scan_decoder.decode(scan_slice, False)
+            current_window_tail = entity_tail + current_chunk_text
+            previous_growth = entity_growth, burst_growth
+            _scan_entity_growth()
+            if dtd_scanner is not None and dtd_decoder is not None and not dtd_scanner.done:
+                # Expat has passed the earlier reads, and a reference expands only
+                # after its declaration, so the names found there are settled.
+                dtd_scanner.refs.clear()
+                dtd_scanner.feed(dtd_decoder.decode(chunk, False))
+                if any(add > 0 and name in dtd_scanner.refs
+                       for name, add in entity_state["str_entities"].items()):
+                    raise UnsafeXmlEntityError(
+                        f"XML ATTLIST default entity expansion is disallowed{label}.")
             guard.feed(chunk)
             parser.Parse(chunk, False)
             chunk_start_offset += len(chunk)
@@ -525,6 +584,8 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
             raise refusal from error
         raise
     finally:
+        guard.parser.StartDoctypeDeclHandler = None
+        guard.parser.EndDoctypeDeclHandler = None
         guard.close()
         # A raised error that a local still names keeps this frame, and its parsers, alive.
         parse_error = refusal = None

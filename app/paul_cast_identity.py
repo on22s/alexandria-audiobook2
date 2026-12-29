@@ -425,13 +425,54 @@ def _get_repeated_alias_leads(rows, prior, text, contested, retry_disputes):
     return result
 
 
-def _get_reply_rows(reply, cast, people, near_names, text):
+def _get_restated_labels(rows, prior, text, contested, retry_disputes):
+    """Map a description's key to (another label that leads a row, all labels of the person), if the reply only says again whose
+    description it is (#4422).
+
+    CLARA HART has the aliases HART and THE GUARD. Then HART [THE GUARD] next to THE GUARD [HART] is what the prompt showed, and
+    not two people. It adds no name to her and takes none away. One of the two rows must name the other. THE GUARD [] can be a
+    second guard, and in CLARA HART [HART] next to THE GUARD [HART] two people can have one family name.
+    """
+    keys = [[*dict.fromkeys(map(get_speaker_identity_key, (row["name"], *row["aliases"])))] for row in rows]
+    labels = {get_speaker_identity_key(label): label for row in rows for label in (row["name"], *row["aliases"])}
+    kind = {key: "closed" if is_group_mention(label) else _get_label_kind(label, text) for key, label in labels.items()}
+    heads = {own[0]: None for own in keys}
+    result, tied = {}, {}
+    for key in heads:
+        owner, aliases, spellings = prior.get(key, (None, (), ()))
+        if not aliases or kind[key] == "name":
+            continue
+        if any(_is_closed_cast_label(label) or is_group_mention(label) for label in ([spellings] if isinstance(spellings, str) else spellings)):
+            continue
+        ours, mine = aliases | {owner}, [own for own in keys if own[0] == key]
+        said = set().union(*mine)
+        # THE GUARD [HART, THE COOK] can add a description that nobody has, but THE GUARD [THE COOK] can be a second guard.
+        # A new name is for _get_reply_rows to judge.
+        if any(ours.isdisjoint(own[1:]) for own in mine) or any(kind[other] != "words" for other in said - ours):
+            continue
+        # TOBY [THE GUARD] and HART [TOBY] are claims of their own, and HART can be in dispute.
+        ties = said | {own[0] for own in keys if key in own}
+        if any(not ties.isdisjoint(own) and (own[0] not in ours or not prior.keys().isdisjoint({*own} - ours)) for own in keys):
+            continue
+        leads = [own[0] for own in keys if len(own) > 1 and own[0] in ties - {key}]
+        if leads and (ties - {key}).isdisjoint({*contested, *retry_disputes}):
+            # A name says more than a description: HART, not THE TALL MAN.
+            lead = min(leads, key=lambda other: (kind[other] != "name", other not in said))
+            result[key], tied[key] = (labels[lead], ours), ties
+    # THE GUARD [THE TALL MAN] says whose guard it is only if the row of THE TALL MAN says it too.
+    while loose := [key for key in result if any(kind[other] != "name" and other not in result for other in tied[key] & heads.keys())]:
+        for key in loose:
+            del result[key]
+    return result
+
+
+def _get_reply_rows(reply, cast, people, near_names, text, restated=()):
     """(rows for the merge, rows for _get_people, dropped aliases) of one reply in a build in parts.
 
     Only names go through the merge. So THE GUARD [TOBY, MR. HART] merges as TOBY [MR. HART], and the guard waits for
     _get_people. A row for A MAN IN THE CROWD merges as it is: get_cast_with_held_aliases adds its aliases at the end.
     A row for _get_people is a list of keys with the key of the row's name first. ``near_names`` has the names of the
-    people whom each description can be about, from _get_people.
+    people whom each description can be about, from _get_people. ``restated`` has the descriptions from _get_restated_labels.
     """
     named, described, dropped = [], [], []
     names = {get_speaker_identity_key(item["name"]) for item in cast}
@@ -455,6 +496,11 @@ def _get_reply_rows(reply, cast, people, near_names, text):
         described.append([key for key in own if kind[key] != "held" and is_cast_alias_allowed(own[key], "CHARACTER")])
         closed = [own[key] for key in own if kind[key] in ("closed", "held")]
         leads = [key for key in own if kind[key] == "name"]
+        if first in restated:       # All its names are one person's. HART and CLARA HART from two rows would split that person.
+            its = [label for label in (*own.values(), restated[first][0]) if _get_label_kind(label, text) == "name"]
+            cast_name = get_cast_name(known[first])
+            named.extend({**row, "name": item["name"], "aliases": its} for item in cast if its and get_speaker_identity_key(item["name"]) == cast_name)
+            continue
         if kind[first] in ("name", "closed"):
             its = [key for key in own if kind[key] in ("name", "closed", "held")]
             # ORTEGA [PABLO ORTEGA] after or next to ORTEGA [LUCÍA ORTEGA]: the family name leads the row, but Pablo is not Lucía.
@@ -554,7 +600,7 @@ def _get_cast_for_merge(cast, named, rows, answers, labels, text, *, repeated_le
     return [item for item, _ in kept]
 
 
-def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None):
+def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, restated=None):
     """(people, doubts, names) of a build in parts: whose label is each description and title (#3796, #3799, #3827, #3850)?
 
     ``cast`` has the people that names tell apart, as the merge left them. ``people`` has the same rows plus the other
@@ -563,23 +609,50 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None):
     ``answers`` has (keys, keys, answer) for each question so far, ``labels`` the label of each key.
     ``doubts`` has (label, labels of one person, labels of the other) for each question that is still open.
     ``names`` has the names of the people whom each description can be about.
+    ``restated`` has the labels of the person for each (reply, description) from _get_restated_labels. That reply doesn't set
+    the description apart from them.
     """
     # Keep both original leads for later questions and drop reports. Only this reply says they agree.
-    repeated_leads = repeated_leads or {}
+    repeated_leads, restated = repeated_leads or {}, restated or {}
     kind = {key: _get_label_kind(label, text) for key, label in labels.items()}
     order = {key: number for number, key in enumerate(labels)}
     people = [{get_speaker_identity_key(label) for label in (item["name"], *item["aliases"])} for item in cast]
     home = {key: number for number, keys in enumerate(people) for key in keys}
     owners = {key: set() for key in labels if key not in home and kind[key] not in ("name", "closed")}
     # A later window can introduce a second Hart. Then the original rows no longer tell us which Hart was the guard, or was not.
-    agreed, unclear = {}, {}
+    agreed, unclear, strangers, tied, starts, nameless = {}, {}, {}, {}, {}, set()
+    heads = {(reply, row[0]) for reply, row in rows}
+    for number, (reply, row) in enumerate(rows if restated else ()):
+        starts.setdefault(reply, number)
+        # Rows that share a restated description are about one person. Another pair in the same reply can be about somebody else.
+        its = {*row}.union(*(tied.get((reply, key), ()) for key in row))
+        tied.update({(reply, key): its for key in its if (reply, key) in restated})
     for reply, row in rows if repeated_leads else ():
         alias = repeated_leads.get((reply, row[0]))
-        if alias in home:
+        if ours := restated.get((reply, row[0])):       # The cast says whose description it is, so there is no doubt about which Hart.
+            # HART can have a row of his own since then. The description stays with the one whom its rows here name, and no earlier row
+            # makes it the other one's. Rows that name both decide nothing, and neither do rows that name nobody.
+            hers = [key for key in labels if key in ours and key in home]
+            said = [key for key in hers if key in tied[reply, row[0]]]
+            can_be = said or hers
+            if len({home[key] for key in can_be}) == 1:
+                person = home[can_be[0]]
+                strangers.update({(key, home[other]): starts[reply] for key in row for other in hers if home[other] != person})
+                # One name for all her rows of this reply: two would look like two people.
+                agreed[reply, row[0]] = next((key for key in hers if home[key] == person and (reply, key) in heads), can_be[0])
+            elif not said and any((reply, key) in heads for key in hers):
+                nameless.add((reply, row[0]))
+        elif alias in home:
             is_shared = _is_shared_short_name(alias, people[home[alias]], row[1:], labels, text)
             (unclear if is_shared else agreed)[reply, row[0]] = alias
         elif alias:
             unclear[reply, row[0]] = alias
+    # HART [] next to a pair without a name can say that he is not THE GUARD. So that pair counts as two rows, like before the cast had it,
+    # unless another reply says whose descriptions they are.
+    sure = {key for _, key in agreed}
+    nameless = {at for at in nameless if sure.isdisjoint(tied[at])}
+    restated = {at: ours for at, ours in restated.items() if at not in nameless}
+    repeated_leads = {at: alias for at, alias in repeated_leads.items() if at not in nameless}
     # Only the link to the alias goes. THE GUARD [HART, MABEL] still says that the guard is Mabel.
     rows = [(reply, [key for key in row if key != unclear.get((reply, row[0])) and unclear.get((reply, key)) != row[0]])
             for reply, row in rows] if unclear else rows
@@ -592,12 +665,13 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None):
 
     def is_apart(one, other):
         """True if an answer or a reply with a row for each label says that the two labels are two people."""
-        return one != other and (not led.get(one, {}).keys().isdisjoint(led.get(other, ())) or has_answer({one}, {other}, "two people"))
+        return one != other and (any(other not in restated.get((reply, one), ()) for reply in led.get(one, {}).keys() & led.get(other, {}).keys())
+                                 or has_answer({one}, {other}, "two people"))
 
     def fits(key, number):
         """True if nothing tells the label and the person apart. THE GUARD [TOBY] next to MILES [] says only that Toby is not Miles."""
         return not any(key != other and (has_answer({key}, {other}, "two people") or any(
-            reply in led.get(other, ()) and repeated_leads.get((reply, key)) != other
+            reply in led.get(other, ()) and repeated_leads.get((reply, key)) != other and other not in restated.get((reply, key), ())
             and any(named[row] <= {number} for row in its_rows)
             for reply, its_rows in led.get(key, {}).items())) for other in people[number])
 
@@ -617,9 +691,10 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None):
     named = list(about)
     others = {key: set() for key in owners}         # the people whom a row can be about too, if that is not clear
     independent = {key: set() for _, key in repeated_leads}
-    for (reply, row), found in zip(rows, about, strict=True):
+    for number, ((reply, row), found) in enumerate(zip(rows, about, strict=True)):
         for key in owners.keys() & {*row}:
-            others[key] |= {home[other] for other in row if other in home and fits(key, home[other])} - found
+            others[key] |= {home[other] for other in row if other in home and fits(key, home[other])
+                            and number >= strangers.get((key, home[other]), 0)} - found
             matches = {number for number in found if fits(key, number)}
             owners[key] |= matches
             if key in independent and (reply, key) not in repeated_leads:

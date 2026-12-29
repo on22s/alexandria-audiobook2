@@ -25,7 +25,6 @@ result is trusted.
 """
 import argparse
 import collections
-import json
 import os
 import re
 from source_repair_paths import validate_repair_paths, save_source_repair_result

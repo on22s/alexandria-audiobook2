@@ -83,6 +83,63 @@ class LocalAggregationTests(unittest.TestCase):
                 self.local.run_local_unit_tests(APP.parent, workers=2)
         start.assert_not_called()
 
+    def patch_installed(self, versions):
+        def get_version(name):
+            if name not in versions:
+                raise self.local.metadata.PackageNotFoundError(name)
+            return versions[name]
+        return patch.object(self.local.metadata, 'version', side_effect=get_version)
+
+    def get_refusal(self, installed, has_pip):
+        """-> the message of a run on a Python with these packages, with or without pip."""
+        with self.patch_installed(installed), \
+             patch('importlib.util.find_spec', side_effect=lambda name: name == 'pip' and has_pip or None), \
+             patch.object(self.local, 'start_owned_subprocess') as start, \
+             self.assertRaises(RuntimeError) as caught:
+            self.local.run_local_unit_tests(APP.parent, workers=2)
+        start.assert_not_called()
+        return str(caught.exception)
+
+    def test_the_install_commands_fit_an_environment_with_and_without_pip(self):
+        # #3750: `uv venv` leaves pip out, and `python -m pip` then fails.
+        python = sys.executable
+        tests, gradio = (Path(self.local.__file__).with_name(name)
+                         for name in ('requirements-test.txt', 'requirements-test-gradio.txt'))
+        for has_pip, expected in (
+                (True, [f'"{python}" -m pip install -r "{tests}"',
+                        f'"{python}" -m pip install --no-deps -r "{gradio}"']),
+                (False, [f'uv pip install -r "{tests}" --python "{python}"',
+                         f'uv pip install --no-deps -r "{gradio}" --python "{python}"'])):
+            with self.subTest(has_pip=has_pip):
+                message, *commands = self.get_refusal({}, has_pip).splitlines()
+                self.assertRegex(message, '^Unit test dependencies unavailable: EbookLib==.*Install with:$')
+                self.assertEqual(expected, [command.strip() for command in commands])
+
+    def test_the_old_openjtalk_is_refused_and_removed_first(self):
+        # #3750: both packages write to one folder. Removing only the old one later deletes
+        # files of the new one, and its version still looks right.
+        old, new = {'pyopenjtalk': '0.4.1'}, {'pyopenjtalk-plus': '0.4.1.post11'}
+        conflict = 'pyopenjtalk (installed: 0.4.1) shares a folder with pyopenjtalk-plus'
+        for has_pip, remove in (
+                (True, f'"{sys.executable}" -m pip uninstall -y pyopenjtalk pyopenjtalk-plus'),
+                (False, f'uv pip uninstall pyopenjtalk pyopenjtalk-plus --python "{sys.executable}"')):
+            for installed in ({**old, **new}, old):
+                with self.subTest(has_pip=has_pip, installed=installed):
+                    message, *commands = self.get_refusal(installed, has_pip).splitlines()
+                    self.assertIn(conflict, message)
+                    self.assertEqual(remove, commands[0].strip())
+                    self.assertEqual(['requirements-test.txt', 'requirements-test-gradio.txt'],
+                                     [Path(command.split('-r "')[1].split('"')[0]).name for command in commands[1:]])
+        # Nothing is missing here, and the run must not start all the same. The conflict is
+        # named once, not once for each package that the files ask for.
+        others = {'aaa': '1', 'zzz': '1'}
+        for installed, expected in (({**old, **new}, [conflict]), (new, [])):
+            with self.subTest(installed=installed), \
+                 patch.object(Path, 'read_text',
+                              side_effect=['aaa==1\npyopenjtalk-plus==0.4.1.post11\nzzz==1\n', '']), \
+                 self.patch_installed({**installed, **others}):
+                self.assertEqual(expected, self.local.get_unit_test_dependency_errors())
+
     def test_a_test_dependency_for_another_python_is_not_missed(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, 'reqs.txt').write_text(
@@ -204,6 +261,127 @@ class LocalAggregationTests(unittest.TestCase):
             result = self.local.aggregate_unit_reports([report], self.identifiers[:1], 1)
             self.assertEqual('failed', result['status'])
             self.assertFalse(result['counts_complete'])
+
+
+class NumbaWorkerTests(unittest.TestCase):
+    def setUp(self):
+        self.local = importlib.import_module('local_unit_shards')
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.template = self.root / 'image template'
+        self.index = Path('librosa_123/core/pitch.nbi')
+        self.code = self.index.with_suffix('.1.nbc')
+        (self.template / self.index).parent.mkdir(parents=True)
+        (self.template / self.index).write_bytes(b'index')
+        (self.template / self.code).write_bytes(b'code')
+
+    def worker(self, name, template):
+        directory = self.root / name
+        temporary = directory / 'temp'
+        temporary.mkdir(parents=True)
+        with patch.dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=template, NUMBA_CACHE_DIR='shared'):
+            env = self.local.prepare_worker_environment(APP, directory, 'common', str(temporary))
+            self.assertEqual('shared', os.environ['NUMBA_CACHE_DIR'])
+        cache = Path(env['NUMBA_CACHE_DIR'])
+        self.assertEqual(temporary / 'numba', cache)
+        return cache
+
+    def test_workers_can_update_private_copies_of_a_read_only_template(self):
+        for path in [*self.template.rglob('*'), self.template]:
+            path.chmod(0o555 if path.is_dir() else 0o444)
+            self.addCleanup(path.chmod, 0o700)
+        first, second = (self.worker(name, str(self.template)) for name in ('a', 'b'))
+        for cache in (first, second):
+            for path in [cache, cache / self.index.parent, cache / self.index, cache / self.code]:
+                self.assertTrue(path.stat().st_mode & 0o200, str(path))
+            self.assertEqual(b'index', (cache / self.index).read_bytes())
+            self.assertEqual(b'code', (cache / self.code).read_bytes())
+        (first / self.index).write_bytes(b'changed')
+        (first / self.code).write_bytes(b'changed')
+        (first / 'extra').touch()
+        for cache in (self.template, second):
+            self.assertEqual(b'index', (cache / self.index).read_bytes())
+            self.assertEqual(b'code', (cache / self.code).read_bytes())
+            self.assertFalse((cache / 'extra').exists())
+        self.assertFalse((self.template / self.index).stat().st_mode & 0o200)
+
+    def test_without_a_template_workers_keep_their_private_cold_cache(self):
+        for name, template in [('empty', ''), ('missing', str(self.root / 'absent')),
+                               ('file', str(self.template / self.index))]:
+            with self.subTest(name=name):
+                cache = self.worker(name, template)
+                self.assertFalse(cache.exists())
+
+    def test_direct_unittest_process_seeds_its_cache_and_respects_an_inherited_one(self):
+        # The HF module runner launches unittest directly, outside prepare_worker_environment.
+        env = dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=str(self.template))
+        env.pop('NUMBA_CACHE_DIR', None)
+        command = [sys.executable, '-c',
+                   "import os, tests; from pathlib import Path; "
+                   "cache = Path(os.environ['NUMBA_CACHE_DIR']); "
+                   "print(cache); print((cache / 'librosa_123/core/pitch.nbi').read_text(encoding='ascii'))"]
+
+        def run():
+            return subprocess.check_output(command, cwd=APP, env=env, text=True, timeout=30).splitlines()
+
+        first, second = run(), run()
+        self.assertNotEqual(first[0], second[0])
+        for folder, content in (first, second):
+            self.assertEqual('index', content)
+            self.assertFalse(Path(folder).exists())
+        inherited = self.worker('parent', str(self.template))
+        (inherited / self.index).write_bytes(b'parent')
+        env['NUMBA_CACHE_DIR'] = str(inherited)
+        self.assertEqual([str(inherited), 'parent'], run())
+        env.pop('AA2_NUMBA_CACHE_TEMPLATE')
+        env.pop('NUMBA_CACHE_DIR')
+        output = subprocess.check_output(
+            [sys.executable, '-c', "import os, tests; print('NUMBA_CACHE_DIR' in os.environ)"],
+            cwd=APP, env=env, text=True, timeout=30)
+        self.assertEqual('False', output.strip())
+
+    def test_a_template_that_cannot_be_copied_leaves_a_cold_private_cache(self):
+        for path in [*self.template.rglob('*'), self.template]:
+            path.chmod(0o555 if path.is_dir() else 0o444)
+            self.addCleanup(path.chmod, 0o700)
+        copy_file = shutil.copyfile
+
+        def refuse_code(source, target):
+            if str(source).endswith('.nbc'):
+                raise PermissionError(13, 'Permission denied', str(source))
+            return copy_file(source, target)
+
+        def refuse_folder(source, target, **_):
+            raise PermissionError(13, 'Permission denied', str(source))
+
+        # The first case leaves an index without its code in read-only folders.
+        for name, function, stand_in in [('code', 'copyfile', refuse_code), ('folder', 'copytree', refuse_folder)]:
+            with self.subTest(name=name):
+                errors = io.StringIO()
+                with patch.object(shutil, function, stand_in), contextlib.redirect_stderr(errors):
+                    cache = self.worker(name, str(self.template))
+                self.assertFalse(cache.exists())
+                self.assertIn('was not copied (', errors.getvalue())
+        self.assertEqual(b'code', (self.template / self.code).read_bytes())
+        # A folder that already holds a cache is a caller error, and its cache stays.
+        cache = self.worker('twice', str(self.template))
+        with patch.dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=str(self.template)):
+            with self.assertRaises(FileExistsError):
+                self.local.prepare_numba_cache(cache.parent)
+        self.assertEqual(b'code', (cache / self.code).read_bytes())
+
+    def test_direct_unittest_process_keeps_the_lock_watch_on_the_shard_runner(self):
+        # The cache hook imports the shard runner, which imports file_lock by name.
+        env = dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=str(self.template))
+        env.pop('NUMBA_CACHE_DIR', None)
+        output = subprocess.check_output(
+            [sys.executable, '-c',
+             "import sys, tests, utils; shards = sys.modules['local_unit_shards']; "
+             "print(shards.file_lock is utils.file_lock, hasattr(shards.file_lock, 'is_watched'), "
+             "'numba' in sys.modules)"],
+            cwd=APP, env=env, text=True, timeout=30)
+        self.assertEqual('True True False', output.strip())
 
 
 class RegisteredWindowsSkipTests(unittest.TestCase):

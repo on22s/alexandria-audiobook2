@@ -209,6 +209,15 @@ console.log(JSON.stringify([new Date(0).getTimezoneOffset(), dates]));'''
         self.assertRegex((APP / 'static/css/navbar-theme.css').read_text(encoding='utf-8'),
                          r'#unsupported-python-badge:focus-visible \{\s*outline-color: #fff;', 'the usual ring is too dark on the bar (#3521)')
 
+    def test_every_path_of_the_type_check_names_a_file(self):
+        text = (ROOT / 'tools/typecheck/ty-pilot.toml').read_text(encoding='utf-8')
+        # AFTER-PY310: use tomllib.loads (3.11)
+        listed = re.findall(r'^    "([^"]+)",$', text[text.index('include = ['):], re.MULTILINE)
+        self.assertEqual(text.count('.py"'), len(listed), 'every path of the list was read')
+        self.assertEqual(sorted(set(listed)), listed, 'sorted, and each path once')
+        # ty skips a listed path that does not exist, so a renamed module would leave the check unnoticed.
+        self.assertEqual([], [name for name in listed if not (ROOT / name).is_file()])
+
     def test_one_number_everywhere(self):
         def read(name):
             return (ROOT / name).read_text(encoding='utf-8')

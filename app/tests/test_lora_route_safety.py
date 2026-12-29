@@ -55,7 +55,8 @@ class LoraRouteSafetyTests(unittest.TestCase):
                 stack.enter_context(patch.object(core, 'process_state', state))
                 stack.enter_context(patch_family((lora, pursena_lora_promotion, pursena_lora_serving), 'project_manager', SimpleNamespace(engine=None)))
                 stack.enter_context(patch_family((lora, pursena_lora_serving), 'check_global_gpu_lock'))
-                stack.enter_context(patch_family((lora, pursena_lora_serving), 'claim_gpu_task'))
+                claim = stack.enter_context(patch_family(
+                    (core, lora, pursena_lora_serving), 'claim_gpu_task', wraps=core.claim_gpu_task))
                 stack.enter_context(patch.object(lora, 'get_unique_id', return_value='fixture'))
                 def train(_command, task):
                     output = models / 'fixture'; output.mkdir(parents=True,exist_ok=True)
@@ -68,6 +69,7 @@ class LoraRouteSafetyTests(unittest.TestCase):
                     lora.LoraTrainingRequest(name='Voice', dataset_id='dataset', language='english'), background))
                 self.assertEqual('fixture', response['adapter_id'])
                 asyncio.run(background())
+                claim.assert_called_once_with('lora_training')
                 self.assertTrue((models / 'fixture/training_meta.json').is_file())
                 if registered:
                     self.assertEqual(['fixture'], [r['id'] for r in json.loads(manifest.read_text())])
@@ -102,7 +104,8 @@ class LoraRouteSafetyTests(unittest.TestCase):
                 stack.enter_context(patch.object(core, 'process_state', state))
                 stack.enter_context(patch_family((lora, pursena_lora_promotion, pursena_lora_serving), 'project_manager', SimpleNamespace(engine=None)))
                 stack.enter_context(patch_family((lora, pursena_lora_serving), 'check_global_gpu_lock'))
-                stack.enter_context(patch_family((lora, pursena_lora_serving), 'claim_gpu_task'))
+                claim = stack.enter_context(patch_family(
+                    (core, lora, pursena_lora_serving), 'claim_gpu_task', wraps=core.claim_gpu_task))
                 stack.enter_context(patch.object(lora, 'get_unique_id', return_value='fixture'))
                 def train(_command, _task, models=models):
                     (models / 'fixture/training_meta.json').write_text(json.dumps({'epochs': 1, 'num_samples': 2}))
@@ -112,6 +115,7 @@ class LoraRouteSafetyTests(unittest.TestCase):
                 asyncio.run(lora.lora_start_training(
                     lora.LoraTrainingRequest(name='Voice', dataset_id='dataset', language='english'), background))
                 asyncio.run(background())
+                claim.assert_called_once_with('lora_training')
                 rows = json.loads(manifest.read_text(encoding='utf-8'))
                 self.assertEqual(['first', 'second', 'third', 'fixture'], [row['id'] for row in rows])
                 self.assertEqual(before, json.dumps(rows[:3]))

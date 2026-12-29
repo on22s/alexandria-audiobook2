@@ -143,7 +143,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                                 auto_quote_roles=True, previous_tail="", next_head="", enclosing_speech=None,
                                 carried_cut_word_roles=False, single_turns=None, closes_later=True,
                                 earlier_reading=True, is_copy=False, before_post_carry=False,
-                                straight_close_ahead=False, lexical_dash_singles=None):
+                                before_asked_her=False, straight_close_ahead=False, lexical_dash_singles=None):
     """Split source into narrator/spoken regions using outer quote boundaries.
 
     Curly quotes may be nested. Some source dialogue also uses an inner opening
@@ -155,7 +155,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
 
     `earlier_reading` gives the reading from before #2928, #3784 and #3803. Only the Step 1 gate asks for the later
     one. Every other reader of the marks, a saved cut and a saved row keep the earlier one. `before_post_carry` gives
-    the later reading as it was before #3787 and #3215. Only a saved row asks for it.
+    the later reading as it was before #3787 and #3215, and `before_asked_her` as it was before #4305 and #4289. Only a
+    saved row asks for them.
     """
     context = dict(initial_depth=initial_depth, initial_outer_opener=initial_outer_opener,
                    allow_open_end=allow_open_end, unverified_continuation=unverified_continuation,
@@ -166,6 +167,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                    straight_close_ahead=straight_close_ahead)
     if before_post_carry:
         context["before_post_carry"] = True
+    if before_asked_her:
+        context["before_asked_her"] = True
     cut_prefix = cut_leading = ""
     pause_at_cut = (not initial_depth and previous_tail
                     and _LEADING_PAUSE_HALF.match(text) and _TRAILING_PAUSE_HALF.search(previous_tail))
@@ -1608,7 +1611,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             hint_options["soft_marks"] = later_reading
             if later_reading:
                 hint_options.update(speeches=single_speeches, open_ranges=open_ranges, adopted=opened_single_spans,
-                                    is_copy=is_copy)
+                                    is_copy=is_copy, before_asked_her="before_asked_her" in context)
             reading = _get_auto_quote_reading(text, _all_single_spans, auto_quote_roles, previous_tail,
                                               next_head, abstention_sink=abstentions, **hint_options)
             result.update(reading)
@@ -1768,7 +1771,7 @@ def _analyze_quote_remainder(text, boundary, analysis, auto_quote_roles):
     """Read the rest of a cut chunk without letting the carried words supply a speech tag."""
     context = analysis.get("chunk_quote_context", {})
     options = {key: context[key] for key in ("allow_open_end", "mixed_siblings", "next_head", "earlier_reading",
-                                              "is_copy") if key in context}
+                                              "is_copy", "before_asked_her") if key in context}
     return analyze_outer_quote_regions(text[boundary:], auto_quote_roles=auto_quote_roles, **options)
 
 
@@ -1919,7 +1922,8 @@ def _get_single_turn_analysis(text, turns, context, opens=None, cut=0):
         start, end = 0, min(last + 1, len(text))
         # The filler keeps the offsets and holds no mark, except for the closer before the rest.
         read = "x" * (end - 1) + text[end - 1:] if sure else text
-        options = {key: context[key] for key in ("allow_open_end", "mixed_siblings", "next_head", "earlier_reading")}
+        options = {key: context[key] for key in ("allow_open_end", "mixed_siblings", "next_head", "earlier_reading",
+                                                  "before_asked_her") if key in context}
         half = len(_get_pause_across_cut(read, context["next_head"])[0]) if sure else 0
         if half:
             # Auto cannot pair a pause that the chunk's end cuts. Main still carries its opener into the next chunk.
@@ -1930,7 +1934,7 @@ def _get_single_turn_analysis(text, turns, context, opens=None, cut=0):
         first = next(first for start, first, _, _ in turns if start == opens)
         start, end, last, sure = opens, len(text), len(text), True
         read = " " * cut + text[cut:opens]
-        options = {key: context[key] for key in ("mixed_siblings", "earlier_reading")}
+        options = {key: context[key] for key in ("mixed_siblings", "earlier_reading", "before_asked_her") if key in context}
     result = dict(_get_original_analysis(analyze_outer_quote_regions(read, auto_quote_roles=True, **options)))
     result.update(runs_on)
     regions, adopted = result["regions"], result["adopted_single_quote_spans"]
