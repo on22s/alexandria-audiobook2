@@ -61,7 +61,12 @@ class ChunkStatusJournalTests(unittest.TestCase):
         saved = journal.ChunkStatusJournal.get_row_for_save(without)
         self.assertEqual(saved, {**line, 'take_publication': make_proof()})
         self.assertEqual(without, before)
-        for proof in (None, make_proof(take=None), make_proof(take=0), {}, {'dependencies': None}, 'damaged'):
+        with_prior = {**without, '_prior_done': {'audio_revision': 'a' * 32}}
+        self.assertEqual(journal.ChunkStatusJournal.get_row_for_save(with_prior), saved)
+        already_absent = {**line, 'take_publication': make_proof()}
+        self.assertIs(journal.ChunkStatusJournal.get_row_for_save(already_absent), already_absent)
+        for proof in (None, make_proof(take=None), make_proof(take=0), {},
+                      {'dependencies': None}, {'dependencies': 'damaged'}, 'damaged'):
             row = {**line, 'take': None, 'take_publication': proof}
             with self.subTest(proof=proof):
                 self.assertEqual(journal.ChunkStatusJournal.get_row_for_save(row), row)

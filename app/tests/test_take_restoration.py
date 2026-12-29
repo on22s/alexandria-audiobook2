@@ -209,6 +209,102 @@ class TakeRestorationTests(unittest.TestCase):
                         self.assertEqual((root/row['audio_path']).read_bytes(),original)
 
     @unittest.skipUnless(is_synthesis_workspace_supported(), 'Registered restore staging requires durable directory storage')
+    def test_first_and_numbered_takes_replace_each_other(self):
+        """Both takes come from the generate loop, and each brings back its own counter or lack of one."""
+        class Model:
+            renders=0
+            def generate_custom_voice(self,**_):
+                self.renders+=1
+                return [np.sin(np.arange(2400)*.1*self.renders)*.2],24000
+        identity=NativeRecoveryServingIdentity('b'*64,'c'*64,'d'*64)
+        for journal in (False,True):
+            with self.subTest(journal=journal),self.fixture(journal,prior=False) as (root,manager,_,_),self.owner():
+                rows=manager.load_chunks();del rows[0]['take'];manager.save_chunks(rows)
+                engine=self.engine();engine._local_custom_model=Model()
+                Path(manager.config_path).write_text(json.dumps({'tts':{
+                    **engine.get_model_settings(),'synthesis_recovery':engine._synthesis_recovery}}))
+                manager.invalidate_config_cache()
+                Path(manager.voice_config_path).write_text(json.dumps(
+                    {'NARRATOR':{'type':'custom','voice':'Ryan','seed':42}}))
+                with patch.object(manager,'get_engine',return_value=engine), \
+                        patch('synthesis_recovery.capture_native_serving_identity',return_value=identity), \
+                        patch('synthesis_recovery_serving.capture_native_custom_serving_identity',return_value=identity):
+                    def render():
+                        success,detail=manager.generate_chunk_audio(0)
+                        self.assertTrue(success,detail)
+                        row=copy.deepcopy(manager.load_chunks()[0])
+                        return row,(root/row['audio_path']).read_bytes()
+                    first=render()
+                    manager.update_chunk(0,{'take':1})
+                    numbered=render()
+                    self.assertNotEqual(first[1],numbered[1])
+                    for wanted,audio in (first,numbered,first):
+                        current=manager.load_chunks()[0]
+                        with AudioTakeHistory(root)._locked() as document:
+                            saved=next(row for row in document['records'] if row['audio_revision']==wanted['audio_revision'])
+                        token=get_book_operation_token(root)
+                        request=SimpleNamespace(expected_book_token=token,source_book_token=token,
+                            expected_uid=current['uid'],expected_audio_revision=current['audio_revision'],
+                            expected_audio_path=current['audio_path'],expected_take=current.get('take'),
+                            version=saved['version'],sha256=saved['sha256'])
+                        restore_editor_take(manager,0,request,capture_restore_target(manager,0,request))
+                        row=manager.load_chunks()[0]
+                        self.assertEqual({key:row[key] for key in ('take',KEY) if key in row},
+                            {key:wanted[key] for key in ('take',KEY) if key in wanted})
+                        self.assertEqual((root/row['audio_path']).read_bytes(),audio)
+
+    @unittest.skipUnless(is_synthesis_workspace_supported() and hasattr(os, 'fork'),
+                         'Registered restore staging requires durable directory storage')
+    def test_process_death_leaves_a_first_take_selected_completely_or_not_at_all(self):
+        """The audio choice and the removed counter are one write, so a new reader sees both or neither."""
+        import project
+        def stop_after(call,code,reached):
+            def run(*positional,**named):
+                result=call(*positional,**named)
+                if reached(positional,named):os._exit(code)
+                return result
+            return run
+        for journal in (False,True):
+            for boundary,code in (('slot-install',82),('selected-metadata',83)):
+                with self.subTest(journal=journal,boundary=boundary),self.prepared(journal,first_take=True) as args:
+                    root,manager,engine,request,origin,original,current,displaced,_=args
+                    expected=capture_restore_target(manager,0,request)
+                    pid=os.fork()
+                    if pid==0:
+                        try:
+                            with ExitStack() as stack:
+                                if boundary=='slot-install':
+                                    stack.enter_context(patch('project.publish_audio_output',side_effect=stop_after(
+                                        project.publish_audio_output,code,lambda args,_:'.slot-' in str(args[1]))))
+                                else:
+                                    stack.enter_context(patch.object(manager,'_update_chunk_fields_by_uid',side_effect=stop_after(
+                                        manager._update_chunk_fields_by_uid,code,lambda _,named:named.get(KEY) is not None)))
+                                restore_editor_take(manager,0,request,expected)
+                            os._exit(97)  # completed without reaching the boundary
+                        finally:
+                            os._exit(98)
+                    end=time.monotonic()+HANG_SECONDS
+                    done,status=os.waitpid(pid,os.WNOHANG)
+                    while not done:
+                        if time.monotonic()>end:
+                            os.kill(pid,signal.SIGKILL);os.waitpid(pid,0)
+                            self.fail(f'restore child hung before {boundary}')
+                        time.sleep(.05)
+                        done,status=os.waitpid(pid,os.WNOHANG)
+                    self.assertEqual(os.waitstatus_to_exitcode(status),code)
+                    recovered=project.ProjectManager(str(root))
+                    row=recovered.load_chunks()[0]
+                    if boundary=='slot-install':
+                        self.assertEqual((row['audio_revision'],row['take']),(current['audio_revision'],1))
+                        self.assertEqual((root/row['audio_path']).read_bytes(),displaced)
+                        with patch.object(recovered,'get_engine',return_value=engine):
+                            restore_editor_take(recovered,0,request,capture_restore_target(recovered,0,request))
+                        row=recovered.load_chunks()[0]
+                    self.assertNotIn('take',row)
+                    self.assertEqual(row[KEY],origin[KEY])
+                    self.assertEqual((root/row['audio_path']).read_bytes(),original)
+
+    @unittest.skipUnless(is_synthesis_workspace_supported(), 'Registered restore staging requires durable directory storage')
     def test_first_take_keeps_its_speech_check_and_seed(self):
         """The speech receipt hashes the same inputs; numbered seeds count a missing counter as take 0."""
         from speech_verification_receipt import get_speech_verification_chunk_digest
