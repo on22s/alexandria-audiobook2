@@ -94,6 +94,16 @@ class RuffGateTests(unittest.TestCase):
                 self.assertIn("F401", self.check("import os\n" + source, 1))
                 self.script.unlink()
 
+    def test_the_profile_import_of_a_test_module_is_not_an_unused_import(self):
+        self.script = self.root / "app" / "tests" / "test_new.py"
+        self.script.parent.mkdir(parents=True)
+        # The import loads the bounded Hypothesis profile. Nothing reads the name.
+        self.check("from tests import hypothesis_profile\n", 0)
+        self.check("import tests.hypothesis_profile\n", 0)
+        output = self.check("from tests import hypothesis_profile, test_support\n", 1)
+        self.assertIn("F401 `tests.test_support` imported but unused", output)
+        self.assertNotIn("hypothesis_profile", output)
+
     def test_redefinition_allowance_survives_edits_above_it(self):
         source = "def run():\n    pass\ndef run():\n    pass\n"
         output = self.check(source, 1)

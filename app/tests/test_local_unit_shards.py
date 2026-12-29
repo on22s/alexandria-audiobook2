@@ -130,11 +130,14 @@ class LocalAggregationTests(unittest.TestCase):
                     self.assertEqual(remove, commands[0].strip())
                     self.assertEqual(['requirements-test.txt', 'requirements-test-gradio.txt'],
                                      [Path(command.split('-r "')[1].split('"')[0]).name for command in commands[1:]])
-        # Nothing is missing here, and the run must not start all the same.
+        # Nothing is missing here, and the run must not start all the same. The conflict is
+        # named once, not once for each package that the files ask for.
+        others = {'aaa': '1', 'zzz': '1'}
         for installed, expected in (({**old, **new}, [conflict]), (new, [])):
             with self.subTest(installed=installed), \
-                 patch.object(Path, 'read_text', side_effect=['pyopenjtalk-plus==0.4.1.post11\n', '']), \
-                 self.patch_installed(installed):
+                 patch.object(Path, 'read_text',
+                              side_effect=['aaa==1\npyopenjtalk-plus==0.4.1.post11\nzzz==1\n', '']), \
+                 self.patch_installed({**installed, **others}):
                 self.assertEqual(expected, self.local.get_unit_test_dependency_errors())
 
     def test_a_test_dependency_for_another_python_is_not_missed(self):

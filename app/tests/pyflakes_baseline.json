@@ -12,8 +12,6 @@
   "app/prompt_loader.py: 'os' imported but unused": 1,
   "app/routers/benchmark.py: 'core.claim_gpu_task' imported but unused": 1,
   "app/routers/preparer.py: 'core.claim_gpu_task' imported but unused": 1,
-  "app/routers/script.py: 'core.claim_gpu_task' imported but unused": 1,
-  "app/routers/speaker_review.py: 'speaker_review.validate_entries' imported but unused": 1,
   "app/routers/voicelab.py: 'core.claim_gpu_task' imported but unused": 1,
   "app/speech_text.py: 'speech_policy.REPLACEMENT_CHARACTER' imported but unused": 1,
   "app/speech_text.py: 'speech_policy.SPOKEN_SYMBOLS' imported but unused": 1,

@@ -129,11 +129,11 @@ class _ScannerTestCase(unittest.TestCase):
         # A fault that hangs one test often hangs many, and CI could stop the job before it
         # reports. So the tests after the first hang get less time (see tests.lock_watch).
         limit = 15 if _scanner_test_hung else HANG_SECONDS
-        began = time.monotonic()
         try:
             _call_with_deadline(lambda: invoke(method), self.id(), limit)
-        except AssertionError:
-            if time.monotonic() - began >= limit:
+        except AssertionError as error:
+            # Not by the clock: a timed wait on Windows can end before the clock shows the limit.
+            if str(error) == f"{self.id()} did not return within {limit:g}s":
                 _scanner_test_hung = True
             raise
 
@@ -181,6 +181,31 @@ class ScannerDeadlineTests(unittest.TestCase):
         self.assertEqual([None, "ordinary", "ordinary", "did not return within 0.05s", None, "ordinary", None],
                          failures)
         self.assertEqual([HANG_SECONDS] * 3 + [.05] + [15] * 3, limits)
+
+    def test_a_hang_counts_without_a_signal_and_with_a_wait_that_ends_early(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        class Hung(_ScannerTestCase):
+            def runTest(self):
+                release.wait(5)
+
+        # No setitimer, as on Windows, and a clock on which the wait took no time at all.
+        with patch(__name__ + ".signal", SimpleNamespace()), patch(__name__ + ".HANG_SECONDS", .05), \
+                patch(__name__ + ".time", SimpleNamespace(monotonic=lambda: 0.0)), \
+                self.assertRaisesRegex(AssertionError, "runTest did not return within 0.05s"):
+            Hung().debug()
+        self.assertTrue(_scanner_test_hung)
+
+    def test_a_hang_in_these_tests_does_not_shorten_the_tests_after_them(self):
+        class Hung(ScannerDeadlineTests):
+            def runTest(self):
+                globals()["_scanner_test_hung"] = True
+
+        result = unittest.TestResult()
+        Hung().run(result)
+        self.assertEqual((1, True), (result.testsRun, result.wasSuccessful()))
+        self.assertFalse(_scanner_test_hung)
 
     def test_the_whole_test_gets_no_less_time_than_a_scan_in_it(self):
         # #3694: 15 seconds for the whole test ended the growth tests on a slow computer

@@ -619,10 +619,8 @@ app/routers/ruijerd_script_uploads.py	B008	50a04a020b3da538	Preserve definition-
 app/routers/ruijerd_script_uploads.py	BLE001	7d6c07d1a987d864	upload_file - Best-effort cleanup preserves the primary outcome.
 app/routers/ruijerd_script_uploads.py	BLE001	5e7e9d5dfdf968e7	upload_file - Boundary reports failure or records an unavailable result.
 app/routers/ruijerd_script_uploads.py	S110	f43f41e116da20c3	upload_file - Best-effort cleanup preserves the primary outcome.
-app/routers/script.py	F401	f96608823d18eb1a	Tests patch or read this name on the module.
 app/routers/sound_design.py	B008	74e45a17890707b2	Preserve definition-time initialization.
 app/routers/speaker_review.py	BLE001	7befa14203c31386 475301b8f83dd222	_run_review - Boundary reports failure or records an unavailable result.
-app/routers/speaker_review.py	F401	60ff9e809837bbd3	Tests patch or read this name on the module.
 app/routers/system.py	ASYNC230	98cfa9d470e72e8c 9ca024b85c9d9f0b	Small local file read. A worker thread would add an await point.
 app/routers/system.py	B008	8fff378c48c48ab4	Preserve definition-time initialization.
 app/routers/system.py	BLE001	bbbfe468337f1464	get_tts_diagnostics - Boundary reports failure or records an unavailable result.
@@ -753,12 +751,9 @@ app/tests/test_adapter_id_aliases.py	B023	58ca64ec47404cc5 42c03d2f6ef3e542 34df
 app/tests/test_adapter_id_aliases.py	BLE001	5d9f9db53bab5884	capture - Fixture captures exceptions for observation or cleanup.
 app/tests/test_adapter_id_aliases.py	F401	63c65c76b878eda5 feb14bfdf596e859 dc75690bce54fa28 a743581837c86ab9 80b3e1120def817d 63c65c76b878eda5 feb14bfdf596e859 a0b3b3940a717a4b 0d2cd695537dcb2e	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_adapter_naming_transaction.py	B905	2a2b55373ef96ed8 df49dc26aa842dd3	Preserve zip truncation until input lengths are checked.
-app/tests/test_adapter_naming_transaction_properties.py	F401	8606a769b075e26d	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_adapter_provenance.py	B905	46b91e7b3414a407	Preserve zip truncation until input lengths are checked.
-app/tests/test_adapter_publication_recovery.py	F401	cdb058f65d87b50f	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_adapter_publication_sync.py	B023	6d209fd6c3acfc11 381a6a0d8065a5df 9894e0cb9feb7449 520f5737a1b5a4fb 869e2759e21ab3f8	Keep loop closure binding pending a lifetime review.
 app/tests/test_advanced_tool_intros_js.py	B905	5af3f5880e1fb2c0	Preserve zip truncation until input lengths are checked.
-app/tests/test_alexandria_compare.py	F401	f843eb4ab09c31e0	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_aligned_japanese_accent.py	F401	cc55658570eca7c6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_alignment_dos_safety.py	PERF401	c2586a9296962d71 6c4602ac09d663f9	Existing code outside app modules. Fix it when editing this code.
 app/tests/test_api.py	BLE001	33ece6edeb348a6d 1eec622f98f00fc1	_cleanup_delete - Boundary reports failure or records an unavailable result.
@@ -769,7 +764,6 @@ app/tests/test_api_cleanup.py	B023	a4998a2b6906473b	Keep loop closure binding pe
 app/tests/test_api_cleanup.py	F841	5192d92f05bdc055 65283bc11bb3ea76	Existing unused result outside app modules. Check whether the call matters before removal.
 app/tests/test_api_config_roundtrip_cleanup.py	B023	8bc55e7d1b770ea9 e46645ece934bbc7 9ce7437bcf0fef63 bae995ad91965e02 8d912114e6aeb3fc 881c692c5018c1ee 58bce005c19fee27 9ce7437bcf0fef63 9731c193444d6c13 2d15951d31f425a2 c188d2cb4f76aa65	Keep loop closure binding pending a lifetime review.
 app/tests/test_api_contract_regressions.py	B905	a76b451eecc0b70b a76b451eecc0b70b	Preserve zip truncation until input lengths are checked.
-app/tests/test_api_fuzz_changed_files.py	F401	fdda4bd8484d93db	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_api_summary_guards.py	B023	23b05fa520fbed09 f2201b0ea21d3aaf	Keep loop closure binding pending a lifetime review.
 app/tests/test_archive_headroom.py	B023	35bf97f1451cc186	Keep loop closure binding pending a lifetime review.
 app/tests/test_archive_member_types.py	F401	9a2f4df3ae133242	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -805,30 +799,25 @@ app/tests/test_audio_publish_mutex_2163.py	BLE001	c1580aef3f7e85a9	recheck - Fix
 app/tests/test_audio_publish_mutex_2163.py	BLE001	014b96119bb7113e	worker - Fixture captures exceptions for observation or cleanup.
 app/tests/test_audio_publish_mutex_2163.py	F401	e47ebe0ec8d5962a e47ebe0ec8d5962a 540a07e7300a7a56	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_audio_publish_mutex_2163.py	F811	e7e0794293c82a4a	Existing repeated definition outside app modules. Confirm which one runs before removal.
-app/tests/test_audio_validation.py	F401	4ce55a57a8097d87	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_audiobookshelf_delivery.py	B023	59f7b225144931a5 4c48c837bf39086f 37e8d13c6ce2a20d	Keep loop closure binding pending a lifetime review.
 app/tests/test_audiobookshelf_delivery.py	B905	d719216d2fafc10c	Preserve zip truncation until input lengths are checked.
 app/tests/test_audiobookshelf_delivery.py	BLE001	1bb245818036b0ff	_handle - Boundary reports failure or records an unavailable result.
 app/tests/test_audiobookshelf_delivery.py	BLE001	aa853fe32f7c5bd5	_parse_multipart - Best-effort cleanup preserves the primary outcome.
 app/tests/test_audiobookshelf_delivery.py	BLE001	9ea8bda2a732f084	_parse_multipart - Boundary reports failure or records an unavailable result.
 app/tests/test_audiobookshelf_delivery.py	BLE001	cc3acb6fd749df27	worker - Fixture captures exceptions for observation or cleanup.
-app/tests/test_audiobookshelf_delivery.py	F401	706a2d77ee2c6fd5 07ef5723a8239e7a	Existing unused import outside app modules. Check patch targets and side effects before removal.
+app/tests/test_audiobookshelf_delivery.py	F401	07ef5723a8239e7a	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_audiobookshelf_delivery.py	F541	d4b2cce980bcf43a	Existing f-string without placeholders outside app modules.
 app/tests/test_audiobookshelf_delivery.py	F841	4e02432806f325d9	Existing unused result outside app modules. Check whether the call matters before removal.
 app/tests/test_audiobookshelf_delivery.py	PERF401	8b46b83937a9cfbe	Existing code outside app modules. Fix it when editing this code.
 app/tests/test_audiobookshelf_delivery.py	S110	7c4a99582b096ae4	_parse_multipart - Best-effort cleanup preserves the primary outcome.
-app/tests/test_audiobookshelf_routes.py	F401	8606a769b075e26d	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_audit_output_paths.py	F401	0e67b77f7965904e	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_auto_pause_on_api_exhaustion.py	B017	19808484a4478872	Keep existing assertion breadth pending fixture review.
 app/tests/test_auto_quote_mentions.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_auto_quote_roles.py	B023	de9509555860fd58	Keep loop closure binding pending a lifetime review.
-app/tests/test_auto_segment_prompt_identity.py	F401	2246fa4fa2f93bba	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_automatic_take_generation.py	B023	b6fba08c0be36cc8 8c97b9698743e7e1 8c97b9698743e7e1	Keep loop closure binding pending a lifetime review.
 app/tests/test_automatic_take_history.py	B023	c7087ec1236a69a0 4e121e2cab9c252f 3d885a63a2b27eb9 4323fabd74e020cf 33d0d967faf425a6 c907f8481add4a7b dba46ab7c63e34c7 f761da6f18145e19	Keep loop closure binding pending a lifetime review.
 app/tests/test_automatic_take_history.py	F401	5632c616dacab66e	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_automatic_take_history.py	F841	4f06ffe24204b42b	Existing unused result outside app modules. Check whether the call matters before removal.
-app/tests/test_b1_5_properties.py	F401	cdb058f65d87b50f	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_b1_6_properties.py	F401	cdb058f65d87b50f	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_background_speakers.py	B905	d82b283e272dedaf	Preserve zip truncation until input lengths are checked.
 app/tests/test_batch06_measurement_integrity.py	B023	1d2c775452c48ae2 38d45add81fb5dc4	Keep loop closure binding pending a lifetime review.
 app/tests/test_batch_alias_registry.py	B023	aef8d24444f78cc4 a9972865f665c5bb 05c1c6d74dce0499 1365fe5b1abdadfc	Keep loop closure binding pending a lifetime review.
@@ -843,7 +832,7 @@ app/tests/test_batch_review_pass_status.py	F811	e7e0794293c82a4a	Existing repeat
 app/tests/test_batch_review_task_snapshots.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_batch_script_output_admission.py	B023	bb719d7a539d84cb	Keep loop closure binding pending a lifetime review.
 app/tests/test_batch_script_output_admission.py	BLE001	54585aa95b7fef8f 54585aa95b7fef8f	run, save - Fixture captures exceptions for observation or cleanup.
-app/tests/test_batch_silent_worker.py	F401	4d2c187d4bdea00c 2abc13a196745c7c	Existing unused import outside app modules. Check patch targets and side effects before removal.
+app/tests/test_batch_silent_worker.py	F401	4d2c187d4bdea00c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_batch_style_timeline.py	F401	7de62a4d9f4a1c6b 2c4e82509c352940	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_batch_voice_contract.py	B023	1aa2766f4227db37 51372c81b7a73ac1 b092549babaca9d0 51372c81b7a73ac1 78b779e2efc111c7 6c4e81ebf0fad06b abf4ff08460ce718 8860a1568ae157ed ba4303a04f32b9c7	Keep loop closure binding pending a lifetime review.
 app/tests/test_batch_voice_contract.py	B905	d5ec916ce1eb782a	Preserve zip truncation until input lengths are checked.
@@ -855,7 +844,6 @@ app/tests/test_benchmark_infrastructure_failures.py	BLE001	08e4b10a356c929f	run_
 app/tests/test_benchmark_infrastructure_failures.py	BLE001	c9c327accf137478 c9c327accf137478 c9c327accf137478	test_direct_load_failure_with_empty_manifest_fails_all_unfinished_tasks, test_direct_resume_failed_state_with_queued_cancel_both_lifecycles, test_wrapper_fatal_and_false_flag_boundaries_through_core - Fixture captures exceptions for observation or cleanup.
 app/tests/test_benchmark_infrastructure_failures.py	BLE001	63e6ed94c5fa816c	test_direct_report_load_fatalities_fail_boundary_through_core - Fixture captures exceptions for observation or cleanup.
 app/tests/test_benchmark_infrastructure_failures.py	F401	12718f2a7ccda1d7 a55ce25330348a4f	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_benchmark_local_python_security.py	F401	2abc13a196745c7c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_benchmark_manifest_efficiency.py	F401	0381b865afde2a5b	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_benchmark_output_names.py	B905	4f523b31d5d795d6	Preserve zip truncation until input lengths are checked.
 app/tests/test_benchmark_payload_transport.py	F841	8bff6a5350175e66	Existing unused result outside app modules. Check whether the call matters before removal.
@@ -869,7 +857,6 @@ app/tests/test_benchmark_runner.py	B905	924841286187283d	Preserve zip truncation
 app/tests/test_benchmark_runner.py	F401	bfce8036b65541cd	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_benchmark_sdk_cancel.py	B023	11eb20535d675aae 5a9714d271f14f40	Keep loop closure binding pending a lifetime review.
 app/tests/test_benchmark_sdk_cancel.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_benchmark_ssh_and_remote_path_safety.py	F401	2abc13a196745c7c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_benchmark_ui_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_benchmark_worker_identity.py	B023	5028252126d299e8	Keep loop closure binding pending a lifetime review.
 app/tests/test_benchmark_worker_identity.py	F401	790e8bb4b666dc4c eac45827e45ea3e5	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -887,7 +874,6 @@ app/tests/test_book_preflight_ownership.py	F401	0e67b77f7965904e	Existing unused
 app/tests/test_book_read_faults.py	F811	e7e0794293c82a4a	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_book_recovery_archive.py	B023	72fbb3715037efcf a8c32853bcb7667c 5775d19de0c3895c c4351405c6a548de 3b9e78f299298a5b 9534721fc7ef050c a15bc54719cf32c3	Keep loop closure binding pending a lifetime review.
 app/tests/test_book_recovery_archive.py	B905	a59702cbce6d01f0	Preserve zip truncation until input lengths are checked.
-app/tests/test_book_recovery_archive.py	F401	01934d37dc903640	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_book_recovery_inventory.py	B023	24aa8c16a86608dc 0ccd36df89c0dd5f	Keep loop closure binding pending a lifetime review.
 app/tests/test_book_render_admission.py	B023	25ad983ab03b184b 1b2bfcec2851f56b 6a8f5b690ac7a598	Keep loop closure binding pending a lifetime review.
 app/tests/test_book_scope_reuse.py	BLE001	f2abb48ac88f8323	worker - Fixture captures exceptions for observation or cleanup.
@@ -897,7 +883,6 @@ app/tests/test_book_state_1660_recovery_foundations.py	F401	0e67b77f7965904e	Exi
 app/tests/test_book_state_1660_v4_replacements.py	B007	a08194da3080b081	Retain the existing loop unpacking.
 app/tests/test_book_state_1660_v4_replacements.py	F541	827f30a9648cc577	Existing f-string without placeholders outside app modules.
 app/tests/test_book_state_1660_v4_replacements.py	F841	4d152ff3d74aa90c 4d152ff3d74aa90c	Existing unused result outside app modules. Check whether the call matters before removal.
-app/tests/test_book_state_snapshot_safety.py	F401	8606a769b075e26d	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_book_state_streaming.py	B023	d245b1f07dce0a97 3cbb25286772e522 0c20283c2945dc8f	Keep loop closure binding pending a lifetime review.
 app/tests/test_book_state_streaming.py	F401	853a49838ba5d064 a34a3a8c99a781ad	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_book_state_streaming.py	F841	76d56391a6945f88	Existing unused result outside app modules. Check whether the call matters before removal.
@@ -911,21 +896,19 @@ app/tests/test_bracket_roles.py	F811	e7e0794293c82a4a	Existing repeated definiti
 app/tests/test_bracket_roles.py	PERF102	9b90e513582161e4	Existing code outside app modules. Fix it when editing this code.
 app/tests/test_bracket_soxr_bundle.py	F401	dafb073b9a8e6140	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_bracket_soxr_bundle.py	F811	a302c109f3ca0cbd	Existing repeated definition outside app modules. Confirm which one runs before removal.
-app/tests/test_bug_report_logging.py	F401	1aa9a5414f9d4c0b 638e575ab7fa67bb	Existing unused import outside app modules. Check patch targets and side effects before removal.
+app/tests/test_bug_report_logging.py	F401	638e575ab7fa67bb	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_bug_report_logging.py	F811	e7e0794293c82a4a	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_busy_store_errors.py	F811	c01074c376af4497 e7e0794293c82a4a	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_calibre_catalog.py	B023	31cf9761a2785389 1068ba50d0b8cce2	Keep loop closure binding pending a lifetime review.
 app/tests/test_calibre_catalog.py	BLE001	45ed4a5e053af22f	t1 - Fixture captures exceptions for observation or cleanup.
 app/tests/test_calibre_catalog.py	BLE001	e38c968c1f3c3d53	worker - Fixture captures exceptions for observation or cleanup.
 app/tests/test_calibre_catalog.py	F841	96294c2543ee18ce	Existing unused result outside app modules. Check whether the call matters before removal.
-app/tests/test_calibre_import.py	F401	2abc13a196745c7c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_calibre_opds.py	BLE001	091ce639d18ced9c	_handle - Boundary reports failure or records an unavailable result.
 app/tests/test_cancellable_audio_export.py	B023	c4167de5febc3d1e b945e2ee7a968cde 0f96860932523904 ccb2629a5f445dcb	Keep loop closure binding pending a lifetime review.
 app/tests/test_cascade_input_identity.py	F401	f7c321c913ee5ed7	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_cast_audio_invalidation.py	BLE001	5d9f9db53bab5884	render - Fixture captures exceptions for observation or cleanup.
 app/tests/test_cast_chance_joins.py	F811	c01074c376af4497	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_cast_identity_collision_ui.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_cast_identity_graph.py	F401	54d13c3be90f30cd	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_cast_label_warnings.py	B023	9a3726ae5cc95e41	Keep loop closure binding pending a lifetime review.
 app/tests/test_cast_library_request_order_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_cast_list.py	B008	77cc9f124de5bb6d	Preserve definition-time initialization.
@@ -936,7 +919,6 @@ app/tests/test_cast_paragraph_windows.py	B007	762b039fda9da357	Retain the existi
 app/tests/test_cast_round3_design.py	F811	c01074c376af4497 c01074c376af4497	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_cast_round3_design.py	F841	93210d4a2023f707	Existing unused result outside app modules. Check whether the call matters before removal.
 app/tests/test_casting_research.py	BLE001	28b4f40317348030	run - Fixture captures exceptions for observation or cleanup.
-app/tests/test_casting_tags.py	F401	9d8bec849efb0fac	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_casting_trash.py	B007	edc2f7abe216c3cd	Retain the existing loop unpacking.
 app/tests/test_casting_trash.py	BLE001	f5a135774104f59a f5a135774104f59a	trash_one, trash_same_voice - Fixture captures exceptions for observation or cleanup.
 app/tests/test_casting_trash.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -966,10 +948,8 @@ app/tests/test_child_voice_context_retest.py	F401	946640a9dc2a0d21	Existing unus
 app/tests/test_chunk_audio_save_failure.py	B007	d1188ef644c875b1 244c015382879956	Retain the existing loop unpacking.
 app/tests/test_chunk_audio_save_failure.py	B023	eef4e3e833ab2ab9 3c941de443c25eed 099adb330879a290 d0805ac826c2107a 0c98a9d715a8019c de7892b5dbc463aa 05220dd7502d75f7 8df4b1aa5b4d1e58 424577d09daef098 e496ff15f7092803 87063452520cbae5	Keep loop closure binding pending a lifetime review.
 app/tests/test_chunk_generation_identity.py	B023	f77d8175ba8b0abc d42418bd3aa8bb0b c6153d3644705c88 36cd47d3a72179f6 d95d4b0e55476fdc 2bc9be59f49845b1 f455c0e7423143a0 325e2700e791fd2f 325e2700e791fd2f f0c2d6ba96f131ed 478b9b6015566fba 478b9b6015566fba 1103fabfddf3c01e 437301c40a16841a 5ba2987f94a26aca 941c0ba80a111b9b aa44d670e5cc2610 aa44d670e5cc2610 671b35ba353b3788 079dd087466d11e8 079dd087466d11e8 cae348f3c7aeae62 cae348f3c7aeae62 24ce73690c83d910 24ce73690c83d910 b3c7dfea3c784812 dad53cfea3ad3b41 478b9b6015566fba 478b9b6015566fba 1103fabfddf3c01e 437301c40a16841a b7621640086959dd 6f262eb67d10f68a 6f262eb67d10f68a acc521768f4b6d5e acc521768f4b6d5e f77d8175ba8b0abc 3c425ead022127b3 c6153d3644705c88 5579e34816a270cd fa29899bbe945938 fa29899bbe945938 fa29899bbe945938 db7416ae735113df fa29899bbe945938 f284b35f1d5bd418 2c3ef2de8ede0a17 3304d64ec0a841bc 3304d64ec0a841bc 9b515ee55899fd1f a67e4ab91db3474f a67e4ab91db3474f c36d6f66078922c6 76af746f4bd9e7d0 c36d6f66078922c6 f8ef7eb416838e18	Keep loop closure binding pending a lifetime review.
-app/tests/test_chunk_json.py	F401	1aa9a5414f9d4c0b	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_chunk_lock_journal_safety.py	BLE001	b6ecaf4b45a768e6	reader - Fixture captures exceptions for observation or cleanup.
 app/tests/test_chunk_lock_journal_safety.py	F811	e7e0794293c82a4a	Existing repeated definition outside app modules. Confirm which one runs before removal.
-app/tests/test_chunk_status_journal.py	F401	1aa9a5414f9d4c0b	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_clipboard_fallback_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_closed_set_harness.py	B905	3e0c2a0adc35a228	Preserve zip truncation until input lengths are checked.
 app/tests/test_cloud_comparison_model_identity.py	F401	ad3b6f7df414d22f	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -991,7 +971,6 @@ app/tests/test_config_numbers_js.py	F401	fe0b74d4cc1553b6	Existing unused import
 app/tests/test_config_refresh_feedback_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_config_refresh_reuse_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_config_regressions.py	B017	19808484a4478872 2ab4959f1723f0c3 19808484a4478872 19808484a4478872 19808484a4478872	Keep existing assertion breadth pending fixture review.
-app/tests/test_config_regressions.py	F401	2abc13a196745c7c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_config_save_concurrency.py	BLE001	5d9f9db53bab5884	holder - Fixture captures exceptions for observation or cleanup.
 app/tests/test_config_secret_endpoint_binding.py	B023	2a274aac1789418b 7b23256be6b022c4	Keep loop closure binding pending a lifetime review.
 app/tests/test_config_validation_focus_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -1031,7 +1010,6 @@ app/tests/test_deepseek_persistence.py	F811	c01074c376af4497	Existing repeated d
 app/tests/test_deepseek_script_recovery.py	B023	0876b53476f288be eccac4dca5b1fc60 2a06b1d0e9b9a323 347e1f8979a0fa28 4155229bed0ae9ca fc2d176e0b665cc4 f6284d37cf5020f5 a7363f943a37d697 f56b46f906dc23e8	Keep loop closure binding pending a lifetime review.
 app/tests/test_deepseek_voice_ui.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_deferred_failure_logging.py	F401	24aa3d83a163112a	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_deleted_line_voice_change.py	F401	c16c685a9fdbe520	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_delivery_clip_design.py	B023	ec067615f2cc0411 d15b4c76b890bc95 2a9804e9aaf33a9f 948af4fb6b0a851d fd252021966d8f35 d15b4c76b890bc95	Keep loop closure binding pending a lifetime review.
 app/tests/test_delivery_clip_design.py	BLE001	f716b1dec27a2280	register - Fixture captures exceptions for observation or cleanup.
 app/tests/test_delivery_clip_design.py	F401	2e4e40a8b865ed74	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -1093,7 +1071,7 @@ app/tests/test_epub_hidden_attribute.py	B023	7aa89f8d6f4b90bb 5eb1cba97f6c7b3d 5
 app/tests/test_epub_hidden_attribute.py	F401	5e6de1b86d9d5d3b	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_epub_hidden_attribute.py	PERF401	0f79eb0b82252118	Existing code outside app modules. Fix it when editing this code.
 app/tests/test_epub_html5_helper.py	F401	74096a3a5827fbad	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_epub_import_words.py	F401	7da23cad6021dc8e 706a2d77ee2c6fd5	Existing unused import outside app modules. Check patch targets and side effects before removal.
+app/tests/test_epub_import_words.py	F401	7da23cad6021dc8e	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_epub_navigation_document.py	B905	4061952f0f26a7bd	Preserve zip truncation until input lengths are checked.
 app/tests/test_epub_navigation_document.py	F401	8e8c8fd5e90c6c19	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_epub_readaloud_conformance.py	F841	e2253a1ab54631fa	Existing unused result outside app modules. Check whether the call matters before removal.
@@ -1109,7 +1087,6 @@ app/tests/test_epub_retention_r5.py	S110	9210346f1ff97d1e	__exit__ - Best-effort
 app/tests/test_evaluation_reviews.py	B023	244946ab20bbdfbe 9a3726ae5cc95e41 0cfea70dfadf5d6f	Keep loop closure binding pending a lifetime review.
 app/tests/test_evaluation_reviews.py	BLE001	18f0df707e15df91 18f0df707e15df91	clean, submit - Fixture captures exceptions for observation or cleanup.
 app/tests/test_evaluators_record_the_roster.py	PERF401	0bc453df52f869a8 1675755a4deeaaef	Existing code outside app modules. Fix it when editing this code.
-app/tests/test_expected_prosody_fusion.py	F401	2faadb733b714425	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_experiment_cohort_isolation.py	B023	048389b15d7e6cf3 3d0809f87d7f79bc de87dd9cb42e2a1d 6fa41a6d156720c2 88bd1b3c83ef9ddf e2924f90e2804e16 0cbce1ba34494a7c fde51ff3377e9431 6376f7c85321093b 30f9ebc850ef6f42 31110231b860e88f c0ab1a37d513e91c 47773ec0f5df79e5 739513bf017d7dcf fa2e63e0dd05f6b5	Keep loop closure binding pending a lifetime review.
 app/tests/test_experiment_conventions.py	BLE001	1018a87de41d8af9	test_every_fixture_parses - Boundary reports failure or records an unavailable result.
 app/tests/test_experiment_conventions.py	PERF401	e0a3cf59f893cd82 c7a741a425eb362a	Existing code outside app modules. Fix it when editing this code.
@@ -1247,38 +1224,30 @@ app/tests/test_issue_2984_nested_quote_pairing.py	B023	e599479f028e0af5	Keep loo
 app/tests/test_issue_2984_nested_quote_pairing.py	F401	feb14bfdf596e859	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_issue_2989_review_bracket_roles.py	F401	dafb073b9a8e6140	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_issue_2989_review_bracket_roles.py	F811	c01074c376af4497 a302c109f3ca0cbd a302c109f3ca0cbd	Existing repeated definition outside app modules. Confirm which one runs before removal.
-app/tests/test_issue_3049_cjk_checkpoint_splits.py	F401	e880bfdaa7bd64a7	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_issue_3214_auto_quote_gate.py	F401	feb14bfdf596e859	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_issue_3214_auto_quote_gate.py	PERF401	1ad4c07832fd32e6 2aa15334da74f669 5591b724045e4e7b	Existing code outside app modules. Fix it when editing this code.
-app/tests/test_issue_3261_quoted_exclamations.py	F401	886cb7235dc5abbf	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_issue_3267_plain_skip.py	PERF401	3143fcf593c1a154 6707f2e5a79cada5	Existing code outside app modules. Fix it when editing this code.
 app/tests/test_issue_3271_divider_rewrites.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_issue_3412_voice_422_schema.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_issue_3454_3455_step1_plan_pins.py	F841	94efe53592fdd1f1	Existing unused result outside app modules. Check whether the call matters before removal.
 app/tests/test_issue_3646_unreadable_fingerprints.py	F401	790e8bb4b666dc4c	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_issue_3723_extra_output_run.py	F401	2448993524e8ab25	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_issue_3723_extra_output_run.py	F811	c01074c376af4497	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_issue_3784_long_single_quotes.py	F401	cc494f146ff95b9c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_issue_3786_kept_single_marks.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_issue_3787_3215_post_carry_quotes.py	F401	2448993524e8ab25	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_issue_3848_windows_nested_staging.py	F401	cdb058f65d87b50f	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_issue_3884_book_write_walk.py	F401	9f13145fc652434b	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_issue_3884_damaged_journal_startup.py	F401	2d0ac311d5902325 cdb058f65d87b50f	Existing unused import outside app modules. Check patch targets and side effects before removal.
+app/tests/test_issue_3884_damaged_journal_startup.py	F401	2d0ac311d5902325	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_issue_3884_damaged_journal_startup.py	F811	e7e0794293c82a4a	Existing repeated definition outside app modules. Confirm which one runs before removal.
-app/tests/test_issue_3942_stuck_chunk_restore.py	F401	cdb058f65d87b50f	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_issue_3958_damaged_export_record.py	F401	cdb058f65d87b50f	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_issue_3958_damaged_export_record.py	F811	c01074c376af4497 9442f245f563b2be e7e0794293c82a4a	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_issue_4328_skip_source_label.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_issue_628_whitespace_entries.py	F401	6ed164ffc8580008	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_journal_identity_readers.py	B023	b405d564efb45db0 fa8af134e13ec26b 13bfcb6a31b2c583 e7fe32d3279279e2 8cda8f536f8dc56c d05057c2f877e0c9 f282c3b0e03cf936 2904d2e75e54488f 6224403e02f5a846	Keep loop closure binding pending a lifetime review.
 app/tests/test_journal_identity_readers.py	F401	12de0fbf048c5282	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_journal_identity_readers.py	F811	84d8dc89364c22f3 dfcb6db1ab130a49	Existing repeated definition outside app modules. Confirm which one runs before removal.
-app/tests/test_json_depth.py	F401	edd767243587d332	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_json_depth.py	F811	c01074c376af4497 e7e0794293c82a4a	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_language_resume_guards.py	F401	0381b865afde2a5b	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_launcher_llama_assets.py	F841	6480c0e0f3ea2057	Existing unused result outside app modules. Check whether the call matters before removal.
 app/tests/test_launcher_supervisor.py	B023	9510fbb2db6bf3d3 8cbbbd8fe86ddcd0	Keep loop closure binding pending a lifetime review.
-app/tests/test_lazy_regex.py	F401	0b64fc489732fdd0 3a7850da6c155abc	Existing unused import outside app modules. Check patch targets and side effects before removal.
+app/tests/test_lazy_regex.py	F401	0b64fc489732fdd0	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_lazy_regex.py	PERF401	36a1b0a8dc2f9d12	Existing code outside app modules. Fix it when editing this code.
 app/tests/test_legacy_batch_cleanup.py	B023	950ed8bf5adfec74 de9dd8e50360ae58 dc3d83825fae7414 76bc23d530b467e9 e72fb05380d35bd1 2d9ee7d12da2b31d ace18ad0a2a5ab8e 4d3f909dec33a5f2 3952656ac64c543c de9dd8e50360ae58 2d9ee7d12da2b31d 3952656ac64c543c	Keep loop closure binding pending a lifetime review.
 app/tests/test_legacy_text_encoding.py	F811	c01074c376af4497	Existing repeated definition outside app modules. Confirm which one runs before removal.
@@ -1326,7 +1295,6 @@ app/tests/test_lora_generation_cache.py	BLE001	748aad3c4cb509f5 748aad3c4cb509f5
 app/tests/test_lora_generation_cache.py	F401	bea200c180e99a4c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_lora_input_batch.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_lora_observed_serving.py	B023	2238cb81713d1f69 2238cb81713d1f69 bcfbcd1e0c6af770 a4a9904d06eab941 2b59e9ff9f0f1a5b 63c3c56b3e84c932 501eab2683c34ae0 21ac4e587af9bd72 b14ab3b9f73c5a35 330723d5e43225b3 206cc3818dd7d97a d6a657352473c77c 68f2f9458cb212d6 7d1e285efcd75bf3	Keep loop closure binding pending a lifetime review.
-app/tests/test_lora_promotion_identity.py	F401	cdb058f65d87b50f	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_lora_review_integration.py	F401	e947ab6834c4a00b e947ab6834c4a00b	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_lora_route_safety.py	B023	08ea47c93c8666a0 47e6fc75fd015cd2 fa568346fbc72d8a b8b4520b50b93a31 7ddf02d35b8920a4 f1be77962ce37185 a905dc86b20bc69f 7ddf02d35b8920a4 f1be77962ce37185 aa7bfefd294cfd0a 154298e84f297068 b863c2ca3f4c8f05 26d15e87c396ce8f 6dddaadbbba081cd 26d15e87c396ce8f b83a3acdd3e1dc71 ceb7c98a4ce0da21 3e4b77b24487fc42 7bfa12649c2360f1 e260e92cb7639a40 29f4c046abefea64	Keep loop closure binding pending a lifetime review.
 app/tests/test_lora_route_safety.py	F401	e77c0de75824b5af	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -1343,7 +1311,6 @@ app/tests/test_lora_worker_responsiveness.py	B023	91c956000a1403d7 b04980aa9ebe3
 app/tests/test_lora_worker_responsiveness.py	F401	790e8bb4b666dc4c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_m4b_cancellation.py	B023	3f224c7623c7b782 e3723a13eca4983c ea93c2a4ebe7ce87 6bd0824a04f49e3c f2935c93a4d976fe 790ef8111141daad 8cf66ea4ca55f0de	Keep loop closure binding pending a lifetime review.
 app/tests/test_m4b_cover_admission.py	F401	75820868bd75a24e	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_m4b_cover_bytes.py	F401	c16c685a9fdbe520	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_m4b_cover_pixel_budget.py	B905	58bdc005a1fbabc0	Preserve zip truncation until input lengths are checked.
 app/tests/test_m4b_cover_pixel_budget.py	BLE001	d1600250b5bd4cb4	decode - Fixture captures exceptions for observation or cleanup.
 app/tests/test_m4b_export_quality.py	B023	9f1d9c231ecfa623 2822b43df6a92ad2 9b01ff21612d65f9 b3157be345caec24 db06a4b7b15b0a9f 3a1f95bec2826cec d6268782f90fa13a ff5058d655ced70c 958d65339b6012de f440499b5f9316ac ca1c0acca8b39e96 d580dd0a82a8e35e 6b22702174c6a7d6	Keep loop closure binding pending a lifetime review.
@@ -1364,7 +1331,6 @@ app/tests/test_mastering_output_layout.py	B023	e815fde05e2fe84a	Keep loop closur
 app/tests/test_merge_integrity_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_mlx_lora_worker.py	B905	a082e01e320107d2	Preserve zip truncation until input lengths are checked.
 app/tests/test_model_download_publication.py	B023	54e85ce02d8593ff d8b40fda60e5a4f0 0c02b9e71cc8f68a a88a0b0d0e631d66 36622dd9f863dccc	Keep loop closure binding pending a lifetime review.
-app/tests/test_model_system.py	F401	2448993524e8ab25	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_model_system.py	PERF401	52f76b82d81f5ced 83cc60a52672d63d	Existing code outside app modules. Fix it when editing this code.
 app/tests/test_morning_chain.py	B023	f38d0ca0ff2c2a3e	Keep loop closure binding pending a lifetime review.
 app/tests/test_mp3_backpressure.py	BLE001	9f7f36bd60383235	run - Fixture captures exceptions for observation or cleanup.
@@ -1383,13 +1349,10 @@ app/tests/test_narrator_strategy_ownership.py	F401	946640a9dc2a0d21	Existing unu
 app/tests/test_narrator_strategy_queue_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_native_batch_root_aliases.py	B023	0025003580a5b113 1e34cd58544255ed ef254fd400ccef6c b6c14e682b745d4b 13d7202b5d062dc3 da3483303dfac160 c874298ed6bf96e5	Keep loop closure binding pending a lifetime review.
 app/tests/test_native_windows_readiness_runner.py	B023	6f95a489b6a7dfff 89362023b7128c8a c4c7936e90435b34 5bb4a7d1ff2f37f4	Keep loop closure binding pending a lifetime review.
-app/tests/test_nested_dash_dialogue.py	F401	2abc13a196745c7c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_nickname_regressions.py	B023	0b9ab15263f3b353	Keep loop closure binding pending a lifetime review.
 app/tests/test_no_machine_paths.py	BLE001	e94a52500c796805	source_files - Fixture falls back to a source walk.
 app/tests/test_no_machine_paths.py	S110	eb8e8262dc8b65cc	source_files - Fixture falls back to a source walk.
 app/tests/test_nonprose_category_expansion.py	B905	e780969b68f8da79	Preserve zip truncation until input lengths are checked.
-app/tests/test_normalize_for_speech.py	F401	f77854ec45ad6446	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_nul_path_refusals.py	F401	edd767243587d332	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_numbered_chapter_boundaries.py	B905	e60abfc9a302b55d	Preserve zip truncation until input lengths are checked.
 app/tests/test_occurrence_pronunciation_generation.py	B023	6e4e7cbbdb35a24a df7fe50b381fd954 6fcb6ae67f85f01a c46007fcad315b0e 29c34574e77f070b a6c986a24095e523 e9faf334fc8f4416 0aacb9db303d75de 4e4388e95a35e4b8 f0c439a68156cb9d 20195ccbdf7d26d9 eb6fd2312ed15ba5 323b15ce12c4c295 6d4c809fafa3fdb1 a7c768cf788a1b09 5bb6a513dfebf88c 63727edc3a6d9c88 93f54aa63fd41032	Keep loop closure binding pending a lifetime review.
 app/tests/test_open_quote_recovery.py	F401	feb14bfdf596e859 feb14bfdf596e859 feb14bfdf596e859 feb14bfdf596e859 feb14bfdf596e859	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -1420,22 +1383,18 @@ app/tests/test_persona_grounding.py	B023	31d8e4e8f0916578 6e45836ddb4a05f4 613da
 app/tests/test_persona_grounding.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_persona_name_lookup.py	F401	7f91471b5bbb77cc	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_persona_name_lookup.py	F811	c01074c376af4497	Existing repeated definition outside app modules. Confirm which one runs before removal.
-app/tests/test_persona_prompt_presets.py	F401	2abc13a196745c7c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_persona_provenance.py	B905	bd562cdde5632780	Preserve zip truncation until input lengths are checked.
-app/tests/test_persona_ref_selection.py	F401	653085a6b4605efa	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_persona_reference_budget.py	B023	3b4e60c87737dc27	Keep loop closure binding pending a lifetime review.
 app/tests/test_persona_reference_budget.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_persona_reference_identity.py	B905	583960359ff70ebf f6a52cbc036acae4	Preserve zip truncation until input lengths are checked.
 app/tests/test_persona_run_voice_rule.py	PLW1508	d3540c3aab14539b	Existing code outside app modules. Fix it when editing this code.
-app/tests/test_persona_sample_cutting.py	F401	653085a6b4605efa	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_persona_text_controls.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_pinokio_menu_default.py	F401	eac45827e45ea3e5	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_pitch_profile_matrix.py	PERF401	2815ebbeead89cac	Existing code outside app modules. Fix it when editing this code.
-app/tests/test_pixel_art.py	F401	059edebf1f669c3d	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_playback_sequence_epochs_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_polling_recovery_guidance_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_pr_check_completeness.py	B023	13d4f07fe8fc8df5 6246b6893e5f5c21 894f4dea3351c0cc e992cd6b52dc0612 affc6078330adffb 406639ce021f87d7 72bd8183dac43441	Keep loop closure binding pending a lifetime review.
-app/tests/test_pr_check_completeness.py	F401	fe0b74d4cc1553b6 7cb398b5fbebad56 54d13c3be90f30cd	Existing unused import outside app modules. Check patch targets and side effects before removal.
+app/tests/test_pr_check_completeness.py	F401	fe0b74d4cc1553b6 7cb398b5fbebad56	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_preflight_ratio_bounds.py	F401	b9553fc32c68d5a1 fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_preflight_source_tokens.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_preflight_source_unicode.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -1443,7 +1402,6 @@ app/tests/test_preparer_admission_cancel.py	B023	707b959c8a02b479 a9200d05693eaa
 app/tests/test_preparer_admission_cancel.py	BLE001	553e04f0e9dc1865	stream_worker - Fixture captures exceptions for observation or cleanup.
 app/tests/test_preparer_admission_cancel.py	F401	4d2c187d4bdea00c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_preparer_asr_limits.py	B023	6cf9e0c3008aac6c cbf127ac2822d4f5 3c458f1fc0539fe3 0429457b822d19ac b2d3a28c2f297cbc eb19da3cf9a9ca0f d48e2f8d568bfa08 a7aabe0d85121159 3d9d577c84521561 acd6fa8f5668d027 2373dcf32866815e	Keep loop closure binding pending a lifetime review.
-app/tests/test_preparer_asr_validation.py	F401	f9c5bfe59c61296f	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_preparer_batch_eta.py	B905	2701a20d07ff2926	Preserve zip truncation until input lengths are checked.
 app/tests/test_preparer_batch_uploads.py	B023	37b98df4393a1c8c	Keep loop closure binding pending a lifetime review.
 app/tests/test_preparer_batch_uploads.py	B905	2d42a30a06d86917	Preserve zip truncation until input lengths are checked.
@@ -1451,19 +1409,13 @@ app/tests/test_preparer_cancel_cleanup.py	BLE001	aa853fe32f7c5bd5	fake_get - Fix
 app/tests/test_preparer_cancel_cleanup.py	BLE001	08023fab9255c5ca	run_smoke - Fixture captures exceptions for observation or cleanup.
 app/tests/test_preparer_cancel_cleanup.py	S110	7c4a99582b096ae4	fake_get - Fixture tolerates a missing status response.
 app/tests/test_preparer_ctc_confidence.py	B905	48fde010e5590fa9	Preserve zip truncation until input lengths are checked.
-app/tests/test_preparer_deleted_dataset.py	F401	2abc13a196745c7c	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_preparer_file_locks.py	F401	2abc13a196745c7c	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_preparer_gpu_logging.py	F401	2abc13a196745c7c	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_preparer_kept_work.py	F401	2abc13a196745c7c	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_preparer_m4a_input.py	F401	2abc13a196745c7c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_preparer_metadata_reads.py	F401	2227432f4d6e93e3	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_preparer_progress_output.py	F401	4d2c187d4bdea00c	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_preparer_rf64_scratch.py	F401	2fe540b328201d75	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_preparer_run_manifest.py	F401	120bbeabc9c5fc4b	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_preparer_run_state.py	B023	048a990400772563 40aa67a0d0c2a3bd	Keep loop closure binding pending a lifetime review.
 app/tests/test_preparer_run_state.py	B905	1f34866784304738	Preserve zip truncation until input lengths are checked.
 app/tests/test_preparer_turn_boundaries.py	B905	53c14f86e53d15c4	Preserve zip truncation until input lengths are checked.
-app/tests/test_preparer_volume_publication.py	F401	31e7ef4ea1680360 9d77119f5ce2900c 2abc13a196745c7c	Existing unused import outside app modules. Check patch targets and side effects before removal.
+app/tests/test_preparer_volume_publication.py	F401	31e7ef4ea1680360 9d77119f5ce2900c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_preparer_zip_records.py	F401	790e8bb4b666dc4c 80cc5a6e2c908db6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_preset_editor_modal_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_private_task_logs.py	B023	a77faa20a713540c 2f73fee579cc4226 795c3ad7d9ac7ced 1a2ce9b02aad1f3c 1a2ce9b02aad1f3c	Keep loop closure binding pending a lifetime review.
@@ -1482,7 +1434,6 @@ app/tests/test_project_scope_failures.py	B023	e1a817124efbf426	Keep loop closure
 app/tests/test_project_scope_voices.py	B905	dc753019bf5b47b5	Preserve zip truncation until input lengths are checked.
 app/tests/test_project_status_journal.py	B023	0897fd11add90237 074e2d2ee86b7859 15b7f258ad267cc0 ec9de35b563dc01a ec9de35b563dc01a 2394989070a9eece 6719a4f15f0d2fc7 13c157191c407812 d95d259e01c078ce	Keep loop closure binding pending a lifetime review.
 app/tests/test_project_status_journal.py	BLE001	28b4f40317348030	run - Fixture captures exceptions for observation or cleanup.
-app/tests/test_project_status_journal.py	F401	1aa9a5414f9d4c0b	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_promote_adapters.py	B023	5a3c1dca39486ee6 4784a2593e06b5f4 06d97e4d526c907f	Keep loop closure binding pending a lifetime review.
 app/tests/test_promote_adapters.py	F811	06e098decb133320	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_promotion_publication_transaction.py	B905	edd8168dd76c4d0b	Preserve zip truncation until input lengths are checked.
@@ -1493,17 +1444,12 @@ app/tests/test_prompt_negative_cache.py	B007	98365956278e3cfa	Retain the existin
 app/tests/test_prompt_reset_defaults_js.py	F401	2b9374e0a19c0565 c0ebd261bad3ed9b	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_prompt_token_truncation.py	B023	be3313765bc32774 e0f0e2c9eae0defc	Keep loop closure binding pending a lifetime review.
 app/tests/test_prompts_match_the_gate.py	F401	feb14bfdf596e859	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_pronunciation.py	F401	665e2c81231b1c8c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_pronunciation_dispatch.py	B023	55210401519bb7fb 4ba445e013655709 b650f85779410e93 b7d237f04433e566 f1e93b59534ec343 3fe7aacbcb5b98b0 fa404a62177c4d10 81d8c677f4ac8041 886844f17a5a1cda 41db714cc5256d2a 785c9adf2c56410d	Keep loop closure binding pending a lifetime review.
-app/tests/test_property_4329_carried_straight_closer.py	F401	2448993524e8ab25	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_property_british_replies.py	F401	946640a9dc2a0d21 bf90f3979843f47f	Existing unused import outside app modules. Check patch targets and side effects before removal.
+app/tests/test_property_british_replies.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_property_dialogue_spans.py	B905	5da70be0a8671adc	Preserve zip truncation until input lengths are checked.
-app/tests/test_property_epub_package.py	F401	bf90f3979843f47f	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_property_log_redaction.py	PERF401	4b8d387c860ef771	Existing code outside app modules. Fix it when editing this code.
 app/tests/test_property_persona_name_lookup.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_property_promote_adapters.py	PERF401	4afd6932f7eabec1	Existing code outside app modules. Fix it when editing this code.
-app/tests/test_property_recovery_boundaries.py	F401	1aa9a5414f9d4c0b	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_property_review_keeps_audio.py	F401	c16c685a9fdbe520	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_property_rules_jobs_machine.py	F401	cef0ebd361d73609 3c07543d60e0a1ab	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_property_rules_jobs_machine.py	F811	c01074c376af4497	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_property_rules_quotes_spans.py	F401	ea1b66daa10df350	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -1517,13 +1463,12 @@ app/tests/test_publication_crash_recovery.py	B023	98e0a6395b8f2c9d 4553133726a83
 app/tests/test_publication_crash_recovery.py	F811	c01074c376af4497 e7e0794293c82a4a	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_publication_keeps_work.py	F811	e7e0794293c82a4a	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_publication_preview_api.py	B023	b03cb69f78a0d2eb ee90f50a1fa48fa0 0337ad146109a28c	Keep loop closure binding pending a lifetime review.
-app/tests/test_python_support.py	F401	2448993524e8ab25	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_question_punctuation_ab.py	B023	2f4cbb890304f130 8e50cd7459c2b07f	Keep loop closure binding pending a lifetime review.
 app/tests/test_queue_chain_lib.py	F401	eac45827e45ea3e5	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_queue_process_identity.py	B023	cf49c0ec8e093e7e cc44e2fa97389710 cc44e2fa97389710 6975fdfb1ec90410	Keep loop closure binding pending a lifetime review.
 app/tests/test_queue_process_identity.py	F401	c34547860d053468	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_queue_source_preflight.py	F401	0e67b77f7965904e	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_quotation_style.py	F401	b0e4a299629834f0 946640a9dc2a0d21 e4bbd061e0dfa856 9cb111ce4c9e063c 2abc13a196745c7c	Existing unused import outside app modules. Check patch targets and side effects before removal.
+app/tests/test_quotation_style.py	F401	b0e4a299629834f0 946640a9dc2a0d21 e4bbd061e0dfa856 9cb111ce4c9e063c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_quote_role_parse_gate.py	B023	b5aeecd3109b2e30 636ba6b2df5b8b71 bc7839432ee556af 8051cc1b95365f36 18bbe46d68dbced8	Keep loop closure binding pending a lifetime review.
 app/tests/test_quote_role_parse_gate.py	B905	ecad3ad488eb2a6f	Preserve zip truncation until input lengths are checked.
 app/tests/test_quote_role_parse_gate.py	F401	05eb8385f7bbd289 05eb8385f7bbd289	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -1596,7 +1541,6 @@ app/tests/test_remaining_goal_chain.py	F401	4d2c187d4bdea00c	Existing unused imp
 app/tests/test_remote_tts_asset_cleanup.py	B023	3c3b700dae67266d 3c3b700dae67266d 7668c025192140ef	Keep loop closure binding pending a lifetime review.
 app/tests/test_remote_tts_asset_cleanup.py	BLE001	f7e420c88004b87e	test_cleanup_failure_is_visible_without_masking_primary_cancel_or_failure - Fixture captures exceptions for observation or cleanup.
 app/tests/test_remote_tts_asset_staging.py	F401	3b8a89eaae516e8f	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_render_recovery.py	F401	fd4669ef5bdfd521	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_repair_snapshot.py	B023	9fda1c66e3433f96 f0a2fc906142688f c15deef0141ad81c c09cbc2fb7047117 205786b624e7a798 99feccdc445e1ddf e3cd1e451f791d3c	Keep loop closure binding pending a lifetime review.
 app/tests/test_repair_source_llm.py	B007	f13993df741d6528 a34e53157964d6ca	Retain the existing loop unpacking.
 app/tests/test_repair_source_llm.py	B023	16c6b0b9c9a5309c	Keep loop closure binding pending a lifetime review.
@@ -1635,7 +1579,6 @@ app/tests/test_review_active_prompt_validation.py	BLE001	310d741456933b33	run_ma
 app/tests/test_review_bidirectional_resume.py	F401	9ccf443a9ef0656e	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_review_bidirectional_resume.py	F811	4ee413c57cc5d6e9	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_review_change_accounting.py	B023	5098bd67aef2a109 c5679f5c90d01b50 6a843e4a1e04da72 3fc2469527857e05	Keep loop closure binding pending a lifetime review.
-app/tests/test_review_checkbox_persistence_js.py	F401	1acd24861aacd573	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_review_checkpoint_deltas.py	B023	2abb016b916155f6 66a2b25936821d72 430332fad3b013eb 28d60af5b10e2aad	Keep loop closure binding pending a lifetime review.
 app/tests/test_review_checkpoint_summary.py	B023	f03d235b494153ab 7f2488592c91c917 11ed582c61a76a83 71ed5844689262d6	Keep loop closure binding pending a lifetime review.
 app/tests/test_review_checkpoint_summary.py	BLE001	9d5031046ca76583	run - Fixture captures exceptions for observation or cleanup.
@@ -1645,7 +1588,6 @@ app/tests/test_review_directional_proof.py	F401	4de6b7bd37c053aa 8cecc610ecb16ba
 app/tests/test_review_failure_message.py	F541	c3146ddd303ebdcd e7135085395015f9	Existing f-string without placeholders outside app modules.
 app/tests/test_review_final_boundaries.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_review_followup_2222.py	F401	0e67b77f7965904e	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_review_keeps_audio.py	F401	c16c685a9fdbe520	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_review_keeps_audio.py	F811	c01074c376af4497 fe7a627264b6777d	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_review_key_order_lineage.py	B023	6e63baa2a4bfa1a1 025659d64f6211aa 2b15fb61636b1cda a625c1f123fff2f3 342ef0bffe0a3637	Keep loop closure binding pending a lifetime review.
 app/tests/test_review_key_order_lineage.py	B905	a5ff2bc7773d09cb 81f753d88d44b97a	Preserve zip truncation until input lengths are checked.
@@ -1669,7 +1611,7 @@ app/tests/test_review_round4_supplemental.py	F401	5a41a1cac3dbdef2	Existing unus
 app/tests/test_review_round4_supplemental.py	F841	9c9ff8bf0e551ed1	Existing unused result outside app modules. Check whether the call matters before removal.
 app/tests/test_review_save_as_source.py	B905	3b56e08a9a5ecaf8	Preserve zip truncation until input lengths are checked.
 app/tests/test_review_scoped_source_span.py	B007	3e393cf097bf2aa1 6eb645f116d839d2	Retain the existing loop unpacking.
-app/tests/test_review_script_durability.py	F401	0381b865afde2a5b cabd880ab31516aa	Existing unused import outside app modules. Check patch targets and side effects before removal.
+app/tests/test_review_script_durability.py	F401	0381b865afde2a5b	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_review_source_binding.py	B905	46efca10a6856385 ef45737b312fa9e2 f2063bc400c4c2c4 3e440e6950f11047 a8556ee0db83b4e8	Preserve zip truncation until input lengths are checked.
 app/tests/test_review_source_spans.py	B023	594ef2490499e799 47a02466d30c51ce 1d5f2a9be4515e83 f8207ea466c9714d dcef3dc2a4c6f2f7 9f3167c2b4379e4c 594ef2490499e799 02ce15e99ed32c01 a35df32f3abcc853 e6bbeb00ea02697b ee0e63b79453f840 118d7df836c86089 ad56b33885af1380 5526e7722cc2a590 018fc86ab79a60d6 0b7625f8b54bcf5f ca6f0a01598d24ff 39f27e296f18433b 594ef2490499e799 eff4c5aabdd0125e ad56b33885af1380 4b3374b8dd281dd5 567f1b95dbb352b1 a5bec3aeafb45365 48a2ab4e8a6eeda6 39f27e296f18433b	Keep loop closure binding pending a lifetime review.
 app/tests/test_review_source_spans.py	B905	868cd5e29a45a164	Preserve zip truncation until input lengths are checked.
@@ -1732,7 +1674,6 @@ app/tests/test_script_recovery_transaction.py	BLE001	54585aa95b7fef8f 54585aa95b
 app/tests/test_script_request_size_limits.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_script_selection_binding.py	F811	e7e0794293c82a4a	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_script_upload_quota.py	B023	3f168e961231912e	Keep loop closure binding pending a lifetime review.
-app/tests/test_scripts_library_preflight_safety.py	F401	8606a769b075e26d	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_sec_err_2.py	F811	e7e0794293c82a4a	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_sec_err_3.py	F811	e7e0794293c82a4a	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_security_headers.py	F401	fc4d5b1d69060de8	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -1768,7 +1709,6 @@ app/tests/test_sound_design_registry.py	B905	bc7331caaf4d3bae	Preserve zip trunc
 app/tests/test_sound_design_registry.py	F401	aecbb1aa1ea44ed5	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_sound_design_staging.py	BLE001	c2d3aa50a87c1fd4	worker - Fixture captures exceptions for observation or cleanup.
 app/tests/test_source_coverage.py	F401	6bda97ecc4d856dd	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_source_encoding.py	F401	2246fa4fa2f93bba	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_source_resume_cursor.py	B023	730e159de553d573	Keep loop closure binding pending a lifetime review.
 app/tests/test_source_upload_held_routes.py	F401	05eb8385f7bbd289	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_source_upload_publication.py	F401	520423a2dd5e8134	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -1778,7 +1718,6 @@ app/tests/test_speaker_review_api.py	B017	5d25bd9cff92d04c	Keep existing asserti
 app/tests/test_speaker_review_api.py	F401	b21a516010679d23 e2e68fd3be40ba46 b0e4a299629834f0 bec8b67050eaae12 c9fb5f88a75d5157 a2fec26d5e68182a	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_speaker_review_api.py	F841	6700c35b744e2156	Existing unused result outside app modules. Check whether the call matters before removal.
 app/tests/test_speaker_traits.py	F841	c1e33fac7d05e531	Existing unused result outside app modules. Check whether the call matters before removal.
-app/tests/test_speech_numbers.py	F401	f8b3a60a88d35e0d	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_speech_retry_fixes.py	F401	ef9301e7d770e946	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_speech_retry_integration.py	B023	b5aeecd3109b2e30 1c12671860a947ad ca0738f458ba5ed3 1cda5f9c43410c88	Keep loop closure binding pending a lifetime review.
 app/tests/test_speech_retry_integration.py	F841	98e070c0bfd92db4	Existing unused result outside app modules. Check whether the call matters before removal.
@@ -1791,8 +1730,6 @@ app/tests/test_stage4_checkpoint_runner.py	PERF401	c7a6f0dead4d0d43 58e0ac341ec1
 app/tests/test_stage6_checkpoint_runner.py	RUF024	8b2cd857706d5a7c	Existing code outside app modules. Fix it when editing this code.
 app/tests/test_stage7_pitch_runner.py	B905	2e5fc785355e8e81	Preserve zip truncation until input lengths are checked.
 app/tests/test_stage7_pitch_runner.py	F401	63c65c76b878eda5	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_start_js_handlers.py	F401	c210e83902253cad	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_startup_lazy_imports.py	F401	3a7850da6c155abc	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_startup_task_ownership.py	B023	76c6cca8645efa1a b9c04d061a43dc7c 4e9dcb529626c3e5 71f1a7e0355964ff 811cd04be7c3c8d7 17447051dce05b90 d20c52bac14021ea dfacc527b695979d	Keep loop closure binding pending a lifetime review.
 app/tests/test_startup_task_ownership.py	F401	790e8bb4b666dc4c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_startup_task_ownership.py	F841	7ac018763b626dd8	Existing unused result outside app modules. Check whether the call matters before removal.
@@ -1825,7 +1762,6 @@ app/tests/test_synthesis_render.py	B023	13f83218d79b0ad6 5983ea94288eb1bf 33cf6f
 app/tests/test_synthesis_render.py	BLE001	f2abb48ac88f8323	run - Fixture captures exceptions for observation or cleanup.
 app/tests/test_synthesis_window_dispatch.py	B023	944134f7e045fad3 d340c9e697f184d1 bc5021ee3881ec1a b467039810c94e1c	Keep loop closure binding pending a lifetime review.
 app/tests/test_synthesis_workspace.py	B023	6ec61a4498c27a8d 6ec61a4498c27a8d 9a7b0eef0f941813 49aa1fe0a5b86c0b e9581ea52afbd471 2a14c6f1047f2e8d af54c57f99b9f841 5c4cecc295d7ba02 771bb78d5b848400 574b300bd259f320 64e08ac22db78b8e 64e08ac22db78b8e 863bb66b9678c694 86a1c05f3afcad82 598ac40c097370cc e152df798a18e3fd 879425fce0d58e02 879425fce0d58e02 af54c57f99b9f841 5c4cecc295d7ba02 abf6453d2cb2776c cdcd1b577a013f5c 574b300bd259f320 f7fe8da03df94db7 f7fe8da03df94db7 fd343d0deeb03097 73fb7e9e1192b6a7 71607d146c5bd3d8 308249533fd8c4c0 191fa26634151817 191fa26634151817 d370e2ea80b3581c 21a310a9d0ad630c 181087eb7a53a609 0fae585805132775 2087d56c3e5b3f25 a9c84d0352a10e81 cf0095bbefd92cfb 3dee237fb1e2081a ad57584722ff6fbc 9632781a4f53f984 2bdaddac882420b2 7af06af7dce52533 9ece598c1c678666 bae8c437b1f95bc8 fcd0b43a7c275615 ca797d891bfb0d82 0001156ee70b029b 0001156ee70b029b d0cc2ed1ce2883f1 8c26953d6c684a4c 89cb123ee0dfb7eb 62d03641f2b35c64 f642078fb4ed4940 c343974b09f40da5 352dc563ba630c54 11124fd7a226a66b f2783fbcc79d51be 22aaa319f838cf3d fc7abbd19ad5ee98 8364761402fbea26 5a920c495a4478d7 abb979982612c5fb 89df1a3ff4769921 26cc3696a7d09fc8 ef519e198f1f52a0 136cfbf5b79cbe15 e81f9212fc2eea79 c67cf07b1ee88d81 2389863635af0240 f469624a846d3c13 7e74066a9e0b2b81 fa9e59926a65469f 693942610c1386c3 c961a28805a54dd3 e813f0b5d543074b e8b56ed2cbde2314 8f4592a4ddaaebb9 f5bf2c8cfef598a8 93b45d62fe64a794 1819350a2cd001f2 e32ebcd11d5a7ec0 721650012a320b03 e79fd92c08252c40 b3fb577ebdfa1e19 a8656ffa8f9d82f7 c3f5a90e73e832d6 d61944504077bebb d61944504077bebb	Keep loop closure binding pending a lifetime review.
-app/tests/test_system_gpu_availability.py	F401	41960b4044420573	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_system_stats_poller_timeout_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_take_capture_admission.py	B023	ade92ef30b150955 d2f5c3a5c20af617 5dbc5faf04e75289 5dbc5faf04e75289 ac7794938dbca008 ac7794938dbca008 4699118d11b9aaa1 255f262ec49ea89c 4699118d11b9aaa1 95b3e4b7a4f5d7ca 95b3e4b7a4f5d7ca 2b47f94d6c6aa55e feb9b226ba25ee9e c5da91358df0e317 3eb6cefd0f019b98 27c8a61ef3b990f5 c3dc4c59c256bdc5 ca8c1d060884f0d7 8cfc552fc097c5f6 33d467fc787d6ea6 9a517e2bf5c40cec 007eba9edfeb3b2b e31c4fc8f3d72489 d6b693a4373fd6da	Keep loop closure binding pending a lifetime review.
 app/tests/test_take_history_policy.py	B023	aa3dad1b3379fc6e c3bd49399108e96d cc7c4250f90593fa	Keep loop closure binding pending a lifetime review.
@@ -1839,7 +1775,7 @@ app/tests/test_take_restoration.py	BLE001	cc3ab30e2e9aec98	run - Fixture capture
 app/tests/test_take_restoration.py	BLE001	0f97391ab0626b95	save - Fixture captures exceptions for observation or cleanup.
 app/tests/test_take_restoration.py	BLE001	8f551d7c99b81669	test_actual_process_death_during_restore_keeps_one_coherent_selection_and_retries - Boundary reports failure or records an unavailable result.
 app/tests/test_take_restoration.py	BLE001	2b80c02ed9cfe85e	work - Fixture captures exceptions for observation or cleanup.
-app/tests/test_take_retention_missing_audio.py	F401	9d0e1d8e01025c7e cdb058f65d87b50f	Existing unused import outside app modules. Check patch targets and side effects before removal.
+app/tests/test_take_retention_missing_audio.py	F401	9d0e1d8e01025c7e	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_takes_repair_bundle.py	F401	feb644c7657e36df	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_takes_repair_bundle.py	F841	d19b4099713d12fc 71e0c7b78c966029	Existing unused result outside app modules. Check whether the call matters before removal.
 app/tests/test_task_claim_ownership.py	BLE001	13e48bef8b9f8755	run - Fixture captures exceptions for observation or cleanup.
@@ -1849,7 +1785,6 @@ app/tests/test_task_log_redaction.py	F811	c01074c376af4497	Existing repeated def
 app/tests/test_task_outcomes_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_task_resources.py	BLE001	d02f4d14bda0c3a6	mutate - Fixture captures exceptions for observation or cleanup.
 app/tests/test_task_resources.py	F841	52cde475c1aebf8f	Existing unused result outside app modules. Check whether the call matters before removal.
-app/tests/test_text_check_growth.py	F401	3a7850da6c155abc	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_text_diff_large_books.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_text_diff_reply_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_three_pass_cast.py	B023	f1ddc3d8395d7f8c	Keep loop closure binding pending a lifetime review.
@@ -1862,14 +1797,13 @@ app/tests/test_three_pass_generate.py	B023	6d6774aab5f73a9b 5ca9cefd1b0f4582 e07
 app/tests/test_three_pass_keep_exhausted.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_three_pass_quote_decisions.py	B023	38b3dc24fb9e428c eb427257621fb3cb	Keep loop closure binding pending a lifetime review.
 app/tests/test_three_pass_quote_decisions.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_three_pass_resume_properties.py	F401	946640a9dc2a0d21 fa6b421db49906c7	Existing unused import outside app modules. Check patch targets and side effects before removal.
+app/tests/test_three_pass_resume_properties.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_three_pass_shared_preprocessing.py	F841	5900eae70ad1618c	Existing unused result outside app modules. Check whether the call matters before removal.
 app/tests/test_time_split_chain.py	F401	ad3b6f7df414d22f	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_timeline_anchor_identity.py	B023	cdbaec9474195874 3378d457d14f75b8 3472524d1d3bf6e9 ce00826bfbb10de0 11bafb9f725a25e6 863cbb535b697381 bc1e047d76612819 bc1e047d76612819 e9307e0cc1a56031 ae353d6a74bcee9b 56bb2c228ee4f0e9 92f5c39613c8a5a2	Keep loop closure binding pending a lifetime review.
 app/tests/test_timeline_anchor_identity.py	F811	e7e0794293c82a4a	Existing repeated definition outside app modules. Confirm which one runs before removal.
 app/tests/test_timeline_anchor_identity.py	F841	bfeaf9c6d05162eb	Existing unused result outside app modules. Check whether the call matters before removal.
 app/tests/test_titled_chapter_headings.py	B905	0a3d2a43836ebda1	Preserve zip truncation until input lengths are checked.
-app/tests/test_tracked_source_text_gate.py	F401	706a2d77ee2c6fd5	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_train_split.py	F401	4d2c187d4bdea00c feb14bfdf596e859	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_training_audio_admission.py	B023	2fb38d87817bf8d7 ba7562b3b378766f 59235dc5829938ca 72ed67894c506d6a 5383a0fa1f2b5eba 5383a0fa1f2b5eba 5056204415b42e2d 0df0523aef3197d6 3b5a78697b04293d 3b5a78697b04293d 3b5a78697b04293d c643e763f743fd42 a3815de2900a1cc1 bdc11e9d15772426 62633df0c086a315 2cb3375e3aab9673 f1bfe631365dbf37 40e8680ac0731348 79341ee1fbcd9312 880f7411469d35c2 e496e95ffa984479 9e110246ee3e76b1 5065d6127fdedf35 5065d6127fdedf35	Keep loop closure binding pending a lifetime review.
 app/tests/test_training_dataset_residency.py	B905	f15c1ff9b0eae34e	Preserve zip truncation until input lengths are checked.
@@ -1925,7 +1859,6 @@ app/tests/test_voice_analysis_cache.py	F841	254364f990c98376	Existing unused res
 app/tests/test_voice_analysis_cache_identity.py	B023	8f343198f01b1404	Keep loop closure binding pending a lifetime review.
 app/tests/test_voice_analysis_checkpoint_shards.py	B023	d7ef38e7c6053982 06149f009abbe2fd	Keep loop closure binding pending a lifetime review.
 app/tests/test_voice_analysis_checkpoint_shards.py	F401	6a912dadfb7bc479 181a2cdaf131f198	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_voice_analysis_safety.py	F401	706a2d77ee2c6fd5	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_voice_analysis_small_projection.py	B023	ef54ab21cb6a4531 a430dc76a9c5b0d8	Keep loop closure binding pending a lifetime review.
 app/tests/test_voice_analysis_zip_reuse.py	B905	3ee07c01dadd71db fa6526a24d7c918c	Preserve zip truncation until input lengths are checked.
 app/tests/test_voice_asset_failure_paths.py	F401	50084655e560766c	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -1934,9 +1867,7 @@ app/tests/test_voice_autosave_metadata.py	F401	946640a9dc2a0d21	Existing unused 
 app/tests/test_voice_book_snapshot.py	B023	a0cfd8e339d26a7b a0cfd8e339d26a7b 1902dcb13fe08d20 85b9988df0444e11	Keep loop closure binding pending a lifetime review.
 app/tests/test_voice_candidate_page_save.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_voice_candidate_trace.py	F811	c01074c376af4497	Existing repeated definition outside app modules. Confirm which one runs before removal.
-app/tests/test_voice_candidates.py	F401	cdb058f65d87b50f	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_voice_collisions.py	F811	c01074c376af4497	Existing repeated definition outside app modules. Confirm which one runs before removal.
-app/tests/test_voice_config_remap.py	F401	c16c685a9fdbe520	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_voice_config_revision.py	B905	fc8d630ed3024800	Preserve zip truncation until input lengths are checked.
 app/tests/test_voice_config_revision.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_voice_config_shapes.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -1959,12 +1890,10 @@ app/tests/test_voice_followups_733.py	F401	a0b3b3940a717a4b 0d2cd695537dcb2e 96d
 app/tests/test_voice_library_transactions.py	B023	ecf8e383caa6d8d8 e54ef86d39ecb8b6	Keep loop closure binding pending a lifetime review.
 app/tests/test_voice_library_transactions.py	F401	0e67b77f7965904e e0cc85ae38f7ffc8	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_voice_manifest_shape.py	B023	219c15e7bc8ff186	Keep loop closure binding pending a lifetime review.
-app/tests/test_voice_manifest_snapshot.py	F401	1acd24861aacd573	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_voice_mutation_event_loop.py	B023	44c136a7da59730f 7b3871cbf984b764 97abd90a635a7ac8 e6942df252a0d31a b4fd4fa2c39689b6 c4c4df76bbb8d4d8 ab94ea1983ed9686 ed0ea1eadd521b9f	Keep loop closure binding pending a lifetime review.
 app/tests/test_voice_mutation_event_loop.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_voice_panel_restore_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_voice_presentation_controls.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_voice_profiler_properties.py	F401	8606a769b075e26d	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_voice_reference_import.py	B023	c6e60a8088cc897a a27a373cdfa48dfc 84c43acfaa3e4c0a	Keep loop closure binding pending a lifetime review.
 app/tests/test_voice_reference_import_properties.py	F401	61e28bd4fe741c28	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_voice_removal_safeguards_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -1982,8 +1911,6 @@ app/tests/test_voice_version_inheritance_js.py	F401	fe0b74d4cc1553b6	Existing un
 app/tests/test_voicelab_config_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_voicelab_config_transaction.py	BLE001	9d5031046ca76583	save - Fixture captures exceptions for observation or cleanup.
 app/tests/test_voicelab_health.py	B023	f1ea97d26bb46fd9	Keep loop closure binding pending a lifetime review.
-app/tests/test_voicelab_language.py	F401	2fe540b328201d75	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_voicelab_language_rules.py	F401	2fe540b328201d75	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_voicelab_pipeline_scripts.py	B023	6ccda3dddaf20745 8d877ef7fd37b881 6d611cf19f0f9648 4e09a8a4ecc5060a 71744422c74495d5 204e9b867d446d17 03f5e58612966ae7 f0fab49c145e7b7a 9703e826a4cced61 dd39698ecf91bffe 4112ac50fef1f153 4112eb72c9d26405 26baae9d53d4731d f17abcfd54f25153 71bbaf7af1ee1352 96285f334ed69dee 894aea2d02daf1dd	Keep loop closure binding pending a lifetime review.
 app/tests/test_voices_regressions.py	B007	6baca3471926d649	Retain the existing loop unpacking.
 app/tests/test_voices_regressions.py	B023	bde5fa42368035e6	Keep loop closure binding pending a lifetime review.

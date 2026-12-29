@@ -97,7 +97,6 @@ from core import (
     _task_log_path,
     _warn_corrupted_json,
     check_global_gpu_lock,
-    claim_gpu_task,
     schedule_claimed_background_task,
     ensure_active_book_usable,
     ensure_saved_book_destination_available,

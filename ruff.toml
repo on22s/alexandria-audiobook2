@@ -14,6 +14,11 @@ select = [
     "RUF024", "S110", "S112",
 ]
 
+[lint.pyflakes]
+# A test module imports tests.hypothesis_profile only to load the bounded profile.
+# The gate ignores noqa comments, so without this each such module needs a baseline row.
+allowed-unused-imports = ["tests.hypothesis_profile"]
+
 [lint.per-file-ignores]
 # These scripts and tests compute the repository root and extend sys.path before
 # importing app modules, so E402 reports the intended order. E402 stays on for app

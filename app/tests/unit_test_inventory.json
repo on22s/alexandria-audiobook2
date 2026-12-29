@@ -7475,6 +7475,8 @@
     , "tests.test_dialogue_spans.ScannerBoundaryAndMeasurementTests.test_scanner_boundary_matrix_exact_spans"
     , "tests.test_dialogue_spans.ScannerBoundaryAndMeasurementTests.test_shared_mark_scan_returns_the_whole_german_pair_without_looping"
     , "tests.test_dialogue_spans.ScannerBoundaryAndMeasurementTests.test_straight_pair_scan_skips_stray_openers_without_rescanning"
+    , "tests.test_dialogue_spans.ScannerDeadlineTests.test_a_hang_counts_without_a_signal_and_with_a_wait_that_ends_early"
+    , "tests.test_dialogue_spans.ScannerDeadlineTests.test_a_hang_in_these_tests_does_not_shorten_the_tests_after_them"
     , "tests.test_dialogue_spans.ScannerDeadlineTests.test_a_longer_scan_deadline_cannot_postpone_the_outer_alarm"
     , "tests.test_dialogue_spans.ScannerDeadlineTests.test_only_a_hang_gives_the_tests_after_it_the_short_limit"
     , "tests.test_dialogue_spans.ScannerDeadlineTests.test_stalled_scan_fails_and_restores_the_enclosing_deadline"
@@ -20437,7 +20439,8 @@
     , "tests.test_python_environment_move.StartupProbeTests.test_inherited_output_does_not_hold_the_check_or_leave_a_helper"
   ]
   , "test_python_support": [
-    "tests.test_python_support.PythonSupportTests.test_every_text_names_the_same_last_day"
+    "tests.test_python_support.PythonSupportTests.test_every_path_of_the_type_check_names_a_file"
+    , "tests.test_python_support.PythonSupportTests.test_every_text_names_the_same_last_day"
     , "tests.test_python_support.PythonSupportTests.test_one_number_everywhere"
     , "tests.test_python_support.PythonSupportTests.test_only_versions_below_the_oldest_one_are_unsupported"
     , "tests.test_python_support.PythonSupportTests.test_the_app_prints_the_notice_once_and_before_anything_can_fail"

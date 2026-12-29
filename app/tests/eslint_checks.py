@@ -1428,6 +1428,7 @@ class EslintGateTests(unittest.TestCase):
         cases = {
             "eqeqeq": ("if (a == b) { ping(); }\n", "app/static/js/b.js:1:7: eqeqeq"),
             "eqeqeq negated": ("if (a != 'x') { ping(); }\n", "app/static/js/b.js:1:7: eqeqeq"),
+            "eqeqeq typeof": ("if (typeof a == 'x') { ping(); }\n", "app/static/js/b.js:1:14: eqeqeq"),
             "radix": ("parseInt(a);\n", "app/static/js/b.js:1:1: radix"),
             "radix member": ("Number.parseInt(a);\n", "app/static/js/b.js:1:1: radix"),
             "finally return": ("function run() { try { ping(); } finally { return 1; } }\n",
