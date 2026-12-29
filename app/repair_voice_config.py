@@ -90,6 +90,21 @@ def entry_of(config, key):
     return value if isinstance(value, dict) else {}
 
 
+def _get_seed_signature(entry) -> int | str | None:
+    """Compare stored integers as the renderer reads them."""
+    if "seed" not in entry:
+        return None  # Repair distinguishes an absent field from an explicit -1.
+    seed = entry["seed"]
+    if type(seed) is int:
+        return seed
+    if isinstance(seed, str):
+        with contextlib.suppress(ValueError):
+            return int(seed)
+    # JSON keeps invalid values distinct even when Python considers them
+    # equal to an integer, as with True and 1 or 7.0 and 7.
+    return json.dumps(seed, sort_keys=True)
+
+
 def voice_signature(entry):
     """What makes two entries audibly identical.
 
@@ -101,7 +116,7 @@ def voice_signature(entry):
     different audio are different voices.
     """
     return (entry.get("type"), entry.get("voice"), entry.get("adapter_id"),
-            entry.get("seed"), entry.get("character_style"),
+            _get_seed_signature(entry), entry.get("character_style"),
             entry.get("ref_audio"),
             json.dumps(entry.get("members"), sort_keys=True) if entry.get("type") == "ensemble" else None)
 

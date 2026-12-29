@@ -31,6 +31,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from hypothesis import example, given, strategies as st
+
+from tests import hypothesis_profile  # noqa: F401 - installs the shared profile
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from repair_voice_config import (apply_merges, canonical, find_splits,
@@ -118,6 +122,54 @@ class TestCanonical(unittest.TestCase):
         # target's differently punctuated spelling (r6).
         self.assertEqual("MR HOLMES",
                          canonical("MR HOLMES", {"ALICE": "MR. HOLMES"}))
+
+
+class TestSeedComparison(unittest.TestCase):
+    @given(seed=st.integers(min_value=-1, max_value=2**64 - 1))
+    @example(seed=7)
+    @example(seed=-1)
+    @example(seed=0)
+    def test_clone_split_depends_on_seed_value(self, seed):
+        clone = dict(CLONE, ref_audio="pip.wav")
+        for text in (str(seed), f" {seed} "):
+            config = {"Pip": dict(clone, seed=seed), "PIP": dict(clone, seed=text)}
+            self.assertEqual([], find_splits(config, {}, {}))
+            self.assertEqual(text, config["PIP"]["seed"])
+        different = {"Pip": dict(clone, seed=seed), "PIP": dict(clone, seed=str(seed + 1))}
+        self.assertTrue(find_splits(different, {}, {})[0]["ambiguous"])
+
+    def test_missing_seed_is_distinct_from_an_explicit_seed(self):
+        for seed in (-1, "-1", None):
+            with self.subTest(seed=seed):
+                config = {"Pip": {"type": "clone"}, "PIP": {"type": "clone", "seed": seed}}
+                splits = find_splits(config, {}, {})
+                self.assertEqual(1, len(splits))
+                self.assertTrue(splits[0]["ambiguous"])
+
+    def test_different_or_invalid_seeds_remain_distinct(self):
+        for left, right in ((7, 8), (1, True), (0, False), (7, None), (7, "abc"),
+                            (7, 7.0), (7, 7.9), (7, "7.0"), (-1, ""), (-1, " "),
+                            ("abc", "xyz"), (None, "null"), (True, "true"), (7, [7])):
+            with self.subTest(left=left, right=right):
+                config = {"Pip": dict(CLONE, seed=left), "PIP": dict(CLONE, seed=right)}
+                splits = find_splits(config, {}, {})
+                self.assertEqual(1, len(splits))
+                self.assertTrue(splits[0]["ambiguous"])
+                self.assertEqual(json.dumps(config), json.dumps(apply_merges(config, splits)))
+
+    def test_apply_leaves_equivalent_seeds_and_file_bytes_alone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "voices.json")
+            clone = dict(CLONE, ref_audio="pip.wav")
+            original = json.dumps({"Pip": dict(clone, seed=7), "PIP": dict(clone, seed="7")}).encode()
+            path.write_bytes(original)
+            argv = ["repair_voice_config.py", "--config", str(path), "--apply",
+                    "--aliases", str(path.with_name("aliases.json")), "--script", str(path.with_name("script.json"))]
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()) as output:
+                repair_voice_config.main()
+            self.assertIn("Nothing to repair", output.getvalue())
+            self.assertEqual(original, path.read_bytes())
+            self.assertEqual([], list(path.parent.glob("voices.json.bak-*")))
 
 
 class TestFindSplits(unittest.TestCase):

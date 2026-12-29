@@ -22174,6 +22174,10 @@
     , "tests.test_repair_voice_config.TestFindSplits.test_voice_type_outranks_line_count"
     , "tests.test_repair_voice_config.TestRepairPersistence.test_apply_rejects_ui_change_after_report_without_writing_backup"
     , "tests.test_repair_voice_config.TestRepairPersistence.test_apply_uses_atomic_write_and_keeps_backup"
+    , "tests.test_repair_voice_config.TestSeedComparison.test_apply_leaves_equivalent_seeds_and_file_bytes_alone"
+    , "tests.test_repair_voice_config.TestSeedComparison.test_clone_split_depends_on_seed_value"
+    , "tests.test_repair_voice_config.TestSeedComparison.test_different_or_invalid_seeds_remain_distinct"
+    , "tests.test_repair_voice_config.TestSeedComparison.test_missing_seed_is_distinct_from_an_explicit_seed"
   ]
   , "test_repeated_work_efficiency": [
     "tests.test_repeated_work_efficiency.RepeatedWorkEfficiencyTests.test_actual_comparison_cli_aligns_once_and_preserves_saved_report"
