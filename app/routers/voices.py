@@ -135,6 +135,7 @@ from rudeus_voice_schemas import (
 from rudeus_voice_common import (
     _get_book_voice_manager,
     _get_lora_adapter_id,
+    _get_saved_candidates,
     _get_voice_json_or_default,
     _get_voice_with_checked_archive,
     _read_voice_json,
@@ -381,10 +382,11 @@ async def add_voice_candidate(speaker: str, request: VoiceCandidateRequest):
         raise HTTPException(status_code=422, detail=(
             "A voice candidate holds a voice only; remove the character fields: " + ", ".join(control)))
     def add(entry, _card):
+        saved = _get_saved_candidates(speaker, entry)
         candidate = {**request.config, "candidate_id": request.candidate_id}
         _validate_candidate_use(speaker, entry, get_entry_using_candidate(
             entry, candidate, _get_candidate_kept_fields(request.version_id, entry, candidate)))
-        candidates = [c for c in entry.get("candidates", [])
+        candidates = [c for c in saved
                       if isinstance(c, dict) and c.get("candidate_id") != request.candidate_id]
         candidates.append(candidate)
         entry["candidates"] = candidates
@@ -397,7 +399,7 @@ async def add_voice_candidate(speaker: str, request: VoiceCandidateRequest):
 async def select_voice_candidate(speaker: str, candidate_id: str, request: VoiceTargetScope = VoiceTargetScope()):
     await asyncio.to_thread(_require_script_speaker, speaker)
     def select(entry, card):
-        candidate = next((c for c in entry.get("candidates", [])
+        candidate = next((c for c in _get_saved_candidates(speaker, entry)
                           if isinstance(c, dict) and c.get("candidate_id") == candidate_id), None)
         if candidate is None:
             raise HTTPException(status_code=404, detail="Voice candidate not found")
@@ -433,7 +435,7 @@ async def select_voice_candidate(speaker: str, candidate_id: str, request: Voice
 async def delete_voice_candidate(speaker: str, candidate_id: str, version_id: Optional[str] = None, book_token: Optional[str] = None):
     await asyncio.to_thread(_require_script_speaker, speaker)
     def remove(entry, _card):
-        candidates = entry.get("candidates") or []
+        candidates = _get_saved_candidates(speaker, entry)
         if not any(isinstance(c, dict) and c.get("candidate_id") == candidate_id for c in candidates):
             raise HTTPException(status_code=404, detail="Voice candidate not found")
         entry["candidates"] = [c for c in candidates if not isinstance(c, dict) or c.get("candidate_id") != candidate_id]
@@ -449,7 +451,7 @@ async def favorite_voice_candidate(speaker: str, candidate_id: str,
                                    request: VoiceCandidateFavoriteRequest):
     await asyncio.to_thread(_require_script_speaker, speaker)
     def update(entry):
-        candidate = next((c for c in entry.get("candidates", [])
+        candidate = next((c for c in _get_saved_candidates(speaker, entry)
                           if isinstance(c, dict) and c.get("candidate_id") == candidate_id), None)
         if candidate is None:
             raise HTTPException(status_code=404, detail="Voice candidate not found")

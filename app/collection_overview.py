@@ -50,6 +50,7 @@ from script_selection_binding import (MAX_BINDING_BYTES, parse_script_binding,
 from project_scope_files import (MAX_SCRIPT_BYTES, MAX_SCOPE_METADATA_BYTES,
                                  capture_scope_file)
 from editor_poll_snapshot import get_snapshot_digest
+from elinalise_failed_previews import FailedPreviews
 from utils import secure_filename
 
 MAX_OVERVIEW_BOOKS = 50
@@ -834,7 +835,11 @@ def get_saved_book_overview(scripts_dir, name, get_voice_rows, *, active_workspa
         review = {'status': 'incomplete', 'current_settings': 'not_rechecked',
                   'evidence': get_workspace_message('workspace.guidance.an-incomplete-review-checkpoint-remains-beside-the-receipt')}
     voice_entry = snapshot.get(f'{name}.voice_config.json')
-    voices = _voices_stage_from_entry(voice_entry, entries, get_voice_rows)
+
+    def get_saved_rows(script_entries, cards):
+        return FailedPreviews(Path(scripts_dir).parent, book_id).get_marked_rows(get_voice_rows, script_entries, cards)
+
+    voices = _voices_stage_from_entry(voice_entry, entries, get_saved_rows)
     voice_sha = (voice_entry or {}).get('sha') if voice_entry else None
     # --- Active fencing: name match + exact DATA_DIR bytes ---
     # The router supplies active byte hashes (None = active file missing)

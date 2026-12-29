@@ -20538,6 +20538,10 @@
     , "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_same_text_twice_gives_same_result"
     , "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_uses_shared_hypothesis_profile"
   ]
+  , "test_property_voice_candidate_lists": [
+    "tests.test_property_voice_candidate_lists.CandidateListTests.test_adding_never_replaces_a_malformed_candidate_collection"
+    , "tests.test_property_voice_candidate_lists.CandidateListTests.test_the_shared_profile_is_in_force"
+  ]
   , "test_property_voice_suggestion_apply": [
     "tests.test_property_voice_suggestion_apply.VoiceSuggestionValidationPropertyTests.test_any_non_bool_value_for_bool_fields_fails_request_validation"
     , "tests.test_property_voice_suggestion_apply.VoiceSuggestionValidationPropertyTests.test_any_non_string_value_for_string_fields_fails_request_validation"
@@ -31451,6 +31455,16 @@
     , "tests.test_voice_candidates.SameVoiceTests.test_the_copy_the_card_names_stays_active"
     , "tests.test_voice_candidates.UseKeepsTheReplacedVoiceTests.test_the_designed_voice_survives_using_an_older_candidate"
     , "tests.test_voice_candidates.UseKeepsTheReplacedVoiceTests.test_use_keeps_candidate_bookkeeping_off_the_card_and_adds_no_duplicates"
+  ]
+  , "test_voice_card_recovery": [
+    "tests.test_voice_card_recovery.FailedVoiceTests.test_failed_persona_save_cannot_attach_new_text_to_an_old_persona"
+    , "tests.test_voice_card_recovery.FailedVoiceTests.test_listing_and_saved_book_count_only_the_matching_failed_preview"
+    , "tests.test_voice_card_recovery.FailedVoiceTests.test_part_three_retries_the_exact_text_after_an_advanced_preview_failure"
+    , "tests.test_voice_card_recovery.SavedVoiceTests.test_a_null_card_or_version_history_can_still_join_a_cast"
+    , "tests.test_voice_card_recovery.SavedVoiceTests.test_apply_all_refuses_damaged_voice_data_before_writing_the_cast_or_book"
+    , "tests.test_voice_card_recovery.SavedVoiceTests.test_damaged_candidate_list_stops_each_action_before_any_write"
+    , "tests.test_voice_card_recovery.SavedVoiceTests.test_null_candidates_are_empty_until_the_first_add"
+    , "tests.test_voice_card_recovery.SavedVoiceTests.test_select_names_the_character_with_a_broken_timeline"
   ]
   , "test_voice_clustering": [
     "tests.test_voice_clustering.ClusterOverridePropertyTests.test_invalid_utf8_bytes_always_raise_value_error"

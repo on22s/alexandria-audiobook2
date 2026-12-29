@@ -123,10 +123,10 @@ class PersonaSteps:
 
     # The full run makes voices. It also saves its results for a later part, but no voice may fail because of that.
     def keep_personas(self, speakers, state_target, ref_dir):
-        _print_storage_errors(self.save_personas, speakers, state_target, ref_dir)
+        return _print_storage_errors(self.save_personas, speakers, state_target, ref_dir)
 
-    def keep_description(self, speaker, state_target, card):
-        _print_storage_errors(self.save_description, speaker, state_target, card["description"], card["ref_text"])
+    def keep_description(self, speaker, state_target, description, ref_text):
+        _print_storage_errors(self.save_description, speaker, state_target, description, ref_text)
 
 
 def _get_record_key(state_target):
@@ -136,8 +136,10 @@ def _get_record_key(state_target):
 def _print_storage_errors(save, *args):
     try:
         save(*args)
+        return True
     except (OSError, LookupError, ValueError) as error:
         print(f"Warning: this result was not kept for the separate persona parts: {_get_error_name(error)}")
+        return False
 
 
 def _get_error_name(error):
