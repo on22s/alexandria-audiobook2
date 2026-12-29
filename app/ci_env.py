@@ -6,6 +6,7 @@ blocking remains available to exercise missing-dependency failure paths.
 Keep BLOCKED_MODULES aligned with .github/workflows/tests.yml.
 """
 
+import os
 import sys
 import time
 
@@ -101,6 +102,12 @@ def main(argv=None):
     without it the behaviour is exactly the plain unittest run.
     """
     import unittest
+
+    # ONNX Runtime 1.32 starts a telemetry uploader when a test module imports it. A few
+    # seconds later that thread opens sockets and event descriptors, and a test that
+    # counts /proc/self/fd across that moment fails. Opt out before any test loads.
+    # Test children inherit the variable.
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
     argv = list(sys.argv[1:] if argv is None else argv)
     sentinel = None

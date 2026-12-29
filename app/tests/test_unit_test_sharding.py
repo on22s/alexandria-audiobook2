@@ -1,7 +1,9 @@
 """Unit-test sharding must run every test exactly once; a dropped test cannot hide."""
+import importlib
 import io
 import json
 import math
+import os
 import random
 import re
 import subprocess
@@ -92,6 +94,14 @@ class AssignmentTests(unittest.TestCase):
         self.assertLessEqual(sharding.FULL_CHECKOUT_MODULES, set(MODULES))
         outer = sharding.get_test_shards(MODULES, self.durations, 8)
         self.assertLessEqual(sharding.FULL_CHECKOUT_MODULES, set(outer[1]))
+
+    def test_pins_apply_to_the_hosted_shard_count_only(self):
+        # Only the hosted matrix gives shard 1 a full checkout. Another count splits by weight.
+        pins = sorted(sharding.FULL_CHECKOUT_MODULES)
+        self.assertEqual(pins, sharding.get_test_shards(pins, {}, sharding.CI_SHARDS)[1])
+        for count in (2, 7, 9):
+            with self.subTest(count=count):
+                self.assertNotEqual(pins, sharding.get_test_shards(pins, {}, count)[1])
 
     def test_reserve_the_pinned_weight_only_in_the_outer_split(self):
         pin = "test_gpu_queue_owner"
@@ -421,6 +431,40 @@ class CiEnvCommandLineTests(unittest.TestCase):
                 self.assertIn("test_shardfixture_broken", payload["module_duration_seconds"])
         self.assertEqual([0, 1], sorted(codes))
 
+    def test_the_runner_turns_off_onnx_runtime_telemetry_before_a_test_module_loads(self):
+        # ONNX Runtime reads the variable once, when the first module imports it. Its
+        # uploader opens sockets a few seconds later, inside tests that count descriptors.
+        (self.root / "test_telemetry_probe.py").write_text(
+            "import os, subprocess, sys, unittest\n"
+            "AT_IMPORT = os.environ.get('ORT_DISABLE_TELEMETRY')\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_value(self):\n"
+            "        code = \"import os; print(os.environ.get('ORT_DISABLE_TELEMETRY'))\"\n"
+            "        child = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True)\n"
+            "        self.assertEqual(('1', '1'), (AT_IMPORT, child.stdout.strip()))\n")
+        for inherited in (None, "0"):
+            environment = {name: value for name, value in os.environ.items() if name != "ORT_DISABLE_TELEMETRY"}
+            if inherited is not None:
+                environment["ORT_DISABLE_TELEMETRY"] = inherited
+            with self.subTest(inherited=inherited):
+                result = subprocess.run(
+                    [sys.executable, "-m", "ci_env", "discover", "-s", str(self.root), "-p", "test_telemetry_probe.py", "-v"],
+                    cwd=APP, env=environment, capture_output=True, text=True, timeout=120)
+                self.assertEqual((0, 1), (result.returncode, self.ran(result)), result.stderr)
+
+    def test_the_import_pass_skips_each_pinned_module_and_imports_the_rest_in_order(self):
+        import ci_env
+        imported, checked = [], []
+        with patch.object(importlib, "import_module", side_effect=imported.append):
+            ci_env.import_unpinned_test_modules(checked.append)
+        names = sorted(path.name for path in (APP / "tests").glob("test_*.py"))
+        expected = [name[:-3] for name in names if name[:-3] not in sharding.FULL_CHECKOUT_MODULES]
+        self.assertEqual(["tests." + name for name in expected], imported)
+        self.assertEqual(expected, checked)
+        # Unpinned modules sort after the first pinned one. The pass must not stop there.
+        self.assertGreater(len(names) - len(expected), 0)
+        self.assertGreater(expected[-1], min(sharding.FULL_CHECKOUT_MODULES))
+
 
 class VerifierShardTests(unittest.TestCase):
     def test_parallel_ci_uses_the_shard_deadline_and_publishes_the_serial_schema(self):
@@ -432,6 +476,10 @@ class VerifierShardTests(unittest.TestCase):
         self.assertEqual((0, ["unit_tests"], [], "2/6"), (code, names, commands, report["shard"]))
         self.assertEqual(result, checker.get_unit_gate(report)["result"])
         self.assertEqual(0, self.run_main("--shard", "2/6", "--workers", "1")[0])
+        # The hosted unit job asks for clean worker checkouts. That request must reach the workers.
+        with patch.object(verify_release, "run_ci_workers", return_value=result) as run:
+            self.assertEqual(0, self.run_main("--shard", "2/8", "--workers", "4", "--clean-ci-workers")[0])
+            run.assert_called_once_with(APP, (2, 8), 4, verify_release.CI_UNIT_SHARD_TIMEOUT_SECONDS, clean_ci=True)
         for args in (["--workers", "2"], ["--shard", "2/6", "--workers", "0"],
                      ["--shard", "2/6", "--workers", "-1"],
                      ["--shard", "2/6", "--workers", "2", "--local-units"]):
@@ -462,6 +510,9 @@ class VerifierShardTests(unittest.TestCase):
                     self.assertNotIn("passing sibling", out.getvalue())
                     self.assertEqual(84, run.call_args.kwargs["minimum_tests"])
                     self.assertTrue(run.call_args.kwargs["serial_on_low_disk"])
+                    # The shard deadline reaches the workers. A plain run asks for no clean checkout and no census.
+                    self.assertEqual((2400, False, None), tuple(
+                        run.call_args.kwargs[name] for name in ("timeout", "clean_ci", "census")))
 
     def test_validator_returns_the_count_and_keeps_its_floor_and_skip_rule(self):
         self.assertEqual(600, verify_release.validate_unittest_output("Ran 600 tests in 1.0s\n\nOK\n"))

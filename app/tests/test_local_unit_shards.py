@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 
-from unit_test_sharding import SHARD_HEAD_START_SECONDS
+from unit_test_sharding import CI_SHARDS, SHARD_HEAD_START_SECONDS
 
 
 APP = Path(__file__).resolve().parent.parent
@@ -54,6 +55,8 @@ class LocalAggregationTests(unittest.TestCase):
         self.assertEqual({'test_first': 1.234, 'test_second': 0.0}, result['module_duration_seconds'])
         self.assertEqual(2, result['tests_ran'])
         self.assertCountEqual(self.identifiers, result['test_ids'])
+        # A local run splits the suite the way CI does, so its timings predict a CI shard.
+        self.assertEqual((8, 8), (CI_SHARDS, self.local.LOCAL_SHARDS))
         for change, expected in (
                 ({'test_ids': [first]}, 'more than once'),
                 ({'test_ids': ['tests.test_second.Example.test_other']}, 'not executed'),
@@ -614,6 +617,56 @@ class RegisteredWindowsSkipTests(unittest.TestCase):
         self.assertIn('synthetic registered-skip receipt probe', payload['skip_reasons'][skipped_id])
         self.assertEqual('failed', payload['status'],
                          'an unregistered skip must not pass a shard')
+
+
+class RuntimeGuardHookTests(unittest.TestCase):
+    """The hook with the arguments CPython passes for each event, and the search path of a child."""
+
+    def setUp(self):
+        import ci_sparse
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name).resolve()
+        self.sentinel = self.root / 'hits.txt'
+        self.sentinel.write_bytes(b'')
+        # An audit hook cannot be removed again, so these tests never install one here.
+        with patch.object(ci_sparse.sys, 'addaudithook') as install:
+            ci_sparse.install_guard(str(self.root), str(self.sentinel))
+        self.hook = install.call_args.args[0]
+
+    def test_direct_spawn_is_checked_by_its_executable_and_its_arguments(self):
+        # Python 3.14 raises this event for multiprocessing children, which have no Popen event.
+        tool = self.root / 'ab_test_runtime' / 'tool'
+        for arguments in (([os.fsencode(tool)], ['tool'], None),
+                          ([b'/usr/bin/tool'], ['tool', str(tool)], [b'A=B'])):
+            with self.subTest(arguments=arguments), self.assertRaises(AssertionError):
+                self.hook('_posixsubprocess.fork_exec', arguments)
+        self.hook('_posixsubprocess.fork_exec', ([b'/usr/bin/tool'], ['tool'], [b'A=B']))
+        self.hook('_posixsubprocess.fork_exec', ((), ['tool'], None))
+        self.assertEqual(['_posixsubprocess.fork_exec'] * 2, self.sentinel.read_text(encoding='ascii').splitlines())
+
+    def test_only_the_runtime_folder_and_its_content_are_hits(self):
+        for quiet in ('aa/ab_test_runtime/file', 'ab_test_runtime_old/file', 'app/ab_test_runtime.txt'):
+            self.hook('open', (str(self.root / quiet), 'r', 0))
+        self.assertEqual(b'', self.sentinel.read_bytes())
+        for path in ('ab_test_runtime', 'ab_test_runtime/deep/file'):
+            with self.subTest(path=path), self.assertRaises(AssertionError):
+                self.hook('open', (str(self.root / path), 'r', 0))
+        self.assertEqual(b'open\nopen\n', self.sentinel.read_bytes())
+
+    def test_worker_guard_puts_the_child_hook_before_the_search_path_it_found(self):
+        code = ("import os, sys\nfrom pathlib import Path\nimport ci_sparse\n"
+                "sentinel = Path(sys.argv[1])\nsentinel.write_bytes(b'')\n"
+                "ci_sparse.guard_worker(sentinel)\nprint(os.environ['PYTHONPATH'])\n")
+        inherited = {name: value for name, value in os.environ.items() if name != 'PYTHONPATH'}
+        # Without a search path the child still has to find ci_sparse in app/.
+        for found, search in (('first' + os.pathsep + 'second', 'first' + os.pathsep + 'second'), (None, str(APP))):
+            environment = dict(inherited) if found is None else {**inherited, 'PYTHONPATH': found}
+            with self.subTest(found=found), tempfile.TemporaryDirectory(dir=self.root) as directory:
+                result = subprocess.run([sys.executable, '-c', code, str(Path(directory) / 'hits.txt')],
+                                        cwd=APP, env=environment, capture_output=True, text=True, timeout=60)
+                self.assertEqual(os.pathsep.join([str(Path(directory) / 'child-audit'), search]) + '\n',
+                                 result.stdout, result.stderr)
 
 
 class LocalWorktreeTests(unittest.TestCase):
@@ -1178,6 +1231,9 @@ class LocalWorktreeTests(unittest.TestCase):
         output = (directory / 'output.log').read_text(encoding='utf-8')
         self.assertIn('Runtime access outside', output)
         self.assertIn('3 runtime accesses', str(result['problems']))
+        # The test itself passed. The worker's receipt must still say failed, in the result and on disk.
+        self.assertEqual('failed', result['shards'][0]['status'])
+        self.assertEqual('failed', json.loads((directory / 'shard.json').read_text(encoding='utf-8'))['status'])
         self.assertEqual([], result['remaining_worktrees'])
 
     def test_clean_ci_refuses_a_stray_file_a_runtime_folder_and_deeper_history(self):
@@ -1189,10 +1245,14 @@ class LocalWorktreeTests(unittest.TestCase):
             check(sparse, sparse=True)
         (sparse / 'ab_test_runtime').rmdir()
         check(sparse, sparse=True)
-        # Only the runner probe's files in app/ may be untracked.
-        (self.repo / 'app/runner-identity.txt').write_bytes(b'probe')
+        # Only the runner probe's four files in app/ may be untracked.
+        probe_files = [self.repo / 'app' / name for name in (
+            'runner-identity.txt', 'timeout-default.jsonl', 'timeout-selected.jsonl', 'timeout-provisioning.txt')]
+        for path in probe_files:
+            path.write_bytes(b'probe')
         check(self.repo, sparse=False)
-        (self.repo / 'app/runner-identity.txt').unlink()
+        for path in probe_files:
+            path.unlink()
         with patch.object(self.local, 'get_artifact_root', return_value=self.root / 'runs'):
             for name in ('stray.txt', 'app/stray.txt', 'runner-identity.txt'):
                 with self.subTest(name=name):
@@ -1215,6 +1275,14 @@ class LocalWorktreeTests(unittest.TestCase):
             ('rev-parse', '--is-shallow-repository'), ('rev-list', '--count', 'HEAD'))])
         with self.assertRaisesRegex(ValueError, 'depth one'):
             check(deeper, sparse=True)
+        # A full-history checkout is never a sparse CI checkout, even when it holds one commit.
+        single = self.root / 'single'
+        single.mkdir()
+        self.git('-C', str(single), 'init', '-q')
+        self.git('-C', str(single), '-c', 'user.name=Synthetic Fixture', '-c', 'user.email=fixture@example.invalid',
+                 'commit', '-q', '--allow-empty', '-m', 'Only commit')
+        with self.assertRaisesRegex(ValueError, 'depth one'):
+            check(single, sparse=True)
 
     def test_clean_worker_applies_sparse_patterns_and_rechecks_its_own_checkout(self):
         sparse = self.make_census_pair('pass')
@@ -1247,6 +1315,23 @@ class LocalWorktreeTests(unittest.TestCase):
         self.assertIn('Clean CI workers require a clean checkout', result['shards'][0]['setup_error'])
         self.assertEqual([], result['remaining_worktrees'])
         self.assertEqual(snapshot, self.local.get_clean_ci_snapshot(sparse, sparse=True))
+
+    def test_clean_worker_refuses_a_checkout_that_moved_off_the_snapshot_commit(self):
+        self.make_census_pair('pass')
+        run_git = self.local.run_git
+
+        def moved_worker(repo, *args, **kwargs):
+            output = run_git(repo, *args, **kwargs)
+            if repo != self.repo and 'reset' in args:
+                self.git('-C', str(repo), 'commit', '-q', '--allow-empty', '-m', 'Move the worker')
+            return output
+
+        with patch.object(self.local, 'get_artifact_root', return_value=self.root / 'runs'), \
+                patch.object(self.local, 'run_git', side_effect=moved_worker):
+            result = self.local.run_local_unit_tests(
+                self.repo, workers=1, shard_count=1, ci_shard=(1, 2), clean_ci=True, timeout=60)
+        self.assertEqual(('failed', 0), (result['status'], result['tests_ran']))
+        self.assertIn('Clean CI worker changed commit during checkout', result['shards'][0]['setup_error'])
 
     def test_full_census_allows_a_read_then_stops_before_the_next_module(self):
         self.make_census_pair(
@@ -1288,6 +1373,63 @@ class LocalWorktreeTests(unittest.TestCase):
         self.assertIn('10 runtime accesses (os.mkdir)', str(result['problems']))
         self.assertEqual([], result['remaining_worktrees'])
 
+    def test_runtime_guard_resolves_a_pattern_and_a_child_folder_against_their_base(self):
+        # Neither path names the runtime tree by itself. The pattern joins the folder that
+        # is searched, and the child starts in the runtime tree with absolute arguments.
+        sparse = self.make_census_pair(
+            "runtime = os.path.join('..', 'ab_test_runtime')\n"
+            "        for read in (lambda: list(Path('..').glob('ab_test_runtime/*')),\n"
+            "                     lambda: subprocess.run([sys.executable, os.path.abspath(__file__)], cwd=runtime)):\n"
+            "            with self.assertRaises(AssertionError): read()")
+        with patch.object(self.local, 'get_artifact_root', return_value=self.root / 'runs'):
+            result = self.local.run_local_unit_tests(
+                sparse, workers=1, shard_count=1, ci_shard=(2, 2), clean_ci=True, timeout=60)
+        directory = Path(result['artifact_dir']) / 'shard-1'
+        self.assertEqual(['pathlib.Path.glob', 'subprocess.Popen'],
+                         (directory / 'runtime-hits.txt').read_text(encoding='ascii').splitlines())
+        self.assertIn('2 runtime accesses (pathlib.Path.glob)', str(result['problems']))
+        self.assertEqual([], result['remaining_worktrees'])
+
+    def test_full_census_sees_a_relative_read_from_inside_the_runtime_tree(self):
+        self.make_census_pair(
+            "self.addCleanup(os.chdir, os.getcwd())\n"
+            "        os.chdir(os.path.join('..', 'ab_test_runtime'))\n"
+            "        self.assertEqual(b'committed', Path('example').read_bytes())")
+        with patch.object(self.local, 'get_artifact_root', return_value=self.root / 'runs'):
+            result = self.local.run_local_unit_tests(
+                self.repo, workers=1, shard_count=1, ci_shard=(1, 1), clean_ci=True, census='full', timeout=60)
+        directory = Path(result['artifact_dir']) / 'shard-1'
+        self.assertEqual(b'open\n', (directory / 'runtime-hits.txt').read_bytes())
+        self.assertIn('pin set in test_first:', (directory / 'output.log').read_text(encoding='utf-8'))
+        self.assertEqual('failed', result['status'])
+        self.assertEqual([], result['remaining_worktrees'])
+
+    def test_full_census_leaves_a_pinned_module_out_of_the_shard_that_holds_it(self):
+        # Shard 1 of the hosted matrix holds every pinned module. The census compares the
+        # rest of that shard, so the pinned module must not run or count as missing.
+        tests = self.repo / 'app/tests'
+        self.write_test('third', 'pass')
+        names = ('first', 'second', 'third', 'runtime_ab_tools')
+        (tests / 'unit_test_inventory.json').write_text(json.dumps({
+            f'test_{name}': [f'tests.test_{name}.Example.test_value'] for name in names}), encoding='utf-8')
+        (tests / 'module_durations.json').write_text(json.dumps({
+            f'test_{name}': FIXTURE_WEIGHT for name in names}), encoding='utf-8')
+        self.make_census_pair('pass')
+        with patch.object(self.local, 'get_artifact_root', return_value=self.root / 'runs'):
+            result = self.local.run_local_unit_tests(
+                self.repo, workers=1, shard_count=1, ci_shard=(1, 1), clean_ci=True, census='full', timeout=60)
+        self.assertEqual(('passed', 3), (result['status'], result['tests_ran']), result['problems'])
+        self.assertEqual([f'tests.test_{name}.Example.test_value' for name in names[:3]], sorted(result['test_ids']))
+        self.assertEqual(b'', (Path(result['artifact_dir']) / 'shard-1' / 'runtime-hits.txt').read_bytes())
+        self.assertEqual([], result['remaining_worktrees'])
+
+    def test_census_needs_clean_workers_and_a_known_checkout_kind(self):
+        with patch.object(self.local, 'get_artifact_root', return_value=self.root / 'runs'):
+            for options in (dict(census='full'), dict(clean_ci=True, census='both')):
+                with self.subTest(options=options), self.assertRaisesRegex(ValueError, 'census requires'):
+                    self.local.run_local_unit_tests(
+                        self.repo, workers=1, shard_count=1, ci_shard=(1, 2), timeout=60, **options)
+
     def test_empty_audited_assignment_is_refused(self):
         # With no module names, unittest would discover and run every test in the worker.
         # The fixture's two modules go to shards 2 and 3, so shard 4 of 4 is empty.
@@ -1308,10 +1450,38 @@ class LocalWorktreeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'inventories differ'):
                 ci_sparse_census.run_census(self.repo, sparse, (1, 2))
             self.assertEqual(['full', 'sparse'], [call.kwargs['census'] for call in run.call_args_list])
-            self.git('commit', '-q', '--allow-empty', '-m', 'Move the full checkout')
-            with self.assertRaisesRegex(ValueError, 'different commits'):
+            # Each arm runs its own checkout with the hosted worker count, deadline and clean checkouts.
+            deadline = ci_sparse_census.CI_UNIT_SHARD_TIMEOUT_SECONDS
+            self.assertEqual([(self.repo / 'app', (1, 2), 4, deadline), (sparse / 'app', (1, 2), 4, deadline)],
+                             [call.args for call in run.call_args_list])
+            self.assertEqual([True, True], [call.kwargs['clean_ci'] for call in run.call_args_list])
+            # Either checkout may hold the test whose name sorts first.
+            reports = iter(({'test_ids': ['tests.test_second.Example.test_value']},
+                            {'test_ids': ['tests.test_first.Example.test_value']}))
+            with self.assertRaisesRegex(ValueError, 'inventories differ'):
                 ci_sparse_census.run_census(self.repo, sparse, (1, 2))
-            self.assertEqual(2, run.call_count)
+            self.git('commit', '-q', '--allow-empty', '-m', 'Move the full checkout')
+            # Either checkout may hold the commit whose name sorts first.
+            for full, partial in ((self.repo, sparse), (sparse, self.repo)):
+                with self.assertRaisesRegex(ValueError, 'different commits'):
+                    ci_sparse_census.run_census(full, partial, (1, 2))
+            self.assertEqual(4, run.call_count)
+
+    def test_census_script_takes_the_sparse_checkout_and_then_the_shard(self):
+        import ci_sparse_census
+        import verify_release
+        report = {'test_ids': ['tests.test_first.Example.test_value']}
+        # The weekly job runs the file as a script from the full checkout that holds it.
+        with patch.object(sys, 'argv', ['ci_sparse_census.py', str(self.root / 'sparse-checkout'), '3/8']), \
+                patch.object(self.local, 'run_git', return_value='one commit'), \
+                patch.object(verify_release, 'run_ci_workers', return_value=report) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            runpy.run_path(ci_sparse_census.__file__, run_name='__main__')
+        deadline = verify_release.CI_UNIT_SHARD_TIMEOUT_SECONDS
+        full = Path(ci_sparse_census.__file__).resolve().parent.parent
+        sparse = (self.root / 'sparse-checkout').resolve()
+        self.assertEqual([(full / 'app', (3, 8), 4, deadline), (sparse / 'app', (3, 8), 4, deadline)],
+                         [call.args for call in run.call_args_list])
 
     def test_runtime_guard_leaves_a_cleanup_alone_after_the_current_folder_is_deleted(self):
         # shutil.rmtree removes each file by a name relative to an open folder. The guard
