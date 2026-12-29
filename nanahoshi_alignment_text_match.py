@@ -3,7 +3,7 @@ import difflib
 import functools
 import unicodedata
 from itertools import pairwise
-from collections import Counter
+from collections import Counter, deque
 from typing import NamedTuple
 
 
@@ -856,6 +856,165 @@ def find_best_match(
     return best_start, best_end, best_ratio
 
 
+def _get_anchor_index(words):
+    """Index contiguous runs with a suffix automaton. Each state remembers
+    the first end position so ties match SequenceMatcher's order.
+    """
+    edges = [{}]
+    link = [-1]
+    length = [0]
+    first_end = [0]
+    last = 0
+    for end, word in enumerate(words, 1):
+        state = len(edges)
+        edges.append({})
+        link.append(0)
+        length.append(end)
+        first_end.append(end)
+        p = last
+        while p != -1 and word not in edges[p]:
+            edges[p][word] = state
+            p = link[p]
+        if p != -1:
+            q = edges[p][word]
+            if length[p] + 1 == length[q]:
+                link[state] = q
+            else:
+                # Split off the shorter suffixes that now also end here.
+                clone = len(edges)
+                edges.append(edges[q].copy())
+                link.append(link[q])
+                length.append(length[p] + 1)
+                first_end.append(first_end[q])
+                while p != -1 and edges[p].get(word) == q:
+                    edges[p][word] = clone
+                    p = link[p]
+                link[q] = link[state] = clone
+        last = state
+
+    def find_block(source, lo, hi, offset=0):
+        state = size = best = 0
+        a, b = lo, offset
+        for i in range(lo, hi):
+            word = source[i]
+            while state and word not in edges[state]:
+                state = link[state]
+                size = length[state]
+            state = edges[state].get(word, 0)
+            size = size + 1 if state else 0
+            if size > best:
+                a, b, best = i + 1 - size, offset + first_end[state] - size, size
+        return difflib.Match(a, b, best)
+
+    return find_block
+
+
+class _AnchorWorkLimit(Exception):
+    """The remaining windows need an exact search."""
+
+
+# A fixed allowance for short sources plus linear room to scan a whole book.
+_ANCHOR_WORD_BUDGET = 4_000_000
+
+
+def _get_anchor_scorer(chunk, source):
+    """Keep difflib's greedy splits, with one work limit across both passes."""
+    n = len(chunk)
+    remaining = _ANCHOR_WORD_BUDGET + 32 * len(source)
+    matcher = difflib.SequenceMatcher(None, source, chunk, autojunk=False)
+    # Bound difflib's inner loop to eight positions per source word.
+    index = _get_anchor_index(chunk) if max(map(len, matcher.b2j.values())) > 8 else None
+    previous = {}
+    recent = deque(maxlen=4)
+
+    def charge(words):
+        nonlocal remaining
+        remaining -= words
+        if remaining < 0:
+            raise _AnchorWorkLimit
+
+    def find_block(lo, hi, left, right):
+        # A smaller source interval that still contains the winner cannot
+        # change the longest block or its tie order.
+        cached = previous.get((left, right))
+        if cached:
+            start, end, block = cached
+            if start <= lo <= block.a and block.a + block.size <= hi <= end:
+                return block
+        charge(hi - lo + right - left)
+        if index is None:
+            block = matcher.find_longest_match(lo, hi, left, right)
+        else:
+            find = index if left == 0 and right == n else _get_anchor_index(chunk[left:right])
+            block = find(source, lo, hi, left)
+        if len(previous) >= 8 * n:
+            previous.clear()
+        previous[left, right] = lo, hi, block
+        return block
+
+    def score(i, best):
+        charge(n)
+        span = source[i:i + n]
+        for words, ratio in recent:
+            if words == span:
+                return ratio
+        matched, possible = 0, n
+        pending = [(i, i + n, 0, n)]
+        while pending:
+            lo, hi, left, right = pending.pop()
+            a, b, size = find_block(lo, hi, left, right)
+            # The shorter side of each pending range bounds what it can add.
+            possible -= min(hi - lo, right - left)
+            if not size:
+                continue
+            matched += size
+            possible += min(a - lo, b - left) + min(hi - a, right - b)
+            if possible / n < best:
+                return 0.0
+            if lo < a and left < b:
+                pending.append((lo, a, left, b))
+            if a + size < hi and b + size < right:
+                pending.append((a + size, hi, b + size, right))
+        ratio = matched / n
+        recent.append((span, ratio))
+        return ratio
+
+    return score
+
+
+def _get_anchor_windows(chunk, source, starts, required_overlap):
+    """Rank by multiset overlap, an upper bound on matching words.
+
+    Slide the counts once, including during word-by-word refinement. The
+    coarse filter still counts every occurrence of any word in the chunk.
+    """
+    n = len(chunk)
+    needed = Counter(chunk)
+    common = overlap = 0
+    buckets = {}
+    left = right = starts.start
+    for i in starts:
+        while left < i:
+            word = source[left]
+            if word in needed:
+                overlap -= 1
+                needed[word] += 1
+                common -= needed[word] > 0
+            left += 1
+        while right < i + n:
+            word = source[right]
+            if word in needed:
+                overlap += 1
+                common += needed[word] > 0
+                needed[word] -= 1
+            right += 1
+        if overlap >= required_overlap:
+            buckets.setdefault(common, []).append(i)
+    for count in range(n, -1, -1):
+        for start in buckets.get(count, ()):
+            yield count / n, start
+
+
 def find_anchor_position(
     chunk_words: list,
     orig_match: list,
@@ -872,42 +1031,39 @@ def find_anchor_position(
     gate the return value the way realign's same-shaped min_ratio does.
     Every current caller already re-checks the returned ratio itself before
     trusting it. See FIXED.md F-105.
+
+    If fuzzy scoring exhausts its shared work limit, return the first exact
+    match in the source or a zero score.
     """
     n = len(chunk_words)
     if n == 0 or len(orig_match) < n:
         return 0, n, 0.0
-
     stride = max(1, n // 4)
-    chunk_set = set(chunk_words)
     required_overlap = max(1, int(overlap_ratio_hint * 0.6 * n))
+    if orig_match[:n] == chunk_words:
+        return 0, n, 1.0
 
-    best_ratio = -1.0
-    best_start = 0
+    score = _get_anchor_scorer(chunk_words, orig_match)
+    # Break score ties in the original order: coarse before fine, then leftmost.
+    best = (-1.0, False, 0)
+    last = len(orig_match) - n
+    starts = range(0, last + 1, stride)
+    try:
+        for coarse in (True, False):
+            for upper, i in _get_anchor_windows(chunk_words, orig_match, starts, required_overlap):
+                if (upper, coarse, -i) <= best:
+                    break
+                best = max(best, (score(i, best[0]), coarse, -i))
+            center = -best[2]
+            starts = range(max(0, center - stride), min(last, center + stride) + 1)
+            required_overlap = 0
+    except _AnchorWorkLimit:
+        # Never promote a partial leader from an unfinished search. A full
+        # match anywhere in the source is still conclusive in one linear scan.
+        a, _, size = _get_anchor_index(chunk_words)(orig_match, 0, len(orig_match))
+        return (a, a + n, 1.0) if size == n else (0, n, 0.0)
 
-    score = _get_span_scorer(chunk_words)
-
-    # Coarse search with fast set-overlap prefilter
-    for i in range(0, len(orig_match) - n + 1, stride):
-        span = orig_match[i : i + n]
-        overlap = sum(1 for w in span if w in chunk_set)
-        if overlap < required_overlap:
-            continue
-        r = score(span, best_ratio)
-        if r > best_ratio:
-            best_ratio = r
-            best_start = i
-
-    # Refine ±stride at stride=1 around the best coarse position
-    refine_lo = max(0, best_start - stride)
-    refine_hi = min(len(orig_match) - n, best_start + stride)
-    for i in range(refine_lo, refine_hi + 1):
-        span = orig_match[i : i + n]
-        r = score(span, best_ratio)
-        if r > best_ratio:
-            best_ratio = r
-            best_start = i
-
-    return best_start, best_start + n, max(0.0, best_ratio)
+    return center, center + n, best[0]
 
 
 def auto_anchor(
