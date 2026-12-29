@@ -77,14 +77,19 @@ _BEARER_TOKEN = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{16,}")
 # Common home-directory shapes across platforms.
 _HOME_PATTERNS = (
     re.compile(r"/home/[^/\s]+"),
+    re.compile(r"[A-Za-z]:/Users/[^/\s]+"),
     re.compile(r"/Users/[^/\s]+"),
-    re.compile(r"[A-Za-z]:\\Users\\[^\\\s]+"),
+    re.compile(r"[A-Za-z]:\\{1,2}Users\\{1,2}[^\\\s]+"),
 )
-# Keep model IDs, counts and URLs in diagnostics. Use the log scrubber for
-# OS errors and standalone paths. A relative path needs two separators.
-_PATH_DETAIL = re.compile(
-    r"\[(?:Errno|WinError) \d+\]|(?<!\S)\w+/\w+ error\b[^\\/\r\n]*[\\/]"
-    r"""|^['"]?(?:[A-Za-z]:[\\/]|/\S|\\\\|[\w.-]+[\\/][\w.-]+[\\/])""")
+# Route formatted OS errors, file:// URIs, and UNC paths through the log path
+# scrubber while keeping home-collapsed paths, routes, dates, and model IDs.
+_IO_REASON = r"(?<!\S)\(?(?:Input/output|I/O) error\b"
+_OS_ERROR_DETAIL = re.compile(
+    r"\[(?:Errno|WinError) \d+\]"
+    rf"""|{_IO_REASON}[^\r\n]*(?:\\|(?<!\d)/|/(?!\d)|['"][^\\/'"\r\n]*/)"""
+    rf"""|[\\/][^\\/\r\n]*['"]:\s+(?:Remote )?{_IO_REASON}"""
+    r"|\b(?i:file)://\S+"
+    r"""|^['"]?\\\\[^\\/\s]+[\\/][^\\/\s]+""")
 
 
 def _key_is_sensitive(key):
@@ -152,7 +157,7 @@ def redact_text(value, home_dir=None):
     # "Authorization: Bearer <tok>" the inline rule would otherwise treat "Bearer"
     # as the value and leave the real token exposed after it.
     result = get_redacted_credentials(result)
-    if _PATH_DETAIL.search(value):
+    if _OS_ERROR_DETAIL.search(value):
         from review_startup import get_path_free_text
         result = get_path_free_text(result)
     if len(result) > MAX_STRING_CHARS:
