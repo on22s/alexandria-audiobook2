@@ -460,6 +460,23 @@ def _has_damaged_candidates(entry):
     return isinstance(entry, dict) and not isinstance(entry.get("candidates") or [], list)
 
 
+def _refuse_damaged_candidates(character):
+    file = os.path.basename(VOICE_CONFIG_PATH)
+    raise AppError(409, f'The saved voices of "{character}" are damaged, so no voice was changed. '
+                        f"Restore {file} from a backup, then apply the suggestion again.",
+                   key="error.voice.candidates_damaged", values={"character": character, "file": file})
+
+
+def _get_saved_candidates(speaker, entry):
+    """Unlike whole-card edits, candidate actions accept only lists, null or a missing field."""
+    saved = entry.get("candidates")
+    if saved is None:
+        return []
+    if not isinstance(saved, list):
+        _refuse_damaged_candidates(speaker)
+    return saved
+
+
 def _is_unchanged_voice_echo(metadata: dict, fields: dict) -> bool:
     """True when a save payload for an alternate spelling echoes its resolved card unchanged."""
     for key, value in fields.items():

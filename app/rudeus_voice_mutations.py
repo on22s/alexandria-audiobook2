@@ -27,6 +27,7 @@ from tts import (
     voice_is_set,
 )
 from bracket_roles import SYSTEM_SPEAKER, is_bracket_system_row
+from elinalise_failed_previews import FailedPreviews
 from core import (
     AppError,
     CHUNKS_PATH,
@@ -558,7 +559,8 @@ def _ensure_voice_listing():
                 "Active book could not be verified while reading voices. "
                 "Restore the book state or try again.")) from exc
         try:
-            return get_voice_rows(script_data, voice_config)
+            return FailedPreviews(os.path.dirname(SCRIPT_PATH), snapshot["book_id"]).get_marked_rows(
+                get_voice_rows, script_data, voice_config)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

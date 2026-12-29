@@ -26,6 +26,13 @@ a=source.indexOf('function onCastChange()');vm.runInContext(source.slice(a,sourc
 function changeCast(name){select.value=name;c.onCastChange();}
 a=source.indexOf('async function openCastApply(');vm.runInContext(source.slice(a,source.indexOf('// --- Apply a cast to multiple saved books at once ---',a)),c);
 (async()=>{
+c.escapeHtml = value => String(value).replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+const matching = c.openCastApply();
+posts.at(-1).resolve({proposals: [], warnings: ["Missing <voice>", "Check the cast"]});
+await matching;
+assert(panel.innerHTML.includes("Missing &lt;voice&gt;"));
+assert(panel.innerHTML.includes("Check the cast"));
+assert(!panel.innerHTML.includes("<voice>"));
 for(const change of ['cast','cast-cycle','book','token']){
  c._selectedCast='A';c.currentBookFilename='book-A';c._voiceSaveSnapshot={book_token:'token-A'};const n=posts.length,pending=c.openCastApply();
  if(change==='cast'){changeCast('B');}else if(change==='cast-cycle'){changeCast('B');changeCast('A');}else if(change==='book'){c.currentBookFilename='book-B';}else{c._voiceSaveSnapshot={book_token:'token-B'};}

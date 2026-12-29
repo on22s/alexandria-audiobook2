@@ -11,7 +11,6 @@ from config_settings import load_app_config
 from voice_config_store import ensure_voice_config_storable
 from speaker_identity import get_normalized_speaker_label
 from core import (
-    AppError,
     CAST_MAJOR_LINE_THRESHOLD,
     CONFIG_PATH,
     LLMConfigError,
@@ -50,6 +49,7 @@ from rudeus_voice_common import (
     _get_voice_with_checked_archive,
     _has_damaged_candidates,
     _read_voice_json,
+    _refuse_damaged_candidates,
     _refuse_unverified_adapter_identity,
     _require_versions_dict,
     _voice_adapter_identity_same,
@@ -530,7 +530,11 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                         raise HTTPException(status_code=400, detail=f"Unknown or unavailable LoRA adapter: {adapter_id}")
                     style = (suggestion.get("character_style") or "").strip()[:500]
                     _, existing_cfg = get_voice_card_entry(voice_config, character, same_person_only=True)
-                    cfg = copy.deepcopy(existing_cfg) if isinstance(existing_cfg, dict) else {}
+                    if existing_cfg is not None and not isinstance(existing_cfg, dict):
+                        _refuse_damaged_candidates(character)
+                    cfg = copy.deepcopy(existing_cfg) if existing_cfg is not None else {}
+                    if cast_name:  # The cast copies the manual versions out of this history.
+                        _require_versions_dict(character, cfg)
                     override = get_masking_voice_overrides(character, cfg)
                     if override and not clear_overrides:
                         blocked.append(override)
@@ -553,9 +557,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                             left_out.append(f'The voice of "{character}" stays, because its saved voices are damaged. '
                                             f"Restore {file} from a backup, then apply the suggestion again.")
                             continue
-                        raise AppError(409, f'The saved voices of "{character}" are damaged, so no voice was changed. '
-                                            f"Restore {file} from a backup, then apply the suggestion again.",
-                                       key="error.voice.candidates_damaged", values={"character": character, "file": file})
+                        _refuse_damaged_candidates(character)
                     cfg = get_card_with_seeds(character, _get_voice_with_checked_archive(character, cfg), seed, "global")
                     if override:
                         # Confirmed: make the suggestion effective. Saved
