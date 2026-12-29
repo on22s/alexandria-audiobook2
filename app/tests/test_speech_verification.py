@@ -293,6 +293,17 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
                 self.assertEqual('review', disagreed['status'])
                 self.assertEqual([], disagreed['confirmation']['comparison']['differences'])
                 self.assertEqual('no_content_candidate', self.run_case(right, text=text)['status'])
+        # Dropped minus with spoken currency and US/EU decimal swap both corroborate; clause dash stays clean.
+        for source, changed, spoken in (('-$50', '50 dollars', 'minus fifty dollars'),
+                                        ('1,234.56', '1.234,56', '1,234.56')):
+            with self.subTest(extra_source=source):
+                text = line.format(source)
+                wrong, right = line.format(changed), line.format(spoken)
+                self.assertEqual('corroborated_content_difference', self.run_case(wrong, wrong, text)['status'])
+                self.assertEqual('review', self.run_case(wrong, right, text)['status'])
+        clause = 'He paused - $5 was missing from the old wooden safe.'
+        self.assertEqual('no_content_candidate',
+                         self.run_case('He paused $5 was missing from the old wooden safe.', text=clause)['status'])
 
     def test_a_changed_number_needs_the_same_value_from_both_recognizers(self):
         if not is_close_owned_cpu_asr_supported():
