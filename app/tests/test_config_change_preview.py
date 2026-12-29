@@ -53,6 +53,90 @@ class ConfigChangePreviewTests(unittest.TestCase):
         self.manager.reset_engine.assert_called_once()
         self.assertEqual([], self.preview(changed).json()['changes'])
 
+    def test_setup_round_trip_preserves_active_prompts_and_completed_review(self):
+        import subprocess
+        from types import SimpleNamespace
+        from cliff_review_checkpoint import get_completed_review_fingerprint
+        from generate_script import LLMGenParams
+        from tests.test_review_preset_upgrade_js import HARNESS, SOURCE, make_defaults
+
+        texts = {
+            'system_prompt': 'System\r\ntext', 'user_prompt': 'Roster {roster}\r\nEntries {batch}',
+            'review_system_prompt': 'Review\r\ntext', 'review_user_prompt': '{context}\r\n{batch}',
+            'persona_system_prompt': 'Persona\r\ntext', 'persona_user_prompt': '{speaker}\r\n{sample_lines}',
+            'voice_design_system_prompt': 'Design\r\ntext', 'persona_advanced_prompt': 'Voice\r\n{character_ref}',
+        }
+        prompts = {**texts, 'attribution_preset': 'mine'}
+        self.payload['prompts'] = prompts
+        self.payload['prompt_presets'] = [dict(name='mine', variant='default',
+                                               system_prompt=texts['system_prompt'], user_prompt=texts['user_prompt'])]
+        for family in ('review', 'persona', 'voice_design'):
+            user_key = 'persona_advanced_prompt' if family == 'voice_design' else family + '_user_prompt'
+            prompts[family + '_preset'] = 'mine'
+            prompts[family + '_prompt_presets'] = [dict(name='mine',
+                system_prompt=texts[family + '_system_prompt'], user_prompt=texts[user_key])]
+
+        def save(payload):
+            result = self.client.post('/api/config', json=payload)
+            self.assertEqual(200, result.status_code, result.text)
+            return json.loads(self.path.read_text(encoding='utf-8'))
+
+        def fingerprint(config):
+            active = config['prompts']
+            params = LLMGenParams(system_prompt=active['review_system_prompt'],
+                                  user_prompt_template=active['review_user_prompt'])
+            args = SimpleNamespace(context_window=0, dedupe_speakers=False, alias_registry=None, remap_voice_config=None)
+            return get_completed_review_fingerprint(config, config['llm'], params, args, object(), 'fixture')
+
+        # A stored preset may use LF for the same text. Each active field keeps its own spelling.
+        prompts['review_prompt_presets'][0]['system_prompt'] = 'Review\ntext'
+        original = save(self.payload)
+        config = self.client.get('/api/config').json()
+        config['prompt_presets'] = [item for item in config['prompt_presets'] if not item['builtin']]
+        code = r"""
+for (const key of Object.keys(input.texts)) {
+    const id = key === 'voice_design_system_prompt' ? 'voice_design-system-prompt' : key.replaceAll('_', '-');
+    let text = '';
+    Object.defineProperty(element(id), 'value', {
+        get() { return text; }, set(value) { text = value.replace(/\r\n?/g, '\n'); }
+    });
+}
+(async () => {
+    await ctx.loadConfig();
+    for (const field of Object.values(elements)) { field.value = String(field.value); }
+    const before = ctx.buildConfigPayload(2);
+    const field = element('review-user-prompt');
+    const shown = field.value;
+    field.value += ' edited';
+    const edited = ctx.buildConfigPayload(2);
+    ctx.API.post = async () => { throw Error('refused'); };
+    await assert.rejects(ctx.saveConfigPayload(edited), /refused/);
+    field.value = shown;
+    assert.equal(ctx.buildConfigPayload(2).prompts.review_user_prompt, before.prompts.review_user_prompt);
+    // After a successful write the old text would be a fresh edit, including its line endings.
+    ctx.API.post = async () => ({status: 'saved'});
+    await ctx.saveConfigPayload(edited);
+    assert.equal(ctx.buildConfigPayload(2).prompts.review_user_prompt, shown);
+    console.log(JSON.stringify([before, edited].map(({prompts, prompt_presets}) => ({prompts, prompt_presets}))));
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        data = json.dumps(dict(config=config, defaults=make_defaults(), texts=texts))
+        result = subprocess.run(['node', '-e', HARNESS + code, str(SOURCE), data],
+                                capture_output=True, encoding='utf-8', timeout=20)
+        self.assertEqual(0, result.returncode, result.stderr)
+        unchanged, edited = json.loads(result.stdout)
+        proposal = {**self.payload, **unchanged, 'tts': {'mode': 'local', 'parallel_workers': 3}}
+        preview = self.preview(proposal)
+        self.assertEqual(200, preview.status_code, preview.text)
+        self.assertEqual(['tts.parallel_workers'], [row['path'] for row in preview.json()['changes']])
+        saved = save(proposal)
+        self.assertEqual(texts, {key: saved['prompts'][key] for key in texts})
+        self.assertEqual(fingerprint(original), fingerprint(saved))
+        changed = save({**proposal, **edited})
+        self.assertEqual('{context}\n{batch} edited', changed['prompts']['review_user_prompt'])
+        self.assertEqual(texts['review_system_prompt'], changed['prompts']['review_system_prompt'])
+        self.assertNotEqual(fingerprint(original), fingerprint(changed))
+
     def test_credentials_headers_bodies_urls_prompts_and_unknown_keys_do_not_escape(self):
         original = copy.deepcopy(self.payload)
         original['SECRET_UNKNOWN_KEY'] = 'UNMANAGED_VALUE_SECRET'

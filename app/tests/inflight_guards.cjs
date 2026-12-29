@@ -281,6 +281,82 @@ async function cancellations() {
     await doubleClicks();
 }
 
+async function singleReviews() {
+    field('review-batch-mode').checked = false;
+    const checkButtons = disabled => {
+        for (const id of ['btn-review-script', 'btn-review-script-contextual',
+            'btn-review-fresh', 'btn-review-contextual-fresh']) {
+            assert.equal(field(id).disabled, disabled, id);
+        }
+    };
+    let onDone;
+    page.pollScriptLogs = (task, done) => { assert.equal(task, 'review'); onDone = done; };
+    for (const [start, other, url] of [
+        [page.startReview, page.startContextualReview, '/api/review_script'],
+        [page.startContextualReview, page.startReview, '/api/review_script_contextual']
+    ]) {
+        for (const stage of ['restart', 'remote']) {
+            for (const reject of [false, true]) {
+                const decision = deferred();
+                let confirmations = 0;
+                const ask = () => { confirmations++; return decision.promise; };
+                page.confirmReviewRestart = page.confirmIfRemote = ask;
+                const first = start(stage === 'restart');
+                checkButtons(true);
+                // Another UI update cannot release the synchronous start claim.
+                page._disableReviewButtons(false);
+                const second = start();
+                const cross = other(true);
+                assert.equal(confirmations, 1);
+                page._disableReviewButtons(true);
+                checkButtons(true);
+                if (reject) { decision.reject(Error('confirmation failed')); }
+                else { decision.resolve(null); }
+                await Promise.all([first, second, cross]);
+                assert.equal(posts.length, 0);
+                if (reject) { assert.match(String(errors.shift()), /confirmation failed/); }
+                checkButtons(false);
+            }
+        }
+        for (const refuse of [true, false]) {
+            const restart = deferred(), remote = deferred();
+            let calls = 0;
+            page.confirmReviewRestart = () => { calls++; return restart.promise; };
+            page.confirmIfRemote = () => { calls++; return remote.promise; };
+            const first = start(true);
+            const double = start(true);
+            restart.resolve({start_over: true, book_token: 'one'});
+            await tick();
+            const cross = other();
+            checkButtons(true);
+            assert.equal(calls, 2);
+            remote.resolve(true);
+            await tick();
+            const duringPost = start();
+            await tick();
+            assert.equal(calls, 2);
+            assert.deepEqual(posts.map(p => p.url), [url]);
+            const post = posts.shift();
+            assert.equal(post.body.book_token, 'one');
+            if (refuse) { post.reject(Error('start refused')); }
+            else { post.resolve({}); }
+            await Promise.all([first, double, cross, duringPost]);
+            if (refuse) {
+                assert.match(String(errors.shift()), /start refused/);
+                assert.equal(onDone, undefined);
+            } else {
+                checkButtons(true);
+                await other();
+                assert.equal(calls, 2);
+                onDone({status: 'completed'});
+                onDone = undefined;
+            }
+            checkButtons(false);
+            assert.deepEqual(errors, []);
+        }
+    }
+}
+
 async function missingActions() {
     const selector = rows[0].querySelector;
     rows[0].querySelector = s => s === '.chunk-text' ? selector(s) : null;
@@ -294,5 +370,5 @@ async function missingActions() {
 
 let done = false;
 process.on('beforeExit', () => assert(done, 'unsettled handler'));
-const scenario = {doubleClicks, distinctItems, cancellations, missingActions}[process.argv[2]];
+const scenario = {doubleClicks, distinctItems, cancellations, singleReviews, missingActions}[process.argv[2]];
 scenario().then(() => { done = true; }, error => { console.error(error); process.exitCode = 1; done = true; });

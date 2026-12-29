@@ -1,6 +1,6 @@
         // --- Series Cast: reuse character voices across books ---
         window._voiceLibrary = { casts: [], shared: [], current_characters: [] };
-        window._lineCounts = {};
+        window._lineCounts = Object.create(null);
         window._selectedCast = window._selectedCast || '';
         let castBulkScripts = [];   // saved-script list for the "apply to multiple books" picker
 
@@ -20,7 +20,7 @@
             catch (error) { if (!isCurrent()) { return; } throw error; }
             if (!isCurrent()) { return; }
             window._voiceLibrary = lib;
-            window._lineCounts = {};
+            window._lineCounts = Object.create(null);
             (lib.current_characters || []).forEach(c => { window._lineCounts[c.name] = c.line_count; });
 
             // Populate the cast selector, preserving the current selection if still valid

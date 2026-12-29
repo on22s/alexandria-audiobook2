@@ -851,7 +851,8 @@
             }
             if (publishMetadata) {
                 _voiceSaveSnapshot = ownSnapshot;
-                window._voicesByName = Object.fromEntries(voices.map(v => [v.name, v]));
+                window._voicesByName = Object.create(null);
+                for (const voice of voices) { window._voicesByName[voice.name] = voice; }
                 if (previous && ownRevision !== previous.revision) {
                     window.refreshEditorForVoiceChange?.();
                 }

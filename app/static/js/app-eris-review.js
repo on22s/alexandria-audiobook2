@@ -111,17 +111,45 @@
             }
         }
 
-        async function startReview(startOver = false) {
+        async function startReview(startOver = false, contextual = false) {
+            // Both modes start the same task. The poller owns the buttons after startup.
+            if (startReview.pending || document.getElementById('btn-review-script').disabled
+                || document.getElementById('btn-review-script-contextual').disabled) { return; }
+            startReview.pending = true;
+            let started = false;
             try {
-                const restart = startOver ? await confirmReviewRestart() : {};
-                if (!restart || !(await confirmIfRemote(t('core.remote.task.review', 'this review'), true))) { return; }
                 _disableReviewButtons(true);
+                const restart = startOver ? await confirmReviewRestart() : {};
+                if (!restart) { return; }
+                const task = contextual ? t('core.remote.task.contextual-review', 'this contextual review')
+                    : t('core.remote.task.review', 'this review');
+                if (!(await confirmIfRemote(task, true))) { return; }
+                const options = {dedupe_speakers: _isReviewDedupeChecked(), force_review: _isReviewForceChecked(), ...restart};
+                if (contextual) {
+                    const field = document.getElementById('review-context-window');
+                    options.context_mode = getReviewContextMode();
+                    options.window_size = applyReviewContextWindow(field, 1, getReviewContextValue(options.context_mode));
+                }
                 _showReviewControls(true);
-                await API.post('/api/review_script', { dedupe_speakers: _isReviewDedupeChecked(), force_review: _isReviewForceChecked(), ...restart });
+                const result = await API.post(contextual ? '/api/review_script_contextual' : '/api/review_script', options);
+                const estimateEl = contextual && document.getElementById('review-context-estimate');
+                if (estimateEl) {
+                    estimateEl.innerText = result.estimated_calls
+                        ? t('script.review.estimate', 'Estimated LLM calls: ~{calls} for {entries} entries with batches of {size}.', {calls: result.estimated_calls, entries: result.total_entries, size: result.batch_size})
+                        : t('script.review.contextual-started', 'Contextual review started.');
+                }
                 pollScriptLogs('review', _onReviewDone);
+                started = true;
             } catch (e) {
                 _onReviewDone({status: 'failed', logs: [describeApiError(e)]});
-                showActionError(t('script.review.start-failed', 'Failed to start review'), e, t('script.review.start-recovery', 'Check the current review task state and Test Connection in Setup before starting another review.'));
+                if (contextual) {
+                    showActionError(t('script.review.contextual-failed', 'Failed to start contextual review'), e, t('script.review.contextual-recovery', 'Check the review task state, context window and Test Connection in Setup before starting another review.'));
+                } else {
+                    showActionError(t('script.review.start-failed', 'Failed to start review'), e, t('script.review.start-recovery', 'Check the current review task state and Test Connection in Setup before starting another review.'));
+                }
+            } finally {
+                startReview.pending = false;
+                if (!started) { _disableReviewButtons(false); }
             }
         }
         document.getElementById('btn-review-script').addEventListener('click', () => startReview());
@@ -218,27 +246,7 @@
         }
 
         async function startContextualReview(startOver = false) {
-            try {
-                const restart = startOver ? await confirmReviewRestart() : {};
-                if (!restart) { return; }
-                if (!(await confirmIfRemote(t('core.remote.task.contextual-review', 'this contextual review'), true))) { return; }
-                const contextField = document.getElementById('review-context-window');
-                const windowSize = applyReviewContextWindow(contextField, 1, getReviewContextValue(getReviewContextMode()));
-                const contextMode = getReviewContextMode();
-                _disableReviewButtons(true);
-                _showReviewControls(true);
-                const result = await API.post('/api/review_script_contextual', { window_size: windowSize, context_mode: contextMode, dedupe_speakers: _isReviewDedupeChecked(), force_review: _isReviewForceChecked(), ...restart });
-                const estimateEl = document.getElementById('review-context-estimate');
-                if (estimateEl) {
-                    estimateEl.innerText = result.estimated_calls
-                        ? t('script.review.estimate', 'Estimated LLM calls: ~{calls} for {entries} entries with batches of {size}.', {calls: result.estimated_calls, entries: result.total_entries, size: result.batch_size})
-                        : t('script.review.contextual-started', 'Contextual review started.');
-                }
-                pollScriptLogs('review', _onReviewDone);
-            } catch (e) {
-                _onReviewDone({status: 'failed', logs: [describeApiError(e)]});
-                showActionError(t('script.review.contextual-failed', 'Failed to start contextual review'), e, t('script.review.contextual-recovery', 'Check the review task state, context window and Test Connection in Setup before starting another review.'));
-            }
+            return startReview(startOver, true);
         }
         document.getElementById('btn-review-script-contextual').addEventListener('click', () => startContextualReview());
         document.getElementById('btn-review-contextual-fresh').addEventListener('click', () => startContextualReview(true));

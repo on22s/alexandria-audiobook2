@@ -1,5 +1,7 @@
         // --- Auto-suggest best LoRA voice per character ---
-        window._voiceSuggestions = {};
+        // Character names such as toString and __proto__ are ordinary keys.
+        window._voiceSuggestions = Object.create(null);
+        window._voiceStateSuggestions = Object.create(null);
 
         function getLoraModelsById() {
             const models = new Map();
@@ -64,7 +66,7 @@
                 });
                 if (!context.isCurrent()) { return; }
                 window._voiceSuggestionContext = context;
-                window._voiceSuggestions = res.suggestions || {};
+                window._voiceSuggestions = Object.assign(Object.create(null), res.suggestions);
                 const n = Object.keys(window._voiceSuggestions).length;
                 // Preserve the full ranked pool produced by auto-suggest so users
                 // can compare alternatives later without a second suggestion UI.
@@ -378,7 +380,7 @@
         function clearVoiceSuggestions() {
             window._voiceSuggestionGeneration = (window._voiceSuggestionGeneration || 0) + 1;
             window._voiceSuggestionContext = null;
-            window._voiceSuggestions = {};
+            window._voiceSuggestions = Object.create(null);
             document.querySelectorAll('.voice-suggestion').forEach(b => b.remove());
             updateSuggestionToolbar();
             document.getElementById('suggest-status').textContent = '';

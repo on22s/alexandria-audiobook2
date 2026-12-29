@@ -98,6 +98,19 @@ for (const pass of ['attribution', ...run('Object.keys(passPromptDefaults)')]) {
     await select.onchange();
     assert.strictEqual(asked, 0, pass);
     assert.strictEqual(select.value, target);
+    // An explicit overwrite must keep the same unedited fields as Save Configuration.
+    select.value = attribution ? '1' : '0';
+    await select.onchange();
+    context.showPresetEditor = async () => ({name: ' mine ', description: 'revised'});
+    for (const suffix of ['', ' edited']) {
+        field.value = shown + suffix;
+        if (attribution) { await context.window.savePromptPreset(); }
+        else { await context.window.savePassPromptPreset(pass); }
+        const changes = suffix ? {[key]: shown + suffix} : {};
+        const saved = attribution ? persisted.prompt_presets : persisted.prompts[pass + '_prompt_presets'];
+        assert.deepStrictEqual(saved, [{...preset, ...changes, description: 'revised',
+            ...(attribution ? {builtin: false} : {})}], pass);
+    }
 }
 completed = true;
 """)
