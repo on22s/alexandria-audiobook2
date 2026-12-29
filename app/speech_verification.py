@@ -5,12 +5,14 @@ from pathlib import Path
 import time
 
 from cpu_asr_scratch import CPUASRScratch
+from file_access import get_task_failure_text
 from speech_verification_acoustic import get_short_acoustic_evidence, MAX_SHORT_SECONDS
 from speech_verification_compare import (get_comparison_tokens, get_speech_comparison,
     get_reading_break_positions, is_valid_reading_break_positions,
     get_material_regions, get_corroborated_regions)
 from speech_verification_runtime import (get_verifier_identity, get_verifier_file_identity,
     ensure_distinct_verifier_confirmation)
+from windows_subprocess_owner import WindowsOwnerCleanupError
 from word_timing import (MAX_AUDIO_BYTES, MAX_RESULT_BYTES, decode_asr_audio,
                          transcribe_asr_audio, get_asr_transcript)
 
@@ -130,12 +132,13 @@ def verify_finished_speech(audio_path, actual_text, language, primary_runtime,
                 'corroborated_content_difference' if report.get('corroborated_regions') else
                 'review' if comparison['differences'] or suspicious_short else 'no_content_candidate')
             report['stage'] = 'complete'
-    except SpeechVerificationCancelled:
+    except (SpeechVerificationCancelled, WindowsOwnerCleanupError):
+        # The task runner must keep the owner of a Windows worker that did not stop.
         raise
     except (ValueError, OSError, KeyError, TypeError) as error:
         cancelled()
         report.update(status='review_confirmation_unavailable' if report['stage'].startswith('confirmation') else 'unavailable',
-                      reason=str(error)[:240])
+                      reason=get_task_failure_text(error)[:240])
     report['seconds'] = time.monotonic() - start
     if len(json.dumps(report, ensure_ascii=False,allow_nan=False).encode('utf-8')) > MAX_RESULT_BYTES:
         # Discard the oversized diagnostics, rather than returning the same

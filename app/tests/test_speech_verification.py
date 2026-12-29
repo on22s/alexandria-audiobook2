@@ -1,17 +1,21 @@
 """Finished-byte binding, distinct confirmation and explicit unavailable/cancel paths."""
 from contextlib import ExitStack
+from itertools import chain, repeat
 import json
 from pathlib import Path
 import shutil
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import wave
 
 import numpy as np
+from hypothesis import example, given, strategies as st
 
 from cpu_asr_scratch import CPUASRScratch, is_close_owned_cpu_asr_supported
 from speech_verification import verify_finished_speech, SpeechVerificationCancelled
+from tests import hypothesis_profile  # noqa: F401
+from windows_subprocess_owner import WindowsOwnerCleanupError
 
 TEXT = 'The calm guide closed the quiet garden gate before leaving.'
 
@@ -518,6 +522,66 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
         self.transcribe.side_effect = SpeechVerificationCancelled('cancelled during provider')
         with self.assertRaises(SpeechVerificationCancelled):
             verify_finished_speech(self.audio, TEXT, 'en', {}, {})
+
+    def test_4455_a_worker_that_did_not_stop_is_never_an_unavailable_result(self):
+        from types import SimpleNamespace
+        owner = SimpleNamespace(job=SimpleNamespace(get_process_ids=lambda **_: [7]), process=SimpleNamespace(pid=7))
+        failure = WindowsOwnerCleanupError(owner, OSError(5, 'denied'))
+        for cancelled in (False, True):
+            # The user cancels after the worker starts. That must not replace the error that names the worker.
+            cancel_check = Mock(side_effect=chain([False], repeat(cancelled)))
+            with self.subTest(cancelled=cancelled), patch('speech_verification.CPUASRScratch', side_effect=failure):
+                with self.assertRaises(WindowsOwnerCleanupError) as raised:
+                    verify_finished_speech(self.audio, TEXT, 'en', {}, {}, cancel_check)
+                self.assertIs(owner, raised.exception.owner)
+
+    def get_failed_receipt(self, error):
+        """The receipt that the app saves with the take and returns to the Editor."""
+        from speech_verification_receipt import get_speech_verification_receipt
+        with patch('speech_verification.CPUASRScratch', side_effect=error):
+            report = verify_finished_speech(self.audio, TEXT, 'en', {}, {})
+        self.assertEqual(('unavailable', 'provider_admission'), (report['status'], report['stage']))
+        speech_input = dict(text=TEXT, language='en', provenance='fixture')
+        receipt = get_speech_verification_receipt(report, dict(uid='line', text=TEXT), 'a' * 64, 'take', speech_input)
+        self.assertEqual(report['reason'], receipt['reason'])
+        self.assertLessEqual(len(receipt['reason']), 240)
+        return json.dumps(receipt, ensure_ascii=False)
+
+    def test_4455_a_saved_receipt_names_no_folder(self):
+        folder = '/srv/Private Person/audiobooks'
+        for error, shown in (
+                (FileNotFoundError(2, 'No such file or directory', folder + '/model.bin'), 'No such file or directory'),
+                (PermissionError(13, 'Permission denied', folder), 'Permission denied'),
+                (OSError(18, 'Invalid cross-device link', folder + '/a', None, folder + '/b'), 'Invalid cross-device link'),
+                (ValueError(f"Cannot read '{folder}/model.bin'."), 'model.bin'),
+                (KeyError(folder + '/model.bin'), 'model.bin'),
+                (ValueError('A very long reason. ' * 40), 'A very long reason.'),
+                (FileNotFoundError(2, 'No such file or directory', 'C:\\Users\\Private Person\\model.bin'), 'No such file')):
+            with self.subTest(error=repr(error)):
+                receipt = self.get_failed_receipt(error)
+                self.assertIn(shown, receipt)
+                self.assertNotIn('Private', receipt)
+                self.assertNotIn('audiobooks', receipt)
+
+    def test_4455_the_fixed_reasons_stay_word_for_word(self):
+        for reason in ('CPU ASR is busy; retry after the current check finishes.',
+                       'Insufficient available system RAM for the cached word-timing model.',
+                       'This speech-verification provider bundle is qualified only for little-endian Linux.',
+                       'The word-timing provider failed with exit code 1.'):
+            with self.subTest(reason=reason):
+                self.assertIn(json.dumps(reason), self.get_failed_receipt(ValueError(reason)))
+
+    @given(folder=st.lists(st.text(st.characters(categories=('L', 'N'), include_characters=" -_.'"), min_size=1, max_size=20)
+                           .filter(lambda name: name.strip(" .'")), min_size=1, max_size=5),
+           windows=st.booleans(), code=st.sampled_from((2, 13, 28, 36)))
+    @example(folder=['Private Person', 'x' * 20], windows=False, code=2)
+    def test_4455_a_file_error_gives_the_same_reason_for_every_folder(self, folder, windows, code):
+        path = 'C:\\' + '\\'.join(folder) if windows else '/' + '/'.join(folder)
+        reasons = []
+        for name in (path, None):
+            with patch('speech_verification.CPUASRScratch', side_effect=OSError(code, 'It failed', name)):
+                reasons.append(verify_finished_speech(self.audio, TEXT, 'en', {}, {})['reason'])
+        self.assertEqual(reasons[1], reasons[0])
 
     def test_unavailable_short_acoustic_check_never_becomes_no_candidate(self):
         if not is_close_owned_cpu_asr_supported(): return
