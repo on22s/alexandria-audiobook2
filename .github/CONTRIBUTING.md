@@ -46,7 +46,13 @@ If there is no issue, write `No issue: ` and the reason. An example is `No issue
 
 Put logs, long tables, and repair history in a comment or a linked file.
 
-The `pr-text` check reads your description. It fails if one of the first three sections is missing or empty, if the issue line is missing, or if a change written with AI has no review line. It only warns about a long description or a large change. Edit the description, and a new check starts. "Re-run" on an old check reads the old description again. Until your first pull request is merged, a maintainer has to approve each run. To run the check before you open the pull request, save your description in a file and use this command:
+The `pr-text` check reads your pull request description.
+
+- It fails if any of the first three sections is missing or empty, the issue line is missing, or an AI-written change lacks a `Review:` line with a score.
+- It warns about a long description or a large change. Neither warning blocks the pull request.
+- Edit the description to start a new check. "Re-run" checks the old text. Until your first pull request merges, a maintainer must approve each run.
+
+To check the description before opening the pull request, save it as `description.md` and run this command.
 
 ```bash
 python tools/check_pr_text.py --body description.md
@@ -78,15 +84,15 @@ python tools/check_pr_text.py --body description.md
 - Add these to your fork's `.gitignore` instead
 
 ### Don't replace existing files wholesale
-- Don't rewrite `README.md`, `requirements.txt`, or other core files — modify them incrementally
+- Make small, targeted edits to `README.md`, `requirements.txt`, and other core files.
 - If a feature needs documentation, add it alongside existing docs
 
 ### Preserve cross-platform compatibility
-Alexandria runs on Linux, Windows, and macOS. Avoid platform-specific APIs without fallbacks (e.g., `select.select()` on pipes doesn't work on Windows).
+Alexandria runs on Linux, Windows, and macOS. Provide a fallback for platform-specific APIs. For example, `select.select()` doesn't work on pipes on Windows.
 
 ### Preserve existing functionality
-- Don't add top-level imports that break startup on systems without optional dependencies (e.g., `import torch` in `app.py`)
-- Don't remove existing tests — update them if behavior changes
+- Don't add top-level imports that break startup when optional dependencies are missing. For example, don't put `import torch` at the top of `app.py`.
+- Keep existing tests. Update them when behavior changes.
 - Don't remove existing imports unless you've verified no code path uses them
 
 ## Labels
@@ -145,13 +151,16 @@ Unit tests live in `app/tests/`, which is a package: keep its `__init__.py`,
 or `unittest discover` quietly runs 0 tests. Run `test_api` as a module
 (`-m tests.test_api`), not as a path.
 
-The isolated runner spins up a server against a throwaway `ALEXANDRIA_DATA_DIR`,
-so it never touches your real books/voices. `--full` additionally requires a
-running LM Studio (`localhost:1234`) and a downloaded built-in voice; it exercises
-real TTS generation, review, export, voice design, and LoRA — run it before a
-release. CI runs the quick suites automatically; `--full` is manual (needs GPU).
+The isolated runner starts a server with a temporary `ALEXANDRIA_DATA_DIR`
+so it never touches your books or voices. CI runs the quick suites automatically.
+Before a release, run `--full` manually. It needs a GPU, LM Studio running at
+`localhost:1234`, and a downloaded built-in voice. It tests real TTS generation,
+review, export, voice design, and LoRA.
 
-Quick mode tests config, upload, scripts CRUD, voice config, chunks, status polling, voice design listing, LoRA models/datasets listing, dataset builder CRUD, and error handling — all without loading TTS models. If quick tests pass, your changes are unlikely to break existing functionality.
+Quick mode runs without loading TTS models. It checks configuration, uploads,
+voice settings, chunks, status polling, and error handling. It also checks
+the lists of voice designs, LoRA models, and datasets. For scripts and the
+dataset builder, it tests create, read, update, and delete operations.
 
 If your PR modifies or adds API endpoints, add corresponding tests to `app/tests/test_api.py`.
 Run `python update_api_contract_snapshots.py --check` to review a summary of any
@@ -228,7 +237,9 @@ Agents write and review most changes in this repository, and yours are welcome. 
 
 ### 4. Check it
 
-- Run the tests for the code you changed, then `./ready.sh`.
+- Run the tests for the code you changed, then run `./ready.sh` from the repository root.
+  By default, it needs the app environment at `app/env` in this worktree or the main checkout.
+  If you can't run `./ready.sh`, explain why in the PR description and list the checks you ran.
 - Undo your fix and confirm that the new test fails. Put the fix back.
 - If you have no graphics card, say so. Most fixes don't need one.
 

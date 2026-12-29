@@ -3,13 +3,13 @@
 ## Architecture and Development Rules
 
 These rules apply to every task in this project unless explicitly overridden.
-The rules that guard irreversible or shared things are 9 (safety nets), 22
-(killing processes), 23 (running scripts), 24 (the live checkout) and 27
-(copyrighted text). Take care there; elsewhere use judgment.
-The `### Rule N` headings are the canonical set; their numbering is historical
-and has gaps (there is no Rule 5, and Rules 24-27 were appended later out of
-numeric order). Cross-references elsewhere use these exact numbers, so do not
-renumber them.
+
+- Take extra care with Rules 9 (safety nets), 22 (killing processes),
+  23 (running scripts), 24 (the live checkout), and 27 (copyrighted text).
+  They cover shared resources or actions you can't undo. Use judgment elsewhere.
+- Keep the `### Rule N` headings and numbers. Other documents refer to them.
+  The gaps and order are historical. There is no Rule 5, and Rules 24-27
+  were added later, out of order.
 
 ### Rule 1: Think Before Coding
 State assumptions explicitly. If uncertain, ask rather than guess.
@@ -47,16 +47,16 @@ Default to surfacing uncertainty, not hiding it.
 
 ### Rule 9: Protect Safety Nets
 Don't remove or weaken caches, limits, or retries to make something faster or
-simpler (e.g. `check_global_gpu_lock`, VRAM-headroom checks, `project.py`'s
+simpler (for example, `check_global_gpu_lock`, VRAM-headroom checks, `project.py`'s
 worker-stepdown retry/`gc.collect()` loops in `_run_round`/`generate_batch`).
 If one seems to be in the way, explain why before touching it and confirm
 first.
 
 ### Rule 10: Decide Before You Retry
-Before retrying a failed call (e.g. an LLM request through `_make_llm_client`,
-or a step in `review_batch`'s retry loop), decide on ONE consistent policy for
-interpreting the error and follow it on every attempt. Don't read error bodies
-differently or change interpretation between retries of the same failure.
+Before retrying a failed call, decide how to interpret the error. Read the
+error body the same way and follow that policy on every attempt. This applies,
+for example, to LLM requests through `_make_llm_client` and steps in
+`review_batch`'s retry loop.
 
 ### Rule 11: Context Awareness in Debugging
 In a long debugging session, don't re-suggest a fix that was already tried and
@@ -69,10 +69,10 @@ function returns a placeholder or non-error value. Before calling a test
 sufficient, state what behavior it actually verifies.
 
 ### Rule 13: Respect Architectural Styles
-Don't introduce a paradigm that isn't already used in the codebase (e.g. a
-frontend framework into `app/static/index.html`'s vanilla-JS SPA, or an ORM/
-database into the flat-JSON `scripts/`/`voice_library.json` storage model)
-without confirming first.
+Get approval before introducing an architecture the codebase doesn't use.
+For example, ask before adding a frontend framework to the vanilla-JS SPA in
+`app/static/index.html` or an ORM or database to the flat-JSON storage in
+`scripts/` and `voice_library.json`.
 
 ### Rule 14: Plan Before Implementing
 For non-trivial work (new features, multi-file changes, anything with more
@@ -90,14 +90,15 @@ category a task falls into, plan.
   written; the scorer checks the work against it.
 
 ### Rule 15: Single Source of Dispatch, Never Parallel Copies
-If the same decision (e.g. "is this endpoint local or remote?", "what counts
-as ideal settings?") is needed in more than one file or function, write ONE
-function that answers it and make every caller use that function. Two
-independently-maintained checks *will* drift. This happened in this repo:
-`app.py`'s optimize route and `review_script.py`'s self-heal once computed
-"is remote" via two different formulas and silently disagreed once
-`llm_mode`/`base_url` drifted apart (fixed by consolidating into
-`lmstudio_settings.is_remote_llm`).
+If more than one file or function needs the same decision, put it in
+one function. Make every caller use it. Separate checks drift over time.
+
+- For example, use one function to decide whether an endpoint is local or
+  remote. Do the same for decisions about ideal settings.
+- The optimize route in `app.py` and self-heal in `review_script.py` once
+  used different checks. They silently disagreed when `llm_mode` and
+  `base_url` diverged. Moving both checks to
+  `lmstudio_settings.is_remote_llm` fixed the disagreement.
 
 ### Rule 16: Verb-First Names Signal Side Effects
 Function names should start with a verb that tells the reader whether it
@@ -107,32 +108,34 @@ quietly mutate state. Matches the existing pattern in `lmstudio_settings.py`
 (`get_current_status` vs. `ensure_ideal_settings` vs.
 `apply_remote_lmstudio_settings`). Keep new functions consistent with it.
 
-This verb list isn't exhaustive. In the frontend (`app/static/index.html` and
-the modules under `app/static/js/`), `render*` (DOM-paint, e.g.
-`renderAll`/`renderCastMembers`), `on*` (DOM event handler, matching the HTML
-`onchange`/`onclick` attribute it's wired to), and `open*` (reveal/populate a
-UI section) are established side-effect-signaling conventions, just as clear
-as `ensure_`/`apply_`/`save_`. Don't flag or rename a function for using one
-of these instead.
+The frontend in `app/static/index.html` and `app/static/js/` also uses these
+verbs to signal side effects. Don't flag or rename a function for using them.
+
+- `render*` updates the DOM, for example, `renderAll` or `renderCastMembers`.
+- `on*` handles a DOM event and matches the HTML attribute that calls it,
+  such as `onchange` or `onclick`.
+- `open*` reveals or populates a UI section.
 
 ### Rule 17: No Dual-Purpose Parameters
 A function argument is either input or output, never both. If a function
 needs to report a result, return a new value. Don't mutate the
-dict/object you were handed (e.g. a `config`/`status` dict). Mutating a
+object you were handed (for example, a `config` or `status` dict). Mutating a
 passed-in argument in place hides the side effect from the caller and makes
 data flow hard to trace.
 
-Does not apply to: (a) objects intentionally shared and mutated live across
-concurrent readers (e.g. `process_state[task_name]` entries, which
-status-polling routes read while a background task is still writing to the
-same dict; Rule 9 protects this, replacing the mutation with a returned
-copy would break every concurrent reader holding the old reference); (b)
-callback parameters whose documented contract is to mutate their argument
-(e.g. `project.py`'s `_modify_chunk(index, mutator)`, where `mutator`'s whole job
-is to mutate the chunk it's given, inside one held lock, for atomicity); or
-(c) a function loading, mutating, and saving its own local variable with no
-cross-function handoff at all (not a dual-purpose-*parameter* case, since
-there's no boundary being crossed).
+This rule has three exceptions.
+
+- **Live state shared with concurrent readers.** For example, status routes
+  poll `process_state[task_name]` while a background task updates the same
+  dict. Rule 9 protects these updates. Returning a copy would leave readers
+  holding the old reference without new data.
+- **Callbacks that must change their argument by contract.** For example,
+  `_modify_chunk(index, mutator)` in `project.py` calls `mutator` to change
+  the supplied chunk. One lock covers the whole change so it stays atomic.
+  The callback contract must document this behavior.
+- **Local variables.** A function can load, change, and save its own variable
+  without passing it to another function. No parameter crosses a function
+  boundary.
 
 ### Rule 18: Always Brace Single-Line Blocks in JS
 In the frontend's vanilla JS (`app/static/index.html` and `app/static/js/*.js`),
@@ -145,14 +148,14 @@ falls outside the block.
 Two failure modes, one root: treating something I produced as something I
 found.
 
-**(a) A number from a script and a sentence connecting numbers are different
-claims.** The number is reproducible; the sentence is an inference and is
-wrong far more often. State which is which. Do not let a measured figure lend
-its authority to the story told around it: "attribution is 25.8%" and
-"segmentation is the biggest problem" are not the same kind of statement, and
-the second was false while the first was exact. Before summarising across
-results, re-read the artifacts rather than the earlier summary; a summary of a
-summary is where per-book numbers get attached to the wrong book.
+**(a) Label measurements and inferences separately.**
+
+1. State what the script measured. "Attribution is 25.8%" was exact and
+   reproducible.
+2. Identify what you inferred. "Segmentation is the biggest problem" was
+   false. An accurate number alone can't establish the cause.
+3. Re-read the artifacts before summarising results across books. Relying on
+   an earlier summary can attach one book's numbers to another.
 
 **(b) Never claim a resource, dataset, option or avenue does not exist without
 searching for it.** "You would have to label that yourself", "there is no
@@ -203,14 +206,15 @@ Rule 19 separates a measured number from the story told around it. This one is
 about the layer under that: **the scorer is itself a judgement call**, and an
 unchecked one is not a measurement, however many digits it prints.
 
-`measure_respellings.kana_overlap` asked whether each of a word's kana appeared
-*anywhere* in the transcript, in any order. タナカ scored a perfect 1.0 against
-a transcript holding タ, ナ and カ in three unrelated words. Of 768 terms
-scoring 1.0, only 51% contained the word; the rest were the exact
-mispronunciations the lexicon exists to catch (`フタバ` becoming フォータバー,
-`セイイチ` becoming セイチー) counted as successes. It ran over 5,880 terms and
-reported respelling rescuing **38%** of badly-pronounced words. It rescues
-**13%**.
+`measure_respellings.kana_overlap` checked whether each kana appeared
+anywhere in the transcript, in any order.
+
+- タナカ scored 1.0 even when タ, ナ and カ appeared in three unrelated words.
+- Of 768 terms that scored 1.0, only 51% appeared as a word. The scorer
+  counted mispronunciations as successes, including `フタバ` becoming
+  フォータバー and `セイイチ` becoming セイチー.
+- Across 5,880 terms, the scorer reported that respelling fixed **38%** of
+  mispronounced words. The corrected figure was **13%**.
 
 Nothing procedural caught this, and nothing procedural could: the run was
 checkpointed, provenance-stamped, GPU-locked, fail-loud, one artifact per run.
@@ -277,9 +281,10 @@ merge takes this side instead of stopping, and the `post-merge` / `post-rewrite`
 hooks rebuild it from the merged tree and commit the result. Merging and
 rebasing a branch that touched an index now needs nothing typed at all.
 
-Run `./ready.sh` once in any new checkout or worktree. It installs both
-halves, which are **local git config and therefore not cloned**:
-`core.hooksPath=.githooks` and `merge.ours.driver=true`.
+For standalone work, run `./ready.sh` once in each new checkout or worktree
+(see Rule 25 for delegate lanes). It sets `core.hooksPath=.githooks` and
+`merge.ours.driver=true` in the local Git configuration. Cloning the repo
+doesn't copy these settings.
 
 Three ways this failed silently while looking perfectly correct, all measured
 the day it was built, all now pinned by `app/tests/test_derived_file_hooks.py`:
@@ -324,6 +329,9 @@ learned by getting them wrong:
   works in a checkout with no venv rather than exiting for the wrong reason.
 
 ### Rule 25: Run `./ready.sh` Before Committing, Not the Verifier After
+
+Alexandria delegate lanes use `tools/regen_derived.sh` and `fast_gates.sh`
+instead of running local `./ready.sh` shards.
 
 Four CI failures in two days, none of them a code fault. Every one was a
 generated file that had not been regenerated before the commit: the structural
@@ -408,13 +416,13 @@ A FastAPI app (`app/app.py`, title "Alexandria Audiobook") for multi-voice AI
 audiobook generation on Qwen3-TTS: LLM-annotate a script, assign a voice per
 character, generate audio per chunk, and export to MP3/Audacity/M4B. The
 frontend is a single-page app (no build step): `app/static/index.html` holds
-the markup and loads 73 scripts from `app/static/js/` in order.
+the markup and loads 74 scripts from `app/static/js/` in order.
 Core 5-step flow: Setup, Script,
 Voices, Editor, and Result, plus Designer/Dataset/Training/Preparer/Voice Lab
 tabs.
 
 ### Key files
-The module counts below describe `2b97cc1bf`. Search by symbol for current locations.
+The script, router, and test counts describe `8e27d8690`. Search by symbol for current locations.
 See the [module map](codebase-analysis-docs/CODEBASE_KNOWLEDGE.md#split-modules)
 for entry points and their helpers.
 
@@ -424,7 +432,7 @@ for entry points and their helpers.
   a run used, not whether it worked (a 5e-6 runaway was copied from one on
   2026-09-13). `app/tests/test_recipes.py` refuses chains that train with an
   unlisted learning rate.
-- `app/app.py` creates the FastAPI app and registers 19 routers. The 364
+- `app/app.py` creates the FastAPI app and registers 19 routers. The 366
   route decorators span 29 modules in `app/routers/`. Add endpoints there.
   `script.py` includes six `ruijerd_script_*.py` routers. `editor.py` defines
   chunk routes and includes five `ariel_*.py` routers.
@@ -471,65 +479,83 @@ for entry points and their helpers.
 - `character_aliases.json`, `chunks.json`, `reports/`, `logs/api/`.
 
 ### Concurrency model: `process_state` + GPU lock
-Every long-running task (script gen, review, persona, audio, LoRA training,
-dataset gen/builder, preparer, voicelab, nicknames, ...) has an entry in
-`process_state` (`app/core.py`) tracking
-`running`/`logs`/`cancel`/`paused`/etc. New background tasks must register
-there and call `check_global_gpu_lock(name, *, cpu_only=False, llm_on_gpu=None)`
-(`app/core.py`) before starting GPU/LLM work. It
-raises a 400 (it does not return a value) after two distinct admission checks:
 
-- **Same task:** reject if the task being started is already running
-  (`error.task.already_running`). "Running" includes an owned claim in the
-  pending/started/cleanup_failed phase, not just a `running` flag.
-- **Cross task:** reject if any task returned by `gpu_lock_conflicts`
-  (`app/core.py`) is running (`error.task.gpu_busy`).
+Register every background task in `process_state` in `app/core.py`. It tracks
+`running`, `logs`, `cancel`, and `paused` for long-running tasks such as script
+generation, review, persona, audio, LoRA training, dataset generation and
+building, preparer, `voicelab`, and nicknames.
 
-`gpu_lock_conflicts` returns an empty set (no cross-task conflicts) when the
-new task passes `cpu_only=True` or is one of the six CPU-only members of
-`NON_GPU_TASKS` (`app/core.py`): `audacity_export`,
-`m4b_export`, `drift_check`, `outlier_check`, `chapter_export`,
-`readalong_sidecar`. The same-task check still applies to those tasks. Otherwise
-the candidates are the other members of `GPU_TASKS` (all `process_state` keys
-minus those six), minus any task holding an owned `cpu_only` claim. `voices`
-(`suggest_voices`) is deliberately in `GPU_TASKS`, not excluded, since it runs
-local LLM inference. `drift_check` is exempt because its ECAPA scorer pins CPU;
-`readaloud_epub` is not exempt. Its chunk-timing worker claims `cpu_only=True`
-while Qwen GPU inference claims through the lock, and the device is pinned at
-admission so a worker cannot auto-upgrade (#1844).
+Before starting GPU or LLM work, call
+`check_global_gpu_lock(new_task_name, *, cpu_only=False, llm_on_gpu=None)`.
+It raises HTTP 400 on either conflict and returns no value on success.
 
-Which candidates actually conflict depends on LLM placement.
-`llm_is_on_this_gpu()` reads the profile's `on_this_gpu`, else whether its
-endpoint is local, and treats a config-read failure as on-GPU (conservative).
+1. **Same task.** Reject an already running task with
+   `error.task.already_running`. This includes tasks with the `running`
+   flag set and tasks that own a claim in the `pending`, `started`, or
+   `cleanup_failed` phase. This check also applies to CPU-only tasks.
+2. **Other tasks.** If any task in the set returned by `gpu_lock_conflicts`
+   is running, reject the new task with `error.task.gpu_busy`.
 
-- **On this GPU:** every remaining candidate conflicts, giving the full VRAM lock.
-- **Off this GPU:** the classes split. `LLM_TASKS` in `app/core.py` include
-  `speaker_review`, `report_explanation`, `script`, `batch_script`,
-  `review`, `batch_review`, `persona`, `voices`, `nicknames`, `cast_list`. They
-  conflict only with each other for the endpoint; every other GPU task
-  conflicts only with non-LLM tasks for the card. A hosted-API or CPU-served
-  LLM can therefore annotate while the card renders audio, and an audio job
-  can run while that LLM annotates.
+#### Which tasks conflict
 
-**Lock order: book transaction lock, then GPU mutex (`core._gpu_lock`).**
-The Designer manifest lock (`file_lock(DESIGNED_VOICES_MANIFEST)`) comes before
-both: the clip-file sweep takes the book, library and saved-book locks under it,
-so never take the manifest lock while holding a book lock
-(`test_the_manifest_lock_is_never_taken_under_a_book_lock`).
-`start_script_generation` in `app/routers/ruijerd_script_generation.py`
-holds `ensure_book_state(DATA_DIR)` across its
-`reserve_background_task("script", defer_process_state=True)` claim, so any path that needs both must
-take the book journal first. Chunk edits do this in `editor._apply_chunk_edit`;
-their per-row operations re-enter the already-held admission through
-`book_state_transaction.reuse_book_state` rather than taking the journal again
-(`file_lock` is not re-entrant). Never acquire `_gpu_lock` and then wait on a
-book journal, as that inverts the two paths and stalls generation until the
-edit's book-lock timeout. `_deleted_chunk_receipts` uses its own leaf RLock,
-held only around the dict itself, so readers snapshot it without taking either
-ordered lock. Book contention and damaged journals are reported without local
-paths: `TimeoutError` is a retryable 409 (`BOOK_STATE_BUSY_DETAIL`), while
-`BookTransactionError` is a server-side 500 (`BookTransactionError.DETAIL`);
-the deliberate `recover=False` refusal stays a 409.
+`gpu_lock_conflicts` in `app/core.py` checks the new task first.
+
+1. Return an empty set for `cpu_only=True` or any of the six tasks in
+   `NON_GPU_TASKS` (`audacity_export`, `m4b_export`, `drift_check`,
+   `outlier_check`, `chapter_export`, and `readalong_sidecar`).
+2. Otherwise, start with `GPU_TASKS`, which contains all `process_state`
+   keys except those six. Exclude the new task and any task with an owned
+   `cpu_only` claim.
+3. Use `llm_on_gpu` if supplied. For `None`, `llm_is_on_this_gpu()` treats
+   manual input as off the GPU. For other profiles it reads `on_this_gpu`
+   or, if unset, checks whether the endpoint is local. If reading the
+   configuration fails, assume the LLM uses this GPU.
+
+- **On this GPU.** Every remaining candidate conflicts under the full VRAM lock.
+- **Off this GPU.** Tasks in `LLM_TASKS` conflict only with each other for
+  the endpoint. The other GPU tasks conflict only with each other for the
+  card. A hosted or CPU-served LLM can annotate while the GPU renders audio.
+
+`LLM_TASKS` contains `speaker_review`, `report_explanation`, `script`,
+`batch_script`, `review`, `batch_review`, `persona`, `voices`, `nicknames`,
+and `cast_list`. Keep these distinctions when changing task membership.
+
+- `voices` (`suggest_voices`) stays in `GPU_TASKS` because it runs local LLM
+  inference.
+- `drift_check` is exempt because its ECAPA scorer always runs on the CPU.
+- `readaloud_epub` has no blanket exemption. Its chunk-timing worker claims
+  `cpu_only=True`. Qwen GPU inference claims through the lock. Pin the
+  device at admission so the worker can't switch to the GPU later (#1844).
+
+#### Lock order
+
+When a path needs more than one lock, acquire them in this order.
+
+1. **Designer manifest lock** (`file_lock(DESIGNED_VOICES_MANIFEST)`).
+   The clip-file sweep holds it while taking the book, library, and saved-book
+   locks. Never take the manifest lock while holding a book lock. See
+   `test_the_manifest_lock_is_never_taken_under_a_book_lock`.
+2. **Book transaction lock.** In `app/routers/ruijerd_script_generation.py`,
+   `start_script_generation` holds `ensure_book_state(DATA_DIR)` across the
+   `reserve_background_task("script", defer_process_state=True)` claim.
+   `editor._apply_chunk_edit` also takes the book journal first. Each row
+   reuses that admission through `book_state_transaction.reuse_book_state`
+   because `file_lock` is not re-entrant.
+3. **GPU mutex** (`core._gpu_lock`). Never acquire `_gpu_lock` and then wait
+   for a book journal. Reversing the order can stall generation until the
+   edit times out waiting for the book lock.
+
+`_deleted_chunk_receipts` uses a separate leaf `RLock`. Hold it only while
+accessing the dict. Readers can take a snapshot without acquiring the book
+lock or the GPU mutex.
+
+Report book contention and damaged journals without local paths.
+
+- For `TimeoutError`, return HTTP 409 with `BOOK_STATE_BUSY_DETAIL`. The
+  caller can retry.
+- For a damaged active book journal, `BookTransactionError` returns HTTP 500
+  with `BookTransactionError.DETAIL`.
+- Keep HTTP 409 for a deliberate refusal with `recover=False`.
 
 ### Voice Lab pipeline
 "Voice Lab" (audiobook to named LoRA voice). The stage scripts live in
@@ -540,36 +566,37 @@ the deliberate `recover=False` refusal stays a 409.
 (`tools/voice_lab/name_voices.py`, pure stdlib). See `tools/voice_lab/` for
 the full set of stage scripts.
 
-The Voice Lab's `rocm_python` defaults to the running interpreter since
-2026-09-11; `app/env` carries the whole stage stack except `llama_cpp`, which
-the profile stage needs as a HIP build (`~/Desktop/llama_build/build_llama_rocm.sh`
-with `PY=` pointed at `app/env`; never the PyPI wheel, it is CPU-only). The
-sibling `alexandria-audiobook.git` env is no longer required for anything. Verified 2026-07-14: do not repeat the old claim that `app/env`
-"has no torch/librosa/peft", it is false:
-- `app/env` HAS torch 2.10.0+rocm7.0 (GPU works on the 9070 XT), librosa 0.11.0,
-  peft 0.18.1, transformers, pandas, scipy, soundfile. (`app/env` in these
-  bullets means THIS repo's env. The sibling `rocm_python` env runs its own,
-  older torch (2.7.0+rocm6.3, verified 2026-07-19). The two are not in sync
-  and don't need to be.)
+Since 2026-09-11, Voice Lab's `rocm_python` defaults to the running interpreter.
+Use this repo's `app/env` for every stage. The sibling `alexandria-audiobook.git`
+environment is no longer required.
+
+- Don't repeat the old claim that `app/env` lacks torch, librosa, or peft.
+  We confirmed all three were present on 2026-07-14. The local versions
+  are torch 2.10.0+rocm7.0 (GPU works on the 9070 XT), librosa 0.11.0,
+  and peft 0.21.2. The environment also has transformers, pandas, scipy,
+  and soundfile.
+  The sibling `rocm_python` environment had torch 2.7.0+rocm6.3 on 2026-07-19.
+  The versions don't need to match.
 - `app/env` HAS **speechbrain, umap, matplotlib, seaborn** since 2026-09-11
   (`requirements.txt`), so the ECAPA worker and the dedup stage run in-repo;
   `voice_reference.get_speaker_model_python` is the one resolver and prefers
   the running interpreter.
 - `batch_train_lora.py` imports no third-party module at top level (it drives
   `app/train_lora.py` via `--python`); all stages now run under `app/env`.
-- `llama_cpp` 0.3.23 (profile stage) is in `app/env` as the HIP build for
-  gfx1201, built 2026-09-11 from `~/Desktop/llama_build/llama-cpp-python` with
-  that folder's `build_llama_rocm.sh` (`PY=` pointed at `app/env`); it loads
-  Qwen3-14B Q4_K_M fully on the 9070 XT at ~32 tok/s. It is deliberately NOT in
-  `requirements.txt`: the PyPI wheel is CPU-only and would overwrite it, so a
-  fresh install must run the build script once (the Voice Lab preflight
-  reports `llama_cpp` missing until then).
+- Profiling needs the HIP build of `llama_cpp`. On a fresh install, run
+  `~/Desktop/llama_build/build_llama_rocm.sh` once with `PY=` pointing at
+  the interpreter in `app/env`. Voice Lab preflight reports `llama_cpp`
+  missing until then. Keep it out of `requirements.txt` because the CPU-only
+  PyPI wheel would overwrite the HIP build.
+- The local `app/env` has `llama_cpp` 0.3.23 for gfx1201. The 2026-09-11
+  build used `~/Desktop/llama_build/llama-cpp-python` and `build_llama_rocm.sh`.
+  It loads Qwen3-14B Q4_K_M fully on the 9070 XT at ~32 tok/s.
 
-### Debugging LLM calls, concurrency, and remote (Thunder) runs
+### Debugging LLM calls, concurrency, and remote runs
 
-Distinct from "Troubleshooting with logs" near the bottom of this file (that
-section is about *launcher* script runs: `install.js`/`start.js`). These are
-the app's own runtime logs, for review/script-gen/concurrency issues:
+The Thunder host was retired on 2026-12-18. These checks still apply to
+remote LLM endpoints. For launcher scripts such as `install.js` and
+`start.js`, see [Troubleshooting with logs](#troubleshooting-with-logs).
 
 - For a background task, check `logs/api/<task>-latest.log` first.
   `app/core.py` creates task logs such as `batch_review-latest.log`.
@@ -581,10 +608,9 @@ the app's own runtime logs, for review/script-gen/concurrency issues:
   `app/badigadi_llm.py`: `finish_reason`, token counts, and elapsed time
   (`took Xs`). `find_nicknames.py`'s chunk loop logs its own timing the same
   way.
-- Live job, no file reads needed: `GET /api/status/eta` (generic progress/ETA
-  for whatever's running) and `GET /api/status/<task_name>` (e.g.
-  `batch_review`: full log + per-book status). Poll these for an in-flight
-  run instead of tailing files.
+- For a live job, poll `GET /api/status/eta` for progress and ETA. Poll
+  `GET /api/status/<task_name>` for the full log and per-book status
+  (for example, `batch_review`). You don't need to tail the log files.
 
 What to check before assuming something's a bug:
 - `llm_bench.ensure_cached_or_benchmarked_concurrency` logs an environment
@@ -598,31 +624,30 @@ What to check before assuming something's a bug:
   `llm_remote` can go stale after a model/endpoint change. Check
   `concurrency_for` matches the current `base_url::model_name` before
   trusting a cached number.
-- Remote (SSH, via `llm_remote_ssh`) command output always has a decorative
-  banner ahead of the real output. Parse the *last* non-empty line, never
-  assume clean stdout (see `lmstudio_settings.get_remote_lmstudio_status` /
-  `get_remote_gpu_name_and_backend`). Multi-statement SSH commands must be
-  passed as ONE pre-quoted argv element (`"bash -lc " + shlex.quote(cmd)`).
-  Passing `"bash", "-lc", cmd` as separate argv lets `ssh` re-join them with
-  bare spaces and breaks `;`-separated commands.
+- For SSH via `llm_remote_ssh`, parse the *last* non-empty line. A banner
+  precedes the output. See `lmstudio_settings.get_remote_lmstudio_status`
+  and `get_remote_gpu_name_and_backend`.
+- Pass multi-statement SSH commands as one quoted argument
+  (`"bash -lc " + shlex.quote(cmd)`). If you pass `"bash", "-lc", cmd`
+  separately, `ssh` joins them with spaces and breaks `;`-separated commands.
 - A remote LM Studio that reports "running" can still be unreachable via the
   forwarding URL if it's not loaded with `--bind 0.0.0.0`.
-- There is no automatic Thunder-balance/cost check anywhere in this app (no
-  billing API integration). The `confirmIfRemote()` prompt in
-  `app/static/js/app-core.js` (with split siblings `app/static/js/app-eris-*.js`,
-  shown before `batch_review`/batch script-gen starts)
-  is the deliberate, simpler stand-in. It warns about cost, it doesn't
-  compute it.
+- Before `batch_review` or batch script generation, `confirmIfRemote()` in
+  `app/static/js/app-core.js` warns about possible charges for remote use
+  or remote failover. See the callers in `app/static/js/app-eris-*.js`.
+  The app has no billing API integration. It doesn't check the provider
+  balance or calculate costs.
 
 ### Inspecting live slow or stuck jobs with py-spy
 
-When logs and `/api/status/eta` do not show where a running job spends its time,
-use `py-spy` (pinned in `app/requirements-debug.txt`, installed outside
-`app/env`). It attaches from outside the process without restarting the job or
-changing its code. By default, `py-spy` briefly pauses the job for each sample.
-The job resumes after each pause and can run to completion. If the job must
-keep running during sampling, add `--nonblocking` to `dump` or `record`.
-With this option, `py-spy` may occasionally miss a sample or report a partial stack.
+When logs and `/api/status/eta` don't show where a job spends its time, use
+`py-spy`. Install the version pinned in `app/requirements-debug.txt` outside
+`app/env`. It attaches without restarting the job or changing its code.
+
+- By default, `py-spy` pauses the job briefly for each sample. The job
+  resumes after each pause and can run to completion.
+- If the job must run without pauses, add `--nonblocking` to `dump` or
+  `record`. This can miss a sample or return a partial stack.
 
 Find the target PID safely by reading the process list (never match a command
 line with `pgrep -f` or `pkill -f`, per Rule 22):
@@ -632,12 +657,13 @@ pgrep -a python
 ```
 
 Set `pid` to the numeric PID of the AA2 process you want to inspect.
-For each recording, `umask 077 && mktemp -d` inside a subshell creates a fresh
-private directory that you own with mode `0700`, without changing your shell's
-umask. Under a restrictive outer umask such as `0177`, bare `mktemp -d` creates
-mode `0600` without execute permission, which blocks access to the capture
-path. The unique path prevents overwrites and keeps other users from reading
-the stack traces even if the SVG has mode `0644` in shared `/tmp`.
+
+- For each recording, run `umask 077 && mktemp -d` in a subshell. You get
+  a new private directory with mode `0700` and keep your shell's umask.
+- Avoid bare `mktemp -d`. With an outer umask of `0177`, the directory has
+  mode `0600`. Without execute permission, you can't access the capture.
+- The unique directory prevents overwrites and keeps stack traces private
+  even if the SVG has mode `0644` in shared `/tmp`.
 
 ```bash
 pid=12345
@@ -658,14 +684,17 @@ terminal, from a sibling command in the same shell, or against a detached
 `ptrace_scope=1` restricts tracing to ancestor processes unless the target calls
 `prctl(PR_SET_PTRACER, ...)`.
 
-To attach to an already-running non-descendant AA2 job on Linux when
-`ptrace_scope=1`, preserve the host's Yama `ptrace` policy (do not lower
-`kernel.yama.ptrace_scope`). Use authorized elevated permission with an
-administrator-verified `py-spy` binary at a trusted absolute path (for example,
-`/usr/local/bin/py-spy`) via `sudo` or `CAP_SYS_PTRACE`. Never forward a
-user-writable `PATH` into `sudo`. Create the private directory as the operator
-before running the profiler with `sudo`. We did not run these elevated commands
+For an existing Linux job outside the profiler's process tree with
+`ptrace_scope=1`, keep the host's Yama `ptrace` policy. Never lower
+`kernel.yama.ptrace_scope`. We did not run the elevated commands below
 during verification.
+
+1. Use only authorized elevation via `sudo` or `CAP_SYS_PTRACE`. Use a
+   trusted absolute path to an administrator-verified `py-spy` binary,
+   for example, `/usr/local/bin/py-spy`.
+2. Never forward a user-writable `PATH` into `sudo`.
+3. Create the private recording directory as the operator before running
+   the profiler with `sudo`.
 
 ```bash
 pid=12345
@@ -674,14 +703,15 @@ out_dir="$(umask 077 && mktemp -d)" &&
   sudo /usr/local/bin/py-spy record --pid "$pid" --duration 60 -o "$out_dir/profile.svg"
 ```
 
-Two unprivileged paths work even with `ptrace_scope=1` (both verified with exit
-0 on Linux). First, launch a disposable repro or smoke run as a child of
-`py-spy record` so `py-spy` is the parent process. A duration-limited spawn
-(`--duration`) terminates the spawned child process when the timer expires,
-so reserve timed spawns for disposable smoke or repro runs.
-Omit `--duration` if the spawned command should run to completion.
-For an existing job, use `--pid`. When the timer expires, `py-spy` detaches
-and leaves the job running.
+Two unprivileged methods returned exit 0 on Linux with `ptrace_scope=1`.
+
+**Method 1.** Launch the command as a child of `py-spy record`.
+
+- When launching a child, use `--duration` only for a disposable smoke test
+  or reproduction. When the timer expires, `py-spy` terminates that child.
+- Omit `--duration` to let the child run to completion.
+- For an existing job, attach with `--pid`. When the timer expires,
+  `py-spy` detaches and leaves the job running.
 
 For unit tests, run from the repository root with `PYTHONPATH=.:app` so root
 packages such as `alexandria_alignment` resolve (in a git worktree without a
@@ -701,7 +731,7 @@ out_dir="$(umask 077 && mktemp -d)" &&
     "$PY" -m unittest tests.test_script_preflight
 ```
 
-Second, inside the subshell or script that launched a direct child, replace the
+**Method 2.** In the subshell or script that launched a direct child, replace the
 parent shell process with `exec` so `py-spy` inherits the parent PID and
 captures the child's stack.
 
@@ -743,7 +773,7 @@ the GPU lock:
 | ASR arm, 10 clips, whisper base | **~36 s** | |
 | ASR arm, 50 clips, whisper base | **~4 min** | |
 | ASR arm, 50 clips, large-v3 | **~5 min** | 3.1 GB model |
-| full unit suite, unsharded (CPU) | **~1 hr** | At least 18,000 tests. A full unsharded `ready.sh` run took about an hour in December 2026. That measurement is not from the 08-16 runs. Run one shard instead. |
+| full unit suite, unsharded (CPU) | **~1 hr** | `app/tests/unit_test_inventory.json` lists 28,899 tests across 2,077 modules at `8e27d8690`. The timing comes from an unsharded `ready.sh` run in December 2026, separate from the August measurements. For standalone work, run one shard. Delegate lanes follow Rule 25. |
 | release verifier, quick (CPU) | **~2 min** | |
 | `voice_compare_view`, 4 lines (CPU) | **~1–2 min** | matplotlib, no GPU |
 
@@ -759,14 +789,15 @@ waiting.
 
 ## Default mode: maintain an existing app
 
-Most work in these repos is normal software engineering on an **existing**
-app under `PINOKIO_HOME/api/<project>/app/` (or `PINOKIO_HOME/plugin/<project>/`):
-reading code, fixing bugs, adding features, running tests, and code review
-(use the `/code-review` and `/code_review20` skills for review work). Treat
-it like any other codebase. The Pinokio-specific rules below only apply when
-a task actually touches **launcher files** at the project root (`install.js`,
-`start.js`, `update.js`, `reset.js`, `pinokio.js`, `pinokio.json`).
+Most work here involves an existing app in `PINOKIO_HOME/api/<project>/app/`
+or `PINOKIO_HOME/plugin/<project>/`.
 
+- Read code, fix bugs, add features, and run tests as in any other codebase.
+  Use `code-review-20` for code reviews and `aa2-independent-review` for
+  independent Alexandria reviews.
+- Apply the Pinokio-specific rules below only when editing launcher files at
+  the project root (`install.js`, `start.js`, `update.js`, `reset.js`,
+  `pinokio.js`, or `pinokio.json`).
 - Don't mix the two: launcher-only tasks shouldn't touch `app/` logic, and
   `app/` development shouldn't touch launcher files, unless the user asks for
   both.
@@ -813,7 +844,7 @@ a task actually touches **launcher files** at the project root (`install.js`,
 ### Best practices for launcher edits
 - **Ports/IP:** never hardcode a port. Use `{{port}}` (save with `local.set`
   if reused across steps). Bind servers to `127.0.0.1`/`localhost`, not `0.0.0.0`.
-  If an app picks its own free port (e.g. Gradio), don't pass `--port` at all.
+  If an app picks its own free port (for example, Gradio), don't pass `--port`.
 - **Flags:** minimize them. Use `python app.py`, not `python app.py --port 8610`,
   unless a flag is the only way to get the desired behavior.
 - **Python deps:** install via the `venv` attribute using
@@ -835,18 +866,21 @@ a task actually touches **launcher files** at the project root (`install.js`,
   Avoid Docker; prefer native per-platform install/launch steps.
 
 ## Retrofitting an already-working ad-hoc setup
-If the user got something working through ad-hoc commands and now wants a
-launcher for it: capture the exact steps that worked (clones, package
-commands, env vars, model downloads, ports, working dirs, fixes) and convert
-*that* into `install.js`/`start.js`/etc. Don't restart from scratch or
-silently take a different approach. Replace machine-specific paths/ports/cache
-locations with `{{...}}` template expressions so another machine can reproduce
-the result; verify from as clean a state as practical.
+
+If the user wants a launcher for a setup that already works, preserve it.
+
+1. Record the exact clones, package commands, environment variables, model
+   downloads, ports, working directories, and fixes that worked.
+2. Convert those steps into `install.js`, `start.js`, and any other required
+   launcher files. Don't start over or silently change the approach.
+3. Replace machine-specific paths, ports, and cache locations with `{{...}}`
+   template expressions so other machines can reproduce the result.
+4. Verify the launcher from as clean a state as practical.
 
 ## Troubleshooting with logs
-(This is about *launcher* runs. For the app's own LLM/concurrency/remote
-runtime logs, see "Debugging LLM calls, concurrency, and remote (Thunder)
-runs" above.) Check `logs/api/` (launcher script runs), `logs/dev/` (AI coding tool
+For app runtime logs, see [Debugging LLM calls, concurrency, and remote runs](#debugging-llm-calls-concurrency-and-remote-runs).
+
+Check `logs/api/` (launcher script runs), `logs/dev/` (AI coding tool
 sessions), `logs/shell/` (direct terminal use) before debugging a launcher
 issue (`latest` for the current problem, timestamped files for history).
 (Path is `pinokio/logs/` if a `pinokio/` subfolder exists, else `logs/` at
