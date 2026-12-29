@@ -73,16 +73,16 @@ class QwenTtsInstallTests(unittest.TestCase):
                     self.assertNotRegex(command, r'(?<!\S)-r(?!\S)')
 
     def test_readmes_install_the_requirements_first_and_remove_gradio_on_an_update(self):
-        text = (ROOT / 'README.md').read_text(encoding='utf-8')
-        section = text.split('### Windows without Pinokio: move to Python 3.14')[1].split('\n### ')[0]
-        commands = re.findall(r'(?m)^ *env\\Scripts\\python -m pip (.+)$', section)
         install = ['install -r requirements.txt', 'install --no-deps qwen-tts==0.1.1']
-        self.assertEqual([*install, 'uninstall -y gradio orjson', *install],
-                         [command for command in commands if 'torch' not in command])
-        for name in READMES[1:]:
+        expected = [*install, 'uninstall -y gradio orjson', *install]
+        for name in READMES:
             with self.subTest(file=name):
-                self.assertEqual(2, (ROOT / name).read_text(encoding='utf-8').count(
-                    '(README.md#windows-without-pinokio-move-to-python-314)'))
+                text = (ROOT / name).read_text(encoding='utf-8')
+                commands = re.findall(r'(?m)^ *env\\Scripts\\python -m pip (.+)$', text)
+                self.assertEqual(expected, [command for command in commands if 'torch' not in command])
+                if name != 'README.md':
+                    self.assertGreaterEqual(
+                        text.count('(README.md#windows-without-pinokio-move-to-python-314)'), 1)
 
     def test_requirements_name_what_qwen_tts_needs_except_gradio(self):
         expected_versions = {

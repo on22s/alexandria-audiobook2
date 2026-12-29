@@ -2441,6 +2441,7 @@
   "help.field.export-quality-noise.what": "Level below which every audio channel counts as silent during the next MP3, M4B or chapter check. Authored pauses are excluded; Audacity checks track structure instead.",
   "help.field.export-quality-reject.what": "Refuse the next MP3, M4B or chapter export if an unexpected long silent interval is detected. Leave unchecked for advisory results. Failed attempts preserve earlier deliveries.",
   "help.field.file-upload.what": "Text, Markdown, EPUB or DOCX policy v2: body paragraphs, known metadata and checked style inheritance. DOCX requires preview and Accept; original, text and receipt are retained. Unsupported structures refuse. No inference starts. Inspect retained DOCX files for metadata and offline cleanup guidance.",
+  "help.field.levelnarrator.what": "Level each narrator clip toward the median narrator loudness before assembling the next export. Does not alter source clips or start a job.",
   "help.field.llm-api-retry-limit.what": "How many times a failed API call (connection error, rate limit, server error) is retried before giving up. Blank uses each stage’s default.",
   "help.field.llm-connect-timeout.what": "How long to wait to open a connection. Blank uses the request timeout.",
   "help.field.llm-context-length.what": "Profile token budget for prompt and reply. A lower detected context still wins. Reducing this caps requests; it does not unload the model or free GPU memory.",

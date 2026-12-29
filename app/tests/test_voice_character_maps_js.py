@@ -78,7 +78,8 @@ process.on('beforeExit', () => assert(finished));
     for (const map of [page._lineCounts, page._voicesByName, page._voiceSuggestions, page._voiceStateSuggestions]) {
         assert.equal(map.valueOf, undefined);
     }
-    delete page._voiceStateSuggestions;
+    vm.runInContext('delete window._voiceStateSuggestions;', page);
+    assert.equal(vm.runInContext('window._voiceStateSuggestions', page), undefined);
     const unsetCard = {dataset: {voice: 'toString'}, querySelector: () => el('rows'),
         querySelectorAll: () => assert.fail('Cannot apply voice rows before loading a timeline')};
     const unsetButton = el('unset-open');
@@ -88,7 +89,8 @@ process.on('beforeExit', () => assert(finished));
     assert.equal(Object.getPrototypeOf(page._voiceStateSuggestions), null);
     assert.equal(page._voiceStateSuggestions.valueOf, undefined);
     assert.equal(page._voiceStateSuggestions.toString.marker, '/api/voices/toString/state_timeline');
-    delete page._voiceStateSuggestions;
+    vm.runInContext('delete window._voiceStateSuggestions;', page);
+    assert.equal(vm.runInContext('window._voiceStateSuggestions', page), undefined);
     unsetCard.dataset.voice = '__proto__';
     page.showToast = () => {};
     api.get = async () => { throw Object.assign(Error('damaged'), {

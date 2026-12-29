@@ -53,6 +53,7 @@ NOT_INSTALLED = {
     "mlx_audio": "requirements-mlx.txt, for a Mac",
     "msvcrt": "only Windows has it",
     "pyannote": "requirements-diarization.txt",
+    "pyloudnorm": "optional loudness meter; app/chunk_outliers.py falls back to active RMS",
     "qwen_asr": "app/requirements-qwen.txt",
     "triton": "only PyTorch for a GPU has it",
     "whisperx": "the user adds it for the Preparer",
