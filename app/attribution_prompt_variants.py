@@ -53,10 +53,11 @@ three-step instruction, and the previous chunk's predictions as context.
                before the roster (WNU 2025's prompt shape; 6-shot beat CoT
                and zero-shot in the ChatGPT study).
 """
-import json
+from contextlib import contextmanager
 from copy import deepcopy
+import json
 
-from generate_script import call_llm_for_entries
+from generate_script import call_llm_for_entries, ensure_run_request_params
 from default_prompts import load_attribute_prompts
 from three_pass_generate import build_attribute_request, ATTRIBUTION_RESPONSE_SCHEMA
 
@@ -559,6 +560,7 @@ def make_provider(variant, alias_groups=None, texts=None):
     import uuid
     run_id = uuid.uuid4().hex
     memory = {"previous": [], "summary": "", "tail": []}
+    hold_depth = 0
 
     def build_request(frozen_batch, params, roster=None, neighbor_contexts=None,
                       surround=None, roster_traits=None):
@@ -575,6 +577,45 @@ def make_provider(variant, alias_groups=None, texts=None):
         memory["previous"] = [(i, speaker) for i, speaker, _ in spoken[-8:]]
         if variant == "continuity" or variant.startswith("michel2"):
             memory["tail"] = [(speaker, text) for _, speaker, text in spoken[-TAIL_LINES:]]
+
+    @contextmanager
+    def hold_memory():
+        """Freeze rolling memory across ballots until a caller commits the winner."""
+        nonlocal hold_depth
+        snapshot = {
+            "previous": list(memory["previous"]),
+            "summary": memory["summary"],
+            "tail": list(memory["tail"]),
+        }
+        hold_depth += 1
+        try:
+            yield
+        finally:
+            hold_depth -= 1
+            memory["previous"] = snapshot["previous"]
+            memory["summary"] = snapshot["summary"]
+            memory["tail"] = snapshot["tail"]
+
+    def commit_memory(frozen_batch, ordered, *, client=None, model_name=None,
+                      params=None, neighbor_contexts=None):
+        """Advance rolling memory once from an accepted window result."""
+        if not (is_spoken_only_variant(variant)
+                and not any(row["type"] == "SPOKEN" for row in frozen_batch)):
+            if hasattr(provider, "remember_speakers"):
+                provider.remember_speakers(frozen_batch, ordered)
+            else:
+                remember_speakers(frozen_batch, ordered)
+        if variant == "continuity" and client is not None and params is not None:
+            from dataclasses import is_dataclass, replace
+            summary_params = params
+            if (is_dataclass(summary_params)
+                    and not isinstance(summary_params, type)
+                    and getattr(summary_params, "request_params_resolver", None) is not None):
+                summary_params = replace(summary_params, request_params_resolver=None)
+            summary_params = ensure_run_request_params(client, summary_params)
+            memory["summary"] = rolling_summary(
+                client, model_name, summary_params, memory["summary"],
+                passage_text(frozen_batch, neighbor_contexts))
 
     def provider(client, model_name, sys_prompt, user_prompt, params, log_name, label,
                  max_retries, validate_entries, attempt_observer, frozen_batch,
@@ -622,20 +663,23 @@ def make_provider(variant, alias_groups=None, texts=None):
             named, _ = get_expanded_spoken_answer(frozen_batch, named)
         from pass_quality import index_head_check
         aligned, _reason, ordered = index_head_check(frozen_batch, named)
-        if named and aligned:
-            remember_speakers(frozen_batch, ordered)
+        if not hold_depth:
+            if named and aligned:
+                remember_speakers(frozen_batch, ordered)
+            if variant == "continuity" and (not transform_entries or (named and aligned)):
+                memory["summary"] = rolling_summary(
+                    client, model_name, params, memory["summary"],
+                    passage_text(frozen_batch, neighbor_contexts))
         if variant == "judge":
             record_judge_reasons(frozen_batch, named, run_id)
-        if variant == "continuity" and (not transform_entries or (named and aligned)):
-            memory["summary"] = rolling_summary(
-                client, model_name, params, memory["summary"],
-                passage_text(frozen_batch, neighbor_contexts))
         return named
 
     provider.supports_attribution_transform = True
     provider.fills_immutable_narration = is_spoken_only_variant(variant)
     if variant not in ("judge", "continuity"):
         provider.remember_speakers = remember_speakers
+    provider.hold_memory = hold_memory
+    provider.commit_memory = commit_memory
     provider.variant = variant
     provider.build_request = build_request
     return provider

@@ -3,6 +3,9 @@ from unittest.mock import patch
 import unittest
 from types import SimpleNamespace
 
+from tests import hypothesis_profile  # noqa: F401
+from hypothesis import example, given, strategies as st
+
 import three_pass_generate as tp
 import attribution_prompt_variants as apv
 from attribution_prompt_variants import (VARIANTS, make_provider,
@@ -394,6 +397,481 @@ class PassageMarkerEscapingTests(unittest.TestCase):
                 self.assertNotIn('[99]', body)
                 self.assertEqual([entry['text'] for entry in frozen], [entry['text'] for entry in result])
         self.assertEqual(original, (frozen, surround))
+
+
+STATEFUL_VARIANTS = (
+    "michel2_full",
+    "incremental",
+    "michel",
+    "michel2",
+    "michel2_shot",
+    "michel2_spoken",
+    "continuity",
+)
+
+
+class _ScriptedVoteClient:
+    """In-memory OpenAI-shaped client that records exact prompts and summary calls."""
+
+    def __init__(self, responses, *, switched=False):
+        self._responses = iter(responses)
+        self.prompts = []
+        self.systems = []
+        self.seeds = []
+        self.summary_prompts = []
+        self.switched = switched
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+
+    def _create(self, **kw):
+        user_msg = kw["messages"][-1]["content"]
+        if "SUMMARY SO FAR:" in user_msg:
+            self.summary_prompts.append(user_msg)
+            content = f"Summary {len(self.summary_prompts)}."
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=content), finish_reason="stop")],
+                usage=None,
+            )
+        self.prompts.append(user_msg)
+        self.systems.append(kw["messages"][0]["content"])
+        self.seeds.append((kw.get("extra_body") or {}).get("seed"))
+        payload, finish = next(self._responses)
+        text = payload if isinstance(payload, str) else json.dumps(payload)
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=text), finish_reason=finish)],
+            usage=None,
+        )
+
+
+def _ballot_rows(frozen, speakers, variant):
+    rows = [{"n": i, "speaker": spk} for i, spk in enumerate(speakers)]
+    if variant == "michel2_spoken":
+        return [row for row, src in zip(rows, frozen, strict=True) if src["type"] == "SPOKEN"]
+    return rows
+
+
+class VotedProviderMemoryTests(unittest.TestCase):
+    """Issue #4545: ballots of one window must see identical pre-window memory."""
+
+    def test_votes_isolate_stateful_prompts_and_commit_winning_consensus(self):
+        import contextlib
+        import io
+        w1 = [
+            {"type": "NARRATOR", "text": "Tovin opened the cabinet."},
+            {"type": "SPOKEN", "text": "Pass the blue folder."},
+            {"type": "SPOKEN", "text": "Check the third drawer!"},
+        ]
+        w2 = [
+            {"type": "NARRATOR", "text": "The lantern flickered."},
+            {"type": "SPOKEN", "text": "Who locked the shed?"},
+            {"type": "SPOKEN", "text": "Not me."},
+        ]
+        roster = ["VELLORAN", "TOVIN", "ALICE", "BOB", "CARA"]
+        surround1 = {"before": "Earlier that day.", "after": "The fire burned low."}
+        surround2 = {"before": "The fire burned low.", "after": "Rain tapped the glass."}
+        # Window 1: minority outlier is LAST (Vote 3), winner is [NARRATOR, VELLORAN, TOVIN].
+        w1_votes = [
+            ["NARRATOR", "VELLORAN", "TOVIN"],
+            ["NARRATOR", "VELLORAN", "TOVIN"],
+            ["NARRATOR", "TOVIN", "VELLORAN"],
+        ]
+        # Window 2: consensus is [NARRATOR, ALICE, CARA], produced by no single ballot alone.
+        w2_votes = [
+            ["NARRATOR", "ALICE", "BOB"],
+            ["NARRATOR", "ALICE", "CARA"],
+            ["NARRATOR", "BOB", "CARA"],
+        ]
+        for variant in STATEFUL_VARIANTS:
+            with self.subTest(variant=variant):
+                responses = (
+                    [(_ballot_rows(w1, spks, variant), "stop") for spks in w1_votes]
+                    + [(_ballot_rows(w2, spks, variant), "stop") for spks in w2_votes]
+                )
+                client = _ScriptedVoteClient(responses)
+                provider = make_provider(variant)
+                expected_w1_sys, expected_w1_user = provider.build_request(
+                    w1, _params(), roster, surround=surround1)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    out1, conf1 = tp.attribute_batch_voted(
+                        client, "m", w1, _params(), roster, votes=3,
+                        max_retries=0, entries_provider=provider, surround=surround1)
+                self.assertEqual(["NARRATOR", "VELLORAN", "TOVIN"], [e["speaker"] for e in out1])
+                self.assertEqual([1.0, 2 / 3, 2 / 3], conf1)
+                self.assertEqual([expected_w1_sys] * 3, client.systems[:3])
+                self.assertEqual([expected_w1_user] * 3, client.prompts[:3])
+                self.assertEqual(tp.vote_seeds(3), client.seeds[:3])
+                if variant == "continuity":
+                    self.assertEqual(1, len(client.summary_prompts))
+                else:
+                    self.assertEqual(0, len(client.summary_prompts))
+
+                expected_w2_sys, expected_w2_user = provider.build_request(
+                    w2, _params(), roster, surround=surround2)
+                if variant in ("incremental", "michel"):
+                    self.assertIn("1: VELLORAN; 2: TOVIN", expected_w2_user)
+                    self.assertNotIn("1: TOVIN", expected_w2_user)
+                else:
+                    self.assertIn('VELLORAN: "Pass the blue folder."', expected_w2_user)
+                    self.assertIn('TOVIN: "Check the third drawer!"', expected_w2_user)
+                    self.assertNotIn('TOVIN: "Pass the blue folder."', expected_w2_user)
+                if variant == "continuity":
+                    self.assertIn("Summary 1.", expected_w2_user)
+
+                with contextlib.redirect_stdout(io.StringIO()):
+                    out2, conf2 = tp.attribute_batch_voted(
+                        client, "m", w2, _params(), roster, votes=3,
+                        max_retries=0, entries_provider=provider, surround=surround2)
+                self.assertEqual(["NARRATOR", "ALICE", "CARA"], [e["speaker"] for e in out2])
+                self.assertEqual([1.0, 2 / 3, 2 / 3], conf2)
+                self.assertEqual([expected_w2_sys] * 3, client.systems[3:6])
+                self.assertEqual([expected_w2_user] * 3, client.prompts[3:6])
+                if variant == "continuity":
+                    self.assertEqual(2, len(client.summary_prompts))
+                    self.assertIn("Summary 1.", client.summary_prompts[1])
+
+                _, after_w2_user = provider.build_request(
+                    w2, _params(), roster, surround=surround2)
+                if variant in ("incremental", "michel"):
+                    self.assertIn("1: ALICE; 2: CARA", after_w2_user)
+                    self.assertNotIn("1: BOB", after_w2_user)
+                else:
+                    self.assertIn('ALICE: "Who locked the shed?"', after_w2_user)
+                    self.assertIn('CARA: "Not me."', after_w2_user)
+                    self.assertNotIn('BOB: "Who locked the shed?"', after_w2_user)
+                if variant == "continuity":
+                    self.assertIn("Summary 2.", after_w2_user)
+
+    def test_single_surviving_ballot_commits_once_and_exhausted_votes_leave_memory_unchanged(self):
+        import contextlib
+        import io
+        w1 = [{"type": "SPOKEN", "text": "Open the gate."}]
+        w2 = [{"type": "SPOKEN", "text": "Wait there."}]
+        surround = {"before": "", "after": ""}
+        roster = ["VELLORAN", "TOVIN"]
+        for variant in ("michel2_full", "incremental", "continuity"):
+            for mode in ("fallback_all", "keep_all", "fail_on_vote2", "single_survivor"):
+                with self.subTest(variant=variant, mode=mode):
+                    provider = make_provider(variant)
+                    seed_client = _ScriptedVoteClient([(_ballot_rows(w1, ["VELLORAN"], variant), "stop")])
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        tp.attribute_batch_voted(
+                            seed_client, "m", w1, _params(), roster, votes=1,
+                            max_retries=0, entries_provider=provider, surround=surround)
+                    before_w2 = provider.build_request(w2, _params(), roster, surround=surround)
+
+                    bad_row = [{"n": 0, "speaker": "NARRATOR"}]
+                    good_row = _ballot_rows(w2, ["TOVIN"], variant)
+                    if mode in ("fallback_all", "keep_all"):
+                        policy = "fallback" if mode == "fallback_all" else "keep"
+                        client = _ScriptedVoteClient([(bad_row, "stop")] * 3)
+                        sink = []
+                        with contextlib.redirect_stdout(io.StringIO()):
+                            out, conf = tp.attribute_batch_voted(
+                                client, "m", w2, _params(), roster, votes=3,
+                                max_retries=0, on_exhaustion=policy, exhaustion_sink=sink,
+                                entries_provider=provider, surround=surround)
+                        self.assertEqual([0.0], conf)
+                        self.assertTrue(sink)
+                        if policy == "keep":
+                            self.assertIn("attribution_unchecked", out[0])
+                        self.assertEqual("UNKNOWN" if policy == "fallback" else "NARRATOR", out[0]["speaker"])
+                        self.assertEqual([before_w2[1]] * 3, client.prompts)
+                        self.assertEqual(before_w2, provider.build_request(w2, _params(), roster, surround=surround))
+                        self.assertEqual(0, len(client.summary_prompts))
+                    elif mode == "fail_on_vote2":
+                        client = _ScriptedVoteClient([(good_row, "stop"), (bad_row, "stop")])
+                        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(tp.PassExhausted):
+                            tp.attribute_batch_voted(
+                                client, "m", w2, _params(), roster, votes=3,
+                                max_retries=0, on_exhaustion="fail",
+                                entries_provider=provider, surround=surround)
+                        self.assertEqual([before_w2[1]] * 2, client.prompts)
+                        self.assertEqual(before_w2, provider.build_request(w2, _params(), roster, surround=surround))
+                        self.assertEqual(0, len(client.summary_prompts))
+                    else:
+                        client = _ScriptedVoteClient([(bad_row, "stop"), (good_row, "stop"), (bad_row, "stop")])
+                        sink = []
+                        with contextlib.redirect_stdout(io.StringIO()):
+                            out, conf = tp.attribute_batch_voted(
+                                client, "m", w2, _params(), roster, votes=3,
+                                max_retries=0, on_exhaustion="fallback", exhaustion_sink=sink,
+                                entries_provider=provider, surround=surround)
+                        self.assertEqual([], sink)
+                        self.assertEqual(["TOVIN"], [e["speaker"] for e in out])
+                        self.assertEqual([1.0], conf)
+                        self.assertEqual([before_w2[1]] * 3, client.prompts)
+                        _, after_w2 = provider.build_request(w2, _params(), roster, surround=surround)
+                        self.assertIn("0: TOVIN" if variant == "incremental" else 'TOVIN: "Wait there."', after_w2)
+                        self.assertEqual(1 if variant == "continuity" else 0, len(client.summary_prompts))
+
+    def test_cast_alias_canonical_speaker_is_committed_after_voting(self):
+        import contextlib
+        import io
+        cast = tp.get_cast_from_data([{"name": "Maria Vale", "aliases": ["Mara"]}])
+        batch = [{"type": "SPOKEN", "text": "Stay close."}]
+        surround = {"before": "", "after": ""}
+        for variant in ("michel2_full", "incremental"):
+            with self.subTest(variant=variant):
+                provider = make_provider(variant, alias_groups=cast.get("alias_groups"))
+                client = _ScriptedVoteClient([
+                    ([{"n": 0, "speaker": "MARA"}], "stop"),
+                    ([{"n": 0, "speaker": "MARIA VALE"}], "stop"),
+                    ([{"n": 0, "speaker": "TOM"}], "stop"),
+                ])
+                with contextlib.redirect_stdout(io.StringIO()):
+                    out, conf = tp.attribute_batch_voted(
+                        client, "m", batch, _params(), ["TOM"], votes=3,
+                        max_retries=0, entries_provider=provider, surround=surround, cast=cast)
+                self.assertEqual(["MARIA VALE"], [e["speaker"] for e in out])
+                self.assertEqual([2 / 3], conf)
+                self.assertEqual(client.prompts[0], client.prompts[1])
+                self.assertEqual(client.prompts[0], client.prompts[2])
+                _, next_prompt = provider.build_request(batch, _params(), ["TOM"], surround=surround)
+                self.assertIn("MARIA VALE", next_prompt)
+                self.assertNotIn("0: MARA", next_prompt)
+                self.assertNotIn('MARA: "', next_prompt)
+                self.assertNotIn('TOM: "', next_prompt)
+
+    def test_runtime_split_inside_vote_does_not_leak_across_ballots(self):
+        import contextlib
+        import io
+        batch = [
+            {"type": "SPOKEN", "text": "First line."},
+            {"type": "SPOKEN", "text": "Second line."},
+        ]
+        surround = {"before": "", "after": ""}
+        roster = ["VELLORAN", "TOVIN"]
+        for variant in ("michel2_full", "incremental", "continuity"):
+            with self.subTest(variant=variant):
+                provider = make_provider(variant)
+                # Vote 1 truncates and splits into [0:1] + [1:2]; Votes 2 and 3 answer whole.
+                client = _ScriptedVoteClient([
+                    ([{"n": 0, "speaker": "VELLORAN"}], "length"),
+                    ([{"n": 0, "speaker": "TOVIN"}], "stop"),
+                    ([{"n": 0, "speaker": "TOVIN"}], "stop"),
+                    ([{"n": 0, "speaker": "VELLORAN"}, {"n": 1, "speaker": "TOVIN"}], "stop"),
+                    ([{"n": 0, "speaker": "VELLORAN"}, {"n": 1, "speaker": "TOVIN"}], "stop"),
+                ], switched=True)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    out, conf = tp.attribute_batch_voted(
+                        client, "m", batch, _params(), roster, votes=3,
+                        max_retries=0, entries_provider=provider, surround=surround)
+                self.assertEqual(["VELLORAN", "TOVIN"], [e["speaker"] for e in out])
+                self.assertEqual([2 / 3, 1.0], conf)
+                # Neither Vote 1's second half nor Votes 2 and 3 see Vote 1's uncommitted lines.
+                for prompt in client.prompts:
+                    self.assertNotIn("PREVIOUS PASSAGE ENDED", prompt)
+                    self.assertNotIn("already decided", prompt)
+                    self.assertNotIn("STORY SO FAR", prompt)
+                self.assertEqual(client.prompts[0], client.prompts[3])
+                self.assertEqual(client.prompts[3], client.prompts[4])
+                self.assertEqual(1 if variant == "continuity" else 0, len(client.summary_prompts))
+                _, next_prompt = provider.build_request(batch, _params(), roster, surround=surround)
+                if variant == "incremental":
+                    self.assertIn("0: VELLORAN; 1: TOVIN", next_prompt)
+                else:
+                    self.assertIn('VELLORAN: "First line."', next_prompt)
+                    self.assertIn('TOVIN: "Second line."', next_prompt)
+
+    def test_spoken_only_all_narration_voted_batch_preserves_prior_tail(self):
+        import contextlib
+        import io
+        provider = make_provider("michel2_spoken")
+        w1 = [{"type": "SPOKEN", "text": "Hold the line."}]
+        w2 = [{"type": "NARRATOR", "text": "Silence settled over the hall."}]
+        surround = {"before": "", "after": ""}
+        client = _ScriptedVoteClient([([{"n": 0, "speaker": "VELLORAN"}], "stop")])
+        with contextlib.redirect_stdout(io.StringIO()):
+            tp.attribute_batch_voted(
+                client, "m", w1, _params(), ["VELLORAN"], votes=1,
+                max_retries=0, entries_provider=provider, surround=surround)
+        empty_client = _ScriptedVoteClient([])
+        with contextlib.redirect_stdout(io.StringIO()):
+            out, conf = tp.attribute_batch_voted(
+                empty_client, "m", w2, _params(), ["VELLORAN"], votes=3,
+                max_retries=0, entries_provider=provider, surround=surround)
+        self.assertEqual([{"text": "Silence settled over the hall.", "speaker": "NARRATOR"}], out)
+        self.assertEqual([1.0], conf)
+        _, next_prompt = provider.build_request(w1, _params(), ["VELLORAN"], surround=surround)
+        self.assertIn('VELLORAN: "Hold the line."', next_prompt)
+
+    def test_hold_memory_restores_snapshot_on_exit_and_exception(self):
+        provider = make_provider("michel2_full")
+        w1 = [{"type": "SPOKEN", "text": "Before block."}]
+        w2 = [{"type": "SPOKEN", "text": "Inside block."}]
+        surround = {"before": "", "after": ""}
+        provider.remember_speakers(w1, [{"speaker": "VELLORAN"}])
+        before = provider.build_request(w2, _params(), ["VELLORAN", "TOVIN"], surround=surround)
+        with provider.hold_memory():
+            provider.remember_speakers(w2, [{"speaker": "TOVIN"}])
+        self.assertEqual(before, provider.build_request(w2, _params(), ["VELLORAN", "TOVIN"], surround=surround))
+        with self.assertRaises(RuntimeError):
+            with provider.hold_memory():
+                provider.remember_speakers(w2, [{"speaker": "TOVIN"}])
+                raise RuntimeError("boom")
+        self.assertEqual(before, provider.build_request(w2, _params(), ["VELLORAN", "TOVIN"], surround=surround))
+
+    def test_continuity_commit_memory_does_not_reinvoke_request_params_resolver(self):
+        import contextlib
+        import io
+        provider = make_provider("continuity")
+        batch = [{"type": "SPOKEN", "text": "Check the compass."}]
+        client = _ScriptedVoteClient([([{"n": 0, "speaker": "VELLORAN"}], "stop")] * 3)
+        resolver_at_ballots = []
+
+        def resolver(request_params, profile_bound=False):
+            resolver_at_ballots.append(len(client.prompts))
+            return request_params
+
+        params = LLMGenParams(
+            structured_output="off", context_length=4096,
+            request_params_resolver=resolver,
+            reasoning_reservation={"entry_count": 1, "per_entry_tokens": 24},
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            out, _ = tp.attribute_batch_voted(
+                client, "m", batch, params, ["VELLORAN"], votes=3,
+                max_retries=0, entries_provider=provider)
+        self.assertEqual(["VELLORAN"], [row["speaker"] for row in out])
+        self.assertTrue(resolver_at_ballots)
+        self.assertTrue(all(count < 3 for count in resolver_at_ballots), resolver_at_ballots)
+        self.assertEqual(1, len(client.summary_prompts))
+
+    def test_run_three_pass_voted_windows_isolate_ballots_and_advance_memory(self):
+        import contextlib
+        import io
+        from tests.test_three_pass_generate import _load_orchestration_fixture_cast
+        source = '"Alpha one."\n"Beta two."\n"Gamma three."\n"Delta four."'
+        cast = _load_orchestration_fixture_cast(("ANN", "BOB"))
+        for variant in ("michel2_full", "incremental", "continuity"):
+            with self.subTest(variant=variant):
+                attr_prompts = []
+                summary_prompts = []
+                # Window 1 (2 lines): ANN/BOB wins 2-1 over BOB/ANN on Vote 3.
+                # Window 2 (2 lines): BOB/ANN wins 2-1 over ANN/BOB on Vote 3.
+                attr_answers = iter([
+                    [{"n": 0, "speaker": "ANN"}, {"n": 1, "speaker": "BOB"}],
+                    [{"n": 0, "speaker": "ANN"}, {"n": 1, "speaker": "BOB"}],
+                    [{"n": 0, "speaker": "BOB"}, {"n": 1, "speaker": "ANN"}],
+                    [{"n": 0, "speaker": "BOB"}, {"n": 1, "speaker": "ANN"}],
+                    [{"n": 0, "speaker": "BOB"}, {"n": 1, "speaker": "ANN"}],
+                    [{"n": 0, "speaker": "ANN"}, {"n": 1, "speaker": "BOB"}],
+                ])
+
+                def create(summary_prompts=summary_prompts, attr_prompts=attr_prompts,
+                           attr_answers=attr_answers, **kw):
+                    sys_msg = kw["messages"][0]["content"]
+                    user_msg = kw["messages"][-1]["content"]
+                    if "SUMMARY SO FAR:" in user_msg:
+                        summary_prompts.append(user_msg)
+                        content = f"Running summary {len(summary_prompts)}."
+                    elif "instruct" in sys_msg.lower() or "delivery" in sys_msg.lower():
+                        content = json.dumps([{"n": i, "instruct": "Calm voice."} for i in range(4)])
+                    else:
+                        attr_prompts.append(user_msg)
+                        content = json.dumps(next(attr_answers))
+                    return SimpleNamespace(
+                        choices=[SimpleNamespace(message=SimpleNamespace(content=content), finish_reason="stop")],
+                        usage=None,
+                    )
+
+                client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+                params = LLMGenParams(
+                    max_tokens=800, context_length=8192,
+                    segmentation="auto", structured_output="off",
+                )
+                with contextlib.redirect_stdout(io.StringIO()), patch("time.sleep"):
+                    result = tp.run_three_pass(
+                        client, "m", source, params, chunk_size=6000,
+                        attribute_batch_size=2, attribution_votes=3,
+                        attribute_prompt_variant=variant, cast=cast)
+                self.assertEqual(["ANN", "BOB", "BOB", "ANN"], [row["speaker"] for row in result])
+                self.assertEqual(6, len(attr_prompts))
+                self.assertEqual(attr_prompts[0], attr_prompts[1])
+                self.assertEqual(attr_prompts[0], attr_prompts[2])
+                self.assertEqual(attr_prompts[3], attr_prompts[4])
+                self.assertEqual(attr_prompts[3], attr_prompts[5])
+                if variant == "incremental":
+                    self.assertNotIn("already decided", attr_prompts[0])
+                    self.assertIn("0: ANN; 1: BOB", attr_prompts[3])
+                    self.assertNotIn("0: BOB", attr_prompts[3])
+                else:
+                    self.assertNotIn("PREVIOUS PASSAGE ENDED", attr_prompts[0])
+                    self.assertIn('ANN: "Alpha one."', attr_prompts[3])
+                    self.assertIn('BOB: "Beta two."', attr_prompts[3])
+                    self.assertNotIn('BOB: "Alpha one."', attr_prompts[3])
+                if variant == "continuity":
+                    self.assertEqual(2, len(summary_prompts))
+                    self.assertNotIn("STORY SO FAR", attr_prompts[0])
+                    self.assertIn("Running summary 1.", attr_prompts[3])
+
+    @given(
+        st.sampled_from(STATEFUL_VARIANTS),
+        st.integers(min_value=2, max_value=5),
+        st.lists(st.tuples(st.sampled_from(["ANN", "BOB", "CARA"]),
+                           st.sampled_from(["ANN", "BOB", "CARA"])),
+                 min_size=10, max_size=10),
+    )
+    @example("michel2_full", 3, [("ANN", "BOB"), ("ANN", "BOB"), ("BOB", "ANN")] * 3 + [("CARA", "ANN")])
+    @example("incremental", 3, [("ANN", "BOB"), ("ANN", "BOB"), ("BOB", "ANN")] * 3 + [("CARA", "ANN")])
+    def test_property_voted_ballots_see_identical_prior_memory_and_commit_consensus(
+        self, variant, votes, pairs,
+    ):
+        import contextlib
+        import io
+        w1 = [
+            {"type": "NARRATOR", "text": "Wind rattled the shutter."},
+            {"type": "SPOKEN", "text": "Window one first."},
+            {"type": "SPOKEN", "text": "Window one second."},
+        ]
+        w2 = [
+            {"type": "NARRATOR", "text": "Footsteps crossed the porch."},
+            {"type": "SPOKEN", "text": "Window two first."},
+            {"type": "SPOKEN", "text": "Window two second."},
+        ]
+        roster = ["ANN", "BOB", "CARA"]
+        surround = {"before": "Before.", "after": "After."}
+        w1_ballots = [["NARRATOR", a, b] for a, b in pairs[:votes]]
+        w2_ballots = [["NARRATOR", a, b] for a, b in pairs[5:5 + votes]]
+        responses = (
+            [(_ballot_rows(w1, spks, variant), "stop") for spks in w1_ballots]
+            + [(_ballot_rows(w2, spks, variant), "stop") for spks in w2_ballots]
+        )
+        client = _ScriptedVoteClient(responses)
+        provider = make_provider(variant)
+        expected_w1 = provider.build_request(w1, _params(), roster, surround=surround)
+        with contextlib.redirect_stdout(io.StringIO()):
+            out1, _ = tp.attribute_batch_voted(
+                client, "m", w1, _params(), roster, votes=votes,
+                max_retries=0, entries_provider=provider, surround=surround)
+        expected_w1_speakers = [
+            tp.majority_vote([ballot[pos] for ballot in w1_ballots])[0] for pos in range(3)
+        ]
+        self.assertEqual(expected_w1_speakers, [row["speaker"] for row in out1])
+        self.assertEqual([expected_w1[1]] * votes, client.prompts[:votes])
+
+        # Reference provider fed ONLY the winning consensus for Window 1.
+        ref = make_provider(variant)
+        ref_client = _ScriptedVoteClient([])
+        ref.commit_memory(w1, out1, client=ref_client, model_name="m", params=_params())
+        expected_w2 = ref.build_request(w2, _params(), roster, surround=surround)
+        self.assertEqual(expected_w2, provider.build_request(w2, _params(), roster, surround=surround))
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            out2, _ = tp.attribute_batch_voted(
+                client, "m", w2, _params(), roster, votes=votes,
+                max_retries=0, entries_provider=provider, surround=surround)
+        expected_w2_speakers = [
+            tp.majority_vote([ballot[pos] for ballot in w2_ballots])[0] for pos in range(3)
+        ]
+        self.assertEqual(expected_w2_speakers, [row["speaker"] for row in out2])
+        self.assertEqual([expected_w2[1]] * votes, client.prompts[votes:2 * votes])
+
+        ref.commit_memory(w2, out2, client=ref_client, model_name="m", params=_params())
+        self.assertEqual(
+            ref.build_request(w2, _params(), roster, surround=surround),
+            provider.build_request(w2, _params(), roster, surround=surround),
+        )
+        self.assertEqual(2 if variant == "continuity" else 0, len(client.summary_prompts))
 
 
 if __name__ == "__main__":

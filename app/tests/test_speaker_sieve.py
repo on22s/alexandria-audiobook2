@@ -245,3 +245,95 @@ class SpeakerSieveTests(unittest.TestCase):
                     [BATCH[0]], SOURCE, [[dict(n=0, speaker="MARA", **extra)]], **options)
                 self.assertEqual(1, len(calls))
                 self.assertEqual("MARA", result[0]["speaker"])
+
+    def test_mixed_sieved_batch_votes_isolate_ballots_and_commit_complete_window(self):
+        batch = [spoken("Run,"), narration("Mara said."), spoken("Why?"), spoken("Never mind.")]
+        source = 'Tom stood by. “Run,” Mara said.\n“Why?”\n“Never mind.”'
+        surround = {"before": "", "after": ""}
+        for variant in ("michel2_full", "incremental"):
+            with self.subTest(variant=variant):
+                provider = prompts.make_provider(variant)
+                replies = [
+                    answer("NARRATOR", "TOM", "MARA"),
+                    answer("NARRATOR", "TOM", "MARA"),
+                    answer("NARRATOR", "MARA", "TOM"),
+                ]
+                real_remember = provider.remember_speakers
+                remember_calls = []
+
+                def spy_remember(frozen_batch, ordered, fn=real_remember, log=remember_calls):
+                    log.append((frozen_batch, ordered))
+                    return fn(frozen_batch, ordered)
+
+                with patch.object(provider, "remember_speakers", side_effect=spy_remember):
+                    result, conf, calls = self.attribute(
+                        batch, source, replies, votes=3,
+                        entries_provider=provider, surround=surround)
+                self.assertEqual(3, len(calls))
+                self.assertEqual(["MARA", "NARRATOR", "TOM", "MARA"], [r["speaker"] for r in result])
+                self.assertEqual([1.0, 1.0, 2 / 3, 2 / 3], conf)
+                prompts_sent = [call["messages"][-1]["content"] for call in calls]
+                self.assertEqual(prompts_sent[0], prompts_sent[1])
+                self.assertEqual(prompts_sent[0], prompts_sent[2])
+                self.assertNotIn("PREVIOUS PASSAGE ENDED", prompts_sent[0])
+                self.assertNotIn("already decided", prompts_sent[0])
+                self.assertEqual(1, len(remember_calls))
+                _, next_prompt = provider.build_request([spoken("Later?")], PARAMS, ["MARA", "TOM"], surround=surround)
+                if variant == "incremental":
+                    self.assertIn("0: MARA; 2: TOM; 3: MARA", next_prompt)
+                else:
+                    self.assertIn('MARA: "Run,"', next_prompt)
+                    self.assertIn('TOM: "Why?"', next_prompt)
+                    self.assertIn('MARA: "Never mind."', next_prompt)
+
+    def test_mixed_sieved_batch_exhausted_or_raised_votes_preserve_prior_memory(self):
+        seed_batch = [spoken("Start here.")]
+        batch = [spoken("Run,"), spoken("Why?")]
+        source = 'Tom sat.\n“Run,” Mara said.\n“Why?”'
+        surround = {"before": "", "after": ""}
+        for variant in ("michel2_full", "incremental"):
+            for mode in ("fallback_all", "fail_on_vote2"):
+                with self.subTest(variant=variant, mode=mode):
+                    provider = prompts.make_provider(variant)
+                    self.attribute(seed_batch, "Tom stood by. Start here.", [answer("TOM")],
+                                   entries_provider=provider, surround=surround)
+                    before = provider.build_request(batch, PARAMS, ["MARA", "TOM"], surround=surround)
+                    if mode == "fallback_all":
+                        sink = []
+                        _, conf, calls = self.attribute(
+                            batch, source, [answer("NARRATOR")] * 3, votes=3,
+                            on_exhaustion="fallback", exhaustion_sink=sink,
+                            entries_provider=provider, surround=surround)
+                        self.assertEqual([1.0, 0.0], conf)
+                        self.assertEqual(3, len(calls))
+                    else:
+                        with self.assertRaises(tp.PassExhausted):
+                            self.attribute(
+                                batch, source, [answer("TOM"), answer("NARRATOR")], votes=3,
+                                on_exhaustion="fail", entries_provider=provider, surround=surround)
+                    self.assertEqual(before, provider.build_request(batch, PARAMS, ["MARA", "TOM"], surround=surround))
+
+    def test_mixed_sieved_single_vote_runtime_split_failure_preserves_prior_memory(self):
+        seed_batch = [spoken("Start here.")]
+        batch = [spoken("Run,"), spoken("Why?"), spoken("Never mind.")]
+        source = 'Tom sat.\n“Run,” Mara said.\n“Why?”\n“Never mind.”'
+        surround = {"before": "", "after": ""}
+        provider = prompts.make_provider("michel2_full")
+        self.attribute(seed_batch, "Tom stood by. Start here.", [answer("TOM")],
+                       entries_provider=provider, surround=surround)
+        before = provider.build_request(batch, PARAMS, ["MARA", "TOM"], surround=surround)
+        # Pending has 2 spoken lines: full batch truncates -> splits into [0:1] (ok) + [1:2] (fails).
+        client, calls = client_for([
+            (answer("TOM"), "length"),
+            (answer("TOM"), "stop"),
+            (answer("NARRATOR"), "stop"),
+        ])
+        client.switched = True
+        with contextlib.redirect_stdout(io.StringIO()), patch("time.sleep"), \
+                self.assertRaises(tp.PassExhausted):
+            tp.attribute_batch_voted(
+                client, "fixture", batch, PARAMS, ["MARA", "TOM"],
+                source_text=source, max_retries=0, votes=1,
+                entries_provider=provider, surround=surround)
+        self.assertEqual(3, len(calls))
+        self.assertEqual(before, provider.build_request(batch, PARAMS, ["MARA", "TOM"], surround=surround))

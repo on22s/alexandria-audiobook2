@@ -8,6 +8,7 @@ import json
 import math
 from bisect import bisect_left
 from collections import Counter
+from contextlib import nullcontext
 from dataclasses import replace
 from llm_provider import apply_script_split_policy
 from generate_script import call_llm_for_entries, ensure_run_request_params
@@ -1059,7 +1060,7 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
         try:
             result, shares = _attribute_model_votes(
                 client, model_name, [frozen_batch[i] for i in pending], params, roster,
-                votes, vote_temperature, **kwargs)
+                votes, vote_temperature, _commit_memory=False, **kwargs)
         finally:
             if sink is not None:
                 sink.extend((pending[i], attempt) for i, attempt in exhausted)
@@ -1074,10 +1075,15 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
 
 
 def _attribute_model_votes(client, model_name, frozen_batch, params, roster,
-                           votes, vote_temperature, **kwargs):
+                           votes, vote_temperature, *, _commit_memory=True, **kwargs):
+    provider = kwargs.get("entries_provider")
+    hold_memory = getattr(provider, "hold_memory", None)
+    commit_memory = getattr(provider, "commit_memory", None)
     if votes == 1:
-        result = attribute_batch(client, model_name, frozen_batch, params,
-                                 roster, **kwargs)
+        context = hold_memory() if (not _commit_memory and hold_memory is not None) else nullcontext()
+        with context:
+            result = attribute_batch(client, model_name, frozen_batch, params,
+                                     roster, **kwargs)
         return result, [1.0] * len(result or [])
 
     ballots = []
@@ -1092,8 +1098,9 @@ def _attribute_model_votes(client, model_name, frozen_batch, params, roster,
         sample_exhausted = []
         sample_kwargs = {**kwargs, "exhaustion_sink": sample_exhausted}
         try:
-            result = attribute_batch(client, model_name, frozen_batch, sampled,
-                                     roster, **sample_kwargs)
+            with (hold_memory() if hold_memory is not None else nullcontext()):
+                result = attribute_batch(client, model_name, frozen_batch, sampled,
+                                         roster, **sample_kwargs)
         except PassExhausted as exc:
             if (_is_full_batch_outage(sample_exhausted, len(frozen_batch))
                     and not ballots and fallback is None):
@@ -1137,15 +1144,19 @@ def _attribute_model_votes(client, model_name, frozen_batch, params, roster,
                 kwargs["exhaustion_sink"].append(item)
         return (fallback, [0.0] * len(fallback)) if fallback else ([], [])
     if len(ballots) == 1:
-        return ballots[0], [1.0] * len(ballots[0])
-
-    entries, confidences = [], []
-    for position in range(len(ballots[0])):
-        speakers = [ballot[position].get("speaker") for ballot in ballots]
-        winner, confidence = majority_vote(speakers)
-        entry = dict(next(ballot[position] for ballot in ballots
-                          if ballot[position].get("speaker") == winner))
-        entry["speaker"] = winner
-        entries.append(entry)
-        confidences.append(confidence)
+        entries, confidences = ballots[0], [1.0] * len(ballots[0])
+    else:
+        entries, confidences = [], []
+        for position in range(len(ballots[0])):
+            speakers = [ballot[position].get("speaker") for ballot in ballots]
+            winner, confidence = majority_vote(speakers)
+            entry = dict(next(ballot[position] for ballot in ballots
+                              if ballot[position].get("speaker") == winner))
+            entry["speaker"] = winner
+            entries.append(entry)
+            confidences.append(confidence)
+    if _commit_memory and commit_memory is not None:
+        commit_memory(
+            frozen_batch, entries, client=client, model_name=model_name,
+            params=params, neighbor_contexts=kwargs.get("neighbor_contexts"))
     return entries, confidences
