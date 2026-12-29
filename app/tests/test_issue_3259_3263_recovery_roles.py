@@ -13,6 +13,7 @@ from tests.test_issue_3250_3098_step1_recovery import (
 from tests.pass_quality_family import PASS_QUALITY_FAMILY
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.three_pass_family import THREE_PASS_FAMILY
 
 
 def _flip(rows, index):
@@ -208,7 +209,11 @@ class RecoveryRolesTests(unittest.TestCase):
         def narrate(prompt):
             return [dict(n=int(number), type="NARRATOR") for number in re.findall(r"^N(\d+): ", prompt, re.M)]
 
-        _, checkpoint, cancelled = harness.run_and_cancel(narrate)
+        # Recreate the pre-#4419 reading only when writing the legacy checkpoint.
+        analyze = worker.iter_chunk_quote_analyses
+        with patch_family(THREE_PASS_FAMILY, "iter_chunk_quote_analyses",
+                          side_effect=lambda *a, **kw: analyze(*a, **{**kw, "earlier_reading": True})):
+            _, checkpoint, cancelled = harness.run_and_cancel(narrate)
         self.assertTrue(cancelled)
         self.assertEqual(["compact"], checkpoint["resolutions"])
         self.assertEqual(["NARRATOR"], [row["type"] for row in checkpoint["segmented"]])
