@@ -28,7 +28,7 @@ from pass_quality import (
     QUOTE_PRESEGMENTED_CONTINUATION,
     QUOTE_FORCED,
 )
-from roxy_checkpoint_prefix import has_required_llm_single_quote_roles
+from roxy_checkpoint_prefix import has_impossible_compact_rows, has_required_llm_single_quote_roles
 from language_prompt_packs import (
     PROMPT_LANGUAGE_KEY,
     PROMPT_LANGUAGE_PACK_KEY,
@@ -153,6 +153,10 @@ def get_interrupted_checkpoint_cut(records, checkpoint, controls):
         quoted_must_be_spoken=controls['quoted_must_be_spoken'],
         unquoted_must_be_narrator=controls['unquoted_must_be_narrator'])
     chunks = [r['text'] for r in records]
+    # The full check at a cut also refuses rows of an earlier build that this restart has always reused. At a clean cut
+    # only rows that no compact reply could give are refused (#4424).
+    if has_impossible_compact_rows(segmented, chunks[:count], resolutions, chunk_counts, controls):
+        raise ValueError('Saved segmentation does not match the interrupted source prefix.')
     if cut or has_required_llm_single_quote_roles(chunks, count, controls):
         quote_resolutions = get_step1_quote_resolutions(chunks, controls, count)
         if is_missing_resolutions(checkpoint):
