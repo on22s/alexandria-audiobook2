@@ -10,6 +10,7 @@ import tracemalloc
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
+import zipfile
 
 import alexandria_alignment as alignment
 import nanahoshi_epub_html_flow
@@ -487,6 +488,402 @@ class NamespaceExpansionDosTests(unittest.TestCase):
         with patch.object(ET, 'fromstring', wraps=ET.fromstring) as build, self.assertRaises(ET.ParseError):
             epub_package.parse_epub_xhtml_chapter(retried, 'a.opf')
         self.assertEqual(1, build.call_count)
+
+
+class PackageNamespaceDosTests(unittest.TestCase):
+    """Issue #4430: EbookLib keeps one expanded name for each metadata attribute."""
+
+    LONG = 'u' * 100_000
+    CREATORS = '<dc:creator p:a="x">A</dc:creator>' * 1200
+    # Expat stops at each of these. lxml repairs it, or never sees a mistake, and reads on.
+    EXPAT_STOPS = {
+        'undefined entity': '<dc:rights>&nope;</dc:rights>',
+        'repeated attribute': '<dc:rights id="r" id="r"/>',
+        'name from XML 1.0 fifth edition': '<dc:rights><\U00010000/></dc:rights>',
+        'bare less-than sign': '<dc:rights>1 < 2</dc:rights>',
+    }
+
+    def make_epub(self, metadata='', *, attributes='', prolog='', change=None, **members):
+        files = {
+            'container': '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+                         '<rootfile full-path="book.opf" media-type="application/oebps-package+xml"/>'
+                         '</rootfiles></container>',
+            'package': '<?xml version="1.0" encoding="utf-8"?>' + prolog
+                       + f'<package xmlns="http://www.idpf.org/2007/opf" version="3.0"{attributes}>'
+                       '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Synthetic</dc:title>'
+                       f'{metadata}</metadata><manifest>'
+                       '<item id="c" href="c.xhtml" media-type="application/xhtml+xml"/>'
+                       '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
+                       '</manifest><spine toc="ncx"><itemref idref="c"/></spine></package>',
+            'ncx': '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap/></ncx>',
+            'chapter': '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Prose.</p></body></html>',
+        }
+        files.update(members)
+        if 'nav' in files:
+            files['package'] = files['package'].replace(
+                '</manifest>', '<item id="nav" href="nav.xhtml" properties="nav" '
+                               'media-type="application/xhtml+xml"/></manifest>')
+        if change is not None:
+            files['package'] = change(files['package'])
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
+            for key, name in (('container', 'META-INF/container.xml'), ('package', 'book.opf'),
+                              ('ncx', 'toc.ncx'), ('chapter', 'c.xhtml'), ('nav', 'nav.xhtml')):
+                if key in files:
+                    archive.writestr(name, files[key])
+        return output.getvalue()
+
+    def load(self, raw):
+        return ' '.join(alignment.load_epub(io.BytesIO(raw)).split())
+
+    def get_peak(self, call):
+        """Return the peak of traced memory while ``call`` runs, in MiB."""
+        tracemalloc.start()
+        try:
+            call()
+            return tracemalloc.get_traced_memory()[1] / 1024**2
+        finally:
+            tracemalloc.stop()
+
+    def assert_refused(self, raw, member='book.opf'):
+        self.load(self.make_epub())  # Imports are not part of the measurement.
+        for read in (alignment.load_epub, alignment.read_epub_book):
+            with self.subTest(read=read.__name__):
+                def refuse(read=read):
+                    with self.assertRaisesRegex(alignment.EpubMarkupRefusal, f'namespace names.*{member!r}'):
+                        read(io.BytesIO(raw))
+                self.assertLess(self.get_peak(refuse), 8)
+
+    def test_long_uri_in_the_metadata_is_refused_with_little_memory(self):
+        declared = f' xmlns:p="{self.LONG}"'
+        packages = {
+            'attribute': (self.CREATORS, {}),
+            'meta': ('<meta name="n" content="c" p:a=""/>' * 1200, {}),
+            'utf-16': (self.CREATORS, {'change': lambda text: text.replace('utf-8', 'utf-16').encode('utf-16')}),
+            # Expat cannot read this encoding at all.
+            'shift_jis': (self.CREATORS, {'change': lambda text: text.replace('utf-8', 'shift_jis')}),
+            'line before the declaration': (self.CREATORS, {'change': lambda text: '\n' + text}),
+            **{label: (stop + self.CREATORS, {}) for label, stop in self.EXPAT_STOPS.items()},
+        }
+        for label, (metadata, options) in packages.items():
+            with self.subTest(package=label):
+                self.assert_refused(self.make_epub(metadata, attributes=declared, **options))
+
+    def test_long_uri_declared_on_each_metadata_child_is_refused(self):
+        child = f'<dc:creator xmlns:p="{"u" * 5000}" p:a="" p:b="">A</dc:creator>'
+        self.assert_refused(self.make_epub(child * 400))
+        self.assert_refused(self.make_epub(self.EXPAT_STOPS['undefined entity'] + child * 400))
+
+    def test_repeated_names_add_up_with_a_uri_inside_the_length_limit(self):
+        # The names are equal, so the limit on different names does not see them.
+        declared = f' xmlns:p="{"u" * nanahoshi_epub_text_decode.EPUB_MAX_NAMESPACE_URI_CHARS}"'
+        self.assertEqual('Prose.', self.load(self.make_epub(self.CREATORS, attributes=declared)))
+        self.assert_refused(self.make_epub(self.CREATORS * 2, attributes=declared))
+        # EbookLib would keep 19 MB for this package, so the check has to come first.
+        self.assert_refused(self.make_epub(self.CREATORS * 16, attributes=declared))
+        one_child = '<dc:creator %s/>' % ' '.join(f'p:a{index}=""' for index in range(4200))
+        self.assert_refused(self.make_epub(self.EXPAT_STOPS['undefined entity'] + one_child, attributes=declared))
+
+    def test_many_declarations_are_not_copied_for_each_metadata_child(self):
+        declared = ''.join(f' xmlns:n{index}="u"' for index in range(2000))
+        self.assertEqual('Prose.', self.load(self.make_epub('<meta/>' * 100, attributes=declared)))
+        self.assert_refused(self.make_epub('<meta/>' * 2200, attributes=declared))
+
+    def test_metadata_budget_is_exact(self):
+        from ebooklib.utils import parse_string
+        # Each declaration in scope adds its prefix, its URI and 1: ``u`` 2, ``p`` 7 and
+        # ``q`` 3. The longest URI has 5 characters, and an element adds that length once
+        # more than it has attributes: a = 9 + 3 * 5, b = 12 + 5, c = 8 + 5. The comment
+        # and the instruction add nothing.
+        metadata = parse_string(
+            '<m xmlns="u" xmlns:p="vvvvv"><a p:x="" y=""/><!--c--><?i i?>'
+            '<b xmlns:q="w"/><c xmlns=""/></m>').getroot()
+        limit = 'EPUB_MAX_EXPANDED_NAME_CHARS'
+        with patch.object(nanahoshi_epub_text_decode, limit, 54):
+            alignment.check_epub_metadata_names(metadata, 'a.opf')
+        with patch.object(nanahoshi_epub_text_decode, limit, 53), \
+                self.assertRaisesRegex(alignment.EpubMarkupRefusal, "namespace names.*'a.opf'"):
+            alignment.check_epub_metadata_names(metadata, 'a.opf')
+
+        # The check itself also stops at the limit, because it reads the map of each child.
+        def children():
+            yield metadata[0]
+            self.fail('The check read a child after the limit.')
+        with patch.object(nanahoshi_epub_text_decode, limit, 23), \
+                self.assertRaises(alignment.EpubMarkupRefusal):
+            alignment.check_epub_metadata_names(children())
+
+    def test_long_uri_is_refused_before_lxml_reads_the_member(self):
+        from ebooklib import utils
+        long_attribute = f' xmlns:p="{self.LONG}"'
+
+        def mark(text):
+            # The mark says UTF-8, and Expat cannot read the declared encoding.
+            return text.replace('"utf-8"', '"shift_jis"').encode('utf-8-sig')
+        cases = {
+            'container': ('META-INF/container.xml', self.make_epub(container=f'<container{long_attribute}/>')),
+            'package': ('book.opf', self.make_epub(attributes=long_attribute)),
+            'package with a UTF-8 mark': ('book.opf', self.make_epub(attributes=long_attribute, change=mark)),
+        }
+        reader_module = sys.modules[alignment.epub.EpubReader.__module__]
+        for label, (member, raw) in cases.items():
+            parsed = []
+
+            def record(markup, parsed=parsed):
+                parsed.append(markup)
+                return utils.parse_string(markup)
+
+            with self.subTest(case=label), patch.object(alignment, 'parse_string', record), \
+                    patch.object(reader_module, 'parse_string', record):
+                self.assert_refused(raw, member)
+                self.assertTrue(parsed)
+                self.assertFalse([name for name in parsed if self.LONG.encode() in name])
+
+    def test_expat_does_not_expand_a_dtd_in_the_package(self):
+        started = []
+
+        class RecordedGuard(alignment.EpubNamespaceGuard):
+            def _start_element(self, name, attributes):
+                started.append(name)
+                super()._start_element(name, attributes)
+
+        entity = '<!DOCTYPE package [<!ENTITY e "<b/><b/>">]>'
+        public = '<!DOCTYPE package PUBLIC "+//ISBN 0-9673008-1-9//DTD OEB 1.2 Package//EN" "oebpkg12.dtd">'
+        with patch.object(nanahoshi_epub_text_decode, 'EpubNamespaceGuard', RecordedGuard):
+            for prolog, reads_package in ((entity, False), (public, True)):
+                with self.subTest(prolog=prolog):
+                    started.clear()
+                    self.assertEqual('Prose.', self.load(self.make_epub(prolog=prolog)))
+                    self.assertIn('container', started)
+                    self.assertEqual(reads_package, 'package' in started)
+        # libxml2 applies attribute defaults itself. It cuts off this package, and
+        # without its limit the metadata check would refuse it.
+        default = f'<!DOCTYPE package [<!ATTLIST dc:creator xmlns:p CDATA "{self.LONG}" p:a CDATA "">]>'
+        raw = self.make_epub('<dc:creator/>' * 1200, prolog=default)
+
+        def refuse():
+            with self.assertRaises(alignment.EpubMarkupRefusal):
+                self.load(raw)
+        self.assertLess(self.get_peak(refuse), 8)
+
+    def test_long_uri_elsewhere_keeps_the_book_with_little_memory(self):
+        declared = f' xmlns:p="{self.LONG}"'
+        repeated = '<b p:a="x"/>' * 1200
+        books = {
+            'ncx': self.make_epub(ncx='<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"'
+                                      f'{declared}><navMap>{repeated}</navMap></ncx>'),
+            'chapter': self.make_epub(chapter='<html xmlns="http://www.w3.org/1999/xhtml"'
+                                              f'{declared}><body><p>Prose.</p>{repeated}</body></html>'),
+        }
+        self.load(self.make_epub())
+        for label, raw in books.items():
+            with self.subTest(member=label):
+                peak = self.get_peak(lambda raw=raw: self.assertEqual('Prose.', self.load(raw)))
+                self.assertLess(peak, 8)
+
+    def test_normal_and_recovered_metadata_stay_the_same(self):
+        declared = (' xmlns:opf="http://www.idpf.org/2007/opf" xmlns:dcterms="http://purl.org/dc/terms/"'
+                    ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
+                    ' xmlns:calibre="http://calibre.kovidgoyal.net/2009/metadata"'
+                    ' prefix="rendition: http://www.idpf.org/vocab/rendition/#" xml:lang="en"')
+        metadata = (
+            '<!--c--><dc:identifier id="i" opf:scheme="UUID">urn:x</dc:identifier>'
+            '<dc:creator opf:role="aut" opf:file-as="B, A">A B</dc:creator>'
+            '<dc:date xsi:type="dcterms:W3CDTF">2020</dc:date><dc:title xml:lang="fr">Titre</dc:title>'
+            '<meta property="dcterms:modified">2020-01-01T00:00:00Z</meta>'
+            '<meta property="rendition:layout">reflowable</meta><opf:meta name="cover" content="c"/>'
+            '<meta name="calibre:series" content="S"/><dcterms:modified>2020</dcterms:modified>')
+        cases = {'normal': '', **self.EXPAT_STOPS}
+        for label, stop in cases.items():
+            for encoding in ('utf-8', 'utf-8-sig', 'utf-16', 'shift_jis'):
+                with self.subTest(case=label, encoding=encoding):
+                    if encoding == 'shift_jis' and not stop.isascii():
+                        continue
+
+                    def encode(text, encoding=encoding):
+                        return text.replace('"utf-8"', f'"{encoding.removesuffix("-sig")}"').encode(encoding)
+                    raw = self.make_epub(stop + metadata, attributes=declared, change=encode)
+                    self.assertEqual('Prose.', self.load(raw))
+                    expected = alignment.epub.read_epub(io.BytesIO(raw)).metadata
+                    self.assertEqual(expected, alignment.read_epub_book(io.BytesIO(raw)).metadata)
+                    self.assertIn('http://purl.org/dc/elements/1.1/', expected)
+        # Neither Python nor lxml knows this encoding name. lxml reads the package without it.
+        raw = self.make_epub(metadata, attributes=declared, change=lambda text: text.replace('"utf-8"', '"x-unknown"'))
+        self.assertEqual('Prose.', self.load(raw))
+
+    def test_prefix_and_uri_have_a_length_limit_in_the_package(self):
+        limit = nanahoshi_epub_text_decode.EPUB_MAX_NAMESPACE_URI_CHARS
+        title = '<dc:title>Synthetic</dc:title>'
+        # The place of the declaration, and a change to the package before that.
+        places = {
+            'package': ('<package', '', ''),
+            'metadata': ('<metadata', '', ''),
+            'metadata without children': ('<metadata', title, ''),
+            'metadata child': ('<dc:title', '', ''),
+            'manifest': ('<manifest', '', ''),
+            'manifest of a package without metadata children': ('<manifest', title, ''),
+        }
+        # Expat stops at the repeated attribute, so only the checks of the lxml tree are left.
+        for stop in ('', ' id="1" id="1"'):
+            for label, (tag, old, new) in places.items():
+                for declared in (' xmlns:{}="u"', ' xmlns:p="{}"'):
+                    def make(size, stop=stop, tag=tag, old=old, new=new, declared=declared):
+                        def change(text):
+                            text = text.replace(old, new) if old else text
+                            return text.replace(tag, tag + declared.format('n' * size), 1).replace(
+                                '<package', f'<package{stop}', 1)
+                        return self.make_epub(change=change)
+                    with self.subTest(stop=stop, place=label, declared=declared):
+                        self.assertEqual('Prose.', self.load(make(limit)))
+                        self.assert_refused(make(limit + 1))
+
+    def test_default_namespace_that_every_metadata_child_hides_is_refused(self):
+        # EbookLib adds "meta" to this URI for each child, also when no child is in its scope.
+        def change(text):
+            text = text.replace('<package', '<package id="1" id="1"').replace(
+                '<metadata', f'<o:metadata xmlns:o="http://www.idpf.org/2007/opf" xmlns="{self.LONG}"')
+            return text.replace('</metadata>', '</o:metadata>').replace('<dc:title', '<dc:title xmlns="v"')
+        self.assert_refused(self.make_epub('<o:meta xmlns="v"/>' * 10, change=change))
+
+    def test_element_scope_is_measured_exactly(self):
+        from ebooklib.utils import parse_string
+        # The markup needs repair, and only some of its nodes can have a declaration.
+        root = parse_string('<!--c--><a xmlns="" xmlns:qqqqqq="vvvvv" xmlns:p="u" id="1" id="1"><!--c--><?i i?>&nope;'
+                            '<b xmlns="wwww" xmlns:p="xx"/><c>1 < 2</c></a>').getroot()
+        found = {str(node.tag): alignment.check_epub_element_namespaces(node) for node in root.iter()}
+        # a: '' 1, qqqqqq 12, p 3. b: the default 5, p 4, qqqqqq 12. The other nodes have no map.
+        self.assertEqual({'a': (16, 5), '{wwww}b': (21, 5), 'c': (16, 5)},
+                         {tag: size for tag, size in found.items() if size != (0, 0)})
+        self.assertEqual(6, len(found))
+        limit = 'EPUB_MAX_NAMESPACE_URI_CHARS'
+        with patch.object(nanahoshi_epub_text_decode, limit, 6):
+            alignment.check_epub_element_namespaces(root, 'a.opf')
+        with patch.object(nanahoshi_epub_text_decode, limit, 5), \
+                self.assertRaisesRegex(alignment.EpubMarkupRefusal, "namespace names.*'a.opf'"):
+            alignment.check_epub_element_namespaces(root, 'a.opf')
+
+    def test_copied_declarations_count_the_prefix_and_the_uri(self):
+        size = nanahoshi_epub_text_decode.EPUB_MAX_NAMESPACE_URI_CHARS - 4
+        declarations = {
+            'uri': ''.join(f' xmlns:n{index}="{"u" * size}{index:04d}"' for index in range(500)),
+            'prefix': ''.join(f' xmlns:{"n" * size}{index:04d}="u"' for index in range(500)),
+        }
+        for label, declared in declarations.items():
+            for stop in ('', ' id="1" id="1"'):
+                with self.subTest(declared=label, stop=stop):
+                    # Each child copies about 0.5 million characters. The title is one more child.
+                    fits = self.make_epub('<meta/>' * 6, attributes=declared + stop)
+                    self.assertEqual('Prose.', self.load(fits))
+                    self.assert_refused(self.make_epub('<meta/>' * 8, attributes=declared + stop))
+
+    def test_many_ordinary_metadata_rows_are_read(self):
+        # A read-along book has one duration for each chapter.
+        declared = (' xmlns:opf="http://www.idpf.org/2007/opf" xmlns:dcterms="http://purl.org/dc/terms/"'
+                    ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"')
+        rows = ''.join(f'<meta property="media:duration" refines="#s{index}">0:00:01</meta>' for index in range(5000))
+        raw = self.make_epub(rows, attributes=declared)
+        self.assertEqual('Prose.', self.load(raw))
+        self.assertEqual(alignment.epub.read_epub(io.BytesIO(raw)).metadata,
+                         alignment.read_epub_book(io.BytesIO(raw)).metadata)
+
+    def make_page_list(self, attributes='', inner='', prolog=''):
+        return self.make_epub(nav=(
+            f'{prolog}<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+            '<nav epub:type="toc"><ol><li><a href="c.xhtml">One</a></li></ol></nav>'
+            f'<nav epub:type="page-list"><ol{attributes}>{inner}<li><a href="c.xhtml">7</a></li></ol></nav>'
+            '</body></html>').encode('shift_jis' if 'shift_jis' in prolog else 'utf-8'))
+
+    def test_page_list_with_a_long_name_is_left_out(self):
+        limit = nanahoshi_epub_text_decode.EPUB_MAX_NAMESPACE_URI_CHARS
+        reader = alignment.epub.EpubReader
+        uri, prefix = ' xmlns:p="{}"', ' xmlns:{}="u"'
+        cases = [
+            (uri.format('u' * limit), '<p:x/>', True),
+            (uri.format('u' * (limit + 1)), '<p:x/>', False),
+            (uri.format(self.LONG), '<li><a href="c.xhtml"><!--c--><?i?><b><p:x/></b></a></li>', False),
+            # EbookLib does not build a name from a URI without an element, or from a prefix.
+            (uri.format(self.LONG), '<b p:a=""/>', True),
+            (prefix.format('p' * (limit + 1)), '', True),
+        ]
+        # Expat cannot read this encoding, and lxml can.
+        for prolog in ('', '<?xml version="1.0" encoding="shift_jis"?>'):
+            for number, (declared, inner, reads_pages) in enumerate(cases):
+                raw = self.make_page_list(declared, inner, prolog)
+                with self.subTest(prolog=prolog, case=number):
+                    self.assertEqual('Prose.', self.load(raw))
+                    with patch.object(reader, '_parse_nav', autospec=True, side_effect=reader._parse_nav) as parse:
+                        pages = alignment.read_epub_book(io.BytesIO(raw)).pages
+                    # EbookLib builds the names, so it must not see this page at all.
+                    self.assertEqual(reads_pages, parse.called)
+                    self.assertEqual(['7'] if reads_pages else [], [page.title for page in pages if page.title.strip()])
+
+    def test_page_list_that_is_not_xml_is_read_as_html(self):
+        long_name = f'<li><a href="c.xhtml"><b xmlns="{self.LONG}">1 < 2</b></a></li>'
+        for inner in ('<li>1 < 2</li>', '<li>&nope;</li>', '<b>', long_name):
+            raw = self.make_page_list(inner=inner)
+            with self.subTest(inner=inner[-20:]):
+                expected = alignment.epub.read_epub(io.BytesIO(raw)).pages
+                book = alignment.read_epub_book(io.BytesIO(raw))
+                self.assertEqual([page.title for page in expected], [page.title for page in book.pages])
+                self.assertEqual(inner != '<b>', '7' in [page.title for page in book.pages])
+                self.assertEqual('Prose.', self.load(raw))
+
+    def test_long_prefix_outside_the_package_keeps_the_book(self):
+        declared = f' xmlns:{"p" * 5000}="u"'
+        books = {
+            'chapter': {'chapter': f'<html xmlns="http://www.w3.org/1999/xhtml"{declared}><body><p>Prose.</p></body></html>'},
+            'ncx': {'ncx': f'<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"{declared}><navMap/></ncx>'},
+        }
+        for label, members in books.items():
+            with self.subTest(member=label):
+                self.assertEqual('Prose.', self.load(self.make_epub(**members)))
+        # The book import reads its members with this function, which repeats no prefix.
+        self.assertEqual('a', alignment.parse_epub_tree(f'<a{declared}/>').tag)
+
+    def test_fuzz_harness_knows_only_these_refusals(self):
+        from tools.fuzz import _common as common
+        declared = f' xmlns:p="{"u" * nanahoshi_epub_text_decode.EPUB_MAX_NAMESPACE_URI_CHARS}"'
+        sites = {
+            '_refuse': self.make_epub(attributes=f' xmlns:p="{self.LONG}"'),
+            'check_epub_element_namespaces': self.make_epub(attributes=f' id="1" id="1" xmlns:p="{self.LONG}"'),
+            'check_epub_metadata_names': self.make_epub(self.CREATORS * 2, attributes=declared),
+        }
+
+        def raise_from(name, path, message):
+            """Return the error of a function called ``name`` in the file ``path``."""
+            space = {}
+            exec(compile(f'def {name}(message):\n raise ValueError(message)', path, 'exec'), space)
+            try:
+                space[name](message)
+            except ValueError as error:
+                return error
+
+        module = nanahoshi_epub_text_decode.__file__
+        for name, raw in sites.items():
+            with self.subTest(site=name):
+                try:
+                    alignment.load_epub(io.BytesIO(raw))
+                except alignment.EpubMarkupRefusal as error:
+                    message = str(error)
+                    self.assertEqual(name, common._traceback_frames(error)[-1].tb_frame.f_code.co_name)
+                    self.assertTrue(common.is_expected_load_epub_value_error(error))
+                else:
+                    self.fail('load_epub read the book.')
+                # The harness takes this message from this function of this file, and nothing else.
+                self.assertTrue(common.is_expected_load_epub_value_error(raise_from(name, module, message)))
+                for wrong in (raise_from(name, module, 'Another problem: ' + message),
+                              raise_from(name, module, 'invalid literal for int()'),
+                              raise_from(name, alignment.__file__, message),
+                              raise_from(name, __file__, message),
+                              raise_from('get_epub_xml_parser_encoding', module, message),
+                              raise_from('_get_namespace_refusal', module, message),
+                              ValueError(message)):
+                    self.assertFalse(common.is_expected_load_epub_value_error(wrong))
+        # The book import never calls the two checks of lxml elements.
+        for name, expected in (('_refuse', True), ('check_epub_element_namespaces', False),
+                               ('check_epub_metadata_names', False)):
+            error = raise_from(name, module, message)
+            self.assertEqual(expected, common.is_expected_epub_extract_value_error(error))
 
 
 class NavigationRecursionDosTests(unittest.TestCase):

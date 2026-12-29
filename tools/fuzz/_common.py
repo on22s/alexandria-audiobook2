@@ -447,6 +447,8 @@ _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     "Invalid EPUB: duplicate manifest id ",
     "Invalid EPUB: package document is missing ",
     "Invalid EPUB: META-INF/container.xml has no root element",
+    # The checks of the container and the package before EbookLib reads them (#4430).
+    "EPUB resource has XML namespace names beyond the safe size",
     "EPUB resource declares ",
     # alexandria_alignment.get_epub_markup_refusal (#2448, review 6 NIT-2).
     "EPUB resource is UTF-32 encoded",
@@ -491,7 +493,8 @@ _EXTRACT_SITES = {
 }
 _BOUNDED_MEMBER_SITES = {_PACKAGE: {"_read_bounded_zip_member"}}
 _LOAD_SITES = {
-    _TEXT_DECODE: _TEXT_DECODE_SITES,
+    _TEXT_DECODE: _TEXT_DECODE_SITES | {
+        "_refuse", "check_epub_element_namespaces", "check_epub_metadata_names"},
     _MARKUP_CLEANUP: _MARKUP_CLEANUP_SITES,
     _ALIGNMENT: {"validate_epub_archive", "validate_epub_manifest_ids",
                  "_load_container", "_require_package_element", "_load_epub"},
