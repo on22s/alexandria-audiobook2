@@ -13067,6 +13067,10 @@
     , "tests.test_issue_3246_letter_encoding.LetterEncodingTests.test_short_rows_are_placed_without_a_search_at_every_letter"
     , "tests.test_issue_3246_letter_encoding.LetterEncodingTests.test_step1_accepts_the_first_reply_and_the_saved_rows_resume"
     , "tests.test_issue_3246_letter_encoding.LetterEncodingTests.test_the_controls_and_the_analysis_of_the_caller_still_apply"
+    , "tests.test_issue_3246_letter_encoding.ScriptRepairEncodingTests.test_a_different_word_still_needs_source_evidence"
+    , "tests.test_issue_3246_letter_encoding.ScriptRepairEncodingTests.test_missing_words_and_changed_accents_reach_the_fidelity_check_and_fail"
+    , "tests.test_issue_3246_letter_encoding.ScriptRepairEncodingTests.test_only_the_source_backed_corrections_change_the_reply"
+    , "tests.test_issue_3246_letter_encoding.ScriptRepairEncodingTests.test_repair_keeps_faithful_spelling_and_refuses_an_invented_word"
   ]
   , "test_issue_3250_3098_step1_recovery": [
     "tests.test_issue_3250_3098_step1_recovery.CliCompletionBoundaryTests.test_active_cli_publication_locks_and_journals_its_extras"
