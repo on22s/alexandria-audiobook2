@@ -19558,12 +19558,14 @@
     , "tests.test_prompt_preset_transactions_js.PromptPresetTransactionTests.test_actual_node_api_over_http_preserves_state_on_native_write_failure_then_commits"
     , "tests.test_prompt_preset_transactions_js.PromptPresetTransactionTests.test_all_saves_and_deletes_retain_cache_and_editor_text_on_failure"
     , "tests.test_prompt_preset_transactions_js.PromptPresetTransactionTests.test_delete_confirmation_cancellation_and_stale_editor_do_not_write"
+    , "tests.test_prompt_preset_transactions_js.PromptPresetTransactionTests.test_line_endings_alone_do_not_create_edited_defaults"
     , "tests.test_prompt_preset_transactions_js.PromptPresetTransactionTests.test_pass_default_name_is_reserved_and_existing_collision_is_preserved"
     , "tests.test_prompt_preset_transactions_js.PromptPresetTransactionTests.test_preset_save_uses_edited_active_profile_and_preserves_inactive_profile"
     , "tests.test_prompt_preset_transactions_js.PromptPresetTransactionTests.test_preview_only_publishes_current_request_and_editor"
     , "tests.test_prompt_preset_transactions_js.PromptPresetTransactionTests.test_save_controls_status_and_duplicate_submit_follow_shared_lock"
     , "tests.test_prompt_preset_transactions_js.PromptPresetTransactionTests.test_save_dialog_cancel_or_changed_prompt_cannot_write"
     , "tests.test_prompt_preset_transactions_js.PromptPresetTransactionTests.test_successful_attribution_save_and_delete_publish_exact_payload_and_selection"
+    , "tests.test_prompt_preset_transactions_js.PromptPresetTransactionTests.test_switch_and_config_save_keep_unchanged_prompt_line_endings"
     , "tests.test_prompt_preset_transactions_js.PromptPresetTransactionTests.test_user_switch_preserves_edits_until_unchanged_approval"
   ]
   , "test_prompt_reset_defaults_js": [
