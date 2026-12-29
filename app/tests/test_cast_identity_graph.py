@@ -1013,6 +1013,105 @@ class PartsTests(unittest.TestCase):
                     self.assertEqual({*map(frozenset, groups), frozenset({"TOBY"})}, get_groups(cast))
                     self.assertEqual({"completed"}, {part["status"] for part in report})
 
+    def check_all_orders(self, windows, *groups, questions=None):
+        """Each order of the rows of the second window must give these groups. TOBY is in the first window, on his own."""
+        first, second, *later = windows
+        for reply in itertools.permutations(second):
+            with self.subTest(first=first, reply=reply, later=later):
+                cast, _, model, report = build_parts([[first, ("TOBY", [])], [*reply], *later], ENGLISH)
+                self.assertEqual({*map(frozenset, groups), frozenset({"TOBY"})}, get_groups(cast))
+                self.assertEqual({"completed"}, {part["status"] for part in report})
+                if questions is not None:
+                    self.assertEqual(questions, len(model.questions))
+
+    def test_unnamed_restated_descriptions_do_not_guess_between_split_harts(self):
+        """THE GUARD and THE TALL MAN name each other, but no Hart. If HART and CLARA HART are two people, the older label is no reason to choose."""
+        pair, cook = [(TALL, [GUARD]), (GUARD, [TALL])], [(TALL, [GUARD]), (GUARD, [TALL, "THE COOK"])]
+        harts, split = ({"HART"}, {"CLARA HART"}), [("CLARA HART", []), ("HART", [])]
+        for one, other in (("HART", "CLARA HART"), ("CLARA HART", "HART")):
+            first = (one, [other, GUARD, TALL])
+            for rows, groups, questions in ((pair, ({GUARD}, {TALL}), 0), (cook, ({GUARD}, {TALL}, {"THE COOK"}), 2)):
+                self.check_all_orders([first, rows, split], *harts, *groups, questions=questions)
+                self.check_all_orders([first, [*rows, *split]], *harts, *groups, questions=0)
+            self.check_all_orders([(GUARD, [one, other, TALL]), [*cook, *split]], *harts, {GUARD}, {TALL}, {"THE COOK"}, questions=0)
+
+    def test_a_hart_next_to_an_unnamed_pair_is_not_the_guard(self):
+        """HART [] next to the pair says that he is neither of the two, if he is another man than CLARA HART. The next rows then decide."""
+        pair, hers, old = [(TALL, [GUARD]), (GUARD, [TALL])], ("CLARA HART", ["HART", GUARD, TALL, "THE OLD MAN"]), "THE OLD MAN"
+        split, claims = [("CLARA HART", []), ("HART", [])], [("CLARA HART", [GUARD]), ("HART", [TALL])]
+        self.check_all_orders([(GUARD, ["CLARA HART", "HART", TALL]), [*pair, ("HART", [])], claims], {"CLARA HART", GUARD}, {"HART"}, {TALL})
+        cook_first = [(TALL, [GUARD]), (GUARD, ["THE COOK", TALL])]
+        self.check_all_orders([(GUARD, ["CLARA HART", "HART", TALL]), [*cook_first, ("HART", [])], claims], {"CLARA HART", GUARD}, {"HART"}, {TALL, "THE COOK"})
+        # The pair doesn't take THE TALL MAN from HART [THE TALL MAN], and doesn't give him to CLARA HART either.
+        for rows in ([("CLARA HART", [])], [("CLARA HART", [GUARD])]):
+            self.check_all_orders([hers, [(TALL, [old]), (old, [TALL]), *rows], split, [("HART", [TALL])]], {"CLARA HART"}, {"HART", TALL}, {old})
+        self.check_all_orders([hers, [*pair, *split], [("HART", [TALL]), (TALL, [])]], {"CLARA HART"}, {"HART"}, {GUARD}, {TALL})
+        # Without a row for a Hart, the pair sets nobody apart. So the next reply can say whose descriptions they are.
+        self.check_all_orders([(GUARD, ["CLARA HART", "HART", TALL]), pair, [(GUARD, ["CLARA HART", TALL]), (TALL, [GUARD]), ("HART", [])]],
+                              {"CLARA HART", GUARD, TALL}, {"HART"})
+        # If nobody ever says whose they are, the two stay one person: a third one, next to both Harts.
+        self.check_all_orders([(GUARD, ["CLARA HART", "HART", TALL]), [(TALL, [GUARD]), (GUARD, [TALL, "THE COOK"])], split],
+                              {"CLARA HART"}, {"HART"}, {GUARD, TALL, "THE COOK"})
+
+    def test_another_reply_can_name_the_person_of_an_unnamed_pair(self):
+        """HART [] or CLARA HART [] next to the pair doesn't part the two descriptions if an earlier or a later reply says whose they are."""
+        pair, named = [(TALL, [GUARD]), (GUARD, [TALL])], [(TALL, [GUARD]), (GUARD, ["CLARA HART", TALL])]
+        his, hers, together = [("HART", [])], [("CLARA HART", [])], [{"CLARA HART", GUARD, TALL}, {"HART"}]
+        for first in (("CLARA HART", ["HART", GUARD, TALL]), (GUARD, ["CLARA HART", "HART", TALL])):
+            for later in ([[*named, *his]], [named, [*hers, *his]]):
+                for row in (his, hers):
+                    self.check_all_orders([first, [*pair, *row], *later], *together)
+            self.check_all_orders([first, [*named, *his], [*pair, *his]], *together)
+            self.check_all_orders([first, named, [*pair, *his], [*hers, *his]], *together)
+        # A name for one of the two is enough. HART [THE TALL MAN] is about another man then.
+        self.check_all_orders([(GUARD, ["HART", "CLARA HART", TALL]), [*pair, *his], [("CLARA HART", [GUARD]), (GUARD, ["CLARA HART"]), *his],
+                               [("HART", [TALL])]], {"CLARA HART", GUARD}, {"HART", TALL}, questions=1)
+        # But a pair about two other descriptions says nothing about these two. So CLARA HART [THE GUARD] still counts.
+        old, porter = "THE OLD MAN", "THE PORTER"
+        self.check_all_orders([("HART", ["CLARA HART", GUARD, TALL, old, porter]), [*pair, *his], [(old, [porter, "CLARA HART"]), (porter, [old])],
+                               [*hers, *his], [("CLARA HART", [GUARD])]], {"CLARA HART", GUARD}, {"HART"}, {TALL}, {old}, {porter})
+
+    def test_pairs_that_name_three_people_decide_nothing(self):
+        """THE GUARD's rows name HART, CLARA HART and MABEL. That is no better than two names."""
+        old, porter, people = "THE OLD MAN", "THE PORTER", ["CLARA HART", "HART", "MABEL"]
+        rows = [(TALL, [GUARD, "CLARA HART"]), (old, [GUARD, "HART"]), (porter, [GUARD, "MABEL"]), (GUARD, [TALL, "THE COOK"])]
+        self.check_all_orders([(GUARD, [*people, TALL, old, porter]), rows, [(name, []) for name in people]],
+                              *({label} for label in (*people, GUARD, TALL, old, porter, "THE COOK")))
+
+    def test_a_restated_description_can_come_into_dispute_later(self):
+        """The rows before the pair can't make THE GUARD the other Hart's, because the two were one person then. The later rows can."""
+        split, both = [("CLARA HART", []), ("HART", [])], (GUARD, ["CLARA HART", "HART"])
+        for one, other in (("HART", "CLARA HART"), ("CLARA HART", "HART")):
+            first, pair = (one, [other, GUARD]), [(one, [GUARD]), (GUARD, [one])]
+            for later in ([both], [(GUARD, ["CLARA HART", "HART", "THE COOK"])]):
+                self.check_all_orders([first, [*pair, (other, [])], later], {one}, {other}, {GUARD})
+                self.check_all_orders([first, pair, split, later], {one}, {other}, {GUARD})
+            self.check_all_orders([first, pair, split], {one, GUARD}, {other})
+            self.check_all_orders([first, [first], pair, split], {one, GUARD}, {other})
+            self.check_all_orders([first, pair, [first], pair, split], {one, GUARD}, {other})
+        # THE OLD MAN [THE TALL MAN, HART] in the same reply counts too, before or after the pair.
+        rows = [("CLARA HART", [GUARD]), (GUARD, ["CLARA HART", TALL]), ("THE OLD MAN", [TALL, "HART"]), ("HART", [])]
+        self.check_all_orders([("CLARA HART", ["HART", GUARD, TALL, "THE OLD MAN"]), rows, split], {"CLARA HART", GUARD}, {"HART"}, {"THE OLD MAN"})
+
+    def test_two_restated_pairs_in_one_reply_do_not_share_their_names(self):
+        """CLARA HART [THE GUARD] says nothing about the pair of THE TALL MAN and THE OLD MAN, unless a row has labels of both pairs."""
+        old, split = "THE OLD MAN", [("CLARA HART", []), ("HART", [])]
+        for one, other in (("HART", "CLARA HART"), ("CLARA HART", "HART")):
+            pair = [(one, [GUARD]), (GUARD, [one])]
+            self.check_all_orders([(one, [other, GUARD, TALL, old]), [*pair, (TALL, [old, "THE COOK"]), (old, [TALL]), (other, [])]],
+                                  {one, GUARD}, {other}, {TALL}, {old}, {"THE COOK"})
+            self.check_all_orders([(one, [other, GUARD, "THE COOK"]), [(one, [GUARD]), (GUARD, [one, "THE PORTER"]), (other, ["THE COOK"]),
+                                                                     ("THE COOK", [other, old])], split], {one, GUARD, "THE PORTER"}, {other, old}, {"THE COOK"})
+        # A new label in both pairs doesn't link them. It can be about either Hart.
+        rows = [("CLARA HART", [GUARD]), (GUARD, ["CLARA HART", "THE COOK"]), ("HART", [TALL]), (TALL, ["HART", "THE COOK"])]
+        self.check_all_orders([(GUARD, ["CLARA HART", "HART", TALL]), rows, split], {"CLARA HART", GUARD}, {"HART", TALL})
+        # THE GUARD [THE OLD MAN] links the two pairs, also if it comes last.
+        rows = [("CLARA HART", [GUARD]), (TALL, [old]), (old, [TALL]), (GUARD, [old, "THE COOK"]), ("HART", [])]
+        self.check_all_orders([(GUARD, ["HART", "CLARA HART", TALL, old]), rows], {"CLARA HART", GUARD, TALL, old, "THE COOK"}, {"HART"})
+        # Linked rows with both names decide nothing.
+        rows = [(TALL, [GUARD, "CLARA HART"]), (GUARD, [TALL, "THE PORTER"]), ("HART", [GUARD]), ("CLARA HART", [])]
+        self.check_all_orders([(GUARD, ["HART", "CLARA HART", TALL]), rows, split], {"CLARA HART"}, {"HART"}, {GUARD}, {TALL, "THE PORTER"})
+
     def test_a_second_description_does_not_split_a_restated_name_off(self):
         """THE TALL MAN [CLARA HART] is about CLARA HART. So the pair of HART and THE GUARD is about her too, and not about a HART next to her."""
         first = [("CLARA HART", ["HART", GUARD, TALL]), ("TOBY", [])]
