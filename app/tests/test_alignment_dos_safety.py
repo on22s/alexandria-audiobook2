@@ -4,6 +4,7 @@ All fixtures are synthetic. This module intentionally does not import Hypothesis
 so bare Python CI runs it without optional property-testing dependencies.
 """
 import codecs
+import contextlib
 import html
 import io
 import sys
@@ -260,6 +261,8 @@ class NavigationXmlSafetyTests(unittest.TestCase):
             for errors in ('strict', 'replace'):
                 with self.assertRaisesRegex(alignment.EpubMarkupRefusal, "DTD.*'nav.xhtml'"):
                     epub_package.parse_epub_xhtml_chapter(raw, 'nav.xhtml', errors=errors)
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, "DTD.*'nav.xhtml'"):
+                alignment.parse_epub_tree(raw, 'nav.xhtml')
             self.assertEqual((None, []), alignment.get_epub_navigation_import_bytes(raw, 'nav.xhtml'))
             for retained_only in (False, True):
                 with self.assertRaisesRegex(alignment.EpubMarkupRefusal, "DTD.*'nav.xhtml'"):
@@ -319,9 +322,16 @@ class NavigationXmlSafetyTests(unittest.TestCase):
                 'cut UTF-16LE': (' ' + dtd).encode('utf-16-le') + b' ',
                 'cut UTF-16BE': (' ' + dtd).encode('utf-16-be') + b'\0',
                 'UTF-7': b'<?xml version="1.0" encoding="utf-7"?>' + dtd.replace('<', '+ADw-').encode(),
+                'UTF-7 and NUL': b'<?xml version="1.0" encoding="utf-7"?>' + dtd.replace('<', '+ADw-').encode() + b'\0',
                 'damaged comment': b'<?xml version="1.0" encoding="utf-8"?><!-- \xe9 -->' + dtd.encode(),
                 'no declaration': b'<!-- \xe9 -->' + dtd.encode(),
             }
+            # Expat builds the tree up to a forbidden character. The shared decode reads the page as UTF-8.
+            for codec, surrogate in (('utf-16-le', b'\0\xd8'), ('utf-16-be', b'\xd8\0')):
+                for end, tail in (('control', '\x0b'.encode(codec)), ('NUL', b'\0\0'),
+                                  ('surrogate', '<!-- '.encode(codec) + surrogate + ' -->'.encode(codec))):
+                    cases[f'{codec} and {end}'] = (' ' + dtd).encode(codec) + tail
+                    cases[f'cut {codec} and {end}'] = (' ' + dtd).encode(codec) + tail + b'x'
             for count in (1, 2, 3, 5):
                 cases[f'{count} byte order marks'] = codecs.BOM_UTF8 * count + dtd.encode()
             # Expat's Latin-1 view refuses these letters as the start of a name.
@@ -468,6 +478,34 @@ class NavigationXmlSafetyTests(unittest.TestCase):
                     damaged = b'<!-- \xe9 -->' + (page % (use * 348)).encode()
                     self.assertIsNotNone(epub_package.parse_epub_xhtml_chapter(damaged))
                     self.assert_dtd_refused(b'<!-- \xe9 -->' + (page % (use * 349)).encode())
+        # This reference takes six bytes, so a default may expand it to six.
+        page = '<!DOCTYPE html [<!ENTITY éé "%s"><!ATTLIST p t CDATA "&éé;">]><html/>'
+        self.assert_dtd_kept((page % ('v' * 6)).encode())
+        self.assert_dtd_refused((page % ('v' * 7)).encode())
+
+    def test_byte_view_counts_a_numeric_reference_as_its_character(self):
+        # The damaged comment forces the byte view. A reference can name one of its letters.
+        letter, entity = b'&#x0410;', b'<!DOCTYPE html [<!ENTITY a "%b">]><html>&a;</html>'
+        default = b'<!DOCTYPE html [<!ATTLIST p t CDATA "%b">]><html>%b</html>'
+        for case, build, accepted, refused, same_as_read_aloud in (
+            ('value', lambda n: entity % (letter * n), 2048, 2049, True),
+            ('value with source bytes', lambda n: entity % (letter * 1000 + b'\xe9' * n), 2096, 2097, False),
+            ('default', lambda n: default % (letter * n, b''), 32768, 32769, True),
+            ('repeated default', lambda n: default % (letter * 100, b'<p/>' * n), 24, 25, True),
+            ('name', lambda n: b'<!DOCTYPE html [<!ENTITY \xe9\xe9 "%b"><!ATTLIST p t CDATA "&\xe9\xe9;">]><html/>'
+             % (b'v' * n), 4, 5, False),
+        ):
+            for size, safe in ((accepted, True), (refused, False)):
+                raw = b'<!-- \xe9 -->' + build(size)
+                with self.subTest(case=case, size=size):
+                    if safe:
+                        nanahoshi_epub_text_decode.check_epub_xml_dtd(raw)
+                    else:
+                        self.assert_dtd_refused(raw)
+                    if same_as_read_aloud:
+                        with contextlib.nullcontext() if safe else self.assertRaises(
+                                norn_epub_xml_safety.UnsafeXmlEntityError):
+                            norn_epub_xml_safety._validate_raw_xml_entities(raw)
 
     def test_large_attribute_growth_stops_early(self):
         names = [chr(code) for code in (*range(65, 91), *range(97, 123), 95, *range(0xE0, 0xEB))]

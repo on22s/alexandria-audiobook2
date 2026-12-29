@@ -263,6 +263,20 @@ class AlignmentDosPropertyTests(unittest.TestCase):
                    for text in (node.tag, node.text or '', node.tail or '', *node.attrib.values()))
         self.assertLessEqual(size, 3 * len(raw) + 64 * 1024)
 
+    @given(codec=st.sampled_from(('utf-16-le', 'utf-16-be')), lead=st.sampled_from(('', ' ', '\r\n\t', '\ufeff')),
+           tail=st.binary(max_size=12))
+    @example(codec='utf-16-le', lead=' ', tail=b'\x0b\0')
+    @example(codec='utf-16-be', lead=' ', tail=b'\xd8\0\0')
+    def test_no_tail_hides_a_utf16_dtd(self, codec, lead, tail):
+        page = '<!DOCTYPE r [<!ENTITY a "A"><!ENTITY b "&a;&a;">]><r>&b;</r>'
+        raw = (lead + page).encode(codec) + tail
+        with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'DTD'):
+            alignment.parse_epub_tree(raw)
+        self.assertEqual((None, []), alignment.get_epub_navigation_import_bytes(raw, 'nav.xhtml'))
+        for retained_only in (False, True):
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'DTD'):
+                alignment.get_epub_navigation_export_bytes(raw, 'nav.xhtml', retained_only=retained_only)
+
     @given(codepoint=st.integers(1, 0x110000), pad=st.integers(0, 128), hex_ref=st.booleans())
     @example(codepoint=65, pad=4500, hex_ref=False)
     @example(codepoint=0x110000, pad=4500, hex_ref=True)

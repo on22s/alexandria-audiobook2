@@ -574,14 +574,12 @@ _MAX_DTD_EXPANSION_BYTES = 64 * 1024
 _MAX_DTD_AMPLIFICATION_FACTOR = 4
 _DTD_FREE_ATTRIBUTE_NAME_BYTES = 16
 _ASCII_MARKUP_CODECS = frozenset({'utf-8', 'utf-8-sig', 'ascii', 'iso8859-1', 'cp1252'})
-_UTF8_BOMS_RE = re.compile(b'(?:%b)*' % codecs.BOM_UTF8)
 _DTD_PREDEFINED_ENTITIES = frozenset({b'amp', b'lt', b'gt', b'quot', b'apos'})
 _DTD_ENTITY_REFERENCE_RE = re.compile(rb'&([^#\s&;<>][^\s&;<>]*);')
 _DTD_TOKEN_RE = re.compile(rb'<!--|<\?|<!ATTLIST\b|["\'>\]]')
 _DTD_TOKEN_ENDS = {b'<!--': b'-->', b'<?': b'?>', b'"': b'"', b"'": b"'"}
 # One name letter for each byte above 7F: Cyrillic, then phonetic letters.
 _DTD_BYTE_VIEW = ''.join(map(chr, (*range(0x80), *range(0x410, 0x450), *range(0x250, 0x290))))
-_DTD_BYTE_VIEW_LETTERS = frozenset(_DTD_BYTE_VIEW[0x80:])
 
 
 class _NoAttributeDefaults(Exception):
@@ -633,10 +631,12 @@ def _scan_epub_dtd(data, resource, *, byte_view=False):
     default_bytes, defaults = {}, set()
     entity_count = value_bytes = attribute_count = emitted = attributes = 0
 
+    # Each character of the byte view is one source byte, unless a numeric
+    # reference names it. If the page has one, count every UTF-8 byte instead.
+    counts_characters = byte_view and b'&#' not in data
+
     def get_size(text):
-        # A letter of the byte view takes two bytes here for one source byte.
-        letters = sum(map(_DTD_BYTE_VIEW_LETTERS.__contains__, text)) if byte_view else 0
-        return len(text.encode('utf-8')) - letters
+        return len(text) if counts_characters else len(text.encode('utf-8'))
 
     def get_attribute_size(name, value):
         return max(0, get_size(name) - _DTD_FREE_ATTRIBUTE_NAME_BYTES) + get_size(value)
@@ -653,7 +653,13 @@ def _scan_epub_dtd(data, resource, *, byte_view=False):
         entity_count += 1
         if entity_count > _MAX_DTD_ENTITY_DECLARATIONS:
             raise EpubMarkupRefusal(f'EPUB DTD declares too many entities{where}')
-        size = get_size(value)
+        size, name_size = len(value.encode('utf-8')), len(name.encode('utf-8'))
+        if byte_view:
+            # Expat stands at the opening quote. Only letters written there are source bytes.
+            begin = parser.CurrentByteIndex + 1
+            literal = data[begin:data.index(data[begin - 1:begin], begin)]
+            size -= len(literal) - len(literal.decode('utf-8'))
+            name_size = len(name)
         value_bytes += size
         if value_bytes > _MAX_DTD_ENTITY_VALUE_BYTES:
             raise EpubMarkupRefusal(f'EPUB DTD entity values exceed the safe size{where}')
@@ -665,7 +671,7 @@ def _scan_epub_dtd(data, resource, *, byte_view=False):
             return
         if not _DTD_PREDEFINED_ENTITIES.issuperset(_DTD_ENTITY_REFERENCE_RE.findall(value.encode('utf-8'))):
             raise EpubMarkupRefusal(f'EPUB nested DTD entity is not supported{where}')
-        growth = size - get_size(name) - 2
+        growth = size - name_size - 2
         if growth > 0:
             name = name.encode('utf-8')
             if name in default_references:
@@ -735,7 +741,10 @@ def check_epub_xml_dtd(raw, resource=None):
     Call this before any parser reads the body. A reader follows the declared
     codec, UTF-8 or Latin-1, and may replace a damaged byte. So scan the source
     bytes, and the decoded text too if the codec can spell markup in another
-    way. If Expat cannot finish one as UTF-8, scan it again with each high byte
+    way. Expat picks UTF-16 from the first two bytes and builds the tree up to
+    the first character that it forbids. The shared decode can refuse that page
+    or read it as UTF-8, so scan both byte orders of every page with a NUL.
+    If Expat cannot finish one as UTF-8, scan it again with each high byte
     as a name letter: a byte that is malformed only for this scan must not hide
     the DTD.
     """
@@ -743,17 +752,14 @@ def check_epub_xml_dtd(raw, resource=None):
         views = [raw.encode('utf-8', 'surrogatepass')]
     else:
         views = [raw]
-        if b'\0' in raw or codecs.lookup(_decode_head_encoding(raw)[0]).name not in _ASCII_MARKUP_CODECS:
-            try:
-                text = _decode_epub_markup_text(raw, resource=resource)[0]
-            except ValueError:
-                # The shared decode refuses this text, but a repair can still parse it.
-                text = raw.decode('utf-16-le' if raw[1:2] == b'\0' else 'utf-16-be', 'replace')
-            views.append(text.encode('utf-8', 'surrogatepass'))
+        if b'\0' in raw:
+            views += [raw.decode(codec, 'replace').encode('utf-8') for codec in ('utf-16-le', 'utf-16-be')]
+        if codecs.lookup(_decode_head_encoding(raw)[0]).name not in _ASCII_MARKUP_CODECS:
+            views.append(_decode_epub_markup_text(raw, resource=resource)[0].encode('utf-8', 'surrogatepass'))
     for data in views:
         if b'<!ENTITY' in data or b'<!ATTLIST' in data:
             # Readers can remove more than one byte order mark.
-            data = data[_UTF8_BOMS_RE.match(data).end():]
+            data = data.lstrip(codecs.BOM_UTF8)
             if not _scan_epub_dtd(data, resource) and not data.isascii():
                 _scan_epub_dtd(data, resource, byte_view=True)
 
