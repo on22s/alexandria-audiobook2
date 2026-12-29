@@ -315,6 +315,17 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
         self.assertEqual('review',
                          self.run_case(line.format('5 H. K dollars'), line.format('5 N. Z dollars'),
                                        text=line.format('HK$5'))['status'])
+        # Periodless ASR initials, shorthand codes, and signed ranges stay clean; longer initialisms and cross-sentence units do not mask drops.
+        for source, heard in (('$50 U.S.', '50 U S'), ('U.S.$50', 'U S 50'), ('$5m USD', '5m USD')):
+            self.assertEqual('no_content_candidate',
+                             self.run_case(line.format(heard), line.format(heard), text=line.format(source))['status'])
+        self.assertEqual('corroborated_content_difference',
+                         self.run_case('The clerk paid 50. 60 dollars was the fee in the hall.',
+                                       'The clerk paid 50. 60 dollars was the fee in the hall.',
+                                       text='The clerk paid £50. 60 was the fee in the hall.')['status'])
+        self.assertEqual('corroborated_content_difference',
+                         self.run_case(line.format('1.234.567,890'), line.format('1.234.567,890'),
+                                       text=line.format('1,234,567.890'))['status'])
 
     def test_a_changed_number_needs_the_same_value_from_both_recognizers(self):
         if not is_close_owned_cpu_asr_supported():
