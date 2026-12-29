@@ -49,7 +49,6 @@ from roxy_single_quote_spans import (
     _get_auto_quote_gate_spans,
     _get_clippable_destination,
     _get_cut_word_regions,
-    _get_literal_pause_regions,
     _get_original_analysis,
     _get_role_regions,
     _has_cut_single_turn,
@@ -990,27 +989,6 @@ def _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system):
     return end
 
 
-def _get_cut_single_pause_regions(chunk, analysis, regions):
-    """-> `regions`, where each half of a single-quoted pause that a chunk edge cuts has no role of its own (#3358).
-
-    The live gate checks no role for such a half, and takes it with or without its mark. `’` and `'` can also be
-    apostrophes, so only the text on both sides of the edge proves one.
-    """
-    context = analysis.get("chunk_quote_context") or {}
-    before, after = context.get("previous_tail") or "", context.get("next_head") or ""
-    source = _CHUNK_EDGE.join((before, chunk, after))
-    first, last = len(before) + 1, len(before) + 1 + len(chunk)
-    leading = trailing = ""
-    for start, end in _iter_single_pauses(source):
-        if start < first <= end:
-            leading = source[first:end + 1]
-        elif start < last < end:
-            trailing = source[start:last]
-    free = _get_literal_pause_regions(regions, leading, trailing, role="HALF") if leading or trailing else None
-    return regions if free is None else [
-        dict(region, type=None, cut_half=True) if region["type"] == "HALF" else region for region in free]
-
-
 def _get_checkpoint_regions(chunk, analysis, segmentation):
     if segmentation == "lexical":
         analysis = classify_lexical_quote_regions(chunk, analysis)
@@ -1179,15 +1157,12 @@ def _get_region_checkpoint_match(rows, cursor, regions, *, source=None):
     """
     words, roles = [], []
     spoken_pauses = set()
-    bare_halves = {}
     by_word = any(region.get("by_word") for region in regions)
     for region in regions:
         parts = (get_checkpoint_source_words(region["text"]) if region["type"] is None
                  else region["text"].split())
         if region.get("spoken_pause"):
             spoken_pauses.update(range(len(words), len(words) + len(parts)))
-        if region.get("cut_half"):
-            bare_halves.update((len(words) + number, part.strip("'‘’")) for number, part in enumerate(parts))
         words.extend(parts)
         roles.extend([region["type"]] * len(parts))
     word = offset = 0
@@ -1200,14 +1175,6 @@ def _get_region_checkpoint_match(rows, cursor, regions, *, source=None):
         strip_quotes = word < len(roles) and roles[word] is None
         saved = get_checkpoint_source_words(row["text"]) if strip_quotes else row["text"].split()
         position = _get_checkpoint_row_end(words, word, offset, saved)
-        # The reply can leave out the mark of a cut pause.
-        if position is None and bare_halves.get(word) == "":
-            word += 1
-            position = _get_checkpoint_row_end(words, word, offset, saved)
-        if position is None and bare_halves:
-            for number in range(word, min(word + len(saved), len(words))):
-                words[number] = bare_halves.get(number) or words[number]
-            position = _get_checkpoint_row_end(words, word, offset, saved)
         if not saved or position is None:
             break
         if not _row_matches_slice_role(
@@ -1217,12 +1184,6 @@ def _get_region_checkpoint_match(rows, cursor, regions, *, source=None):
         word, offset = position
         unspaced = unspaced or bool(offset)
         stripped_mark = stripped_mark or (strip_quotes and bool(_CHECKPOINT_QUOTE_MARK.search(row["text"])))
-        if bare_halves.get(word) == "":
-            # A lone mark can be missing, unless the next row holds it.
-            following = rows[pos + 1] if pos + 1 < len(rows) else None
-            text = following.get("text") if isinstance(following, dict) else None
-            if not isinstance(text, str) or _get_checkpoint_row_end(words, word, 0, text.split()) is None:
-                word += 1
         if word == len(words):
             if source is not None and unspaced and stripped_mark and not _are_unspaced_checkpoint_marks_matching(
                     rows, cursor, pos + 1, source):
@@ -1502,10 +1463,47 @@ def _has_settled_single_quote_roles(analysis):
                 and not (analysis["initial_depth"] or analysis["final_depth"])))
 
 
+def _get_cut_single_pause_chunks(chunks):
+    """-> the index of each chunk that a single-quoted pause runs into or out of (`Mara left. '…|?' She ran.`).
+
+    A left-out curly mark could be taken for the one of a complete `‘…’`, so a chunk with both keeps its curly marks.
+    """
+    edges = [at - 1 for at in itertools.accumulate(len(chunk) + 1 for chunk in chunks)]
+    text = _CHUNK_EDGE.join(chunks)
+    straight, curly, complete = set(), set(), set()
+    for start, end in _iter_single_pauses(text):
+        first, last = bisect.bisect_left(edges, start), bisect.bisect_left(edges, end)
+        found = complete if first == last else straight if text[start] == "'" else curly
+        found.update((first, last))
+    return straight | curly - complete
+
+
+def _get_live_gate_end(rows, cursor, chunk, analysis, **controls):
+    """-> where the rows of `chunk` end if they pass the live gate, or None (#3358).
+
+    The live gate takes the half of a cut single-quoted pause with or without its mark. So only the letters and the
+    punctuation tell where the rows end, and the gate decides about the marks and the roles.
+    """
+    def get_unmarked(text):
+        return re.sub("['‘’]", "", "".join(get_checkpoint_source_words(text)))
+
+    rest, ends = get_unmarked(chunk), []
+    for index in range(cursor, len(rows)):
+        text = get_unmarked(rows[index]["text"])
+        # A row with only a mark belongs to the chunk that ends in one, or else to the next chunk.
+        if not rest.startswith(text) or (ends and not chunk.rstrip().endswith(("'", "‘", "’"))):
+            break
+        rest = rest[len(text):]
+        if not rest:
+            ends.append(index + 1)
+    return next((end for end in reversed(ends[:2]) if validate_segment_for_controls(
+        chunk, rows[cursor:end], quote_analysis=analysis, **controls)["passed"]), None)
+
+
 def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
                                     bracket_roles=None, model_system=False, expected=None, segmentation="auto",
                                     earlier_reading=False, marks=None, before_post_carry=False,
-                                    check_llm_roles=False):
+                                    check_llm_roles=False, cut_chunks=()):
     cursor = 0
     ordinary_start = 0
     ordinary = []
@@ -1520,10 +1518,11 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                 break
     if (auto_quote_roles or model_system or expected is None or any(expected)
             or changed_model_reading or check_llm_roles):
-        analyses = iter_chunk_quote_analyses(admitted_chunks, auto_quote_roles=auto_quote_roles,
-                                             bracket_roles=bracket_roles, earlier_reading=earlier_reading,
-                                             style="", marks=marks)
-        for index, (chunk, analysis) in enumerate(zip(admitted_chunks[:chunks_done], analyses)):
+        reader_options = dict(auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style="", marks=marks)
+        analyses = iter_chunk_quote_analyses(admitted_chunks, earlier_reading=earlier_reading, **reader_options)
+        live = iter_chunk_quote_analyses(admitted_chunks, **reader_options) if cut_chunks else itertools.repeat(None)
+        for index, (chunk, analysis, live_analysis) in enumerate(
+                zip(admitted_chunks[:chunks_done], analyses, live, strict=False)):
             # The exact reader has no regions for a local single-quote role.
             # A mixed reading can compare its current regions but must keep the tag.
             if check_llm_roles and (analysis.get("single_quote_roles")
@@ -1544,6 +1543,16 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                 # establish which neighbouring rows still have a fixed role.
                 # Reuse the controlled Step 1 gate below.
                 return False
+            if index in cut_chunks and not live_analysis.get("auto_quote_literal_cut"):
+                # Its rows can leave out the mark of the pause. Only the live gate can tell them from a lost mark.
+                first = cursor if ordinary_start == index else _get_ordinary_range_end(
+                    segmented, cursor, admitted_chunks[ordinary_start:index], ordinary)
+                end = None if first is None else _get_live_gate_end(
+                    segmented, first, chunk, live_analysis, auto_quote_roles=auto_quote_roles,
+                    bracket_roles=bracket_roles, model_system=model_system)
+                if end is not None:
+                    cursor, ordinary_start, ordinary = end, index + 1, []
+                    continue
             if model_system and not settled:
                 # A literal opener may hide every Auto span in the original
                 # reading. Locate the saved rows before asking for spans.
@@ -1586,11 +1595,6 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                                                    dict(regions[1], text=tag), *regions[2:]]
                                         break
                             analysis = dict(analysis, checkpoint_regions=regions)
-                    if auto_quote_roles is True and segmentation == "auto":
-                        regions = analysis.get("checkpoint_regions") or [{"type": None, "text": chunk}]
-                        free = _get_cut_single_pause_regions(chunk, analysis, regions)
-                        if free is not regions:
-                            analysis = dict(analysis, checkpoint_regions=free)
                     ordinary.append(analysis)
                     continue
             # Main compared a spanless chunk as words across its edges, so an
@@ -1645,15 +1649,6 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                     ordinary.append(analysis)
                     continue
                 end = _get_ordinary_checkpoint_end(segmented, start, chunk, system_analysis=analysis)
-                if end is None and auto_quote_roles is True and segmentation == "auto":
-                    regions = [{"type": None, "text": chunk}]
-                    free = _get_cut_single_pause_regions(chunk, analysis, regions)
-                    if free is not regions:
-                        end, _ = _get_region_checkpoint_match(segmented, start, free)
-                        # Leaving out a mark is a new admission, so the words beside it need the roles of the live gate.
-                        if end is not None and _quote_region_findings(
-                                chunk, segmented[start:end], analysis, model_system=True)[0]:
-                            return False
                 if end is None:
                     return False
                 if not _are_exact_system_rows_matching(
@@ -2259,11 +2254,15 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
                               for i, analysis in enumerate(itertools.islice(analyses, chunks_done)))
     check_llm_roles = expected is not None and _requires_llm_quote_roles(segment_controls)
     if not check_label:
+        cut_chunks = (_get_cut_single_pause_chunks(admitted_chunks)
+                      if auto_quote_roles is True and segmentation == "auto" else ())
         for reading in _iter_resume_readings(admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
                                              bracket_roles=bracket_roles, segmentation=segmentation, marks=marks):
-            if _matches_exact_completed_prefix(
+            # First without the live gate, so a run that resumed before still does.
+            if any(_matches_exact_completed_prefix(
                     segmented, admitted_chunks, chunks_done, expected=expected, segmentation=segmentation,
-                    check_llm_roles=check_llm_roles, **options, **reading):
+                    check_llm_roles=check_llm_roles, cut_chunks=gated, **options, **reading)
+                    for gated in (((), cut_chunks) if cut_chunks else ((),))):
                 return True
     if segment_controls is None:
         return False
