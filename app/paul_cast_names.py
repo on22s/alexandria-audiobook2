@@ -8,6 +8,7 @@ import collections
 import functools
 import re
 import unicodedata
+from luke_group_labels import _get_ja_honorific_ending
 from speaker_identity import (
     get_person_key,
     get_speaker_identity_key,
@@ -29,6 +30,7 @@ from paul_cast_parsing import (
     _SMALL_LETTER_NAME_REASON,
     _get_promotion_refused_pronoun_keys,
     _is_cast_group_or_plural_label,
+    _normalize_group_dashes,
 )
 
 
@@ -103,7 +105,8 @@ def get_cast_label_attestation(label, source_text):
         return False
     spans = list(_iter_label_occurrences(label_keys, tokens, index))
     if not spans:
-        return False
+        # The index sees sanは as one token in 蓮-sanは.
+        return _has_kanji_name_in_text(cleaned_label, cleaned_text)
     if len(label_keys) >= 2:
         return True
     surfaces = {cleaned_text[start:end] for start, end in spans}
@@ -547,12 +550,54 @@ def _get_words(label):
     return [get_speaker_identity_key(word) for word in _ATTESTATION_TOKEN_RE.findall(label)]
 
 
+_NAME_JOINERS = str.maketrans("", "", "-'’ʼ＇")
+_ROMANIZED_HONORIFIC = re.compile(r"(?<=\w)-(?:san|kun|chan|sama|senpai|sensei|dono)$", re.I)
+
+
+@functools.lru_cache(maxsize=4096)
+def _get_name_words(label):
+    """Keep Smith-Jones and O'Connor whole. The source index uses finer tokens to find spelling variants."""
+    joined = _normalize_group_dashes(label).translate(_NAME_JOINERS)
+    return tuple(word for word in get_person_key(joined) if word[:1].isalnum())
+
+
+def _get_romanized_honorific(label):
+    return _ROMANIZED_HONORIFIC.search(_normalize_group_dashes(label))
+
+
+def _iter_name_forms(label):
+    """Sato can be short for Sato-san. San alone says nothing about the speaker."""
+    yield _get_name_words(label)
+    title = _get_romanized_honorific(label)
+    if title:
+        yield _get_name_words(label[:title.start()])
+
+
+def _has_single_kanji_stem(key):
+    stem = key.removesuffix(_get_ja_honorific_ending(key))
+    return len(stem) == 1 and unicodedata.name(stem, "").startswith(("CJK UNIFIED IDEOGRAPH", "CJK COMPATIBILITY IDEOGRAPH"))
+
+
+def _has_kanji_name_in_text(label, text):
+    """Hiragana can flank a single kanji and its title, as in と蓮さんが. Require the entire spelling."""
+    title = _get_romanized_honorific(label)
+    if not _has_single_kanji_stem(get_speaker_identity_key(label[:title.start()] if title else label)):
+        return False
+    return re.search(r"(?:^|[\Wぁ-ん])" + re.escape(label) + r"(?=$|[\Wぁ-ん])", text, re.I) is not None
+
+
 def _is_part_of(label, other):
-    """True if ``other`` has every word of ``label``, or has ``label`` itself in a script without capitals."""
+    """A single kanji needs a word boundary or a title. 蓮 is in 蓮さん but need not be the person named 蓮見."""
     from pass_quality import _has_cased_letter
     if not _has_cased_letter(label):
-        return get_speaker_identity_key(label) in get_speaker_identity_key(other)
-    return set(_get_words(label)) <= set(_get_words(other))
+        key = get_speaker_identity_key(label)
+        full = get_speaker_identity_key(other)
+        if not _has_single_kanji_stem(key):
+            return key in full
+        if key == full.removesuffix(_get_ja_honorific_ending(full)):
+            return True
+    words = set(_get_name_words(label))
+    return any(words <= set(full) for full in _iter_name_forms(other))
 
 
 def _is_form_of(label, other):
@@ -564,9 +609,9 @@ def _is_first_name_of(label, other):
     """True if ``label`` is the first name in the full name ``other``: ANNA in ANNA KELLER, 太郎 in 田中太郎, ノラ in ノラ・ベルク."""
     from pass_quality import _has_cased_letter
     if not _has_cased_letter(label) and not _FOREIGN_NAME_RE.search(other):
-        return get_speaker_identity_key(other).endswith(get_speaker_identity_key(label))
-    words = _get_words(label)
-    return _get_words(other)[:len(words)] == words
+        return _is_part_of(label, other) and get_speaker_identity_key(other).endswith(get_speaker_identity_key(label))
+    words = _get_name_words(label)
+    return any(full[:len(words)] == words for full in _iter_name_forms(other))
 
 
 def _can_be_one_name(label, other):
@@ -574,7 +619,7 @@ def _can_be_one_name(label, other):
 
     A vowel sign belongs to its word, so शर्मा and वर्मा are two family names. _get_words has only the last letter of both.
     """
-    word, other_word = ([part for part in get_person_key(name) if part[:1].isalnum()][-1:] for name in (label, other))
+    word, other_word = (_get_name_words(name)[-1:] for name in (label, other))
     return _is_form_of(label, other) or word == other_word
 
 
@@ -619,11 +664,20 @@ def _is_noun_capital_book(text):
 
 
 @functools.lru_cache(maxsize=8192)
-def _get_label_style(label, text):
-    """How the book writes a label: "name" like Anna, "words" like a man in the yard, or None if that is not clear."""
+def _get_label_style(label, text, *, for_link=False):
+    """How the book writes a label: "name" like Anna, "words" like a man in the yard, or None if that is not clear.
+
+    A separate kanji or an attached title can distinguish two names behind one description. Neither alone proves
+    that two replies describe the same person.
+    """
     from pass_quality import (NAME_ATTESTATION_ATTESTED, NAME_ATTESTATION_UNVERIFIABLE, _has_cased_letter,
                               _is_single_letter_uncased_name, get_name_attestation_verdict)
-    if get_speaker_identity_key(label) in _get_promotion_refused_pronoun_keys() or _is_single_letter_uncased_name(label):
+    key = get_speaker_identity_key(label)
+    if key in _get_promotion_refused_pronoun_keys():
+        return None
+    if not for_link and _has_kanji_name_in_text(label, text):
+        return "name"
+    if _is_single_letter_uncased_name(label):
         return None
     if not _has_cased_letter(label):    # Without capitals only the count helps. A name comes back, a description seldom.
         return {NAME_ATTESTATION_ATTESTED: "name", NAME_ATTESTATION_UNVERIFIABLE: "words"}.get(
@@ -631,8 +685,13 @@ def _get_label_style(label, text):
     text, tokens, index = _get_attestation_tokens(text)
     keys = [key for key in map(get_speaker_identity_key, _ATTESTATION_TOKEN_RE.findall(label)) if key]
     spans = list(_iter_label_occurrences(keys, tokens, index)) if keys else []
+    if not for_link and len(keys) == 1:
+        # A lowercase suffix in Sato-san says nothing about how the book writes a separate San.
+        spans = [(start, end) for start, end in spans if not _get_romanized_honorific(text[max(0, start - 2):end])]
     if not spans:
         return None
+    if not for_link and _get_romanized_honorific(label) and any(_get_romanized_honorific(text[start:end]) for start, end in spans):
+        return "name"
     small = [(start, end) for start, end in spans if text[start].islower()]
     capitals = sum(_is_single_word_attested_by_mid_sentence_capital(text, [span]) for span in spans)
     if capitals > 2 * len(small):
@@ -691,7 +750,7 @@ def _get_label_kind(label, text):
         return "closed"
     if is_group_mention(label):
         return "words"
-    style = _get_label_style(label, text)
+    style = _get_label_style(label, text, for_link=True)
     if not _has_cased_letter(label):
         is_unclear = _UNCASED_DESCRIPTION_RE.search(label) or _UNCASED_POSSESSIVE_RE.search(label)
         return "name" if style == "name" and not is_unclear else None

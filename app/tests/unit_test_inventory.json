@@ -4165,6 +4165,16 @@
     , "tests.test_cast_list_ui.CastListUITests.test_every_handler_the_page_calls_exists"
     , "tests.test_cast_list_ui.CastListUITests.test_incremental_cast_controls_default_off_have_limits_and_are_persisted"
   ]
+  , "test_cast_name_boundaries": [
+    "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_a_shared_description_does_not_join_two_names_by_their_last_fragment"
+    , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_a_single_kanji_is_not_a_shared_family_name_inside_a_longer_word"
+    , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_an_older_generated_cast_can_be_rebuilt"
+    , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_both_builds_restore_an_unclaimed_single_kanji_and_keep_explicit_aliases"
+    , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_full_compounds_and_titles_still_match"
+    , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_shared_honorific_does_not_link_reply_rows"
+    , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_single_kanji_names_before_japanese_particles"
+    , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_two_windows_keep_each_name_when_the_model_cannot_resolve_the_description"
+  ]
   , "test_cast_name_questions": [
     "tests.test_cast_name_questions.NamePassageTests.test_a_common_word_is_not_the_name"
     , "tests.test_cast_name_questions.NamePassageTests.test_a_long_book_gives_a_short_question"
