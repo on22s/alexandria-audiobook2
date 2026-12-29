@@ -181,7 +181,7 @@
                         </table>
                     </div>
                     <div class="d-flex gap-2 mt-2">
-                        <button class="btn btn-sm btn-success" onclick="submitCastSave()"><i class="fas fa-floppy-disk me-1"></i>${escapeHtml(t('voice.cast.save-selected', 'Save selected'))}</button>
+                        <button id="btn-cast-save-submit" class="btn btn-sm btn-success" onclick="submitCastSave()"><i class="fas fa-floppy-disk me-1"></i>${escapeHtml(t('voice.cast.save-selected', 'Save selected'))}</button>
                         <button class="btn btn-sm btn-outline-secondary" onclick="renderCastMembers()">${escapeHtml(t('voice.cast.cancel', 'Cancel'))}</button>
                     </div>
                 </div>`;
@@ -197,7 +197,9 @@
             });
         }
 
+        let castSavePending = false;
         async function submitCastSave() {
+            if (castSavePending) { return; }
             const checks = Array.from(document.querySelectorAll('.cast-save-check:checked'));
             const characters = checks.map(cb => cb.dataset.name);
             if (!characters.length) { setCastStatus(escapeHtml(t('voice.cast.select-one', 'Select at least one character.')), true); return; }
@@ -205,7 +207,11 @@
             const cast_specific = Array.from(document.querySelectorAll('.cast-save-scope'))
                 .filter(s => s.value === 'cast' && characters.includes(s.dataset.name))
                 .map(s => s.dataset.name);
+            const button = document.getElementById('btn-cast-save-submit');
+            const wasDisabled = button?.disabled;
+            castSavePending = true;
             try {
+                if (button) { button.disabled = true; }
                 const res = await API.post('/api/voice_library/save', { cast: window._selectedCast, characters, cast_specific });
                 await loadCastLibrary();
                 const nc = res.saved.cast.length, ns = res.saved.shared.length;
@@ -214,7 +220,12 @@
                 if (ns) { msg += ns === 1 ? t('voice.cast.saved-shared.one', ', {count} shared', {count: ns}) : t('voice.cast.saved-shared.many', ', {count} shared', {count: ns}); }
                 if (skipped > 0) { msg = joinUiSentences([msg, t('voice.cast.saved-skipped', '({count} skipped — not configured)', {count: skipped})]); }
                 setCastStatus(`<i class="fas fa-check text-success me-1"></i>${msg}`);
-            } catch (e) { setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.save_failed', 'Saving voices to the cast failed'), e, t('safety.voice.cast_save_recovery', 'Refresh the cast library and check the saved voices before saving them again.'))), true); }
+            } catch (e) {
+                setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.save_failed', 'Saving voices to the cast failed'), e, t('safety.voice.cast_save_recovery', 'Refresh the cast library and check the saved voices before saving them again.'))), true);
+            } finally {
+                castSavePending = false;
+                if (button) { button.disabled = wasDisabled; }
+            }
         }
 
         // Build the candidate-member pool for the current cast (shared + cast-specific)
@@ -289,7 +300,7 @@
                         </table>
                     </div>
                     <div class="d-flex gap-2 mt-2">
-                        <button class="btn btn-sm btn-success" onclick="submitCastApply()"><i class="fas fa-check me-1"></i>${escapeHtml(t('voice.cast.apply-selected', 'Apply selected'))}</button>
+                        <button id="btn-cast-apply-submit" class="btn btn-sm btn-success" onclick="submitCastApply()"><i class="fas fa-check me-1"></i>${escapeHtml(t('voice.cast.apply-selected', 'Apply selected'))}</button>
                         <button class="btn btn-sm btn-outline-secondary" onclick="renderCastMembers()">${escapeHtml(t('voice.cast.cancel', 'Cancel'))}</button>
                     </div>
                 </div>`;
@@ -319,7 +330,9 @@
                 `<div class="alert alert-warning py-1 px-2 small mt-1 mb-0">${escapeHtml(warning)}</div>`).join('');
         }
 
+        let castApplyPending = false;
         async function submitCastApply() {
+            if (castApplyPending) { return; }
             const context = window._castApplyContext;
             if (!isCastApplyContextCurrent(context)) {
                 setCastStatus(escapeHtml(t('safety.voice.cast_changed_apply', 'The cast or book changed. Reopen Apply cast before submitting these matches.')), true);
@@ -327,12 +340,22 @@
             }
             const mapping = _collectCastApplyMapping();
             if (!Object.keys(mapping).length) { setCastStatus(escapeHtml(t('voice.cast.nothing-selected', 'Nothing selected to apply.')), true); return; }
+            const button = document.getElementById('btn-cast-apply-submit');
+            const wasDisabled = button?.disabled;
+            castApplyPending = true;
             try {
+                if (button) { button.disabled = true; }
                 const res = await API.post('/api/voice_library/apply', { cast: context.cast, mapping, book_token: context.matchBookToken });
                 if (!isCastApplyContextCurrent(context)) { return; }
                 setCastStatus(`<i class="fas fa-check text-success me-1"></i>${escapeHtml(res.count === 1 ? t('voice.cast.applied.one', 'Applied {count} voice', {count: res.count}) : t('voice.cast.applied.many', 'Applied {count} voices', {count: res.count}))}${getCastApplyWarningsHtml(res.warnings)}`);
                 await loadVoices();  // re-render cards with the applied configs
-            } catch (e) { if (!isCastApplyContextCurrent(context)) { return; } setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.apply_failed', 'Applying cast voices failed'), e, t('safety.voice.cast_apply_recovery', 'Reload Voices and review the current book assignments before applying again.'))), !isLocalVoiceLoadObsolete(e)); }
+            } catch (e) {
+                if (!isCastApplyContextCurrent(context)) { return; }
+                setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.apply_failed', 'Applying cast voices failed'), e, t('safety.voice.cast_apply_recovery', 'Reload Voices and review the current book assignments before applying again.'))), !isLocalVoiceLoadObsolete(e));
+            } finally {
+                castApplyPending = false;
+                if (button) { button.disabled = wasDisabled; }
+            }
         }
 
         // --- Apply a cast to multiple saved books at once ---

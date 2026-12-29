@@ -1475,11 +1475,21 @@
             }
         }
 
+        const pendingChunkGenerations = new Set();
         window.generateChunk = async (id) => {
+            let requestKey, button, wasDisabled, restoreButton;
             try {
                 const book = currentBookFilename;
                 const selectionEpoch = window._bookSelectionEpoch;
                 const context = captureChunkMutation(id);
+                // The query identifies the book and row UID even if the row moves.
+                if (pendingChunkGenerations.has(context.query)) { return; }
+                requestKey = context.query;
+                pendingChunkGenerations.add(requestKey);
+                const generateSelector = '.chunk-actions button:not([data-src])';
+                button = document.querySelector(`tr[data-id="${id}"]`)?.querySelector(generateSelector);
+                wasDisabled = button?.disabled;
+                if (button) { button.disabled = true; }
                 // First, save any pending edits in this row
                 await saveRowEdits(id);
                 if (!context.isCurrent()) { throw new Error(t('safety.core.editor.restart-render', 'Active book changed; restart rendering for the current book.')); }
@@ -1504,26 +1514,31 @@
                     }
 
                     // Replace button with progress bar
-                    const container = tr.querySelector('.d-flex');
-                    const btn = container.querySelector('button');
+                    const btn = tr.querySelector(generateSelector);
                     if (btn) {
                         // Same indeterminate per-line bar as updateChunkRow's.
                          const progressBar = document.createElement('div');
                          progressBar.className = 'tp tp-dither tp-sm tp-indeterminate';
                          progressBar.style.width = '100px';
                          progressBar.innerHTML = `<span class="tp-label" role="status" aria-label="${escapeHtml(t('core.editor.generating-aria', 'Generating audio'))}">${escapeHtml(t('core.editor.generating', 'Generating…'))}</span>`;
-                         container.replaceChild(progressBar, btn);
+                         btn.replaceWith(progressBar);
+                         restoreButton = () => progressBar.replaceWith(btn);
                     }
                 }
 
                 await API.post(`/api/chunks/${id}/generate?${context.query}`, {});
+                restoreButton = null;
                 window._pendingSingleChunkDeliveryRefresh = {book, token: context.bookToken};
 
                 // Start polling with incremental updates (no full redraw)
                 scheduleGenerationChunkPoll(book, selectionEpoch, 1000);
             } catch (e) {
+                restoreButton?.();
                 showActionError(t('core.editor.generate-failed', 'Failed to start generation'), e, t('core.editor.generate-recovery', 'Check the audio task status and the line audio before starting again. If refused, review the selected voice and TTS configuration.'), "error");
                 loadChunks(true); // Revert UI with full redraw
+            } finally {
+                if (requestKey !== undefined) { pendingChunkGenerations.delete(requestKey); }
+                if (button) { button.disabled = wasDisabled; }
             }
         };
 

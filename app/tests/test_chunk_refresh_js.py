@@ -246,7 +246,7 @@ await ctx.loadChunks(true);
 await turn();
 assert.deepEqual(deliveryGets(),['/api/tts/external-clone-delivery']);
 // Fast single-chunk render finishing before first poll sees generating: exactly 1 request total.
-const genStart=source.indexOf('window.generateChunk =');
+const genStart=source.indexOf('const pendingChunkGenerations =');
 run(source.slice(genStart,source.indexOf('window.cancelRender =',genStart)));
 Object.assign(ctx,{captureChunkMutation:()=>({query:'expected_book_token=token-A',bookToken:'token-A',isCurrent:()=>true}),saveRowEdits:async()=>{}});
 gets.length=0;
@@ -347,7 +347,7 @@ assert.equal(ctx._pendingSingleChunkDeliveryRefresh,null);
     def test_generate_chunk_captures_book_and_token_before_first_await(self):
         """#3469: generateChunk must read both book filename and token before its first await."""
         self.run_js(r'''
-const genStart=source.indexOf('window.generateChunk =');
+const genStart=source.indexOf('const pendingChunkGenerations =');
 run(source.slice(genStart,source.indexOf('window.cancelRender =',genStart)));
 let liveToken='token-A', posts=[], errors=[];
 Object.assign(ctx,{

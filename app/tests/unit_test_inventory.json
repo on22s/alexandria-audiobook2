@@ -11950,6 +11950,12 @@
     , "tests.test_inert_description_identity.InertDescriptionIdentityTests.test_random_ordinary_configs_keep_their_identity"
     , "tests.test_inert_description_identity.InertDescriptionIdentityTests.test_version_timeline_description_follows_the_effective_category"
   ]
+  , "test_inflight_guards_js": [
+    "tests.test_inflight_guards_js.InflightGuardTests.test_cancellation_and_empty_line_release_before_retry"
+    , "tests.test_inflight_guards_js.InflightGuardTests.test_distinct_items_run_together_but_apply_all_excludes_single"
+    , "tests.test_inflight_guards_js.InflightGuardTests.test_double_click_during_post_and_retry_after_success_or_failure"
+    , "tests.test_inflight_guards_js.InflightGuardTests.test_missing_action_container_does_not_block_generation"
+  ]
   , "test_inline_ids": [
     "tests.test_inline_ids.InlineIdTests.test_inline_element_straddling_two_sentences_keeps_id_once"
     , "tests.test_inline_ids.InlineIdTests.test_inline_id_in_single_sentence_in_multi_sentence_block"
