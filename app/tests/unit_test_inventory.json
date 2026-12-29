@@ -14290,6 +14290,14 @@
     , "tests.test_issue_4329_carried_straight_closer.CarriedStraightCloserTests.test_saved_padded_dialogue_resumes_with_and_without_chunk_counts"
     , "tests.test_issue_4329_carried_straight_closer.CarriedStraightCloserTests.test_the_next_opener_can_start_a_turn_that_ends_in_another_chunk"
   ]
+  , "test_issue_4446_4447_4469_quote_readings": [
+    "tests.test_issue_4446_4447_4469_quote_readings.QuoteReadingTests.test_a_genuine_crossing_stays_unverified"
+    , "tests.test_issue_4446_4447_4469_quote_readings.QuoteReadingTests.test_a_real_closer_or_tag_keeps_its_opener"
+    , "tests.test_issue_4446_4447_4469_quote_readings.QuoteReadingTests.test_a_reopened_turn_can_end_after_an_unlisted_elision"
+    , "tests.test_issue_4446_4447_4469_quote_readings.QuoteReadingTests.test_an_elision_and_a_possessive_belong_to_separate_speeches"
+    , "tests.test_issue_4446_4447_4469_quote_readings.QuoteReadingTests.test_an_inverted_tag_can_describe_the_named_speaker"
+    , "tests.test_issue_4446_4447_4469_quote_readings.QuoteReadingTests.test_the_modified_name_does_not_turn_a_term_or_clause_into_a_speech"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
@@ -20164,6 +20172,12 @@
     , "tests.test_property_4329_carried_straight_closer.CarriedStraightCloserProperties.test_an_unpaired_pause_leaves_only_its_own_paragraph_to_the_reply"
     , "tests.test_property_4329_carried_straight_closer.CarriedStraightCloserProperties.test_padded_paragraphs_have_the_same_roles_across_a_cut"
     , "tests.test_property_4329_carried_straight_closer.CarriedStraightCloserProperties.test_punctuation_alone_cannot_turn_the_word_before_it_into_a_name"
+  ]
+  , "test_property_4446_4447_4469_quotes": [
+    "tests.test_property_4446_4447_4469_quotes.EnglishQuoteTests.test_a_british_speech_reopens_after_a_possessive"
+    , "tests.test_property_4446_4447_4469_quotes.EnglishQuoteTests.test_a_tag_keeps_the_speech_out_of_narration_in_both_formats"
+    , "tests.test_property_4446_4447_4469_quotes.EnglishQuoteTests.test_an_american_speech_keeps_its_elision"
+    , "tests.test_property_4446_4447_4469_quotes.EnglishQuoteTests.test_ordinary_narration_still_passes_in_both_formats"
   ]
   , "test_property_alignment_dos": [
     "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_bounded_entity_damage_matches_recursive_reference"

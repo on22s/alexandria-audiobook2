@@ -1,0 +1,85 @@
+"""The marks of two speeches cannot supply each other's apostrophes. All examples are synthetic."""
+import unittest
+
+from lara_auto_quote_rows import _get_auto_quote_reading
+from lara_auto_role_readings import _get_grounded_auto_quote_role
+from lara_single_quote_scan import _scan_single_quoted_speech_spans
+from lara_single_turns import _get_single_turns
+from roxy_quote_vocabulary import GROUNDED_AUTO_QUOTE_ROLES
+
+
+def read_quotes(text, policy=True, **options):
+    singles = _scan_single_quoted_speech_spans(text)[0]
+    return _get_auto_quote_reading(text, singles, policy, "", "", **options)
+
+
+class QuoteReadingTests(unittest.TestCase):
+    def test_an_elision_and_a_possessive_belong_to_separate_speeches(self):
+        for word in ("‘cause", "‘Tis", "‘90s", "‘ouse", "rock ‘n’ roll", "'phone"):
+            for marks in ("“”", '""'):
+                with self.subTest(word=word, marks=marks):
+                    possessive = "boys'" if word.startswith("'") else "boys’"
+                    text = f"{marks[0]}I went {word} home,{marks[1]} he said. {marks[0]}The {possessive} boat is gone.{marks[1]}"
+                    self.assertFalse(read_quotes(text).get("auto_quote_unverified"))
+        text = "At dusk, “I went ‘cause home,” he said. “The boys’ boat is gone.”"
+        self.assertFalse(read_quotes(text).get("auto_quote_unverified"))
+        self.assertTrue(read_quotes(text, soft_marks=False).get("auto_quote_unverified"))
+        self.assertTrue(read_quotes(text, policy=GROUNDED_AUTO_QUOTE_ROLES).get("auto_quote_unverified"))
+
+    def test_a_genuine_crossing_stays_unverified(self):
+        for text in ("“I called ‘Mara home,” he said. “The boys’ boat is gone.”",
+                     "“I called ‘wait,” he said. “Come back’ before dark.”",
+                     "He called ‘wait. “The boys’ boat is gone.”",
+                     "“I called ‘wait,” he said. The boys’ boat is gone."):
+            with self.subTest(text):
+                self.assertTrue(read_quotes(text).get("auto_quote_unverified"))
+
+    def test_a_reopened_turn_can_end_after_an_unlisted_elision(self):
+        for word in ("‘ouse", "‘im", "‘ere", "‘phone", "‘ave", "‘orse", "‘elp ‘im", "‘im near the girls’ hut"):
+            text = f"‘Go,’ he said. ‘The boys’ boat sank.\n\n‘Find {word} now.’"
+            for chunk in (text, text.replace("‘", "'").replace("’", "'")):
+                with self.subTest(chunk):
+                    turns = _get_single_turns([chunk], scanned={})
+                    self.assertEqual(len(chunk) - 1, turns[1][2])
+                    self.assertEqual(chunk.index(" boat") - 1, _get_single_turns([chunk])[1][2])
+        for first in ("The boys’ boat sank.", "It was the sailors’, or the boys’ boat."):
+            text = f"She cried, ‘{first}\n\n‘Take care.\n\n‘Look over ‘ere.’"
+            with self.subTest(first):
+                self.assertEqual(len(text) - 1, _get_single_turns([text], scanned={})[0][2])
+
+    def test_a_real_closer_or_tag_keeps_its_opener(self):
+        for term in ("The word ‘boys’ is plural.", "They called the team ‘the boys’ twice."):
+            chunk = term + "\n\n‘Find ‘im now.’"
+            self.assertEqual(term.index("’"), _get_single_turns([chunk], scanned={})[0][2])
+        for text in ("‘Go,’ he said. ‘The boys’ she replied.\n\n‘Find ‘im now.’",
+                     "‘Go,’ he said. ‘The boys’ is the title.\n\n‘Find ‘im now.’",
+                     "'Go,' he said. 'The boys' boat sank.\n\n'Find 'Mara now.'",
+                     "‘Go,’ he said. ‘The boys’ boat sank.\n\n‘Find ‘Mara now.’"):
+            with self.subTest(text):
+                self.assertEqual(text.index("boys") + 4, _get_single_turns([text], scanned={})[1][2])
+        for inner in ("Write ‘yes’ twice.", "Say ‘yes!’ he said."):
+            text = f"‘Go,’ he said. ‘The boys’ boat sank.\n\n‘{inner}’"
+            self.assertEqual((text.index("boys") + 4, len(text) - 1, False),
+                             _get_single_turns([text], scanned={})[1][1:])
+        later = "‘Go,’ he said. ‘The boys’ boat sank.\n\n‘Find ‘im now.’ She turned. ‘look!’"
+        turns = _get_single_turns([later], scanned={})
+        self.assertEqual(later.index(" She") - 1, turns[1][2])
+        self.assertEqual(later.index("‘look"), turns[2][0])
+        carried = "The boys’ boat sank.\n\n‘Look over ‘ere.’"
+        self.assertEqual(carried.index("‘Look"), _get_single_turns([carried], scanned={}, opener="‘")[1][0])
+
+    def test_an_inverted_tag_can_describe_the_named_speaker(self):
+        for tag in ("said poor Mina.", "asked little Nell.", "replied old Ben quietly.",
+                    "whispered tired Anne Lee.", "cried young Émile."):
+            with self.subTest(tag):
+                self.assertEqual("SPOKEN", _get_grounded_auto_quote_role("", "Look here!", " " + tag, False, True))
+
+    def test_the_modified_name_does_not_turn_a_term_or_clause_into_a_speech(self):
+        for prefix, tail in (("", " said poor Mina was late."), ("", " said poor Mina's note."),
+                             ("", " said poor weather."), ("", " said old Sign."), ("", " said poor Times."),
+                             ("", " said that Mina."), ("", " said to Mina."), ("", " said old Plan B."),
+                             ("The sign said ", " in red.")):
+            with self.subTest(prefix=prefix, tail=tail):
+                self.assertNotEqual("SPOKEN", _get_grounded_auto_quote_role(prefix, "Stop!", tail, False, True))
+        for options in ({"earlier_reading": True}, {"before_asked_her": True}):
+            self.assertIsNone(_get_grounded_auto_quote_role("", "Look here!", " said poor Mina.", False, True, **options))

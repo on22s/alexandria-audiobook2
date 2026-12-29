@@ -79,9 +79,11 @@ from lara_auto_utterances import (
     _AUTO_DUAL_USE_NOUNS,
     _AUTO_LABEL_RELATIVE,
     _AUTO_MODIFIED_NOUN,
+    _AUTO_PLAIN_NAME_ADJS,
     _AUTO_SPEECH_LEAD,
     _AUTO_UTTERANCE_HEAD,
     _AUTO_VOCAL_NOUNS,
+    _is_auto_plain_speaker_subject,
     _is_auto_utterance_noun,
     _singular_auto_noun,
     _split_auto_sentences,
@@ -256,6 +258,11 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
             return _get_auto_origin_role(origin, policy)
     if (lead and _is_auto_reporting_subject(lead, attached=attached)
             or tail and _is_auto_reporting_subject(tail, attached=attached)):
+        return "SPOKEN"
+    # In "said poor Mina" the inverted subject includes a description.
+    # Only the name itself has to start with a capital (#4469).
+    if (opens_terms and tail and (name := tail["proper_name"])
+            and name.split()[0] in _AUTO_PLAIN_NAME_ADJS and _is_auto_plain_speaker_subject(name)):
         return "SPOKEN"
     if reading == "AMBIGUOUS":
         return reading
