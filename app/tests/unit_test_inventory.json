@@ -31696,6 +31696,10 @@
   ]
   , "test_voicelab_config_transaction": [
     "tests.test_voicelab_config_transaction.VoicelabConfigTransactionTests.test_actual_concurrent_settings_posts_merge_latest_config_under_one_lock"
+    , "tests.test_voicelab_config_transaction.VoicelabConfigTransactionTests.test_bad_config_allows_read_only_defaults_but_refuses_save"
+    , "tests.test_voicelab_config_transaction.VoicelabConfigTransactionTests.test_missing_file_creates_config_with_defaults_and_requested_edits"
+    , "tests.test_voicelab_config_transaction.VoicelabConfigTransactionTests.test_read_error_cannot_reset_saved_paths_and_retry_preserves_them"
+    , "tests.test_voicelab_config_transaction.VoicelabConfigTransactionTests.test_save_respects_config_depth_including_the_root_object"
     , "tests.test_voicelab_config_transaction.VoicelabConfigTransactionTests.test_write_failure_preserves_config_and_releases_lock"
   ]
   , "test_voicelab_cpu_admission": [

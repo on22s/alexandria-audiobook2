@@ -842,6 +842,7 @@
     "f'The saved voices of \"{character}\" are damaged, so no voice was changed. Restore {file} from a backup, then apply the suggestion again.'",
     "f'The saved voices of \"{voice_name}\" are damaged, so your edits were not saved. Undo the edits of this character to save the others, or restore {file} from a backup and make the edits again.'",
     "f'The settings file {name} could not be read. Check its permissions, then try again.'",
+    "f'The settings file {name} could not be read. Check its permissions, then try again.'",
     "f'The settings were not saved, because another program has the settings file {name} open. Close that program, then save again.'",
     "f'The settings were not saved, because the settings file {name} is read-only. Clear \"Read-only\" in the properties of the file, then save again.'",
     "f'The settings were not saved, because the system did not let the app read or change the settings file {name}. Check the permissions of the file and its folder, then save again.'",

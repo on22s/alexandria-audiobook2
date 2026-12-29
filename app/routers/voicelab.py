@@ -838,7 +838,7 @@ async def voicelab_get_config():
 async def voicelab_save_config(request: VoiceLabConfig):
     def _save():
         with file_lock(VOICELAB_CONFIG_PATH):
-            cfg = _load_voicelab_config()
+            cfg = _load_voicelab_config(for_update=True)
             updates = {k: (v.strip() if isinstance(v, str) else v)
                        for k, v in request.model_dump(exclude_none=True).items()}
 

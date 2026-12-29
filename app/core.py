@@ -555,23 +555,35 @@ def _validate_voicelab_path(path: str, what: str) -> None:
                        f"uploaded/generated content, not trusted pipeline code.")
 
 
-def _load_voicelab_config() -> dict:
+def _load_voicelab_config(*, for_update=False) -> dict:
+    """Allow read-only defaults, but only start a new file on first use."""
     cfg = {**VOICELAB_DEFAULTS, "epub_dirs": list(VOICELAB_DEFAULTS["epub_dirs"])}
-    if os.path.exists(VOICELAB_CONFIG_PATH):
-        try:
-            with open(VOICELAB_CONFIG_PATH, "r", encoding="utf-8") as f:
-                data = load_bounded(f, max_depth=CONFIG_MAX_JSON_DEPTH)
-            if isinstance(data, dict):
-                cfg["rocm_python"] = get_voicelab_python(data, cfg["rocm_python"])
-                for key in ("profiler_model", "zips_dir"):
-                    if isinstance(data.get(key), str):
-                        cfg[key] = data[key]
-                epub_dirs = data.get("epub_dirs")
-                if isinstance(epub_dirs, list) and all(
-                        isinstance(path, str) for path in epub_dirs):
-                    cfg["epub_dirs"] = list(epub_dirs)
-        except (json.JSONDecodeError, ValueError, OSError) as e:
-            _warn_corrupted_json("voicelab config", VOICELAB_CONFIG_PATH, "using defaults", e)
+    try:
+        with open(VOICELAB_CONFIG_PATH, "r", encoding="utf-8") as f:
+            data = load_bounded(f, max_depth=CONFIG_MAX_JSON_DEPTH)
+        if not isinstance(data, dict):
+            raise ValueError("Voice Lab settings must be a JSON object")
+        if for_update and _has_invalid_manifest_json(data, max_depth=CONFIG_MAX_JSON_DEPTH):
+            raise ValueError("Invalid JSON value in Voice Lab settings")
+    except (OSError, ValueError, RecursionError) as error:
+        # Opening a dangling symlink also raises FileNotFoundError.
+        if isinstance(error, FileNotFoundError) and not os.path.lexists(VOICELAB_CONFIG_PATH):
+            return cfg
+        if for_update:
+            _warn_corrupted_json("voicelab config", VOICELAB_CONFIG_PATH, "leaving unchanged", error)
+            name = os.path.basename(VOICELAB_CONFIG_PATH)
+            raise AppError(409, f"The settings file {name} could not be read. Check its permissions, then try again.",
+                           key="error.settings.unreadable", values={"name": name}) from error
+        _warn_corrupted_json("voicelab config", VOICELAB_CONFIG_PATH, "using defaults", error)
+        return cfg
+
+    cfg["rocm_python"] = get_voicelab_python(data, cfg["rocm_python"])
+    for key in ("profiler_model", "zips_dir"):
+        if isinstance(data.get(key), str):
+            cfg[key] = data[key]
+    epub_dirs = data.get("epub_dirs")
+    if isinstance(epub_dirs, list) and all(isinstance(path, str) for path in epub_dirs):
+        cfg["epub_dirs"] = list(epub_dirs)
     return cfg
 
 
