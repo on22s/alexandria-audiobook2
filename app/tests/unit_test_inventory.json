@@ -16595,6 +16595,7 @@
     , "tests.test_mutation_changed_report.RepoRelativePathTests.test_main_header_lists_multiple_modules_without_app_tools_leak"
     , "tests.test_mutation_changed_report.RepoRelativePathTests.test_read_fermut_and_cosmic_ray_keep_tools_repo_relative"
     , "tests.test_mutation_changed_report.RepoRelativePathTests.test_repo_rel_normalizes_app_tools_dot_slash_and_bare_paths"
+    , "tests.test_mutation_changed_report.RepoRelativePathTests.test_root_survivors_merge_without_counting_same_named_app_skips"
     , "tests.test_mutation_changed_report.ReportTests.test_capped_run_reports_executed_of_planned"
     , "tests.test_mutation_changed_report.ReportTests.test_clean_run_merges_by_line_and_exits_0"
     , "tests.test_mutation_changed_report.ReportTests.test_failed_tool_keeps_the_other_tools_results"
