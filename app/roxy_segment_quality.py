@@ -487,14 +487,17 @@ def _get_source_label_mismatch(rows, regions, *, model_system=False):
                 return index, rows
             printed = region["source_label"]
             if label != printed:
-                if not label.replace(":", "").replace("：", "").strip():
+                # The two can encode one letter in two ways, as `é` or as `e` and a combining mark (#3246).
+                cue, printed_cue = (unicodedata.normalize("NFC", part) for part in (label, printed))
+                if not cue.replace(":", "").replace("：", "").strip():
                     return index, rows
                 # Compare both cues on the same printed speech. Nonverbal
                 # attribution ignores the cue, so it cannot prove a match.
                 text = region["text"]
-                if (is_nonverbal_text(text)
-                        or get_deterministic_named_entry(dict(text=text, source_label=label))
-                        != get_deterministic_named_entry(dict(text=text, source_label=printed))):
+                if cue != printed_cue and (
+                        is_nonverbal_text(text)
+                        or get_deterministic_named_entry(dict(text=text, source_label=cue))
+                        != get_deterministic_named_entry(dict(text=text, source_label=printed_cue))):
                     return index, rows
                 # Count the printed words without rewriting the saved row.
                 normalized[index] = dict(row, source_label=printed)
