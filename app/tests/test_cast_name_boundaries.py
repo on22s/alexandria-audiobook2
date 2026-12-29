@@ -1,4 +1,5 @@
 """A shared description cannot turn a fragment of a name into a family name (#4339)."""
+import unicodedata
 import unittest
 
 import tests.hypothesis_profile  # noqa: F401
@@ -406,3 +407,82 @@ class CastNameBoundaryTests(unittest.TestCase):
                 self.assertFalse(paul_cast_names._is_part_of(short, full))
         self.assertTrue(paul_cast_names._is_part_of("蓮", "大久保蓮"))
         self.assertEqual("words", paul_cast_names._get_label_kind("SATO-SAN", "Now sato-san spoke."))
+
+    def test_multiword_descriptions_with_romanized_suffixes_stay_words_and_separate_characters(self):
+        for role, surface in (
+                ("THE OJI-SAN", "the oji-san"),
+                ("THE OBA-SAN", "the oba-san"),
+                ("MY ONII-SAN", "my onii-san"),
+                ("HER ONEE-SAN", "her onee-san"),
+                ("THE KAMI-SAMA", "the kami-sama"),
+                ("THE OJOU-SAMA", "the ojou-sama"),
+                ("OLD OJI-SAN", "old oji-san"),
+                ("THE HERO-SAMA", "the hero-sama"),
+                ("THE SHOPKEEPER-SAN", "the shopkeeper-san"),
+                ("THE MAN WITH A DOUBLE-CHIN", "the man with a double-chin"),
+        ):
+            with self.subTest(role=role):
+                text = f"Now {surface} spoke. Now Sato replied. Now Tanaka laughed. Sato smiled. Tanaka nodded."
+                self.assertEqual("words", paul_cast_names._get_label_style(role, text))
+                self.assertEqual("words", paul_cast_names._get_label_style(role, f"{surface[:1].upper()}{surface[1:]} spoke."))
+                cast, _ = build_whole([(role, ["SATO"]), (role, ["TANAKA"])], text)
+                self.assertCountEqual([{"name": name, "aliases": []} for name in (role, "SATO", "TANAKA")], cast)
+        self.assertEqual("name", paul_cast_names._get_label_style("CLARA HART-SAN", "Now Clara Hart-san spoke."))
+        self.assertEqual("name", paul_cast_names._get_label_style("ノラ・ベルク-SAN", "Now ノラ・ベルク-san spoke."))
+        foreign_text = "Now ノラ・ベルク-san spoke. Now ジョン・スミス-san spoke. Now the clerk spoke." * 2
+        foreign_cast, _ = build_whole([("THE CLERK", ["ノラ・ベルク-SAN"]), ("THE CLERK", ["ジョン・スミス-SAN"])], foreign_text)
+        self.assertCountEqual(
+            [{"name": name, "aliases": []} for name in ("THE CLERK", "ノラ・ベルク-SAN", "ジョン・スミス-SAN")],
+            foreign_cast,
+        )
+
+    def test_two_kanji_surname_prefixes_and_spoken_roles_do_not_split(self):
+        for short, full in (("伊", "伊藤太郎"), ("伊", "伊藤花子"), ("久", "久保太郎"), ("許", "許嫁"), ("嫁", "許嫁")):
+            with self.subTest(short=short, full=full):
+                self.assertFalse(paul_cast_names._is_part_of(short, full))
+
+    def test_a_recurring_role_with_a_title_stays_a_description(self):
+        for role in ("王様", "神様", "姫様", "母さん", "父さん", "兄さん", "姉さん", "奥さん", "娘さん", "王子様", "お母さん"):
+            for count in (1, 2, 3, 6, 12):
+                with self.subTest(role=role, count=count):
+                    text = f"{role}が話した。" * count + "佐藤が笑った。田中が答えた。" * 6
+                    self.assertEqual("words", paul_cast_names._get_label_style(role, text))
+                    cast, _ = build_whole([(role, ["佐藤"]), (role, ["田中"])], text)
+                    self.assertCountEqual([{"name": name, "aliases": []} for name in (role, "佐藤", "田中")], cast)
+            self.assertIsNone(paul_cast_names._get_label_style(role, "佐藤が笑った。" * 6))
+        for role in ("姫君", "校長先生", "隊長殿"):       # A build in parts must not link two replies through these either.
+            with self.subTest(role=role):
+                text = f"{role}が話した。佐藤が笑った。田中が答えた。" * 6
+                self.assertIsNone(paul_cast_names._get_label_kind(role, text))
+                cast = build_parts([[(role, ["佐藤"])], [(role, ["田中"])]], text, clear=False)[0]
+                self.assertCountEqual([{"name": name, "aliases": []} for name in (role, "佐藤", "田中")], cast)
+
+    def test_a_recurring_name_with_or_without_a_title_stays_a_name(self):
+        for name in ("王先生", "王さん", "王君", "蓮さん", "神崎様", "姫野様", "母田さん", "父原さん", "佐藤蓮", "林花子",
+                     "田中太郎", "王小明", "欧阳雪", "김민수", "박지영", "英雄"):
+            for count in (3, 6, 12):
+                with self.subTest(name=name, count=count):
+                    self.assertEqual("name", paul_cast_names._get_label_style(name, f"{name}、話した。" * count))
+        for name in ("王先生", "王さん", "王君", "蓮さん"):
+            self.assertEqual("name", paul_cast_names._get_label_style(name, f"{name}が話した。"))
+
+    @given(st.sampled_from(["José", "Satô", "Zoë", "ノラ", "ガブリエル", "ẹ\u0301", "रवि"]), st.sampled_from(["スミス", "ベルク", "ドゥガル"]),
+           st.sampled_from(["・", "･", "·"]), st.sampled_from(["", "さん", "-san", "-onii-san", "‑sensei"]))
+    @example("José", "スミス", "・", "-san")
+    @example("Satô", "スミス", "・", "-san")
+    @example("José", "スミス", "・", "さん")
+    def test_an_accent_of_its_own_keeps_the_order_of_a_foreign_name(self, first, family, dot, title):
+        for form in ("NFC", "NFD"):
+            given_name, family_name, full = (unicodedata.normalize(form, part) for part in (first, family, first + dot + family + title))
+            self.assertTrue(paul_cast_names._is_first_name_of(given_name, full), ascii(full))
+            self.assertFalse(paul_cast_names._is_first_name_of(family_name, full), ascii(full))
+            self.assertTrue(paul_cast_names._is_family_name_of_two(family_name, [full], ["アナ"]), ascii(full))
+            self.assertFalse(paul_cast_names._is_family_name_of_two(given_name, [full], ["アナ"]), ascii(full))
+
+    def test_a_voiced_kana_in_two_characters_keeps_the_family_name_first(self):
+        for full, family, given_name in (("石田しずか", "石田", "しずか"), ("いしだ しずか", "いしだ", "しずか"), ("山田がく", "山田", "がく")):
+            for form in ("NFC", "NFD"):
+                with self.subTest(full=full, form=form):
+                    family, given_name, full = (unicodedata.normalize(form, part) for part in (family, given_name, full))
+                    self.assertTrue(paul_cast_names._is_first_name_of(given_name, full))
+                    self.assertFalse(paul_cast_names._is_first_name_of(family, full))

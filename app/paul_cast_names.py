@@ -553,7 +553,8 @@ def get_cast_without_refused_aliases(cast):
 
 
 # Japanese and Chinese write a foreign name with its own order and a mark between the parts: ジョン・スミス, 约翰·史密斯.
-_FOREIGN_NAME_RE = re.compile(r"\w[^\w\s]\w")
+# \w does not match a combining mark, and one can stand before the dot when the accent of José・スミス is a separate character.
+_FOREIGN_NAME_RE = re.compile(r"\w[^\w\s]+\w")
 
 
 def _get_words(label):
@@ -720,7 +721,8 @@ def _is_form_of(label, other):
 def _is_first_name_of(label, other):
     """True if ``label`` is the first name in the full name ``other``: ANNA in ANNA KELLER, 太郎 in 田中太郎, ノラ in ノラ・ベルク."""
     from pass_quality import _has_cased_letter
-    if not _has_cased_letter(label) and not _FOREIGN_NAME_RE.search(_get_romanized_name_stem(other) or other):
+    if not _has_cased_letter(label) and not _FOREIGN_NAME_RE.search(
+            unicodedata.normalize("NFC", _get_romanized_name_stem(other) or other)):
         return _is_part_of(label, other) and _get_untitled_name(other).endswith(_get_untitled_name(label))
     words = _get_name_words(label)
     return any(full[:len(words)] == words for full in _iter_name_forms(other))
@@ -792,8 +794,12 @@ def _get_label_style(label, text, *, for_link=False):
     if _is_single_letter_uncased_name(label):
         return None
     if not _has_cased_letter(label):    # Without capitals only the count helps. A name comes back, a description seldom.
-        return {NAME_ATTESTATION_ATTESTED: "name", NAME_ATTESTATION_UNVERIFIABLE: "words"}.get(
+        style = {NAME_ATTESTATION_ATTESTED: "name", NAME_ATTESTATION_UNVERIFIABLE: "words"}.get(
             get_name_attestation_verdict(label, text, 1))
+        # 王様 and お母さん come back as often as a name does, so the count proves nothing for a role with a title.
+        if style == "name" and _get_ja_honorific_ending(key) and _get_dot_speaker_kind(key) == "role":
+            return "words"
+        return style
     text, tokens, index = _get_attestation_tokens(text)
     keys = [key for key in map(get_speaker_identity_key, _ATTESTATION_TOKEN_RE.findall(label)) if key]
     spans = list(_iter_label_occurrences(keys, tokens, index)) if keys else []
@@ -806,7 +812,7 @@ def _get_label_style(label, text, *, for_link=False):
     if stem and any(_get_romanized_name_stem(text[start:end]) for start, end in spans):
         if _get_romanized_title_key(stem) in _ROMANIZED_ADDRESS:
             return "words"
-        if not for_link:
+        if not for_link and (len(_get_name_words(stem)) == 1 or not _has_cased_letter(stem)):
             return "name"
     small = [(start, end) for start, end in spans if text[start].islower()]
     capitals = sum(_is_single_word_attested_by_mid_sentence_capital(text, [span]) for span in spans)
