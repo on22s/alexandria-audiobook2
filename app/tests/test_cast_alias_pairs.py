@@ -7,7 +7,16 @@ import tests.hypothesis_profile  # noqa: F401
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from tests.test_cast_identity_graph import ENGLISH, GUARD, ONE_HART, TALL, build_parts, get_groups, is_one_row
+from tests.test_cast_identity_graph import (
+    ENGLISH,
+    GUARD,
+    ONE_HART,
+    TALL,
+    build_parts,
+    get_groups,
+    is_one_row,
+    write_text,
+)
 
 
 CLARA, HART, TOBY = "CLARA HART", "HART", "TOBY HART"
@@ -107,3 +116,107 @@ class AliasPairTests(unittest.TestCase):
         cast, _, _, report = build_parts([[(one, [other, description])], order, pair[::-1] if reverse else pair], ENGLISH)
         self.assertEqual(["completed"] * 3, [w["status"] for w in report])
         self.assertEqual({frozenset({named, description, *more}), frozenset({CLARA, HART} - {named})}, get_groups(cast))
+
+    def test_lone_description_retracts_when_later_window_disputes_its_anchor(self):
+        """Retract a nameless lone-description link if another character later claims the anchor description."""
+        cast, _, _, report = build_parts(
+            [[(CLARA, [HART, GUARD])], [(GUARD, [TALL])], [("MILES", [GUARD])]],
+            ONE_HART,
+            people=[[CLARA, HART], ["MILES", GUARD, TALL]],
+        )
+        self.assertEqual(["completed"] * 3, [w["status"] for w in report])
+        self.assertEqual({frozenset({CLARA, HART}), frozenset({"MILES", TALL}), frozenset({GUARD})}, get_groups(cast))
+        cast2, _, _, report2 = build_parts(
+            [[(CLARA, [HART, GUARD])], [(GUARD, [TALL])], [(TALL, ["THE COOK"])], [("MILES", [GUARD])]],
+            ONE_HART,
+            people=[[CLARA, HART], ["MILES"]],
+        )
+        self.assertEqual(["completed"] * 4, [w["status"] for w in report2])
+        self.assertIn(frozenset({CLARA, HART}), get_groups(cast2))
+        self.assertIn(frozenset({"MILES"}), get_groups(cast2))
+        self.assertIn(frozenset({TALL, "THE COOK"}), get_groups(cast2))
+
+    def test_shared_surname_lead_with_other_name_still_stays_unclear(self):
+        """A shared surname that leads a row with another name cannot claim a description while a relative exists."""
+        for alias in (CLARA, "MABEL"):
+            with self.subTest(alias=alias):
+                cast, _, _, report = build_parts(
+                    [[(HART, [alias]), (TOBY, [])], [(HART, [GUARD]), (GUARD, [HART])]],
+                    ENGLISH,
+                )
+                self.assertEqual(["completed"] * 2, [w["status"] for w in report])
+                self.assertEqual({frozenset({HART, alias}), frozenset({TOBY}), frozenset({GUARD})}, get_groups(cast))
+        cast, _, _, report = build_parts(
+            [[(HART, [CLARA]), (TOBY, [])], [(HART, [GUARD]), (GUARD, [HART])], [(TOBY, [GUARD])]],
+            ENGLISH,
+            people=[[CLARA], [TOBY]],
+        )
+        self.assertEqual(["completed"] * 3, [w["status"] for w in report])
+        self.assertEqual({frozenset({CLARA, HART}), frozenset({TOBY, GUARD})}, get_groups(cast))
+
+    def test_extra_name_never_splits_established_alias_under_any_owner_lead(self):
+        """Case 3 holds whether CLARA HART or HART leads the row and whether both appear on the guard row."""
+        for owner_lead, guard_aliases in (
+                (CLARA, [HART, "MILES"]),
+                (CLARA, [CLARA, HART, "MILES"]),
+                (HART, [CLARA, HART, "MILES"])):
+            for other in ([], [("MILES", [])]):
+                for reply in itertools.permutations([(owner_lead, [GUARD]), (GUARD, guard_aliases)]):
+                    with self.subTest(owner_lead=owner_lead, guard_aliases=guard_aliases, other=other, reply=reply):
+                        cast, drops, _, report = build_parts([[(CLARA, [HART, GUARD]), *other], reply], ONE_HART)
+                        self.assertEqual(["completed"] * 2, [w["status"] for w in report])
+                        self.assertEqual({frozenset({CLARA, HART}), frozenset({"MILES"}), frozenset({GUARD})}, get_groups(cast))
+                        self.assertFalse(any(alias == HART and name == CLARA for alias, name, _ in drops))
+
+    def test_titled_alias_does_not_block_bare_or_reversed_short_name(self):
+        """A person's own titled alias (such as Miss Hart or Dr. Watson) is not a competing relative."""
+        one_clara = write_text("Clara Hart, Miss Hart, Hart, the guard, the tall man")
+        self.check_reply([(CLARA, ["MISS HART", HART, GUARD])], SPLIT, {CLARA, "MISS HART", HART, GUARD}, text=one_clara)
+        one_watson = write_text("John Watson, Dr. Watson, Watson, the guard")
+        self.check_reply([("JOHN WATSON", ["DR. WATSON"])], [("WATSON", ["JOHN WATSON"])],
+                         {"JOHN WATSON", "DR. WATSON", "WATSON"}, text=one_watson)
+        self.check_reply([(CLARA, [])], [(HART, [CLARA, CLARA])], {CLARA, HART}, text=ONE_HART)
+
+    def test_non_reciprocal_extra_and_prior_extra_guards(self):
+        """Non-reciprocal pairs, existing extra descriptions, and disputed near-names stay conservative."""
+        cast, _, _, report = build_parts([[(CLARA, [HART])], [(CLARA, [TALL]), (GUARD, [CLARA])]], ONE_HART)
+        self.assertEqual(["completed"] * 2, [w["status"] for w in report])
+        self.assertEqual({frozenset({CLARA, HART, TALL}), frozenset({GUARD})}, get_groups(cast))
+        cast, _, _, report = build_parts(
+            [[(CLARA, [HART])], [(HART, [TALL]), (GUARD, [HART])], [("MILES", [GUARD])]],
+            ONE_HART,
+            people=[[CLARA, HART, TALL], ["MILES", GUARD]],
+        )
+        self.assertEqual("refused", report[1]["status"])
+        self.assertEqual({frozenset({CLARA, HART}), frozenset({"MILES", GUARD})}, get_groups(cast))
+        cast, _, _, report = build_parts(
+            [[(CLARA, [HART]), ("MILES", [TALL])], [(CLARA, [GUARD]), (GUARD, [CLARA, TALL])]],
+            ONE_HART,
+        )
+        self.assertEqual({frozenset({CLARA, HART}), frozenset({"MILES"}), frozenset({GUARD})}, get_groups(cast))
+        cast, _, _, report = build_parts(
+            [[(CLARA, []), ("MILES", [])], [(GUARD, [CLARA])], [(GUARD, ["MILES"])], [(HART, [CLARA]), (GUARD, [])]],
+            ONE_HART,
+            people=[[CLARA], ["MILES"]],
+        )
+        self.assertIn(frozenset({CLARA}), get_groups(cast))
+        self.assertIn(frozenset({HART}), get_groups(cast))
+        self.assertIn(frozenset({"MILES"}), get_groups(cast))
+
+    @given(first_reversed=st.booleans(), pair_reversed=st.booleans(),
+           extra=st.sampled_from([TALL, "THE COOK", "THE OLD MAN"]))
+    @example(first_reversed=False, pair_reversed=False, extra=TALL)
+    def test_a_separate_guard_keeps_his_own_description(self, first_reversed, pair_reversed, extra):
+        first = [(CLARA, [GUARD]), (GUARD, [CLARA])]
+        pair = [(CLARA, [GUARD]), (GUARD, [CLARA, extra])]
+        if first_reversed:
+            first.reverse()
+        if pair_reversed:
+            pair.reverse()
+        for earlier, groups in (
+                ([first], [{CLARA}, {GUARD, extra}]),
+                ([[(CLARA, [])], [(GUARD, [])]], [{CLARA, GUARD, extra}])):
+            windows = [*earlier, pair, [(GUARD, [extra])]]
+            cast, _, _, report = build_parts(windows, ONE_HART)
+            self.assertEqual(["completed"] * len(windows), [w["status"] for w in report])
+            self.assertEqual(set(map(frozenset, groups)), get_groups(cast), windows)
