@@ -5,6 +5,7 @@ import re
 from lazy_regex import lazy_compile
 from recall_core import tokens
 from qwen_align import split_sentences
+from aisha_dash_dialogue import get_dash_comma_tails
 from dialogue_spans import (
     BLANK_LINE as _BLANK_LINE,
     HORIZONTAL_SPACE as _HORIZONTAL_SPACE,
@@ -916,6 +917,13 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             line_end = dash_lines[index]
             parts, ambiguous, _, tails, nested = (
                 dash_readings.get(index) or _get_dash_line_reading(text, index + 1, line_end))
+            # A narrator row can join the tag and its action. Only the
+            # continuation can be spoken. Keep both limits for saved rows.
+            comma_tags = {}
+            for tag_start, tail_start, tail_end in get_dash_comma_tails(text, parts, nested):
+                unverified_quote_ranges.append((tag_start, tail_end))
+                reply_ranges.append((tail_start, tail_end, False))
+                comma_tags[tail_start] = tag_start
             if nested is None:
                 tail, end = tails[0]
                 word = _ROW_PLACEMENT_WORDS.search(text, index + 1, end)
@@ -936,8 +944,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                     while nested_idx < nested_count and nested[nested_idx][0] < p_start:
                         nested_idx += 1
                     stop = min(p_end, credit_end)
-                    if role == "NARRATOR" and nested_idx < nested_count and nested[nested_idx][1] <= stop:
-                        dash_credit_ranges.append((p_start, stop))
+                    if nested_idx < nested_count and nested[nested_idx][1] <= stop:
+                        # A deferred action can contain a title even though the speaker map keeps it spoken.
+                        if role == "NARRATOR":
+                            dash_credit_ranges.append((p_start, stop))
+                        elif p_start in comma_tags:
+                            dash_credit_ranges.append((comma_tags[p_start], stop))
             if nested is None or nested:
                 dash_quote_marks.extend(at for at in range(index, line_end) if text[at] in _PAIRED_QUOTE_CHARS)
             # A new tag split must not certify a hard-wrapped speech as
