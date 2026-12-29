@@ -1230,10 +1230,17 @@ class PackageNamespaceDosTests(unittest.TestCase):
         import epub_package
 
         raw = self.make_epub()
-        with patch.object(epub_package, 'read_epub_member_chunk', return_value=b'<package/>') as read:
+
+        def short_opf(source, member, size):
+            if member.filename == 'book.opf':
+                return b'<package/>'
+            return alignment.read_epub_member_chunk(source, member, size)
+
+        with patch.object(epub_package, 'read_epub_member_chunk', side_effect=short_opf) as read:
             self.assert_opf_refused_before_parse(raw, 'package XML exceeds the size limit or changed')
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             size = archive.getinfo('book.opf').file_size
+        self.assertEqual('book.opf', read.call_args.args[1].filename)
         self.assertEqual(size + 1, read.call_args.args[2])
 
     def test_sigil_repair_is_checked_before_the_second_package_parse(self):
@@ -1320,7 +1327,9 @@ class PackageNamespaceDosTests(unittest.TestCase):
         reader = alignment._NavigationReader('unused')
         reader.container = ET.ElementTree(root)
         reader.opf_file = 'a.opf'
-        with patch.object(alignment, 'check_epub_element_namespaces'), \
+        # This live-iterator stand-in has no lxml namespace events.
+        with patch.object(alignment, '_check_opf_tree_attributes'), \
+                patch.object(alignment, 'check_epub_element_namespaces'), \
                 patch.object(alignment, 'check_epub_metadata_names'), \
                 patch.object(alignment.epub.EpubReader, '_load_metadata'):
             reader._load_metadata()

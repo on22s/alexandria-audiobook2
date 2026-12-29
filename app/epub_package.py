@@ -518,22 +518,23 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
     opf_xml = read_member(opf_path)
     repaired_metadata = False
     try:
-        package = parse_epub_xml(opf_xml, opf_path, package=True)
+        try:
+            package = parse_epub_xml(opf_xml, opf_path, package=True)
+        except ET.ParseError:
+            # Preserve the narrow repair used for two verified Sigil-generated
+            # books; unrelated malformed XML must still fail.
+            repaired = repair_sigil_opf_identifier(opf_xml)
+            if repaired == opf_xml:
+                raise
+            # bounded member read (size-capped, review mode).
+            package = parse_epub_xml(repaired, opf_path, package=True)
+            repaired_metadata = True
     except EpubXmlEncodingError as error:
         if str(error) == _MISPLACED_DECLARATION:
             raise ValueError(
                 f'Invalid EPUB: package document: {_MISPLACED_DECLARATION}') from error
         raise ValueError(
             'Invalid EPUB: package document declares an unknown encoding') from error
-    except ET.ParseError:
-        # Preserve the narrow repair used for two verified Sigil-generated
-        # books; unrelated malformed XML must still fail.
-        repaired = repair_sigil_opf_identifier(opf_xml)
-        if repaired == opf_xml:
-            raise
-        # bounded member read (size-capped, review mode).
-        package = parse_epub_xml(repaired, opf_path, package=True)
-        repaired_metadata = True
     if include_details:
         return opf_path, package, {'rootfile_count': len(rootfiles),
                                    'selected_rootfile_index': 0,

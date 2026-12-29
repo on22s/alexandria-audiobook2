@@ -190,7 +190,7 @@ class FuzzEpubPackageRefusalTests(unittest.TestCase):
     """Match each package refusal to the function that raised it (#4347, #4360)."""
 
     @contextlib.contextmanager
-    def _expect_package_refusal(self, message):
+    def _expect_package_refusal(self, message, *, parser_message=None):
         import epub_package
 
         try:
@@ -198,6 +198,11 @@ class FuzzEpubPackageRefusalTests(unittest.TestCase):
         except ValueError as exc:
             self.assertEqual(message, str(exc))
             self.assertTrue(common.is_expected_epub_extract_value_error(exc))
+            if parser_message is not None:
+                self.assertIs(type(exc), ValueError)
+                self.assertIsInstance(exc.__cause__, epub_package.EpubXmlEncodingError)
+                self.assertEqual(parser_message, str(exc.__cause__))
+                self.assertTrue(common.is_expected_epub_extract_value_error(exc.__cause__))
             extra = ValueError(message + " (extra)").with_traceback(exc.__traceback__)
             self.assertFalse(common.is_expected_epub_extract_value_error(extra))
         else:
@@ -212,10 +217,10 @@ class FuzzEpubPackageRefusalTests(unittest.TestCase):
             else:
                 self.fail("parse_epub_xml did not raise the planted error")
 
-    def _assert_package_refusal(self, data, message):
+    def _assert_package_refusal(self, data, message, *, parser_message=None):
         from routers.script import extract_epub_text
 
-        with self._expect_package_refusal(message):
+        with self._expect_package_refusal(message, parser_message=parser_message):
             extract_epub_text("fuzz.epub", archive_bytes=data, include_report=True,
                               include_navigation_only=True)
 
@@ -270,9 +275,8 @@ class FuzzEpubPackageRefusalTests(unittest.TestCase):
         from tests.test_epub_readaloud_uri import make_epub3
 
         book = make_epub3()
-        # After the Sigil repair the second parse bypasses get_epub_package's
-        # wrapper and raises parse_epub_xml's documented EpubXmlEncodingError
-        # refusals directly.
+        # Sigil repair reports the same package error as the primary parse
+        # and keeps the exact typed parser refusal as its cause.
         for label, opf, expected in (
                 ("misplaced",
                  b'<package refines">"#pub-i"><?xml version="1.0"?></package>',
@@ -290,7 +294,10 @@ class FuzzEpubPackageRefusalTests(unittest.TestCase):
                  b' refines">"#pub-i"<?xml ' + b" " * 70000,
                  "XML declaration does not end within the read limit")):
             with self.subTest(case=label):
-                self._assert_package_refusal(_put_member(book, "OEBPS/content.opf", opf), expected)
+                message = ("Invalid EPUB: package document: XML declaration is not at the start of the document"
+                           if label == "misplaced" else "Invalid EPUB: package document declares an unknown encoding")
+                self._assert_package_refusal(_put_member(book, "OEBPS/content.opf", opf), message,
+                                             parser_message=expected)
 
         # Typed EpubXmlEncodingError refusals still reject unknown messages,
         # empty codec names, and extra suffixes on exact messages.
