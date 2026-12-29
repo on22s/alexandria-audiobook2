@@ -3,6 +3,7 @@
 import unittest
 from unittest.mock import patch
 
+import lara_auto_quote_rows as auto_rows
 import lara_single_turns as turns
 import roxy_system_quotes as quotes
 from routers import script
@@ -36,8 +37,9 @@ class AdmittedSpeechRecoveryTests(unittest.TestCase):
         self.addCleanup(harness.close)
         harness.config["llm"].update(context_length=4096, max_output_tokens=2400)
         script.atomic_json_write(harness.config, harness.root / "config.json")
-        # Before #4250 the mark of `‘em` left the end of the later speeches in doubt.
+        # Before #4250 and #4446 the mark of `‘em` left the end of the later speeches in doubt.
         with (patch.object(quotes, "get_copy_apostrophes", return_value=[]),
+              patch.object(auto_rows, "get_copy_apostrophes", return_value=[]),
               patch.object(turns, "_get_marks_without_elisions", side_effect=lambda marks, _stops: marks)):
             _, checkpoint, cancelled = harness.run_and_cancel(_exact_regions, cancel_after_chunks=1)
         self.assertEqual((True, ["quote_presegmented"]), (cancelled, checkpoint["resolutions"]))
