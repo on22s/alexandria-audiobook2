@@ -432,10 +432,19 @@ def _check_opf_tree_attributes(root, path):
     """Enforce the OPF attribute limits on the parsed lxml tree after recovery."""
     if root is None:
         return
+    from lxml import etree
+
     total = 0
-    # Select elements without constructing expanded names or copying values.
-    for element in root.iter('*'):
-        count = len(element.attrib)
+    declarations = 0
+    # Recovery can resume inside markup that the lexical scan skipped. Count
+    # declarations at their own start tag, without copying inherited nsmap
+    # entries for every descendant or constructing expanded attribute names.
+    for event, element in etree.iterwalk(root, events=('start-ns', 'start')):
+        if event == 'start-ns':
+            declarations += 1
+            continue
+        count = declarations + len(element.attrib)
+        declarations = 0
         total += count
         _check_opf_attribute_budget(count, total, path)
 
@@ -473,12 +482,23 @@ def _check_opf_names(raw, path):
     _count_opf_markup_attributes(text, count_attributes)
 
 
-def _read_epub_opf(archive, path):
+def _read_epub_package_xml(archive, path):
     package = _get_epub_package_reader()
-    raw = package._read_bounded_zip_member(
+    return package._read_bounded_zip_member(
         archive, path, package.MAX_PACKAGE_XML_BYTES,
         size_error='EPUB package XML exceeds the size limit',
         changed_error='EPUB package XML exceeds the size limit or changed')
+
+
+def _read_epub_container(archive):
+    path = 'META-INF/container.xml'
+    raw = _read_epub_package_xml(archive, path)
+    check_epub_package_namespaces(raw, path)
+    return raw
+
+
+def _read_epub_opf(archive, path):
+    raw = _read_epub_package_xml(archive, path)
     _check_opf_names(raw, path)
     return raw
 
@@ -491,6 +511,7 @@ if EPUB_AVAILABLE:
     class _NavigationReader(epub.EpubReader):
         recovered_ordered_list = False
         allow_missing_toc = False
+        validate_recovered_naming = False
 
         def read_file(self, name):
             # Use the actual ZIP path, including for EbookLib's manifest reads.
@@ -503,10 +524,9 @@ if EPUB_AVAILABLE:
                 resolved, _ = self.resolver.resolve(path)
                 if resolved is not None:
                     path = resolved
-            raw = super().read_file(path)
-            if name == 'META-INF/container.xml':
-                check_epub_package_namespaces(raw, path)
-            return raw
+            if path == 'META-INF/container.xml':
+                return _read_epub_container(self.zf)
+            return super().read_file(path)
 
         def _load_container(self):
             # EbookLib searches this document without a check for a root.
@@ -602,6 +622,23 @@ if EPUB_AVAILABLE:
                           ('#' + fragment if fragment else ''), label)
                 for path, fragment, label in entries]
 
+        def _check_naming_page_list(self, page):
+            # Preserve the spine check for missing or nested lists (#2556).
+            # A typed nav takes priority over the legacy attribute match.
+            legacy = None
+            for nav in page.iter('{*}nav'):
+                if 'page-list' in split_xml_tokens(nav.get('{http://www.idpf.org/2007/ops}type')):
+                    break
+                if legacy is None and 'page-list' in nav.attrib.values():
+                    legacy = nav
+            else:
+                if legacy is None:
+                    return
+                nav = legacy
+            listing = nav.find('{*}ol')
+            if listing is None or listing.find('{*}li/{*}ol') is not None:
+                self.recovered_ordered_list = True
+
         def _parse_nav(self, data, base_path, navtype="toc"):
             # The text loader only needs the spine. Keep pages for callers
             # that request a book, including the diagnostic readers (#4458).
@@ -616,10 +653,15 @@ if EPUB_AVAILABLE:
                 # name of every element in a page list several times (#4430).
                 page = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True))
             except XMLSyntaxError:
-                pass  # EbookLib reads this page as HTML, which has no namespaces.
+                if self.validate_recovered_naming:
+                    self.recovered_ordered_list = True
+                    return
             else:
                 if has_long_epub_element_name(page):
                     self.book.pages = []
+                    return
+                if self.validate_recovered_naming:
+                    self._check_naming_page_list(page)
                     return
             try:
                 super()._parse_nav(data, base_path, navtype=navtype)
@@ -670,6 +712,7 @@ if EPUB_AVAILABLE:
 def _load_tolerant_epub(path: str | BinaryIO, options=None, *, validate_recovered_naming=False):
     """Read ``path`` through :class:`_TolerantEpubReader` and return its book."""
     reader = _TolerantEpubReader(path, options=options)
+    reader.validate_recovered_naming = validate_recovered_naming
     book = reader.load()
     reader.process()
     if validate_recovered_naming and reader.recovered_ordered_list:
@@ -679,7 +722,11 @@ def _load_tolerant_epub(path: str | BinaryIO, options=None, *, validate_recovere
 
 def read_epub_book(path: str, options=None, *, recover_manifest_properties=False,
                    validate_recovered_naming=False):
-    """Recover malformed navigation while leaving reader callback failures visible."""
+    """Recover malformed navigation while leaving reader callback failures visible.
+
+    Metadata naming checks the shape of the page list for spine validation
+    but skips EbookLib's recursive construction of unused page links (#4509).
+    """
     if validate_recovered_naming:
         # Reuse the descriptor across EbookLib and package/spine validation.
         # A concurrent rename can replace the path as soon as EbookLib closes its ZIP.
@@ -690,6 +737,7 @@ def read_epub_book(path: str, options=None, *, recover_manifest_properties=False
 
 def _read_epub_book(path, options, recover_manifest_properties, validate_recovered_naming):
     reader = _NavigationReader(path, options=options)
+    reader.validate_recovered_naming = validate_recovered_naming
     try:
         book = reader.load()
     except _MissingToc:
@@ -757,8 +805,7 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
     """Check ids in the same recovered OPF that EbookLib will load."""
     try:
         with zipfile.ZipFile(path) as archive:
-            raw = archive.read('META-INF/container.xml')
-            check_epub_package_namespaces(raw, 'META-INF/container.xml')
+            raw = _read_epub_container(archive)
             container = parse_string(raw)
             if container.getroot() is None:
                 return

@@ -9570,6 +9570,17 @@
     , "tests.test_epub_readaloud_uri.UriNegativeTests.test_validator_rejects_raw_space_and_bad_escape_in_output"
     , "tests.test_epub_readaloud_uri.UriNegativeTests.test_validator_rejects_wrong_targets"
   ]
+  , "test_epub_recovered_package": [
+    "tests.test_epub_recovered_package.RecoveredPackageTests.test_container_limit_precedes_both_readers_and_accepts_exact_size"
+    , "tests.test_epub_recovered_package.RecoveredPackageTests.test_directory_rootfile_is_classified_only_at_the_package_path_check"
+    , "tests.test_epub_recovered_package.RecoveredPackageTests.test_metadata_naming_skips_page_list_construction_with_and_without_a_toc"
+    , "tests.test_epub_recovered_package.RecoveredPackageTests.test_namespace_counts_include_redeclarations_but_not_inherited_bindings"
+    , "tests.test_epub_recovered_package.RecoveredPackageTests.test_recovered_namespace_declarations_share_the_per_element_budget"
+    , "tests.test_epub_recovered_package.RecoveredPackageTests.test_short_container_read_stays_a_size_refusal"
+    , "tests.test_epub_recovered_package.RecoveredPackageTests.test_sigil_repair_reports_the_same_package_error_as_the_initial_parse"
+    , "tests.test_epub_recovered_package.RecoveredPackageTests.test_silent_characters_do_not_change_emphasis_or_display_offsets"
+    , "tests.test_epub_recovered_package.RecoveredPackageTests.test_utf16_recovery_keeps_the_correct_start_tag_offsets"
+  ]
   , "test_epub_retention": [
     "tests.test_epub_retention.EpubRetentionTests.test_collision_steps_to_numbered_name"
     , "tests.test_epub_retention.EpubRetentionTests.test_exact_bytes_quota_and_single_publish"

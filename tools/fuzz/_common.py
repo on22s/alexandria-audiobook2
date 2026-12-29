@@ -538,7 +538,7 @@ def _is_expected_package_refusal(function, exc):
         return (isinstance(exc, epub_package.EpubAmbiguousResourceError)
                 and message.startswith("Ambiguous EPUB resource"))
     if function == "parse_epub_xml":
-        # The second parse after the Sigil repair bypasses get_epub_package's wrapper.
+        # A package refusal keeps the original parser exception as its cause.
         if isinstance(exc, epub_package.EpubXmlEncodingError):
             return (
                 message in _XML_ENCODING_ERRORS
@@ -587,6 +587,9 @@ def is_expected_load_epub_value_error(exc: BaseException) -> bool:
     if not isinstance(exc, ValueError):
         return False
     message = str(exc)
+    prefix = 'Unsafe EPUB package member: '
+    if message.startswith(prefix) and message != prefix:
+        return _is_epub_refusal_site(exc, {_ALIGNMENT: {'_get_epub_package_path'}})
     if message in ('EPUB package XML exceeds the size limit',
                    'EPUB package XML exceeds the size limit or changed'):
         return _is_epub_refusal_site(exc, {_PACKAGE: {'_read_bounded_zip_member'}})

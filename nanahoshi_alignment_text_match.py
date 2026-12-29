@@ -129,7 +129,8 @@ def get_source_word_lists(text: str) -> tuple:
         from app.silent_word_characters import SILENT_WORD_CHARACTERS, remove_silent_word_characters
     display, matching = [], []
     for token in split_compounds(text):
-        words = to_words(remove_silent_word_characters(token))
+        cleaned = remove_silent_word_characters(token)
+        words = to_words(cleaned)
         if not words:
             continue
         if len(words) == 1:
@@ -137,10 +138,10 @@ def get_source_word_lists(text: str) -> tuple:
         else:
             # Removing emphasis can join letters across '*' boundaries. Keep
             # original offsets while finding the same lexical runs normalize uses.
-            markers = {position for match in _EMPHASIS.finditer(token)
+            markers = {position for match in _EMPHASIS.finditer(cleaned)
                        for position in (match.start(), match.end() - 1)}
-            offsets = [i for i, char in enumerate(token)
-                       if i not in markers and char not in SILENT_WORD_CHARACTERS]
+            kept = (i for i, char in enumerate(token) if char not in SILENT_WORD_CHARACTERS)
+            offsets = [raw for i, raw in enumerate(kept) if i not in markers]
             plain = ''.join(token[i] for i in offsets).translate(_SMART_QUOTES)
             spans = list(re.finditer(r"[\w']+|&", plain))
             if len(spans) != len(words):
