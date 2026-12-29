@@ -1,5 +1,6 @@
 """Changing only the separator can invalidate a quote continuation."""
 
+import re
 import unittest
 from dataclasses import replace
 from unittest.mock import patch
@@ -14,7 +15,7 @@ from generate_script import split_into_chunk_records
 from llm_request_budget import get_prompt_token_estimate
 from lmstudio_settings import TokenBudgetError
 from tests import hypothesis_profile  # noqa: F401
-from tests.test_admitted_speech_cuts import AUTO, LEFT, LEXICAL, get_chunks, get_prompt_sizes
+from tests.test_admitted_speech_cuts import AUTO, LEFT, LEXICAL, TIGHT, get_chunks, get_prompt_sizes
 from three_pass_generate import get_step1_quote_resolutions
 
 OWN_STYLES = ("‘’", "””", "''", "»»", "‚‘", "›‹")
@@ -40,6 +41,15 @@ def get_book(paragraphs, style):
     return "\n\n".join(texts).replace("<", style[0]).replace(">", style[1])
 
 
+def is_speech_running_on(chunks, at, style):
+    """-> can a speech that the chunks before `at` leave open run into that chunk (#4580)? In these books a letter follows each opener."""
+    marks = re.compile(rf"(?P<opener>[{style}]\w)|[{style}]")
+    before = list(marks.finditer("\n\n".join(chunks[:at])))
+    first = marks.search(chunks[at])
+    is_new = first is not None and first["opener"] and not chunks[at][:first.start()].endswith("\n\n")
+    return bool(before and before[-1]["opener"] and not is_new)
+
+
 def get_fresh_size(chunks, index, start, params, is_last):
     """-> the largest request of the chunks from `index` on when each chunk is read again, or 0 without a request.
 
@@ -49,13 +59,24 @@ def get_fresh_size(chunks, index, start, params, is_last):
     analyses = list(pq.iter_chunk_quote_analyses(chunks, earlier_reading=True, allow_open_end=not is_last))
     for at in range(index, len(chunks)):
         analysis = analyses[at]
-        if params.quotation_style and any(map(quotes._LOOSE_MARK.search, chunks[start:at])):
+        runs_on = params.quotation_style and is_speech_running_on(chunks, at, params.quotation_style)
+        if runs_on or params.quotation_style and any(map(quotes._LOOSE_MARK.search, chunks[start:at])):
             analysis = {**analysis, "previous_quote_tail": chunks[at - 1][-240:], "unmarked_start": True}
-        if tp.quote_regions_decision("auto", chunks[at], analysis, auto_quote_roles=True)[0] is None:
-            system, _ = tp.get_segment_request_prompts(params, chunk=chunks[at], quote_analysis=analysis)
-            user = tp.get_segment_user_prompt(chunks[at], analysis)
-            largest = max(largest, get_prompt_token_estimate([{"content": system}, {"content": user}]))
+        if runs_on or tp.quote_regions_decision("auto", chunks[at], analysis, auto_quote_roles=True)[0] is None:
+            largest = max(largest, get_request_size(chunks[at], analysis, params))
     return largest
+
+
+def get_request_size(chunk, analysis, params):
+    system, _ = tp.get_segment_request_prompts(params, chunk=chunk, quote_analysis=analysis)
+    return get_prompt_token_estimate([{"content": system}, {"content": tp.get_segment_user_prompt(chunk, analysis)}])
+
+
+def get_carried_sizes(chunks, params):
+    """-> the sizes of the requests that the run sends with the ending of the chunk before."""
+    return [get_request_size(chunk, analysis, params) for chunk, analysis in zip(chunks, pq.iter_chunk_quote_analyses(
+        chunks, auto_quote_roles=True, style=params.quotation_style), strict=True) if analysis.get("previous_quote_tail")
+        and tp.quote_regions_decision("auto", chunk, analysis, auto_quote_roles=True)[0] is None]
 
 
 class SpeechCutProperties(unittest.TestCase):
@@ -96,6 +117,13 @@ class SpeechCutProperties(unittest.TestCase):
     @example(style="»»", context=None, paragraphs=[[("closed", False), ("plain", True), ("plain", False)],
                                                   [("plain", False), ("plain", True), ("plain", False)]])
     @example(style="“”", context=None, paragraphs=[[("closed", False), ("plain", True), ("plain", False)]])
+    # A speech stays open behind its paragraph. In the last book the next paragraph closes it.
+    @example(style="‘’", context=None, paragraphs=[[("opening", False), ("plain", False), ("plain", False)],
+                                                  [("plain", False), ("plain", True), ("plain", False)]])
+    @example(style="»»", context=32768, paragraphs=[[("plain", False), ("plain", False), ("opening", False)],
+                                                   [("plain", False), ("plain", True), ("plain", False)]])
+    @example(style="''", context=None, paragraphs=[[("plain", False), ("opening", False), ("plain", False)],
+                                                  [("closing", False), ("plain", True), ("plain", False)]])
     def test_a_move_and_the_cuts_do_not_depend_on_what_was_read_before(self, style, context, paragraphs):
         """A move gets the answer of a fresh reading, and a change in the reader of the book's marks moves no cut (#3195)."""
         book = get_book(paragraphs, style)
@@ -129,3 +157,36 @@ class SpeechCutProperties(unittest.TestCase):
                 chunks = plan()
             with patch.object(quotes, "_get_chunk_marks", return_value=None):
                 self.assertEqual(chunks, plan())
+
+    @given(style=st.sampled_from(OWN_STYLES), spare=st.integers(-420, 3), length=st.integers(26, 34),
+           leads=st.lists(st.sampled_from(["", "<Keep left,> said Idris. ", "<Keep left, said Idris. "]), max_size=1))
+    @example(style="‘’", spare=0, length=30, leads=[""])
+    @example(style="‘’", spare=-1, length=30, leads=[""])
+    @example(style="””", spare=-400, length=30, leads=[""])
+    @example(style="''", spare=-1, length=30, leads=[])
+    def test_a_carried_ending_is_over_the_limit_only_where_no_layout_has_the_room(self, style, spare, length, leads):
+        """The first long paragraph has no closer. A book without room keeps the cuts from before #4580, as a saved run does."""
+        walk = "We walked on along the old road by the river. "
+        book = "\n\n".join([*(f"<Short turn {n},> said Alice." for n in range(6)),
+                            *((lead + walk * length).strip() for lead in ("<Keep left, said Idris. ", "", *leads))])
+        book = book.replace("<", style[0]).replace(">", style[1])
+        params = replace(TIGHT, quotation_style=style)
+
+        def plan(limit=None, count=True):
+            try:
+                return [record["text"] for record in tp.get_segment_chunk_records(
+                    book, 1700, replace(params, max_input_tokens=limit), relocate_source_cuts=True,
+                    count_unspaced_scripts=count, context_windows=[10000])]
+            except TokenBudgetError:
+                return None
+
+        limit = max(get_carried_sizes(plan(), params)) + spare
+        before = plan(limit, count=False)
+        with patch.object(planner, "_get_segment_layout", wraps=planner._get_segment_layout) as layout:
+            chunks = plan(limit)
+        if layout.call_count == 1:
+            self.assertLessEqual(max(get_carried_sizes(chunks, params), default=0), limit)
+        else:
+            self.assertEqual(before, chunks)
+        with patch.object(quotes, "_get_chunk_marks", return_value=None):
+            self.assertEqual((chunks, before), (plan(limit), plan(limit, count=False)))

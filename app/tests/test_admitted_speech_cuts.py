@@ -22,6 +22,9 @@ BOOK = LEFT + " Green. " + "go " * 175 + "home."
 AUTO = LLMGenParams(segmentation="auto")
 LEXICAL = LLMGenParams(segmentation="lexical", max_input_tokens=186,
                        segment_system_prompt="Segment the source.", segment_user_prompt_template="{chunk}")
+# The long prompt keeps a limit above the size of a Step 2 request. A wide window leaves no room for a rescue.
+TIGHT = replace(AUTO, segment_system_prompt="Segment the source. " * 1000, segment_user_prompt_template="{chunk}",
+                instruct_system_prompt="Instruct.", instruct_user_prompt_template="{batch}", context_length=32768)
 OLD_AUTO = "context_binary_tail_parse_agreement_quote_roles_bounded_splits"
 OLD_NATIVE = "context_parse_agreement_quote_roles_original_cuts"
 OLD_RANK = "context_binary_tail_event_phrase_rank_bounded_splits"
@@ -40,6 +43,13 @@ def get_prompt_sizes(chunks, params, roles=False):
             user = tp.get_segment_user_prompt(template.format(chunk=chunk), analysis)
             sizes.append(get_prompt_token_estimate([{"content": system}, {"content": user}]))
     return sizes
+
+
+def get_open_speech_book(style, paragraph="We walked on along the old road by the river. "):
+    """-> a book in which one speech has no closer. The reader of its marks carries that speech through the long paragraphs."""
+    opener, closer = style
+    return "\n\n".join([*(f"{opener}Short turn {n},{closer} said Alice." for n in range(6)),
+                        f"{opener}Keep to the left, said Idris.", *[(paragraph * 30).strip()] * 2, (paragraph * 50).strip()])
 
 
 def get_own_marks_book(style):
@@ -484,3 +494,149 @@ class RelocationBudgetTests(unittest.TestCase):
                     tight = replace(params, max_input_tokens=bound, context_length=context)
                     chunks = get_chunks(book, len(left), tight)
                     self.assertLessEqual(max(get_prompt_sizes(chunks, tight, True)), bound)
+
+
+class OpenSpeechBudgetTests(unittest.TestCase):
+    """A speech can stay open behind its paragraph. Each later chunk then gets the ending of the one before (#4580)."""
+
+    STYLES = ("‘’", "””", "''", "»»", "‚‘", "›‹")
+
+    def get_layout(self, book, style, limit=None, count=True, size=1500):
+        """-> the chunks of the book, or None when the planner refuses it."""
+        params = replace(TIGHT, quotation_style=style, max_input_tokens=limit)
+        try:
+            return [record["text"] for record in tp.get_segment_chunk_records(
+                book, size, params, relocate_source_cuts=True, count_unspaced_scripts=count, context_windows=[10000])]
+        except TokenBudgetError:
+            return None
+
+    def get_largest(self, chunks, style):
+        return max(get_prompt_sizes(chunks, replace(TIGHT, quotation_style=style), True))
+
+    def test_every_chunk_behind_an_open_speech_leaves_room_for_the_ending(self):
+        for style in self.STYLES:
+            book = get_open_speech_book(style)
+            self.assertEqual(style, get_book_style(book))
+            whole = self.get_layout(book, style)
+            # Three chunks start a paragraph, and the last one is in the middle of one. The run sends an ending with each.
+            self.assertEqual([1379, 1379, 1471, 827], list(map(len, whole[1:])))
+            read = list(pq.iter_chunk_quote_analyses(whole, auto_quote_roles=True, style=style))
+            self.assertEqual([min(240, len(chunk)) for chunk in whole[:-1]],
+                             [len(analysis.get("previous_quote_tail") or "") for analysis in read[1:]])
+            required = self.get_largest(whole, style)
+            for spare in (0, -1, -140, -300):
+                with self.subTest(style=style, spare=spare):
+                    chunks = self.get_layout(book, style, required + spare)
+                    self.assertEqual(spare == 0, chunks == whole)
+                    self.assertLessEqual(self.get_largest(chunks, style), required + spare)
+
+    def test_the_run_asks_about_a_chunk_that_a_speech_runs_into_whatever_its_own_marks_say(self):
+        # The fixed reading knows the marks of this conversation, so it plans no request for the chunk behind the speech.
+        book = get_open_speech_book("''", '"We walked on," she said, "along the road." ')
+        whole = self.get_layout(book, "''")
+        fixed = list(pq.iter_chunk_quote_analyses(whole, auto_quote_roles=True, mixed_siblings=True, earlier_reading=True))
+        self.assertEqual("quote_presegmented", tp.quote_regions_decision("auto", whole[1], fixed[1], auto_quote_roles=True)[1])
+        required = self.get_largest(whole, "''")
+        for spare in (0, -1, -140):
+            with self.subTest(spare=spare):
+                self.assertLessEqual(self.get_largest(self.get_layout(book, "''", required + spare), "''"), required + spare)
+
+    def test_a_move_behind_an_open_speech_leaves_room_for_the_ending(self):
+        intro = "\n\n".join(f"‘Short turn {n},’ said Alice." for n in range(6))
+        left = "Keep walking. " + "The clerks set the papers aside. " * 13 + "Nora hurried past the Rev."
+        params = replace(AUTO, segment_system_prompt="Segment the source.", segment_user_prompt_template="{chunk}",
+                         quotation_style="‘’")
+        # The larger request is the one behind the cut, and then the one before it, which starts the paragraph.
+        for closer, words in (("", 130), ("", 100), ("’", 130), ("’", 100)):
+            book = f"{intro}\n\n‘Keep to the left,{closer} said Idris.\n\n{left} Green. " + "go " * words + "home."
+            moved = [r["text"] for r in split_into_chunk_records(book, len(left), relocate_source_cuts=True)]
+            self.assertTrue(moved[-1].startswith("Nora hurried past the Rev. Green."))
+            last = list(pq.iter_chunk_quote_analyses(moved, auto_quote_roles=True, style="‘’"))[-1]
+            self.assertEqual(None if closer else moved[-2][-240:], last.get("previous_quote_tail"))
+            required = max(get_prompt_sizes(moved, params, True)[-2:])
+            for spare in (0, -1):
+                with self.subTest(closer=closer, words=words, spare=spare):
+                    chunks = get_chunks(book, len(left), replace(params, max_input_tokens=required + spare))
+                    self.assertEqual(spare == 0, chunks == moved)
+
+    def test_another_target_size_does_not_keep_the_open_speech_of_the_last_one(self):
+        fall, clerks = "The paper fell. ", "The clerks set the papers aside. "
+        # 1,200 characters are too many for one request. At 600 the planner moves a cut in the last paragraph, inside a speech.
+        # At 1,000 it moves one in the first paragraph, before any speech.
+        plain = "We walked on. " + clerks * 29 + "Nora hurried past the Rev. Green. " + fall * 38
+        spoken = ("‘" + fall * 35 + "The door was locked. It rained. He left. " + clerks * 17
+                  + "Nora hurried past the Rev. Green. " + fall * 5 + "We went home.’")
+        book = plain.strip() + "\n\n" + spoken
+        moved = [record["text"] for record in split_into_chunk_records(book, 1000, relocate_source_cuts=True)]
+        self.assertEqual([970, 641, 997, 293], list(map(len, moved)))
+        self.assertEqual(moved, self.get_layout(book, "‘’", self.get_largest(moved, "‘’") + 12, size=1200))
+
+    def test_a_book_with_no_room_for_the_ending_keeps_the_cuts_that_it_had(self):
+        for style in ("‘’", "””"):
+            book = get_open_speech_book(style)
+            required = self.get_largest(self.get_layout(book, style), style)
+            # No target leaves room for an ending here. The run splits a request that is too long.
+            before = self.get_layout(book, style, required - 400, count=False)
+            self.assertIsNotNone(before)
+            self.assertGreater(self.get_largest(before, style), required - 400)
+            self.assertEqual(before, self.get_layout(book, style, required - 400))
+            self.assertIsNone(self.get_layout(book, style, required - 600))
+
+    def test_only_a_layout_that_counts_open_speeches_is_planned_again(self):
+        for style, count, plans in (("‘’", True, 2), ("‘’", planner.OPEN_SPEECH_OUTPUT_ESTIMATE, 2), ("‘’", False, 1), ("“”", True, 1)):
+            with self.subTest(style=style, count=count), \
+                    patch.object(planner, "_get_segment_layout", side_effect=TokenBudgetError("no room")) as layout:
+                self.assertIsNone(self.get_layout(get_open_speech_book(style), style if style == "‘’" else "", 100, count))
+                self.assertEqual(plans, layout.call_count)
+
+    def test_a_saved_run_keeps_the_cuts_and_the_fields_that_it_has(self):
+        book = get_open_speech_book("‘’")
+        required = self.get_largest(self.get_layout(book, "‘’"), "‘’")
+        params = replace(TIGHT, quotation_style="‘’", max_input_tokens=required - 1)
+
+        def admit(count, plan=True):
+            return canonical_spec(prepared_text=book, model_name="fixture", chunk_size=1500, params=params, options={},
+                                  relocate_source_cuts=plan, count_unspaced_scripts=count,
+                                  context_rescue={"context_rescue_windows": [10000]})["spec"]
+
+        fresh, before = admit(True), admit(False)
+        self.assertEqual("unspaced_open_speech_v1", fresh.get("segment_output_estimate"))
+        self.assertNotIn("segment_output_estimate", before)  # What a run saved before #4580 has.
+        self.assertNotEqual(before["chunk_digests"], fresh["chunk_digests"])
+        for name, spec in (("fresh", fresh), ("before", before)):
+            # A later build can read the marks of the book in another way, and even find another style.
+            with self.subTest(run=name), patch.object(quotes, "_get_chunk_marks", return_value=None), \
+                    patch.object(planner, "get_book_style", return_value=""):
+                self.assertEqual(spec, admit(tp.get_layout_output_estimate(spec), tp.get_source_cut_plan(spec)))
+
+    def test_only_a_book_in_its_own_marks_records_that_its_cuts_count_open_speeches(self):
+        book, chinese = get_open_speech_book("‘’"), "\n\n他说：‘你好。’"
+        key, counted, open_speech = tp.OUTPUT_ESTIMATE_KEY, tp.UNSPACED_OUTPUT_ESTIMATE, planner.OPEN_SPEECH_OUTPUT_ESTIMATE
+        for count, text, fields in ((True, book, {key: open_speech}), (False, book, {}), (True, book + chinese, {key: counted}),
+                                    (True, get_open_speech_book("“”"), {}), (open_speech, "Plain text.", {key: open_speech})):
+            with self.subTest(count=count, text=text[-12:]):
+                self.assertEqual(fields, tp.get_output_estimate_fields(count, text))
+        self.assertEqual(open_speech, tp.get_layout_output_estimate({key: open_speech}))
+
+    def test_what_leaves_a_speech_open(self):
+        # Each case is (style, is one open before?, chunk, does it run on into the chunk?, is one open behind the chunk?).
+        for case in (
+                ("‘’", False, "‘Keep left, said Idris.", False, True), ("‘’", False, "‘Keep left,’ said Idris.", False, False),
+                ("‘’", True, "It rained.", True, True), ("‘’", False, "It rained.", False, False),
+                ("‘’", True, "It rained.\n\nWe went home.", True, True), ("‘’", True, "Then go home.’ It rained.", True, False),
+                ("‘’", True, "‘Then go,’ said Nora.", False, False), ("‘’", True, "It rained. ‘Then go,’ said Nora.", False, False),
+                ("‘’", True, "It rained.\n\n‘Then go,’ said Nora.", True, False),
+                ("‘’", True, "It rained.\n\nNora said, ‘Then go.", False, True),
+                ("‘’", True, "Go.’\n\nNora said, ‘Then go.", True, True),
+                ("‘’", True, "I don’t know. It’s late.", True, True), ("‘’", False, "The boys’ coats hung there.", False, False),
+                ("‘’", False, "他说‘你好", False, True), ("‘’", True, "你好’他说", True, False), ("‘’", False, "Tom‘s dog", False, False),
+                ("''", False, "'Keep left, said Idris.", False, True), ("''", True, "I don't know.", True, True),
+                ("''", True, "Go home.' It rained.", True, False), ("''", False, "\"'Keep left\", he read.", False, True),
+                ("''", True, "Go home.'—It rained.", True, False),
+                ("””", False, "”Keep left, said Idris.", False, True), ("””", True, "Go home.” It rained.", True, False),
+                ("»»", False, "– »Keep left, said Idris.", False, True), ("»»", True, "Go home.» It rained.", True, False),
+                ("‚‘", False, "‚Keep left, said Idris.", False, True), ("‚‘", True, "Go home.‘ It rained.", True, False),
+                ("›‹", False, "›Keep left, said Idris.", False, True), ("›‹", True, "Go home.‹ It rained.", True, False)):
+            style, was_open, chunk, runs_on, is_open = case
+            with self.subTest(style=style, was_open=was_open, chunk=chunk):
+                self.assertEqual((runs_on, is_open), planner.get_open_speech(chunk, planner.get_open_speech_marks(style), was_open))

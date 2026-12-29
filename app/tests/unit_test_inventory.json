@@ -313,6 +313,15 @@
     , "tests.test_admitted_speech_cuts.AdmittedSpeechTests.test_only_the_proven_run_in_a_book_inherits_speech"
     , "tests.test_admitted_speech_cuts.AdmittedSpeechTests.test_proof_requires_both_flags_and_exact_source_offsets"
     , "tests.test_admitted_speech_cuts.AdmittedSpeechTests.test_proven_speech_keeps_every_word_and_makes_no_requests"
+    , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_a_book_with_no_room_for_the_ending_keeps_the_cuts_that_it_had"
+    , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_a_move_behind_an_open_speech_leaves_room_for_the_ending"
+    , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_a_saved_run_keeps_the_cuts_and_the_fields_that_it_has"
+    , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_another_target_size_does_not_keep_the_open_speech_of_the_last_one"
+    , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_every_chunk_behind_an_open_speech_leaves_room_for_the_ending"
+    , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_only_a_book_in_its_own_marks_records_that_its_cuts_count_open_speeches"
+    , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_only_a_layout_that_counts_open_speeches_is_planned_again"
+    , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_the_run_asks_about_a_chunk_that_a_speech_runs_into_whatever_its_own_marks_say"
+    , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_what_leaves_a_speech_open"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_a_closed_turn_does_not_charge_the_next_move_for_an_ending"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_a_later_reading_of_the_books_own_marks_does_not_move_its_cuts"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_a_mark_before_the_proposed_pieces_counts_across_an_unmarked_chunk"
@@ -20657,7 +20666,8 @@
     , "tests.test_property_4446_4447_4469_quotes.EnglishQuoteTests.test_ordinary_narration_still_passes_in_both_formats"
   ]
   , "test_property_admitted_speech_cuts": [
-    "tests.test_property_admitted_speech_cuts.SpeechCutProperties.test_a_move_and_the_cuts_do_not_depend_on_what_was_read_before"
+    "tests.test_property_admitted_speech_cuts.SpeechCutProperties.test_a_carried_ending_is_over_the_limit_only_where_no_layout_has_the_room"
+    , "tests.test_property_admitted_speech_cuts.SpeechCutProperties.test_a_move_and_the_cuts_do_not_depend_on_what_was_read_before"
     , "tests.test_property_admitted_speech_cuts.SpeechCutProperties.test_only_one_physical_line_carries_speech"
     , "tests.test_property_admitted_speech_cuts.SpeechCutProperties.test_relocation_stops_exactly_at_the_full_request_limit"
   ]
