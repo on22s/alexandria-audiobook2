@@ -163,9 +163,9 @@ def _refuse_design_unavailable(reason):
                    key="error.voice.delivery_clip_design_incomplete")
 
 
-def _get_delivery_design(speaker, clip, request):
+def _get_delivery_design(speaker, clip, request, *, for_update=False):
     """Validation shared by preview and freeze: no GPU, and no lock kept."""
-    from routers.voice_design import DESIGNED_VOICES_MANIFEST, MAX_DESIGN_SEED
+    from routers.voice_design import DESIGNED_VOICES_MANIFEST, MAX_DESIGN_SEED, _load_voice_manifest_for_update
     root = os.path.dirname(VOICE_CONFIG_PATH)
     with translate_voice_storage_errors(book=True), ensure_book_state(root):
         _require_book_token(root, request.book_token)
@@ -175,7 +175,8 @@ def _get_delivery_design(speaker, clip, request):
         _, entry = get_voice_card_entry(read_voice_config(VOICE_CONFIG_PATH), speaker, same_person_only=True)
     target, voice = _get_delivery_clip_target(speaker, entry if isinstance(entry, dict) else {},
                                               request.version_id)
-    row = get_designed_row(voice, _load_manifest(DESIGNED_VOICES_MANIFEST), get_clone_reference_path)
+    load_manifest = _load_voice_manifest_for_update if for_update else _load_manifest
+    row = get_designed_row(voice, load_manifest(DESIGNED_VOICES_MANIFEST), get_clone_reference_path)
     available, reason = get_design_availability(voice, row, max_seed=MAX_DESIGN_SEED)
     if not available:
         _refuse_design_unavailable(reason)
@@ -284,11 +285,11 @@ def _save_delivery_clip_catalogue(row, clip, staging, design, receipt):
     Both happen under the manifest lock, so a freeze that fails can tell
     whether another one catalogued the same file, and keeps it if so.
     """
-    from routers.voice_design import DESIGNED_VOICES_DIR, DESIGNED_VOICES_MANIFEST
+    from routers.voice_design import DESIGNED_VOICES_DIR, DESIGNED_VOICES_MANIFEST, _load_voice_manifest_for_update
     from delivery_clips import get_voice_asset_sha256
     name = get_delivery_clip_filename(row["id"], clip, receipt["sha256"])
     with file_lock(DESIGNED_VOICES_MANIFEST):
-        manifest = _load_manifest(DESIGNED_VOICES_MANIFEST, for_update=True)
+        manifest = _load_voice_manifest_for_update(DESIGNED_VOICES_MANIFEST)
         current = next((item for item in manifest if item.get("id") == row["id"]), None)
         if current is None or any(current.get(key) != row.get(key) for key in DESIGN_IDENTITY_KEYS):
             _refuse_changed_design()
@@ -315,7 +316,7 @@ def _save_delivery_clip_catalogue(row, clip, staging, design, receipt):
 
 def _freeze_delivery_clip(speaker, clip, request):
     from routers.voice_design import DESIGNED_VOICES_DIR, _load_checked_preview_receipt
-    design = _get_delivery_design(speaker, clip, request)
+    design = _get_delivery_design(speaker, clip, request, for_update=True)
     row = design.row
     try:
         preview_path = _safe_subpath(os.path.join(DESIGNED_VOICES_DIR, "previews"), request.preview_file)
