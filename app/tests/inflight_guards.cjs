@@ -34,14 +34,12 @@ const page = runCoreScripts(undefined, {
 });
 const run = code => vm.runInContext(code, page);
 run(`
-    characterAliasesLoaded = true;
     currentBookFilename = chunkSnapshotBook = 'book';
     chunkSnapshotBookToken = 'token';
     cachedChunks = [{id: 1, uid: 'abc'}, {id: 2, uid: 'def'}];
     _voiceSaveSnapshot = {book_token: 'token'};
 `);
 const posts = [], errors = [], polls = [];
-const cast = {cast: 'Cast', book: 'book', bookToken: 'token', matchBookToken: 'match'};
 const checked = [{dataset: {name: 'A', char: 'A'}}];
 const alias = {querySelector: s => ({value: s === '.nick-alias' ? 'Al' : 'Alice'})};
 const rows = [1, 2].map(id => {
@@ -76,7 +74,7 @@ document.querySelector = sel => {
     return null;
 };
 Object.assign(page, {
-    _selectedCast: 'Cast', _castApplyContext: cast,
+    _selectedCast: 'Cast',
     _voiceSuggestions: {A: {type: 'lora'}, B: {type: 'lora'}},
     loadVoices() {}, loadCastLibrary() {}, loadChunks() {}, showToast() {},
     setCastStatus(text, failed) { if (failed) { errors.push(text); } },
@@ -103,10 +101,54 @@ const handlers = [
 ];
 const reply = {saved: {cast: ['A'], shared: []}, count: 1};
 
+async function checkRenderedButton(name, id) {
+    // field() creates missing elements. Check the real panels before using that stand-in.
+    let panel = 'cast-panel';
+    if (name === 'submitCastSave') {
+        page._voiceLibrary.current_characters = [{name: 'A', line_count: 30}];
+        page.openCastSave();
+    } else if (name === 'submitCastApply') {
+        page._voiceLibrary.shared = [{key: 'role', name: 'A'}];
+        const openApply = page.openCastApply();
+        assert.deepEqual(posts.map(p => p.url), ['/api/voice_library/match']);
+        posts.shift().resolve({book_token: 'match', proposals: [{character: 'A', match: {key: 'role', exact: true}}]});
+        await openApply;
+    } else if (name === 'saveCharacterAliases') {
+        panel = 'nickname-aliases-panel';
+        const api = run('API');
+        const savedGet = api.get;
+        api.get = async () => ({Al: 'Alice'});
+        await page.loadCharacterAliases(true);
+        api.get = savedGet;
+    } else {
+        return;
+    }
+    const buttons = field(panel).innerHTML.match(/<button\b[^>]*>/g) || [];
+    const submit = buttons.find(tag => tag.includes(` onclick="${name}()"`));
+    assert.equal(submit?.match(/\sid="([^"]+)"/)?.[1], id, name + ' must have its own button ID');
+}
+
 async function doubleClicks() {
     for (const [name, args, url, id] of handlers) {
+        await checkRenderedButton(name, id);
         const button = field(id);
         const click = () => page[name](...args);
+        if (!['applyVoiceSuggestion', 'applyAllVoiceSuggestions'].includes(name)) {
+            button.disabled = true;
+            const held = click();
+            await tick();
+            assert.deepEqual(posts.map(p => p.url), [url], name);
+            posts.shift().reject(new Error('refused'));
+            await held;
+            if (name === 'startBatchReview') {
+                assert.match(field('review-batch-status-msg').innerHTML, /refused/);
+            } else {
+                assert.match(String(errors.shift()), /refused/);
+            }
+            assert.equal(button.disabled, true, name + ' must leave an already disabled button disabled');
+            button.disabled = false;
+            if (name === 'startBatchReview') { page.syncReviewRestartButtons(); }
+        }
         for (const refuse of [false, true, false]) {
             const first = click();
             const disabled = button.disabled;
@@ -135,6 +177,7 @@ async function doubleClicks() {
             if (name === 'generateChunk') {
                 if (refuse) { assert.equal(rows[0].action, button, 'retry before the redraw'); }
                 else {
+                    assert.notEqual(rows[0].action, button, 'generateChunk replaces the button');
                     assert.match(rows[0].action.className, /tp-indeterminate/);
                     rows[0].action = button; // Simulate the next poll rendering the row.
                 }
@@ -143,6 +186,15 @@ async function doubleClicks() {
             assert.equal(button.disabled, false, name + ' must recover');
         }
     }
+    // An accepted render may be running even when local polling fails to start.
+    page.scheduleGenerationChunkPoll = () => { throw Error('poll failed'); };
+    const accepted = page.generateChunk(1);
+    await tick();
+    assert.deepEqual(posts.map(p => p.url), [generateUrl]);
+    posts.shift().resolve(reply);
+    await accepted;
+    assert.match(String(errors.shift()), /poll failed/);
+    assert.notEqual(rows[0].action, field('generate1'), 'keep the accepted render busy until reload');
 }
 
 async function distinctItems() {

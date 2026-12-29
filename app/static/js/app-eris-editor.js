@@ -1487,7 +1487,8 @@
                 requestKey = context.query;
                 pendingChunkGenerations.add(requestKey);
                 const generateSelector = '.chunk-actions button:not([data-src])';
-                button = document.querySelector(`tr[data-id="${id}"]`)?.querySelector(generateSelector);
+                const rowSelector = `tr[data-id="${id}"]`;
+                button = document.querySelector(rowSelector)?.querySelector(generateSelector);
                 wasDisabled = button?.disabled;
                 if (button) { button.disabled = true; }
                 // First, save any pending edits in this row
@@ -1495,7 +1496,7 @@
                 if (!context.isCurrent()) { throw new Error(t('safety.core.editor.restart-render', 'Active book changed; restart rendering for the current book.')); }
 
                 // Skip empty lines
-                const tr = document.querySelector(`tr[data-id="${id}"]`);
+                const tr = document.querySelector(rowSelector);
                 if (tr) {
                     const textArea = tr.querySelector('.chunk-text');
                     if (textArea && !textArea.value.trim()) {
