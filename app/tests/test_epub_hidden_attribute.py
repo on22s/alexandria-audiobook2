@@ -4662,6 +4662,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'prefixed title inside a head TITLE': self._narrated_doc(
                 head='<TITLE><h:title xmlns:h="http://www.w3.org/1999/xhtml">'
                      f'{damaged}</h:title></TITLE>'),
+            # #3966: inline SVG <style> and <script> are not narrated by any reader.
+            'SVG style': self._narrated_doc(
+                body=f'<svg xmlns="http://www.w3.org/2000/svg"><style>/* {damaged} */</style></svg>'),
+            'SVG script': self._narrated_doc(
+                body=f'<svg xmlns="http://www.w3.org/2000/svg"><script>/* {damaged} */</script></svg>'),
         }
 
         def declare(codec, pad=''):
@@ -4749,8 +4754,6 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'body text': self._narrated_doc(body='<p>Café.</p>'),
             'CDATA': self._narrated_doc(body='<p><![CDATA[Café]]></p>'),
             'title in the body': self._narrated_doc(body='<title>表紙</title>'),
-            'SVG style': self._narrated_doc(
-                body='<svg xmlns="http://www.w3.org/2000/svg"><style>/* 表紙 Café */</style></svg>'),
             'SVG title': self._narrated_doc(
                 body='<svg xmlns="http://www.w3.org/2000/svg"><title>表紙</title>'
                      '</svg>'),
@@ -5243,6 +5246,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 '<body>', '<?x a> <!-- ?><body>'), extraction | load_epub),
             # #3764: no reader narrates <template> text.
             'template text': (self._narrated_doc(body='<template>表紙</template>'), set()),
+            # #3966: no reader narrates inline SVG <style> or <script>.
+            'SVG style': (self._narrated_doc(
+                body='<svg xmlns="http://www.w3.org/2000/svg"><style>/* 表紙 */</style></svg>'), set()),
+            'SVG script': (self._narrated_doc(
+                body='<svg xmlns="http://www.w3.org/2000/svg"><script>/* 表紙 */</script></svg>'), set()),
             'xmp close in a hidden comment and in a PI': (self._narrated_doc(
                 body='<xmp><span hidden="hidden"><!-- </xmp> --></span>'
                      '<?x </xmp> ?><!-- 表紙 --></xmp>'), extraction),

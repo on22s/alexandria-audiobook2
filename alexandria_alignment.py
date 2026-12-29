@@ -77,11 +77,15 @@ from nanahoshi_epub_html_flow import (
     HTML_VOID_TAGS,
     Html5CommentMixin,
     HtmlFlowParser,
+    MAX_HTML_DEPTH,
+    MAX_HTML_TAGS,
     XHTML_HEAD_OPEN_RE,
     _HTML_CUT_ENTITY_RE,
     _HTML_HEADING_END_RE,
     _HTML_INTEGRATION_POINTS,
+    _SVG_NS,
     _XHTML_MEDIA_TYPE,
+    check_epub_html_limits,
     get_epub_word_text,
     get_foreign_tag_name,
     get_tolerant_xhtml_markup,
@@ -92,6 +96,7 @@ from nanahoshi_epub_html_flow import (
     is_xhtml_break,
     is_xhtml_skipped_tag,
     needs_xhtml_projection,
+    unescape_html_bounded,
 )
 from nanahoshi_epub_text_decode import (
     EPUB_XML_DECL_MAX_BYTES,
@@ -162,8 +167,11 @@ __all__ = [
     "HTML_SKIP_OPEN_RE",
     "HTML_VOID_TAGS",
     "Html5CommentMixin",
+    "MAX_HTML_DEPTH",
+    "MAX_HTML_TAGS",
     "XHTML_HEAD_OPEN_RE",
     "auto_anchor",
+    "check_epub_html_limits",
     "clean_source_text",
     "cut_xml_subtrees",
     "decode_epub_markup",
@@ -220,6 +228,7 @@ __all__ = [
     "split_compounds",
     "to_words",
     "trim_span_to_alignment",
+    "unescape_html_bounded",
     "validate_epub_archive",
     "validate_epub_manifest_ids",
 ]
@@ -572,6 +581,10 @@ if EPUB_AVAILABLE:
             manifest = self._require_package_element(self.container, 'manifest')
             # EbookLib asks for the name of every child, also of an unknown one.
             check_epub_element_namespaces(manifest, self.opf_file)
+            for item in manifest.iterfind(self.namespace + 'item'):
+                if not item.get('href'):
+                    raise EpubMarkupRefusal(
+                        f'Invalid EPUB: manifest item is missing href: {self.opf_file!r}')
             items = manifest.iterfind(self.namespace + 'item')
             self.manifest, _ = epub_package.get_epub_manifest(self.opf_file, items)
             self.resolver = epub_package.EpubResourceResolver(
@@ -848,6 +861,12 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
                                        for item in manifest.iterfind(f'{opf}item'))
 
 
+_PREFIXED_SVG_CODE_RE = re.compile(
+    r'<[^\s<>/:!?="\']+:(?:style|script)(?=[\t\n\r\f />])',
+    re.IGNORECASE | re.ASCII,
+)
+
+
 def load_epub(path: str | BinaryIO) -> str:
     from epub_html5 import Html5Reader  # it imports this module
 
@@ -885,6 +904,11 @@ def _load_epub(path, html5_reader):
             continue
         media_type = getattr(item, 'media_type', '')
         content = getattr(item, 'content', None) or b''
+        if (_is_html_document(media_type)
+                and _normalized_media_type(media_type) != _XHTML_MEDIA_TYPE
+                and (content.count(b'<') > MAX_HTML_DEPTH or b'\x00' in content[:4])):
+            decoded_check, _, _ = _decode_epub_markup_checked(content, item.get_name())
+            check_epub_html_limits(decoded_check, resource=item.get_name())
         chapter = html5_reader.get_chapter(content, media_type, item.get_name())
         if chapter is not None:
             content, media_type = chapter.xhtml, _XHTML_MEDIA_TYPE
@@ -995,6 +1019,9 @@ def _load_epub(path, html5_reader):
                 # sees exactly what a browser's XML tree shows. The
                 # declaration is normalized to UTF-8 because the substituted
                 # value is a decoded string re-encoded as UTF-8.
+                if _SVG_NS in decoded_text and _PREFIXED_SVG_CODE_RE.search(visible_xml):
+                    visible_xml = get_xhtml_text_cut(
+                        visible_xml, omit_hidden=False, omit_head=False).visible
                 original_content = item.content
                 try:
                     item.content = _utf8_markup(visible_xml)
@@ -1010,7 +1037,16 @@ def _load_epub(path, html5_reader):
                 # make lxml log a decode warning.
                 text = ''
         else:
-            text = _get_epub_item_text(item, html5_reader)
+            if hidden_applies and _SVG_NS in decoded_text and _PREFIXED_SVG_CODE_RE.search(decoded_text):
+                original_content = item.content
+                try:
+                    item.content = _utf8_markup(get_xhtml_text_cut(
+                        decoded_text, omit_hidden=False, omit_head=False).visible)
+                    text = _get_epub_item_text(item, html5_reader)
+                finally:
+                    item.content = original_content
+            else:
+                text = _get_epub_item_text(item, html5_reader)
             visible_text_remains = bool(text.strip())
         if not (item_hidden and hidden_text_removed
                 and not visible_text_remains):

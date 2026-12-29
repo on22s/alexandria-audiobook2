@@ -3,13 +3,18 @@ import html
 import io
 import unittest
 from unittest.mock import Mock, patch
+import zipfile
 
 import alexandria_alignment as alignment
+import epub_readaloud
 import nanahoshi_epub_html_flow as html_flow
 import nanahoshi_epub_markup_cleanup as cleanup
 import nanahoshi_epub_text_decode as decode
 import norn_epub_xml_safety as safety
 import norn_readaloud_markup as markup
+from routers.script import extract_epub_text
+import ruijerd_epub_text_import as text_import
+from tools.fuzz import _common
 
 
 def _page(declarations, body):
@@ -212,3 +217,165 @@ class ChapterLimitTests(unittest.TestCase):
                                 decode.check_epub_xml_dtd(doc)
                             with self.assertRaisesRegex(safety.UnsafeXmlEntityError, 'attributes'):
                                 markup._svg_has_text(io.BytesIO(doc.encode()))
+
+    @staticmethod
+    def _make_chapter_epub(body, media_type='application/xhtml+xml'):
+        xhtml = 'http://www.w3.org/1999/xhtml'
+        page = f'<html xmlns="{xhtml}"><head><title>T</title></head><body>{body}</body></html>'
+        opf = (
+            '<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" '
+            'version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<dc:identifier id="uid">urn:test:limits</dc:identifier><dc:title>Synthetic</dc:title>'
+            '<dc:language>en</dc:language></metadata><manifest>'
+            '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+            f'<item id="c1" href="ch1.xhtml" media-type="{media_type}"/></manifest>'
+            '<spine><itemref idref="c1"/></spine></package>'
+        )
+        nav = (
+            f'<html xmlns="{xhtml}" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Nav</title>'
+            '</head><body><nav epub:type="toc"><ol></ol></nav></body></html>'
+        )
+        container = (
+            '<?xml version="1.0"?><container version="1.0" '
+            'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile '
+            'full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'
+        )
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr('mimetype', 'application/epub+zip', compress_type=zipfile.ZIP_STORED)
+            archive.writestr('META-INF/container.xml', container)
+            archive.writestr('OEBPS/content.opf', opf)
+            archive.writestr('OEBPS/nav.xhtml', nav)
+            archive.writestr('OEBPS/ch1.xhtml', page)
+        return out.getvalue()
+
+    def test_xhtml_textarea_keeps_overlong_reference_literal_and_decodes_once(self):
+        # #4564: XHTML <textarea> must not double-unescape or raise Python's
+        # 4300-digit integer string conversion ValueError.
+        for ref in ('&#' + '0' * 4299 + '65;', '&#x' + '0' * 4299 + '41;'):
+            for media in ('application/xhtml+xml', 'text/html'):
+                raw = self._make_chapter_epub(f'<textarea>Seen {ref} one.</textarea><p>Two.</p>', media)
+                with self.subTest(ref=ref[:8], media=media):
+                    text = extract_epub_text('t.epub', archive_bytes=raw)
+                    self.assertIn(ref, text)
+                    self.assertTrue(text.endswith('one.\n\nTwo.'))
+        short_raw = self._make_chapter_epub('<textarea>T &amp;lt;b&amp;gt; end.</textarea><p>Two.</p>')
+        self.assertEqual('T &lt;b&gt; end.\n\nTwo.', extract_epub_text('t.epub', archive_bytes=short_raw))
+        if alignment.EPUB_AVAILABLE:
+            self.assertEqual('T &lt;b&gt; end. Two.', ' '.join(alignment.load_epub(io.BytesIO(short_raw)).split()))
+        # Chunked feeds splitting an overlong reference inside closed or
+        # unclosed text/html <textarea> also stay bounded.
+        long_ref = '&#' + '0' * 4299 + '65;'
+        for suffix in (' one.</textarea>', ' unclosed'):
+            extractor = text_import._HTMLTextExtractor(html_rcdata=True)
+            extractor.feed('<p>A</p><textarea>Seen &#')
+            extractor.feed('0' * 4299 + '65;' + suffix)
+            extracted = extractor.get_text()
+            self.assertIn(long_ref, extracted)
+            self.assertIn(suffix.replace('</textarea>', ''), extracted)
+        # Simulated pre-3.10.18 HTMLParser lacking _escapable still decodes
+        # text/html <textarea> once.
+        extractor = text_import._HTMLTextExtractor(html_rcdata=True)
+        extractor.cdata_elem = 'textarea'
+        if hasattr(extractor, '_escapable'):
+            delattr(extractor, '_escapable')
+        extractor.on_text('T &amp;lt;b&amp;gt; ' + long_ref)
+        self.assertIn('T &lt;b&gt; ' + long_ref, extractor.get_text())
+
+    def test_html_tag_count_and_nesting_depth_limits(self):
+        # #4552: bound tag count and nesting depth on the EPUB text/html path
+        # without falsely rejecting unclosed sibling paragraphs.
+        with patch.object(html_flow, 'MAX_HTML_TAGS', 64), patch.object(html_flow, 'MAX_HTML_DEPTH', 16):
+            # Exact boundary passes; boundary + 1 refuses cleanly.
+            at_tags = '<p/>' * 64
+            html_flow.HtmlFlowParser.read_chapter(at_tags, omit_hidden=True)
+            html_flow.check_epub_html_limits(at_tags)
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'tag count limit'):
+                html_flow.HtmlFlowParser.read_chapter('<p/>' * 65, omit_hidden=True)
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'tag count limit'):
+                html_flow.check_epub_html_limits('<p/>' * 65)
+            at_depth = '<div>' * 16 + 'ok' + '</div>' * 16
+            html_flow.HtmlFlowParser.read_chapter(at_depth, omit_hidden=True)
+            html_flow.check_epub_html_limits(at_depth)
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'nesting depth limit'):
+                html_flow.HtmlFlowParser.read_chapter('<div>' * 17 + 'x' + '</div>' * 17, omit_hidden=True)
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'nesting depth limit'):
+                html_flow.check_epub_html_limits('<div>' * 17 + 'x' + '</div>' * 17)
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'nesting depth limit'):
+                html_flow.HtmlFlowParser.read_chapter('<template>' * 17 + 'x', omit_hidden=True)
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'tag count limit'):
+                html_flow.HtmlFlowParser.read_chapter('<template>' + '<p/>' * 64 + '</template>', omit_hidden=True)
+            if alignment.EPUB_AVAILABLE:
+                html_flow._parse_html_soup(at_depth)
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'nesting depth limit'):
+                    html_flow._parse_html_soup('<div>' * 17 + 'x' + '</div>' * 17)
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'tag count limit'):
+                    html_flow._parse_html_soup('<p/>' * 65)
+            # Unclosed sibling <p> tags stay at depth 1 (not nesting depth 25).
+            sibling_p = '<p>w\n' * 25
+            html_flow.check_epub_html_limits(sibling_p)
+            if alignment.EPUB_AVAILABLE:
+                self.assertIn('w', html_flow._parse_html_soup(sibling_p).get_text())
+        # Full-scale 300k <p/> and 5k nested <div> text/html chapters refuse
+        # cleanly across extraction, load_epub, and read-aloud segmentation,
+        # and fuzz classifiers accept only genuine limit sites.
+        for label, body, pattern in (
+            ('300k <p/>', '<p/>' * 300_000 + '<p>End.</p>', 'tag count limit'),
+            ('5k <div>', '<div>' * 5_000 + 'End.' + '</div>' * 5_000, 'nesting depth limit'),
+        ):
+            raw = self._make_chapter_epub(body, 'text/html')
+            with self.subTest(case=label):
+                with patch('epub_html5.Html5Reader.get_chapter', side_effect=AssertionError('helper called')):
+                    try:
+                        extract_epub_text('t.epub', archive_bytes=raw)
+                    except ValueError as err:
+                        self.assertRegex(str(err), pattern)
+                        self.assertTrue(_common.is_expected_epub_extract_value_error(err))
+                    else:
+                        self.fail(f'extract_epub_text accepted {label}')
+                    if alignment.EPUB_AVAILABLE:
+                        try:
+                            alignment.load_epub(io.BytesIO(raw))
+                        except alignment.EpubMarkupRefusal as err:
+                            self.assertRegex(str(err), pattern)
+                            self.assertTrue(_common.is_expected_load_epub_value_error(err))
+                        else:
+                            self.fail(f'load_epub accepted {label}')
+                with patch('norn_epub_structure._parse_safe_epub_xhtml_chapter',
+                           side_effect=AssertionError('xml parser called')), \
+                        self.assertRaisesRegex(alignment.EpubMarkupRefusal, pattern):
+                    epub_readaloud.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        for msg in ('EPUB HTML chapter exceeds tag count limit',
+                    'EPUB HTML chapter exceeds nesting depth limit'):
+            try:
+                raise alignment.EpubMarkupRefusal(msg)
+            except ValueError as wrong_site:
+                self.assertFalse(_common.is_expected_load_epub_value_error(wrong_site))
+                self.assertFalse(_common.is_expected_epub_extract_value_error(wrong_site))
+
+    def test_malformed_decimal_charref_with_hex_tail_does_not_narrate_markup(self):
+        # #4565: Python 3.14 html.parser (and Python 3.10 without a later ';')
+        # must not stall on &#1a; and dump subsequent HTML tags as spoken text.
+        if not alignment.EPUB_AVAILABLE:
+            return
+        stalled = '<p>Seen &#1a; one.</p><p hidden="">Secret.</p><p>Seen two.</p>'
+        raw = self._make_chapter_epub(stalled, 'application/xhtml+xml; charset=utf-8')
+        loaded = ' '.join(alignment.load_epub(io.BytesIO(raw)).split())
+        self.assertIn('Secret.', loaded)
+        self.assertIn('Seen two.', loaded)
+        for tag in ('<p', '</p>', 'hidden=', '</body>', '</html>'):
+            self.assertNotIn(tag, loaded)
+        for sample in (
+            '<p>Seen &#1A; &#12f &#99999999abc; one.</p><p>Two.</p>',
+            '<p>Seen &#12f one.</p><p>Two.</p>',
+            '<p>Seen &#%s65a; one.</p><p>Two.</p>' % ('0' * 4299),
+            '<textarea>&#1a; one.</textarea><p>Two.</p>',
+        ):
+            with self.subTest(sample=sample[:36]):
+                text = ' '.join(html_flow._parse_html_soup(sample).get_text().split())
+                self.assertIn('Two.', text)
+                self.assertNotIn('</p>', text)
+                self.assertNotIn('<p>', text)
+        # Comments and raw-text <script> must stay untouched.
+        self.assertEqual('After.', html_flow._parse_html_soup('<!-- &#1a; --><p>After.</p>').get_text())
+        self.assertEqual('', html_flow._parse_html_soup('<script>&#1a; <p>hidden</p>').get_text().strip())

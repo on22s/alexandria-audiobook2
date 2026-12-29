@@ -1,7 +1,7 @@
 import re
 import codecs
 import xml.parsers.expat as expat
-from html import escape
+from html import escape, unescape
 from html.parser import HTMLParser
 
 from nanahoshi_alignment_text_match import (
@@ -162,18 +162,20 @@ _PREFIXED_TAG = re.compile(r'<[^\s<>/:!?="\']+:')
 
 
 def is_xhtml_skipped_tag(name, namespace='', *, xhtml_root=True, in_body=False,
-                         skip_set=HTML_SKIPPED_TAGS):
+                         skip_set=HTML_SKIPPED_TAGS, include_svg_code=True):
     """Foreign vocabularies can use script, style and title as body prose.
 
-    Keep XHTML and unqualified HTML names silent. Outside an XHTML root,
-    preserve import's historical treatment of foreign prefixed prose.
+    Keep XHTML, unqualified HTML, and inline SVG style/script names silent.
+    Outside an XHTML root, preserve import's historical treatment of foreign
+    prefixed prose.
     """
     local = name.rpartition(':')[2].lower()
     if local not in skip_set:
         return False
     if xhtml_root:
-        return not in_body or namespace in ('', _XHTML_NS)
-    return ':' not in name or namespace in ('', _XHTML_NS, 'http://www.w3.org/2000/svg')
+        return (not in_body or namespace in ('', _XHTML_NS)
+                or include_svg_code and namespace == _SVG_NS and local in ('style', 'script'))
+    return ':' not in name or namespace in ('', _XHTML_NS, _SVG_NS)
 
 
 def is_xhtml_break(name, namespace):
@@ -373,6 +375,21 @@ _HTML_HEADING_END_RE = re.compile(r'</h[1-6]\s*>', re.IGNORECASE)
 # converts them. 640 is Python's lowest configurable integer digit limit.
 _LONG_HTML_REFERENCE_RE = re.compile(r'&(?=#(?:[0-9]{640}|[xX][0-9a-fA-F]{640}))')
 _HTML_CUT_ENTITY_RE = re.compile(r'&[^\s;<&]{0,33}\Z|' + _LONG_HTML_REFERENCE_RE.pattern)
+_DECIMAL_HEX_TAIL_CHARREF_RE = re.compile(r'&#([0-9]+)(?=[a-fA-F])')
+MAX_HTML_TAGS = 131_072
+MAX_HTML_DEPTH = 4_096
+
+
+def _raise_html_limit(message):
+    from nanahoshi_epub_text_decode import EpubMarkupRefusal
+    raise EpubMarkupRefusal(message)
+
+
+def unescape_html_bounded(text):
+    """Decode HTML character references while keeping overlong numeric references literal."""
+    if '&#' in text:
+        text = _LONG_HTML_REFERENCE_RE.sub('&amp;', text)
+    return unescape(text)
 
 
 class Html5CommentMixin:
@@ -421,6 +438,35 @@ class Html5CommentMixin:
     def close(self):
         self._html5_at_end = True
         super().close()
+
+    def goahead(self, end):
+        if self.convert_charrefs:
+            super().goahead(end)
+            return
+        # Python 3.14's html.parser treats a decimal reference followed by a
+        # hex letter (such as ``&#1a;``) as an incomplete charref when
+        # convert_charrefs is off, stalling until close() and feeding all
+        # following markup as text (#4565). Consume the decimal digits in
+        # place, matching HTML5 and html.unescape, then resume tokenizing.
+        while self.rawdata:
+            before = len(self.rawdata)
+            super().goahead(0)
+            if self.cdata_elem is not None and not getattr(self, '_escapable', False):
+                break
+            match = _DECIMAL_HEX_TAIL_CHARREF_RE.match(self.rawdata)
+            if match is not None:
+                digits = match.group(1)
+                if len(digits) >= 640:
+                    self.handle_data(match.group(0))
+                else:
+                    self.handle_charref(digits)
+                self.updatepos(0, match.end())
+                self.rawdata = self.rawdata[match.end():]
+                continue
+            if len(self.rawdata) >= before:
+                break
+        if end:
+            super().goahead(1)
 
 
 HTML_HEADINGS = frozenset({'h1', 'h2', 'h3', 'h4', 'h5', 'h6'})
@@ -506,9 +552,11 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
     # HTML5 closes these obsolete elements at once, or drops the tag.
     _EMPTY = {'basefont', 'bgsound', 'frame', 'frameset', 'image', 'keygen'}
 
-    def __init__(self, *, html_rcdata, omit_hidden=None):
+    def __init__(self, *, html_rcdata, omit_hidden=None, resource=None):
         super().__init__()
         self._xhtml = not html_rcdata
+        self._resource = resource
+        self._tag_count = 0
         self._omit_hidden = html_rcdata if omit_hidden is None else omit_hidden
         if html_rcdata:
             self.CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + tuple(HTML_RCDATA_TAGS)
@@ -638,7 +686,7 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
         data = _LONG_HTML_REFERENCE_RE.sub('&amp;', data)
         folded = data.lower()
         if self._omit_hidden and 'hidden' in folded or '<template' in folded:
-            scan = _MissingEndScan()
+            scan = _MissingEndScan(resource=self._resource)
             scan.feed_tags(data)
             missing = scan.get_missing_ends()
             if self._omit_hidden and scan.has_hidden:
@@ -654,13 +702,26 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
         if self._get_flow_tag(elem) == elem:
             super().set_cdata_mode(elem, **options)
 
+    def _check_html_tag_count(self):
+        self._tag_count += 1
+        if self._tag_count > MAX_HTML_TAGS:
+            suffix = f': {self._resource!r}' if self._resource else ''
+            _raise_html_limit(f'EPUB HTML chapter exceeds tag count limit{suffix}')
+
+    def _check_html_depth(self):
+        if len(self._open) + self._template_depth > MAX_HTML_DEPTH:
+            suffix = f': {self._resource!r}' if self._resource else ''
+            _raise_html_limit(f'EPUB HTML chapter exceeds nesting depth limit{suffix}')
+
     def handle_starttag(self, tag, attrs):
         if self._xhtml:
             self.on_start(tag, attrs)
             return
+        self._check_html_tag_count()
         self.has_template = self.has_template or tag == 'template'
         if self._template_depth or tag == 'template' and not self._may_lack_end(tag):
             self._template_depth += tag == 'template'
+            self._check_html_depth()
             return
         self._close_misnested_hidden(tag)
         in_aria = self._hidden_depth is not None and self._hidden_by_aria
@@ -697,6 +758,7 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             self._open.append(tag)
             self._foreign.append(foreign)
             self._lacks_end.append(lacks_end)
+            self._check_html_depth()
         if self._hidden_depth is None and not hidden:
             if self._positions.get('svg') and tag not in HTML_VOID_TAGS and not self._positions.get('ruby'):
                 self._labels.start_element(len(self._open), '', tag)
@@ -792,8 +854,8 @@ class _MissingEndScan(HtmlFlowParser):
     beginning with the first that stays open. The tags do not say which.
     """
 
-    def __init__(self):
-        super().__init__(html_rcdata=True, omit_hidden=False)
+    def __init__(self, *, resource=None):
+        super().__init__(html_rcdata=True, omit_hidden=False, resource=resource)
         self._rules, self._scopes = self._HTML_RULES, self._HIDDEN_SCOPES
         self._starts_stack = [{}]
 
@@ -834,6 +896,34 @@ class _MissingEndScan(HtmlFlowParser):
 
     def on_end(self, tag):
         """Keep no markup."""
+
+
+class _HtmlLimitScan(HtmlFlowParser):
+    """Enforce text/html tag-count and nesting-depth bounds without building output."""
+
+    def __init__(self, *, resource=None):
+        super().__init__(html_rcdata=True, omit_hidden=True, resource=resource)
+
+    def feed(self, data):
+        if '&#' in data:
+            data = _LONG_HTML_REFERENCE_RE.sub('&amp;', data)
+        HTMLParser.feed(self, data)
+
+    def handle_data(self, data):
+        """Text changes neither tag count nor nesting depth."""
+
+    def on_start(self, tag, attrs):
+        """Keep no markup."""
+
+    def on_end(self, tag):
+        """Keep no markup."""
+
+
+def check_epub_html_limits(markup, *, resource=None):
+    """Refuse a text/html chapter that exceeds tag-count or nesting-depth bounds (#4552)."""
+    if markup.count('<') <= MAX_HTML_DEPTH:
+        return
+    _HtmlLimitScan(resource=resource).feed(markup)
 
 
 def _count_decode_marks(text):
@@ -898,6 +988,16 @@ if EPUB_AVAILABLE:
     class _Html5CommentSoupParser(Html5CommentMixin, BeautifulSoupHTMLParser):
         """BeautifulSoup's ``html.parser`` tokenizer with HTML5 comment ends."""
 
+        def reset(self):
+            super().reset()
+            self._tag_count = 0
+
+        def handle_starttag(self, tag, attrs, *args, **kwargs):
+            self._tag_count += 1
+            if self._tag_count > MAX_HTML_TAGS:
+                _raise_html_limit('EPUB HTML chapter exceeds tag count limit')
+            super().handle_starttag(tag, attrs, *args, **kwargs)
+
     class _Html5CommentTreeBuilder(HTMLParserTreeBuilder):
         """BeautifulSoup's ``html.parser`` builder on that tokenizer.
 
@@ -911,6 +1011,11 @@ if EPUB_AVAILABLE:
 
 def _parse_html_soup(markup):
     """Return ``load_epub``'s BeautifulSoup tree of ``markup`` (Rule 15)."""
+    if isinstance(markup, bytes):
+        if markup.count(b'<') > MAX_HTML_DEPTH:
+            check_epub_html_limits(markup.decode('utf-8', 'ignore'))
+    elif isinstance(markup, str):
+        check_epub_html_limits(markup)
     return BeautifulSoup(markup, builder=_Html5CommentTreeBuilder())
 
 

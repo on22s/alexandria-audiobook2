@@ -7,7 +7,6 @@ import re
 import stat
 import xml.parsers.expat as expat
 import zipfile
-from html import unescape
 from xml.sax.saxutils import quoteattr
 from scene_breaks import is_scene_break_ornament
 from speech_policy import SCENE_BREAK_MARKER
@@ -26,6 +25,8 @@ from alexandria_alignment import (
     HTML_CONTAINERS,
     HTML_HEADINGS,
     HTML_VOID_TAGS,
+    MAX_HTML_DEPTH,
+    check_epub_html_limits,
     get_xhtml_text_cut,
     EPUB_XML_DECL_MAX_BYTES,
     decode_epub_markup,
@@ -33,6 +34,7 @@ from alexandria_alignment import (
     get_epub_mixed_encoding_count,
     get_epub_navigation_export_bytes,
     get_epub_utf8_recovery,
+    unescape_html_bounded,
     validate_epub_manifest_ids,
     html_hidden_handling_applies,
     is_safe_epub_member_name,
@@ -474,12 +476,15 @@ class _HTMLTextExtractor(HtmlFlowParser):
     def on_text(self, data):
         if self._skip_stack:
             return
-        if self.cdata_elem == 'textarea':
+        if self.cdata_elem == 'textarea' and not getattr(self, '_escapable', False):
             # RCDATA decodes character references; HTMLParser suppresses its
             # own unescape in raw-text mode (script/style stay raw), so apply
             # it here for the one RCDATA element whose text is narration.
+            # On Python 3.10.18+/3.14, XHTML textarea enters escapable RCDATA
+            # where HTMLParser.goahead already decoded references once; skip
+            # the second pass and bound oversized numeric references (#4564).
             # Decode before any consuming collector (ruby below) sees it.
-            data = unescape(data)
+            data = unescape_html_bounded(data)
         if self._ruby is not None:
             self._ruby.add(data)
             return
@@ -575,7 +580,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
                 if '&' in peek and '<' not in peek:
                     pending = self._consume_pending_rawdata()
                     if self.convert_charrefs and getattr(self, '_escapable', True):
-                        pending = unescape(pending)
+                        pending = unescape_html_bounded(pending)
                     self.handle_data(pending)
 
     def _ensure_skipped_elements_closed(self):
@@ -1318,9 +1323,12 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             html_bytes = zf.read(href)
             targets = toc_by_path.get(href, [])
             anchor_ids = {fragment for fragment, _ in targets if fragment}
-            html5 = html5_reader.get_chapter(
-                html_bytes, media_type, href, on_warning=partial(reader_warnings.__setitem__, href))
             try:
+                if media_type != 'application/xhtml+xml' and (
+                        html_bytes.count(b'<') > MAX_HTML_DEPTH or b'\x00' in html_bytes[:4]):
+                    check_epub_html_limits(get_epub_xhtml_text(html_bytes, resource=href), resource=href)
+                html5 = html5_reader.get_chapter(
+                    html_bytes, media_type, href, on_warning=partial(reader_warnings.__setitem__, href))
                 text, anchor_positions, anchor_counts, xml_stats = get_epub_resource_text_with_anchors(
                     *((html5.xhtml, href, 'application/xhtml+xml') if html5 else (html_bytes, href, media_type)),
                     anchor_ids, from_html5=html5 is not None)

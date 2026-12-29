@@ -90,6 +90,51 @@ class RecoveredPackageTests(unittest.TestCase):
         except ValueError as wrong_site:
             self.assertFalse(_common.is_expected_load_epub_value_error(wrong_site))
 
+    def test_missing_or_empty_manifest_href_is_an_expected_refusal(self):
+        # #4569: manifest items lacking href (or with href="") and unsafe
+        # manifest member reads must be classified as expected refusals only
+        # from their real refusal sites.
+        if not alignment.EPUB_AVAILABLE:
+            return
+        base = self.books.make_epub()
+        with zipfile.ZipFile(io.BytesIO(base)) as archive:
+            opf = archive.read('book.opf').decode('utf-8')
+        for item_xml in (
+            '<item id="x" media-type="application/xhtml+xml"/>',
+            '<item id="x" href="" media-type="application/xhtml+xml"/>',
+        ):
+            modified_opf = opf.replace('</manifest>', item_xml + '</manifest>').encode('utf-8')
+            raw = self.books.make_epub(package=modified_opf)
+            with self.subTest(item_xml=item_xml):
+                try:
+                    alignment.load_epub(io.BytesIO(raw))
+                except alignment.EpubMarkupRefusal as error:
+                    self.assertEqual("Invalid EPUB: manifest item is missing href: 'book.opf'", str(error))
+                    self.assertTrue(_common.is_expected_load_epub_value_error(error))
+                else:
+                    self.fail(f'load_epub accepted {item_xml}')
+        # _NavigationReader.read_file refusing an empty or escaping member name
+        # is classified as expected at read_file, never from another site.
+        with zipfile.ZipFile(io.BytesIO(base)) as archive:
+            reader = alignment._NavigationReader('unused')
+            reader.opf_file = 'book.opf'
+            reader.zf = archive
+            for bad_name in ('', '../escape.xhtml'):
+                try:
+                    reader.read_file(bad_name)
+                except ValueError as error:
+                    self.assertEqual(f'Unsafe EPUB archive member: {bad_name}', str(error))
+                    self.assertTrue(_common.is_expected_load_epub_value_error(error))
+                else:
+                    self.fail(f'read_file accepted {bad_name!r}')
+        for msg in ("Invalid EPUB: manifest item is missing href: 'book.opf'",
+                    'Unsafe EPUB archive member: ',
+                    'Unsafe EPUB archive member: ../escape.xhtml'):
+            try:
+                raise ValueError(msg)
+            except ValueError as wrong_site:
+                self.assertFalse(_common.is_expected_load_epub_value_error(wrong_site))
+
     def test_metadata_naming_skips_page_list_construction_with_and_without_a_toc(self):
         from zanoba_preparer_dataset import extract_metadata_for_naming
 
