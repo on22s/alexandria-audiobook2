@@ -9,6 +9,7 @@ import ghislaine_book_path_identity
 import book_state_transaction as books
 from core import AppError
 from file_access import TakeCopyError
+from voice_config_store import VoiceConfigReadError
 import utils
 
 
@@ -91,7 +92,8 @@ def translate_voice_storage_errors(*, book=False, library=False):
     except (ValueError, OSError) as exc:
         # Mixed voice operations also read scripts and build previews. Leave
         # ordinary I/O and programmer recursion to their own handlers.
-        if book and (isinstance(exc, (ValueError, TakeCopyError)) or ghislaine_book_path_identity._is_disk_full_error(exc)):
+        if book and (isinstance(exc, (ValueError, TakeCopyError, VoiceConfigReadError))
+                     or ghislaine_book_path_identity._is_disk_full_error(exc)):
             raise_book_fault(exc)
         raise
 

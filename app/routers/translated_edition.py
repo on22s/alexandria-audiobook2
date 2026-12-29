@@ -23,6 +23,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from core import DATA_DIR
 import translated_edition
+from voice_storage import translate_book_storage_errors
 
 router = APIRouter(route_class=BoundedJSONRoute)
 
@@ -95,12 +96,13 @@ def _create_proposal(request):
                 raise ValueError("Translation package is unavailable")
             translate_fn = translated_edition.build_argos_translator(
                 request.source_language, request.target_language)
-            proposal = translated_edition.build_proposal(
-                DATA_DIR, source_language=request.source_language,
-                target_language=request.target_language, translate_fn=translate_fn,
-                installed_pairs=installed["pairs"],
-                cancel_check=event.is_set if event is not None else None,
-                runtime_version=installed["runtime_version"])
+            with translate_book_storage_errors():
+                proposal = translated_edition.build_proposal(
+                    DATA_DIR, source_language=request.source_language,
+                    target_language=request.target_language, translate_fn=translate_fn,
+                    installed_pairs=installed["pairs"],
+                    cancel_check=event.is_set if event is not None else None,
+                    runtime_version=installed["runtime_version"])
             return {**proposal, "stale": False}
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)[:500]) from error
@@ -111,7 +113,8 @@ def _create_proposal(request):
 
 def _read_proposal(proposal_id):
     try:
-        proposal = translated_edition.get_proposal(DATA_DIR, proposal_id)
+        with translate_book_storage_errors():
+            proposal = translated_edition.get_proposal(DATA_DIR, proposal_id)
         return {**proposal, "stale": translated_edition.is_proposal_stale(DATA_DIR, proposal)}
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)[:500]) from error
@@ -119,7 +122,8 @@ def _read_proposal(proposal_id):
 
 def _read_latest_proposal():
     try:
-        result = translated_edition.get_latest_proposal(DATA_DIR)
+        with translate_book_storage_errors():
+            result = translated_edition.get_latest_proposal(DATA_DIR)
         proposal = result["proposal"]
         if proposal is not None:
             proposal = {**proposal, "stale": translated_edition.is_proposal_stale(
