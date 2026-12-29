@@ -1841,7 +1841,7 @@
                  if (confirmation === null) { return; }
                  window.resetExportMasteringView?.(); window.resetExportQualityView?.();
                  await API.post('/api/merge', { integrity_confirmation: confirmation,
-                     ...(window.getExportMasteringOptions?.() ? {mastering: window.getExportMasteringOptions()} : {}),
+                     ...window.getExportProcessingOptions?.(),
                      ...(window.getExportQualityOptions?.() ? {export_quality: window.getExportQualityOptions()} : {}) });
                  // Switch to Result tab and poll
                  document.querySelector('[data-tab="audio"]').click();

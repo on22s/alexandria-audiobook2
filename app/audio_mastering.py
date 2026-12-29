@@ -17,6 +17,227 @@ from windows_file_identity import ensure_windows_file_identity
 
 ensure_windows_file_identity()
 
+
+def get_narrator_group(chunk):
+    """Keep narrator contexts separate without splitting a voice by take seed."""
+    from orsted_chunk_builder import get_narrator_generation_context
+    from tts import is_narrator_name
+    if chunk.get('spoken') is True or not is_narrator_name(chunk.get('speaker')):
+        return None
+    return json.dumps(get_narrator_generation_context(chunk), sort_keys=True)
+
+
+def _get_k_weighting(rate):
+    """BS.1770-4 Annex 1 shelf and RLB high-pass, prewarped for the PCM clock."""
+    # De Man's analogue parameters reproduce the tabulated 48 kHz coefficients.
+    k = math.tan(math.pi * 1681.974450955532 / rate)
+    damping = k / 0.7071752369554193
+    high = 10 ** (3.99984385397 / 20)
+    middle = high ** 0.4996667741545416
+    scale = 1 + damping + k*k
+    shelf = [(high + middle*damping + k*k) / scale, 2*(k*k - high) / scale,
+             (high - middle*damping + k*k) / scale, 1, 2*(k*k - 1) / scale,
+             (1 - damping + k*k) / scale]
+    k = math.tan(math.pi * 38.13547087613982 / rate)
+    damping = k / 0.5003270373253953
+    scale = 1 + damping + k*k
+    return [shelf, [1, -2, 1, 1, 2*(k*k - 1) / scale, (1 - damping + k*k) / scale]]
+
+
+def _get_oversampled_peak(block, rate, start, end):
+    import numpy as np
+    from scipy.signal import resample_poly
+
+    factor = max(8, math.ceil(192000 / rate))
+    samples = resample_poly(block, factor, 1, axis=0)
+    return float(np.abs(samples[start*factor:end*factor]).max())
+
+
+def _get_take_level(source, start, end, cancel_check):
+    """Return gated loudness and oversampled peak, or no reading for silence."""
+    import numpy as np
+    from scipy.signal import sosfilt
+
+    rate = source.samplerate
+    window = round(rate * .4)
+    step = round(rate * .1)
+    # There is no integrated LUFS reading below 400 ms. Use active K-weighted
+    # 20 ms frames as a proxy for short lines. Never boost a sub-frame click.
+    if end - start < window:
+        window = step = round(rate * .02)
+    if end - start < window:
+        return None
+    filters = _get_k_weighting(rate)
+    state = np.zeros((2, 2, source.channels))
+    powers = []
+    tail = np.empty(0)
+    peak = 0.
+    for pos in range(start, end, rate):
+        ensure_audio_export_active(cancel_check)
+        stop = min(pos + rate, end)
+        # Retain both wings of the interpolation filter at a block boundary.
+        left, right = max(start, pos - 32), min(end, stop + 32)
+        source.seek(left)
+        block = source.read(right - left, always_2d=True)
+        if len(block) != right - left or not np.isfinite(block).all():
+            raise ValueError('Invalid narrator PCM samples.')
+        peak = max(peak, _get_oversampled_peak(block, rate, pos-left, stop-left))
+        weighted, state = sosfilt(filters, block[pos-left:stop-left], axis=0, zi=state)
+        # Add channel energies, never downmix (opposite phases can cancel).
+        energy = np.concatenate((tail, np.sum(weighted ** 2, axis=1)))
+        if len(energy) >= window:
+            frames = np.lib.stride_tricks.sliding_window_view(energy, window)[::step]
+            powers.extend(frames.mean(axis=1))
+            energy = energy[len(frames)*step:]
+        tail = energy.copy()
+    # The absolute -70 LUFS gate and the relative -10 LU gate are in power.
+    values = np.asarray(powers)
+    audible = values[values > 10 ** ((-70 + .691) / 10)]
+    if not audible.size:
+        return None
+    gated = audible[audible > audible.mean() / 10]
+    loudness = -.691 + 10 * math.log10(float(gated.mean()))
+    return loudness, peak
+
+
+def _get_narrator_gains(source, plan, chunks, cancel_check):
+    from statistics import median
+
+    groups = {}
+    ranges = plan['source_frame_ranges']
+    for index, (chunk, (start, end)) in enumerate(zip(chunks, ranges, strict=True)):
+        ensure_audio_export_active(cancel_check)
+        group = get_narrator_group(chunk)
+        if group is None:
+            continue
+        # Promoting a prefix to a higher rate can give adjacent sources a
+        # shared interpolation edge. Leave those frames at their original gain.
+        if index:
+            start = max(start, ranges[index-1][1])
+        if index + 1 < len(ranges):
+            end = min(end, ranges[index+1][0])
+        reading = _get_take_level(source, start, end, cancel_check)
+        if reading is not None:
+            groups.setdefault(group, []).append((index, start, end, *reading))
+
+    gains = {}
+    for takes in groups.values():
+        if len(takes) < 2:
+            continue
+        target = median(take[3] for take in takes)
+        for index, start, end, level, peak in takes:
+            # Keep 0.3 dB below -2 dBTP for interpolation and PCM rounding.
+            ceiling = -2.3 - 20 * math.log10(peak)
+            gain = max(-12., min(12., target - level, ceiling))
+            gains[index] = (start, end, gain)
+    return gains
+
+
+def _get_scaled_pcm(data, gain, scale):
+    import numpy as np
+    return np.rint(data * (10 ** (gain / 20) * scale)) / scale
+
+
+def _get_join_safe_gains(source, gains, scale, cancel_check):
+    """An interpolation lobe can cross a gapless join, even into dialogue."""
+    safe = gains.copy()
+    keys = sorted(gains)
+    pending = list(range(len(keys)))
+    while pending:
+        ensure_audio_export_active(cancel_check)
+        i = pending.pop()
+        if keys[i] not in safe:
+            continue
+        start, end, _ = safe[keys[i]]
+        for frame in (start, end):
+            if frame == 0 or frame == source.frames:
+                continue
+            # resample_poly uses ten input samples on either side. A leveled
+            # take spans at least 160 samples, so only its immediate neighbours
+            # can contribute. Keep a halo beyond the measured interval.
+            left, right = max(0, frame - 32), min(source.frames, frame + 32)
+            source.seek(left)
+            original = source.read(right - left, always_2d=True)
+            proposed = original.copy()
+            for key in keys[max(0, i-1):i+2]:
+                if key in safe:
+                    a, b, gain = safe[key]
+                    if a < right and b > left:
+                        region = slice(max(a, left)-left, min(b, right)-left)
+                        proposed[region] = _get_scaled_pcm(original[region], gain, scale)
+            window = source.samplerate, max(0, frame-12-left), min(right, frame+12)-left
+            peak = _get_oversampled_peak(proposed, *window)
+            if peak > 10 ** (-2 / 20) and peak > _get_oversampled_peak(original, *window):
+                # Leave this take alone and recheck its neighbours against
+                # that decision. Each take can be withdrawn only once.
+                del safe[keys[i]]
+                pending.extend(j for j in (i-1, i+1) if 0 <= j < len(keys))
+                break
+    return safe
+
+
+def _write_leveled_pcm(source, output, plan, chunks, cancel_check):
+    """Copy an assembled export in bounded blocks. Never re-trim after gain."""
+    scale = 2 ** (8 * plan['sample_width'] - 1)
+    gains = _get_narrator_gains(source, plan, chunks, cancel_check)
+    gains = _get_join_safe_gains(source, gains, scale, cancel_check)
+    source.seek(0)
+
+    def copy_until(end, gain=0.):
+        while source.tell() < end:
+            ensure_audio_export_active(cancel_check)
+            count = min(source.samplerate, end - source.tell())
+            data = source.read(count, always_2d=True)
+            if len(data) != count:
+                raise ValueError('Incomplete narrator PCM snapshot.')
+            if gain:
+                data = _get_scaled_pcm(data, gain, scale)
+            output.write(data)
+
+    for index in sorted(gains):
+        start, end, gain = gains[index]
+        copy_until(start)
+        copy_until(end, gain)
+    copy_until(plan['frames'])
+    ensure_audio_export_active(cancel_check)
+    if output.tell() != plan['frames']:
+        raise ValueError('Narrator leveling changed the export frame count.')
+    return [{'index': index, 'gain_db': gains[index][2]} for index in sorted(gains)]
+
+
+def _write_narrator_audio(source, destination, plan, chunks, cancel_check, *, wav=False):
+    import soundfile as sf
+    rate, channels, width = (plan[key] for key in ('frame_rate', 'channels', 'sample_width'))
+    if (any(type(value) is not int for value in (rate, channels, width))
+            or not 8000 <= rate <= 192000 or channels not in (1, 2) or width not in (1, 2, 4)):
+        raise ValueError('Narrator leveling requires mono or stereo PCM at 8 to 192 kHz.')
+    subtype = {1: 'PCM_U8' if wav else 'PCM_S8', 2: 'PCM_16', 4: 'PCM_32'}[width]
+    ensure_audio_export_active(cancel_check)
+    with (sf.SoundFile(source) if wav else
+          sf.SoundFile(source, 'r', rate, channels, subtype, format='RAW')) as reader:
+        if ((reader.samplerate, reader.channels, reader.subtype, reader.frames)
+                != (rate, channels, subtype, plan['frames'])):
+            raise ValueError('Narrator PCM does not match the source frame plan.')
+        with sf.SoundFile(destination, 'w', rate, channels, subtype, format='WAV' if wav else 'RAW') as writer:
+            return _write_leveled_pcm(reader, writer, plan, chunks, cancel_check)
+
+
+def write_leveled_narrator_stage(path, plan, chunks, cancel_check, *, wav=False):
+    """Write a sibling of the private PCM stage, leaving the input read-only."""
+    destination = Path(path).with_name('leveled.wav' if wav else 'leveled.pcm')
+    with open(path, 'rb') as source, destination.open('xb') as output:
+        gains = _write_narrator_audio(source, output, plan, chunks, cancel_check, wav=wav)
+    return str(destination), gains
+
+
+def get_leveled_narrator_segment(segment, plan, chunks, cancel_check=None):
+    """Use the same frame plan for in-memory chapters and compatibility exports."""
+    from io import BytesIO
+    with BytesIO(segment.raw_data) as source, BytesIO() as output:
+        gains = _write_narrator_audio(source, output, plan, chunks, cancel_check)
+        return segment._spawn(output.getvalue()), gains
+
+
 _NAME_SURROGATE_TAG_BIT = 0x20000000
 _FILE_ATTRIBUTE_REPARSE_POINT = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x400)
 _UNSUPPORTED_DIR_FSYNC_ERRNOS = frozenset(

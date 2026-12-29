@@ -314,6 +314,12 @@ def _load_audio_segment(path, **kwargs):
         return AudioSegment.from_file(source, **kwargs)
 
 
+def _get_export_mastering():
+    # Load only on an explicit export. Even a local import statement in this
+    # module changes the take identity for every saved recording (#3889).
+    return __import__('audio_mastering')
+
+
 def _get_legacy_export_audio(segments, speakers, pause_ms, same_speaker_pause_ms,
                              pause_overrides, cancel_check):
     # Refuse an unmeasurable or oversized plan before copying trimmed sources
@@ -2314,7 +2320,8 @@ class ProjectManager:
         return result, skipped
 
     def merge_audio(self, cancel_check=None, progress_callback=None, chunks=None, mastering=None,
-                    mastering_callback=None, export_quality=None, export_quality_callback=None):
+                    mastering_callback=None, export_quality=None, export_quality_callback=None, *,
+                    level_narrator=False):
         """Spool ordinary PCM instead of retaining every decoded source and the whole book."""
         from export_quality import (get_export_quality_options, get_pcm_export_encoding_plan,
             get_admitted_export_report, notify_completed_export, ensure_export_stage_current)
@@ -2356,6 +2363,9 @@ class ProjectManager:
                     legacy_segments = [sources.load_segment(segment) for segment in audio_segments]
                     final_audio, pcm_plan = _get_legacy_export_audio(legacy_segments, speakers, pause_ms,
                         same_speaker_pause_ms, pause_overrides, cancel_check)
+                    if level_narrator is True:
+                        final_audio, gains = _get_export_mastering().get_leveled_narrator_segment(
+                            final_audio, pcm_plan, [row for row, _, _ in timeline], cancel_check)
                     quality_plan = get_pcm_export_encoding_plan(pcm_plan, format_name='mp3', options=quality_options)
                     mastering_report = _export_audio_segment(final_audio, pending_output, "mp3", bitrate=MP3_BITRATE,
                         cancel_check=cancel_check, quality_plan=quality_plan, quality_callback=quality_reports.append,
@@ -2364,6 +2374,9 @@ class ProjectManager:
                     if len(pcm_plans) != 1:
                         raise ValueError('PCM assembler did not provide an independent source-frame plan.')
                     quality_plan = get_pcm_export_encoding_plan(pcm_plans[0], format_name='mp3', options=quality_options)
+                    if level_narrator is True:
+                        raw, gains = _get_export_mastering().write_leveled_narrator_stage(
+                            raw, pcm_plans[0], [row for row, _, _ in timeline], cancel_check)
                     from audio_export import export_pcm_mp3
                     mastering_report = export_pcm_mp3(raw, pending_output, settings, cancel_check,
                         mastering=mastering, bitrate=MP3_BITRATE, quality_plan=quality_plan,
@@ -2389,6 +2402,8 @@ class ProjectManager:
                     expected_version=quality_report.get('file_version'), admit_replace=admit)
             quality_report = {**quality_report, 'skipped_chunks': skipped}
             notify_completed_export(output_path, output_filename, quality_report, export_quality_callback)
+            if mastering_report and level_narrator is True:
+                mastering_report = {**mastering_report, 'narrator_gains': gains}
             if mastering_report and mastering_callback:
                 try:
                     mastering_callback({**mastering_report, "file": output_filename})
@@ -2561,7 +2576,8 @@ class ProjectManager:
 
     def merge_m4b(self, per_chunk_chapters=False, metadata=None, cancel_check=None, progress_callback=None,
                   mastering=None, mastering_callback=None, export_quality=None, export_quality_callback=None,
-                  source_cover=None, expected_book_token=None, *, expected_editor_revision=None):
+                  source_cover=None, expected_book_token=None, *, expected_editor_revision=None,
+                  level_narrator=False):
         """Merge audio chunks into an M4B audiobook with chapter markers.
 
         Args:
@@ -2650,7 +2666,12 @@ class ProjectManager:
                     if len(pcm_plans) != 1:
                         raise ValueError('WAV assembler did not provide an independent source-frame plan.')
                     pcm_plan = pcm_plans[0]
-                groups = self._chapter_groups([chunk for chunk, _, _ in timeline], per_chunk_chapters)
+                rows = [chunk for chunk, _, _ in timeline]
+                if level_narrator is True:
+                    temp_wav, gains = _get_export_mastering().write_leveled_narrator_stage(
+                        temp_wav, pcm_plan, rows, cancel_check, wav=True)
+                    cleanup.append(temp_wav)
+                groups = self._chapter_groups(rows, per_chunk_chapters)
                 chapters = get_m4b_source_chapters(pcm_plan, groups, len(timeline))
                 quality_plan = get_pcm_export_encoding_plan(pcm_plan, format_name='m4b',
                     options=quality_options, chapters=chapters, chapter_time_base=1, expected_tags=tags)
@@ -2705,6 +2726,8 @@ class ProjectManager:
                 mastering_report = get_mastering_report(
                     pending_output, mastering, mastering_before, stderr, cancel_check,
                     timeout=export_timeout)
+                if level_narrator is True:
+                    mastering_report = {**mastering_report, 'narrator_gains': gains}
             quality_report = get_admitted_export_report(pending_output, quality_plan,
                 cancel_check=cancel_check, progress_callback=progress_callback)
             from m4b_cover import ensure_m4b_output_cover
@@ -2905,6 +2928,14 @@ class ProjectManager:
                 plan['fingerprint'] = hashlib.sha256(json.dumps(
                     [plan['fingerprint'], options['mastering']], sort_keys=True).encode()).hexdigest()[:16]
                 plan['mastering_settings'] = options['mastering']
+        if options.get('level_narrator'):
+            get_group = _get_export_mastering().get_narrator_group
+            for plan in plans:
+                first, last = plan['chunks']
+                groups = [get_group(row) for row in chunks[first:last + 1]]
+                plan['fingerprint'] = hashlib.sha256(json.dumps(
+                    [plan['fingerprint'], 'level-narrator-v1', groups]).encode()).hexdigest()[:16]
+                plan['level_narrator'] = True
         return plans
 
     def _apply_chapter_export_plans(self, plans, chunks, options, pause_defaults,
@@ -3132,6 +3163,9 @@ class ProjectManager:
                     quality_plan = get_chapter_quality_plan(pcm_plan, options['format'], options['export_quality'])
                     piece = self.get_chapter_audio(pairs, pause_defaults, cancel_check)
                     ensure_chapter_piece_matches_plan(piece, pcm_plan)
+                    if plan.get('level_narrator'):
+                        piece, gains = _get_export_mastering().get_leveled_narrator_segment(
+                            piece, pcm_plan, [row for row, _ in pairs], cancel_check)
                     duration = get_chapter_plan_duration_ms(quality_plan)
                     if progress_callback:
                         progress_callback(
@@ -3146,6 +3180,10 @@ class ProjectManager:
                     return False, "Export cancelled"
                 del piece
                 row = dict(plan)
+                if plan.get('level_narrator'):
+                    row['narrator_gains'] = gains
+                    if mastering_report:
+                        mastering_report = {**mastering_report, 'narrator_gains': gains}
                 if mastering_report:
                     row["mastering_report"] = mastering_report
                 path = os.path.join(staging_dir, plan["file"])
@@ -3252,7 +3290,7 @@ class ProjectManager:
                         book_name="", series_name="", volume_number="",
                         chapters=None, changed_only=False,
                         progress_callback=None, cancel_check=None, mastering=None,
-                        export_quality=None, *, expected_editor_revision=None):
+                        export_quality=None, *, expected_editor_revision=None, level_narrator=False):
         """Write selected chapter files and shared source/timing metadata.
 
         Changed-only exports decode only changed groups when the prior manifest
@@ -3265,6 +3303,8 @@ class ProjectManager:
                    "per_chunk_chapters": per_chunk_chapters, "book_name": book_name,
                    "series_name": series_name, "volume_number": volume_number,
                    "chapter_plan_version": CHAPTER_PLAN_VERSION}
+        if level_narrator is True:
+            options["level_narrator"] = True
         if mastering is not None:
             from audio_mastering import get_mastering_options
             options["mastering"] = get_mastering_options(mastering)
@@ -3454,7 +3494,8 @@ class ProjectManager:
     def preview_chapter_filenames(self, fmt="mp3", per_chunk_chapters=False,
                                   template=DEFAULT_CHAPTER_TEMPLATE, padding=2,
                                   book_name="", series_name="", volume_number="",
-                                  chapters=None, changed_only=False, mastering=None, rows=None):
+                                  chapters=None, changed_only=False, mastering=None, rows=None, *,
+                                  level_narrator=False):
         """Preview selected chapter files that export would write, excluding reuse.
 
         `rows` lets a request reuse the rows it already admitted under a
@@ -3466,6 +3507,8 @@ class ProjectManager:
         options = {"format": fmt, "per_chunk_chapters": per_chunk_chapters,
                    "template": template, "padding": padding, "book_name": book_name,
                    "series_name": series_name, "volume_number": volume_number}
+        if level_narrator is True:
+            options["level_narrator"] = True
         if mastering is not None:
             from audio_mastering import get_mastering_options
             options["mastering"] = get_mastering_options(mastering)

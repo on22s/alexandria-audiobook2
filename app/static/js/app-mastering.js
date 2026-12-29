@@ -1,5 +1,12 @@
 /* Reports are explicit reads, tied to the current book and verified output bytes. */
 let exportMasteringEpoch = 0;
+function getExportProcessingOptions() {
+    const mastering = getExportMasteringOptions();
+    return {
+        ...(document.getElementById('levelNarrator')?.checked ? {level_narrator: true} : {}),
+        ...(mastering ? {mastering} : {})
+    };
+}
 function getExportMasteringOptions() {
     if (!document.getElementById('export-mastering-enabled').checked) { return null; }
     const loudness = Number(document.getElementById('export-mastering-loudness').value);

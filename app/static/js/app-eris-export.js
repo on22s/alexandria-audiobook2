@@ -241,7 +241,7 @@
                 chapters: parseChapterSelection(document.getElementById('chapter-selection').value),
                 changed_only: document.getElementById('chapter-changed-only').checked,
                 require_ready: document.getElementById('chapter-require-ready').checked,
-                ...(window.getExportMasteringOptions?.() ? {mastering: window.getExportMasteringOptions()} : {}),
+                ...window.getExportProcessingOptions?.(),
                 ...(window.getExportQualityOptions?.() ? {export_quality: window.getExportQualityOptions()} : {})
             };
         }
@@ -269,7 +269,8 @@
         async function getChapterExportPreview(params) {
             const q = new URLSearchParams({ format: params.format, per_chunk_chapters: params.per_chunk_chapters, template: params.template,
                 padding: params.padding, book_name: params.book_name, series_name: params.series_name, volume_number: params.volume_number,
-                changed_only: params.changed_only, require_ready: params.require_ready });
+                changed_only: params.changed_only, require_ready: params.require_ready,
+                ...(params.level_narrator ? {level_narrator: true} : {}) });
             if (params.mastering) { q.set('mastering', JSON.stringify(params.mastering)); }
             if (params.chapters !== null) {
                 params.chapters.forEach(index => q.append('chapters', index));
@@ -381,7 +382,7 @@
                     description: document.getElementById('m4b-description').value,
                     require_ready: document.getElementById('m4b-require-ready').checked,
                     ...publication,
-                    ...(window.getExportMasteringOptions?.() ? {mastering: window.getExportMasteringOptions()} : {}),
+                    ...window.getExportProcessingOptions?.(),
                     ...(window.getExportQualityOptions?.() ? {export_quality: window.getExportQualityOptions()} : {})
                 });
 

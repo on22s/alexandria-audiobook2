@@ -16362,6 +16362,7 @@
   ]
   , "test_mastering_js": [
     "tests.test_mastering_js.MasteringJsTests.test_failed_terminal_export_also_invalidates_report_epoch"
+    , "tests.test_mastering_js.MasteringJsTests.test_narrator_option_is_independent_of_whole_book_mastering"
     , "tests.test_mastering_js.MasteringJsTests.test_off_bounds_and_export_start_invalidate_old_and_pending_measurements"
   ]
   , "test_mastering_measurement_ranges": [
@@ -16994,6 +16995,22 @@
     , "tests.test_narrator_ensemble_member.NarratorEnsembleMemberTests.test_unconfigured_focus_under_character_gender_does_not_abort_rows"
     , "tests.test_narrator_ensemble_member.NarratorEnsembleMemberTests.test_unreached_configured_narrator_cycle_spares_each_reached_spelling_and_recovers"
     , "tests.test_narrator_ensemble_member.NarratorEnsembleMemberTests.test_unreached_configured_narrator_cycle_spares_healthy_rows_projection_and_saves"
+  ]
+  , "test_narrator_leveling": [
+    "tests.test_narrator_leveling.NarratorMeterTests.test_absolute_relative_gates_short_proxy_and_incomplete_tail"
+    , "tests.test_narrator_leveling.NarratorMeterTests.test_bs1770_reference_filters_and_opposite_phase_channels"
+    , "tests.test_narrator_leveling.NarratorMeterTests.test_clamp_silence_singleton_and_separate_voice_medians"
+    , "tests.test_narrator_leveling.NarratorMeterTests.test_gapless_join_cannot_add_a_peak_between_takes"
+    , "tests.test_narrator_leveling.NarratorMeterTests.test_intersample_peak_at_stream_boundary_caps_both_channels"
+    , "tests.test_narrator_leveling.NarratorMeterTests.test_narrator_pair_gets_closer_and_dialogue_never_changes"
+    , "tests.test_narrator_leveling.NarratorMeterTests.test_shape_refusal_and_cancellation_before_completion"
+    , "tests.test_narrator_leveling.NarratorMeterTests.test_stage_and_segment_are_identical_for_each_pcm_width"
+  ]
+  , "test_narrator_leveling_exports": [
+    "tests.test_narrator_leveling_exports.LevelingRequestTests.test_only_explicit_true_opts_in"
+    , "tests.test_narrator_leveling_exports.NarratorExportTests.test_mastering_sees_leveled_pcm_and_cancellation_preserves_last_file"
+    , "tests.test_narrator_leveling_exports.NarratorExportTests.test_merge_and_m4b_use_real_post_trim_frame_ranges"
+    , "tests.test_narrator_leveling_exports.NarratorExportTests.test_real_chapter_selection_reuse_role_changes_and_unchanged_dialogue"
   ]
   , "test_narrator_prior_wiring": [
     "tests.test_narrator_prior_wiring.PromptTest.test_a_narrator_of_NARRATOR_is_rejected"
