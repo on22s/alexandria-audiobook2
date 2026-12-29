@@ -6168,6 +6168,29 @@ class ChapterReaderLimitTests(unittest.TestCase):
                     with mock.patch('epub_html5.Html5Reader.get_chapter', return_value=None):
                         self.assertEqual(f'A {ref} B.', extract_epub_text('test.epub', archive_bytes=raw))
                         self.assertEqual(f'A {ref} B.', _load_bytes(raw).strip())
+        # Parameterized XHTML routes through EbookLib's generic item and BeautifulSoup.
+        for label, doc, expected in (
+            ('malformed_semicolon', f'<html xmlns="{XHTML_NS}"><body><p>A {ref} B</body></html>', f'A {ref} B'),
+            ('malformed_bare', f'<html xmlns="{XHTML_NS}"><body><p>A &#{"9" * 4500} B</body></html>',
+             f'A &#{"9" * 4500} B'),
+            ('wellformed_zero_padded', f'<html xmlns="{XHTML_NS}"><body><p>A &#{"0" * 4500}65; B</p></body></html>',
+             f'A &#{"0" * 4500}65; B'),
+        ):
+            raw = make_epub('', media_type='application/xhtml+xml; charset=utf-8',
+                            raw_document=doc.encode(), toc_links=[])
+            with self.subTest(xhtml_param=label):
+                self.assertEqual(expected, extract_epub_text('test.epub', archive_bytes=raw))
+                self.assertEqual(expected, _load_bytes(raw).strip())
+        # Plain XHTML head-body fallback must not crash BeautifulSoup and leak hidden content.
+        hb_doc = (
+            '<!DOCTYPE html SYSTEM "http://example.invalid/xhtml.dtd">'
+            f'<html xmlns="{XHTML_NS}">'
+            '<head><title>T</title><body><p>Head body.</p><p hidden="">Secret.</p></body></head>'
+            f'<p>&nbsp; &#{"0" * 4500}65;</p></html>'
+        )
+        hb_raw = make_epub('', media_type='application/xhtml+xml', raw_document=hb_doc.encode(), toc_links=[])
+        self.assertNotIn('Secret.', extract_epub_text('test.epub', archive_bytes=hb_raw))
+        self.assertNotIn('Secret.', _load_bytes(hb_raw))
 
 
 if __name__ == '__main__':

@@ -5,6 +5,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 import alexandria_alignment as alignment
+import nanahoshi_epub_html_flow as html_flow
+import nanahoshi_epub_markup_cleanup as cleanup
 import nanahoshi_epub_text_decode as decode
 import norn_epub_xml_safety as safety
 import norn_readaloud_markup as markup
@@ -45,6 +47,15 @@ class ChapterLimitTests(unittest.TestCase):
         with self.assertRaises(safety.UnsafeXmlEntityError):
             safety._validate_xml_entities(literal)
 
+        # Bytes input with both decode damage and an unsafe DTD still refuses.
+        damaged_dtd = (
+            b'<!DOCTYPE html [<!ENTITY e "' + b'x' * 4097
+            + b'">]><html xmlns="http://www.w3.org/1999/xhtml">'
+            + b'<body><p title="&e;">Hi</p><!-- \xff --></body></html>'
+        )
+        with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'DTD'):
+            alignment.strip_hidden_xml(damaged_dtd)
+
     def test_attributes_in_entity_markup_count_toward_the_output_limit(self):
         # 100 attributes per reference. The padding allows the byte growth,
         # so the 16,384 attribute limit decides which document can pass.
@@ -69,6 +80,36 @@ class ChapterLimitTests(unittest.TestCase):
                     self.assertTrue(all(len(call.args[0]) < 640 for call in convert.call_args_list))
         flow = alignment.HtmlFlowParser.read_chapter('<p>&#' + '0' * 637 + '65;</p>', omit_hidden=True)
         self.assertEqual('<p>A</p>', ''.join(flow.parts))
+        if alignment.EPUB_AVAILABLE:
+            for ref in ('&#' + '9' * 4500 + ';', '&#' + '9' * 4500, '&#' + '0' * 4500 + '65;'):
+                soup = html_flow._parse_html_soup(f'<p title="{ref}">A {ref} &#66;.</p>')
+                self.assertEqual(f'A {ref} B.', soup.p.get_text())
+                self.assertEqual(ref, soup.p['title'])
+
+    def test_names_that_damage_makes_equal_share_one_limit(self):
+        # The raw names differ, so the check of the source bytes accepts both
+        # pages. The decode marks both bad bytes alike, so the names become one.
+        for count, reason in ((64, 'not valid utf-8'), (65, 'revisits too many attributes')):
+            declarations = ''.join(
+                f'<!ATTLIST g{byte} ' + ' '.join(f'{letter}{i} CDATA #IMPLIED' for i in range(count)) + '>'
+                for byte, letter in (('\udcfe', 'a'), ('\udcff', 'b')))
+            raw = _page(declarations, '<g\udcfe/><g\udcff/>').encode('utf-8', 'surrogateescape')
+            decode.check_epub_xml_dtd(raw)
+            # Without EbookLib, only the damage check itself reads the marked DTD.
+            for available in (cleanup.EPUB_AVAILABLE, False):
+                with self.subTest(count=count, available=available), patch.object(cleanup, 'EPUB_AVAILABLE', available):
+                    with self.assertRaisesRegex(alignment.EpubMarkupRefusal, reason):
+                        alignment.decode_epub_markup(raw)
+
+    def test_damage_does_not_change_the_check_of_a_partial_read(self):
+        # The first read of a stream can stop before a declaration ends.
+        for damage in (b'y', b'\xff'):
+            cut = b'<!DOCTYPE svg [<!--' + damage + b'--><!ENTITY e "' + b'x' * 4097 + b'"'
+            with self.subTest(damage=damage):
+                decode.check_epub_xml_dtd(cut, partial=True)
+                for raw, partial in ((cut, False), (cut + b'>', True)):
+                    with self.assertRaisesRegex(decode.EpubDtdRefusal, 'values exceed'):
+                        decode.check_epub_xml_dtd(raw, partial=partial)
 
     def test_utf16_damage_after_the_body_cannot_hide_declarations(self):
         for codec in ('utf-16-le', 'utf-16-be'):

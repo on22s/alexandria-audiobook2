@@ -1466,6 +1466,8 @@ def strip_hidden_xml(content):
     if not isinstance(content, str):
         try:
             content, declared_usable = _read_epub_markup(content)
+        except EpubDtdRefusal:
+            raise
         except (LookupError, ValueError, UnicodeError):
             # The declaration is unusable and the bytes are not UTF-8 either.
             # origin/main narrated such a document through ebooklib; hidden

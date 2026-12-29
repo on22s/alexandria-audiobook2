@@ -835,7 +835,7 @@ def check_epub_xml_dtd(raw, resource=None, *, attributes_only=False, partial=Fal
             # Readers can remove more than one byte order mark.
             data = data.lstrip(codecs.BOM_UTF8)
             if not _scan_epub_dtd(data, resource, partial=partial) and not data.isascii():
-                _scan_epub_dtd(data, resource, byte_view=True)
+                _scan_epub_dtd(data, resource, byte_view=True, partial=partial)
 
 
 def parse_epub_tree(markup, resource=None, *, encoding=None):

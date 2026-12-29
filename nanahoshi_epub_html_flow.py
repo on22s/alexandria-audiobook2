@@ -392,6 +392,14 @@ class Html5CommentMixin:
 
     _html5_at_end = False
 
+    def feed(self, data):
+        # HTMLParser decodes attributes even with convert_charrefs off, and
+        # BeautifulSoup converts each number in text itself. Quote overlong
+        # references here so every reader that shares this mixin is bounded.
+        if '&#' in data:
+            data = _LONG_HTML_REFERENCE_RE.sub('&amp;', data)
+        super().feed(data)
+
     def parse_comment(self, i, report=True):
         rawdata = self.rawdata
         match = (_HTML5_COMMENT_END_RE.search(rawdata, i + 4)
