@@ -10674,10 +10674,12 @@
     , "tests.test_failed_persona_previews.PersonaPartTests.test_the_parts_make_the_failed_voices_and_the_first_two_change_no_card"
     , "tests.test_failed_persona_previews.PersonaPartTests.test_the_voices_of_two_ages_replace_the_failed_text"
     , "tests.test_failed_persona_previews.RecordTests.test_a_damaged_record_hides_no_voice"
+    , "tests.test_failed_persona_previews.RecordTests.test_a_failed_preview_copy_without_text_writes_no_record"
     , "tests.test_failed_persona_previews.RecordTests.test_a_record_that_cannot_be_saved_does_not_stop_the_run"
     , "tests.test_failed_persona_previews.RecordTests.test_a_run_without_a_failure_writes_no_record"
     , "tests.test_failed_persona_previews.RecordTests.test_a_save_puts_back_the_failed_texts_only"
     , "tests.test_failed_persona_previews.RecordTests.test_each_book_has_its_own_record"
+    , "tests.test_failed_persona_previews.RecordTests.test_hiding_failed_text_without_a_snapshot_preserves_saved_cards"
     , "tests.test_failed_persona_previews.RetryTests.test_a_chosen_line_is_spoken_with_the_failed_description"
     , "tests.test_failed_persona_previews.RetryTests.test_a_described_voice_whose_new_preview_failed_stays"
     , "tests.test_failed_persona_previews.RetryTests.test_a_described_voice_without_a_failure_stays"
@@ -10694,6 +10696,7 @@
     , "tests.test_failed_persona_previews.RetryTests.test_a_run_without_that_option_also_takes_the_failed_ones_as_new"
     , "tests.test_failed_persona_previews.RetryTests.test_a_text_that_the_user_goes_back_to_after_the_voice_was_made_stays"
     , "tests.test_failed_persona_previews.RetryTests.test_a_voice_that_the_user_chose_after_the_failure_stays"
+    , "tests.test_failed_persona_previews.RetryTests.test_approving_only_the_voice_keeps_it_on_retry"
     , "tests.test_failed_persona_previews.RetryTests.test_the_lines_are_compared_with_the_card_that_had_the_failed_text"
   ]
   , "test_failover_client_cleanup": [
@@ -18343,6 +18346,7 @@
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_copied_card_starts_no_narrator_strategy"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_damaged_card_of_another_spelling_does_not_stop_a_run"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_failed_preview_keeps_the_voice_of_a_card_without_a_type"
+    , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_first_state_save_leaves_idle_states_on_the_original_spelling"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_line_that_the_editor_gave_to_another_spelling_keeps_its_voice"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_link_can_lead_to_a_name_that_is_a_link_itself"
     , "tests.test_persona_run_voice_rule.PersonaRunCaseTests.test_a_link_leads_to_the_name_that_the_run_printed"
@@ -20077,7 +20081,9 @@
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_property_module_uses_shared_hypothesis_profile"
   ]
   , "test_property_persona_name_lookup": [
-    "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_links_are_refused_only_if_they_contradict_each_other"
+    "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_first_publication_inherits_only_manual_and_referenced_versions"
+    , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_first_publication_tolerates_damaged_versions_and_timeline_points"
+    , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_links_are_refused_only_if_they_contradict_each_other"
     , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_opening_page_or_recovering_state_preserves_saved_voice"
     , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_persona_run_gives_at_most_one_new_voice_per_person"
     , "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_the_shared_profile_is_in_force"
