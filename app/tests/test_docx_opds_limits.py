@@ -17,7 +17,7 @@ from tests.test_docx_preview import archive
 
 WIDE_TAG = '<x a="" b="" c="" d=""/>'
 TEXTS = ('', 'word\n', "'", '=' * 14, '>=' * 14, '""=' * 6)
-LITERALS = (*TEXTS, WIDE_TAG, '<', ']', ']]>', '-->', '?>', '<![CDATA[', '<!--', '<?')
+LITERALS = (*TEXTS, WIDE_TAG, '<', ']', ']>', '->', '>', ']]>', '-->', '?>', '<![CDATA[', '<!--', '<?')
 
 
 def build_section(opening, closing, forbidden):
@@ -59,15 +59,23 @@ class DocxTagWidthTests(unittest.TestCase):
     @example(pieces=[f'<?p {WIDE_TAG}?>'])
     @example(pieces=[f'<!--<![CDATA[-->{WIDE_TAG}<![CDATA[]]>'])
     @example(pieces=['<x a=""/><?p?>'])
+    @example(pieces=[f'<![CDATA[]>{WIDE_TAG}]]>'])
+    @example(pieces=[f'<!--->{WIDE_TAG}-->'])
+    @example(pieces=[f'<?p ? >{WIDE_TAG}?>'])
+    @example(pieces=[f'<!---x{WIDE_TAG}-->'])
+    @example(pieces=['<?p?>', '<x a="?>" b="" c="" d=""/>'])
     def test_refuses_exactly_the_tags_that_expat_delivers_too_wide(self, pieces):
         value = f'<r>{"".join(pieces)}</r>'
         widest = get_widest_tag(value)
         for limit in range(8):
-            with self.subTest(limit=limit), patch.object(docx, 'MAX_TAG_ATTRIBUTES', limit):
+            with patch.object(docx, 'MAX_TAG_ATTRIBUTES', limit):
                 if widest <= limit:
-                    docx._check_tag_width(value)
+                    try:
+                        docx._check_tag_width(value)
+                    except ValueError as error:
+                        self.fail(f'limit={limit}: {error}')
                     continue
-                with self.assertRaisesRegex(ValueError, '^Too many attributes on one DOCX XML tag$'):
+                with self.assertRaisesRegex(ValueError, '^Too many attributes on one DOCX XML tag$', msg=f'limit={limit}'):
                     docx._check_tag_width(value)
 
     def test_shortest_attributes_reach_the_exact_limit(self):
@@ -133,6 +141,30 @@ class DocxTagWidthTests(unittest.TestCase):
             docx._check_tag_width(value)
         self.assertEqual(5, matched.count(section))
         self.assertEqual(['""', '>'] * 4, [item for item in matched if item != section])
+
+    def test_each_candidate_reads_its_sections_once(self):
+        calls, matched = [], []
+        compile_pattern = docx.re.compile
+
+        def compile_recorded(pattern):
+            compiled = compile_pattern(pattern)
+
+            def finditer(*args):
+                calls.append(pattern)
+                for match in compiled.finditer(*args):
+                    matched.append(match.group())
+                    yield match
+
+            return Mock(wraps=compiled, finditer=finditer)
+
+        section, fake = '<![CDATA[]]>', f'<![CDATA[{WIDE_TAG}]]>'
+        value = f'<r>{section * 5}{fake * 3}<x a="" b="" c="" d="" e=""/></r>'
+        with patch.object(docx, 'MAX_TAG_ATTRIBUTES', 3), patch.object(docx, 're', wraps=docx.re) as regex:
+            regex.compile.side_effect = compile_recorded
+            with self.assertRaisesRegex(ValueError, '^Too many attributes on one DOCX XML tag$'):
+                docx._check_tag_width(value)
+        self.assertEqual(4, sum('CDATA' in pattern for pattern in calls))
+        self.assertEqual([5, 3], [matched.count(section), matched.count(fake)])
 
 
 class DocxBudgetTests(unittest.TestCase):

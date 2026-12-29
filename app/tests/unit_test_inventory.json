@@ -7936,6 +7936,7 @@
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_standalone_tree_starts_with_a_full_budget"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_tag_width_skips_long_element_text"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_wide_tag_stops_before_expat_allocates_its_attribute_map"
+    , "tests.test_docx_opds_limits.DocxTagWidthTests.test_each_candidate_reads_its_sections_once"
     , "tests.test_docx_opds_limits.DocxTagWidthTests.test_later_candidates_do_not_read_earlier_sections_again"
     , "tests.test_docx_opds_limits.DocxTagWidthTests.test_refuses_exactly_the_tags_that_expat_delivers_too_wide"
     , "tests.test_docx_opds_limits.DocxTagWidthTests.test_section_count_does_not_add_python_steps"
