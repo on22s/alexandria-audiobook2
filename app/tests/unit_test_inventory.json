@@ -10914,6 +10914,7 @@
     , "tests.test_file_access.WindowsAnswers.test_the_search_for_an_open_file_in_a_folder_has_a_limit"
     , "tests.test_file_access.WindowsAnswers.test_the_sentences_name_the_file_and_no_folder"
     , "tests.test_file_access.WindowsAnswers.test_the_start_warns_only_above_the_limit"
+    , "tests.test_file_access.WindowsAnswers.test_unc_roots_hide_the_host_and_share_but_files_keep_their_name"
   ]
   , "test_file_lock_ownership": [
     "tests.test_file_lock_ownership.ConcurrentLockCreationTests.test_simultaneous_descriptor_relative_creation_opens_one_file"
@@ -15858,6 +15859,7 @@
     , "tests.test_lora_batch_preflight.BatchPreflightTests.test_damaged_last_zip_refuses_entire_dry_and_full_batch"
     , "tests.test_lora_batch_preflight.BatchPreflightTests.test_native_training_split_reference_and_nonfinite_audio"
     , "tests.test_lora_batch_preflight.BatchPreflightTests.test_output_access_and_disk_fail_without_creating_paths"
+    , "tests.test_lora_batch_preflight.BatchPreflightTests.test_preflight_removes_extraction_locks_for_valid_and_damaged_archives"
     , "tests.test_lora_batch_preflight.BatchPreflightTests.test_training_audio_escape_is_rejected_with_valid_reference_and_audio"
     , "tests.test_lora_batch_preflight.BatchPreflightTests.test_valid_cpu_dry_run_preserves_data_allowing_only_native_archive_leases"
   ]
