@@ -136,7 +136,7 @@ Follow the [contribution guide](../../.github/CONTRIBUTING.md) and its
   audits after a merge. The `merge=ours` entries in `.gitattributes` rely
   on those hooks. Keep the [test inventory](../../app/tests/unit_test_inventory.json)
   in sync with discovery. The [test workflow](../../.github/workflows/tests.yml)
-  checks that all six shards together run the full inventory.
+  checks that all eight shards together run the full inventory.
 - To update the [route tables](../wiki/API-Reference.md#routes), run
   `python app/update_readme_api_reference.py` after updating the API contract.
 - Dropdown tests need Chrome, Edge or Chromium. If detection fails,
