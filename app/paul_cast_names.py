@@ -561,10 +561,11 @@ def _get_words(label):
 
 
 _NAME_JOINERS = str.maketrans("", "", "'’ʼʻ＇")
-_ROMANIZED_ADDRESS = frozenset("oji ojii oba obaa onii onee otou okaa ojou kami".split())
+_ROMANIZED_ADDRESS = frozenset("oji ojii oba obaa onii onee otou okaa ojou kami jii baa nee aniki anego".split())
+_TITLE_MACRONS = str.maketrans({"ā": "aa", "ī": "ii", "ū": "uu", "ē": "ee", "ō": "ou"})
 _ROMANIZED_HONORIFICS = (
     _ROMANIZED_ADDRESS
-    | frozenset("san kun chan sama senpai sempai sensei dono shi tan chin pyon shishou hime heika denka kyou bozu".split())
+    | frozenset("san kun chan sama senpai sempai sensei dono shi tan chin pyon shishou hime heika denka kyou bozu bouzu".split())
     | {stem + title for stem in _ROMANIZED_ADDRESS for title in ("san", "chan", "sama", "kun")}
 )
 
@@ -585,12 +586,19 @@ def _get_name_words(label):
     return tuple(words)
 
 
+def _get_romanized_title_key(word):
+    """Compare otō with otou and onē with onee without respelling the name itself."""
+    return unicodedata.normalize("NFC", word.casefold()).translate(_TITLE_MACRONS)
+
+
 def _get_romanized_name_stem(label):
     """Strip a run of titles from the right, stopping at the name's own hyphens."""
     normalized = _normalize_group_dashes(label)
     end = len(normalized)
-    while (dash := normalized.rfind("-", 0, end)) > 0 and normalized[dash - 1].isalnum():
-        if normalized[dash + 1:end].casefold() not in _ROMANIZED_HONORIFICS:
+    while (dash := normalized.rfind("-", 0, end)) > 0:
+        if not (normalized[dash - 1].isalnum() or normalized[dash - 1] == "\u0304"):
+            break
+        if _get_romanized_title_key(normalized[dash + 1:end]) not in _ROMANIZED_HONORIFICS:
             break
         end = dash
     return label[:end] if end < len(normalized) else None
@@ -616,12 +624,8 @@ def _get_untitled_name(label):
     return key.removesuffix(_get_ja_honorific_ending(key))
 
 
-# Place endings (also common in family names), given-name endings and noun suffixes such as 術 in 忍術.
-_JA_COMPOUND_ENDINGS = frozenset("野見殿田畑沼川河山岡村坂谷沢澤島崎﨑橋塚子術字校日")
-
-
 def _is_kanji_name_part(char, full):
-    """Allow two single-kanji parts unless the pair reads as one word. Longer names need evidence for a split."""
+    """Require evidence for the split. Two kanji alone cannot tell a full name from a word like 森林."""
     if full == char:
         return True
     if full in _JA_STANDALONE_SURNAMES or not full.startswith(char) and not full.endswith(char):
@@ -630,15 +634,9 @@ def _is_kanji_name_part(char, full):
         return True
     if full[:2] in _JA_STANDALONE_SURNAMES or re.match(_ZH_COMPOUND_SURNAME, full):
         return False
-    if len(full) == 2 and all(map(_is_kanji, full)):
-        if full in _JA_SPOKEN_ROLES or _ZH_PERSON_NOUN_RE.fullmatch(full):
-            return False
-        if _ZH_SHORT_NAME_RE.fullmatch(full):
-            return True
-        # A known word, including the place 花蓮 and the flower 蓮花 or 蓮華, is weak evidence for a split.
-        # Otherwise either character can stand for the person, even with an unfamiliar surname.
-        return not (_UNCASED_DESCRIPTION_RE.search(full) or _get_dot_speaker_kind(full)
-                    or full[-1] in _JA_COMPOUND_ENDINGS or full in ("花蓮", "蓮花", "蓮華"))
+    if len(full) == 2:
+        return (bool(_ZH_SHORT_NAME_RE.fullmatch(full)) and full not in _JA_SPOKEN_ROLES
+                and not _ZH_PERSON_NOUN_RE.fullmatch(full))
     if full.startswith(char) and _get_dot_speaker_kind(full[1:]) == "name":
         return True
     # A three-character Chinese name can have a two-character given name. Its last character alone is ambiguous.
@@ -650,7 +648,11 @@ def _get_text_with_normalized_dashes(text):
     return _normalize_group_dashes(text)
 
 
-_JA_NAME_BOUNDARY = r"(?:\W|から|より|まで|だけ|こそ|さえ|しか|[はがをにへでのもとやかねよば])"
+# Sentence-final particles need a break of their own. Otherwise さ could match the start of さんぽ.
+_JA_NAME_BOUNDARY = (
+    r"(?:\W|から|より|まで|だけ|こそ|さえ|しか|ほど|など|くらい|ながら|けど|けれど|って|だの"
+    r"|[はがをにへでのもとやかねよば]|[さなわぞぜ](?=$|\W))"
+)
 _JA_NAME_TITLE = "(?:" + "|".join(map(re.escape, _JA_HONORIFIC_ENDINGS)) + ")"
 
 
@@ -795,9 +797,11 @@ def _get_label_style(label, text, *, for_link=False):
     if not spans:
         return None
     stem = _get_romanized_name_stem(label)
-    if (not for_link and stem and get_speaker_identity_key(stem) not in _ROMANIZED_ADDRESS
-            and any(_get_romanized_name_stem(text[start:end]) for start, end in spans)):
-        return "name"
+    if stem and any(_get_romanized_name_stem(text[start:end]) for start, end in spans):
+        if _get_romanized_title_key(stem) in _ROMANIZED_ADDRESS:
+            return "words"
+        if not for_link:
+            return "name"
     small = [(start, end) for start, end in spans if text[start].islower()]
     capitals = sum(_is_single_word_attested_by_mid_sentence_capital(text, [span]) for span in spans)
     if capitals > 2 * len(small):
