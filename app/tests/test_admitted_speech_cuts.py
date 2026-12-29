@@ -1,0 +1,202 @@
+"""Step 1 needs the source gap as well as the two sides of a cut (#3195, #3196)."""
+
+import json
+import unittest
+from dataclasses import replace
+from unittest.mock import patch
+
+import pass_quality as pq
+import sylphiette_segment_cut_plan as planner
+import sylphiette_segment_step as step
+import three_pass_generate as tp
+from generate_script import LLMGenParams, split_into_chunk_records
+from llm_request_budget import get_prompt_token_estimate
+from lmstudio_settings import TokenBudgetError
+from three_pass_run_spec import canonical_spec
+
+SPEECH = "“" + "The morning light moved across the floor slowly. " * 25 + "Now wait.”"
+LEFT = "“Keep walking. " + "The clerks set the papers aside. " * 17 + "Nora hurried past the Rev."
+BOOK = LEFT + " Green. " + "go " * 175 + "home."
+AUTO = LLMGenParams(segmentation="auto")
+LEXICAL = LLMGenParams(segmentation="lexical", max_input_tokens=186,
+                       segment_system_prompt="Segment the source.", segment_user_prompt_template="{chunk}")
+OLD_AUTO = "context_binary_tail_parse_agreement_quote_roles_bounded_splits"
+OLD_NATIVE = "context_parse_agreement_quote_roles_original_cuts"
+OLD_RANK = "context_binary_tail_event_phrase_rank_bounded_splits"
+
+
+def get_chunks(text, size, params=AUTO, plan=True):
+    return [r["text"] for r in tp.get_segment_chunk_records(text, size, params, relocate_source_cuts=plan)]
+
+
+def get_prompt_sizes(chunks, params):
+    sizes = []
+    for chunk, analysis in zip(chunks, pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=False), strict=True):
+        if tp.quote_regions_decision(params.segmentation, chunk, analysis)[0] is None:
+            system, template = tp.get_segment_request_prompts(params, chunk=chunk, quote_analysis=analysis)
+            user = tp.get_segment_user_prompt(template.format(chunk=chunk), analysis)
+            sizes.append(get_prompt_token_estimate([{"content": system}, {"content": user}]))
+    return sizes
+
+
+class AdmittedSpeechTests(unittest.TestCase):
+    def test_proven_speech_keeps_every_word_and_makes_no_requests(self):
+        for context in (None, 8192):
+            params = replace(AUTO, context_length=context)
+            for plan in (True, tp.NATIVE_AUTO_QUOTE_PLAN):
+                with self.subTest(plan=plan, context=context):
+                    chunks = get_chunks(SPEECH, 600, params, plan)
+                    self.assertEqual([600, 599, 35], list(map(len, chunks)))
+                    decisions = tp.get_step1_quote_decisions(chunks, params)
+                    self.assertEqual(["quote_presegmented_continuation"] * 3, [d[1] for d in decisions])
+                    rows = [row for entries, _, _ in decisions for row in entries]
+                    self.assertEqual(["SPOKEN"] * 3, [r["type"] for r in rows])
+                    self.assertEqual(SPEECH[1:-1], " ".join(r["text"] for r in rows))
+                    settings = dict(chunk_size=600, segmentation="auto", relocate_source_cuts=plan)
+                    self.assertEqual(0, tp.get_three_pass_planned_calls(SPEECH, settings, params)[1])
+
+    def test_a_line_feed_between_complete_turns_is_not_continuation(self):
+        text = '"Come in." said Jan.\n"No -- I won\'t."'
+        records = split_into_chunk_records(text, 21)
+        self.assertTrue(records[0]["continues_paragraph_to_next"])
+        self.assertTrue(records[1]["continues_paragraph_from_previous"])
+        self.assertIsNone(tp.get_step1_quote_resolutions(get_chunks(text, 21), AUTO)[1])
+
+    def test_only_the_proven_run_in_a_book_inherits_speech(self):
+        repeated = SPEECH[:600] + " \n" + SPEECH[601:]
+        chunks = get_chunks("At noon.\n \nA bell rang.\n\n" + SPEECH + "\n\n" + repeated, 600)
+        self.assertEqual(chunks[1:4], chunks[4:])
+        decisions = tp.get_step1_quote_resolutions(chunks, AUTO)
+        self.assertEqual(["quote_presegmented_continuation"] * 3, decisions[1:4])
+        self.assertEqual([None, None], decisions[-2:])
+        straight = '"' + SPEECH[1:-1] + '"'
+        pair = get_chunks(SPEECH + "\n\n" + straight, 600)
+        self.assertEqual(["quote_presegmented_continuation"] * 6, tp.get_step1_quote_resolutions(pair, AUTO))
+        for text in ("The sign read " + SPEECH, "The title was " + SPEECH + ".", SPEECH + " she said.",
+                     SPEECH.replace("light", "“light”", 1)):
+            with self.subTest(opening=text[:30]):
+                self.assertIsNone(tp.get_step1_quote_resolutions(get_chunks(text, 600), AUTO)[1])
+
+    def test_line_boundary_or_missing_closer_cannot_authorize_skip_or_fallback(self):
+        left, tail = SPEECH[:600], SPEECH[601:]
+        self.assertEqual(" ", SPEECH[600])
+        for gap in ("\n", "\r\n", "\n \n", "\u2028", "\u2029", " "):
+            with self.subTest(gap=gap):
+                source = left + gap + (tail[:-1] if gap == " " else tail)
+                chunks = get_chunks(source, 600)
+                self.assertIsNone(tp.get_step1_quote_resolutions(chunks, AUTO)[1])
+                analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
+                self.assertTrue(tp.is_marks_split_unvouched(analysis))
+                self.assertEqual([], step._get_marks_split(chunks[1], analysis, AUTO))
+
+    def test_old_plans_and_plain_strings_have_no_proof(self):
+        params = replace(AUTO, context_length=8192)
+        chunks = get_chunks(SPEECH, 600, params)
+        for plan in (OLD_NATIVE, OLD_AUTO, "parse_agreement_quote_roles_bounded_splits"):
+            self.assertIs(True, tp.get_auto_quote_policy(plan))
+            self.assertEqual(plan, tp.get_checkpoint_cut_plan(tp.get_saved_plan_fields(plan)))
+            old = get_chunks(SPEECH, 600, params, plan)
+            self.assertEqual(chunks, old)
+            self.assertEqual([None, None], tp.get_step1_quote_resolutions(old, params)[1:])
+        for plain in (json.loads(json.dumps(chunks)), chunks[:-1], [chunks[0], "Changed.", chunks[2]],
+                      [chunks[0], "wrong words.", chunks[2]]):
+            self.assertIsNone(tp.get_step1_quote_resolutions(plain, params)[1])
+        verified = list(pq.iter_chunk_quote_analyses(chunks))[1]
+        self.assertFalse(tp.is_marks_split_unvouched(verified))
+        self.assertEqual([{"type": "SPOKEN", "text": chunks[1]}], step._get_marks_split(chunks[1], verified, params))
+        self.assertFalse(tp.validate_segment_for_params(
+            chunks[1], [{"type": "NARRATOR", "text": chunks[1]}], params, verified)["passed"])
+        adaptive = next(pq.iter_chunk_quote_analyses(
+            [chunks[1]], initial_depth=1, initial_outer_opener="“", previous_tail=chunks[0], allow_open_end=True))
+        self.assertTrue(tp.is_marks_split_unvouched(adaptive))
+        opted_in = replace(AUTO, model_system=True)
+        self.assertTrue(tp.is_marks_split_unvouched(
+            list(pq.iter_chunk_quote_analyses(get_chunks(SPEECH, 600, opted_in)))[1]))
+
+    def test_proof_requires_both_flags_and_exact_source_offsets(self):
+        records = split_into_chunk_records(SPEECH, 600)
+
+        def resolutions(source, pieces):
+            return tp.get_step1_quote_resolutions(
+                [r["text"] for r in planner._get_speech_records(source, pieces)], AUTO)
+
+        self.assertIsNotNone(resolutions(SPEECH, records)[1])
+        self.assertIsNone(resolutions(SPEECH[:600] + " lost " + SPEECH[601:], records)[1])
+        self.assertIsNone(resolutions(SPEECH + " lost", records)[1])
+        for index, key in ((0, "continues_paragraph_to_next"), (1, "continues_paragraph_from_previous"),
+                           (0, "cut_inside_quote"), (1, "cut_inside_quote")):
+            for value in (None, 1):
+                with self.subTest(index=index, key=key, value=value):
+                    pieces = [dict(r) for r in records]
+                    if value is None:
+                        del pieces[index][key]
+                    else:
+                        pieces[index][key] = value
+                    self.assertIsNone(resolutions(SPEECH, pieces)[1])
+        parent = list(pq.iter_chunk_quote_analyses(get_chunks(SPEECH, 600), unverified_parent=True))
+        self.assertTrue(tp.is_marks_split_unvouched(parent[1]))
+
+
+class RelocationBudgetTests(unittest.TestCase):
+    def test_only_fresh_short_input_limited_plans_get_the_new_rank_marker(self):
+        marker = tp.get_context_cut_plan(True, 602, LEXICAL)
+        self.assertIs(False, tp.get_auto_quote_policy(marker))
+        self.assertEqual(marker, tp.get_context_cut_plan(True, 30000, LEXICAL))
+        self.assertIs(True, tp.get_context_cut_plan(True, 30001, LEXICAL))
+        self.assertIs(True, tp.get_context_cut_plan(True, 30000, replace(LEXICAL, segmentation="quotes")))
+        self.assertIs(True, tp.get_context_cut_plan(True, 30000, replace(LEXICAL, max_input_tokens=None)))
+        self.assertIs(False, tp.get_auto_quote_policy(1))
+        self.assertIs(True, tp.get_auto_quote_policy(True))
+        for plan in (tp.AUTO_QUOTE_CUT_PLAN, tp.CONTEXT_BINARY_AUTO_CUT_PLAN, tp.NATIVE_AUTO_QUOTE_PLAN):
+            self.assertIs(True, tp.get_auto_quote_policy(plan))
+            self.assertEqual(plan, tp.get_context_cut_plan(plan, 602, LEXICAL))
+        self.assertIs(False, tp.get_context_cut_plan(False, 602, LEXICAL))
+
+    def test_proposal_uses_the_runs_brackets_reading_and_ending(self):
+        params = replace(LEXICAL, bracket_roles={"angle": "system"}, max_input_tokens=400)
+        with (patch.object(planner, "iter_chunk_quote_analyses", wraps=pq.iter_chunk_quote_analyses) as reads,
+              patch.object(planner, "get_segment_request_prompts", wraps=tp.get_segment_request_prompts) as prompts):
+            pieces = get_chunks(BOOK, 602, params)
+        self.assertEqual([575, 564], list(map(len, pieces)))
+        self.assertEqual(params.bracket_roles, reads.call_args.kwargs["bracket_roles"])
+        self.assertFalse(reads.call_args.kwargs["earlier_reading"])
+        analysis = prompts.call_args.kwargs["quote_analysis"]
+        self.assertTrue(analysis["unmarked_start"])
+        self.assertEqual(pieces[0][-240:], analysis["previous_quote_tail"])
+
+    def test_short_proposal_includes_the_ending_even_without_a_context_size(self):
+        original = [r["text"] for r in split_into_chunk_records(BOOK, 602)]
+        moved = [r["text"] for r in split_into_chunk_records(BOOK, 602, relocate_source_cuts=True)]
+        self.assertEqual([602, 537], list(map(len, original)))
+        self.assertEqual([575, 564], list(map(len, moved)))
+        self.assertEqual(moved, get_chunks(BOOK, 602, LEXICAL, tp.EVENT_PHRASE_RANK_CUT_PLAN))
+        self.assertEqual(original, get_chunks(BOOK, 602, LEXICAL))
+        limit, = get_prompt_sizes(moved, LEXICAL)
+        original_limit, = get_prompt_sizes(original, LEXICAL)
+        self.assertGreater(original_limit, 186)
+        self.assertGreater(limit, original_limit)
+        settings = dict(chunk_size=602, segmentation="lexical", max_tokens=4096)
+        with self.assertRaisesRegex(TokenBudgetError, rf"segment prompt estimate \({original_limit}\).*186"):
+            tp.build_three_pass_request_preflight(BOOK, settings, 0, 1, params=LEXICAL)
+        for context in (None, 4096):
+            for bound, expected in ((limit - 1, original), (limit, moved)):
+                params = replace(LEXICAL, max_input_tokens=bound, context_length=context)
+                with self.subTest(context=context, bound=bound):
+                    chunks = get_chunks(BOOK, 602, params)
+                    self.assertEqual(expected, chunks)
+                    self.assertLessEqual(max(get_prompt_sizes(chunks, params)), bound)
+
+    def test_context_plan_keeps_the_limit_and_replays_older_layouts(self):
+        params = replace(LEXICAL, context_length=4096)
+        for plan in (OLD_RANK, True):
+            with self.assertRaisesRegex(TokenBudgetError, "Pass-1"):
+                get_chunks(BOOK, 602, params, plan)
+        self.assertEqual(OLD_RANK, tp.get_checkpoint_cut_plan({"relocate_source_cuts": OLD_RANK}))
+        for params in (LEXICAL, replace(LEXICAL, context_length=4096, max_input_tokens=340)):
+            receipt = canonical_spec(prepared_text=BOOK, model_name="fixture", chunk_size=602, params=params,
+                                     options={}, relocate_source_cuts=True)
+            plan = tp.get_source_cut_plan(receipt["spec"])
+            self.assertNotIn(plan, (OLD_RANK, tp.EVENT_PHRASE_RANK_CUT_PLAN))
+            replay = tp.get_segment_chunk_records(BOOK, 602, params, relocate_source_cuts=plan)
+            self.assertEqual(receipt["chunk_records"], replay)
+            self.assertEqual(receipt["spec"]["chunk_digests"], tp.get_segment_chunk_digests(replay))
