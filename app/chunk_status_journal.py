@@ -3,6 +3,8 @@ from chunk_json import decode_script_json, encode_compact_json as _get_json_byte
 from json_depth import JSONDepthError
 import copy
 from collections import Counter
+from contextlib import contextmanager, ExitStack
+from contextvars import ContextVar
 import hashlib
 import json
 import logging
@@ -179,6 +181,25 @@ class _JournalWatch:
 
 class ChunkStatusJournal:
     """Cache only a verified snapshot plus fsynced transitions, bound to a book."""
+    recovery_voice_files: ContextVar[tuple[ExitStack, dict[tuple, str]] | None] = ContextVar(
+        "recovery_voice_files", default=None)
+
+    @classmethod
+    @contextmanager
+    def recovery_scan(cls, *, reuse=False):
+        """Keep protected readers through the last status write of one Cancel or restart."""
+        if reuse and cls.recovery_voice_files.get() is not None:
+            yield
+            return
+        with ExitStack() as readers:
+            hashes = {}
+            token = cls.recovery_voice_files.set((readers, hashes))
+            try:
+                yield
+            finally:
+                cls.recovery_voice_files.reset(token)
+                hashes.clear()
+
     def __init__(self, chunks_path, book_identity):
         self.snapshot = Path(chunks_path)
         self.path = Path(get_chunk_status_journal_path(chunks_path))

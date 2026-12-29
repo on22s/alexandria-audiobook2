@@ -1808,17 +1808,18 @@ class ProjectManager:
     def _reset_captured_generations(self, captured, indices, done_indices):
         """Reset generating owners; count unfinished requests and report stale inputs."""
         count, failed = 0, []
-        for idx in indices:
-            if idx in done_indices:
-                continue
-            chunk = get_captured_chunk(captured, idx)
-            # Owned and direct workers both need the saved take check. A queued
-            # worker may never have entered generating, in which case this only reads.
-            current = self._restore_cancelled_generation(chunk) if chunk else None
-            if current is None:
-                failed.append((idx, GENERATION_INPUTS_CHANGED))
-            else:
-                count += 1
+        with ChunkStatusJournal.recovery_scan():
+            for idx in indices:
+                if idx in done_indices:
+                    continue
+                chunk = get_captured_chunk(captured, idx)
+                # Owned and direct workers both need the saved take check. A queued
+                # worker may never have entered generating, in which case this only reads.
+                current = self._restore_cancelled_generation(chunk) if chunk else None
+                if current is None:
+                    failed.append((idx, GENERATION_INPUTS_CHANGED))
+                else:
+                    count += 1
         return count, failed
 
     def generate_chunk_audio(self, index, admitted_chunk=None):
