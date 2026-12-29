@@ -1740,6 +1740,45 @@ class ParserOutputLimitTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(built)) as archive:
             self.assertEqual(split_svg, archive.read("OEBPS/s.svg"))
 
+    def test_svg_burst_credit_uses_raw_source_bytes_across_encodings(self):
+        cases = (
+            (
+                "windows-1252",
+                b'<?xml version="1.0" encoding="windows-1252"?><!DOCTYPE svg [<!ENTITY x "'
+                + b"A" * 4000
+                + b'">]><!--'
+                + b"a" * (512 * 1024)
+                + b'--><svg><g a="'
+                + (b"&x;" + b"\x80" * 685) * 300
+                + b'"/></svg>',
+            ),
+            (
+                "iso-8859-1",
+                b'<?xml version="1.0" encoding="iso-8859-1"?><!DOCTYPE svg [<!ENTITY x "'
+                + b"A" * 4000
+                + b'">]><!--'
+                + b"a" * (512 * 1024)
+                + b'--><svg><g a="'
+                + (b"&x;" + b"\xe9" * 1025) * 300
+                + b'"/></svg>',
+            ),
+            (
+                "utf-16-le-cjk",
+                (
+                    '<?xml version="1.0" encoding="utf-16"?><!DOCTYPE svg [<!ENTITY x "'
+                    + "A" * 4000
+                    + '">]><!--'
+                    + "a" * (512 * 1024)
+                    + '--><svg><g a="'
+                    + ("&x;" + "界" * 670) * 200
+                    + '"/></svg>'
+                ).encode("utf-16-le"),
+            ),
+        )
+        for label, svg in cases:
+            with self.subTest(codec=label), self.assertRaises(er.UnsafeXmlEntityError):
+                er._svg_has_text(io.BytesIO(svg), resource=f"OEBPS/{label}.svg")
+
     def test_svg_late_doctype_attlist_entity_expansion_refused_across_chunks(self):
         class _ExactSplit(io.BytesIO):
             def __init__(self, data, cuts):
@@ -1786,6 +1825,22 @@ class ParserOutputLimitTests(unittest.TestCase):
         harmless_comment = lead + b'<!DOCTYPE svg [<!ENTITY x "' + b"A" * 100 + b'"><!-- <!ATTLIST g a CDATA "&x;"> -->]><svg><g d="&x;"/></svg>'
         self.assertFalse(er._svg_has_text(io.BytesIO(harmless_cdata)))
         self.assertFalse(er._svg_has_text(io.BytesIO(harmless_comment)))
+
+    def test_attlist_reference_with_a_long_name_is_found_across_reads(self):
+        class _TwoReads(io.BytesIO):
+            def read(self, size=-1):
+                return super().read(size if self.tell() else split)
+
+        # At 4,093 bytes a name can still grow: its value may hold 4,096.
+        for length in (11, 4093):
+            name = "n" * length
+            head = f'<!DOCTYPE svg [<!ENTITY {name} "{"A" * 4096}"><!ATTLIST g a CDATA "'.encode()
+            svg = head + f'&{name};">]><svg/>'.encode()
+            for kept in (1, length // 2, length + 1):
+                split = len(head) + kept
+                with (self.subTest(length=length, kept=kept),
+                      self.assertRaisesRegex(er.UnsafeXmlEntityError, "ATTLIST")):
+                    er._svg_has_text(_TwoReads(svg))
 
     def test_attlist_reference_scan_keeps_memory_bounded_and_spans_its_slices(self):
         size = 4 * 1024 * 1024

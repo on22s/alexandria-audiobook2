@@ -231,6 +231,39 @@ class EpubReadaloudSecurityProperties(unittest.TestCase):
             er._svg_has_text(_ShortReads(svg.encode("ascii")))
 
     @given(
+        source=st.sampled_from([
+            ("utf-8", "a"), ("utf-8", "é"), ("utf-8", "界"), ("utf-8", "🎶"), ("utf-8-sig", "a"),
+            ("utf-16-le", "a"), ("utf-16-le", "界"), ("utf-16-be", "界"), ("utf-16-be", "🎶"),
+            ("iso-8859-1", "é"), ("iso-8859-1", "\xa0"), ("windows-1252", "€"), ("koi8-r", "П"),
+        ]),
+        count=st.integers(min_value=0, max_value=450),
+    )
+    @example(source=("windows-1252", "€"), count=400)
+    @example(source=("iso-8859-1", "\xa0"), count=400)
+    @example(source=("utf-16-le", "界"), count=400)
+    @example(source=("utf-8-sig", "a"), count=0)
+    def test_svg_burst_limit_counts_source_bytes_in_every_codec(self, source, count):
+        """References may outgrow twice their nonblank source bytes by 64 KiB, and by no more."""
+        codec, letter = source
+        text_codec = codec.removesuffix("-sig")
+        step = "&x;" + letter * count
+        excess = 300
+        add = 2 * len(step.encode(text_codec)) + excess
+        allowed = 1 + (64 * 1024 - add) // excess
+        head = (
+            f'<?xml version="1.0" encoding="{"utf-16" if "16" in codec else codec}"?>'
+            f'<!DOCTYPE svg [<!ENTITY x "{"A" * (add + len("&x;"))}">]>'
+            f'<!--{"a" * 100_000}--><svg><g a="'
+        )
+        within, over = (
+            io.BytesIO((head + (step + " \t\r\n") * refs + '"/></svg>').encode(text_codec))
+            for refs in (allowed, allowed + 1)
+        )
+        self.assertFalse(er._svg_has_text(within))
+        with self.assertRaisesRegex(er.UnsafeXmlEntityError, "expansion exceeds"):
+            er._svg_has_text(over)
+
+    @given(
         first_read=st.integers(min_value=1, max_value=400),
         read_size=st.integers(min_value=1, max_value=400),
         codec=st.sampled_from(["utf-8", "utf-16"]),

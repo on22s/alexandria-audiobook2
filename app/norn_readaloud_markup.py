@@ -267,6 +267,9 @@ def _clone_atom(source, emitted_ids):
     return clone
 
 
+_XML_WHITESPACE_TABLE = str.maketrans("", "", " \t\r\n")
+
+
 def _svg_has_text(stream, cancel_check=None, resource=None, *,
                   max_bytes=None, compress_size=None, member=None):
     """Streaming SVG text probe with a bounded no-tree Expat parser.
@@ -344,6 +347,9 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
     except LookupError:
         scan_codec = 'utf-8'
         scan_decoder = codecs.getincrementaldecoder('utf-8')('replace')
+    # Expat reads any codec but UTF-8 and UTF-16 as one byte for each character.
+    # Encoding with that codec would not measure it: utf-8-sig adds a BOM each time.
+    source_codec = scan_codec.removesuffix('-sig') if scan_codec.startswith('utf-') else 'latin-1'
     dtd_bracket_width = 2 if scan_codec in ('utf-16-le', 'utf-16-be') else 1
     dtd_scanner = None
     dtd_decoder = None
@@ -372,10 +378,10 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
 
     def consume_source(text):
         # Limit concentrated expansion even after a large prefix. Only
-        # nonblank input between references reduces the running excess.
+        # nonblank source bytes between references reduce the running excess.
         nonlocal burst_growth
         if burst_growth:
-            size = len(text.encode("utf-8").translate(None, b" \t\r\n"))
+            size = len(text.translate(_XML_WHITESPACE_TABLE).encode(source_codec, "replace"))
             burst_growth = max(0, burst_growth - _XML_GROWTH_PER_BYTE * size)
 
     def _scan_entity_growth():
