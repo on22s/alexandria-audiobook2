@@ -146,13 +146,15 @@ class NarratorMeterTests(unittest.TestCase):
         self.assertEqual([0.0, 0.0], [round(g['gain_db'], 6) for g in gains_even])
         self.assertEqual(segment_even.raw_data, out_even.raw_data)
 
-    @given(empty_count=st.integers(1, 4), dialogue_first=st.booleans())
+    @given(empty_count=st.integers(0, 4), dialogue_first=st.booleans())
+    @example(empty_count=0, dialogue_first=False)
+    @example(empty_count=0, dialogue_first=True)
     @example(empty_count=1, dialogue_first=True)
     def test_mixed_rate_empty_intermediate_chunk_preserves_dialogue_edge(self, empty_count, dialogue_first):
         low = ((1, 16000, 2), 16000)
         shapes = [low] + [((1, 16000, 2), 0)] * empty_count + [low, ((1, 48000, 2), 48000)]
         plan = get_combined_pcm_plan(shapes, [0] * (len(shapes) - 1))
-        # Promotion to 48 kHz shares frames across the empty sources in either speaker order.
+        # Promotion to 48 kHz shares frames in either speaker order, with or without empty sources between.
         self.assertGreater(plan['source_frame_ranges'][0][1], plan['source_frame_ranges'][-2][0])
         pcm = np.rint(np.concatenate([
             tone(-20 if dialogue_first else -38, 48000, 1.0),
@@ -169,6 +171,11 @@ class NarratorMeterTests(unittest.TestCase):
         self.assertGreater(gains[0]['gain_db'], 0)
         d_start, d_end = plan['source_frame_ranges'][dialogue]
         self.assertEqual(segment.raw_data[d_start * 2:d_end * 2], out.raw_data[d_start * 2:d_end * 2])
+        # The meter must skip the shared frames too. A loud dialogue sample there would
+        # use up the narrator's headroom. The sign keeps the separate join check satisfied.
+        pcm[plan['source_frame_ranges'][-2][0]:plan['source_frame_ranges'][0][1]] = -31130
+        _, loud_edge_gains = mastering.get_leveled_narrator_segment(segment._spawn(pcm.tobytes()), plan, rows)
+        self.assertEqual(gains, loud_edge_gains)
 
     def test_gapless_join_cannot_add_a_peak_between_takes(self):
         for dialogue in (True, False):
