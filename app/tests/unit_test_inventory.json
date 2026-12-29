@@ -14360,7 +14360,16 @@
     , "tests.test_launcher_supervisor.LauncherSupervisorTests.test_traceback_breaks"
   ]
   , "test_lazy_regex": [
-    "tests.test_lazy_regex.LazyRegexTests.test_all_exposed_methods_and_metadata_match_re_compile"
+    "tests.test_lazy_regex.CompileAllWalkTests.test_cycles_end_and_a_shared_pattern_counts_once"
+    , "tests.test_lazy_regex.CompileAllWalkTests.test_flags_aliases_and_types_do_not_trap_the_walk"
+    , "tests.test_lazy_regex.CompileAllWalkTests.test_hypothesis_walk_ends_with_exactly_the_reachable_patterns"
+    , "tests.test_lazy_regex.CompileAllWalkTests.test_module_annotations_and_builtins_are_not_read"
+    , "tests.test_lazy_regex.CompileAllWalkTests.test_only_containers_are_iterated"
+    , "tests.test_lazy_regex.CompileAllWalkTests.test_only_the_target_is_opened_as_a_module"
+    , "tests.test_lazy_regex.CompileAllWalkTests.test_patterns_in_every_container_are_reached"
+    , "tests.test_lazy_regex.CompileAllWalkTests.test_the_facade_registry_does_not_lead_into_its_parts"
+    , "tests.test_lazy_regex.CompileAllWalkTests.test_the_id_of_a_freed_pair_does_not_hide_a_pattern"
+    , "tests.test_lazy_regex.LazyRegexTests.test_all_exposed_methods_and_metadata_match_re_compile"
     , "tests.test_lazy_regex.LazyRegexTests.test_compile_all_handles_cycles_containers_and_skips_module_getattr"
     , "tests.test_lazy_regex.LazyRegexTests.test_compile_error_does_not_poison_pattern"
     , "tests.test_lazy_regex.LazyRegexTests.test_concurrent_first_compile_runs_once_per_pattern"
