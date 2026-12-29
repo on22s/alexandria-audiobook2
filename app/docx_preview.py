@@ -204,26 +204,39 @@ class BoundedTree(ET.TreeBuilder):
 
 def _check_tag_width(value):
     # Expat allocates all attributes, including declarations, before either
-    # start callback. Skip the scan unless one tag could hold that many
-    # '=' signs. A literal '<' cannot occur anywhere in a start tag.
-    if not re.search(r'<[^<]{%d}' % MAX_TAG_ATTRIBUTES, value):
+    # start callback. Every attribute (including declarations) requires '='
+    # and at least 4 characters (a=""), so skip scanning unless the document
+    # has enough '=' signs and a markup span wide enough to hold them.
+    if value.count('=') <= MAX_TAG_ATTRIBUTES:
         return
-    # Count quoted values only inside tags. Consume even unterminated
-    # sections once so that a missing terminator cannot cause rescans.
-    count = None
-    tokens = r'''<!\[CDATA\[.*?(?:\]\]>|\Z)
-               | <!--.*?(?:-->|\Z)
-               | <\?.*?(?:\?>|\Z)
-               | (?P<start><) | >
-               | (?P<value>"[^"<]*"|'[^'<]*')
-               '''
-    for token in re.finditer(tokens, value, re.DOTALL | re.VERBOSE):
-        if token.lastgroup == 'start':
-            count = 0
-        elif token.lastgroup is None:
-            count = None
-        elif count is not None:
-            count += 1
+    min_width = 4 * MAX_TAG_ATTRIBUTES
+    if not re.search(r'<[^<]{%d}' % min_width, value):
+        return
+    # Only visit section openers and potential wide tags. Skip a whole
+    # section at once so embedded '<' characters cannot start a false tag.
+    markup = re.compile(r'<!\[CDATA\[|<!--|<\?|<(?=[^<]{%d})' % min_width)
+    closers = {'<![CDATA[': ']]>', '<!--': '-->', '<?': '?>'}
+    tag_tokens = re.compile(r'''>|'[^'<]*'|"[^"<]*"''')
+    pos = 0
+    while match := markup.search(value, pos):
+        closer = closers.get(match.group())
+        if closer:
+            end = value.find(closer, match.end())
+            if end == -1:
+                return
+            pos = end + len(closer)
+            continue
+        # A start tag cannot contain a literal '<'. Search disjoint spans
+        # in place and stop at the first unquoted '>', before element text.
+        start = match.end()
+        pos = value.find('<', start)
+        if pos == -1:
+            pos = len(value)
+        if value.count('=', start, pos) <= MAX_TAG_ATTRIBUTES:
+            continue
+        for count, token in enumerate(tag_tokens.finditer(value, start, pos), 1):
+            if value[token.start()] == '>':
+                break
             if count > MAX_TAG_ATTRIBUTES:
                 raise ValueError('Too many attributes on one DOCX XML tag')
 
@@ -246,16 +259,20 @@ def _parse_xml_part(raw, *, nodes=0, attributes=0, max_declarations=None,
         if encoding and encoding[1].lower() not in ('utf-8', 'utf8'):
             raise ValueError('DOCX XML requires UTF-8 encoding')
     _check_tag_width(value)
-    usage = check_xml_names(
-        value,
-        max_depth=MAX_DEPTH,
-        max_nodes=MAX_NODES - nodes,
-        max_declarations=max_declarations,
-        max_distinct_expanded_chars=max_distinct_expanded_chars,
-        max_name_chars=max_name_chars,
-    )
-    # MAX_XML and both passes bound the tree and reject DTDs.
+    try:
+        usage = check_xml_names(
+            value,
+            max_depth=MAX_DEPTH,
+            max_nodes=MAX_NODES - nodes,
+            max_attributes=MAX_ATTRIBUTES - attributes,
+            max_declarations=max_declarations,
+            max_distinct_expanded_chars=max_distinct_expanded_chars,
+            max_name_chars=max_name_chars,
+        )
+    except xml_namespace_limits.XmlAttributeLimitError as error:
+        raise ValueError('DOCX XML exceeds attribute limit') from error
     tree = BoundedTree(nodes=nodes, attributes=attributes)
+    # MAX_XML and both passes bound the tree and reject DTDs.
     root = ET.fromstring(value, parser=ET.XMLParser(target=tree))  # nosec B314
     return root, usage, tree.nodes, tree.attributes
 

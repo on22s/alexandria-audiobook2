@@ -7934,6 +7934,7 @@
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_nodes_include_each_root_before_building_the_next_tree"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_standalone_attributes_ignore_declarations_and_literal_text"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_standalone_tree_starts_with_a_full_budget"
+    , "tests.test_docx_opds_limits.DocxBudgetTests.test_tag_width_skips_long_element_text"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_wide_tag_stops_before_expat_allocates_its_attribute_map"
     , "tests.test_docx_opds_limits.OpdsBudgetTests.test_default_feed_limits"
     , "tests.test_docx_opds_limits.OpdsBudgetTests.test_feed_limits_apply_before_tree_construction"
