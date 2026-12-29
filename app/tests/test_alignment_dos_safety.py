@@ -5,8 +5,10 @@ so bare Python CI runs it without optional property-testing dependencies.
 """
 import codecs
 import contextlib
+import encodings
 import html
 import io
+import pkgutil
 import sys
 import time
 import tracemalloc
@@ -482,6 +484,60 @@ class NavigationXmlSafetyTests(unittest.TestCase):
         page = '<!DOCTYPE html [<!ENTITY éé "%s"><!ATTLIST p t CDATA "&éé;">]><html/>'
         self.assert_dtd_kept((page % ('v' * 6)).encode())
         self.assert_dtd_refused((page % ('v' * 7)).encode())
+
+    def test_growth_limit_counts_utf8_bytes_of_latin_1_and_windows_1252(self):
+        value = b'<!DOCTYPE html [<!ENTITY a "%b">]><html>&a;</html>'
+        default = b'<!DOCTYPE html [<!ATTLIST p t CDATA "%b">]><html><p/></html>'
+        reference = b'<!DOCTYPE html [<!ENTITY e "%b"><!ATTLIST p t CDATA "&e;">]><html><p/></html>'
+        growth = b'<!DOCTYPE html [<!ENTITY a "%b">]><html>' + b'x' * 40000 + b'&a;' * 348 + b'</html>'
+        # A Latin-1 letter takes two bytes in UTF-8, and the Windows-1252 euro sign takes three.
+        for codec, char, page, accepted, refused in (
+            (b'iso-8859-1', b'\xe9', value, 2048, 2049), (b'cp1252', b'\x80', value, 1365, 1366),
+            (b'iso-8859-1', b'\xe9', default, 32768, 32769), (b'cp1252', b'\x80', default, 21845, 21846),
+            (b'iso-8859-1', b'\xe9', reference, 1, 2), (b'cp1252', b'\x80', reference, 1, 2),
+            (b'iso-8859-1', b'\xe9', growth, 120, 121), (b'cp1252', b'\x80', growth, 80, 81),
+        ):
+            head = b'<?xml version="1.0" encoding="' + codec + b'"?>'
+            with self.subTest(codec=codec, page=page[16:40], size=refused):
+                self.assert_dtd_kept(head + page % (char * accepted))
+                self.assert_dtd_refused(head + page % (char * refused))
+                with self.assertRaises(alignment.EpubMarkupRefusal):
+                    epub_package.parse_epub_xml(head + page % (char * refused), package=True)
+
+    def test_every_single_byte_codec_counts_its_utf8_bytes(self):
+        # Expat reads a declared single-byte codec through a table of 256 characters.
+        # It refuses a table in which ASCII bytes move or a high byte is an ASCII character.
+        decode, tested = nanahoshi_epub_text_decode, set()
+        for module in pkgutil.iter_modules(encodings.__path__):
+            if decode.is_unusable_epub_codec(module.name):
+                continue
+            name = codecs.lookup(module.name).name
+            table = bytes(range(256)).decode(name, 'replace')
+            if (name in tested or len(table) != 256 or table[:128].encode() != bytes(range(128))
+                    or min(table[128:]) < '\x80'):
+                continue
+            size, byte = max(((len(char.encode()), number) for number, char in enumerate(table)
+                              if number > 127 and char != '\ufffd'), default=(0, 0))
+            if not size:
+                continue
+            tested.add(name)
+            head = f'<?xml version="1.0" encoding="{name}"?>'.encode()
+            for page, limit in ((b'<!DOCTYPE r [<!ENTITY a "%b">]><r>&a;</r>', decode._MAX_DTD_ENTITY_VALUE_BYTES),
+                                (b'<!DOCTYPE r [<!ATTLIST r t CDATA "%b">]><r/>', decode._MAX_DTD_EXPANSION_BYTES)):
+                with self.subTest(codec=name, limit=limit):
+                    count = limit // size
+                    root = alignment.parse_epub_tree(head + page % (bytes([byte]) * count))
+                    self.assertEqual(table[byte] * count, root.text or root.get('t'))
+                    with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'DTD'):
+                        alignment.parse_epub_tree(head + page % (bytes([byte]) * (count + 1)))
+        self.assertLessEqual({'iso8859-1', 'cp1252', 'cp1251', 'iso8859-15', 'koi8-r', 'mac-roman'}, tested)
+
+    def test_a_legacy_page_that_cannot_grow_is_not_decoded_again(self):
+        decode, head = nanahoshi_epub_text_decode, b'<?xml version="1.0" encoding="cp1252"?>'
+        with patch.object(decode, '_decode_epub_markup_text', side_effect=AssertionError('extra decode')):
+            for page in (b'<html>\x80</html>', b'<!DOCTYPE html [<!ENTITY nbsp "&#160;">]><html>&nbsp;</html>'):
+                with self.subTest(page=page):
+                    decode.check_epub_xml_dtd(head + page)
 
     def test_byte_view_counts_a_numeric_reference_as_its_character(self):
         # The damaged comment forces the byte view. A reference can name one of its letters.

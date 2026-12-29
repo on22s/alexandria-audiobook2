@@ -741,7 +741,7 @@ def check_epub_xml_dtd(raw, resource=None):
     Call this before any parser reads the body. A reader follows the declared
     codec, UTF-8 or Latin-1, and may replace a damaged byte. So scan the source
     bytes, and the decoded text too if the codec can spell markup in another
-    way. Expat picks UTF-16 from the first two bytes and builds the tree up to
+    way or if its high bytes grow in UTF-8. Expat picks UTF-16 from the first two bytes and builds the tree up to
     the first character that it forbids. The shared decode can refuse that page
     or read it as UTF-8, so scan both byte orders of every page with a NUL.
     If Expat cannot finish one as UTF-8, scan it again with each high byte
@@ -754,7 +754,11 @@ def check_epub_xml_dtd(raw, resource=None):
         views = [raw]
         if b'\0' in raw:
             views += [raw.decode(codec, 'replace').encode('utf-8') for codec in ('utf-16-le', 'utf-16-be')]
-        if codecs.lookup(_decode_head_encoding(raw)[0]).name not in _ASCII_MARKUP_CODECS:
+        encoding = codecs.lookup(_decode_head_encoding(raw)[0]).name
+        # Expat turns a high byte of these two codecs into 2 or 3 bytes of UTF-8.
+        if encoding not in _ASCII_MARKUP_CODECS or (
+                encoding in ('iso8859-1', 'cp1252') and not raw.isascii()
+                and (b'<!ENTITY' in raw or b'<!ATTLIST' in raw)):
             views.append(_decode_epub_markup_text(raw, resource=resource)[0].encode('utf-8', 'surrogatepass'))
     for data in views:
         if b'<!ENTITY' in data or b'<!ATTLIST' in data:
@@ -768,7 +772,9 @@ def parse_epub_tree(markup, resource=None, *, encoding=None):
     """Build the tree of one EPUB member with a bounded DTD (#4477) and names (#4192).
 
     Every EPUB reader that builds an ElementTree uses this function (Rule 15).
-    The caller bounds the member and owns each parse error.
+    The caller bounds the member and owns each parse error. A caller that passes
+    bytes first refuses an unusable declaration, and passes the encoding that
+    :func:`get_epub_xml_parser_encoding` returns.
     """
     check_epub_xml_dtd(markup, resource)
     EpubNamespaceGuard(resource, encoding).feed(markup, final=True)
