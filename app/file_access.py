@@ -69,7 +69,16 @@ class FileProblem:
     @property
     def name(self):
         """The file name, for a message. Never the folders."""
-        return os.path.basename(os.path.normpath(self.path)) if self.path else None
+        if not self.path:
+            return None
+        path = os.path.normpath(self.path)
+        if os.name == 'nt':
+            # Python 3.10 treats \\?\UNC as the drive and exposes a bare share as the basename.
+            unc_prefix = '\\\\?\\UNC\\'
+            if path[:len(unc_prefix)].upper() == unc_prefix:
+                path = '\\\\' + path[len(unc_prefix):]
+            return os.path.basename(path) or 'this folder'
+        return os.path.basename(path)
 
 
 @dataclass(frozen=True)
@@ -256,9 +265,10 @@ def get_file_refusal(error, *paths):
         if problem.limit is None:
             return _get_refusal('error.file.path_too_long_unnamed')
         return _get_refusal('error.file.path_too_long', length=problem.length, limit=problem.limit)
-    if problem.name is None:
+    name = problem.name
+    if name is None:
         return _get_refusal('error.file.in_use_unnamed') if problem.kind == IN_USE else None
-    return _get_refusal(f'error.file.{problem.kind}', name=problem.name)
+    return _get_refusal(f'error.file.{problem.kind}', name=name)
 
 
 @contextmanager
