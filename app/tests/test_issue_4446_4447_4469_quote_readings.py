@@ -1,14 +1,20 @@
 """The marks of two speeches cannot supply each other's apostrophes. All examples are synthetic."""
+import contextlib
+import io
 import unittest
 from unittest.mock import patch
 
+import compact_pass1 as compact
 import lara_single_turns as single_turns
 import pass_quality as pq
+import three_pass_generate as worker
+from generate_script import LLMGenParams
 from lara_auto_quote_rows import _get_auto_quote_reading
 from lara_auto_role_readings import _get_grounded_auto_quote_role
 from lara_single_quote_scan import _scan_single_quoted_speech_spans
 from lara_single_turns import _get_single_turns
-from roxy_quote_vocabulary import GROUNDED_AUTO_QUOTE_ROLES
+from roxy_quote_vocabulary import GROUNDED_AUTO_QUOTE_ROLES, NAME_TITLE_PREFIXES
+from tests.test_issue_2928_comma_quotes import get_client
 
 
 def read_quotes(text, policy=True, **options):
@@ -119,7 +125,8 @@ class QuoteReadingTests(unittest.TestCase):
                     "said little Em’ly.", "said little Em'ly.", "said little\nEm’ly.", "cried poor Emily quietly.", "said poor Emily Kelly.",
                     "said poor Aunt Polly.", "said old Uncle Billy sadly.", "said young Émily.",
                     "said poor Mother.", "said old Captain.", "said little Ed. He left.", "said old Max. He left.",
-                    "said poor Al. He left.", "said little Min. He left."):
+                    "said poor Al. He left.", "said little Min. He left.",
+                    "said old Captain John Smith.", "said poor Mina ’ardly."):
             with self.subTest(tag):
                 self.assertEqual("SPOKEN", _get_grounded_auto_quote_role("", "Look here!", " " + tag, False, True))
         for tag in ("said poor Mina with a sigh.", "said little Em’ly with a sigh.", "said poor Mina at last.", "said poor Mr. Harker with a faint smile."):
@@ -127,6 +134,38 @@ class QuoteReadingTests(unittest.TestCase):
             with self.subTest(adjunct=tag):
                 analysis = next(pq.iter_chunk_quote_analyses([text], auto_quote_roles=False))
                 self.assertEqual([(1, 11, "SPOKEN")], analysis.get("single_quote_roles"))
+
+    def test_a_surname_that_is_also_a_title_leaves_the_adverb_to_the_tag(self):
+        # "King" is the surname in "Tom King quietly", just as "Brown" is in "Tom Brown quietly".
+        for title in sorted(NAME_TITLE_PREFIXES - {"the", "his", "her"}):
+            for ending, role in (("quietly.", "SPOKEN"), ("was late.", None)):
+                tag = f"said Tom {title.capitalize()} {ending}"
+                with self.subTest(tag):
+                    self.assertEqual(role, _get_grounded_auto_quote_role("", "Look here!", " " + tag, False, True))
+
+    def test_step_1_refuses_a_narrator_row_that_holds_a_speech_and_its_tag(self):
+        for tag in ("said Tom King quietly.", "said Mary Lord quietly.", "said John Major sadly.", "said Tom Prince quietly.",
+                    "said Anne Duke softly.", "said Ruth Bishop quietly.", "said Gray Brother anxiously.",
+                    "said poor Father quietly.", "said Dr. King quietly.", "said Aunt Polly quietly."):
+            for marks in ("‘’", "''"):
+                quote = f"{marks[0]}Look here!{marks[1]}"
+                text, narration = f"{quote} {tag}", dict(type="NARRATOR", text=tag)
+                split = [dict(type="SPOKEN", text="Look here!"), narration]
+                with self.subTest(text):
+                    self.assertEqual([[]] * 5, self.get_step1_rows(text, [dict(type="NARRATOR", text=text)], "NARRATOR"))
+                    self.assertEqual([split] * 3 + [[dict(type="SPOKEN", text=quote), narration]] * 2,
+                                     self.get_step1_rows(text, split, "SPOKEN"))
+
+    def get_step1_rows(self, text, rows, first):
+        """-> what Step 1 keeps of `rows`: Auto, two LLM modes, then two compact modes whose first unit is `first`"""
+        analysis = next(pq.iter_chunk_quote_analyses([text], auto_quote_roles=True))
+        labels = [dict(n=i + 1, type="NARRATOR" if i else first) for i in range(len(compact.split_units(text)))]
+        modes = [LLMGenParams(segmentation="llm", pass1_format="compact", model_system=system) for system in (True, False)]
+        with contextlib.redirect_stdout(io.StringIO()):
+            return [worker.segment_chunk(get_client(rows), "m", text, LLMGenParams(segmentation="auto"), max_retries=0,
+                                         quote_analysis=analysis),
+                    *(worker.segment_chunk(get_client(rows), "m", text, params, max_retries=0) for params in modes),
+                    *(compact.segment_chunk_compact(get_client(labels), "m", text, params) for params in modes)]
 
     def test_the_modified_name_does_not_turn_a_term_or_clause_into_a_speech(self):
         for prefix, tail in (("", " said poor Mina was late."), ("", " said poor Mr. Harker was late."),
@@ -141,6 +180,8 @@ class QuoteReadingTests(unittest.TestCase):
                              ("", " said poor Emily was late."), ("", " said poor Aunt Polly was late."),
                              ("", " said poor Emily's note."), ("", " said little."), ("", " said poor quietly Emily."), ("", " the sign said."),
                              ("", " said that Emily."), ("", " said major Delays."),
+                             ("", " said old Jan. Brown was late."), ("", " said poor Emily Surely."),
+                             ("", " said poor Father was late."), ("", " said poor Mr quietly."),
                              ("The sign said ", " in red.")):
             with self.subTest(prefix=prefix, tail=tail):
                 self.assertNotEqual("SPOKEN", _get_grounded_auto_quote_role(prefix, "Stop!", tail, False, True))

@@ -379,8 +379,9 @@ _AUTO_REPORTING_CLAUSES = {
     True: _compile_auto_reporting_clauses(
         _AUTO_NAMED_SUBJECT, _AUTO_SUBJECT_ATTACHMENT, _AUTO_REPORTING_ADJUNCT,
         # Read through a dotted title and initials. Leave a trailing adverb to the tag.
+        # "King" is a title before a capital. In "Tom King quietly" it is the surname.
         inverted=rf"(?:{_AUTO_NAMED_SUBJECT}|(?P<proper_name>{_TAG_WORD}\s+"
-                 rf"(?:(?i:{_TAG_INITIALS})|(?:{_AUTO_TITLE}\s+)?{_TAG_WORD}(?:\s+{_TAG_WORD})??)))"),
+                 rf"(?:(?i:{_TAG_INITIALS})|(?:{_AUTO_TITLE}\s+(?=[^\Wa-z\d_]))?{_TAG_WORD}(?:\s+{_TAG_WORD})??)))"),
 }
 _AUTO_REPORTING_CLAUSES[CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[BOUND_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
