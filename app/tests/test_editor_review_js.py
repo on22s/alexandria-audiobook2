@@ -107,6 +107,32 @@ assert.equal(get('line-speech').textContent, 'No current speech check');
 '''
 
 
+BATCH_INTEGRITY_SETUP = POLL_SETUP + r'''
+run(core.slice(core.indexOf('window.cancelRender ='), core.indexOf("document.getElementById('btn-merge').addEventListener")));
+for (const id of ['btn-batch-fast','btn-regen-all','btn-cancel-render']) { el(id); }
+const audio = {running:true, status:'running', eta:{progress:'1/2', elapsed_seconds:2}};
+let fetchBatch, statusReads = 0, rowReads = 0, checks = 0;
+context.ensureEditorRenderSnapshot = async () => context.cachedChunks;
+context._startPolling = (name, fetch) => { assert.equal(name, 'render_batch'); fetchBatch = fetch; };
+context.API.post = async () => ({total_chunks:1, workers:1});
+const read = context.API.get;
+context.API.get = async (url, options) => {
+    assert.equal(options.timeoutMs, 10000, url);
+    if (url === '/api/status/audio') { statusReads++; return audio; }
+    if (url.startsWith('/api/chunks/status')) { rowReads++; }
+    if (url === '/api/editor/integrity') { checks++; }
+    return read(url);
+};
+async function batchTick() {
+    audio.eta.elapsed_seconds += 2;
+    const result = await fetchBatch();
+    await tick();
+    return result;
+}
+assert(await context.renderBatchFast());
+'''
+
+
 TIMED_POLL_SETUP = "context._bookSelectionEpoch = 0;\n" + POLL_SETUP + r'''
 // Keep the real GET deadline and error handling. Drive only the network and clock.
 run(core.slice(core.indexOf('const API = {'), core.indexOf('function getTaskLogUpdate(')));
@@ -500,6 +526,163 @@ for (const [status, revision] of [['generating', 'd'], ['done', 'e']]) {
 assert(!next(), 'a finished batch must not poll again');
 assert.equal(cancels, 1);
 assert(!context.isRenderingAll);
+''')
+
+    def test_unchanged_batch_ticks_read_status_without_rebuilding_rows_or_rechecking_source(self):
+        self.run_js(BATCH_INTEGRITY_SETUP + r'''
+for (let id = 2; id < 3000; id++) {
+    const uid = 'u' + id;
+    context.cachedChunks.push({...saved, id, uid});
+    tbody.rows.push({dataset:{id:String(id), uid, bookToken:context.chunkSnapshotBookToken}});
+}
+delta = {total:3000};
+await batchTick();
+assert.equal(checks, 1);
+const before = display(), original = context.cachedChunks;
+let paints = 0;
+for (const name of ['renderEditorQualityInbox', 'renderPendingCount', 'renderTexturedProgress']) {
+    const paint = context[name];
+    context[name] = (...args) => { paints++; return paint?.(...args); };
+}
+for (let i = 0; i < 6; i++) { await batchTick(); }
+assert.deepEqual([statusReads, rowReads, checks, paints], [7, 7, 1, 0]);
+assert.strictEqual(context.cachedChunks, original);
+assert.deepEqual(display(), before);
+integrity = () => ({status:'verified'});
+delta = {total:3000, revision:'c'.repeat(64), changed_ids:[0],
+    chunks:[{...line, status:'done', audio_path:'new.wav'}]};
+await batchTick();
+assert.equal(context.cachedChunks[0].status, 'done');
+assert.equal(badge.textContent, 'Saved text matches source');
+assert(paints > 0);
+paints = 0;
+delta = {total:3000};
+await batchTick();
+assert.deepEqual([checks, paints], [2, 0]);
+''')
+
+    def test_batch_integrity_refreshes_on_progress_status_revision_and_new_take(self):
+        self.run_js(BATCH_INTEGRITY_SETUP + r'''
+await batchTick();
+for (const change of [
+    () => { audio.eta.progress = '2/2'; },
+    () => { audio.cancel = true; },
+    () => { audio.status = 'cancelled'; },
+    () => { delta = {revision:'d'.repeat(64)}; },
+    () => { delta = {changed_ids:[1], chunks:[{...saved, audio_revision:'replacement'}]}; },
+]) {
+    const prior = checks;
+    change();
+    integrity = () => ({status:'differences', hunks:Array(prior + 1)});
+    await batchTick();
+    assert.equal(checks, prior + 1);
+    assert.equal(badge.textContent, (prior + 1) + ' word differences');
+    delta = {};
+    await batchTick();
+    assert.equal(checks, prior + 1);
+}
+assert.equal(context.cachedChunks[1].audio_revision, 'replacement');
+await context.ensureChunkRefresh(false);
+await tick();
+assert.equal(checks, 7, 'a direct speech recheck still reads integrity');
+''')
+
+    def test_batch_integrity_supersedes_slow_checks_on_row_change_and_stop(self):
+        for outcome in ('done', 'cancelled', 'failed'):
+            with self.subTest(outcome=outcome):
+                self.run_js(BATCH_INTEGRITY_SETUP + f"const outcome = {outcome!r};\n" + r'''
+const pending = [];
+integrity = () => new Promise((resolve, reject) => pending.push({resolve, reject}));
+await batchTick();
+await batchTick();
+assert.equal(pending.length, 1);
+delta = {revision:'d'.repeat(64), changed_ids:[0], chunks:[{...line, status:'done', audio_path:'new.wav'}]};
+await batchTick();
+assert.equal(pending.length, 2);
+assert.equal(badge.textContent, '6 word differences', 'no pending flash for an audio change');
+delta = {};
+audio.running = false;
+audio.status = outcome;
+assert((await batchTick()).finished);
+assert.equal(pending.length, 3, 'read the final state even with no new rows');
+pending[2].resolve({status:'differences', hunks:[{}]});
+await tick();
+assert.equal(badge.textContent, '1 word difference');
+pending[1].reject(Error('late failure'));
+pending[0].resolve({status:'verified'});
+await tick();
+assert.equal(badge.textContent, '1 word difference');
+''')
+
+    def test_batch_integrity_retries_failures_and_respects_text_and_edit_invalidation(self):
+        self.run_js(BATCH_INTEGRITY_SETUP + r'''
+integrity = async () => { throw Error('connection lost'); };
+await batchTick();
+assert.equal(badge.textContent, 'Source comparison unavailable');
+integrity = () => ({status:'verified'});
+await batchTick();
+assert.equal(badge.textContent, 'Saved text matches source');
+const getStatus = context.API.get;
+context.API.get = async (url, options) => {
+    if (url.startsWith('/api/chunks/status')) { throw Error('read failed'); }
+    return getStatus(url, options);
+};
+await assert.rejects(batchTick(), /read failed/);
+assert.equal(badge.textContent, 'Source check pending');
+context.API.get = getStatus;
+await batchTick();
+assert.equal(checks, 3);
+assert.equal(badge.textContent, 'Saved text matches source');
+let finish, save;
+integrity = () => new Promise(resolve => { finish = resolve; });
+delta = {revision:'e'.repeat(64), changed_ids:[0], chunks:[{...line, text:'Updated line'}]};
+await batchTick();
+assert.equal(badge.textContent, 'Source check pending');
+context.API.post = () => new Promise(resolve => { save = resolve; });
+const editing = context.applyChunkEdits(0, {text:'New draft'});
+finish({status:'verified'});
+delta = {};
+await batchTick();
+assert.equal(checks, 4);
+assert.equal(badge.textContent, 'Save edits before checking source');
+integrity = () => ({status:'differences', hunks:[{}]});
+save({text:'New draft'});
+await editing; await tick();
+assert.equal(badge.textContent, '1 word difference');
+''')
+
+    def test_batch_integrity_keeps_an_explicit_refresh_and_cancel_during_slow_reads(self):
+        self.run_js(BATCH_INTEGRITY_SETUP + r'''
+await batchTick();
+const getStatus = context.API.get;
+let release;
+context.API.get = async (url, options) => {
+    if (url.startsWith('/api/chunks/status') && !release) {
+        await new Promise(resolve => { release = resolve; });
+    }
+    return getStatus(url, options);
+};
+const reading = batchTick();
+await tick();
+const explicit = context.ensureChunkRefresh();
+integrity = () => ({status:'verified'});
+release();
+await Promise.all([reading, explicit]);
+assert.deepEqual([rowReads, checks], [3, 2]);
+assert.equal(badge.textContent, 'Saved text matches source');
+let finish;
+audio.eta.progress = '2/2';
+integrity = () => new Promise(resolve => { finish = resolve; });
+await batchTick();
+context.cancelTask = async (url, options) => options.onSuccess({status:'cancelling'});
+integrity = () => ({status:'differences', hunks:[{}]});
+await context.cancelRender();
+await tick();
+assert.equal(context.isRenderingAll, false);
+assert.equal(checks, 4);
+finish({status:'verified'});
+await tick();
+assert.equal(badge.textContent, '1 word difference');
 ''')
 
     def test_batch_generation_polls_refresh_the_inspector_on_completion(self):

@@ -8117,6 +8117,10 @@
   , "test_editor_review_js": [
     "tests.test_editor_review_js.EditorReviewJsTests.test_all_lines_view_exposes_unrendered_and_no_candidate_without_fabricated_findings"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_batch_generation_polls_refresh_the_inspector_on_completion"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_batch_integrity_keeps_an_explicit_refresh_and_cancel_during_slow_reads"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_batch_integrity_refreshes_on_progress_status_revision_and_new_take"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_batch_integrity_retries_failures_and_respects_text_and_edit_invalidation"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_batch_integrity_supersedes_slow_checks_on_row_change_and_stop"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_batch_status_failure_invalidates_only_the_active_render"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_cancel_before_admission_keeps_following_the_batch_that_starts"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_cancel_keeps_following_a_batch_that_is_still_running"
@@ -8185,6 +8189,7 @@
     , "tests.test_editor_review_js.EditorReviewJsTests.test_stacked_mobile_selection_reveals_inspector_but_field_focus_stays_in_table"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_successful_same_selection_recheck_installs_snapshot_before_refreshing_facts"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_unavailable_and_unknown_pronunciation_warnings_open_review_safely"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_unchanged_batch_ticks_read_status_without_rebuilding_rows_or_rechecking_source"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_unchanged_findings_retain_focus_and_disclosure_and_publish_no_drafts"
   ]
   , "test_editor_review_regressions": [
