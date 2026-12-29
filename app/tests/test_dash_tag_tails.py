@@ -122,6 +122,7 @@ class DashTagTailTests(unittest.TestCase):
     @example("read the sign, faded with rain.", "!", "")
     @example("read the sign from the gate.", "!", "")
     @example("read the brass plate.", "!", "")
+    @example("read the brass plates.", "!", "")
     @example("read the stone tablet.", "!", "")
     def test_written_words_stay_in_the_tag_between_real_speeches(self, predicate, stop, ending):
         sentence = f"said Jo. “Welcome{stop}” {predicate}"
