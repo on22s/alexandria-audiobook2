@@ -1644,18 +1644,28 @@ def _cancel_task(state_key: str, not_running_msg: str, exited_msg: str):
     return {"status": "cancel signal sent", "pid": pid}
 
 
+def _has_surviving_workers(process):
+    """After exit, only follow an owned tree or a recorded private POSIX group."""
+    from subprocess_ownership import is_subprocess_tree_running
+    if sys.platform == 'win32':
+        if getattr(process, '_alexandria_windows_owner', None) is None:
+            return False  # Never run taskkill on a reaped PID.
+    elif getattr(process, '_alexandria_control', None) is None:
+        pgid = getattr(process, '_alexandria_pgid', None)
+        if type(pgid) is not int or pgid <= 0 or pgid != process.pid:
+            return False
+    return is_subprocess_tree_running(process)
+
+
 def _batch_cancel_helper(state_key: str):
     state = process_state[state_key]
     set_running_task_flag(state, "cancel")
     processes = list(state.get("processes") or ([state.get("process")] if state.get("process") else []))
     for proc in processes:
-        _resume_if_paused(state, proc)
-
-    # Also terminate the current subprocess (whole group) if it's running
-    for proc in processes:
-        if not proc or proc.poll() is not None:
-            continue
         try:
+            if not proc or (proc.poll() is not None and not _has_surviving_workers(proc)):
+                continue
+            _resume_if_paused(state, proc)
             _send_signal_tree(proc, signal.SIGTERM)
         except (ProcessLookupError, OSError):
             pass
@@ -1941,6 +1951,12 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
                 # Log the error so we know why the reader died
                 record_failure('worker_reader_failed', e, task=task_name, resource=log_file)
             finally:
+                # Only the reader can close a buffered pipe without waiting
+                # on its own outstanding read, even if EOF comes late.
+                try:
+                    stream.close()
+                except OSError:
+                    pass
                 # Always put None sentinel even if iteration failed
                 try:
                     q.put(None)
@@ -1953,8 +1969,23 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
         own_lines: List[str] = []
         terminate_requested_at = None
         kill_sent = False
-        max_idle_cycles = 600  # Max consecutive Empty polls before assuming reader died (600 * 0.2s = 120s)
-        idle_cycles = 0
+        workers_stopped = False
+
+        def _stop_surviving_workers():
+            nonlocal workers_stopped
+            if workers_stopped or not _has_surviving_workers(process):
+                return
+            _resume_if_paused(state, process)
+            # Owner exit must not restart a cancellation already in progress.
+            grace = CANCEL_TERMINATE_GRACE_SECONDS
+            if kill_sent:
+                grace = 0.0
+            elif terminate_requested_at is not None:
+                grace = max(0.0, grace - (time.monotonic() - terminate_requested_at))
+            stop_owned_subprocess(
+                process, timeout=grace,
+                force_after_grace=(grace == 0.0 or sys.platform != 'win32'))
+            workers_stopped = True
 
         def publish_logs(log_entries):
             # Preserve the shared list and publish the exact bounded tail once
@@ -1974,7 +2005,7 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
             # Graceful group termination first; force-kill the same group if a child
             # or grandchild ignores SIGTERM and keeps the output pipe open.
             nonlocal terminate_requested_at, kill_sent
-            if state.get("cancel"):
+            if state.get("cancel") and not workers_stopped:
                 was_killed = kill_sent
                 terminate_requested_at, kill_sent = apply_cancel_escalation(
                     process, terminate_requested_at, kill_sent)
@@ -1990,7 +2021,6 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
         while True:
             try:
                 line = log_queue.get(timeout=0.2)  # Increased from 0.05 to reduce CPU spinning
-                idle_cycles = 0  # Reset on successful get
             except queue.Empty:
                 if log_fh and log_lines_since_flush:
                     # The worker went quiet, e.g. waiting for a Manual reply.
@@ -2009,20 +2039,14 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
                         log_fh = None
                     log_lines_since_flush = 0
                     last_flush_time = time.time()
-                if not state.get("paused"):
-                    idle_cycles += 1
-                else:
-                    idle_cycles = 0  # Reset during pause to prevent false-positive reader thread timeouts
-                if idle_cycles > max_idle_cycles:
-                    if process.poll() is not None:
-                        # Process has exited but the reader thread hasn't delivered
-                        # its output/None sentinel - it may have crashed.
-                        logger.warning(f"Queue polling timed out after {max_idle_cycles * 0.2}s after process exit - assuming reader thread died")
+                if process.poll() is not None:
+                    # A surviving worker can hold the writer open indefinitely.
+                    # Stop it before waiting for EOF, then drain any final lines.
+                    _stop_surviving_workers()
+                    reader.join(timeout=1)
+                    if log_queue.empty():
+                        logger.warning("Subprocess exited without a final stdout marker")
                         break
-                    # Process is still running (e.g. a slow LLM call with no stdout
-                    # output) - keep waiting rather than dropping output that
-                    # arrives later.
-                    idle_cycles = 0
                 _honor_cancel()
                 continue
             # Drain only lines already available, without delaying slow output.
@@ -2077,18 +2101,12 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
 
             if log_entries:
                 publish_logs(log_entries)
+            # A surviving writer can keep the queue busy indefinitely.
+            if process.poll() is not None:
+                _stop_surviving_workers()
             if pending_lines[-1] is None:
                 break
 
-        reader.join(timeout=1)
-        if reader.is_alive():
-            # The owner has exited, but a failed reader may still need cleanup.
-            logger.warning("Subprocess reader did not finish; closing inherited stdout pipe")
-        try:
-            process.stdout.close()
-        except OSError:
-            pass
-        reader.join(timeout=1)
         while True:
             _honor_cancel()
             try:
