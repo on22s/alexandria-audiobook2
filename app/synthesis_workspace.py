@@ -28,6 +28,8 @@ PENDING = 'registry.pending'
 MAX_ROWS = 256
 MAX_WINDOWS = 1024
 MAX_INDEX_BYTES = 1024 * 1024
+# How long a line waits while another line changes the registry (#3910).
+REGISTRY_LOCK_TIMEOUT = 5
 MAX_ENCODER_TEMP_FILES = 16
 MAX_ENCODER_TEMP_BYTES = 8 * 1024 ** 3
 _ENCODED_FILES = {'encoded-parent.mp3', 'encoded-parent.wav', 'input.pcm',
@@ -101,10 +103,13 @@ class SynthesisWorkspaceRegistry:
 
     No owner callbacks or task admission while this lock is held. All data IO is
     relative to pinned directories. A malformed existing authority is preserved.
+    Nothing else is locked inside a transaction, so a bounded wait cannot cycle.
     """
-    def __init__(self, root, *, create=False, expected_root_identity=None):
+    def __init__(self, root, *, create=False, expected_root_identity=None,
+                 lock_timeout=REGISTRY_LOCK_TIMEOUT):
         self.root = Path(root)
         self.create = create
+        self.lock_timeout = lock_timeout
         if expected_root_identity is not None and (type(expected_root_identity) is not tuple
                 or len(expected_root_identity) != 2
                 or any(type(value) is not int or value < 0 for value in expected_root_identity)):
@@ -135,7 +140,8 @@ class SynthesisWorkspaceRegistry:
             except OSError as error:
                 raise SynthesisWorkspaceUnavailable('Workspace directory sync unavailable') from error
             self._lock_stream = os.fdopen(self._open(INDEX + '.lock', os.O_RDWR | os.O_CREAT), 'r+b')
-            lock_context = file_lock(self.root / DIRECTORY / INDEX, timeout=0, lock_handle=self._lock_stream)
+            lock_context = file_lock(self.root / DIRECTORY / INDEX, timeout=self.lock_timeout,
+                                     lock_handle=self._lock_stream)
             lock_context.__enter__()
             self._lock_context = lock_context
             self._check_root()
@@ -858,12 +864,15 @@ def ensure_synthesis_workspace(parent, windows, *, encoding=False):
 
 
 def apply_abandoned_synthesis_workspace_cleanup(root):
-    """Caller holds global idle task admission then the canonical book lock."""
+    """Caller holds global idle task admission then the canonical book lock.
+
+    Never waits for a busy registry: app start and the next audio claim both retry.
+    """
     if not is_synthesis_workspace_supported():
         return 0
     count = 0
     try:
-        with SynthesisWorkspaceRegistry(root) as registry:
+        with SynthesisWorkspaceRegistry(root, lock_timeout=0) as registry:
             names = tuple(registry.body['rows'])
     except FileNotFoundError:
         if os.path.lexists(Path(root) / DIRECTORY):
@@ -877,7 +886,7 @@ def apply_abandoned_synthesis_workspace_cleanup(root):
             # Reopen after every attempt: failed unlink/sync/replace may leave
             # ambiguous disk state. A preserved unsafe row must not prevent
             # reclamation of later independently registered healthy workspaces.
-            with SynthesisWorkspaceRegistry(root) as registry:
+            with SynthesisWorkspaceRegistry(root, lock_timeout=0) as registry:
                 count += registry.retire(name)
         except (OSError, RuntimeError, ValueError, TimeoutError) as error:
             _LOG.warning('Preserving unreconciled synthesis workspace %s: %s', name, error)

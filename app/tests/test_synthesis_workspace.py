@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from audio_generation_owner import AudioGenerationOwner, ensure_audio_generation_owner
 from book_state_transaction import ensure_book_state
@@ -21,6 +21,7 @@ from synthesis_recovery_context import RecoveryParent
 import synthesis_workspace as workspace
 from task_ownership import ensure_startup_recovery
 from tests.test_support import HANG_SECONDS
+from utils import file_lock
 
 
 @contextmanager
@@ -166,6 +167,31 @@ with case.fixture(False,enabled=False) as (root,manager,previous,_),case.owner()
  result=manager.generate_chunks_batch([0,1],batch_seed=42,batch_size=2)
  raise RuntimeError('Expected prepublication hard exit; result='+repr(result))
 '''
+
+_LOCK_CHILD = r'''
+import sys
+from utils import file_lock
+for line in sys.stdin:
+ with file_lock(sys.argv[1],timeout=0):
+  print('held',flush=True)
+  sys.stdin.readline()
+ print('released',flush=True)
+'''
+
+
+@contextmanager
+def use_lock_wait(on_wait):
+    """Call on_wait(seconds) wherever a lock waiter would sleep; other threads sleep normally."""
+    waiter = threading.get_ident()
+
+    def sleep(seconds):
+        (on_wait if threading.get_ident() == waiter else time.sleep)(seconds)
+
+    clock = Mock(wraps=time)
+    clock.sleep.side_effect = sleep
+    with patch('utils.time', clock):
+        yield clock
+
 
 @unittest.skipUnless(workspace.is_synthesis_workspace_supported(), 'Registered spill requires durable directory storage')
 class SynthesisWorkspaceTests(unittest.TestCase):
@@ -1359,6 +1385,144 @@ class SynthesisWorkspaceTests(unittest.TestCase):
             claim();self.assertTrue(path.exists())
         finally:lease.close()
         claim();self.assertFalse(path.exists())
+
+    def create_registry(self):
+        with workspace.SynthesisWorkspaceRegistry(self.root, create=True):
+            pass
+        return self.root / workspace.DIRECTORY / workspace.INDEX
+
+    def test_line_start_save_and_finish_each_wait_for_another_process(self):
+        child = subprocess.Popen([sys.executable, '-c', _LOCK_CHILD, str(self.create_registry())],
+                                 cwd=Path(__file__).resolve().parents[1], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, text=True)
+        waits = []
+
+        def tell(expected):
+            child.stdin.write('next\n')
+            child.stdin.flush()
+            self.assertEqual(expected, child.stdout.readline().strip())
+
+        @contextmanager
+        def admit_beside_holder(**kwargs):
+            # The other process takes the registry after each admission of this line.
+            tell('held')
+            yield
+
+        def release(seconds):
+            waits.append(seconds)
+            tell('released')
+
+        owner = AudioGenerationOwner(self.owner.claim_id, admit_beside_holder)
+        parent = RecoveryParent(str(self.root), 'b' * 64, 'c' * 64, 'd' * 64,
+                                self.parent.claim_sha256, admit_beside_holder)
+        try:
+            with use_lock_wait(release), ensure_audio_generation_owner(owner), \
+                    self.assertNoLogs(workspace._LOG, 'WARNING'):
+                with workspace.ensure_synthesis_parent_output(parent) as raw:
+                    self.assertEqual(2, len(waits))  # The reservation, then the output file.
+                    self.assertTrue(Path(raw).is_file())
+                    self.assertEqual(1, len(self.rows()))
+                self.assertEqual(3, len(waits))  # The finish.
+            self.assertEqual({}, self.rows())
+            self.assertFalse(Path(raw).parent.exists())
+        finally:
+            child.communicate(timeout=HANG_SECONDS)
+        self.assertEqual(0, child.returncode)
+
+    def test_a_line_starts_while_another_line_is_finishing(self):
+        from concurrent.futures import ThreadPoolExecutor
+        finishing, waiting = threading.Event(), threading.Event()
+        delete = workspace.SynthesisWorkspaceRegistry._delete_contents
+
+        def delete_slowly(store, name, row):
+            finishing.set()
+            self.assertTrue(waiting.wait(HANG_SECONDS), 'no line ever waited for the registry')
+            delete(store, name, row)
+
+        def render_first():
+            with ensure_audio_generation_owner(self.owner), \
+                    workspace.ensure_synthesis_workspace(self.parent, 2):
+                pass
+
+        with patch.object(workspace.SynthesisWorkspaceRegistry, '_delete_contents', delete_slowly), \
+                ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(render_first)
+            try:
+                self.assertTrue(finishing.wait(HANG_SECONDS))
+
+                def let_first_finish(_seconds):
+                    waiting.set()
+                    first.result(timeout=HANG_SECONDS)
+
+                with use_lock_wait(let_first_finish), ensure_audio_generation_owner(self.owner):
+                    with workspace.ensure_synthesis_workspace(self.parent, 2) as path:
+                        self.assertTrue(first.done())
+                        self.assertTrue(path.is_dir())
+                        self.assertEqual([path.name], list(self.rows()))
+            finally:
+                waiting.set()
+        self.assertEqual({}, self.rows())
+
+    def test_a_registry_that_stays_locked_ends_the_wait_without_a_workspace(self):
+        index = self.create_registry()
+        now = [0.0]
+
+        def advance(seconds):
+            now[0] += seconds
+
+        with use_lock_wait(advance) as clock, ensure_audio_generation_owner(self.owner):
+            clock.monotonic.side_effect = lambda: now[0]
+            with file_lock(index, timeout=0):
+                with self.assertRaisesRegex(TimeoutError, 'registry.json.lock within 5 seconds'):
+                    with workspace.ensure_synthesis_workspace(self.parent, 2):
+                        self.fail('a line must not start without its registration')
+            self.assertAlmostEqual(5, now[0])
+            self.assertEqual({}, self.rows())
+            self.assertEqual({workspace.INDEX, workspace.INDEX + '.lock'},
+                             set(os.listdir(index.parent)))
+            # A line that cannot finish its cleanup keeps its result and leaves the row for later.
+            holder = file_lock(index, timeout=0)
+            with self.assertLogs(workspace._LOG, 'WARNING') as logs:
+                with workspace.ensure_synthesis_workspace(self.parent, 2) as path:
+                    holder.__enter__()
+            holder.__exit__(None, None, None)
+            self.assertEqual(1, len(logs.output))
+            self.assertIn('Deferred registered synthesis workspace cleanup', logs.output[0])
+            self.assertAlmostEqual(10, now[0])
+            self.assertEqual([path.name], list(self.rows()))
+        self.assertEqual(1, self.cleanup_idle())
+        self.assertFalse(path.exists())
+
+    def clean_with_busy_opening(self, busy_opening):
+        """Clean while another holder has the registry from that opening on; return the one warning."""
+        registry = workspace.SynthesisWorkspaceRegistry
+        holder = file_lock(self.root / workspace.DIRECTORY / workspace.INDEX, timeout=0)
+        openings = []
+
+        def open_registry(root, **options):
+            openings.append(root)
+            if len(openings) == busy_opening:
+                holder.__enter__()
+            return registry(root, **options)
+
+        with patch.object(workspace, 'SynthesisWorkspaceRegistry', side_effect=open_registry), \
+                use_lock_wait(lambda _seconds: self.fail('cleanup waited for the registry')), \
+                self.assertLogs(workspace._LOG, 'WARNING') as logs:
+            self.assertEqual(0, self.cleanup_idle())
+        holder.__exit__(None, None, None)
+        self.assertEqual(busy_opening, len(openings))
+        self.assertEqual(1, len(logs.output))
+        return logs.output[0]
+
+    def test_abandoned_cleanup_never_waits_for_the_registry(self):
+        name, _ = self.create()
+        for busy_opening, message in ((1, 'Preserving unavailable synthesis workspace registry'),
+                                      (2, 'Preserving unreconciled synthesis workspace ' + name)):
+            with self.subTest(busy_opening=busy_opening):
+                self.assertIn(message, self.clean_with_busy_opening(busy_opening))
+                self.assertEqual([name], list(self.rows()))
+        self.assertEqual(1, self.cleanup_idle())
+        self.assertEqual({}, self.rows())
 
     def test_active_same_claim_parallel_parents_preserved_by_live_kernel_lease(self):
         import threading
