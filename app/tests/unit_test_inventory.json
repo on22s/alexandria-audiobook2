@@ -33018,7 +33018,11 @@
     , "tests.test_wp2021_fixture.ParseTests.test_two_instances_are_found_independently"
   ]
   , "test_xml_namespace_limits": [
-    "tests.test_xml_namespace_limits.XmlNamespaceTests.test_distinct_names_across_children_or_on_one_start_tag"
+    "tests.test_xml_namespace_limits.OpdsPlainAttributeLimitTests.test_opds_cumulative_plain_attribute_limit_across_elements"
+    , "tests.test_xml_namespace_limits.OpdsPlainAttributeLimitTests.test_opds_large_legitimate_catalogs_succeed_within_plain_attribute_limits"
+    , "tests.test_xml_namespace_limits.OpdsPlainAttributeLimitTests.test_opds_per_tag_plain_attribute_limit_refuses_before_expat_and_tree"
+    , "tests.test_xml_namespace_limits.OpdsPlainAttributeLimitTests.test_opds_plain_attribute_prescan_handles_comments_cdata_quotes_encodings_and_malformed"
+    , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_distinct_names_across_children_or_on_one_start_tag"
     , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_docx_package_checks_each_member_before_extraction"
     , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_docx_package_enforces_cumulative_namespace_budget_across_parts"
     , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_docx_preflight_obeys_existing_tree_limits"
