@@ -51,6 +51,25 @@ class WindowsFfmpegInstallTests(unittest.TestCase):
                         source.index('Expand-Archive'))
         self.assertIn('$env:GITHUB_PATH', source)
 
+    def test_cached_archive_cannot_bypass_the_pinned_hash_or_use_path_or_chocolatey(self):
+        source = INSTALLER.read_text(encoding='utf-8')
+        self.assertIn("$useCache = $env:AA2_FFMPEG_CACHE -eq '1'", source)
+        self.assertIn("if (-not $useCache -and (Test-FfmpegTools)) {", source)
+        self.assertIn("if (-not $useCache -and $choco) {", source)
+        self.assertIn("$ArchiveName = 'ffmpeg-9.1-essentials_build.zip'", source)
+        self.assertIn('$archivePath = Join-Path $env:RUNNER_TEMP $ArchiveName', source)
+        self.assertIn("""if (-not $useCache -or -not (Test-Path -LiteralPath $archivePath -PathType Leaf)) {
+    Save-PinnedArchive
+}
+$actualSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $archivePath).Hash.ToLowerInvariant()
+if ($actualSha256 -ne $ArchiveSha256) {
+    Remove-Item -Force $archivePath -ErrorAction SilentlyContinue
+    throw "SHA-256 mismatch for $ArchiveName`: expected $ArchiveSha256, got $actualSha256. Refusing to extract."
+}""", source)
+        self.assertEqual(1, source.count('Expand-Archive'))
+        self.assertLess(source.index('throw "SHA-256 mismatch'), source.index('Expand-Archive'))
+        self.assertLess(source.index('Expand-Archive'), source.index('Add-Content -Path $env:GITHUB_PATH'))
+
 
 if __name__ == '__main__':
     unittest.main()

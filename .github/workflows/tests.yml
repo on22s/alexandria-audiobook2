@@ -567,64 +567,30 @@ jobs:
           PYTHONUTF8: '1'
           PYTHONIOENCODING: utf-8
         run: python tests/native_windows_dialogue_cleanup_checks.py
+      - &windows-ffmpeg-cache
+        name: Cache the pinned Windows FFmpeg archive
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/ffmpeg-9.1-essentials_build.zip
+          key: win-ffmpeg-9.1-b9bbbb3a
       - name: Install FFmpeg for native Windows transaction checks
+        env:
+          AA2_FFMPEG_CACHE: '1'
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/tools/ci/install_ffmpeg_windows.ps1"
       - name: Verify native Windows transaction codec executables
         run: python -c "import subprocess; subprocess.run(['ffmpeg', '-version'], check=True); subprocess.run(['ffprobe', '-version'], check=True)"
       - name: Install pinned encoding dependencies for native Windows sound delivery
         run: uv pip install --system 'av==19.1.0' 'Pillow==13.0.0'
-      # The read-aloud retry builds a synthetic EPUB through the Editor and FFmpeg.
-      - name: Verify native Windows subprocess ownership
-        env:
-          PYTHONPATH: .
-        run: python tests/native_windows_owner_checks.py
-      - name: Verify native ownership through a real Python virtual environment
-        env:
-          PYTHONPATH: .
+      - name: Prepare a real Python virtual environment for native ownership
         run: |
           python -m venv --system-site-packages .native-owner-venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .native-owner-venv/Scripts/python.exe -c "import sys; assert sys.executable != sys._base_executable; assert sys.prefix != sys.base_prefix"
-          .native-owner-venv/Scripts/python.exe tests/native_windows_owner_checks.py
-      - name: Verify native Windows sound snapshot, staging, and complete delivery exports
-        run: >-
-          python -m unittest tests.test_sound_design_publication tests.test_sound_design_delivery
-          tests.test_sound_design_delivery_export -v
-      - name: Verify native Windows publication during active export downloads
-        run: python -m unittest tests.test_export_download_sharing tests.test_sound_design_download -v
-      - name: Verify native Windows predecessor digests and legacy receipt admission
+      - name: Verify native Windows ownership, exports, history, caches, symlinks and transactions
         env:
           PYTHONUTF8: '1'
           PYTHONIOENCODING: utf-8
-        run: >-
-          python -m unittest tests.test_take_capture_admission
-          tests.test_automatic_take_history tests.test_project_scope_history -v
-      - name: Verify native Windows cache authority, ASR cleanup and HTTP reloads
-        env:
-          PYTHONUTF8: '1'
-          PYTHONIOENCODING: utf-8
-        run: >-
-          python -m unittest tests.test_project_uid_cache
-          tests.test_literal_pipeline_policy.LiteralPipelinePolicyTests.test_same_stat_script_rewrite_invalidates_cached_literal_policy
-          tests.test_preparer_dual_decode tests.test_lmstudio_endpoint
-          tests.test_lmstudio_native_reload tests.test_preparer_admission_cancel -v
-      - name: Verify native Windows symlink containment without privilege waivers
-        env:
-          PYTHONUTF8: '1'
-          PYTHONIOENCODING: utf-8
-        run: >-
-          python -m unittest tests.test_deepseek_text_helpers
-          tests.test_evaluation_directory_containment tests.test_preparer_run_manifest
-          tests.test_project_scope_assets tests.test_speech_verification_faults
-          tests.test_tts_asset_paths -v
-      - name: Verify native Windows transaction, archive and cancellation handles
-        env:
-          PYTHONPATH: .
-        run: python tests/native_windows_transaction_checks.py
-      - name: Verify bounded Windows owner cleanup and task failure
-        env:
-          PYTHONUTF8: '1'
-          PYTHONIOENCODING: utf-8
-        run: python -m unittest tests.test_windows_owner_close_deadline -v
+        run: python -m tests.native_windows_workers --owner
 
   windows-portability:
     needs: [same-tree]
@@ -637,9 +603,10 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          fetch-depth: 1
       - &windows-python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        id: setup-python
         with:
           python-version: ${{ inputs.python_version || '3.14' }}
       - &windows-uv
@@ -649,9 +616,23 @@ jobs:
           require-checksums: true
           enable-cache: true
           cache-dependency-glob: app/requirements.txt
-      - name: Install CPU-only portability test dependencies
+      - &windows-env-key
+        name: Key the installed Windows packages
+        id: env-key
+        shell: bash
+        run: echo "image-week=${ImageOS}-$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - &windows-env-cache
+        name: Cache installed Windows packages
+        id: env-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.pythonLocation }}
+          key: win-portability-v1-${{ runner.arch }}-${{ steps.env-key.outputs.image-week }}-py${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('app/requirements.txt', 'app/constraints-fastapi.txt', '.github/workflows/tests.yml') }}
+      - &windows-install
+        name: Install CPU-only portability test dependencies
+        if: steps.env-cache.outputs.cache-hit != 'true'
         shell: pwsh
-        run: &windows-install |
+        run: |
           uv pip install --system 'torch==2.14.1+cpu' 'torchaudio==2.11.0+cpu' --index-url https://download.pytorch.org/whl/cpu
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           @'
@@ -668,7 +649,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv pip install --system -c constraints-fastapi.txt -r native-readiness-requirements.txt 'httpx==0.28.1'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -c "import torch, torchaudio, peft; assert torch.version.cuda is None and torch.version.hip is None; assert torchaudio.__version__.endswith('+cpu')"
+      - &windows-cpu-check
+        name: Verify CPU-only portability dependencies even on a cache hit
+        run: python -c "import torch, torchaudio, peft; assert torch.version.cuda is None and torch.version.hip is None; assert torchaudio.__version__.endswith('+cpu')"
       - name: Verify one Windows file identity for a path and its open file
         run: python -m unittest tests.test_windows_file_identity -v
       - name: Verify native Windows readiness regressions without skips
@@ -676,7 +659,11 @@ jobs:
           PYTHONUTF8: '1'
           PYTHONIOENCODING: utf-8
         run: python tests/native_windows_readiness_checks.py --json-report native_windows_readiness_result.json
-      - name: Install FFmpeg for the native checks of the real app
+      - *windows-ffmpeg-cache
+      - &windows-ffmpeg-install
+        name: Install FFmpeg for the native checks of the real app
+        env:
+          AA2_FFMPEG_CACHE: '1'
         if: ${{ !cancelled() }}
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/tools/ci/install_ffmpeg_windows.ps1"
       - name: Verify the FFmpeg executables for the native checks of the real app
@@ -756,9 +743,15 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          sparse-checkout: app
+          sparse-checkout: |
+            app
+            .github/workflows
+            tools/ci
       - *windows-python
       - *windows-uv
-      - name: Install CPU-only portability test dependencies
-        shell: pwsh
-        run: *windows-install
+      - *windows-env-key
+      - *windows-env-cache
+      - *windows-install
+      - *windows-cpu-check
+      - *windows-ffmpeg-cache
+      - *windows-ffmpeg-install
