@@ -32406,4 +32406,16 @@
     , "tests.test_wp2021_fixture.ParseTests.test_one_well_formed_instance_round_trips"
     , "tests.test_wp2021_fixture.ParseTests.test_two_instances_are_found_independently"
   ]
+  , "test_xml_namespace_limits": [
+    "tests.test_xml_namespace_limits.XmlNamespaceTests.test_distinct_names_across_children_or_on_one_start_tag"
+    , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_docx_package_checks_each_member_before_extraction"
+    , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_docx_preflight_obeys_existing_tree_limits"
+    , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_encoding_and_doctype_policy"
+    , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_invalid_xml_cannot_fall_through_to_tree_construction"
+    , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_namespace_uri_boundary"
+    , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_prefix_and_decoded_uri_even_on_unused_or_repeated_declarations"
+    , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_property_uses_shared_profile"
+    , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_repeated_names_also_cost_characters"
+    , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_scope_and_exact_cost_match_elementtree"
+  ]
 }

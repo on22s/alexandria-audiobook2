@@ -9,6 +9,8 @@ import zipfile
 import zlib
 import xml.etree.ElementTree as ET
 
+from xml_namespace_limits import check_xml_names
+
 POLICY = 'aa2-docx-body-v2'
 POLICY_TEXT = ('Paragraphs and headings remain in body order, separated by two LF characters. '
                'Headings have no added markers. Literal Unicode, punctuation, numbers and spaces '
@@ -196,12 +198,17 @@ def parse_xml(raw):
         value = raw.decode('utf-8-sig')
     except UnicodeError as error:
         raise ValueError('DOCX XML requires UTF-8 encoding') from error
+    # BOM-less UTF-16 can decode as UTF-8 with NULs and trigger Expat's
+    # encoding detection again. XML never permits a literal NUL.
+    if '\x00' in value:
+        raise ValueError('DOCX XML requires UTF-8 encoding')
     declaration = re.match(r'<\?xml\s+[^?]*\?>', value)
     if declaration:
         encoding = re.search(r'encoding\s*=\s*[\'"]([^\'"]+)', declaration.group())
         if encoding and encoding[1].lower() not in ('utf-8', 'utf8'):
             raise ValueError('DOCX XML requires UTF-8 encoding')
-    # BoundedTree + MAX_XML cap.
+    check_xml_names(value, max_depth=MAX_DEPTH, max_nodes=MAX_NODES)
+    # MAX_XML and both passes bound the tree and reject DTDs.
     return ET.fromstring(value, parser=ET.XMLParser(target=BoundedTree()))  # nosec B314
 
 
