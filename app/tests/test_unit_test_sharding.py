@@ -11,10 +11,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from hypothesis import example, given, strategies as st
+
 import check_shard_reports as checker
 import time_unit_suite
 import unit_test_sharding as sharding
 import verify_release
+from tests import hypothesis_profile  # noqa: F401 - installs the bounded CI profile
 
 APP = Path(__file__).resolve().parent.parent
 INVENTORY = json.loads((APP / "tests" / "unit_test_inventory.json").read_text(encoding="utf-8"))
@@ -523,6 +526,141 @@ def passing_report(index, count, ran, **changes):
               "gates": [{"name": "unit_tests", "status": "passed", "result": {"tests_ran": ran, "test_ids": [f"shard{index}.test{i}" for i in range(ran)]}}]}
     report.update(changes)
     return report
+
+
+class ReportTimingTests(unittest.TestCase):
+    def write_run(self, root, *shards):
+        for index, timings in enumerate(shards, 1):
+            report = passing_report(index, len(shards), len(timings))
+            result = report["gates"][0]["result"]
+            result["test_ids"] = [f"tests.{name}.Case.test_one" for name in timings]
+            result["module_duration_seconds"] = timings
+            folder = root / str(index)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "release-report.json").write_text(json.dumps(report), encoding="utf-8")
+        return str(root)
+
+    def refresh(self, out, *args):
+        with patch.object(sys, "stdout", io.StringIO()):
+            self.assertEqual(0, time_unit_suite.main([*args, "--out", str(out)]))
+        return sharding.get_module_durations(out)
+
+    def test_crossed_shards_recover_costs_and_balance_real_work(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            out = root / "weights.json"
+            truth = dict(zip("abcdefgh", range(16, 0, -2), strict=True))
+            # Different layouts connect each shard to both runners of the other run.
+            first = self.write_run(root / "one", {"a": 24, "b": 21, "c": 18},
+                                   {"d": 10, "e": 8, "f": 6, "g": 4, "h": 2})
+            second = self.write_run(root / "two", {"a": 12, "c": 9, "e": 6, "g": 3},
+                                    {"b": 14, "d": 10, "f": 6, "h": 2})
+            single = self.refresh(out, "--from-reports", first)
+            raw = {**truth, "a": 24, "b": 21, "c": 18}
+            self.assertEqual(raw, single)
+            self.assertEqual(json.dumps(raw, indent=1, sort_keys=True) + "\n", out.read_text(encoding="utf-8"))
+            corrected = self.refresh(out, "--from-reports", first, "--from-reports", second)
+            self.assertEqual(truth, corrected)
+
+            def loads(weights):
+                shards = sharding.get_test_shards(truth, weights, 2, head_start={})
+                return [sum(truth[name] for name in names) for names in shards.values()]
+
+            self.assertEqual([38, 34], loads(single))
+            self.assertEqual([36, 36], loads(corrected))
+            expected = json.dumps({k: float(v) for k, v in truth.items()}, indent=1, sort_keys=True) + "\n"
+            self.assertEqual(expected, out.read_text(encoding="utf-8"))
+            files = sorted((root / "one").rglob("release-report.json"), reverse=True)
+            for args in (("--from-reports", second, first),
+                         ("--from-reports", second, "--from-reports", *map(str, files))):
+                self.refresh(out, *args)
+                self.assertEqual(expected, out.read_text(encoding="utf-8"))
+
+    @given(costs=st.lists(st.integers(2, 90), min_size=5, max_size=5),
+           slow=st.integers(11, 20), fast=st.integers(10, 19))
+    @example(costs=[16, 14, 12, 10, 8], slow=15, fast=15)
+    def test_moved_modules_calibrate_even_a_module_seen_only_once(self, costs, slow, fast):
+        a, b, c, d, e = costs
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            one = self.write_run(root / "one", {"a": a * slow / 10, "b": b * slow / 10,
+                                                "e": e * slow / 10}, {"c": c, "d": d})
+            two = self.write_run(root / "two", {"a": a * fast / 20, "c": c * fast / 20}, {"b": b, "d": d})
+            weights = self.refresh(root / "out", "--from-reports", one, "--from-reports", two)
+            self.assertEqual(dict(zip("abcde", costs, strict=True)), weights)
+
+    def test_median_uses_raw_seconds_and_keeps_unconnected_modules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            one = self.write_run(root / "one", {"zero": 0, "tiny": 0.001, "pair": 0.01, "old": 7})
+            two = self.write_run(root / "two", {"zero": 0, "tiny": 0.22, "pair": 0.27})
+            three = self.write_run(root / "three", {"zero": 0, "tiny": 0.46, "new": 11})
+            weights = self.refresh(root / "out", "--from-reports", one, "--from-reports", two,
+                                   "--from-reports", three)
+            self.assertEqual({"zero": 0.1, "tiny": 0.2, "pair": 0.1, "old": 7, "new": 11}, weights)
+
+    def test_unchanged_layout_centers_each_independent_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runs = [self.write_run(root / str(i), {"a": a}, {"b": b}, {"tiny": 0.002})
+                    for i, (a, b) in enumerate(((10, 15), (10, 20), (15, 20)))]
+            self.assertEqual({"a": 10, "b": 20, "tiny": 0.1},
+                             self.refresh(root / "out", "--from-reports", *runs))
+
+    def test_earlier_runs_can_set_the_scale_without_diluting_recent_times(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            out = root / "out"
+            first = self.write_run(root / "z", {"a": 8, "old": 9, "tiny": 0.01})
+            second = self.write_run(root / "y", {"a": 8, "tiny": 0.04})
+            last = self.write_run(root / "x", {"a": 12, "tiny": 0.45})
+            args = ["--from-reports", first, second, "--from-reports", last]
+            self.assertEqual({"a": 8, "old": 9, "tiny": 0.1}, self.refresh(out, *args))
+            self.assertEqual({"a": 8, "old": 9, "tiny": 0.3},
+                             self.refresh(out, *args, "--median-runs", "1"))
+            saved = out.read_bytes()
+            for invalid in (["--median-runs", "1"], [*args, "--median-runs", "0"], [*args, "--median-runs", "4"]):
+                with patch.object(sys, "stderr", io.StringIO()), self.assertRaises(SystemExit) as caught:
+                    time_unit_suite.main([*invalid, "--out", str(out)])
+                self.assertEqual(2, caught.exception.code)
+                self.assertEqual(saved, out.read_bytes())
+
+    def test_one_outlier_does_not_set_the_runner_speed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stable = {f"m{i}": 10 for i in range(30)}
+            runs = [self.write_run(root / str(i), {**stable, "spike": value, "probe": probe, **extra})
+                    for i, (value, probe, extra) in enumerate(((2, 0.12, {}), (2, 0.28, {}),
+                                                              (900, 0.31, {"new": 8})))]
+            weights = self.refresh(root / "out", "--from-reports", *runs)
+            self.assertEqual({**stable, "spike": 2, "probe": 0.3, "new": 8}, weights)
+
+    def test_invalid_earlier_run_cannot_be_ignored_or_overwrite_weights(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            out = root / "out"
+            out.write_text("saved", encoding="utf-8")
+            good = self.write_run(root / "good", {"a": 1})
+            bad = root / "bad"
+            bad.mkdir()
+
+            def refuse():
+                with patch.object(sys, "stderr", io.StringIO()) as error, self.assertRaises(SystemExit) as caught:
+                    time_unit_suite.main(["--from-reports", str(bad), "--from-reports", good, "--out", str(out)])
+                self.assertEqual(2, caught.exception.code)
+                self.assertIn("error:", error.getvalue())
+                self.assertEqual("saved", out.read_text(encoding="utf-8"))
+
+            refuse()
+            for value in (None, True, "1", -1, math.nan, math.inf, 10 ** 400):
+                with self.subTest(value=value):
+                    self.write_run(bad, {"a": value})
+                    refuse()
+            self.write_run(bad, {"a": 1}, {"b": 2})
+            (bad / "1" / "release-report.json").unlink()
+            refuse()
+            (bad / "2" / "release-report.json").write_text("{", encoding="utf-8")
+            refuse()
 
 
 class ShardReportCheckTests(unittest.TestCase):
