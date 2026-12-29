@@ -36,6 +36,7 @@ from alexandria_alignment import (EPUB_HEADING_TAGS, EpubMarkupRefusal, cut_xml_
                                   is_safe_epub_member_name, is_unusable_epub_codec, parse_epub_tree,
                                   read_epub_member_chunk,
                                   repair_sigil_opf_identifier, split_xml_tokens)
+from nanahoshi_epub_text_decode import check_epub_xml_dtd
 
 # ET.fromstring(bytes) refuses an XML encoding declaration it cannot process in
 # two ways on CPython 3.10: LookupError for a codec Expat does not know, and
@@ -151,6 +152,8 @@ def parse_epub_xml(raw, resource=None, *, package=False):
     navigation labels before parsing. Import may narrate labels and checks
     the original declaration.
     """
+    # First, because the refusal below can expand entities while it parses.
+    check_epub_xml_dtd(raw, resource)
     if not package:
         raw = get_epub_utf8_recovery(raw) or raw
     refusal = get_epub_markup_refusal(raw, resource, package=package)
