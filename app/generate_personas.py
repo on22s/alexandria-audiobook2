@@ -6,11 +6,10 @@ import os
 import sys
 import copy
 import argparse
-from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
+from json_depth import JSONDepthError, SCRIPT_MAX_JSON_DEPTH, loads_bounded
 from core import AppError, get_member_spelling_list, llm_timeout_seconds
 from book_state_transaction import ensure_book_state, get_book_snapshot, get_book_snapshot_token
 from config_settings import load_app_config
-from delivery_clips import get_spoken_version_id
 from llm_provider import get_effective_authorization, make_run_client
 from generate_script import LLMGenParams
 from tts import (
@@ -86,6 +85,7 @@ from elinalise_persona_llm import (
 from elinalise_voice_config import (
     PERSONA_TEXT_FIELDS,
     StatePublisher,
+    get_card_with_shared_versions,
     get_validated_voice_alias_map,
     get_voice_source,
     save_generated_voice_config,
@@ -603,18 +603,9 @@ def main():
                     card = {**preset, **{key: value for key, value in card.items()
                                         if key in VOICE_FIELDS and key not in VERSION_OVERLAY_EXCLUDED
                                         and (key not in ("character_style", "default_style") or key not in preset)}}
-                elif isinstance(card.get("versions"), dict):
-                    # Other spellings' states stay on their cards. Keep saved versions
-                    # that the copied card uses for playback.
-                    timeline = card.get("version_timeline")
-                    used = [card.get("active_version")]
-                    if isinstance(timeline, (list, tuple)):
-                        used.extend(get_spoken_version_id(point.get("version_id")) for point in timeline if isinstance(point, dict))
-                    versions = {key: value for key, value in card["versions"].items()
-                                if key in used or not isinstance(value, dict) or not value.get("persona_state")}
-                    card = {key: value for key, value in card.items() if key != "versions"}
-                    if versions:
-                        card["versions"] = versions
+                else:
+                    # Other spellings' idle states stay on their cards; keep manual and playback versions (#4513).
+                    card = get_card_with_shared_versions(card)
                 updated[name] = card
             return updated
 
@@ -645,14 +636,19 @@ def main():
         }
         if args.stage != "all":
             targets = get_run_targets(script, unique_speakers, with_kept_voices(voice_config), args, state_targets)
-            if args.new_only:  # as with voices: what is saved stays, so a stopped part goes on where it was
-                unfinished = get_unfinished_targets(steps, args.stage, targets)
-                if targets and not unfinished:
-                    print("This part is already saved for every selected character. "
-                          'To make it again, set "Apply to" to all characters.')
-                    return
-                targets = unfinished
-            without_input = get_targets_without_input(steps, args.stage, targets)
+            try:
+                if args.new_only:  # as with voices: what is saved stays, so a stopped part goes on where it was
+                    unfinished = get_unfinished_targets(steps, args.stage, targets)
+                    if targets and not unfinished:
+                        print("This part is already saved for every selected character. "
+                              'To make it again, set "Apply to" to all characters.')
+                        return
+                    targets = unfinished
+                without_input = get_targets_without_input(steps, args.stage, targets)
+            except (JSONDepthError, RecursionError) as error:
+                print(f"Cannot read saved persona parts ({get_safe_file_name(steps.path)}): {type(error).__name__}. "
+                      "Restore or remove the file, then run this part again.")
+                sys.exit(1)
             if without_input:
                 print(get_missing_input_message(args.stage, without_input))
                 sys.exit(1)

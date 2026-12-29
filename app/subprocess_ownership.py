@@ -172,6 +172,11 @@ def is_subprocess_tree_running(process):
     try:
         os.killpg(process.pid, 0)
         return True
+    except PermissionError:
+        # The group exists, but none of its members accept our signals. macOS
+        # also answers this for an exited worker that nobody has reaped yet.
+        # It isn't proof of an exit, so callers keep their grace and forced tail.
+        return True
     except ProcessLookupError:
         return False
 

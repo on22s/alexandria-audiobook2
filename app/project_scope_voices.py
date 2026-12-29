@@ -7,12 +7,35 @@ orphaned uid removed), so retained rows keep the voice they already had.
 import copy
 import json
 
-from tts import get_chunk_voice_inputs
+from tts import (
+    get_chunk_render_voice_selection,
+    get_chunk_voice_inputs as _get_tts_chunk_voice_inputs,
+    get_ensemble_member_names,
+    get_resolved_speaker,
+)
 from timeline_anchors import (TIMELINE_KEYS, build_uid_index, resolve_timeline_anchors,
                               resolve_timeline_index)
 from delivery_clips import get_delivery_line_index, get_validated_delivery_lines
 
 MAX_SCOPE_VOICE_MAPPING_BYTES = 8 * 1024**2
+
+
+def get_chunk_voice_inputs(voices, chunk, index, resolve_alias=None):
+    """Read effective TTS inputs, recording ensemble `member_cards` when a card repeats (#3920, #4500).
+
+    Matches `ProjectManager.get_chunk_voice_inputs` so drift grouping and scope rebasing
+    track ensemble member multiplicity without altering `tts.py` or `take_code_identity`.
+    """
+    inputs = _get_tts_chunk_voice_inputs(voices, chunk, index, resolve_alias)
+    if not inputs:
+        return inputs
+    root, *members = inputs.values()
+    names = get_ensemble_member_names(root) if members else ()
+    if len(names) > len(members):
+        resolver = resolve_alias or get_resolved_speaker
+        _, cards, _ = get_chunk_render_voice_selection(voices, chunk.get("speaker"), chunk, index)
+        root["member_cards"] = sorted(resolver(name, cards) if name in cards else name for name in names)
+    return inputs
 
 
 def _get_rebased_delivery_lines(lines, uid_index, chunk_start):

@@ -169,6 +169,8 @@ KEEP_ENGLISH = frozenset({
     # #4056 DOM IDs used to disable the buttons while a POST is pending.
     'btn-save-character-aliases', 'btn-cast-save-submit', 'btn-cast-apply-submit',
     'btn-apply-all-suggestions',
+    # #4226 DOM IDs of the bulk cast Apply button and of the keyed note beside it.
+    'btn-cast-apply-bulk-submit', 'cast-bulk-apply-wait',
 })
 
 # Measured 2026-11-10 on the P5 tree by the counters below. A pane or file that
@@ -265,7 +267,7 @@ JS_BASELINE = {
     'app-audio-channels.js': 14, 'app-audiobookshelf.js': 34, 'app-calibre.js': 86,
     'app-casting-research.js': 217, 'app-casting.js': 142, 'app-character-roster.js': 29,
     'app-core.js': 139, 'app-editor-repair.js': 16, 'app-editor-review.js': 98,
-    'app-eris-book-state.js': 2, 'app-eris-cast-list.js': 48, 'app-eris-cast-series.js': 70,
+    'app-eris-book-state.js': 2, 'app-eris-cast-list.js': 48, 'app-eris-cast-series.js': 67,
     'app-eris-editor-integrity.js': 43, 'app-eris-editor.js': 130, 'app-eris-export.js': 82,
     'app-eris-personas.js': 67, 'app-eris-playback.js': 15, 'app-eris-progress-bars.js': 0,
     'app-eris-review.js': 77, 'app-eris-script-batch.js': 73, 'app-eris-script-generate.js': 96,

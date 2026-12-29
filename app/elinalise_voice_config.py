@@ -99,8 +99,10 @@ def get_cards_without(added, voices):
     return {name: card for name, card in voices.items() if name not in added or card != added[name]}
 
 
-def _get_shared_versions(card):
+def get_shared_versions(card):
     """Idle states belong to the spelling whose lines supplied them. Manual and playback versions go with the voice."""
+    if not isinstance(card, dict):
+        return {}
     versions = card.get("versions")
     if not isinstance(versions, dict):
         return {}
@@ -109,7 +111,22 @@ def _get_shared_versions(card):
               for point in (timeline if isinstance(timeline, (list, tuple)) else ())
               if isinstance(point, dict) and isinstance(point.get("version_id"), str)}
     return {key: value for key, value in versions.items()
-            if key == card.get("active_version") or key in played or not isinstance(value, dict) or not value.get("persona_state")}
+            if key == card.get("active_version") or key in played
+            or not isinstance(value, dict) or not value.get("persona_state")}
+
+
+_get_shared_versions = get_shared_versions
+
+
+def get_card_with_shared_versions(card):
+    """Return a copy of `card` keeping only manual and playback-referenced versions when `versions` is a dict."""
+    if not isinstance(card, dict) or not isinstance(card.get("versions"), dict):
+        return copy.deepcopy(card)
+    versions = get_shared_versions(card)
+    shared = {key: value for key, value in card.items() if key != "versions"}
+    if versions:
+        shared["versions"] = versions
+    return copy.deepcopy(shared)
 
 
 def save_generated_voice_config(path, generated, initial, roster, alias_proposals,
@@ -188,7 +205,7 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                     if cand_committed or active_committed:
                         changed_cards[speaker] = (cand_committed, active_committed)
                     if merged[speaker].keys() == {"versions"}:  # only states: the voice of the name goes with them
-                        versions = {**_get_shared_versions(speaking), **merged[speaker]["versions"]}
+                        versions = {**get_shared_versions(speaking), **merged[speaker]["versions"]}
                         merged[speaker] = copy.deepcopy({**speaking, "versions": versions})
                 elif isinstance(before, dict) and isinstance(latest, dict):
                     candidates_committed = False

@@ -199,6 +199,44 @@ class OrphanWorkerGroupUnitTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 ownership.is_subprocess_tree_running(proc)
 
+    def test_a_process_group_that_refuses_the_probe_is_running(self):
+        # #4549: EPERM says the group exists. It is neither an exit nor a failed task.
+        worker = SimpleNamespace(pid=555, poll=Mock(return_value=0), wait=Mock(return_value=0), send_signal=Mock())
+        denied = PermissionError(errno.EPERM, "Operation not permitted")
+        gone = ProcessLookupError(errno.ESRCH, "No such process")
+        for answer, running in ((None, True), (denied, True), (gone, False)):
+            with self.subTest(answer=answer), patch.object(ownership.os, "name", "posix"), \
+                    patch.object(ownership.os, "killpg", create=True, side_effect=[answer]) as killpg:
+                try:
+                    result = ownership.is_subprocess_tree_running(worker)
+                except PermissionError as error:
+                    result = error
+                self.assertIs(running, result)
+                killpg.assert_called_once_with(555, 0)
+        with patch.object(ownership.os, "name", "posix"), \
+                patch.object(ownership.os, "killpg", create=True, side_effect=OSError(errno.EINVAL, "invalid")):
+            with self.assertRaises(OSError):
+                ownership.is_subprocess_tree_running(worker)
+
+    def test_stopping_a_group_that_refuses_signals_ends_after_its_grace(self):
+        worker = SimpleNamespace(pid=555, _alexandria_pgid=555, wait=Mock(return_value=0), send_signal=Mock())
+        calls = []
+
+        def refuse(group, sig):
+            calls.append((group, int(sig)))
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+
+        with patch.object(ownership.os, "name", "posix"), patch.object(ownership.sys, "platform", "linux"), \
+                patch.object(ownership.os, "killpg", create=True, side_effect=refuse), \
+                patch.object(ownership.signal, "SIGKILL", 9, create=True):
+            try:
+                ownership.stop_owned_subprocess(worker, timeout=.05, force_after_grace=True)
+            except PermissionError as error:
+                self.fail(f"the stop gave up at the probe: {error}")
+        self.assertEqual([15, 9], [sig for _, sig in calls if sig])
+        self.assertEqual([15, 9], [int(call.args[0]) for call in worker.send_signal.call_args_list])
+        worker.wait.assert_called_once_with()
+
     def test_send_subprocess_signal_falls_back_on_broken_pipe_to_orphaned_worker(self):
         control = Mock()
         control.sendall.side_effect = BrokenPipeError("owner killed")

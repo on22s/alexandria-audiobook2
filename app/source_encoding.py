@@ -1,5 +1,6 @@
 """One source decoding policy for single-pass and three-pass generation."""
 import codecs
+from collections import Counter
 from pathlib import Path
 import re
 import unicodedata
@@ -116,6 +117,60 @@ def get_legacy_source_text(raw: bytes) -> tuple[str, str]:
     return raw.decode("utf-8", errors="replace"), "utf-8/replace"
 
 
+def _is_common_western_or_symbol(ch: str) -> bool:
+    codepoint = ord(ch)
+    return (
+        0x00A0 <= codepoint <= 0x017F
+        # Punctuation, invisible marks, currency, arrows, shapes and dingbats.
+        or 0x2000 <= codepoint <= 0x2BFF
+        or codepoint == 0xFEFF
+        or codepoint >= 0x1F000
+    )
+
+
+def _is_standard_nonlatin_prose(ch: str) -> bool:
+    codepoint = ord(ch)
+    return (
+        0x0370 <= codepoint <= 0x03CF
+        or 0x0400 <= codepoint <= 0x045F
+        or 0x05D0 <= codepoint <= 0x05EA
+        or 0x0621 <= codepoint <= 0x064A
+        or 0x3000 <= codepoint <= 0x30FF
+        or 0x4E00 <= codepoint <= 0x9FFF
+        or 0xAC00 <= codepoint <= 0xD7AF
+        or 0xFF01 <= codepoint <= 0xFF60
+    )
+
+
+def _is_plausible_mojibake_repair(text: str, fixed: str) -> bool:
+    """Reject speculative ftfy re-encodings that turn clean UTF-8 into stray scripts (#4535)."""
+    if fixed == text or fixed.count("\ufffd") != text.count("\ufffd"):
+        return False
+    nfc = unicodedata.normalize("NFC", text)
+    if fixed == nfc:
+        return False
+    before_counts = Counter(ch for ch in nfc if ord(ch) >= 0x80)
+    after_counts = Counter(ch for ch in fixed if ord(ch) >= 0x80)
+    added = after_counts - before_counts
+    if not added:
+        return True
+    total = sum(added.values())
+    # Clean text looks like UTF-8 bytes only by accident, in a pair or two.
+    # Eight repairs of four different characters are real mojibake, whatever
+    # the script and whatever rare mark the book also holds.
+    if total >= 8 and len(added) >= 4:
+        return True
+
+    common_total = sum(count for ch, count in added.items() if _is_common_western_or_symbol(ch))
+    prose_distinct = sum(1 for ch in added if _is_standard_nonlatin_prose(ch))
+    prose_total = sum(count for ch, count in added.items() if _is_standard_nonlatin_prose(ch))
+    if common_total == 0 and prose_distinct < 3:
+        return False
+    # One rare, private-use or unassigned character among a few repairs is the
+    # accident itself. Among many it is the book's own.
+    return (total - common_total - prose_total) * 8 < total
+
+
 def get_decoded_source_text(raw: bytes) -> tuple[str, str]:
     """Decode one complete document and repair mojibake before any text cuts."""
     text, encoding = _decode_source_bytes(raw)
@@ -143,8 +198,7 @@ def get_decoded_source_text(raw: bytes) -> tuple[str, str]:
     ).text
     # Preserve clean source offsets, including decomposed accents in DOCX.
     # Leave guesses about lost bytes to the existing source damage checks.
-    if (fixed == text or fixed == unicodedata.normalize("NFC", text)
-            or fixed.count("\ufffd") != text.count("\ufffd")):
+    if not _is_plausible_mojibake_repair(text, fixed):
         return text, encoding
     return fixed, encoding
 

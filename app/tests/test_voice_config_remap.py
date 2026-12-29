@@ -2225,6 +2225,288 @@ class ChosenVoiceTests(unittest.TestCase):
         self.assertEqual({"Alice": "damaged"}, self.join({"Al": "damaged"}))
         self.assertEqual(({"Bob": {"alias_of": "Al"}}, 0), review._remapped_voice_config({"Bob": {"alias_of": "Al"}}, {"Al": "Alice"}))
 
+    def test_joining_a_member_into_a_group_keeps_other_groups_flat_while_outside_links_follow(self):
+        # #4233: Al is in Crowd and joins Alice (a group). Crowd keeps Al, while non-group Dora follows Alice.
+        cards = {
+            "Alice": {"type": "ensemble", "members": ["Bob", "Joe"], "seed": 3},
+            "Crowd": {"type": "ensemble", "members": ["Al", "Bob"], "seed": 3},
+            "Dora": {"alias_of": "Al"},
+            "Al": dict(self.RYAN),
+            "Bob": dict(self.SERENA),
+            "Joe": {**self.SERENA, "voice": "Dylan"},
+        }
+        saved = self.join(cards, remaining_speakers={"Alice", "Crowd", "Dora", "Bob", "Joe"})
+        self.assertEqual(self.RYAN, saved["Al"])
+        self.assertEqual(["Al", "Bob"], saved["Crowd"]["members"])
+        self.assertEqual(["Al", "Bob"], resolve_flat_ensemble_members(saved, saved["Crowd"]))
+        self.assertEqual("Alice", get_voice_alias(saved["Dora"]))
+        key, voices, _ = get_chunk_render_voice_selection(saved, "Dora", {}, 0)
+        self.assertEqual(["Bob", "Joe"], resolve_flat_ensemble_members(voices, voices[key]))
+
+        # Crossed two-step join where Alice aliases Ben -> Carol (group) still keeps Crowd flat.
+        crossed = {
+            "Alice": {"alias_of": "Ben"},
+            "Ben": dict(self.RYAN),
+            "Carol": {"type": "ensemble", "members": ["Joe"], "seed": 3},
+            "Crowd": {"type": "ensemble", "members": ["Al", "Joe"], "seed": 3},
+            "Al": dict(self.RYAN),
+            "Joe": dict(self.SERENA),
+        }
+        saved_crossed = self.join(crossed, {"Al": "Alice", "Ben": "Carol"},
+                                  remaining_speakers={"Alice", "Carol", "Crowd", "Joe"})
+        self.assertEqual(["Al", "Joe"], resolve_flat_ensemble_members(saved_crossed, saved_crossed["Crowd"]))
+
+        # Same-person link in an unscheduled group version and retained version-link member must not follow into a group.
+        unscheduled_group_member = {
+            "Alice": {"type": "ensemble", "members": ["Bob", "Joe"], "seed": 3},
+            "Crowd": {**self.SERENA, "versions": {"v1": {"type": "ensemble", "members": ["ALICE", "Bob"], "seed": 3}}},
+            "ALICE": {"alias_of": "Al"},
+            "Al": dict(self.RYAN),
+            "Bob": dict(self.SERENA),
+            "Joe": {**self.SERENA, "voice": "Dylan"},
+        }
+        saved_same = self.join(unscheduled_group_member, {"Al": "Alice"},
+                               remaining_speakers={"Alice", "ALICE", "Crowd", "Bob", "Joe"})
+        self.assertEqual("Al", get_voice_alias(saved_same["ALICE"]))
+        selected_crowd = {**saved_same, "Crowd": get_voice_config_for_version(saved_same["Crowd"], "v1")}
+        self.assertEqual(["Al", "Bob"], resolve_flat_ensemble_members(selected_crowd, selected_crowd["Crowd"]))
+
+        retained_member_link = {
+            "Alice": {"type": "ensemble", "members": ["Bob", "Joe"], "seed": 3},
+            "MID": {"type": "ensemble", "members": ["Bob", "Joe"], "seed": 3},
+            "Crowd": {"type": "ensemble", "members": ["Mid", "Bob"], "seed": 3},
+            "Mid": {**self.SERENA, "versions": {"v1": {"alias_of": "Mid2"}}},
+            "Mid2": {"alias_of": "Al"},
+            "Al": dict(self.RYAN),
+            "Bob": dict(self.SERENA),
+            "Joe": {**self.SERENA, "voice": "Dylan"},
+        }
+        saved_unsched = self.join(retained_member_link, {"Al": "Alice", "Mid2": "MID"},
+                                  remaining_speakers={"Alice", "MID", "Crowd", "Mid", "Bob", "Joe"})
+        self.assertEqual("Al", get_voice_alias(saved_unsched["Mid2"]))
+        selected_mid = {**saved_unsched, "Mid": get_voice_config_for_version(saved_unsched["Mid"], "v1")}
+        self.assertEqual(["Al", "Bob"], resolve_flat_ensemble_members(selected_mid, selected_mid["Crowd"]))
+
+    def test_joining_a_group_into_a_working_group_member_skips_the_group_donor(self):
+        # #4485: Ally contains Carol (unset). Bob (group) cannot nest into Carol; solo Al can still win.
+        base = {
+            "Ally": {"type": "ensemble", "members": ["Carol"], "seed": 3},
+            "Bob": {"type": "ensemble", "members": ["Alice"], "seed": 3},
+            "Carol": dict(self.UNSET),
+            "Alice": dict(self.RYAN),
+            "Dora": {"alias_of": "Bob"},
+        }
+        saved = self.join(base, {"Bob": "Carol"}, remaining_speakers={"Ally", "Carol", "Alice", "Dora"})
+        self.assertEqual(self.UNSET, saved["Carol"])
+        self.assertEqual(["Carol"], resolve_flat_ensemble_members(saved, saved["Ally"]))
+        self.assertEqual("Carol", get_voice_alias(saved["Dora"]))
+
+        # When a solo donor also joins Carol, Carol skips Bob's group and takes Al's solo voice.
+        with_solo = {**base, "Al": dict(self.SERENA)}
+        saved_solo = self.join(with_solo, {"Bob": "Carol", "Al": "Carol"},
+                               remaining_speakers={"Ally", "Carol", "Alice", "Dora"})
+        self.assertEqual("Serena", saved_solo["Carol"]["voice"])
+        self.assertEqual(["Carol"], resolve_flat_ensemble_members(saved_solo, saved_solo["Ally"]))
+
+        # A loop-repaired donor that produces an ensemble must also be skipped for a working group member.
+        loop_group = {
+            "Ally": {"type": "ensemble", "members": ["Carol"], "seed": 3},
+            "Carol": dict(self.UNSET),
+            "Alice": dict(self.RYAN),
+            "Bob": {"alias_of": "Echo"},
+            "Echo": {
+                "type": "ensemble", "members": ["Alice"], "seed": 3,
+                "versions": {"loop": {"alias_of": "Bob"}},
+                "version_timeline": [{"from_index": 2, "version_id": "loop"}],
+            },
+        }
+        saved_loop = self.join(loop_group, {"Bob": "Carol"}, remaining_speakers={"Ally", "Carol", "Alice", "Echo"})
+        self.assertEqual(self.UNSET, saved_loop["Carol"])
+        self.assertEqual(["Carol"], resolve_flat_ensemble_members(saved_loop, saved_loop["Ally"]))
+
+    def test_broken_later_version_on_joining_speaker_still_replaces_unfinished_card(self):
+        # #4246 item 1: Bob speaks on earlier lines and breaks only at line 3; unfinished CAROL/Alice yields.
+        empty_clone = {"type": "clone", "ref_audio": "", "ref_text": "", "seed": 5}
+        empty_group = {"type": "ensemble", "members": []}
+        for target_key, target_card in (("CAROL", empty_clone), ("CAROL", empty_group), ("Carol", empty_clone)):
+            for late_version in (empty_clone, {"alias_of": target_key}):
+                with self.subTest(target_key=target_key, target_type=target_card["type"], late_version=late_version):
+                    bob = {
+                        **self.SERENA,
+                        "versions": {"older": dict(late_version)},
+                        "version_timeline": [{"from_index": 3, "version_id": "older"}],
+                    }
+                    cards = {target_key: dict(target_card), "Bob": bob, "Zed": dict(self.RYAN)}
+                    saved = self.join(cards, {"Bob": "Carol"},
+                                      original_speakers={target_key, "Bob", "Zed"},
+                                      remaining_speakers={target_key, "Carol", "Zed"})
+                    self.assertEqual("Serena", self.get_heard(saved, "Carol", 0))
+                    self.assertEqual("Serena", self.get_heard(saved, "Carol", 2))
+
+        # Unused unfinished alternate spelling is updated in place (no duplicate card) and keeps its note.
+        bob_partial = {
+            **self.SERENA,
+            "versions": {"older": dict(empty_clone)},
+            "version_timeline": [{"from_index": 3, "version_id": "older"}],
+        }
+        for empty_card in (empty_clone, empty_group):
+            with self.subTest(in_place_type=empty_card["type"]):
+                in_place = self.join(
+                    {"CAROL": {**empty_card, "description": "Saved Carol note."},
+                     "Bob": bob_partial, "Zed": dict(self.RYAN)},
+                    {"Bob": "Carol"},
+                    original_speakers={"Bob", "Zed"},
+                    remaining_speakers={"Carol", "Zed"},
+                )
+                self.assertNotIn("Carol", in_place)
+                self.assertEqual("Serena", self.get_heard(in_place, "Carol", 0))
+                self.assertEqual("Serena", self.get_heard(in_place, "CAROL", 0))
+                self.assertEqual("Saved Carol note.", in_place["CAROL"].get("description"))
+
+        # With no destination card yet, a partly working donor beats an earlier unfinished donor.
+        no_target = self.join(
+            {"EmptyBob": dict(empty_clone), "Bob": bob_partial, "Zed": dict(self.RYAN)},
+            {"EmptyBob": "Carol", "Bob": "Carol"},
+            original_speakers={"EmptyBob", "Bob", "Zed"},
+            remaining_speakers={"Carol", "Zed"},
+        )
+        self.assertEqual("Serena", self.get_heard(no_target, "Carol", 0))
+
+        # Control: a working default (Aiden) target is NOT replaced by a partly broken joining speaker.
+        partly_broken = {
+            **self.SERENA,
+            "versions": {"older": dict(empty_clone)},
+            "version_timeline": [{"from_index": 3, "version_id": "older"}],
+        }
+        saved_ctrl = self.join({"Alice": dict(self.UNSET), "Al": partly_broken})
+        self.assertEqual("Aiden", self.get_heard(saved_ctrl, "Alice", 0))
+
+    def test_missing_recording_behind_linked_alternate_card_yields_to_working_donor(self):
+        # #4246 item 2a: AL links to Albert (missing recording), while Bob (Serena) also joins Al.
+        gone = {**self.CLONE, "ref_audio": "designed_voices/gone.wav"}
+        usable = lambda card: card.get("ref_audio") != "designed_voices/gone.wav"
+        cards = {"AL": {"alias_of": "Albert"}, "Albert": gone, "Bob": dict(self.SERENA), "Zed": dict(self.RYAN)}
+        saved = self.join(cards, {"Albert": "Al", "Bob": "Al"},
+                          original_speakers={"Al", "Albert", "Bob", "Zed"},
+                          remaining_speakers={"Al", "Zed"}, is_usable=usable)
+        self.assertEqual("Serena", self.get_heard(saved, "Al", 0))
+
+        # Controls: if only Albert joins, keep gone.wav so generation reports it; exact direct ALICE keeps missing file.
+        only_albert = self.join(cards, {"Albert": "Al"},
+                                original_speakers={"Al", "Albert", "Bob", "Zed"},
+                                remaining_speakers={"Al", "Bob", "Zed"}, is_usable=usable)
+        self.assertEqual("designed_voices/gone.wav", self.get_heard(only_albert, "Al", 0))
+        direct = self.join({"ALICE": gone, "Al": dict(self.SERENA)}, is_usable=usable)
+        self.assertEqual({"ALICE": gone}, direct)
+
+    def test_circular_saved_alias_and_unfinished_saved_version_do_not_trap_borrowers(self):
+        # #4246 item 2c: saved version pointing to an unfinished joining card follows to working target.
+        cards_unf = {
+            "CAROL": {"type": "ensemble", "members": []},
+            "Mr Snow": {**self.SERENA, "voice": "Vivian"},
+            "BOB": {
+                **self.RYAN,
+                "versions": {"v0": {"alias_of": "CAROL"}, "v1": {"alias_of": "Mr Snow"}},
+                "version_timeline": [{"from_index": 1, "version_id": "v0"}, {"from_index": 3, "version_id": None}],
+            },
+        }
+        saved_unf = self.join(cards_unf, {"Mr. Snow": "Bob", "CAROL": "Mr Snow"},
+                              original_speakers={"Bob", "Mr. Snow", "CAROL"},
+                              remaining_speakers={"Bob", "Mr Snow"})
+        self.assertEqual(["Ryan", "Vivian", "Vivian", "Ryan"],
+                         [self.get_heard(saved_unf, "Bob", line) for line in range(4)])
+
+        # Circular saved alias on joined AL must not keep BOB pinned in a loop when Alice has a chosen voice.
+        cards_loop = {
+            "Alice": dict(self.CLONE),
+            "BOB": {"alias_of": "AL"},
+            "AL": {
+                **self.UNSET,
+                "versions": {"v0": {"alias_of": "BOB"}},
+                "version_timeline": [{"from_index": 3, "version_id": "v0"}],
+            },
+        }
+        saved_loop = self.join(cards_loop, {"AL": "Alice", "Álice": "bob"},
+                               original_speakers={"AL", "Álice", "ALICE", "bob"},
+                               remaining_speakers={"Alice", "ALICE", "bob"})
+        for line in (0, 3):
+            self.assertEqual("a.wav", self.get_heard(saved_loop, "bob", line))
+
+    def test_separate_saved_default_on_sibling_spelling_follows_exact_chosen_join(self):
+        # #4246 item 3: Carol and CAROL each have an unset default card; Bob's chosen Vivian wins for both.
+        vivian = {**self.SERENA, "voice": "Vivian"}
+        cards = {
+            "Carol": dict(self.UNSET),
+            "CAROL": {**self.UNSET, "description": "Sibling note."},
+            "Bob": dict(vivian),
+        }
+        saved = self.join(cards, {"Bob": "Carol"},
+                          original_speakers={"Bob", "CAROL"},
+                          remaining_speakers={"Carol", "CAROL"})
+        self.assertEqual("Vivian", self.get_heard(saved, "Carol", 0))
+        self.assertEqual("Vivian", self.get_heard(saved, "CAROL", 0))
+        self.assertEqual("Sibling note.", saved["CAROL"].get("description"))
+
+        # Controls: sibling with a chosen voice, or borrowed by another person, must not be overwritten.
+        chosen_sibling = {"Carol": dict(self.UNSET), "CAROL": dict(self.SERENA), "Bob": dict(vivian)}
+        saved_chosen = self.join(chosen_sibling, {"Bob": "Carol"},
+                                 original_speakers={"Bob", "CAROL"}, remaining_speakers={"Carol", "CAROL"})
+        self.assertEqual("Serena", self.get_heard(saved_chosen, "CAROL", 0))
+
+        borrowed_sibling = {"Carol": dict(self.UNSET), "CAROL": dict(self.UNSET),
+                            "Bob": dict(vivian), "Dora": {"alias_of": "CAROL"}}
+        for rem in ((), {"Carol", "CAROL", "Dora"}):
+            with self.subTest(remaining=rem):
+                saved_borrowed = self.join(borrowed_sibling, {"Bob": "Carol"},
+                                           original_speakers={"Bob", "CAROL", "Dora"}, remaining_speakers=rem)
+                self.assertEqual("Aiden", self.get_heard(saved_borrowed, "Dora", 0))
+
+        # Control: sibling inside a working group must not take a group voice.
+        group_donor = {"type": "ensemble", "members": ["Zed"], "seed": 3}
+        grouped_sibling = {
+            "Carol": dict(self.UNSET), "CAROL": dict(self.UNSET),
+            "Bob": group_donor, "Zed": dict(self.RYAN),
+            "Choir": {"type": "ensemble", "members": ["CAROL", "Zed"], "seed": 3},
+        }
+        saved_grouped = self.join(grouped_sibling, {"Bob": "Carol"},
+                                  original_speakers={"Bob", "CAROL", "Choir", "Zed"},
+                                  remaining_speakers={"Carol", "CAROL", "Choir", "Zed"})
+        self.assertEqual(["CAROL", "Zed"], resolve_flat_ensemble_members(saved_grouped, saved_grouped["Choir"]))
+
+    @example(True, "clone", False)
+    @example(True, "ensemble", True)
+    @example(False, "lora", False)
+    @given(st.booleans(), st.sampled_from(["clone", "ensemble", "lora"]), st.booleans())
+    def test_unfinished_or_sibling_default_card_never_silences_working_exact_join(
+            self, has_late_break, empty_kind, sibling_default):
+        """Property (#4246): an unfinished target or unborrowed sibling default yields to a working join."""
+        empty = {
+            "clone": {"type": "clone", "ref_audio": "", "ref_text": "", "seed": 5},
+            "ensemble": {"type": "ensemble", "members": []},
+            "lora": {"type": "lora", "adapter_id": "", "adapter_path": ""},
+        }[empty_kind]
+        bob = (
+            {**self.SERENA, "versions": {"late": dict(empty)},
+             "version_timeline": [{"from_index": 3, "version_id": "late"}]}
+            if has_late_break else dict(self.SERENA)
+        )
+        if sibling_default:
+            cards = {"Carol": dict(self.UNSET), "CAROL": dict(self.UNSET), "Bob": bob}
+        else:
+            cards = {"CAROL": dict(empty), "Bob": bob}
+        before = copy.deepcopy(cards)
+        saved = self.join(cards, {"Bob": "Carol"},
+                          original_speakers={"CAROL", "Bob"},
+                          remaining_speakers={"CAROL", "Carol"})
+        self.assertEqual(before, cards)
+        if sibling_default and has_late_break:
+            # Working default target does not accept a partly broken joining card.
+            self.assertEqual("Aiden", self.get_heard(saved, "Carol", 0))
+            self.assertEqual("Aiden", self.get_heard(saved, "CAROL", 0))
+        else:
+            self.assertEqual("Serena", self.get_heard(saved, "Carol", 0))
+            self.assertEqual("Serena", self.get_heard(saved, "CAROL", 0))
+
 
 if __name__ == '__main__':
     unittest.main()

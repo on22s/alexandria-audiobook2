@@ -89,6 +89,7 @@ from sylphiette_segment_step import (
     MATRIX_REPORT_QUOTE_CUT_PLAN,
     MIXED_QUOTE_CUT_PLAN,
     NATIVE_AUTO_QUOTE_PLAN,
+    OPEN_SPEECH_CUT_PLANS,
     ORDERED_ASIDE_NATIVE_QUOTE_PLAN,
     ORDERED_ASIDE_QUOTE_CUT_PLAN,
     PARSE_AGREEMENT_NATIVE_QUOTE_PLAN,
@@ -107,6 +108,8 @@ from sylphiette_segment_step import (
     REPORT_SUBJECT_QUOTE_CUT_PLAN,
     SCOPED_NATIVE_QUOTE_PLAN,
     SCOPED_QUOTE_CUT_PLAN,
+    SPEECH_AUTO_CUT_PLAN,
+    SPEECH_CONTEXT_AUTO_PLAN,
     SPEECH_CUT_PLANS,
     TAIL_AUTO_CUT_PLAN,
     TIMED_QUALIFIER_NATIVE_QUOTE_PLAN,
@@ -185,13 +188,15 @@ NATIVE_QUOTE_PLANS = (PREVIOUS_NATIVE_AUTO_PLAN, GROUNDED_NATIVE_QUOTE_PLAN, ATT
                       READING_NATIVE_QUOTE_PLAN, BOUND_NATIVE_QUOTE_PLAN,
                       READER_EVENT_NATIVE_QUOTE_PLAN, ADJACENT_NATIVE_QUOTE_PLAN, REFERENCE_NATIVE_QUOTE_PLAN, SCOPED_NATIVE_QUOTE_PLAN, CONTEXT_NATIVE_QUOTE_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN, DEVICE_NATIVE_QUOTE_PLAN, EVENT_NATIVE_QUOTE_PLAN, TIME_NATIVE_QUOTE_PLAN, ASSERTION_NATIVE_QUOTE_PLAN, MAIN_CLAUSE_NATIVE_QUOTE_PLAN, ASIDE_SPAN_NATIVE_QUOTE_PLAN, ORDERED_ASIDE_NATIVE_QUOTE_PLAN, HOST_PREDICATE_NATIVE_QUOTE_PLAN, QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN, ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN, TIMED_QUALIFIER_NATIVE_QUOTE_PLAN, MATRIX_REPORT_NATIVE_QUOTE_PLAN, REPORT_SUBJECT_NATIVE_QUOTE_PLAN, PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 NATIVE_CONTEXT_PLANS = (NATIVE_CONTEXT_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN, PREVIOUS_NATIVE_AUTO_PLAN)
-_CONTEXT_BINARY_PLANS = (CONTEXT_BINARY_AUTO_CUT_PLAN, CONTEXT_BINARY_RANK_CUT_PLAN,
+_CONTEXT_BINARY_PLANS = (CONTEXT_BINARY_AUTO_CUT_PLAN, SPEECH_CONTEXT_AUTO_PLAN, CONTEXT_BINARY_RANK_CUT_PLAN,
                          PREVIOUS_CONTEXT_AUTO_PLAN, _PREVIOUS_CONTEXT_RANK_PLAN)
 _BINARY_CUT_PLANS = (BINARY_TAIL_AUTO_CUT_PLAN, BINARY_TAIL_RANK_CUT_PLAN, *_CONTEXT_BINARY_PLANS)
 _CONTEXT_SIZED_PLANS = (*_CONTEXT_BINARY_PLANS, *NATIVE_CONTEXT_PLANS)
 _RANK_BOUNDARY_POLICIES = {
     PREVIOUS_AUTO_CUT_PLAN: 'event_phrase',
     PREVIOUS_CONTEXT_AUTO_PLAN: 'event_phrase',
+    SPEECH_AUTO_CUT_PLAN: 'event_phrase',
+    SPEECH_CONTEXT_AUTO_PLAN: 'event_phrase',
     _PREVIOUS_CONTEXT_RANK_PLAN: 'event_phrase',
     _INPUT_RANK_PLAN: 'event_phrase',
     DEVICE_QUOTE_CUT_PLAN: 'event_phrase',
@@ -493,17 +498,61 @@ def get_context_cut_plan(plan, chunk_size, params):
     return plan
 
 
-def _iter_with_endings(analyses, chunks, continues, previous="", is_marked=False):
-    """Count the previous ending before each chunk whose paragraph can hold a speech that is open at the cut.
+# Where a word can touch the mark that opens a speech: Chinese, Japanese and Korean text has no space there.
+_UNSPACED_LETTER = "\u3001-\u30ff\u3400-\u9fff\uac00-\ud7a3"
+
+
+def get_open_speech_marks(style):
+    """-> the pattern that `get_open_speech` reads a book in `style` with.
+
+    The cuts of a saved book depend on it. So it is no part of the marks reader, which can change.
+    """
+    opener, closer = map(re.escape, style)
+    if opener == closer:  # Only its place tells what such a mark does.
+        opener = rf"(?<![^\s(\[—–\-/_*“‘\"„«‹「'’»›”‚]){opener}(?=\S)"
+    else:
+        opener = rf"(?<![^\W{_UNSPACED_LETTER}]){opener}(?=\S)"
+    if style[1] in "'’":  # No apostrophe inside a word: `don't`
+        closer += rf"(?![^\W{_UNSPACED_LETTER}])"
+    return re.compile(rf"(?P<gap>\n[^\S\n]*\n\s*)|(?P<opener>{opener})|{closer}")
+
+
+def get_open_speech(chunk, marks, is_open):
+    """-> (runs_on, is_open): can an earlier speech run into `chunk`, and can a speech be open where `chunk` ends?
+
+    `is_open` is the answer for the text before. A speech ends at its closer, not at its paragraph. So the last mark tells
+    whether one is open. The next paragraph can repeat the opener of a speech that goes on. Anywhere else, an opener that
+    is the first mark of `chunk` starts a new speech.
+    """
+    runs_on, start, is_first = is_open, 0, True
+    for mark in marks.finditer(chunk):
+        if mark["gap"]:
+            start = mark.end()
+            continue
+        if is_first and mark["opener"] and (not start or mark.start() != start):
+            runs_on = False
+        is_open, is_first = bool(mark["opener"]), False
+    return runs_on, is_open
+
+
+def _iter_with_endings(analyses, chunks, continues, previous="", is_marked=False, marks=None, is_open=False):
+    """Count the previous ending before each chunk that can start inside a speech.
 
     This sizes a book with its own marks. The reader of those marks can change, and a saved book must keep its cuts, so
-    this asks only for a mark earlier in the paragraph. `is_marked` says that the paragraph has one before the first chunk.
-    Without such a mark the chunk keeps its fixed reading, which can hold a speech from an earlier paragraph.
+    this asks only for a mark earlier in the paragraph, or for a speech that an earlier paragraph can leave open (#4580).
+    `is_marked` says that the paragraph has a mark before the first chunk, and `is_open` that a speech can be open there.
+    `marks` is None for a layout from before #4580. Any other chunk keeps its fixed reading, which can hold a speech from
+    an earlier paragraph too.
     """
     for analysis, chunk, is_inside in zip(analyses, chunks, continues, strict=True):
         is_marked = is_inside and is_marked
-        yield ({**analysis, "previous_quote_tail": previous[-240:], "unmarked_start": True}
-               if is_marked else analysis)
+        runs_on, is_open = get_open_speech(chunk, marks, is_open) if marks else (False, False)
+        if is_marked or runs_on:
+            analysis = {**analysis, "previous_quote_tail": previous[-240:], "unmarked_start": True}
+        if runs_on:
+            # The run asks the model about this chunk, whatever the fixed reading says of its marks.
+            analysis.update(auto_quote_unverified=True, runs_on=True)
+        yield analysis
         is_marked = is_marked or _LOOSE_MARK.search(chunk) is not None
         previous = chunk
 
@@ -575,9 +624,18 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
     the forecast is dropped because it counted the proven pieces as requests."""
     params = get_book_language_params(params, source_text)
     plan = get_context_cut_plan(relocate_source_cuts, chunk_size, params)
-    records, forecast = _get_segment_layout(
-        source_text, chunk_size, params, relocate_source_cuts=plan,
-        count_unspaced_scripts=count_unspaced_scripts, context_windows=context_windows)
+    try:
+        records, forecast = _get_segment_layout(
+            source_text, chunk_size, params, relocate_source_cuts=plan,
+            count_unspaced_scripts=count_unspaced_scripts, context_windows=context_windows)
+    except TokenBudgetError:
+        if (chunk_size > 30000 or get_saved_cut_plan(plan, params=params) not in OPEN_SPEECH_CUT_PLANS
+                or not _get_own_style(source_text, params)):
+            raise
+        # The run splits a chunk that is too long to ask about. So a speech that stays open is no reason to refuse a book.
+        records, forecast = _get_segment_layout(
+            source_text, chunk_size, params, relocate_source_cuts=plan,
+            count_unspaced_scripts=count_unspaced_scripts, context_windows=context_windows, count_open_speech=False)
     if (get_saved_cut_plan(plan, params=params) not in SPEECH_CUT_PLANS
             or get_segment_auto_quote_policy(params, plan) is not True or is_model_system_allowed(params)):
         return records, forecast
@@ -585,7 +643,13 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
     return (records, forecast) if proven is records else (proven, None)
 
 
-def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts, count_unspaced_scripts, context_windows):
+def _get_own_style(source_text, params):
+    """-> the marks of a book that has its own, or "". With None the planner looks for them itself."""
+    return get_book_style(source_text) if params.quotation_style is None else params.quotation_style
+
+
+def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts, count_unspaced_scripts, context_windows,
+                        count_open_speech=True):
     """Choose the cuts for a book in its own language.
 
     Auto quotes are read here as they were before #2928, #3784 and #3803. A saved book is cut again when it resumes, and
@@ -645,9 +709,11 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
     mixed_siblings = is_scene_quote_policy(rank_policy)
 
     grounded = _is_grounded_quote_policy(get_segment_auto_quote_policy(params))
-    # The fixed reading can miss an open speech in a book with its own marks. With None the reader looks for the style itself.
-    own_style = fresh and check_short and get_segment_auto_quote_policy(params) is True and (
-        get_book_style(source_text) if params.quotation_style is None else params.quotation_style)
+    # The fixed reading can miss an open speech in a book with its own marks.
+    own_style = fresh and check_short and get_segment_auto_quote_policy(params) is True and _get_own_style(source_text, params)
+    # A layout from before #4580 has an earlier plan name, and it keeps its cuts.
+    speech_marks = (get_open_speech_marks(own_style)
+                    if own_style and saved_plan in OPEN_SPEECH_CUT_PLANS and count_open_speech else None)
 
     def read_quotes(group, *, proposal=False, **context):
         # Earlier planners omitted bracket roles on proposed cuts. Keep that for replay.
@@ -661,7 +727,7 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
         if not own_style:
             return read
         continues = (record["continues_paragraph_from_previous"] for record in records)
-        return _iter_with_endings(read, chunks, continues)
+        return _iter_with_endings(read, chunks, continues, marks=speech_marks)
 
     def fits_pass_one(text, analysis, *, context_only=False):
         regions, _ = quote_regions_decision(params.segmentation, text, analysis,
@@ -671,7 +737,7 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
         return regions is not None or fits_context(text, analysis, context_only=context_only)
 
     def fits_pieces(pieces, index, prior_text, last, paragraph_start=0):
-        nonlocal cursor, depth, prior_analysis, last_mark
+        nonlocal cursor, depth, prior_analysis, last_mark, is_speech_open
         if params.segmentation == 'quotes':
             return True
         if count_tail:
@@ -690,12 +756,14 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
                 # Count a mark once, even if several moves in this paragraph fail.
                 if own_style and cursor >= paragraph_start and _LOOSE_MARK.search(piece):
                     last_mark = cursor
+                if speech_marks:
+                    is_speech_open = get_open_speech(piece, speech_marks, is_speech_open)[1]
                 cursor += 1
             read = analyses(pieces, index, last)
             if own_style:
                 read = _iter_with_endings(
-                    read, pieces, [True] * len(pieces), prior_text(index - 1) if index > paragraph_start else "",
-                    last_mark >= paragraph_start)
+                    read, pieces, [True] * len(pieces), prior_text(index - 1) if index else "",
+                    last_mark >= paragraph_start, speech_marks, is_speech_open)
             return all(fits_pass_one(piece, analysis) for piece, analysis in zip(pieces, read, strict=True))
         if not grounded and all(fits_context(piece) for piece in pieces):
             return True
@@ -739,16 +807,18 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
     cursor = depth = 0
     prior_analysis = {}
     last_mark = -1
+    is_speech_open = False
     planned = {}
 
     def plan_for(target):
-        nonlocal cursor, depth, prior_analysis, last_mark
+        nonlocal cursor, depth, prior_analysis, last_mark, is_speech_open
         cached = planned.get(target)
         if cached is not None:
             return cached
         cursor = depth = 0
         prior_analysis = {}
         last_mark = -1
+        is_speech_open = False
         result = split_into_chunk_records(
             source_text, max_size=target, relocate_source_cuts=relocate, legacy_spelling=legacy,
             fits_relocated_chunk=fits_context if relocate_source_cuts == BOUNDED_CUT_PLAN else None,
@@ -1081,7 +1151,7 @@ def _forecast_quote_plan_entries(chunks, params, *, analyses=None, records=None,
             params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
             title_context=title_context,
             auto_quote_roles=params.auto_quote_roles, model_system=is_model_system_allowed(params))
-        if regions is None:
+        if regions is None and not analysis.get("runs_on"):
             regions = _get_unasked_marks_split(chunk, analysis, params) or None
         if regions is None:
             if on_unresolved is not None and not on_unresolved(index, chunk, analysis):

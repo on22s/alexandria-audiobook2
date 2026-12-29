@@ -494,6 +494,73 @@ class FailureTests(PersonaPartsCase):
         self.assertEqual({'ARTHUR', 'BETH', 'CARL', 'NARRATOR'}, set(book.get_voices()))
         self.assertEqual(deep, book.get_steps_path().read_text(encoding='utf-8'))
 
+    def test_deeply_nested_persona_steps_refuses_cleanly_without_recursion_error(self):
+        """#4566: 6,000-level persona_steps.json exits cleanly via SystemExit(1) without leaking RecursionError."""
+        import io
+        from contextlib import ExitStack, redirect_stdout
+        import elinalise_persona_llm
+        from tests.refactor_patch_helpers import patch_family
+
+        payloads = (
+            ('list_6000', '{"characters": ' + '[' * 6000 + ']' * 6000 + '}'),
+            ('dict_6000', '{"a":' * 6000 + '1' + '}' * 6000),
+            ('depth_101', '{"a":' * 101 + '1' + '}' * 101),
+        )
+        for label, payload in payloads:
+            for stage, extra in (('descriptions', ()), ('voices', ()), ('personas', ('--new-only',))):
+                with self.subTest(label=label, stage=stage, extra=extra):
+                    book = self.get_book(f'{label}_{stage}_{len(extra)}')
+                    steps_path = book.get_steps_path()
+                    steps_path.parent.mkdir(parents=True, exist_ok=True)
+                    steps_path.write_text(payload, encoding='utf-8')
+                    engine = SimpleNamespace(generate_voice_design=book._design)
+                    argv = ['generate_personas.py', '--advanced', '--batch-size', '15', '--stage', stage, *extra]
+                    log = io.StringIO()
+                    with ExitStack() as stack:
+                        for name, value in (
+                            ('get_runtime_data_dir', str(book.root)),
+                            ('load_app_config', {}),
+                            ('get_active_llm_config', {'model_name': 'fixture'}),
+                            ('ensure_ideal_settings', (False, {'context_length': 4096}, 'LLM is ready')),
+                            ('make_run_client', object()),
+                            ('TTSEngine', engine),
+                        ):
+                            stack.enter_context(patch.object(generate_personas, name, return_value=value))
+                        stack.enter_context(patch_family(
+                            (elinalise_persona_llm, elinalise_advanced_personas),
+                            'call_llm_for_object', side_effect=book._discover,
+                        ))
+                        stack.enter_context(patch_family(
+                            (elinalise_persona_llm, elinalise_advanced_personas),
+                            'request_persona_with_evidence', side_effect=book._compile,
+                        ))
+                        stack.enter_context(patch('sys.argv', argv))
+                        stack.enter_context(redirect_stdout(log))
+                        # Catch ONLY SystemExit: an unhandled RecursionError/JSONDepthError fails this test.
+                        with self.assertRaises(SystemExit) as stop:
+                            generate_personas.main()
+                    self.assertEqual(1, stop.exception.code)
+                    output = log.getvalue()
+                    self.assertIn('persona_steps.json', output)
+                    self.assertIn('JSONDepthError', output)
+                    self.assertNotIn(str(book.root), output)
+                    self.assertEqual(([], [], []), (book.discovery_calls, book.compile_calls, book.voice_calls))
+                    self.assertEqual(payload, steps_path.read_text(encoding='utf-8'))
+
+        # Exact depth-100 boundary succeeds without raising.
+        book_ok = self.get_book('depth_100')
+        p_ok = book_ok.get_steps_path()
+        p_ok.parent.mkdir(parents=True, exist_ok=True)
+        p_ok.write_text('{"a":' * 100 + '1' + '}' * 100, encoding='utf-8')
+        self.assertEqual([None], PersonaSteps(str(book_ok.root), 'fixture book', '').get_records([('BETH', None)]))
+
+        # _print_storage_errors catches plain RecursionError without crashing stage=all.
+        log_buf = io.StringIO()
+        with redirect_stdout(log_buf):
+            ok = elinalise_persona_parts._print_storage_errors(lambda: (_ for _ in ()).throw(RecursionError('stack')))
+        self.assertFalse(ok)
+        self.assertIn('RecursionError', log_buf.getvalue())
+
 
 class FullRunTests(PersonaPartsCase):
     def test_a_full_run_saves_its_results_for_the_separate_parts(self):

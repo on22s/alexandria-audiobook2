@@ -180,9 +180,14 @@ class BugReportLoggingTests(unittest.TestCase):
 
         process = Mock(pid=2345, returncode=0, stdout=BrokenReader(), _alexandria_windows_owner=None, _alexandria_control=None)
         resource = self.root / (SECRET + '.log')
-        with patch.object(core, 'start_owned_subprocess', return_value=process), self.capture_failure('worker_reader_failed', 'training', resource, 'OSError'):
+        # PID 2345 is invented: the host can run something else under it, which a
+        # real probe finds and a stop would then signal (#4549).
+        with patch.object(core, 'start_owned_subprocess', return_value=process), \
+                patch.object(os, 'killpg', create=True, side_effect=ProcessLookupError) as killpg, \
+                self.capture_failure('worker_reader_failed', 'training', resource, 'OSError'):
             (code, lines), state = self.run_worker()
         self.assertEqual((0, []), (code, lines))
+        self.assertLessEqual({call.args for call in killpg.call_args_list}, {(2345, 0)})
 
     def test_nonzero_worker_exit_has_context_without_copying_stderr(self):
         state = {'logs': [], 'cancel': False}

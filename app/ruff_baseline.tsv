@@ -1075,7 +1075,6 @@ app/tests/test_epub_navigation_document.py	B905	4061952f0f26a7bd	Preserve zip tr
 app/tests/test_epub_navigation_document.py	F401	8e8c8fd5e90c6c19	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_epub_readaloud_conformance.py	F841	e2253a1ab54631fa	Existing unused result outside app modules. Check whether the call matters before removal.
 app/tests/test_epub_readaloud_conformance.py	PERF401	a3e3713425c1fc09	Existing code outside app modules. Fix it when editing this code.
-app/tests/test_epub_readaloud_dos_properties.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_epub_readaloud_dos_properties.py	PERF401	fa4b3c5783dab50a	Existing code outside app modules. Fix it when editing this code.
 app/tests/test_epub_readaloud_multibody.py	B905	92e3fc36883e4402	Preserve zip truncation until input lengths are checked.
 app/tests/test_epub_readaloud_sentences.py	B023	497f03e171000ede 389a1d0d4ad32c4c	Keep loop closure binding pending a lifetime review.

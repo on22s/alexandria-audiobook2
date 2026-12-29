@@ -241,6 +241,37 @@ class CosmicRayTests(unittest.TestCase):
         self.assertEqual(report.warnings(None, c, {}, []), [])
 
 
+    def test_large_outputs_are_read_one_at_a_time(self):
+        # #4557: a session and its saved first kills hold the whole test output of every kill.
+        output = FAIL_310 + "x" * 200_000
+        rows = [(i + 1, "NORMAL", "SURVIVED" if i == 7 else "KILLED", output) for i in range(100)]
+        _make_cosmic_ray_db(self.db, rows)
+        first = Path(self.tmp.name) / "first_kills.json"
+        first.write_text(json.dumps({"scope": "parallel", "kills": {f"job{i}": output for i in range(100)}}, indent=1),
+                         encoding="utf-8")
+        tracemalloc.start()
+        try:
+            c = report.read_cosmic_ray(self.db, first)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertEqual((c["executed"], c["killed"], c["survived"], c["planned"]), (100, 99, 1, 100))
+        self.assertEqual((c["recheck"]["scope"], c["recheck"]["rechecked"], c["recheck"]["confirmed"]),
+                         ("parallel", 100, 99))
+        self.assertEqual([(s["job"], s["line"], s["first_run"][:18]) for s in c["recheck"]["flipped"]],
+                         [("job7", 8, "FAIL: test_checked")])
+        self.assertLess(peak, 4 * 1024 * 1024)  # the two inputs hold 40 MB
+
+    def test_damaged_saved_kills_are_not_a_shorter_recheck(self):
+        _make_cosmic_ray_db(self.db, [(2, "NORMAL", "KILLED", "")])
+        first = Path(self.tmp.name) / "first_kills.json"
+        whole = json.dumps({"scope": "parallel", "kills": {"job0": "a", "job1": "b"}})
+        for damaged in ("", whole[:-1], whole[:-6], whole.replace('", "', '" "'), whole + "x"):
+            with self.subTest(damaged=damaged):
+                first.write_text(damaged, encoding="utf-8")
+                with self.assertRaises(json.JSONDecodeError):
+                    report.read_cosmic_ray(self.db, first)
+
     def test_session_left_mid_write_is_still_read(self):
         # A Cosmic Ray exec stopped at the cap can die inside a transaction.
         _make_cosmic_ray_db(self.db, [(2, "NORMAL", "KILLED", ""), (4, None, None, None)])
@@ -343,8 +374,8 @@ class ReportTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_main(self, outcomes, cr_rows, *extra):
-        self.fermut_json.write_text(json.dumps({"outcomes": outcomes}), encoding="utf-8")
+    def run_main(self, outcomes, cr_rows, *extra, damage=lambda data: data):
+        self.fermut_json.write_bytes(damage(json.dumps({"outcomes": outcomes}).encode("utf-8")))
         if cr_rows is not None:
             _make_cosmic_ray_db(self.db, cr_rows)
         err = io.StringIO()
@@ -405,6 +436,45 @@ class ReportTests(unittest.TestCase):
         self.assertIn("WARNING: Cosmic Ray failed: cosmic-ray exec exit 3", text)
         self.assertIn("executed 1  killed 0  survived 1", text)
 
+    # A final write cut short (at three places), damaged bytes, and a changed separator.
+    DAMAGE = {
+        "empty": lambda data: b"", "half": lambda data: data[:len(data) // 2], "unclosed": lambda data: data[:-1],
+        "bytes": lambda data: data.replace(b"killed", b"\xff\xfe"), "separator": lambda data: data.replace(b":", b";", 1),
+    }
+
+    def test_unreadable_fermut_report_keeps_the_cosmic_ray_results(self):
+        outcomes = [_fermut_outcome("survived", self.file, line=4, span=_span_of(SOURCE, "+")),
+                    _fermut_outcome("killed", self.file)]
+        for name, damage in self.DAMAGE.items():
+            with self.subTest(damage=name):
+                self.db.unlink(missing_ok=True)
+                try:
+                    rc, text, err = self.run_main(
+                        outcomes, [(4, "NORMAL", "SURVIVED", ""), (2, "NORMAL", "KILLED", "")], damage=damage)
+                except ValueError as error:
+                    self.fail(f"the Cosmic Ray results were lost: {error}")
+                self.assertEqual(rc, 3)
+                self.assertRegex(text, r"(?m)^WARNING: fermut report unreadable \(.+\)$")
+                self.assertIn("mutation_changed: WARNING: fermut report unreadable (", err)
+                self.assertIn("executed 2 of 2 planned  killed 1", text)
+                self.assertIn("lines with survivors: 1 (both tools 0, fermut only 0, cosmic-ray only 1)", text)
+                # Outcomes read before the damage are not counted.
+                data = json.loads((self.dir / "survivors.json").read_text(encoding="utf-8"))
+                self.assertIsNone(data["fermut"])
+
+    def test_unreadable_fermut_report_with_no_other_results_still_fails(self):
+        for name, cr_rows, session, status in (("both damaged", None, b"not a database" * 100, "ran"),
+                                               ("no session", None, None, "ran"),
+                                               ("skipped", None, None, "skipped: AA2_MUTATION_TOOLS=fermut")):
+            with self.subTest(cosmic_ray=name):
+                self.db.unlink(missing_ok=True)
+                if session is not None:
+                    self.db.write_bytes(session)
+                with self.assertRaises(json.JSONDecodeError):
+                    self.run_main([_fermut_outcome("killed", self.file)], cr_rows,
+                                  "--cosmic-ray-status", status, damage=self.DAMAGE["half"])
+                self.assertFalse((self.dir / "report.txt").exists())
+                self.assertFalse((self.dir / "survivors.json").exists())
 
     def write_first_kills(self, scope, kills):
         path = self.dir / "first_kills.json"

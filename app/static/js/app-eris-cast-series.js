@@ -375,7 +375,7 @@
             });
             if (!closed) { return; }
             const submit = document.getElementById('btn-cast-apply-bulk-submit');
-            if ((!submit || submit.disabled) && document.getElementById('cast-panel')?.querySelector('[data-cast-bulk-match]')) {
+            if ((!submit || submit === castApplyBulkPending) && document.getElementById('cast-panel')?.querySelector('[data-cast-bulk-match]')) {
                 renderCastMembers();
             }
         }
@@ -480,26 +480,36 @@
                             <tbody>${rows}</tbody>
                         </table>
                     </div>
-                    <div class="d-flex gap-2 mt-2">
+                    <div class="d-flex flex-wrap gap-2 mt-2">
                         <button class="btn btn-sm btn-success" id="btn-cast-apply-bulk-submit"><i class="fas fa-check me-1"></i>${escapeHtml(t('voice.cast.apply-selected', 'Apply selected'))}</button>
                         <button class="btn btn-sm btn-outline-secondary" onclick="renderCastMembers()">${escapeHtml(t('voice.cast.cancel', 'Cancel'))}</button>
+                        <span id="cast-bulk-apply-wait" class="small text-muted align-self-center" role="status" hidden>${escapeHtml(t('core.task.still-running', '{task} is still running.', {task: t('voices.cast.apply-bulk', 'Apply to multiple books')}))}</span>
                     </div>
                 </div>`;
             // The match skips a book that it can't read. Such a book stays out, even if it can be read again by now (#4227).
             const matched = script_names.filter(name => Object.hasOwn(res.book_tokens, name));
             document.getElementById('btn-cast-apply-bulk-submit').onclick = () => submitCastApplyBulk(matched, cast, checkCurrentReview, res);
+            renderCastBulkApplyState();
         }
 
-        let castApplyBulkPending = false;
+        // The Apply button whose save is running, or null. Only one bulk save runs at a time.
+        let castApplyBulkPending = null;
+
+        // A review opened during an earlier save can't apply yet: turn its button off and say why (#4226).
+        function renderCastBulkApplyState() {
+            const button = document.getElementById('btn-cast-apply-bulk-submit');
+            const note = document.getElementById('cast-bulk-apply-wait');
+            if (button) { button.disabled = !!castApplyBulkPending; }
+            if (note) { note.hidden = !castApplyBulkPending || castApplyBulkPending === button; }
+        }
+
         async function submitCastApplyBulk(script_names, cast, checkCurrentReview, match = {}) {
             if (castApplyBulkPending || !checkCurrentReview()) { return; }
             const mapping = _collectCastApplyMapping();
             if (!Object.keys(mapping).length) { setCastStatus(escapeHtml(t('voice.cast.nothing-selected', 'Nothing selected to apply.')), true); return; }
             const panel = document.getElementById('cast-panel');
-            const button = document.getElementById('btn-cast-apply-bulk-submit');
-            const wasDisabled = button?.disabled;
-            castApplyBulkPending = true;
-            if (button) { button.disabled = true; }
+            castApplyBulkPending = document.getElementById('btn-cast-apply-bulk-submit');
+            renderCastBulkApplyState();
             try {
                 const res = await API.post('/api/voice_library/apply_bulk', { cast, mapping, script_names: [...script_names], book_tokens: match.book_tokens });
                 if (!checkCurrentReview()) { return; }
@@ -531,8 +541,8 @@
                 if (!checkCurrentReview()) { return; }
                 setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.bulk_failed', 'Applying cast to saved books failed'), e, t('safety.voice.cast_bulk_recovery', 'Review the selected saved books and their voice assignments before applying again; some books may already have been updated.'))), true);
             } finally {
-                castApplyBulkPending = false;
-                if (button) { button.disabled = wasDisabled; }
+                castApplyBulkPending = null;
+                renderCastBulkApplyState();
             }
         }
 

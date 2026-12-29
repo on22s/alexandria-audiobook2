@@ -1,6 +1,7 @@
 """Chapter, XML and streaming SVG boundaries (#4503, #4510, #4515)."""
 import html
 import io
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
@@ -212,3 +213,101 @@ class ChapterLimitTests(unittest.TestCase):
                                 decode.check_epub_xml_dtd(doc)
                             with self.assertRaisesRegex(safety.UnsafeXmlEntityError, 'attributes'):
                                 markup._svg_has_text(io.BytesIO(doc.encode()))
+
+    def test_meta_charset_normalization_bounds_overlong_numeric_and_named_references(self):
+        seen_unescape_args = []
+        real_unescape = safety.unescape
+
+        def recording_unescape(value):
+            seen_unescape_args.append(value)
+            return real_unescape(value)
+
+        previous_limit = sys.get_int_max_str_digits()
+        sys.set_int_max_str_digits(640)
+        try:
+            with patch.object(safety, 'unescape', side_effect=recording_unescape):
+                # Exact issue #4551 reproduction (4,500 leading zeroes) and variants.
+                zeros = '0' * 4500
+                arabic_digits = '\u0661' * 4500
+                self.assertEqual('<meta charset="utf-8"/>',
+                                 safety._normalize_meta_charset_to_utf8(f'<meta charset="&#{zeros}65;"/>'))
+                self.assertEqual('<meta charset="utf-8"/>',
+                                 safety._normalize_meta_charset_to_utf8(f'<meta charset="&#{zeros}117;tf-16"/>'))
+                self.assertEqual('<meta charset="utf-8"/>',
+                                 safety._normalize_meta_charset_to_utf8(f'<meta charset="&#X{zeros}75;tf-16"/>'))
+
+                # Leading-zero UTF-8 references still decode to 'utf-8' and stay untouched.
+                utf8_dec = f'<meta charset="&#{zeros}117;tf-8"/>'
+                utf8_hex = f'<meta charset="&#x{zeros}75;tf-8"/>'
+                self.assertEqual(utf8_dec, safety._normalize_meta_charset_to_utf8(utf8_dec))
+                self.assertEqual(utf8_hex, safety._normalize_meta_charset_to_utf8(utf8_hex))
+
+                # Overflow, all-zeros, malformed suffixes, Unicode digits, and overlong named entities.
+                for bad_ref in (
+                    f'&#{"9" * 4500};',
+                    f'&#x{"f" * 4500};',
+                    f'&#{zeros};',
+                    f'&#x{zeros};',
+                    f'&#{zeros}65_foo;',
+                    f'&#x{zeros}41g;',
+                    f'&#{arabic_digits};',
+                    f'&{"a" * 4500};',
+                ):
+                    with self.subTest(bad_ref=bad_ref[:16]):
+                        self.assertEqual('\ufffd', safety._get_markup_char(bad_ref))
+                        self.assertEqual('<meta charset="utf-8"/>',
+                                         safety._normalize_meta_charset_to_utf8(f'<meta charset="{bad_ref}"/>'))
+
+                # Leading-zero references in http-equiv, content, xmlns, and retained UTF-16 XHTML.
+                equiv = (
+                    f'<html xmlns="&#{zeros}104;ttp://www.w3.org/1999/xhtml">'
+                    f'<meta http-equiv="&#{zeros}99;ontent-Type" '
+                    f'content="text/html; &#{zeros}99;harset=&#{zeros}117;tf-16"/></html>'
+                )
+                expected_equiv = (
+                    f'<html xmlns="&#{zeros}104;ttp://www.w3.org/1999/xhtml">'
+                    f'<meta http-equiv="&#{zeros}99;ontent-Type" '
+                    f'content="text/html; &#{zeros}99;harset=utf-8"/></html>'
+                )
+                self.assertEqual(expected_equiv, safety._normalize_meta_charset_to_utf8(equiv))
+
+                retained_src = (
+                    '<?xml version="1.0" encoding="utf-16"?>'
+                    f'<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                    f'<meta charset="&#{zeros}65;"/></head><body/></html>'
+                ).encode('utf-16')
+                retained_out = safety._normalize_retained_xhtml(retained_src, 'OEBPS/nav.xhtml')
+                self.assertIn(b'encoding="utf-8"', retained_out)
+                self.assertIn(b'<meta charset="utf-8"/>', retained_out)
+
+                # Exact scalar, Windows-1252 C1, and longest HTML5 named entity boundaries.
+                for ref, expected in (
+                    ('&#0;', '\ufffd'),
+                    ('&#x0;', '\ufffd'),
+                    ('&#128;', '\u20ac'),
+                    ('&#x80;', '\u20ac'),
+                    ('&#1114109;', '\U0010fffd'),
+                    ('&#1114111;', '\ufffd'),
+                    ('&#1114112;', '\ufffd'),
+                    ('&#9999999;', '\ufffd'),
+                    ('&#10000000;', '\ufffd'),
+                    ('&#x10fffd;', '\U0010fffd'),
+                    ('&#x10ffff;', '\ufffd'),
+                    ('&#x110000;', '\ufffd'),
+                    ('&#x1000000;', '\ufffd'),
+                    ('&quot;', '"'),
+                    ('&CounterClockwiseContourIntegral;', '\u2233'),
+                    ('&' + 'a' * 33 + ';', '\ufffd'),
+                ):
+                    with self.subTest(ref=ref):
+                        self.assertEqual(expected, safety._get_markup_char(ref))
+        finally:
+            sys.set_int_max_str_digits(previous_limit)
+
+        self.assertTrue(seen_unescape_args)
+        for arg in seen_unescape_args:
+            self.assertLessEqual(len(arg), 33, arg)
+            if arg.startswith(('&#x', '&#X')):
+                self.assertLessEqual(len(arg) - 4, 6, arg)
+            elif arg.startswith('&#'):
+                self.assertLessEqual(len(arg) - 3, 7, arg)

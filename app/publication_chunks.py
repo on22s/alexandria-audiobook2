@@ -268,8 +268,9 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
     of Al or Alice, or its speaker now finds the voice under another spelling. It
     keeps its audio only if the engine would be asked for the same as before.
     Every other line must have the voice inputs that it had. An old receipt
-    also covers where the changes of a card stand. If a join moves one, the
-    line keeps its audio and loses the receipt, like a line that it reaches.
+    also covers where the changes of a card stand. If a review moves or rebinds
+    one, the line keeps its audio and loses the receipt, like a line that a join
+    reaches.
     The new script is cut the way the saved rows were, so an unchanged line
     keeps its audio when it was cut before #2491 or #3768.
     For an active review, the publisher stages the voice companion against
@@ -335,7 +336,7 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
 
     # A saved change follows its line through moves. A line that could not
     # be matched has already lost its UID, so its fallback index applies,
-    # except where a join keeps the changes of one card apart.
+    # except where a review keeps the changes of one card apart (#4230, #4435).
     def follow(cards):
         return _get_followed_changes(cards, rows, result, matched)
 
@@ -355,8 +356,12 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
         if same_inputs and (not proof or _matches_publication(manager, row, index, voices, proof)):
             return True
         # A join can also give an untouched speaker the same card under the exact name.
-        if not joined or not (renamed or same_inputs or _reads_card_of(joined_cards, old_row, old_index, old_voices)
-                              or get_voice_config_key(old_row['speaker'], old_voices) != get_voice_config_key(row['speaker'], voices)):
+        # A non-join review that moved or rebound a card's timeline anchor keeps takes
+        # whose voice inputs and engine request still match, retiring stale v1/v2 receipts.
+        followed = same_inputs and stage_review_voices is not None and new_voices is not None
+        if not followed and (not joined or not (
+                renamed or same_inputs or _reads_card_of(joined_cards, old_row, old_index, old_voices)
+                or get_voice_config_key(old_row['speaker'], old_voices) != get_voice_config_key(row['speaker'], voices))):
             return False
         if ((proof and not _matches_publication(manager, old_row, old_index, old_voices, proof))
                 or _get_engine_request(manager, old_row, old_index, old_voices, adapters, busy_folders)

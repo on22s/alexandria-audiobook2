@@ -1710,7 +1710,10 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                                   "EVE": "THE GUARDS"}, load_cast(out)["alias_to_name"])
                 saved = json.loads(out.read_bytes())
                 self.assertEqual([1, 2], [w["attempts"] for w in saved["provenance"]["windows"]])
-                self.assertEqual([{"key": "clara", "label": "CLARA"}], saved["provenance"].get("contested_aliases"))
+                # CLARA has a row of her own, so she is not in dispute. The dropped aliases still say that Alice lost the name (#4579).
+                self.assertNotIn("contested_aliases", saved["provenance"])
+                self.assertIn({"alias": "CLARA", "name": "ALICE", "reason": "more than one character claims it"},
+                              saved["provenance"]["dropped_aliases"])
 
     def test_grouped_ordinals_and_unicode_dashes_match_in_both_cli_modes(self):
         for label, is_plural in (

@@ -66,6 +66,7 @@ from voice_storage import (
     translate_voice_storage_errors,
 )
 from replaced_voice_lines import get_speaking_card, get_voice_card_entry
+from elinalise_voice_config import get_card_with_shared_versions
 from delivery_clips import MAX_DELIVERY_LINES, get_delivery_line_index, is_orphaned_delivery_line
 from delivery_clip_design import get_clip_record_users
 from timeline_anchors import (
@@ -1178,8 +1179,10 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
                         "Restore the saved voice configuration before continuing."))
                 if request.speaker in config:
                     base = config[request.speaker]
+                elif _stored_key is not None:
+                    base = get_card_with_shared_versions(get_speaking_card(_stored_key, config))
                 else:
-                    base = copy.deepcopy(get_speaking_card(_stored_key, config)) if _stored_key is not None else {}
+                    base = {}
                 _require_versions_dict(request.speaker, base)
                 before = copy.deepcopy(base)
                 if request.state_version:

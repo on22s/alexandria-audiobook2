@@ -410,6 +410,9 @@ async def create_chunk_word_timing(index: int, request: WordTimingRequest):
             state['logs'].append('Sentence-gap report ready. Audio unchanged.' if request.analyze_sentence_gaps
                                  else 'Timing ready. ASR spans do not certify pronunciation.')
             return result
+        except WindowsOwnerCleanupError:
+            # The task runner logs it and keeps the worker's owner and claim.
+            raise
         except (ValueError, OSError, KeyError, TypeError) as error:
             reason = get_task_failure_text(error)
             state['logs'].append('Timing failed: ' + reason)
@@ -597,6 +600,9 @@ async def recheck_chunk_speech(index: int, request: SpeechVerificationRequest):
                 check_chunk_identity)
             state['logs'].append('Speech check: '+result['receipt']['status']+'. Listening review is still needed.')
             return result
+        except WindowsOwnerCleanupError:
+            # The task runner logs it and keeps the worker's owner and claim.
+            raise
         except (ValueError,OSError,KeyError,TypeError,RuntimeError) as error:
             reason = get_task_failure_text(error)
             state['logs'].append('Speech check failed: '+reason)

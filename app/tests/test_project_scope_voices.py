@@ -72,3 +72,36 @@ class ScopeVoiceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'bounded scope preview'):
                 get_scope_voice_plan(voices, self.rows(), 1)
         self.assertEqual(original, voices)
+
+    def test_ensemble_member_cards_are_preserved_and_mismatch_is_refused(self):
+        voices = {
+            'CROWD': {'type': 'ensemble', 'members': ['ANNA', 'BEN', 'CARL']},
+            'ANNA': {'type': 'custom', 'voice': 'Ryan'},
+            'CARL': {'type': 'custom', 'voice': 'Serena'},
+            'BEN': {
+                'alias_of': 'ANNA',
+                'versions': {'v_carl': {'alias_of': 'CARL'}},
+                'version_timeline': [{'from_index': 2, 'version_id': 'v_carl'}],
+            },
+        }
+        rows = self.rows('CROWD')
+        plan = get_scope_voice_plan(voices, rows, 2)
+        self.assertEqual(
+            ['ANNA', 'CARL', 'CARL'],
+            plan['retained'][0]['effective_voices']['CROWD']['member_cards'],
+        )
+
+        # A duplicate UID that shifts BEN's alias boundary across retained rows changes
+        # member_cards from [ANNA, CARL, CARL] to [ANNA, ANNA, CARL] and must be refused.
+        dup_voices = copy.deepcopy(voices)
+        dup_voices['BEN']['version_timeline'] = [
+            {'from_index': 0, 'from_uid': 'dup', 'version_id': 'v_carl'},
+        ]
+        dup_rows = [
+            {'uid': 'dup', 'speaker': 'CROWD', 'text': 'Synthetic line 0.'},
+            {'uid': 'u1', 'speaker': 'CROWD', 'text': 'Synthetic line 1.'},
+            {'uid': 'u2', 'speaker': 'CROWD', 'text': 'Synthetic line 2.'},
+            {'uid': 'dup', 'speaker': 'CROWD', 'text': 'Synthetic line 3.'},
+        ]
+        with self.assertRaisesRegex(ValueError, 'change a retained chunk voice'):
+            get_scope_voice_plan(dup_voices, dup_rows, 2)

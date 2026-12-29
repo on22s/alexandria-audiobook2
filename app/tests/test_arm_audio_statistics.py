@@ -1,13 +1,59 @@
 import json
 import os
 from pathlib import Path
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import wave
 from unittest import mock
+
+from tests.descriptor_counts import get_descriptor_counts
+
+
+def _score_without_speechmos(clip_path):
+    from experiments import arm_audio_statistics as stats
+
+    with mock.patch.dict(sys.modules, {"speechmos": None}):
+        try:
+            stats.dnsmos_stats(Path(clip_path))
+        except ImportError:
+            return
+    raise AssertionError("speechmos was imported")
+
+
+def _leave_a_pipe_open(_path):
+    os.pipe()
+
+
+def _open_and_close_a_pipe(_path):
+    for descriptor in os.pipe():
+        os.close(descriptor)
+
+
+class DescriptorCountTests(unittest.TestCase):
+    def test_only_the_steps_change_the_count(self):
+        if sys.platform != "linux":
+            return  # no /proc/self/fd to count
+        # #4574: a descriptor that opens in this process meanwhile is not the steps' leak.
+        stop = threading.Event()
+
+        def open_and_close_sockets():
+            while not stop.is_set():
+                with socket.socket():
+                    stop.wait(.001)
+
+        other = threading.Thread(target=open_and_close_sockets)
+        other.start()
+        try:
+            before, closed, leaked = get_descriptor_counts([_open_and_close_a_pipe, _leave_a_pipe_open], "unused")
+        finally:
+            stop.set()
+            other.join()
+        self.assertEqual((before, before + 2), (closed, leaked))
 
 
 class ArmAudioStatisticsScopeTests(unittest.TestCase):
@@ -207,8 +253,6 @@ class ArmAudioStatisticsScopeTests(unittest.TestCase):
                 opened.append(args[0])
                 return real_open(*args, **kwargs)
 
-            proc_fd = Path("/proc/self/fd")
-            fds_before = len(os.listdir(proc_fd)) if proc_fd.is_dir() else None
             with mock.patch.dict(sys.modules, {"speechmos": None}), \
                     mock.patch.object(os, "open", side_effect=track_open), \
                     warnings.catch_warnings(record=True) as caught:
@@ -221,8 +265,9 @@ class ArmAudioStatisticsScopeTests(unittest.TestCase):
                 ]
             self.assertEqual([], opened)
             self.assertEqual([], resource_warnings)
-            if fds_before is not None:
-                self.assertEqual(fds_before, len(os.listdir(proc_fd)))
+            if sys.platform == "linux":
+                before, after = get_descriptor_counts([_score_without_speechmos], clip_path)
+                self.assertEqual(before, after)
 
 
 if __name__ == "__main__":

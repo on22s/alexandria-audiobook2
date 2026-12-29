@@ -26,6 +26,9 @@ from subprocess_ownership import (get_owned_exit_result,
                                  start_owned_subprocess, stop_owned_subprocess,
                                  run_owned_capture)
 
+# Opt out of ONNX Runtime default telemetry so release gates and child workers inherit it (#4573).
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
+
 GIT_PROBE_TIMEOUT_SECONDS = 20
 # Below the 50-minute CI `unit` job timeout so a hung shard fails loudly with
 # its shard named and its owned subprocess tree stopped, rather than GitHub
@@ -488,6 +491,7 @@ def run_ci_gates(report, app_dir, checks, workers):
 
 
 def main(argv=None):
+    os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--full", action="store_true",

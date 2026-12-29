@@ -41,11 +41,13 @@ function setup() {
     const card = new Disclosure();
     const select = {value: 'CastA'};
     const status = {innerHTML: ''};
-    let book, button;
+    let book, button, note;
     const panel = {
         set innerHTML(html) {
             this.html = html;
             button = html.includes('id="btn-cast-apply-bulk-submit"') ? {disabled: false} : null;
+            const wait = html.match(/id="cast-bulk-apply-wait"([^>]*)>([^<]*)</);
+            note = wait ? {hidden: /\bhidden\b/.test(wait[1]), text: wait[2]} : null;
         },
         get innerHTML() { return this.html; },
         querySelector(selector) {
@@ -55,7 +57,7 @@ function setup() {
     };
     const elements = {'cast-panel': panel, 'cast-select': select, 'cast-status': status, 'series-cast-card': card};
     const document = {
-        getElementById: id => id === 'btn-cast-apply-bulk-submit' ? button : elements[id],
+        getElementById: id => ({'btn-cast-apply-bulk-submit': button, 'cast-bulk-apply-wait': note})[id] ?? elements[id],
         querySelectorAll(selector) {
             if (selector === '.cast-bulk-check:checked') { return [{dataset: {name: book}}]; }
             assert.equal(selector, '.cast-apply-check:checked');
@@ -97,8 +99,12 @@ function setup() {
         return {done, ...request};
     }
     function snapshot() { return [panel.innerHTML, status.innerHTML, button]; }
-    return {ui, card, elements, change, match, requests, snapshot, submit: () => button.onclick()};
+    return {ui, card, elements, change, match, requests, snapshot, submit: () => button.onclick(),
+        apply: () => ({disabled: button.disabled, note: note.hidden ? '' : note.text})};
 }
+
+const READY = {disabled: false, note: ''};
+const WAITING = {disabled: true, note: 'Apply to multiple books is still running.'};
 
 async function settle(request, character) {
     if (character) {
@@ -174,6 +180,73 @@ for (const stale of ['OldHero', null]) {
         await retry;
     });
 }
+
+for (const outcome of ['success', 'failure']) {
+    test(`a review opened during an earlier save says Apply is waiting until that save ends in ${outcome} (#4226)`, async () => {
+        const f = setup();
+        await settle(f.match('First'), 'FirstHero');
+        assert.deepEqual(f.apply(), READY);
+        const first = f.submit();
+        assert.deepEqual(f.apply(), {disabled: true, note: ''}, 'the running save needs no note about itself');
+        f.change('CastB');
+        await settle(f.match('Second'), 'SecondHero');
+        assert.deepEqual(f.apply(), WAITING);
+        await settle(f.match('Third'), 'ThirdHero');
+        assert.deepEqual(f.apply(), WAITING, 'a second new review still waits');
+        await f.submit();
+        assert.equal(f.requests.length, 4, 'the lock still allows one save');
+        if (outcome === 'success') { f.requests[1].resolve({results: [{name: 'First', count: 1}]}); }
+        else { f.requests[1].reject(Error('first save failed')); }
+        await first;
+        assert.deepEqual(f.apply(), READY);
+        const second = f.submit();
+        assert.deepEqual(f.requests[4].body, {cast: 'CastB', script_names: ['Third'], mapping: {ThirdHero: 'CastBVoice'}, book_tokens: {Third: 'reviewed'}});
+        f.requests[4].resolve({results: [{name: 'Third', count: 1}]});
+        await second;
+        assert.match(f.snapshot()[0], /Applied to 1 book/);
+    });
+}
+
+test('a match that ends after the earlier save opens a ready review (#4226)', async () => {
+    const f = setup();
+    await settle(f.match('First'), 'FirstHero');
+    const first = f.submit();
+    const second = f.match('Second');
+    f.requests[1].resolve({results: [{name: 'First', count: 1}]});
+    await first;
+    await settle(second, 'SecondHero');
+    assert.deepEqual(f.apply(), READY);
+});
+
+test('a failed save leaves its own review ready to retry (#4226)', async () => {
+    const f = setup();
+    await settle(f.match('First'), 'Hero');
+    const failed = f.submit();
+    f.requests[1].reject(Error('offline'));
+    await failed;
+    assert.match(f.snapshot()[1], /offline/);
+    assert.deepEqual(f.apply(), READY);
+    const retry = f.submit();
+    f.requests[2].resolve({results: [{name: 'First', count: 1}]});
+    await retry;
+    assert.match(f.snapshot()[0], /Applied to 1 book/);
+});
+
+test('collapsing keeps a review that waits for an earlier save (#4226)', async () => {
+    const f = setup();
+    await settle(f.match('First'), 'FirstHero');
+    const first = f.submit();
+    await settle(f.match('Second'), 'SecondHero');
+    const review = f.snapshot();
+    f.card.open = false;
+    f.card.open = true;
+    await Promise.resolve();
+    assert.deepEqual(f.snapshot(), review);
+    assert.deepEqual(f.apply(), WAITING);
+    f.requests[1].resolve({results: [{name: 'First', count: 1}]});
+    await first;
+    assert.deepEqual(f.apply(), READY);
+});
 
 test('a detached Apply button cannot submit rows from a newer review', async () => {
     const f = setup();
