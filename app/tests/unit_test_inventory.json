@@ -18921,6 +18921,15 @@
     , "tests.test_preparer_asr_validation.WordSegmentValidationTests.test_tiny_audio_boundary_excursions_are_clamped"
     , "tests.test_preparer_asr_validation.WordSegmentValidationTests.test_zero_duration_is_rejected"
   ]
+  , "test_preparer_batch_completion": [
+    "tests.test_preparer_batch_completion.BatchCompletionTests.test_all_volumes_must_match_even_when_an_earlier_name_becomes_free"
+    , "tests.test_preparer_batch_completion.BatchCompletionTests.test_each_processing_setting_and_effective_channel_matter"
+    , "tests.test_preparer_batch_completion.BatchCompletionTests.test_failed_child_and_changed_input_cannot_leave_a_completion"
+    , "tests.test_preparer_batch_completion.BatchCompletionTests.test_invalid_evidence_preserves_the_original_and_makes_a_new_dataset"
+    , "tests.test_preparer_batch_completion.BatchCompletionTests.test_receipt_write_failure_keeps_the_zip_and_continues_the_batch"
+    , "tests.test_preparer_batch_completion.BatchCompletionTests.test_reupload_reuses_only_equal_bytes"
+    , "tests.test_preparer_batch_completion.BatchCompletionTests.test_stop_after_one_then_reupload_and_restart_from_stored_audio"
+  ]
   , "test_preparer_batch_eta": [
     "tests.test_preparer_batch_eta.PreparerBatchEtaTests.test_completed_boundary_and_average_cover_entire_batch"
     , "tests.test_preparer_batch_eta.PreparerBatchEtaTests.test_crossed_boundaries_and_exhausted_heuristic_do_not_claim_completion"
