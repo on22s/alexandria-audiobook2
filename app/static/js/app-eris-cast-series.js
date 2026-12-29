@@ -448,6 +448,7 @@
                 <div data-cast-bulk-match class="border rounded p-2">
                     <div class="small fw-bold mb-1">${escapeHtml(res.book_count === 1 ? t('voice.cast.bulk-match-heading.one', 'Apply "{cast}" to {count} selected book', {cast, count: res.book_count}) : t('voice.cast.bulk-match-heading.many', 'Apply "{cast}" to {count} selected books', {cast, count: res.book_count}))}</div>
                     <div class="alert alert-light border py-1 px-2 small mb-2"><i class="fas fa-info-circle me-1"></i>${escapeHtml(t('safety.voice.cast_bulk_note', 'Review matches before applying.'))} <span class="badge bg-warning text-dark">~score</span> ${escapeHtml(t('safety.voice.cast_bulk_note2', "rows are fuzzy guesses — confirm or change the target. Each book only receives entries for characters that appear in it. Applying replaces those characters' voices in that book's saved config. Their saved candidates are kept, and the voice each one has now joins them, unless it is a preset without a persona or any typed text."))}</div>
+                    <div class="mb-2">${getCastApplyWarningsHtml(res.warnings)}</div>
                     ${anyMatch ? '' : '<div class="alert alert-warning small py-1 px-2">' + escapeHtml(t('voice.cast.no-matches', 'No matches found for this cast.')) + '</div>'}
                     <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
                         <table class="table table-sm table-hover mb-0">
@@ -460,11 +461,13 @@
                         <button class="btn btn-sm btn-outline-secondary" onclick="renderCastMembers()">${escapeHtml(t('voice.cast.cancel', 'Cancel'))}</button>
                     </div>
                 </div>`;
-            document.getElementById('btn-cast-apply-bulk-submit').onclick = () => submitCastApplyBulk(script_names, cast, checkCurrentReview);
+            // The match skips a book that it can't read. Such a book stays out, even if it can be read again by now (#4227).
+            const matched = script_names.filter(name => Object.hasOwn(res.book_tokens, name));
+            document.getElementById('btn-cast-apply-bulk-submit').onclick = () => submitCastApplyBulk(matched, cast, checkCurrentReview, res);
         }
 
         let castApplyBulkPending = false;
-        async function submitCastApplyBulk(script_names, cast, checkCurrentReview) {
+        async function submitCastApplyBulk(script_names, cast, checkCurrentReview, match = {}) {
             if (castApplyBulkPending || !checkCurrentReview()) { return; }
             const mapping = _collectCastApplyMapping();
             if (!Object.keys(mapping).length) { setCastStatus(escapeHtml(t('voice.cast.nothing-selected', 'Nothing selected to apply.')), true); return; }
@@ -474,7 +477,7 @@
             castApplyBulkPending = true;
             if (button) { button.disabled = true; }
             try {
-                const res = await API.post('/api/voice_library/apply_bulk', { cast, mapping, script_names: [...script_names] });
+                const res = await API.post('/api/voice_library/apply_bulk', { cast, mapping, script_names: [...script_names], book_tokens: match.book_tokens });
                 if (!checkCurrentReview()) { return; }
                 const successful = res.results.filter(row => !row.error);
                 const failed = res.results.length - successful.length;
@@ -495,6 +498,7 @@
                         <div class="small fw-bold mb-1">${escapeHtml(t('voice.cast.bulk-result-heading', '{summary} — cast "{cast}"', {summary, cast}))}</div>
                         <div class="alert alert-light border py-1 px-2 small mb-2"><i class="fas fa-info-circle me-1"></i>${escapeHtml(total === 1 ? t('voice.cast.bulk-total.one', '{count} voice applied in total, across the selected saved books. Your currently loaded book\'s voice settings and audio are unchanged. To use a saved book\'s updated voices, load it from Saved Scripts; loading replaces the current script and chunks.', {count: total}) : t('voice.cast.bulk-total.many', '{count} voices applied in total, across the selected saved books. Your currently loaded book\'s voice settings and audio are unchanged. To use a saved book\'s updated voices, load it from Saved Scripts; loading replaces the current script and chunks.', {count: total}))}</div>
                         <ul class="list-group list-group-flush border rounded mb-2">${rows || '<li class="list-group-item small text-muted py-2 px-2">' + escapeHtml(t('voice.cast.bulk-no-books', 'No books updated.')) + '</li>'}</ul>
+                        <div class="mb-2">${getCastApplyWarningsHtml(match.warnings)}</div>
                         <button class="btn btn-sm btn-outline-secondary" onclick="renderCastMembers()">${escapeHtml(t('voice.cast.done', 'Done'))}</button>
                     </div>`;
                 setCastStatus(`${failed || !successful.length ? '' : '<i class="fas fa-check text-success me-1"></i>'}${escapeHtml(summary)}`,

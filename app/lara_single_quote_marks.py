@@ -13,6 +13,7 @@ from qwen_align import CLOSERS as _SENTENCE_CLOSERS
 from silent_word_characters import remove_silent_word_characters
 from dialogue_spans import (
     BLANK_LINE as _BLANK_LINE,
+    LOCAL_ELISION_RE as _LOCAL_ELISION,
     PAIRED as _PAIRED,
     _DASH_HEADING_SHAPE,
     is_inch_mark as _is_inch_mark,
@@ -426,6 +427,24 @@ def _is_apostrophe_shaped_opener(source, start):
     """
     return (source[start] == "'" or source[start + 1:start + 2].islower()
             or _STRAIGHT_SINGLE_ELISION.match(source, start + 1) is not None)
+
+
+def get_copy_apostrophes(copy):
+    """-> the places of the marks in `copy` that look like the opener of a quotation and are apostrophes (#4250).
+
+    `copy` is a text whose speeches stand in `“…”`. No quotation inside a speech, or in the narration beside it, goes on
+    behind the next of these marks. So `‘em` opens nothing in `“Give ‘em all,” he said. “The boys’ boat …”`.
+    """
+    found, has_closer = [], False
+    for at in range(len(copy) - 1, -1, -1):
+        if copy[at] in "“”":
+            has_closer = False
+        elif copy[at] in _SINGLE_QUOTE_OPEN_CLOSE and _is_single_quote_opener(copy, at):
+            if not has_closer and _is_apostrophe_shaped_opener(copy, at) or _LOCAL_ELISION.match(copy, at):
+                found.append(at)
+        elif copy[at] in "’'" and not copy[at + 1:at + 2].isalnum():
+            has_closer = True
+    return found
 
 
 _AUTO_ELLIPSIS_BODY = lazy_compile(r"(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+|\s*(?:…[?!]|—…)\s*")
