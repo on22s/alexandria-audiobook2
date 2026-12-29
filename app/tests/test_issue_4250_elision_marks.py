@@ -132,10 +132,10 @@ class ElisionMarkTests(unittest.TestCase):
 
 
 class NarratorRowInAnUncertainChunkTests(unittest.TestCase):
-    """The marks of `‘cause … boys’` cross two speeches here, so Auto cannot verify the chunk."""
+    """The marks of `‘Mara … boys’` cross two speeches here, so Auto cannot verify the chunk."""
 
-    CHUNK = "“I went ‘cause home,” he said. “The boys’ boat is gone.”\n\nThe “Swallow” was an old boat."
-    ROWS = (("SPOKEN", "I went ‘cause home,"), ("NARRATOR", "he said."), ("SPOKEN", "The boys’ boat is gone."),
+    CHUNK = "“I called ‘Mara home,” he said. “The boys’ boat is gone.”\n\nThe “Swallow” was an old boat."
+    ROWS = (("SPOKEN", "I called ‘Mara home,"), ("NARRATOR", "he said."), ("SPOKEN", "The boys’ boat is gone."),
             ("NARRATOR", "The “Swallow” was an old boat."))
 
     def get_repaired(self, chunk, rows, **options):
@@ -153,7 +153,7 @@ class NarratorRowInAnUncertainChunkTests(unittest.TestCase):
     def test_a_narrator_row_is_not_split_by_guess(self):
         analysis = get_analysis(self.CHUNK)
         self.assertEqual((True, None), (analysis.get("auto_quote_unverified"), analysis.get("auto_quote_spans")))
-        merged = [("NARRATOR", "“I went ‘cause home,” he said."), *self.ROWS[2:]]
+        merged = [("NARRATOR", "“I called ‘Mara home,” he said."), *self.ROWS[2:]]
         for name, rows in (("right rows", list(self.ROWS)), ("a speech in the row of its tag", merged)):
             with self.subTest(name):
                 repaired, changes, codes = self.get_repaired(self.CHUNK, rows)
@@ -176,7 +176,7 @@ class NarratorRowInAnUncertainChunkTests(unittest.TestCase):
 class TermParagraphInAnUncertainChunkTests(unittest.TestCase):
     """The gate takes a narrator row whole in a paragraph whose quotations are all terms, and in no other one."""
 
-    UNSURE = "“I went ‘cause home,” he said. “The boys’ boat is gone.”"  # Auto cannot verify a chunk with this paragraph.
+    UNSURE = "“I called ‘Mara home,” he said. “The boys’ boat is gone.”"  # Auto cannot verify a chunk with this paragraph.
     TERM = "The “Swallow” was an old boat."
     CARRIED = "“I went home. It was late. It was cold."
 

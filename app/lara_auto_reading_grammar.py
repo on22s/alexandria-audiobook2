@@ -42,7 +42,7 @@ from roxy_quote_vocabulary import (
     _NUMBER_WORDS,
     _TAG_DOTTED_TITLE,
 )
-from roxy_alias_identity import _TAG_WORD
+from roxy_alias_identity import _TAG_INITIALS, _TAG_WORD
 from lara_written_quote_roles import (
     ATTACHED_AUTO_QUOTE_ROLES,
     CLAUSE_AUTO_QUOTE_ROLES,
@@ -362,8 +362,8 @@ def _compile_auto_reporting_clauses(subject, attachment, location, *, inverted=N
     subject_verb = rf"(?P<subject>{subject}){attachment}{_AUTO_ADVERBS}\s+{_AUTO_TAG_VERB}"
     lead = rf"\b{subject_verb}{_AUTO_ADVERBS}(?:\s+{location})?\s*(?:[:,]\s*)?$"
     tail = (rf"^\s*(?:[,;:]\s*)?(?:{subject_verb}{_AUTO_ADVERBS}|"
-            rf"(?:{_AUTO_MODIFIER}\s+){{0,2}}{_AUTO_TAG_VERB}\s+(?P<inverted>{inverted or subject}){_AUTO_ADVERBS})"
-            rf"(?:\s+{location})?(?=\s*[,.;:!?]|\s*$)")
+            rf"(?:{_AUTO_MODIFIER}\s+){{0,2}}{_AUTO_TAG_VERB}\s+(?P<inverted>{inverted or subject})"
+            rf"(?P<adverbs>{_AUTO_ADVERBS}))(?:\s+{location})?(?=\s*[,.;:!?]|\s*$)")
     return lazy_compile(lead), lazy_compile(tail)
 
 
@@ -378,7 +378,10 @@ _AUTO_REPORTING_CLAUSES = {
         _AUTO_NAMED_SUBJECT, _AUTO_SUBJECT_ATTACHMENT, _AUTO_QUALIFIED_LOCATION),
     True: _compile_auto_reporting_clauses(
         _AUTO_NAMED_SUBJECT, _AUTO_SUBJECT_ATTACHMENT, _AUTO_REPORTING_ADJUNCT,
-        inverted=rf"(?:{_AUTO_NAMED_SUBJECT}|(?P<proper_name>{_TAG_WORD}(?:\s+{_TAG_WORD}){{1,2}}?))"),
+        # Read through a dotted title and initials. Leave a trailing adverb to the tag.
+        # "King" is a title before a capital. In "Tom King quietly" it is the surname.
+        inverted=rf"(?:{_AUTO_NAMED_SUBJECT}|(?P<proper_name>{_TAG_WORD}\s+"
+                 rf"(?:(?i:{_TAG_INITIALS})|(?:{_AUTO_TITLE}\s+(?=[^\Wa-z\d_]))?{_TAG_WORD}(?:\s+{_TAG_WORD})??)))"),
 }
 _AUTO_REPORTING_CLAUSES[CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[BOUND_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]

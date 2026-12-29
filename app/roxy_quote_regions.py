@@ -68,6 +68,7 @@ from roxy_auto_quote_roles import (
     _AUTO_REPORTING_CLAUSES,
     _get_grounded_auto_quote_role,
     _is_auto_reporting_subject,
+    _is_modified_plain_speaker_tail,
 )
 from roxy_single_quote_spans import (
     DashSpeech,
@@ -2072,7 +2073,8 @@ def _iter_tagged_single_regions(region, in_speech, *, has_next, next_continues=F
                 role = "SPOKEN"
             elif adjunct := _ROW_TAG_ADJUNCT.search(suffix):
                 tag = _AUTO_REPORTING_CLAUSES[True][1].fullmatch(suffix[:adjunct.start()])
-                if tag and _is_auto_reporting_subject(tag, attached=True):
+                if tag and (_is_auto_reporting_subject(tag, attached=True)
+                            or _is_modified_plain_speaker_tail(tag, suffix)):
                     role = "SPOKEN"
         if role != "SPOKEN":
             continue
