@@ -10,6 +10,7 @@ character one that has a voice (`tts.voice_is_set`), so part 3 would skip it and
 import copy
 import os
 from typing import Literal, get_args
+from json_depth import STATE_MAX_JSON_DEPTH
 from json_metadata import safe_load_json
 from review_startup import get_safe_error
 from utils import atomic_json_write, file_lock, is_path_inside
@@ -50,7 +51,8 @@ class PersonaSteps:
         self.path = os.path.join(self.dir, "persona_steps.json")
 
     def _get_characters(self):
-        characters = safe_load_json(self.path, default={}, raise_on_recursion=True).get("characters")
+        data = safe_load_json(self.path, default={}, raise_on_recursion=True, max_depth=STATE_MAX_JSON_DEPTH)
+        characters = data.get("characters") if isinstance(data, dict) else None
         return characters if isinstance(characters, dict) else {}
 
     def get_records(self, targets):
@@ -137,7 +139,7 @@ def _print_storage_errors(save, *args):
     try:
         save(*args)
         return True
-    except (OSError, LookupError, ValueError) as error:
+    except (OSError, LookupError, ValueError, RecursionError) as error:
         print(f"Warning: this result was not kept for the separate persona parts: {_get_error_name(error)}")
         return False
 

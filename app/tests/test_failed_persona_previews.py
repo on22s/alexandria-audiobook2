@@ -269,6 +269,54 @@ class RetryTests(FailedPreviewCase):
         self.assertEqual(["BOB"], self.run_personas(*RETRY)[0])
         self.assertEqual(approved, self.get_cards()["ALICE"])
 
+    def test_pre_approved_bare_preset_stays_pending_and_retries_after_failed_preview(self):
+        pre_approved_preset = {**PRESET, "voice_status": "approved"}
+        for arguments in MODES:
+            with self.subTest(arguments=arguments):
+                self.open_cards({"BOB": pre_approved_preset}, ("BOB",))
+                self.assertEqual({"BOB"}, self.get_pending())
+                self.assertEqual([], self.run_personas(*RETRY, *arguments, broken=("BOB",))[0])
+                after_fail = self.get_cards()["BOB"]
+                self.assertEqual("approved", after_fail["voice_status"])
+                self.assertEqual(TEXT["description"], after_fail["description"])
+                self.assertTrue(self.get_record_path().exists())
+                record = json.loads(self.get_record_path().read_text())["characters"]["BOB"]
+                self.assertIs(True, record.get("pre_approved"))
+                self.assertEqual({"BOB"}, self.get_pending())
+                # A second failure preserves pre_approved and keeps BOB pending.
+                self.run_personas(*RETRY, *arguments, broken=("BOB",), text={**TEXT, "description": "Dry, crisp voice."})
+                self.assertEqual({"BOB"}, self.get_pending())
+                # A subsequent retry generates BOB's voice and clears the failure record.
+                self.assertEqual(["BOB"], self.run_personas(*RETRY, *arguments)[0])
+                final = self.get_cards()["BOB"]
+                self.assertEqual("clone", final["type"])
+                self.assertEqual(set(), self.get_pending())
+                self.assertEqual({}, json.loads(self.get_record_path().read_text())["characters"])
+
+    def test_pre_approved_bare_preset_keeps_user_changes_and_rejects_spoofed_record_flag(self):
+        pre_approved_preset = {**PRESET, "voice_status": "approved"}
+        self.open_cards({"BOB": pre_approved_preset, "ALICE": PRESET}, ("BOB", "ALICE"))
+        self.run_personas(*RETRY, broken=("BOB", "ALICE"))
+        # Approving the persona (or editing the description) still keeps BOB.
+        self.request("post", "/api/voices/BOB/approval", json={"persona_status": "approved"})
+        self.assertEqual({"ALICE"}, self.get_pending())
+
+        # Corrupt non-bool pre_approved values cannot override post-failure voice approval.
+        self.request("post", "/api/voices/ALICE/approval", json={"voice_status": "approved"})
+        self.assertEqual(set(), self.get_pending())
+        data = json.loads(self.get_record_path().read_text())
+        for spoof in ("true", 1, [True], {"yes": True}):
+            with self.subTest(spoof=spoof):
+                data["characters"]["ALICE"]["pre_approved"] = spoof
+                self.get_record_path().write_text(json.dumps(data))
+                self.assertEqual(set(), self.get_pending())
+
+        # An already-voiced approved card (even without ref_audio) never receives pre_approved=True on direct save.
+        voiced = {"CARA": {"type": "design", **TEXT, "persona_status": "generated", "voice_status": "approved"}}
+        previews = FailedPreviews(str(self.root), "direct_book")
+        previews.save(voiced, voiced, ["CARA"])
+        self.assertFalse(Path(previews.path).exists())
+
     def test_a_failed_character_whose_card_was_removed_gets_a_voice(self):
         for cards in ({}, {"ALICE": None}):
             with self.subTest(cards=cards):
