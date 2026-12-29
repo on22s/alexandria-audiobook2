@@ -16188,6 +16188,7 @@
     , "tests.test_model_system.ModelSystemTests.test_auto_prefix_accepts_folded_apostrophe_before_quote_spans"
     , "tests.test_model_system.ModelSystemTests.test_auto_prefix_checks_terms_hidden_by_a_literal_opener"
     , "tests.test_model_system.ModelSystemTests.test_auto_reply_spans_read_masked_source_for_hint_context"
+    , "tests.test_model_system.ModelSystemTests.test_auto_system_open_speech_keeps_internal_edge_and_folded_marks"
     , "tests.test_model_system.ModelSystemTests.test_batch_jobs_send_the_flag_only_for_the_selected_book"
     , "tests.test_model_system.ModelSystemTests.test_budget_refuses_thirteen_real_strays_and_spares_apostrophes"
     , "tests.test_model_system.ModelSystemTests.test_compact_labels_reach_the_script_without_a_full_text_retry"

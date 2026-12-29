@@ -510,17 +510,72 @@ class ModelSystemTests(unittest.TestCase):
                 self.assertFalse(tp.validate_segment_for_params(source, edited, params, raw)["passed"], (mode, edited))
 
     def test_auto_keeps_a_single_opener_inside_a_system_row_on_resume(self):
+        # Folding copied marks does not turn mismatched source marks into an outer pair.
+        for message, dropped, turn in (("New ability ‘Glide unlocked.", "New ability Glide unlocked.", "'Hold on!'"),
+                                       ("‘Level up.'", "Level up.", "'Hold on!'"),
+                                       ("'Level up.’", "Level up.", "‘Hold on!’")):
+            source = f"{message}\n\n{turn} Lee said."
+            for text, valid in ((message, True), (dropped, False)):
+                reply = get_rows(("SYSTEM", text), ("SPOKEN", "Hold on!"), ("NARRATOR", "Lee said."))
+                with self.subTest(message=message, text=text):
+                    saved = bracket_roles.get_model_system_rows(reply)
+                    self.assertEqual(valid, is_completed_prefix_matching(
+                        saved, [source], 1, auto_quote_roles=True, model_system=True))
+                    for mode in ("llm", "lexical", "auto"):
+                        params = support.get_params(mode, model_system=True)
+                        self.assertEqual(valid, tp.validate_segment_for_params(source, reply, params)["passed"], mode)
+
+    def test_auto_system_open_speech_keeps_internal_edge_and_folded_marks(self):
         params = support.get_params("auto", model_system=True)
-        for message, text, valid in (("New ability ‘Glide unlocked.", "New ability ‘Glide unlocked.", True),
-                                     ("New ability ‘Glide unlocked.", "New ability Glide unlocked.", False),
-                                     ("‘Level up.'", "Level up.", True)):
-            source = f"{message}\n\n'Hold on!' Lee said."
-            reply = get_rows(("SYSTEM", text), ("SPOKEN", "Hold on!"), ("NARRATOR", "Lee said."))
-            with self.subTest(message=message, text=text):
+        skill = "Skill ‘Kings’ Blade’ unlocked.\n\n‘Hold on!’ Lee said."
+        split = "‘boys’ dogs’ run.\n\n'Hold on!' Lee said."
+        outer = "‘Kings’ Blade’\n\n‘Hold on!’ Lee said."
+        for source, system_rows, valid in (
+                # Both the possessive and the closing mark belong to the message.
+                (skill, ("Skill ‘Kings’ Blade’ unlocked.",), True),
+                (skill, ("Skill ‘Kings Blade’ unlocked.",), False),
+                (skill, ("Skill ‘Kings’ Blade unlocked.",), False),
+                (skill, ("Skill Kings’ Blade’ unlocked.",), False),
+                (skill, ("Skill ‘Kings' Blade’ unlocked.",), True),
+                (skill, ("Skill ‘Kings’ Blade' unlocked.",), True),
+                # A row break cannot swallow a possible closer, even for a lost speech.
+                (split, ("‘boys’ dogs’", "run."), True),
+                (split, ("‘boys’ dogs", "run."), False),
+                (split, ("‘boys", "dogs’ run."), False),
+                # Unpaired or non-enclosing leading single marks stay with the SYSTEM row.
+                ("‘Level up.\n\n'Hold on!' Lee said.", ("Level up.",), False),
+                ("‘Level up.\n\n'Hold on!' Lee said.", ("'Level up.",), True),
+                ("‘Level up.'\n\n'Hold on!' Lee said.", ("Level up.'",), False),
+                ("‘Level up.' More text.\n\n'Hold on!' Lee said.", ("Level up.' More text.",), False),
+                ("+‘Kings’ Blade’\n\n‘Hold on!’ Lee said.", ("+Kings’ Blade",), False),
+                ("‘Kings’ Blade’ gained.\n\n‘Hold on!’ Lee said.", ("Kings’ Blade gained.",), False),
+                # Only a matching pair around a whole row can disappear.
+                (outer, ("‘Kings’ Blade’",), True),
+                (outer, ("'Kings' Blade'",), True),
+                (outer, ("Kings’ Blade",), True),
+                (outer, ("Kings' Blade",), True),
+                (outer, ("Kings", "Blade’"), True),
+                (outer, ("Kings’ Blade’",), False),
+                (outer, ("‘Kings’ Blade",), False),
+                (outer, ("Kings Blade’",), False),
+                ("'Kings' Blade'\n\n'Hold on!' Lee said.", ("Kings’ Blade",), True)):
+            reply = get_rows(*(("SYSTEM", text) for text in system_rows), ("SPOKEN", "Hold on!"),
+                             ("NARRATOR", "Lee said."))
+            with self.subTest(source=source.splitlines()[0], system_rows=system_rows):
                 saved = bracket_roles.get_model_system_rows(reply)
                 self.assertEqual(valid, is_completed_prefix_matching(
                     saved, [source], 1, auto_quote_roles=True, model_system=True))
                 self.assertEqual(valid, tp.validate_segment_for_params(source, reply, params)["passed"])
+
+        # No surrounding dialogue to settle the leading mark.
+        edge_source = "Mara waited.\n\n‘Skill Dash acquired.\n\nShe ran."
+        for text, valid in (("‘Skill Dash acquired.", True), ("Skill Dash acquired.", False)):
+            reply = get_rows(("NARRATOR", "Mara waited."), ("SYSTEM", text), ("NARRATOR", "She ran."))
+            with self.subTest(edge_text=text):
+                saved = bracket_roles.get_model_system_rows(reply)
+                self.assertEqual(valid, is_completed_prefix_matching(
+                    saved, [edge_source], 1, auto_quote_roles=True, model_system=True))
+                self.assertEqual(valid, tp.validate_segment_for_params(edge_source, reply, params)["passed"])
 
     def test_repeated_regions_restore_only_the_copied_mark(self):
         source = "Skill  Dash acquired.\n\n“Run!”\n\nSkill “Dash acquired."
