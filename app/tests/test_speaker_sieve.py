@@ -337,3 +337,42 @@ class SpeakerSieveTests(unittest.TestCase):
                 entries_provider=provider, surround=surround)
         self.assertEqual(3, len(calls))
         self.assertEqual(before, provider.build_request(batch, PARAMS, ["MARA", "TOM"], surround=surround))
+
+    def test_mixed_sieved_runtime_split_shows_the_first_half_to_the_second(self):
+        batch = [spoken("Run,"), spoken("Why?"), spoken("Never mind.")]
+        source = 'Tom sat.\n“Run,” Mara said.\n“Why?”\n“Never mind.”'
+        surround = {"before": "", "after": ""}
+        for variant in ("michel2_full", "incremental"):
+            for votes in (1, 3):
+                with self.subTest(variant=variant, votes=votes):
+                    provider = prompts.make_provider(variant)
+                    provider.remember_speakers([spoken("Start here."), spoken("Start now.")],
+                                               [{"speaker": "MARA"}] * 2)
+                    # Each ballot truncates on both pending lines, then answers them one at a time.
+                    client, calls = client_for([
+                        (answer("TOM"), "length"), (answer("TOM"), "stop"), (answer("MARA"), "stop"),
+                    ] * votes)
+                    client.switched = True
+                    with contextlib.redirect_stdout(io.StringIO()), patch("time.sleep"):
+                        result, _ = tp.attribute_batch_voted(
+                            client, "fixture", batch, PARAMS, ["MARA", "TOM"],
+                            source_text=source, max_retries=0, votes=votes,
+                            entries_provider=provider, surround=surround)
+                    self.assertEqual(["MARA", "TOM", "MARA"], [row["speaker"] for row in result])
+                    sent = [call["messages"][-1]["content"] for call in calls]
+                    for ballot in range(votes):
+                        whole, first, second = sent[3 * ballot:3 * ballot + 3]
+                        self.assertEqual(sent[:2], [whole, first])
+                        if variant == "incremental":
+                            self.assertIn("(most recent last): 0: TOM", second)
+                        else:
+                            self.assertIn('TOM: "Why?"', second)
+                            self.assertNotIn("Start here.", second)
+                    _, after = provider.build_request(
+                        [spoken("Later?")], PARAMS, ["MARA", "TOM"], surround=surround)
+                    if variant == "incremental":
+                        self.assertIn("0: MARA; 1: TOM; 2: MARA", after)
+                    else:
+                        self.assertIn('MARA: "Run,"', after)
+                        self.assertIn('TOM: "Why?"', after)
+                        self.assertIn('MARA: "Never mind."', after)

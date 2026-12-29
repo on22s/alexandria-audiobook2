@@ -657,8 +657,13 @@ class VotedProviderMemoryTests(unittest.TestCase):
                         max_retries=0, entries_provider=provider, surround=surround)
                 self.assertEqual(["VELLORAN", "TOVIN"], [e["speaker"] for e in out])
                 self.assertEqual([2 / 3, 1.0], conf)
-                # Neither Vote 1's second half nor Votes 2 and 3 see Vote 1's uncommitted lines.
-                for prompt in client.prompts:
+                # Vote 1's second half reads Vote 1's own first half, as a single vote does.
+                self.assertIn("0: TOVIN" if variant == "incremental" else 'TOVIN: "First line."',
+                              client.prompts[2])
+                if variant == "continuity":
+                    self.assertNotIn("Summary 1.", client.prompts[2])
+                # No other request sees Vote 1's uncommitted lines.
+                for prompt in client.prompts[:2] + client.prompts[3:]:
                     self.assertNotIn("PREVIOUS PASSAGE ENDED", prompt)
                     self.assertNotIn("already decided", prompt)
                     self.assertNotIn("STORY SO FAR", prompt)
@@ -709,6 +714,13 @@ class VotedProviderMemoryTests(unittest.TestCase):
                 provider.remember_speakers(w2, [{"speaker": "TOVIN"}])
                 raise RuntimeError("boom")
         self.assertEqual(before, provider.build_request(w2, _params(), ["VELLORAN", "TOVIN"], surround=surround))
+        cont = make_provider("continuity")
+        cont_client = _ScriptedVoteClient([])
+        cont.commit_memory(w1, [{"speaker": "VELLORAN"}], client=cont_client, model_name="m", params=_params())
+        before_cont = cont.build_request(w2, _params(), ["VELLORAN", "TOVIN"])
+        with cont.hold_memory():
+            cont.commit_memory(w2, [{"speaker": "TOVIN"}], client=cont_client, model_name="m", params=_params())
+        self.assertEqual(before_cont, cont.build_request(w2, _params(), ["VELLORAN", "TOVIN"]))
 
     def test_continuity_commit_memory_does_not_reinvoke_request_params_resolver(self):
         import contextlib

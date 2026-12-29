@@ -27540,6 +27540,7 @@
     , "tests.test_speaker_sieve.SpeakerSieveTests.test_mixed_batch_keeps_context_indexes_metadata_and_real_votes"
     , "tests.test_speaker_sieve.SpeakerSieveTests.test_mixed_sieved_batch_exhausted_or_raised_votes_preserve_prior_memory"
     , "tests.test_speaker_sieve.SpeakerSieveTests.test_mixed_sieved_batch_votes_isolate_ballots_and_commit_complete_window"
+    , "tests.test_speaker_sieve.SpeakerSieveTests.test_mixed_sieved_runtime_split_shows_the_first_half_to_the_second"
     , "tests.test_speaker_sieve.SpeakerSieveTests.test_mixed_sieved_single_vote_runtime_split_failure_preserves_prior_memory"
     , "tests.test_speaker_sieve.SpeakerSieveTests.test_production_run_skips_only_the_speaker_request"
     , "tests.test_speaker_sieve.SpeakerSieveTests.test_remaining_tag_conflict_still_fails_validation_at_its_new_index"

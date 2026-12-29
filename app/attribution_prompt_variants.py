@@ -53,9 +53,9 @@ three-step instruction, and the previous chunk's predictions as context.
                before the roster (WNU 2025's prompt shape; 6-shot beat CoT
                and zero-shot in the ChatGPT study).
 """
+import json
 from contextlib import contextmanager
 from copy import deepcopy
-import json
 
 from generate_script import call_llm_for_entries, ensure_run_request_params
 from default_prompts import load_attribute_prompts
@@ -580,7 +580,7 @@ def make_provider(variant, alias_groups=None, texts=None):
 
     @contextmanager
     def hold_memory():
-        """Freeze rolling memory across ballots until a caller commits the winner."""
+        """Undo a ballot's memory changes on exit and leave the summary to commit_memory."""
         nonlocal hold_depth
         snapshot = {
             "previous": list(memory["previous"]),
@@ -601,10 +601,7 @@ def make_provider(variant, alias_groups=None, texts=None):
         """Advance rolling memory once from an accepted window result."""
         if not (is_spoken_only_variant(variant)
                 and not any(row["type"] == "SPOKEN" for row in frozen_batch)):
-            if hasattr(provider, "remember_speakers"):
-                provider.remember_speakers(frozen_batch, ordered)
-            else:
-                remember_speakers(frozen_batch, ordered)
+            getattr(provider, "remember_speakers", remember_speakers)(frozen_batch, ordered)
         if variant == "continuity" and client is not None and params is not None:
             from dataclasses import is_dataclass, replace
             summary_params = params
@@ -663,13 +660,14 @@ def make_provider(variant, alias_groups=None, texts=None):
             named, _ = get_expanded_spoken_answer(frozen_batch, named)
         from pass_quality import index_head_check
         aligned, _reason, ordered = index_head_check(frozen_batch, named)
-        if not hold_depth:
-            if named and aligned:
-                remember_speakers(frozen_batch, ordered)
-            if variant == "continuity" and (not transform_entries or (named and aligned)):
-                memory["summary"] = rolling_summary(
-                    client, model_name, params, memory["summary"],
-                    passage_text(frozen_batch, neighbor_contexts))
+        if named and aligned:
+            # Also inside hold_memory: a ballot split at runtime needs its own first half.
+            remember_speakers(frozen_batch, ordered)
+        if (not hold_depth and variant == "continuity"
+                and (not transform_entries or (named and aligned))):
+            memory["summary"] = rolling_summary(
+                client, model_name, params, memory["summary"],
+                passage_text(frozen_batch, neighbor_contexts))
         if variant == "judge":
             record_judge_reasons(frozen_batch, named, run_id)
         return named
