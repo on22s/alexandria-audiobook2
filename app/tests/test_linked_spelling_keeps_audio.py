@@ -2,20 +2,52 @@
 
 The saved lines were compared with the name of the card that speaks them, so a link
 between two spellings of one character counted as a new voice. All text is synthetic.
+
+A group mixes a voice once for each member. A link that moves from one member to another
+changes the mix, although the same cards speak (#3920).
 """
+import contextlib
+import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from hypothesis import event, example, given, strategies as st
 
 from project import ProjectManager
 import pronunciation
+from replaced_voice_lines import lock_book_lines, reset_replaced_voice_lines_locked
 import speech_text
+from tests import hypothesis_profile  # noqa: F401 - activates deterministic CI profile
 from tests.test_voice_alias_saved import save
-from tts import VOICE_RENDER_IDENTITY_FIELDS, get_pronunciation_render_context
+from tts import VOICE_RENDER_IDENTITY_FIELDS, get_pronunciation_render_context, resolve_flat_ensemble_members
 
 RYAN = {"type": "custom", "voice": "Ryan", "seed": "1", "character_style": "calm"}
+SERENA = {**RYAN, "voice": "Serena"}
+VIVIAN = {**RYAN, "voice": "Vivian"}
 CLONE = {"type": "clone", "ref_audio": "clone_voices/a.wav", "ref_text": "Hello.", "seed": "1"}
+CAST = ("ANNA", "BEN", "CARL", "DORA")
+
+
+def get_group(*members):
+    return {"type": "ensemble", "members": list(members), "seed": "1"}
+
+
+@st.composite
+def get_group_books(draw):
+    """The voices of a book before and after links moved. A link leads to a card that has no link of its own."""
+    own = {name: draw(st.sampled_from((RYAN, SERENA, VIVIAN))) for name in CAST}
+    group = get_group(*draw(st.lists(st.sampled_from(CAST), min_size=2, max_size=5)))
+
+    def get_voices():
+        linked = draw(st.sets(st.sampled_from(CAST), max_size=3))
+        targets = st.sampled_from([name for name in CAST if name not in linked])
+        return {**{name: {**card, "alias_of": draw(targets)} if name in linked else card for name, card in own.items()},
+                "CROWD": group}
+    return get_voices(), get_voices()
 
 
 class LinkedSpellingTests(unittest.TestCase):
@@ -98,6 +130,129 @@ class LinkedSpellingTests(unittest.TestCase):
         before = {**three, "THREE": {**serena, "alias_of": "TWO"}}
         after = {**three, "TWO": {**serena, "alias_of": "ONE"}}
         self.assertEqual([0, 1], self.get_reset(before, after, ("ALL", "TWO", "THREE")))
+
+    def get_statuses(self, manager):
+        return {row["speaker"]: row["status"] for row in manager.load_chunks()}
+
+    def get_program_reset(self, before, after, speakers):
+        """-> the lines without audio after a program, and not the Voices page, replaced the voices."""
+        manager = self.save_book(before, speakers)
+        with lock_book_lines(self.root) as lines, contextlib.redirect_stdout(io.StringIO()) as printed:
+            reset_replaced_voice_lines_locked(lines, before, after)
+        self.assertNotIn("WARNING", printed.getvalue())
+        return [index for index, row in enumerate(manager.load_chunks()) if row["status"] != "done"]
+
+    def test_a_member_link_that_moves_to_another_member_resets_the_group(self):
+        own = {"ANNA": RYAN, "BEN": VIVIAN, "CARL": SERENA, "DORA": CLONE}
+        speakers = (*own, "CROWD")
+        for members in (("ANNA", "BEN", "CARL"), ("BEN", "ANNA", "CARL"), ("CARL", "ANNA", "BEN"),
+                        ("ANNA", "BEN", "CARL", "DORA"), ("DORA", "CARL", "BEN", "ANNA"), ("ANNA", "BEN", "CARL", "BEN")):
+            with self.subTest(members=members):
+                voices = {**own, "BEN": {**VIVIAN, "alias_of": "ANNA"}, "CROWD": get_group(*members)}
+                manager = self.save_book(voices, speakers)
+                # Ryan, Ryan and Serena become Ryan, Serena and Serena.
+                saved = save(manager.voice_config_path, {"BEN": {**VIVIAN, "alias_of": "CARL"}})
+                self.assertEqual("CARL", saved["BEN"]["alias_of"])
+                self.assertEqual({"ANNA": "done", "BEN": "pending", "CARL": "done", "DORA": "done", "CROWD": "pending"},
+                                 self.get_statuses(manager))
+                self.assertEqual([1, 4], self.get_program_reset(
+                    voices, {**voices, "BEN": {**VIVIAN, "alias_of": "CARL"}}, speakers))
+
+    def test_a_group_with_a_shared_card_keeps_its_audio_while_the_mix_stays(self):
+        voices = {"ANNA": RYAN, "BEN": {**VIVIAN, "alias_of": "ANNA"}, "CARL": SERENA, "DORA": RYAN,
+                  "CROWD": get_group("ANNA", "BEN", "CARL")}
+        speakers = ("CROWD", "ANNA", "BEN", "CARL")
+        for label, edit in (("the voice under the link", {"BEN": {**CLONE, "alias_of": "ANNA"}}),
+                            ("another character", {"DORA": {**SERENA, "alias_of": "CARL"}}),
+                            ("the older name of the link", {"BEN": {**VIVIAN, "alias": "ANNA"}})):
+            with self.subTest(label):
+                self.assertEqual([], self.get_reset(voices, {**voices, **edit}, speakers))
+                self.assertEqual([], self.get_program_reset(voices, {**voices, **edit}, speakers))
+        # The two links trade places. Ryan, Ryan and Serena still speak.
+        four = {**voices, "BEN": {**VIVIAN, "alias_of": "ANNA"}, "DORA": {**VIVIAN, "alias_of": "CARL"},
+                "CROWD": get_group("ANNA", "BEN", "CARL", "DORA")}
+        traded = {**four, "BEN": {**VIVIAN, "alias_of": "CARL"}, "DORA": {**VIVIAN, "alias_of": "ANNA"}}
+        self.assertEqual([2], self.get_reset(four, traded, speakers))
+        # A program can put a copy of the voice in the place of a link.
+        self.assertEqual([], self.get_program_reset(voices, {**voices, "BEN": RYAN}, speakers))
+
+    def test_a_group_without_a_shared_card_keeps_its_audio_when_a_member_gets_a_link(self):
+        voices = {"PIP": RYAN, "Pip": RYAN, "BEN": SERENA, "CARL": VIVIAN, "CROWD": get_group("Pip", "BEN", "CARL")}
+        linked = {**voices, "Pip": {**RYAN, "alias_of": "PIP"}}
+        for before, after in ((voices, linked), (linked, voices)):
+            self.assertEqual([], self.get_reset(before, after, ("CROWD", "Pip", "BEN")))
+            self.assertEqual([], self.get_program_reset(before, after, ("CROWD", "Pip", "BEN")))
+
+    def test_a_program_that_names_a_member_once_more_resets_the_group(self):
+        voices = {"ANNA": RYAN, "BEN": SERENA, "CROWD": get_group("ANNA", "BEN", "ANNA")}
+        for members in (("ANNA", "BEN"), ("ANNA", "BEN", "BEN")):
+            with self.subTest(members=members):
+                self.assertEqual([0], self.get_program_reset(
+                    voices, {**voices, "CROWD": get_group(*members)}, ("CROWD", "ANNA", "BEN")))
+        # The mixer takes the voices in any order.
+        self.assertEqual([], self.get_program_reset(
+            voices, {**voices, "CROWD": get_group("BEN", "ANNA", "ANNA")}, ("CROWD", "ANNA", "BEN")))
+
+    def test_names_without_a_card_and_old_member_lists_stay_readable(self):
+        # A voice that replaced a group can still have its member list. A group can name a member twice that has no card.
+        voices = {"ANNA": {**RYAN, "members": ["BEN", "CARL"]}, "BEN": SERENA, "DORA": RYAN, "CROWD": get_group("GONE", "BEN", "GONE")}
+        speakers = ("ANNA", "BEN", "CROWD", "DORA")
+        self.assertEqual([3], self.get_program_reset(voices, {**voices, "DORA": SERENA}, speakers))
+        self.assertEqual([3], self.get_reset(voices, {**voices, "DORA": SERENA}, speakers))
+
+    def test_undo_brings_the_audio_of_a_group_back_only_for_the_same_mix(self):
+        voices = {"ANNA": RYAN, "BEN": {**VIVIAN, "alias_of": "ANNA"}, "CARL": SERENA,
+                  "CROWD": get_group("ANNA", "BEN", "CARL")}
+        for target, status in (("ANNA", "done"), ("CARL", "pending")):
+            with self.subTest(target=target):
+                manager = self.save_book(voices, ("ANNA", "CROWD", "CARL"))
+                deleted, _rows = manager.delete_chunk(1)
+                deleted = json.loads(json.dumps(deleted))
+                save(manager.voice_config_path, {"BEN": {**VIVIAN, "alias_of": target}})
+                self.assertEqual(status, manager.restore_chunk(1, deleted)[1]["status"])
+
+    def test_a_group_line_that_moves_into_another_link_of_a_member_is_reset(self):
+        # A change without a line identity stays at its line number, so an insert moves a line into it.
+        for target, status in (("ANNA", "done"), ("CARL", "pending")):
+            with self.subTest(target=target):
+                ben = {**VIVIAN, "alias_of": "ANNA", "versions": {"late": {"alias_of": target}},
+                       "version_timeline": [{"from_index": 2, "version_id": "late"}]}
+                manager = self.save_book({"ANNA": RYAN, "BEN": ben, "CARL": SERENA,
+                                          "CROWD": get_group("ANNA", "BEN", "CARL")}, ("ANNA", "CROWD", "CARL"))
+                manager.insert_chunk(0)
+                self.assertEqual(["done", "pending", status, "done"], [row["status"] for row in manager.load_chunks()])
+
+    def test_a_kept_damaged_timeline_does_not_hide_the_mix_of_its_group(self):
+        damaged = {**RYAN, "versions": {"old": SERENA}, "version_timeline": [{"from_index": "x", "version_id": "old"}]}
+        voices = {"ANNA": damaged, "BEN": {**VIVIAN, "alias_of": "ANNA"}, "CARL": SERENA, "DORA": RYAN,
+                  "CROWD": get_group("ANNA", "BEN", "CARL")}
+        speakers = ("CROWD", "ANNA", "BEN", "CARL", "DORA")
+        for edit, reset in (({"DORA": SERENA}, {"DORA"}), ({"BEN": {**VIVIAN, "alias_of": "CARL"}}, {"CROWD", "BEN"})):
+            with self.subTest(edit=edit):
+                manager = self.save_book(voices, speakers)
+                self.assertEqual(damaged["version_timeline"], save(manager.voice_config_path, edit)["ANNA"]["version_timeline"])
+                self.assertEqual({name: "pending" if name in reset else "done" for name in speakers}, self.get_statuses(manager))
+
+    @example(({"ANNA": RYAN, "BEN": {**VIVIAN, "alias_of": "ANNA"}, "CARL": SERENA, "DORA": CLONE, "CROWD": get_group("ANNA", "BEN", "CARL")},
+              {"ANNA": RYAN, "BEN": {**VIVIAN, "alias_of": "CARL"}, "CARL": SERENA, "DORA": CLONE, "CROWD": get_group("ANNA", "BEN", "CARL")}))
+    # Both links move at once: Ryan, Ryan and Serena become Serena, Serena and Ryan.
+    @example(({"ANNA": RYAN, "BEN": {**VIVIAN, "alias_of": "ANNA"}, "CARL": SERENA, "DORA": {**VIVIAN, "alias_of": "CARL"}, "CROWD": get_group("ANNA", "BEN", "DORA")},
+              {"ANNA": {**RYAN, "alias_of": "CARL"}, "BEN": {**VIVIAN, "alias_of": "CARL"}, "CARL": SERENA, "DORA": RYAN, "CROWD": get_group("ANNA", "BEN", "DORA")}))
+    @given(get_group_books())
+    def test_a_group_is_reset_whenever_its_mix_changes(self, book):
+        def get_mix(voices):  # the renderer's own list of the voices that it mixes
+            return sorted(((name, voices[name]["voice"] if voices[name]["type"] == "custom" else "clone")
+                           for name in resolve_flat_ensemble_members(voices, voices["CROWD"])))
+        cards_before, cards_after = map(get_mix, book)
+        heard_before, heard_after = (sorted(voice for _, voice in mix) for mix in (cards_before, cards_after))
+        event(f"same cards={cards_before == cards_after} same sound={heard_before == heard_after}")
+        with patch.object(os, "fsync"):
+            reset, program_reset = self.get_reset(*book, ("CROWD",)), self.get_program_reset(*book, ("CROWD",))
+        self.assertEqual([] if heard_before == heard_after else [0], program_reset)
+        if heard_before != heard_after:
+            self.assertEqual([0], reset, "old audio on a group that sounds different now")
+        elif cards_before == cards_after:
+            self.assertEqual([], reset, "the same cards speak, but the group lost its audio")
 
     def test_only_an_external_server_hears_the_name_of_a_cloned_voice(self):
         for mode, card, expected in (("local", CLONE, []), ("external", CLONE, [1, 3]), ("external", RYAN, [])):

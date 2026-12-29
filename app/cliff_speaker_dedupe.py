@@ -429,7 +429,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
     Joining Al into Alice keeps Alice's saved spelling, if she has one. Who speaks with it:
     1. the joined card that Alice was linked to;
     2. Alice herself, if somebody chose a voice for her and a line can use it;
-    3. the first usable joined voice, with unresolved voices as a last choice;
+    3. the first usable joined voice, then an unresolved one, then one whose links loop on some lines (#4438);
     4. nobody was chosen: Alice's card, filled up from the joined cards.
     That voice is taken whole. Notes that only a joined card has are added, and so are the voices that
     were saved to choose from and the lines that use a whisper or shout recording. Links and groups that
@@ -442,15 +442,16 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
     A recording that might resolve later can fill an empty slot if no usable voice can be confirmed.
     A cycle in `mapping` fails loud. Rule 17: the caller owns `cfg`, and the result shares nothing with it.
     """
-    from delivery_clips import get_spoken_version_id
+    from delivery_clips import get_spoken_version_id, is_delivery_version_id
     from replaced_voice_lines import get_person_words, get_voice_card_entry
     from speaker_identity import get_joined_names, get_person_key
-    from timeline_anchors import TIMELINE_KEYS, resolve_timeline_anchors
+    from timeline_anchors import TIMELINE_KEYS, get_style_timeline_index, resolve_timeline_anchors
     from tts import (VERSION_OVERLAY_EXCLUDED, active_version_id, get_chunk_render_voice_selection,
                      get_effective_saved_alias, get_ensemble_member_names,
-                     get_resolved_speaker, get_shared_voice_name, get_voice_alias, get_voice_change_lines,
-                     get_voice_config_for_version, get_voice_config_key, iter_dispatch_voice_names,
-                     resolve_flat_ensemble_members, voice_category)
+                     get_resolved_speaker, get_shared_voice_name, get_version_fields, get_voice_alias,
+                     get_voice_change_lines, get_voice_config_for_version, get_voice_config_key,
+                     get_voice_render_identity, iter_dispatch_voice_names, resolve_flat_ensemble_members,
+                     voice_category)
     from voice_candidates import get_refused_fields
     from voice_collisions import get_saved_spellings, get_split_people, is_split_person
 
@@ -531,7 +532,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             if not isinstance(versions, dict):
                 continue
             for version, state in versions.items():
-                if not isinstance(state, dict):
+                if not isinstance(state, dict) or is_delivery_version_id(version):  # a clip is another take, no saved voice
                     continue
                 old = {**before, name: get_voice_config_for_version(before[name], version)}
                 card = after.get(target)
@@ -579,6 +580,74 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
 
     def can_speak(name, voices=cfg):
         return get_voice_usability(name, voices) is not False
+
+    def is_circular(voices, name, line, seen=()):
+        """Whether the links of `name` on this line lead back to a name on the way, or to one in `seen`."""
+        seen = set(seen)
+        while name:
+            if name in seen:
+                return True
+            seen.add(name)
+            try:
+                name = get_effective_saved_alias(voices, name, line)
+            except (AttributeError, TypeError, ValueError):
+                return False  # A damaged change is not evidence of a loop.
+        return False
+
+    def get_voice_without_loops(name, root):
+        """The voice of `name` for `root`, if only a loop of links stops it on some lines. None: something else is wrong.
+
+        `root` speaks as `name` did. On a line in a loop, `root` takes the voice under the change that closes the loop,
+        or the voice before that line. If the first line is in a loop, the first voice of `name` starts there."""
+        # A delivery clip is another take for one line. The join moves it separately.
+        plain = {key: {**card, "delivery_lines": None} if isinstance(card, dict) else card for key, card in cfg.items()}
+        voices, changes = get_scheduled(plain), {0: {}}
+        for card in voices.values():
+            timelines = [card.get(key) for key in TIMELINE_KEYS] if isinstance(card, dict) else ()
+            for point in (point for points in timelines if isinstance(points, (list, tuple)) for point in points):
+                try:
+                    line = get_style_timeline_index(point)
+                except (AttributeError, ValueError):
+                    continue  # Generation reports a damaged point to its own speaker.
+                if line not in changes or point.get("from_uid"):
+                    changes[line] = point
+
+        own, heard, proposals = cfg[name], [], []
+        loops = get_linked_card(own, root)[1]
+        for line in sorted(changes):
+            if has_voice(voices, name, line):
+                owner, cards, _ = get_chunk_render_voice_selection(voices, name, {}, line)
+                if not isinstance(cards[owner], dict):
+                    return None
+                if not heard or get_voice_render_identity(cards[owner]) != get_voice_render_identity(heard[-1][2]):
+                    heard.append((line, owner, cards[owner]))
+            elif is_circular(voices, name, line):
+                loops = True
+            else:
+                return None
+        if not heard or not loops:
+            return None
+        if isinstance(own.get("versions"), dict):  # Her card can stay as it is, without the link that closes the loop.
+            proposals.append({**own, "versions": get_joined_versions(own, get_scheduled({**plain, root: own}), root, sorted(changes))})
+        # Otherwise each voice on the way to her voice becomes a saved change of `root`.
+        flat = {key: value for key, value in heard[0][2].items()
+                if key not in (*TIMELINE_KEYS, "versions", "active_version", "active_candidate")}
+        versions, timeline = {}, []
+        for line, owner, voice in heard[1:]:
+            saved = active_version_id(voices[owner], line)
+            version = saved or f"voice_{line}"
+            while version in versions:
+                version = f"{version}_{line}"
+            # The change has every field that can be heard, so nothing of the first voice is left.
+            versions[version] = {**(get_version_fields(voices[owner], saved) or {}), **get_voice_render_identity(voice, canonical=False)}
+            timeline.append({**{key: value for key, value in changes[line].items() if key == "from_uid"},
+                             "from_index": line, "version_id": version})
+        if versions:
+            flat.update(versions=versions, version_timeline=timeline)
+        for card in (*proposals, flat):
+            if can_speak(root, {**plain, root: {**card, "delivery_lines": None}}):
+                return card
+        return None
 
     @cache
     def get_spoken_changes():
@@ -800,12 +869,12 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
         # A scheduled version can clear a circular link before the first line that uses it.
         if cyclic:
             cyclic = is_broken(cfg, own_key, require_all=not reviewed_entries, speaker=root)
-        voice = linked
+        voice, donor = linked, None
         chosen = linked is not None or _has_own_voice(own_key, own)
         if cyclic or not chosen or linked is None and _is_voice_missing(own, is_usable):
             # A protected speaker can only fill an empty place. An ordinary
             # shared source can supply a voice without moving its card.
-            unresolved_voice = None
+            unresolved_voice, looping = None, []
             # Prefer a voice independent of the join. A saved change can still
             # borrow the previous voice when there is no independent donor.
             for name in sorted(names, key=speaks_through):
@@ -813,6 +882,8 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
                         or not _has_own_voice(name, cfg[name])):
                     continue
                 usable = get_voice_usability(name)
+                if usable is False or get_linked_card(cfg[name], root)[1]:
+                    looping.append(name)
                 if usable is False or speaks_through(name, versions=False):
                     continue
                 if usable is True:
@@ -823,6 +894,12 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
                     unresolved_voice = cfg[name]
             else:
                 voice = None if cyclic else unresolved_voice
+                # Alice keeps her own versions when her link loops, so she cannot take the versions of a repaired card.
+                if voice is None and not (cyclic and own.get("versions")):
+                    for name in looping:
+                        if (voice := get_voice_without_loops(name, root)) is not None:
+                            donor = cfg[name]
+                            break
         if root in unfinished_fallbacks and (voice is None or linked is not None and _is_voice_missing(linked, is_usable)):
             # The link of the old card may lead to an unfinished card that joins too.
             voice, linked = cfg[unfinished_fallbacks[root]], None
@@ -842,7 +919,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             if not cards:
                 return (cfg[root] if root in cfg else cfg[names[0]]), False, None
             own = get_linked_card(cards[0], root)[0] or cards[0]
-        adopted = voice or own
+        adopted = donor or voice or own
         if voice is None:
             result = dict(own)
         elif cyclic and own.get("versions") and voice.get("versions"):
@@ -867,7 +944,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             result.update([("description", card["description"]) for card in (own, *cards)
                            if card is not None and card.get("description")][:1])
         # The speaking card comes last, so its recording, its choice for a line and its saved voice win.
-        sources = [*{id(card): card for card in (voice, own, *cards) if card is not None}.values()][::-1]
+        sources = [*{id(card): card for card in (donor or voice, own, *cards) if card is not None}.values()][::-1]
         clips, lines, saved = ([card[key] for card in sources if key in card] for key in ("delivery_clips", "delivery_lines", "candidates"))
         if len(clips) > 1 and all(isinstance(part, dict) for part in clips):
             result["delivery_clips"] = {name: clip for part in clips for name, clip in part.items()}
@@ -945,18 +1022,6 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
         versions = dict(card["versions"])
         lines = {}
 
-        def is_circular(alias, line):
-            seen = {root}
-            while alias:
-                if alias in seen:
-                    return True
-                seen.add(alias)
-                try:
-                    alias = get_effective_saved_alias(voices, alias, line)
-                except (AttributeError, TypeError, ValueError):
-                    return False  # A damaged change is not evidence of a loop.
-            return False
-
         try:
             for line in changes:
                 version = active_version_id(voices[root], line)
@@ -968,7 +1033,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             return versions  # Generation reports a malformed timeline.
         for version, state in versions.items():
             alias = get_version_link(card, version)
-            if alias and all(is_circular(alias, line) for line in lines.get(version, changes)):
+            if alias and all(is_circular(voices, alias, line, {root}) for line in lines.get(version, changes)):
                 versions[version] = {key: value for key, value in state.items() if key not in ("alias_of", "alias")}
         return versions
 

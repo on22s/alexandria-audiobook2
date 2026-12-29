@@ -89,8 +89,12 @@ class _BookLines(ProjectManager):
 
         The fields come from the renderer's own reader. A program can move a line to another card,
         or store a card in another form, with no change to what the listener hears."""
+        inputs = super().get_chunk_voice_inputs(voices, chunk, index)
+        root, *members = inputs.values()
+        if cards := root.pop("member_cards", None):  # a card that several members use speaks once for each of them
+            members = [inputs[name] for name in cards]
         return get_chunk_voice_sound(
-            super().get_chunk_voice_inputs(voices, chunk, index),
+            dict(enumerate([root, *members])),
             adapters=self._adapters,
             busy_folders=self._busy_folders,
         )

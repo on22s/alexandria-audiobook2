@@ -867,8 +867,24 @@ class ProjectManager:
         return get_resolved_speaker(speaker, voice_config)
 
     def get_chunk_voice_inputs(self, voices, chunk, index):
-        """Read the effective TTS inputs, including aliases and ensemble members."""
-        return get_chunk_voice_inputs(voices, chunk, index, resolve_alias=self._resolve_alias)
+        """Read the effective TTS inputs, including aliases and ensemble members.
+
+        The result has each card once, but a group mixes a card once for every member that uses it.
+        If a card is in the mix more than once, `member_cards` of the group names the card of each member (#3920).
+        """
+        cards = {}
+
+        def resolve_alias(name, effective):
+            cards[name] = self._resolve_alias(name, effective)
+            return cards[name]
+
+        inputs = get_chunk_voice_inputs(voices, chunk, index, resolve_alias=resolve_alias)
+        root, *members = inputs.values()
+        # A new import line here would change `take_code_identity`, as in `_get_timeline_module`.
+        names = sys.modules["tts"].get_ensemble_member_names(root) if members else ()
+        if len(names) > len(members):
+            root["member_cards"] = sorted(cards.get(name, name) for name in names)
+        return inputs
 
     def _is_same_voice(self, previous, proposed, chunk=None):
         """Whether two results of `get_chunk_voice_inputs` render a line alike.
