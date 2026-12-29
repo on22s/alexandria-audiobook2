@@ -79,6 +79,10 @@ class FileRefusal:
     values: dict = field(default_factory=dict)
 
 
+class FileAliasError(ValueError):
+    """A reader that requires a direct path refused a link or other alias."""
+
+
 class TakeCopyError(OSError):
     """A finished take could not be copied, so the book must not change (#3956). `take` is its file, if known."""
 

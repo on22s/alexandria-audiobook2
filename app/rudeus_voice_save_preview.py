@@ -21,7 +21,7 @@ from voice_config_store import (
     read_voice_config,
 )
 from core import AppError, VOICE_CONFIG_PATH
-from voice_storage import translate_voice_storage_errors
+from voice_storage import translate_book_storage_errors
 from voice_manifest import validate_adapter_name
 from tts import get_voice_alias, voice_category
 from replaced_voice_lines import get_voice_card_entry
@@ -51,7 +51,7 @@ from rudeus_voice_mutations import _apply_book_voice_update, get_validated_voice
 
 
 def _apply_voice_save(config_data, expected_revision=None, book_token=None):
-    with translate_voice_storage_errors(book=True), ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
+    with translate_book_storage_errors(), ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
         if book_token is not None:
             snapshot = get_book_snapshot(os.path.dirname(VOICE_CONFIG_PATH),
                                          allow_missing_script=True, include_voices=False)
@@ -666,7 +666,7 @@ def _ensure_single_voice_preview(request):
 
 
 def _apply_voice_seed_repair(request):
-    with translate_voice_storage_errors(book=True), ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
+    with translate_book_storage_errors(), ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
         with file_lock(VOICE_CONFIG_PATH):
             snapshot = get_book_snapshot(os.path.dirname(VOICE_CONFIG_PATH), allow_missing_script=True)
             if get_book_snapshot_token(snapshot) != request.book_token:

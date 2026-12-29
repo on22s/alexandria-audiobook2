@@ -246,7 +246,7 @@ def publish_export_with_receipt(root, staged_path, destination, sha256, replace,
     if not is_book_state_admitted(root):
         raise ValueError('Book admission is required for export publication.')
     _, destination, relative = _receipt_key(root, destination)
-    identity = get_export_reader_identity(root)
+    identity = _get_export_identity(root)
     staged_proof, _ = _capture_proof(root, staged_relative)
     if (staged_proof is None
             or (expected_version is not None
@@ -317,7 +317,7 @@ def publish_export_with_receipt(root, staged_path, destination, sha256, replace,
             from audio_generation_owner import ensure_audio_generation_commit_active
             cancel_check = ensure_audio_generation_commit_active
         with admit_replace():
-            if get_export_reader_identity(root) != identity:
+            if _get_export_identity(root) != identity:
                 raise ValueError('Export book changed before publication.')
             _require_publication_version(root, relative, prior_proof)
             _require_publication_version(root, staged_relative, staged_proof)
@@ -330,7 +330,7 @@ def publish_export_with_receipt(root, staged_path, destination, sha256, replace,
         _get_owned_ledger(root, journal['ledger'])
         with admit_replace():
             _require_publication_version(root, relative, {'file_version': installed})
-            if get_export_reader_identity(root) != identity:
+            if _get_export_identity(root) != identity:
                 raise ValueError('Export book changed before publication.')
             _write_export_commit(root, PUBLICATION_JOURNAL, {**journal, 'phase': 'committed'},
                                  read_publication_journal, _confirm_single_export_commit)
@@ -513,7 +513,7 @@ def is_scope_export_historical(root, path):
     return get_historical_export_reason(root, path) is not None
 
 
-def get_export_reader_identity(root):
+def _get_export_identity(root):
     try:
         state, _inventory = _read_export_fence(root)
     except InvalidBookState as error:
@@ -521,6 +521,13 @@ def get_export_reader_identity(root):
     from book_state_transaction import get_book_operation_identity
     return (get_snapshot_digest(get_book_operation_identity(root, state=state)),
             _scope_token(state))
+
+
+def get_export_reader_identity(root):
+    # Only the download maps storage errors. Publication needs the original failure for rollback.
+    from voice_storage import translate_book_storage_errors
+    with translate_book_storage_errors():
+        return _get_export_identity(root)
 
 
 def open_current_export_reader(root, path, *, expected=None):
@@ -556,8 +563,9 @@ def raise_damaged_export_record(root):
 
 def require_scope_export_current(root, path, *, expected_sha256=None, expected_version=None,
                                  force_stale=False):
+    from voice_storage import translate_book_storage_errors
     try:
-        with export_reader_admission(root):
+        with translate_book_storage_errors(), export_reader_admission(root):
             reason = get_historical_export_reason(root, path,
                 expected_sha256=expected_sha256, expected_version=expected_version) if not force_stale else 'book'
     except InvalidBookState as error:

@@ -23,6 +23,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from core import DATA_DIR
 import translated_edition
+from voice_storage import translate_book_storage_errors
 
 router = APIRouter(route_class=BoundedJSONRoute)
 
@@ -119,7 +120,8 @@ def _read_proposal(proposal_id):
 
 def _read_latest_proposal():
     try:
-        result = translated_edition.get_latest_proposal(DATA_DIR)
+        with translate_book_storage_errors():
+            result = translated_edition.get_latest_proposal(DATA_DIR)
         proposal = result["proposal"]
         if proposal is not None:
             proposal = {**proposal, "stale": translated_edition.is_proposal_stale(

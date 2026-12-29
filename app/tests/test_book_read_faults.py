@@ -2,6 +2,8 @@
 import errno
 import hashlib
 import json
+import os
+import tempfile
 import threading
 import time
 import unittest
@@ -23,6 +25,118 @@ from tests.refactor_patch_helpers import get_editor_family, patch_family
 
 
 class BookReadFaultTests(unittest.TestCase):
+    def test_unreachable_book_files_refuse_voice_proposal_download_and_review_requests(self):
+        from routers import translated_edition, voices
+        from tests.voice_route_family import VOICE_ROUTE_MODULES
+
+        with editor_http_fixture() as (root, _, _, _):
+            app = FastAPI()
+            for module in (editor, translated_edition, voices):
+                app.include_router(module.router)
+            app.add_exception_handler(core.AppError, core.handle_app_error)
+            script_path = root / "annotated_script.json"
+            voice_path = root / "voice_config.json"
+            state_path = root / "state.json"
+            library = str(root / "voice_library.json")
+            with patch.object(translated_edition, "DATA_DIR", str(root)), \
+                    patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", str(script_path)), \
+                    patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", str(voice_path)), \
+                    patch_family((*VOICE_ROUTE_MODULES, core), "VOICE_LIBRARY_PATH", library), \
+                    patch_family(VOICE_ROUTE_MODULES, "_script_line_counts", lambda: core._script_line_counts(script_path)), \
+                    patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=[
+                        {"adapter_id": "demo", "type": "lora", "name": "Demo"}]), \
+                    patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(root / "cloned_audiobook.mp3")), \
+                    patch_family(get_editor_family(), "M4B_PATH", str(root / "audiobook.m4b")), \
+                    patch_family(get_editor_family(), "SCRIPTS_DIR", str(root / "scripts")), \
+                    TestClient(app, raise_server_exceptions=False) as client:
+                page = client.get("/api/voice_config/snapshot")
+                self.assertEqual(200, page.status_code, page.text)
+                guards = {key: page.json()[key] for key in ("revision", "book_token")}
+                suggestion = {"book_token": guards["book_token"], "book_id": "synthetic-book",
+                              "adapter_id": "demo"}
+                writes = {
+                    "voice_config/save": {**guards, "voices": {"A": {"voice": "Ryan"}}},
+                    "voice_config/seed_unseeded": guards,
+                    "suggest_voices/apply": {"character": "A", "suggestion": suggestion},
+                    "suggest_voices/apply_bulk": {"suggestions": {"A": suggestion}},
+                }
+                downloads = ("audiobook", "audiobook_m4b", "chapter_exports/zip", "export_audacity")
+                reads = ("translated_edition/latest-proposal", "review/checkpoints", *downloads)
+                detail = "Book storage could not be accessed; check the server log and retry."
+                routes_by_file = {
+                    state_path: (*writes, *reads),
+                    script_path: tuple(writes),
+                    # Save has its own 409 for the voice file. It reads only state and script in the snapshot.
+                    voice_path: ("voice_config/seed_unseeded", "suggest_voices/apply", "suggest_voices/apply_bulk"),
+                }
+                before = {path: path.read_bytes() for path in routes_by_file}
+
+                def check_refusals(path):
+                    for route in routes_by_file[path]:
+                        with self.subTest(file=path.name, route=route):
+                            url = "/api/" + route
+                            response = client.post(url, json=writes[route]) if route in writes else client.get(url)
+                            self._assert_fault(response, root, 409, detail, "safety.generation.book_recovery_detail")
+                            self.assertEqual({"detail": detail}, response.json()["message_values"])
+                    if path == state_path:
+                        response = client.head("/api/audiobook")
+                        self.assertEqual((409, b""), (response.status_code, response.content))
+
+                real_open = os.open
+                for path in before:
+                    def denied(file, *args, blocked=path, **kwargs):
+                        if Path(file) == blocked:
+                            raise PermissionError(errno.EACCES, "Permission denied", str(blocked))
+                        return real_open(file, *args, **kwargs)
+
+                    with self.subTest(kind="open"), patch.object(os, "open", denied):
+                        check_refusals(path)
+                    if os.name == "posix" and os.geteuid() != 0:
+                        with self.subTest(kind="link"), tempfile.TemporaryDirectory() as folder:
+                            target = Path(folder) / path.name
+                            path.rename(target)
+                            try:
+                                path.symlink_to(target)
+                                target.parent.chmod(0)
+                                with self.assertRaises(PermissionError):
+                                    path.read_bytes()
+                                check_refusals(path)
+                            finally:
+                                target.parent.chmod(0o700)
+                                target.replace(path)
+                self.assertEqual(before, {path: path.read_bytes() for path in before})
+                for route in downloads:
+                    self.assertEqual(404, client.get("/api/" + route).status_code)
+                for route in writes:
+                    self.assertEqual(422, client.post("/api/" + route, json={}).status_code)
+                bad = {"character": "A", "suggestion": {**suggestion, "adapter_id": "missing"}}
+                self.assertEqual(400, client.post("/api/suggest_voices/apply", json=bad).status_code)
+                for route in ("voice_config/save", "voice_config/seed_unseeded", "suggest_voices/apply"):
+                    response = client.post("/api/" + route, json=writes[route])
+                    self.assertEqual(200, response.status_code, response.text)
+
+    def test_download_reports_state_read_failure_after_the_initial_identity_check(self):
+        with editor_http_fixture() as (root, _, _, client):
+            mp3 = root / "cloned_audiobook.mp3"
+            mp3.write_bytes(b"synthetic audio")
+            client.app.add_exception_handler(core.AppError, core.handle_app_error)
+            real_open = os.open
+            reads = 0
+
+            def fail_recheck(file, *args, **kwargs):
+                nonlocal reads
+                if Path(file) == root / "state.json":
+                    reads += 1
+                    if reads == 2:
+                        raise OSError(errno.EIO, "Read failed", str(file))
+                return real_open(file, *args, **kwargs)
+
+            with patch_family(get_editor_family(), "AUDIOBOOK_PATH", str(mp3)):
+                with patch.object(os, "open", fail_recheck):
+                    self._assert_fault(client.get("/api/audiobook"), root, 409,
+                                       books.BOOK_STORAGE_FAILURE_DETAIL, "safety.generation.book_recovery_detail")
+                self.assertEqual(mp3.read_bytes(), client.get("/api/audiobook").content)
+
     def test_chapter_listing_distinguishes_missing_files_from_book_faults(self):
         with editor_http_fixture() as (root, _, _, _):
             folder = Path(editor._chapter_export_dir())

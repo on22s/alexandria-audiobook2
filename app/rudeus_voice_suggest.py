@@ -36,7 +36,7 @@ from core import (
     require_readable_cast,
 )
 from lmstudio_settings import get_active_llm_config, get_current_status, get_effective_max_tokens
-from voice_storage import _lock_voice_library, translate_voice_storage_errors
+from voice_storage import _lock_voice_library, translate_book_storage_errors, translate_voice_storage_errors
 from tts import voice_category
 from replaced_voice_lines import get_speaking_card, get_voice_card_entry
 from speaker_traits import get_persona_state_entries, is_state_version_current
@@ -468,7 +468,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
     catalog = _build_lora_candidates()
     identities = get_lora_candidate_id_map(catalog)
     candidates = {c["adapter_id"]: c for c in catalog}
-    with translate_voice_storage_errors(book=True), ensure_book_state(os.path.dirname(SCRIPT_PATH)):
+    with translate_book_storage_errors(), ensure_book_state(os.path.dirname(SCRIPT_PATH)):
         counts = _get_suggestion_line_counts()
         book_id = get_active_book_id()
         if cast_name and not book_id:
