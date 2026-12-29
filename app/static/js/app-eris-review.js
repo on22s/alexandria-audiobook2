@@ -382,34 +382,35 @@
         };
 
         async function startBatchReview(startOver = false) {
+            if (startBatchReview.pending) { return; }
             const names = Array.from(document.querySelectorAll('.review-batch-check:checked')).map(cb => cb.dataset.name);
             if (!names.length) { showToast(t('script.review.batch.select-one', 'Select at least one script to review.'), 'warning'); return; }
-            let restart = {};
-            try {
-                if (startOver) { restart = await confirmReviewRestart(); }
-                if (!restart) { return; }
-            } catch (error) {
-                showActionError(t('script.review.start-failed', 'Failed to start review'), error,
-                    t('script.review.start-recovery', 'Check the current review task state and Test Connection in Setup before starting another review.'));
-                return;
-            }
-            if (!(await confirmIfRemote(t('core.remote.task.batch-review', 'this batch review')))) { return; }
-            reviewBatchSelected = names;
-            const contextWindow = applyReviewContextWindow(document.getElementById('review-batch-context-window'), 0, 0, 'entries');
-
             const startBtn = document.getElementById('btn-review-batch-start');
+            const wasDisabled = startBtn.disabled;
             const pauseBtn = document.getElementById('btn-pause-batch-review');
             const cancelBtn = document.getElementById('btn-cancel-batch-review');
             const statusMsg = document.getElementById('review-batch-status-msg');
-            startBtn.disabled = true;
-            syncReviewRestartButtons();
-            pauseBtn.style.display = 'inline-block';
-            cancelBtn.style.display = 'inline-block';
-            _resetPauseBtn('btn-pause-batch-review');
-            statusMsg.style.display = '';
-            statusMsg.innerHTML = `<span class="text-info"><i class="fas fa-spinner fa-spin me-1"></i>${t('script.review.batch.starting', 'Starting batch review…')}</span>`;
-
+            let started = false;
+            startBatchReview.pending = true;
             try {
+                startBtn.disabled = true;
+                syncReviewRestartButtons();
+                let restart;
+                try {
+                    restart = startOver ? await confirmReviewRestart() : {};
+                    if (!restart || !(await confirmIfRemote(t('core.remote.task.batch-review', 'this batch review')))) { return; }
+                } catch (error) {
+                    showActionError(t('script.review.start-failed', 'Failed to start review'), error,
+                        t('script.review.start-recovery', 'Check the current review task state and Test Connection in Setup before starting another review.'));
+                    return;
+                }
+                reviewBatchSelected = names;
+                const contextWindow = applyReviewContextWindow(document.getElementById('review-batch-context-window'), 0, 0, 'entries');
+                pauseBtn.style.display = 'inline-block';
+                cancelBtn.style.display = 'inline-block';
+                _resetPauseBtn('btn-pause-batch-review');
+                statusMsg.style.display = '';
+                statusMsg.innerHTML = `<span class="text-info"><i class="fas fa-spinner fa-spin me-1"></i>${t('script.review.batch.starting', 'Starting batch review…')}</span>`;
                 await API.post('/api/review_script/batch/start', {
                     script_names: names,
                     context_window: contextWindow,
@@ -420,12 +421,19 @@
                     ...restart,
                 });
                 pollReviewBatch();
+                started = true;
             } catch (e) {
-                startBtn.disabled = false;
                 refreshReviewRestart();
                 pauseBtn.style.display = 'none';
                 cancelBtn.style.display = 'none';
                 statusMsg.innerHTML = `<span class="text-danger">${escapeHtml(getActionErrorMessage(t('script.review.batch.start-unconfirmed', 'Batch review start was not confirmed'), e, t('script.review.batch.start-recovery', 'Check the batch review task state, selected books and Test Connection in Setup before starting again.')))}</span>`;
+            } finally {
+                startBatchReview.pending = false;
+                // Once started, the poller's onDone owns both start buttons.
+                if (!started) {
+                    startBtn.disabled = wasDisabled;
+                    syncReviewRestartButtons();
+                }
             }
         }
 

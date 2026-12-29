@@ -364,7 +364,7 @@
                     </div>
                     <div class="d-flex gap-2 mt-1">
                         <button class="btn btn-sm btn-outline-secondary" type="button" onclick="addAliasRow()"><i class="fas fa-plus me-1"></i>${t('script.aliases.add', 'Add')}</button>
-                        <button class="btn btn-sm btn-success" type="button" onclick="saveCharacterAliases()"><i class="fas fa-save me-1"></i>${t('script.aliases.save', 'Save aliases')}</button>
+                        <button id="btn-save-character-aliases" class="btn btn-sm btn-success" type="button" onclick="saveCharacterAliases()"><i class="fas fa-save me-1"></i>${t('script.aliases.save', 'Save aliases')}</button>
                     </div>
                 </div>`;
         }
@@ -392,7 +392,9 @@
             rows.insertAdjacentHTML('beforeend', getAliasRowHtml('', ''));
         };
 
+        let characterAliasSavePending = false;
         async function saveCharacterAliases() {
+            if (characterAliasSavePending) { return; }
             if (!characterAliasesLoaded) {
                 showToast(t('script.aliases.reload-first', 'Reload character aliases before saving.'), 'error');
                 return;
@@ -407,13 +409,20 @@
                 }
                 if (a && c) { map[a] = c; }
             }
+            const button = document.getElementById('btn-save-character-aliases');
+            const wasDisabled = button?.disabled;
+            characterAliasSavePending = true;
             try {
+                if (button) { button.disabled = true; }
                 const res = await API.post('/api/character_aliases', map);
                 showToast(res.count === 1
                     ? t('script.aliases.saved.one', 'Saved {count} alias. Run Review to apply.', {count: res.count})
                     : t('script.aliases.saved.many', 'Saved {count} aliases. Run Review to apply.', {count: res.count}), 'success');
             } catch (e) {
                 showActionError(t('script.aliases.save-unconfirmed', 'Alias save was not confirmed'), e, t('script.aliases.save-recovery', 'Keep your edited rows and check the saved aliases before saving again.'));
+            } finally {
+                characterAliasSavePending = false;
+                if (button) { button.disabled = wasDisabled; }
             }
         }
 

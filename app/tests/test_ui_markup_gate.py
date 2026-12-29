@@ -166,6 +166,9 @@ KEEP_ENGLISH = frozenset({
     # never rendered as UI copy.
     'not_running', 'different_task',
     'Could not refresh the saved narrator strategy',
+    # #4056 DOM IDs used to disable the buttons while a POST is pending.
+    'btn-save-character-aliases', 'btn-cast-save-submit', 'btn-cast-apply-submit',
+    'btn-apply-all-suggestions',
 })
 
 # Measured 2026-11-10 on the P5 tree by the counters below. A pane or file that
