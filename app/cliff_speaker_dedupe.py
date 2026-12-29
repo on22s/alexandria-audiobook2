@@ -35,6 +35,12 @@ from cliff_review_source_order import _loads_bounded_json
 from cliff_review_checkpoint import SPEAKER_DEDUPE_SYSTEM_PROMPT
 
 
+def _get_standalone_sidecar_bytes(data):
+    """Match atomic_json_write's native text newlines for newly written companions."""
+    text = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
+    return text.replace('\n', os.linesep).encode('utf-8')
+
+
 def _collect_speaker_samples(entries, max_per_speaker=4):
     samples = {}
     for e in entries:
@@ -251,8 +257,7 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
                     if observed_alias is not None else None})
                 if updated_registry != current_registry:
                     alias_bytes = updated_registry
-                    alias_payload = json.dumps(alias_bytes, ensure_ascii=False,
-                        indent=2, allow_nan=False).encode('utf-8')
+                    alias_payload = _get_standalone_sidecar_bytes(alias_bytes)
                 else:
                     alias_payload = observed_alias
                     alias_bytes = None
@@ -1411,8 +1416,7 @@ def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, st
                                                  original_speakers=original_speakers, is_usable=is_usable,
                                                  reviewed_entries=reviewed_entries)
             staged = cfg if moved else None
-            staged_payload = (json.dumps(cfg, ensure_ascii=False, indent=2,
-                                 allow_nan=False).encode('utf-8') if moved else None)
+            staged_payload = _get_standalone_sidecar_bytes(cfg) if moved else None
             if moved and not stage_only:
                 try:
                     atomic_json_write(cfg, voice_config_path, allow_nonatomic_fallback=False)
