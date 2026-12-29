@@ -589,7 +589,7 @@ def is_expected_load_epub_value_error(exc: BaseException) -> bool:
     message = str(exc)
     if message in ('EPUB package XML exceeds the size limit',
                    'EPUB package XML exceeds the size limit or changed'):
-        return _is_epub_refusal_site(exc, _BOUNDED_MEMBER_SITES)
+        return _is_epub_refusal_site(exc, {_PACKAGE: {'_read_bounded_zip_member'}})
     if message in ('Unsafe EPUB archive member: directory',
                    'Unsafe EPUB archive member: not a regular file'):
         return _is_epub_refusal_site(exc, {_PACKAGE: {'_validate_zip_member_entry'}})

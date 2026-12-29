@@ -1148,7 +1148,6 @@ app/tests/test_finite_audio_metrics.py	B023	1563105a83d9f4cb	Keep loop closure b
 app/tests/test_foreign_batch_destinations.py	F401	946640a9dc2a0d21 9cb111ce4c9e063c	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_foreign_batch_destinations.py	PERF401	24a24b8c4bf07c4a	Existing code outside app modules. Fix it when editing this code.
 app/tests/test_frontend_cdn_integrity.py	B905	e4041ebd5fbf3256 e4041ebd5fbf3256	Preserve zip truncation until input lengths are checked.
-app/tests/test_fuzz_harness_corpus.py	F401	745921d43c862699	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_gate_campaign.py	B023	6d9a0d5d1c7785a7 75cf6cbbd2379c6e d56f594bdfbcf7a6 6018f49eff38455c c2945957b1a81037 6018f49eff38455c 44ae4d506bca9c14 c0fe6ffc46b403bd 3d572fb6b758893f ee197205ddced69d d10e7a77c6bdc1cc 8d4ec8b8835ec8d9 e2fa9c4d19c99084 2ff3d51482e427cc 04b14f251dcd36b3 d93a97280b22306c	Keep loop closure binding pending a lifetime review.
 app/tests/test_gate_campaign.py	BLE001	f4212357c0968474	worker - Fixture captures exceptions for observation or cleanup.
 app/tests/test_gate_verdict_precision.py	F401	1508b500aec56d05	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -1547,7 +1546,6 @@ app/tests/test_repair_voice_batch.py	B023	7d552f1eed30cd57 4f0f643049e0bec5 6ba6
 app/tests/test_replaced_voices_stay.py	F401	9ccf443a9ef0656e 06d213addcce3e53	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_report_explanation.py	B023	3d478c4c4975b2d6 cb4315210b44b4a5 04c9450b9f7ed625 15a2a7314cef6d06 85a48a8656670dee 7aea3c61c2377057 02c33ca30c7f3ee3 e12a11cd556d3522 e12a11cd556d3522	Keep loop closure binding pending a lifetime review.
 app/tests/test_report_explanation.py	BLE001	e3bc8c1050e23d9d	post - Fixture captures exceptions for observation or cleanup.
-app/tests/test_report_explanation_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_report_filename_handlers.py	B905	46dfb60253fae549	Preserve zip truncation until input lengths are checked.
 app/tests/test_report_sample_publication.py	B023	00ac762ca7c88380 4b2a844507773def 6651beed84fc433d 58633b7be8003a15 6018f49eff38455c 7ee293af555568ab b9f3b451022989f7 e7172d7f1e51fbad 5c084c39e85b6020 541927f3e00debe5 fa59d6d8e023a6ad 60d1fec073f34452 48c4e8d8a78bbcbf 5251f9ffb8b49c67 4a45290c1c4f57d8 9e960dd5a4458405 d1f558e5bcd6dac4 fcd459c8e729c88c 446759a3956ed973 da4a02e1c95fbd4e 3a857c07cf936776 d8038907f588f131 afb30397024c1802 d5095ef1aa99f2cf 6aa85626f0cdc12c	Keep loop closure binding pending a lifetime review.
 app/tests/test_report_sample_publication.py	BLE001	fda4cb52cd6c461f	request_single - Fixture captures exceptions for observation or cleanup.
