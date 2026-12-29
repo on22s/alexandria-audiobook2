@@ -104,6 +104,8 @@ _SAMPLE_TITLES = "|".join(sorted(DOTTED_TITLE_PREFIXES | {
 _LINK_PAIRS = dict(zip(")]}>”’»」』）】］\"'", "([{<“‘«「『（【［\"'", strict=True))
 _LINK_OPENERS = re.escape("".join(_LINK_PAIRS.values()))
 _LINK_WRAPPER_CLOSE = {opener: closer for closer, opener in _LINK_PAIRS.items() if opener != closer}
+_LINK_CLOSERS = frozenset(_LINK_WRAPPER_CLOSE.values())
+_LINK_SCHEME = lazy_compile(r"(?i:https?://|www\.)")
 # UTS #58: punctuation belongs to a link only when more of the link follows. Searches backwards.
 _LINK_LAST = r"(?r)[^\p{Term}\p{Pe}\p{Pf}…\"'*_~]"
 _LINE = r"(?>\r\n|[\r\n\u2028\u2029])"
@@ -123,7 +125,7 @@ _AFTER = (r"(?:(?<=[.!?](?:[\"’”]|[^\S\r\n]»)?)(?=\s)"
 _NO_SPACE = (r"(?=[\p{Lu}\p{Lt}\p{Lo}]|\d++\p{Lo}|[\"'*_~]++[\p{Lu}\p{Lo}]"
              r"|(?P<emphasis>\*{1,2}+|~~)(?=\p{Ll})[^*~\r\n]++(?P=emphasis))")
 _SAMPLE_TOKEN = rf"""(?x)
-    (?<![{_LINK_OPENERS}])[{_LINK_OPENERS}]*+(?P<link>(?i:https?://|www\.)[^\s<>]*+)
+    (?<![{_LINK_OPENERS}])[{_LINK_OPENERS}]*+(?P<link>{_LINK_SCHEME.pattern})
   | (?P<title>(?<![\w.])(?i:{_SAMPLE_TITLES})\.\s++(?:\p{{L}}\.\s*+)*+[\p{{Lu}}\p{{Lo}}]\p{{L}}*+)
   | (?P<street>(?<=\w\h+[\p{{Lu}}\d][\w'’-]*\h+)St\.(?=\s+\p{{Lu}}))
   | (?P<abbreviation>(?<![\w.])(?:etc\.|(?:\p{{L}}\.){{2,}}+)(?=\s+\p{{Ll}}))
@@ -143,43 +145,115 @@ _ROW_END = rf"{_SPACES}(?:[\[【［]|{_LINE}|$)"
 _TIMESTAMP = r".\d{1,2}:\d\d"
 
 
-def _get_link_wrapper_close(text, url, cap, token_end):
+class _LinkScanner:
+    """Scan links in source order, sharing token bounds and outer labels across links."""
+
+    __slots__ = ("_text", "_states", "token_end", "last")
+
+    def __init__(self, text):
+        self._text = text
+        self._states = {}
+        self.token_end = self.last = 0
+
+    def scan(self, match):
+        # Adjacent links share one whitespace-delimited run. Scanning its full
+        # suffix at every scheme would make a chain of (URL)/(URL) quadratic.
+        import regex
+        if match.end() > self.token_end:
+            self.token_end = regex.match(r"[^\s<>]*+", self._text, pos=match.end()).end()
+            self.last = regex.search(_LINK_LAST, self._text, pos=match.start(), endpos=self.token_end).end()
+
+    def count(self, start, opener, closer):
+        """Return unclosed outer wrapper depth when the innermost wrapper holds a label."""
+        pos, stack = self._states.get(opener, (0, []))
+        if pos > start:
+            pos, stack = 0, []
+        text = self._text
+        for index in range(pos, start):
+            char = text[index]
+            if char in "\r\n\u2028\u2029":
+                stack.clear()
+            elif char == opener:
+                if stack:
+                    stack[-1] = True
+                stack.append(False)
+            elif char == closer:
+                if stack:
+                    stack.pop()
+            elif stack and not char.isspace():
+                stack[-1] = True
+        self._states[opener] = (start, stack)
+        return len(stack) if stack and stack[-1] else 0
+
+
+def _get_link_wrapper_close(text, match, cap, end, scanner):
     """Find the closer for the opener outside the URL, even before adjacent prose."""
     import regex
+    url, token_end = match.start("link"), scanner.token_end
     opener = text[url - 1]
     closer = _LINK_WRAPPER_CLOSE.get(opener)
     if closer is None:
         return None
     opening, closing = re.escape(opener), re.escape(closer)
-    continuation = rf"{closing}*+[+/%&=#][^\s<>{opening}{closing}]++{closing}"
-    depth = 1
-    for bracket in regex.finditer(rf"{opening}|{closing}++", text, pos=url, endpos=cap):
-        if bracket[0] == opener:
-            depth += 1
+    # Scan past the cut once. A later unmatched closer after a path or query
+    # continuation supersedes the earlier one, even across nested values.
+    close = previous = continuation = None
+    depth = 0
+    for bracket in regex.finditer(rf"{opening}++|{closing}++", text, pos=url, endpos=token_end):
+        if close is None and bracket.start() >= cap:
+            return None
+        count = bracket.end() - bracket.start()
+        if text[bracket.start()] == opener:
+            if (close is not None and not depth and continuation == "/"
+                    and _LINK_SCHEME.match(text, bracket.end(), token_end)):
+                if not any(mark in text[close + 2:bracket.start()] for mark in "/?%&=#"):
+                    return close
+                continuation = None
+            depth += count
             continue
-        depth -= len(bracket[0])
-        if depth <= 0:
-            # A path or query continuation before a later closer keeps this run inside the link.
-            if not regex.match(continuation, text, pos=bracket.end(), endpos=token_end):
-                return bracket.end() + depth - 1
-            depth = 1
-    return None
+        depth -= count
+        if depth >= 0:
+            continue
+        previous, close = close, bracket.end() + depth
+        if bracket.end() == token_end or text[bracket.end()] not in "+/%&=#":
+            break
+        continuation = text[bracket.end()] if bracket.end() == close + 1 else None
+        depth = 0
+    else:
+        # A new parenthesized value without a final wrapper cannot justify
+        # cutting at the earlier closer, even if the value itself balances.
+        if close is None or text.find(opener, close, token_end) >= 0:
+            return None
+    # In "(digital (URL)/print)" the trailing parenthesis closes the enclosing label.
+    if (previous is not None and text[previous + 1] == "/"
+            and regex.fullmatch(r"[^/?%&=#]++", text, pos=previous + 2, endpos=close)):
+        if -depth <= scanner.count(match.start(), opener, closer):
+            return previous
+    # Never step over trailing punctuation stripped by _LINK_LAST (for example "(URL!)").
+    if close > end and any(char not in _LINK_CLOSERS for char in text[end:close]):
+        return None
+    # Prefer a trailing wrapper over an earlier closer in a query.
+    if close < end and (end <= cap or text.find(closer, end, token_end) >= 0):
+        return None
+    return close
 
 
-def _get_link_end(text, match, cap):
+def _get_link_end(text, match, cap, scanner):
     """Return the end of a link and its wrappers, without the punctuation that follows."""
     import regex
-    start, end = match.span()
+    start = match.start()
     url = match.start("link")
-    if not (text[start:url].endswith("<") and text.startswith(">", end)):
-        token_end = end
-        end = regex.search(_LINK_LAST, text, pos=start, endpos=end).end()
-        if end > cap and url > start:
-            wrapper_close = _get_link_wrapper_close(text, url, cap, token_end)
-            # Prefer a trailing wrapper over an earlier closer in a query.
-            if wrapper_close is not None and text.find(text[wrapper_close], end, token_end) < 0:
-                end = wrapper_close
-        if end > cap:
+    token_end = scanner.token_end
+    if text[start:url].endswith("<") and text.startswith(">", token_end):
+        end = token_end
+    else:
+        end = scanner.last
+        wrapper_close = None
+        if url > start and (end > cap or end < token_end):
+            wrapper_close = _get_link_wrapper_close(text, match, cap, end, scanner)
+        if wrapper_close is not None:
+            end = wrapper_close
+        elif end > cap:
             last = max(url, *(text.rfind(mark, url, end) for mark in "/%&=#"))
             ascii_end = regex.match(r"[!-~]*+", text, pos=last, endpos=end).end()
             separator = regex.search(r"[^\x00-\x7f](?<=[\p{Term}\p{Pe}\p{Pf}])",
@@ -249,6 +323,7 @@ def get_bounded_sample(text, max_chars, latest_boundary=False, *, sentence_limit
         return ""
     chosen = street = whole = pos = 0
     prose_ends = None
+    links = None
     joins = {}
     split = None  # The token that the limit falls in, when it has to stay whole.
     at_character_limit = cap == (sentence_limit or max_chars)
@@ -257,8 +332,13 @@ def get_bounded_sample(text, max_chars, latest_boundary=False, *, sentence_limit
         kind, start, end = match.lastgroup, match.start(), match.end()
         if start > cap or start == cap and kind not in ("gap", "turn", "pause"):
             break
+        token_end = end
         if kind == "link":
-            end = _get_link_end(text, match, cap)
+            if links is None:
+                links = _LinkScanner(text)
+            links.scan(match)
+            token_end = links.token_end
+            end = _get_link_end(text, match, cap, links)
         elif kind == "box" and end - start > max_chars:
             pos = start + 1  # It can never fit whole, so read it as prose.
             continue
@@ -268,7 +348,7 @@ def get_bounded_sample(text, max_chars, latest_boundary=False, *, sentence_limit
             break
         if kind in ("link", "title"):
             whole = end
-            at_limit = at_limit and match.end() <= cap
+            at_limit = at_limit and token_end <= cap
         elif kind == "street" and end <= cap:
             if latest_boundary:
                 chosen = end
