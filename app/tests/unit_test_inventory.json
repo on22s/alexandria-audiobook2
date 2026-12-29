@@ -14296,6 +14296,7 @@
     , "tests.test_issue_4446_4447_4469_quote_readings.QuoteReadingTests.test_a_reopened_turn_can_end_after_an_unlisted_elision"
     , "tests.test_issue_4446_4447_4469_quote_readings.QuoteReadingTests.test_an_elision_and_a_possessive_belong_to_separate_speeches"
     , "tests.test_issue_4446_4447_4469_quote_readings.QuoteReadingTests.test_an_inverted_tag_can_describe_the_named_speaker"
+    , "tests.test_issue_4446_4447_4469_quote_readings.QuoteReadingTests.test_repeated_elisions_do_not_rescan_every_possessive"
     , "tests.test_issue_4446_4447_4469_quote_readings.QuoteReadingTests.test_the_modified_name_does_not_turn_a_term_or_clause_into_a_speech"
   ]
   , "test_issue_628_whitespace_entries": [
@@ -20176,6 +20177,7 @@
   , "test_property_4446_4447_4469_quotes": [
     "tests.test_property_4446_4447_4469_quotes.EnglishQuoteTests.test_a_british_speech_reopens_after_a_possessive"
     , "tests.test_property_4446_4447_4469_quotes.EnglishQuoteTests.test_a_tag_keeps_the_speech_out_of_narration_in_both_formats"
+    , "tests.test_property_4446_4447_4469_quotes.EnglishQuoteTests.test_a_tag_with_an_adjunct_still_separates_the_speech"
     , "tests.test_property_4446_4447_4469_quotes.EnglishQuoteTests.test_an_american_speech_keeps_its_elision"
     , "tests.test_property_4446_4447_4469_quotes.EnglishQuoteTests.test_ordinary_narration_still_passes_in_both_formats"
   ]

@@ -1,6 +1,9 @@
 """The marks of two speeches cannot supply each other's apostrophes. All examples are synthetic."""
 import unittest
+from unittest.mock import patch
 
+import lara_single_turns as single_turns
+import pass_quality as pq
 from lara_auto_quote_rows import _get_auto_quote_reading
 from lara_auto_role_readings import _get_grounded_auto_quote_role
 from lara_single_quote_scan import _scan_single_quoted_speech_spans
@@ -21,6 +24,17 @@ class QuoteReadingTests(unittest.TestCase):
                     possessive = "boys'" if word.startswith("'") else "boys’"
                     text = f"{marks[0]}I went {word} home,{marks[1]} he said. {marks[0]}The {possessive} boat is gone.{marks[1]}"
                     self.assertFalse(read_quotes(text).get("auto_quote_unverified"))
+        for text in (
+                "“I went ‘cause home,” he said. “That boat is the boys’.”",
+                "“I went ‘cause home,” he said. “That boat is the boys’,” she added.",
+                "“I went ‘cause home,” he said. “I was runnin’.”",
+                "“I went ‘cause home,” he said. “Faith, an’ I’d go.”",
+                "“I went ‘cause home,” he said. “The boys’ Cabin is gone.”",
+                '"I \'ave one," she said. "Faith, an\' I\'d go."',
+                '"Dat \'uz her idea," she said. "Ask Mis\'\n\'Liza."',
+        ):
+            with self.subTest(text):
+                self.assertFalse(read_quotes(text).get("auto_quote_unverified"))
         text = "At dusk, “I went ‘cause home,” he said. “The boys’ boat is gone.”"
         self.assertFalse(read_quotes(text).get("auto_quote_unverified"))
         self.assertTrue(read_quotes(text, soft_marks=False).get("auto_quote_unverified"))
@@ -29,8 +43,14 @@ class QuoteReadingTests(unittest.TestCase):
     def test_a_genuine_crossing_stays_unverified(self):
         for text in ("“I called ‘Mara home,” he said. “The boys’ boat is gone.”",
                      "“I called ‘wait,” he said. “Come back’ before dark.”",
+                     "“I called ‘wait,” he said. “Come back’.”",
                      "He called ‘wait. “The boys’ boat is gone.”",
-                     "“I called ‘wait,” he said. The boys’ boat is gone."):
+                     "“I called ‘wait,” he said. The boys’ boat is gone.",
+                     "“Hi,” she said. “I called ‘wait,” he said. The boys’ boat is gone.",
+                     "“I heard ‘wait,” he said. “The boys’ she said.”",
+                     "“I heard ‘wait,” he said. “The boys’ Idris said.”",
+                     "“I called ‘wait,” he said. “The boys’ are coming.”",
+                     "«I went ‘cause home,» he said. «The boys’ boat is gone.»"):
             with self.subTest(text):
                 self.assertTrue(read_quotes(text).get("auto_quote_unverified"))
 
@@ -42,10 +62,23 @@ class QuoteReadingTests(unittest.TestCase):
                     turns = _get_single_turns([chunk], scanned={})
                     self.assertEqual(len(chunk) - 1, turns[1][2])
                     self.assertEqual(chunk.index(" boat") - 1, _get_single_turns([chunk])[1][2])
+        with_earlier = "‘Go,’ he said. ‘The boys’ boat sank.\n\n‘We took the girls’ hut and found ‘im now.’"
+        for chunk in (with_earlier, with_earlier.replace("‘", "'").replace("’", "'")):
+            with self.subTest(chunk):
+                self.assertEqual(len(chunk) - 1, _get_single_turns([chunk], scanned={})[1][2])
+                self.assertEqual(chunk.index(" hut") - 1, _get_single_turns([chunk])[1][2])
         for first in ("The boys’ boat sank.", "It was the sailors’, or the boys’ boat."):
             text = f"She cried, ‘{first}\n\n‘Take care.\n\n‘Look over ‘ere.’"
             with self.subTest(first):
                 self.assertEqual(len(text) - 1, _get_single_turns([text], scanned={})[0][2])
+
+    def test_repeated_elisions_do_not_rescan_every_possessive(self):
+        count = 32
+        text = ("‘Go,’ he said. ‘The boys’ boat sank.\n\n‘We passed "
+                + "the girls’ hut and " * count + "found " + "‘im and " * count + "Beth.’")
+        with patch.object(single_turns, "_is_apostrophe_before_word", wraps=single_turns._is_apostrophe_before_word) as check:
+            self.assertEqual(len(text) - 1, _get_single_turns([text], scanned={})[1][2])
+        self.assertLessEqual(check.call_count, 2 * count)
 
     def test_a_real_closer_or_tag_keeps_its_opener(self):
         for term in ("The word ‘boys’ is plural.", "They called the team ‘the boys’ twice."):
@@ -70,16 +103,39 @@ class QuoteReadingTests(unittest.TestCase):
 
     def test_an_inverted_tag_can_describe_the_named_speaker(self):
         for tag in ("said poor Mina.", "asked little Nell.", "replied old Ben quietly.",
-                    "whispered tired Anne Lee.", "cried young Émile."):
+                    "whispered tired Anne Lee.", "cried young Émile.",
+                    "said poor Mr. Tupman.", "said little Mrs. Cluppins.", "said poor Mr. K.",
+                    "said poor Mr. Harker quietly.", "said old Dr. J. Smith.", "said little Mrs. Brown."):
             with self.subTest(tag):
                 self.assertEqual("SPOKEN", _get_grounded_auto_quote_role("", "Look here!", " " + tag, False, True))
+        for tag in ("said poor Mina with a sigh.", "said poor Mina at last.", "said poor Mr. Harker with a faint smile."):
+            text = f"‘Look here!’ {tag}"
+            with self.subTest(adjunct=tag):
+                analysis = next(pq.iter_chunk_quote_analyses([text], auto_quote_roles=False))
+                self.assertEqual([(1, 11, "SPOKEN")], analysis.get("single_quote_roles"))
 
     def test_the_modified_name_does_not_turn_a_term_or_clause_into_a_speech(self):
-        for prefix, tail in (("", " said poor Mina was late."), ("", " said poor Mina's note."),
-                             ("", " said poor weather."), ("", " said old Sign."), ("", " said poor Times."),
-                             ("", " said that Mina."), ("", " said to Mina."), ("", " said old Plan B."),
+        for prefix, tail in (("", " said poor Mina was late."), ("", " said poor Mr. Harker was late."),
+                             ("", " said poor Dr. J. Smith was late."), ("", " said old Mrs. K. Harker was late."),
+                             ("", " said old St. Louis was flooded."), ("", " said old U.S. ships sank."),
+                             ("", " said poor J. Smith was late."), ("", " said old Co. bonds fell."),
+                             ("", " said poor Mina's note."), ("", " said poor weather."), ("", " said old Sign."),
+                             ("", " said poor Times."), ("", " said that Mina."), ("", " said to Mina."),
+                             ("", " said that Mr. Harker."), ("", " said to Mrs. Brown."), ("", " said poor Mr!"),
+                             ("", " said old Plan B."), ("", " said old Model T."), ("", " said old Grade A."),
+                             ("", " said old K."), ("", " said poor I."), ("", " said poor Mr."),
                              ("The sign said ", " in red.")):
             with self.subTest(prefix=prefix, tail=tail):
                 self.assertNotEqual("SPOKEN", _get_grounded_auto_quote_role(prefix, "Stop!", tail, False, True))
+        for text in ("The report 'Floods' said poor Mr. Harker was safe.",
+                     "The report 'Floods' said old Dr. Seward was safe.",
+                     "The report 'Floods' said poor Dr. J. Smith was late.",
+                     "The report 'Floods' said old St. Louis was flooded.",
+                     "The report 'Floods' said old U.S. ships sank.",
+                     "The report 'Floods' said poor J. Smith was late.",
+                     "The article 'Debt' said old Co. bonds fell."):
+            with self.subTest(report=text):
+                spans = next(pq.iter_chunk_quote_analyses([text], auto_quote_roles=True)).get("auto_quote_spans")
+                self.assertEqual("NARRATOR", spans[0][2])
         for options in ({"earlier_reading": True}, {"before_asked_her": True}):
             self.assertIsNone(_get_grounded_auto_quote_role("", "Look here!", " said poor Mina.", False, True, **options))

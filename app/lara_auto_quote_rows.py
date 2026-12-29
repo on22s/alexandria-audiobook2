@@ -39,6 +39,7 @@ from lara_single_quote_marks import (
     _is_apostrophe_before_word,
     _is_paragraph_continuation_opener,
     _is_reopen_after_attribution,
+    _is_reporting_tag_after,
     get_copy_apostrophes,
     get_range_reach,
     is_apostrophe_shaped,
@@ -229,9 +230,18 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
             doubles = [(a, b) for a, b in paired if text[a] in '“"']
             reach = get_range_reach(doubles)
             apostrophes = {a + 1 + at for a, b in doubles for at in get_copy_apostrophes(text[a + 1:b])}
+
+            def is_later_apostrophe(at):
+                stop = reach(at)
+                # Keep the clause test in "boys’ is a title". Before punctuation
+                # or a capital ("an’ I"), only a reporting tag rules the mark out.
+                if text[at + 1:min(at + 1 + _ATTRIBUTION_WINDOW, stop)].lstrip()[:1].islower():
+                    return _is_apostrophe_before_word(text, at, stop)
+                return is_apostrophe_shaped(text, at) and not _is_reporting_tag_after(text, at, stop)
+
             single_spans = [span for span in single_spans if not (
                 span[0] in apostrophes and reach(span[0]) < span[3] < reach(span[3])
-                and _is_apostrophe_before_word(text, span[3], reach(span[3])))]
+                and is_later_apostrophe(span[3]))]
         spans = _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after,
                                       abstention_sink=abstention_sink, default_sink=defaults,
                                       label_hints=label_hints, continuations=continuations,
