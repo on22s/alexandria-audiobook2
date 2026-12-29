@@ -6,7 +6,7 @@
         window.stopOthers = (id) => {
             if (isPlayingSequence) { return; } // Sequence player handles its own logic
             document.querySelectorAll('audio').forEach(audio => {
-                if (audio.dataset.id != id) {
+                if (audio.dataset.id !== String(id)) {
                     audio.pause();
                 }
             });

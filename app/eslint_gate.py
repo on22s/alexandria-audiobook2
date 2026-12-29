@@ -1,4 +1,4 @@
-"""Check the frontend scripts with ESLint's curly rule (CLAUDE.md Rule 18).
+"""Check the frontend scripts with ESLint: curly (CLAUDE.md Rule 18) and correctness rules.
 
 Covers app/static/js/*.js and inline scripts in app/static/index.html via
 the parse5 script processor, using the pinned packages in tools/eslint/

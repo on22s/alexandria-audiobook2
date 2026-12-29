@@ -217,7 +217,6 @@ def _require_readaloud_timing_current(receipt):
             raise HTTPException(status_code=409, detail=(
                 "Qwen model is unavailable; rebuild the EPUB to validate its timing."))
         from qwen_runtime import (get_qwen_provider_digest,
-                                  get_qwen_runtime_digest,
                                   get_qwen_runtime_identity)
         # Same-phase reuse (raw79/80): the capability call just
         # captured a fresh runtime identity and streamed exactly one
@@ -618,7 +617,6 @@ def _start_readaloud_epub(background_tasks, request):
     from qwen_align import get_aligner_language_name
     from qwen_runtime import (get_qwen_capability, get_qwen_device_policy,
                               get_qwen_provider_digest,
-                              get_qwen_runtime_digest,
                               get_qwen_runtime_identity)
     preference = _get_readaloud_timing_preference()
     merged = dict(preference)

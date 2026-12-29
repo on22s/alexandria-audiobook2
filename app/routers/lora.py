@@ -42,7 +42,6 @@ from dataset_metadata import get_dataset_metadata, require_dataset_wav
 from link_check import is_link_or_junction
 from adapter_naming_transaction import apply_adapter_deletion_locked, lock_adapter_naming
 from hf_utils import (
-    builtin_hf_name,
     download_builtin_adapter,
     fetch_builtin_manifest,
     get_builtin_manifest_entry,
@@ -50,7 +49,7 @@ from hf_utils import (
 )
 from lora_evidence import get_engine_lora_serving_identity, get_tts_model_settings
 from train_lora import DEFAULT_LEARNING_RATE
-from utils import atomic_json_write, get_unique_id, is_path_inside, secure_filename
+from utils import get_unique_id, is_path_inside, secure_filename
 from voicelab_language import resolve_dataset_language, validate_training_language_override
 from voice_manifest import get_adapter_identity_ids_locked, validate_adapter_registration_id_locked
 

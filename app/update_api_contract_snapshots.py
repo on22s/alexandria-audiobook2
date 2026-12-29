@@ -73,10 +73,10 @@ def compare_contracts(expected_openapi, expected_routes, actual_openapi, actual_
     actual_route_keys = [_route_key(route) for route in actual_routes]
     expected_route_set = set(expected_route_keys)
     actual_route_set = set(actual_route_keys)
-    for key in sorted(expected_route_set - actual_route_set):
-        differences.append(f"Route removed: {'/'.join(key[1])} {key[0]} ({key[2]})")
-    for key in sorted(actual_route_set - expected_route_set):
-        differences.append(f"Route added: {'/'.join(key[1])} {key[0]} ({key[2]})")
+    differences.extend(f"Route removed: {'/'.join(key[1])} {key[0]} ({key[2]})"
+                       for key in sorted(expected_route_set - actual_route_set))
+    differences.extend(f"Route added: {'/'.join(key[1])} {key[0]} ({key[2]})"
+                       for key in sorted(actual_route_set - expected_route_set))
     shared_route_keys = expected_route_set & actual_route_set
     expected_shared_routes = [key for key in expected_route_keys if key in shared_route_keys]
     actual_shared_routes = [key for key in actual_route_keys if key in shared_route_keys]
@@ -91,20 +91,18 @@ def compare_contracts(expected_openapi, expected_routes, actual_openapi, actual_
 
     expected_operations = _operations(expected_openapi)
     actual_operations = _operations(actual_openapi)
-    for method, path in sorted(expected_operations.keys() - actual_operations.keys()):
-        differences.append(f"Operation removed: {method} {path}")
-    for method, path in sorted(actual_operations.keys() - expected_operations.keys()):
-        differences.append(f"Operation added: {method} {path}")
+    differences.extend(f"Operation removed: {method} {path}"
+                       for method, path in sorted(expected_operations.keys() - actual_operations.keys()))
+    differences.extend(f"Operation added: {method} {path}"
+                       for method, path in sorted(actual_operations.keys() - expected_operations.keys()))
     for method, path in sorted(expected_operations.keys() & actual_operations.keys()):
         if expected_operations[(method, path)] != actual_operations[(method, path)]:
             differences.append(f"Operation changed: {method} {path}")
 
     expected_schemas = expected_openapi.get("components", {}).get("schemas", {})
     actual_schemas = actual_openapi.get("components", {}).get("schemas", {})
-    for name in sorted(expected_schemas.keys() - actual_schemas.keys()):
-        differences.append(f"Schema removed: {name}")
-    for name in sorted(actual_schemas.keys() - expected_schemas.keys()):
-        differences.append(f"Schema added: {name}")
+    differences.extend(f"Schema removed: {name}" for name in sorted(expected_schemas.keys() - actual_schemas.keys()))
+    differences.extend(f"Schema added: {name}" for name in sorted(actual_schemas.keys() - expected_schemas.keys()))
     constraint_keys = (
         "default", "enum", "exclusiveMaximum", "exclusiveMinimum", "maximum",
         "maxItems", "maxLength", "minimum", "minItems", "minLength", "pattern", "type",
@@ -114,16 +112,16 @@ def compare_contracts(expected_openapi, expected_routes, actual_openapi, actual_
         actual_schema = actual_schemas[name]
         expected_required = set(expected_schema.get("required", []))
         actual_required = set(actual_schema.get("required", []))
-        for field in sorted(expected_required - actual_required):
-            differences.append(f"Required field removed: {name}.{field}")
-        for field in sorted(actual_required - expected_required):
-            differences.append(f"Required field added: {name}.{field}")
+        differences.extend(f"Required field removed: {name}.{field}"
+                           for field in sorted(expected_required - actual_required))
+        differences.extend(f"Required field added: {name}.{field}"
+                           for field in sorted(actual_required - expected_required))
         expected_properties = expected_schema.get("properties", {})
         actual_properties = actual_schema.get("properties", {})
-        for field in sorted(expected_properties.keys() - actual_properties.keys()):
-            differences.append(f"Schema property removed: {name}.{field}")
-        for field in sorted(actual_properties.keys() - expected_properties.keys()):
-            differences.append(f"Schema property added: {name}.{field}")
+        differences.extend(f"Schema property removed: {name}.{field}"
+                           for field in sorted(expected_properties.keys() - actual_properties.keys()))
+        differences.extend(f"Schema property added: {name}.{field}"
+                           for field in sorted(actual_properties.keys() - expected_properties.keys()))
         for field in sorted(expected_properties.keys() & actual_properties.keys()):
             before = expected_properties[field]
             after = actual_properties[field]

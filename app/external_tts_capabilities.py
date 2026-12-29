@@ -247,8 +247,8 @@ def _analyze_metadata(url, metadata, include_fingerprint=True):
         if str(error) == 'External TTS metadata exceeds its byte limit':
             raise ValueError(LIMIT_ERROR) from error
         raise ValueError(MALFORMED_ERROR) from error
-    except (TypeError, RecursionError):
-        raise ValueError(MALFORMED_ERROR)
+    except (TypeError, RecursionError) as error:
+        raise ValueError(MALFORMED_ERROR) from error
     endpoints = _endpoints(metadata)
     operations = {}
     internals = {}

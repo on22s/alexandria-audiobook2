@@ -21,7 +21,7 @@ from export_file_io import EXPORT_RETIREMENT_DIRECTORY as DIRECTORY
 from utils import file_lock, open_or_create_file
 from audio_take_history import _version
 from export_staging_records import (decode_creation_receipt, decode_receipt,
-                                    decode_record, receipt_owner_identity)
+                                    receipt_owner_identity)
 
 LOCK = 'owner.lock'
 MAX_SLOTS = 128
@@ -445,15 +445,15 @@ class PosixRetirement:
         expected = tuple(reserved['stage_identity'])
         with stage_directory(path, expected) as authority:
             try:
-                marker = authority.read_marker_bytes(4096)
-            except FileNotFoundError:
+                authority.read_marker_bytes(4096)
+            except FileNotFoundError as error:
                 # A prior verified cleanup may have retired its marker before
                 # failing final removal. Only the owner file may remain then.
                 os.lseek(authority.fd, 0, os.SEEK_SET)
                 with os.scandir(authority.fd) as entries:
                     for entry in entries:
                         if entry.name != OWNER_LOCK + '.lock':
-                            raise StageDirectoryChanged('Unmarked retirement payload preserved')
+                            raise StageDirectoryChanged('Unmarked retirement payload preserved') from error
             else:
                 self.validate_stage_marker(authority, reserved)
             self._check_slot()

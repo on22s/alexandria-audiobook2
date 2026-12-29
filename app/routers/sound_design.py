@@ -1,6 +1,6 @@
 """Asset-library operations independent of active-book selection."""
 from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
-from typing import Annotated
+from typing import Annotated, Literal
 import asyncio
 from pathlib import Path as FilePath
 import subprocess
@@ -9,8 +9,9 @@ import threading
 from core import ScriptJSONRoute
 from fastapi import APIRouter, HTTPException, Path, Query, File, UploadFile, Request
 from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
-from core import DATA_DIR, AppError, get_app_error_with_status
+from core import DATA_DIR, AppError, get_app_error_with_status, run_claimed_task_worker
 from sound_design_assets import SoundDesignAssetStore, validate_sound_asset_display_name
 from sound_design_context import SoundDesignNoActiveBook
 from sound_design_audition import get_sound_asset_audition
@@ -21,9 +22,20 @@ from audio_generation_owner import AudioGenerationCancelled
 from audio_validation import GeneratedAudioError
 from project_scope_exports import ExportRecoveryPending
 from tts import ExportCancelled
-from json_metadata import get_metadata_json_bytes
+from json_metadata import get_metadata_json_bytes, get_unique_json_object
 from sound_design_edit import (MAX_CUE_REQUEST_BYTES, CueRequestError,
                                 run_sound_design_cue_operation, parse_sound_design_cue_request)
+from export_quality import ExportQualityOptions
+from audio_mastering import MasteringOptions
+from sound_design_render import save_sound_design_candidate
+from sound_design_candidate_audition import read_sound_candidate_audition
+from sound_design_approval import save_sound_candidate_approval
+from m4b_metadata import M4BDeliveryOptions
+from sound_design_delivery import (SoundDeliveryIntegrityRequired, save_approved_sound_delivery,
+                                   get_sound_source_review)
+from sound_design_candidates import list_sound_candidates, discard_sound_candidate
+from sound_design_rendition_ops import (MAX_RENDITION_REQUEST_BYTES, RenditionRequestError,
+    parse_sound_rendition_request, run_sound_rendition_operation)
 
 router = APIRouter(route_class=ScriptJSONRoute)
 AssetId = Annotated[str, Path(pattern=r'^[0-9a-f]{32}$')]
@@ -182,18 +194,6 @@ async def select_sound_design_cue(request:Request):
 
 # Full mixed candidates share the native audio task owner, but use CPU-only
 # admission. All file hashing, decoding and mixing happen in its worker thread.
-from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
-from core import run_claimed_task_worker
-from json_metadata import get_unique_json_object
-from export_quality import ExportQualityOptions
-from audio_mastering import MasteringOptions
-from sound_design_render import save_sound_design_candidate
-from sound_design_candidate_audition import read_sound_candidate_audition
-from sound_design_approval import save_sound_candidate_approval, MAX_APPROVAL_BYTES
-from m4b_metadata import M4BDeliveryOptions
-from sound_design_delivery import (SoundDeliveryIntegrityRequired, save_approved_sound_delivery,
-                                   get_sound_source_review)
 
 # Five native 20k-character metadata fields may use twelve JSON bytes per
 # Unicode scalar when a client emits escaped surrogate pairs. Receipt storage
@@ -319,9 +319,6 @@ async def approve_sound_candidate(request:Request,stage:CandidateStage):
     return await _dispatch_sound_candidate(request,approve)
 
 
-from sound_design_candidates import list_sound_candidates, discard_sound_candidate
-
-
 @router.get('/api/sound_design/candidates')
 async def get_sound_candidates(request:Request):
     return await _dispatch_sound_candidate(request,
@@ -391,8 +388,6 @@ def download_sound_delivery(format_name:Literal['mp3','wav','m4b'],
 
 # Score lineage metadata and owned media-use actions share the established
 # response bounds, cancellation watchers and CPU-only audio worker dispatcher.
-from sound_design_rendition_ops import (MAX_RENDITION_REQUEST_BYTES, RenditionRequestError,
-    parse_sound_rendition_request, run_sound_rendition_operation)
 
 
 def _rendition_response(operation, payload, selection, check_active):
