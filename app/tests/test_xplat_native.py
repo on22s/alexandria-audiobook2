@@ -129,6 +129,47 @@ class NativeWorkflowTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'git diff failed'):
                     native.select_suites('pull_request', event, repo)
 
+    def test_setup_outputs_follow_the_selected_suites(self):
+        self.assertEqual(('.github/workflows/xplat-native.yml', 'app/tests/__init__.py',
+                          'app/tests/xplat_native.py', 'app/tests/xplat_suites.json',
+                          'app/local_unit_shards.py', 'app/skip_registry.py'), native.SHARED)
+        # The Windows publication run is the one with registered skips.
+        self.assertIn('app/tests/windows_only_skip_baseline.txt', native.SUITES[SOURCE]['paths'])
+        for names, audio, node in [([REPORTS], 'false', 'true'), ([SOURCE], 'false', 'false'), ([TTS], 'true', 'false'),
+                                   ([QWEN, SOURCE], 'true', 'false'), ([SOUND, REPORTS], 'true', 'true')]:
+            with self.subTest(names=names), tempfile.TemporaryDirectory() as folder:
+                event, output = Path(folder, 'event'), Path(folder, 'out')
+                event.write_text('{}', encoding='utf-8')
+                with patch.dict(os.environ, GITHUB_EVENT_NAME='pull_request', GITHUB_EVENT_PATH=str(event),
+                                GITHUB_OUTPUT=str(output)), patch.object(sys, 'argv', ['xplat_native', 'select']), \
+                        patch.object(native, 'select_suites', return_value=names):
+                    native.main()
+                self.assertEqual(['suites=' + ' '.join(names), f'audio={audio}', f'node={node}'],
+                                 output.read_text(encoding='utf-8').splitlines())
+
+    def test_each_command_gets_only_what_is_left_of_its_suites_time(self):
+        ticks, timeouts = [1000.0, 1030.0, 1290.0], []
+
+        def capture(command, *, timeout, **kwargs):
+            timeouts.append(timeout)
+            return subprocess.CompletedProcess(command, 0, b'Ran 1 test in 0.1s\nOK\n')
+
+        with patch.object(native.time, 'monotonic', side_effect=lambda: ticks.pop(0) if len(ticks) > 1 else ticks[0]), \
+                patch.object(subprocess, 'run', side_effect=capture), contextlib.redirect_stdout(io.StringIO()):
+            native.run_suite(SOURCE, 'common')
+        # Five minutes for the suite: 30 s were gone before the first command and 290 s before the second.
+        self.assertEqual(5, native.SUITES[SOURCE]['timeout-minutes'])
+        self.assertEqual([270.0, 10.0][:len(timeouts)], timeouts)
+        self.assertEqual(len(native.get_steps(native.SUITES[SOURCE], os.name == 'nt')), len(timeouts))
+
+    def test_a_real_unittest_command_is_judged_from_what_it_prints(self):
+        suite = {'paths': [], 'timeout-minutes': 5,
+                 'steps': [{'name': 'Real run', 'run': 'python -m unittest tests.test_ci_ffmpeg_fallback'}]}
+        with patch.dict(native.SUITES, {'real': suite}), contextlib.redirect_stdout(io.StringIO()) as printed:
+            native.run_suite('real', 'common')
+        # unittest reports on the error stream; the verdict needs that stream too.
+        self.assertRegex(printed.getvalue(), r'(?m)^Ran [1-9]\d* tests? in ')
+
     def test_merge_groups_need_no_pr_and_emit_the_full_selection(self):
         with tempfile.TemporaryDirectory() as folder:
             event, output = Path(folder, 'event'), Path(folder, 'out')
@@ -190,6 +231,7 @@ class NativeWorkflowTests(unittest.TestCase):
             self.assertEqual(env['TEMP'], env['TMPDIR'])
             self.assertEqual(env['TMP'], env['TMPDIR'])
             self.assertTrue(Path(env['ALEXANDRIA_DATA_DIR']).is_dir())
+            self.assertNotIn('PYTHONPATH', env)
             if command[:3] == ['uv', 'pip', 'install']:
                 self.assertEqual('--python', command[3])
                 installs.append(command[4])
@@ -202,9 +244,12 @@ class NativeWorkflowTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, b'Ran 1 test in 0.1s\nOK\n')
 
         with patch.object(native, 'cache_common_directory', return_value='common'), \
+                patch.dict(os.environ, PYTHONPATH='inherited', PYTHONIOENCODING='latin-1'), \
                 patch.object(subprocess, 'run', side_effect=capture), contextlib.redirect_stdout(io.StringIO()):
             native.run_suites(list(native.SUITES), workers=3)
         self.assertEqual(5, len(seen))
+        # The separate jobs set no output encoding, except the Qwen job.
+        self.assertEqual([None] * 4 + ['utf-8'], sorted((env.get('PYTHONIOENCODING') for env in seen.values()), key=str))
         for key in ('TMPDIR', 'ALEXANDRIA_DATA_DIR', 'NUMBA_CACHE_DIR'):
             self.assertEqual(5, len({env[key] for env in seen.values()}))
         self.assertEqual(4, len(installs))
@@ -212,12 +257,94 @@ class NativeWorkflowTests(unittest.TestCase):
         self.assertNotIn(sys.executable, installs)
         self.assertEqual([native.ROOT / 'tools/typecheck', native.ROOT], reports)
 
+    def test_workers_keep_the_runners_temporary_alias_but_a_canonical_data_folder(self):
+        seen = []
+
+        def capture(command, *, env, **kwargs):
+            seen.append(env)
+            return subprocess.CompletedProcess(command, 0, b'Ran 1 test in 0.1s\nOK\n')
+
+        with tempfile.TemporaryDirectory() as folder:
+            real = Path(folder).resolve()
+            (real / 'other').mkdir()
+            (real / 'xp').mkdir()
+            # A second spelling of the same folder stands in for macOS /var and Windows short names.
+            alias = os.path.join(str(real), 'other', os.pardir, 'xp')
+            with patch.object(native, 'RUNNER_TEMP_DIR', os.path.dirname(alias)), \
+                    patch.object(tempfile, 'TemporaryDirectory', return_value=contextlib.nullcontext(alias)) as create, \
+                    patch.object(subprocess, 'run', side_effect=capture), contextlib.redirect_stdout(io.StringIO()):
+                native.run_suite(SOURCE, 'common')
+            self.assertEqual(os.path.dirname(alias), create.call_args.kwargs['dir'])
+            self.assertTrue(seen)
+            for env in seen:
+                self.assertEqual(os.path.join(alias, 'tmp'), env['TMPDIR'])
+                self.assertEqual((env['TMPDIR'],) * 2, (env['TEMP'], env['TMP']))
+                self.assertNotEqual(os.path.realpath(env['TMPDIR']), env['TMPDIR'])
+                self.assertEqual(str(real / 'xp' / 'tmp'), os.path.realpath(env['TMPDIR']))
+                self.assertEqual(str(real / 'xp' / 'data'), env['ALEXANDRIA_DATA_DIR'])
+
+    def test_only_a_registered_native_windows_skip_may_skip(self):
+        output = (
+            'test_directory_anchored_move_refuses_overwrite_and_path_traversal (tests.test_source_upload_publication.'
+            'SourceUploadPublicationTests.test_directory_anchored_move_refuses_overwrite_and_path_traversal) ... '
+            "skipped 'Directory descriptor moves are not available on Windows'\n"
+            'test_probe_propagates_resource_errors (tests.test_book_exchange_primitive.NativeExchangeTests.'
+            "test_probe_propagates_resource_errors)\nA line from a docstring ... skipped 'native name exchange'\n"
+            'test_other (tests.test_source_upload_stage.Case.test_other) ... ok\n\n'
+            '----------------------------------------------------------------------\n'
+            'Ran 73 tests in 0.871s\n\nOK (skipped=2)\n')
+        self.assertEqual([], native.get_unittest_problems(output, 'win32'))
+        self.assertEqual([], native.get_unittest_problems(output.replace('\n', '\r\n'), 'win32'))
+        # The dispatcher must use the host platform when it checks a successful command.
+        completed = subprocess.CompletedProcess([], 0, output.encode())
+        with patch.object(native, 'prepare_worker_environment', return_value={}), \
+                patch.object(subprocess, 'run', return_value=completed), contextlib.redirect_stdout(io.StringIO()):
+            with patch.object(sys, 'platform', 'win32'):
+                native.run_suite(SOURCE, 'common')
+            with patch.object(sys, 'platform', 'linux'), self.assertRaisesRegex(RuntimeError, 'native Windows'):
+                native.run_suite(SOURCE, 'common')
+        for platform in ('linux', 'darwin'):
+            self.assertIn('only a native Windows shard may skip', ' '.join(native.get_unittest_problems(output, platform)))
+        unregistered = output.replace('NativeExchangeTests', 'ExchangeMarshallingTests')
+        self.assertEqual(['unregistered skip: tests.test_book_exchange_primitive.ExchangeMarshallingTests.'
+                          'test_probe_propagates_resource_errors'], native.get_unittest_problems(unregistered, 'win32'))
+        for changed in (output.replace('skipped=2', 'skipped=3'), output + 'OK (skipped=2)\n',
+                        output.replace(' (skipped=2)', ''), output.replace('skipped=2', 'skipped=0'),
+                        output.replace('skipped=2', 'skipped=bad'), output + 'Ran 0 tests in 0s\nOK\n',
+                        output.replace('Ran 73 tests', 'Ran 0 tests'), output.replace('Ran 73 tests in', 'Ran')):
+            with self.subTest(changed=changed[-60:]):
+                self.assertTrue(native.get_unittest_problems(changed, 'win32'))
+        for platform in ('win32', 'linux', 'darwin'):
+            self.assertEqual([], native.get_unittest_problems('Ran 3 tests in 0.1s\n\nOK\n', platform))
+
+    def test_a_runtime_subtest_skip_needs_its_registered_reason(self):
+        method = 'test_unsafe_inputs_refuse_before_loudness_or_worker'
+        label = f'{method} (tests.test_audio_m4b_pcm.M4BPCMTests.{method})'
+        output = (f"{label} ... \n  {label} (fault='symlink') ... skipped 'Host cannot create symlink: denied'\n"
+                  'Ran 1 test in 0.1s\n\nOK (skipped=1)\n')
+        self.assertEqual([], native.get_unittest_problems(output, 'win32'))
+        self.assertTrue(native.get_unittest_problems(output, 'linux'))
+        second = f"  {label} (fault='other') ... skipped 'Host cannot create symlink: unavailable'\n"
+        both = output.replace('Ran 1', second + 'Ran 1').replace('skipped=1', 'skipped=2')
+        self.assertEqual([], native.get_unittest_problems(both, 'win32'))
+        for reason in ("'different failure'", 'unquoted'):
+            changed = both.replace("'Host cannot create symlink: denied'", reason)
+            self.assertTrue(native.get_unittest_problems(changed, 'win32'))
+
+    def test_a_command_that_stops_responding_still_shows_its_last_output(self):
+        stuck = subprocess.TimeoutExpired(['python'], 1, output=b'test_last_started ... ')
+        printed = io.StringIO()
+        with patch.object(subprocess, 'run', side_effect=stuck), contextlib.redirect_stdout(printed), \
+                self.assertRaises(subprocess.TimeoutExpired):
+            native.run_suite(SOURCE, 'common')
+        self.assertIn('test_last_started ... ', printed.getvalue())
+
     def test_empty_skipped_and_failed_suites_cannot_pass_or_cancel_siblings(self):
         with self.assertRaises(ValueError):
             native.run_suites([], workers=1)
         for output in (b'Ran 0 tests in 0s\nOK', b'Ran 2 tests in 0s\nOK (skipped=1)'):
             with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, output)), \
-                    contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, 'without skips'):
+                    contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, 'unittest run refused'):
                 native.run_suite(SOURCE, 'common')
         with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, b'failed')), \
                 contextlib.redirect_stdout(io.StringIO()), self.assertRaises(subprocess.CalledProcessError):

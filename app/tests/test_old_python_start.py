@@ -25,14 +25,16 @@ ROOT = old_python_start.ROOT
 class OldPythonStartTests(unittest.TestCase):
     @given(st.lists(st.sampled_from([
         'import os as path, sys', 'from lib import entry as other', 'from . import local',
+        'from __future__ import annotations',
         'def load():\n    import nested', 'if sys.version_info > (3, 10):\n    import later\nelse:\n    import older',
     ]), min_size=1, max_size=10))
+    @example(['from __future__ import annotations', 'from lib import entry as other'])
     @example(['import os as path, sys', 'if sys.version_info > (3, 10):\n    import later\nelse:\n    import older'])
     def test_imports_parse_once_across_both_views_and_notice_rewrites(self, lines):
         source = '\n'.join(lines)
         tree = ast.parse(source)
         nodes = [node for node in ast.walk(tree) if isinstance(node, ast.Import)
-                 or (isinstance(node, ast.ImportFrom) and not node.level)]
+                 or (isinstance(node, ast.ImportFrom) and not node.level and node.module != '__future__')]
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, 'imports.py')
             # Each example starts cold even when Hypothesis repeats an input.
@@ -53,6 +55,19 @@ class OldPythonStartTests(unittest.TestCase):
                 path.write_text(f'import new  # {Path(folder).name}', encoding='utf-8')
                 self.assertEqual(['new'], old_python_start.get_imports(path)[0][1])
                 self.assertEqual(2, parse.call_count)
+
+    def test_every_file_of_one_scan_stays_parsed_for_the_second_view(self):
+        with tempfile.TemporaryDirectory() as folder:
+            files = [Path(folder, f'part{index}.py') for index in range(3)]
+            for file in files:
+                file.write_text(f'import {file.stem}  # {Path(folder).name}', encoding='utf-8')
+            with patch.object(ast, 'parse', wraps=ast.parse) as parse:
+                for guarded in (True, False):
+                    self.assertEqual([[file.stem] for file in files],
+                                     [old_python_start.get_imports(file, guarded)[0][1] for file in files])
+            self.assertEqual(len(files), parse.call_count)
+        # The job scans every file of the app twice. The memo must hold them all.
+        self.assertLess(len(old_python_start.get_app_files()), old_python_start._get_imports.cache_info().maxsize)
 
     def test_same_size_rewrite_and_parse_failure_do_not_reuse_the_previous_imports(self):
         with tempfile.TemporaryDirectory() as folder:

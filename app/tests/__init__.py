@@ -27,8 +27,10 @@ import tempfile
 # the code under test reports or requires resolved paths. Give every test, and
 # every process a test starts, the resolved folder (#1681, #1682). Linux /tmp is
 # not a link, so this changes nothing there.
-_resolved = os.path.realpath(tempfile.gettempdir())
-if os.name != 'nt' and _resolved != tempfile.gettempdir():
+# The native suite dispatcher needs the original spelling to start fresh test processes.
+RUNNER_TEMP_DIR = tempfile.gettempdir()
+_resolved = os.path.realpath(RUNNER_TEMP_DIR)
+if os.name != 'nt' and _resolved != RUNNER_TEMP_DIR:
     os.environ['TMPDIR'] = _resolved
     tempfile.tempdir = _resolved
 

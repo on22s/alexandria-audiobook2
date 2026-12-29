@@ -1,5 +1,6 @@
 """Select native checks for a PR and run each suite in its own worker."""
 import argparse
+import ast
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -13,14 +14,19 @@ import tempfile
 import time
 
 from local_unit_shards import cache_common_directory, prepare_worker_environment
+from skip_registry import get_shard_verdict
+from tests import RUNNER_TEMP_DIR
 
 
 APP = Path(__file__).resolve().parents[1]
 ROOT = APP.parent
 SUITES = json.loads(Path(__file__).with_name('xplat_suites.json').read_text(encoding='utf-8'))
-SHARED = ('.github/workflows/xplat-native.yml', 'app/tests/xplat_native.py',
-          'app/tests/xplat_suites.json', 'app/local_unit_shards.py')
+SHARED = ('.github/workflows/xplat-native.yml', 'app/tests/__init__.py', 'app/tests/xplat_native.py',
+          'app/tests/xplat_suites.json', 'app/local_unit_shards.py', 'app/skip_registry.py')
 AUDIO = {'qwen-readalong', 'sound-assets', 'external-tts-lifetime'}
+# Verbose unittest appends subtest parameters to the id and may put a docstring on the next line.
+SKIPPED = re.compile(r'^ *\w+ \((tests\.[\w.]+)\)((?: \[.*?\])?(?: \(.*?\))?)'
+                     r'(?:\n[^\n]*)? \.\.\. skipped (.+)$', re.MULTILINE)
 
 
 def select_suites(event, payload, root=ROOT):
@@ -48,27 +54,56 @@ def get_steps(suite, windows):
     return [step for step in suite['steps'] if conditions[step.get('if')]]
 
 
+def get_unittest_problems(output, platform=None):
+    """Apply the shard rule to the verbose report of a successful unittest process."""
+    output = output.replace('\r\n', '\n')
+    ran = [int(count) for count in re.findall(r'^Ran (\d+) tests? in ', output, re.MULTILINE)]
+    # unittest prints repr(reason). Runtime registry entries check that message as well as the id.
+    try:
+        reasons = {name + subtest: ast.literal_eval(reason) for name, subtest, reason in SKIPPED.findall(output)}
+    except (SyntaxError, ValueError):
+        return ['unreadable unittest skip reason']
+    skips = 0
+    if reasons or 'skipped=' in output:
+        # A missing or ambiguous count must not turn recorded skips into a clean run.
+        counts = re.findall(r'skipped=([1-9]\d*)\b', output)
+        skips = int(counts[0]) if len(counts) == 1 else None
+    return get_shard_verdict(platform, tests_ran=ran[0] if len(ran) == 1 else 0, complete=True, exit_code=0, failures=0,
+                             errors=0, unexpected_successes=0, skips=skips,
+                             skip_ids=list(reasons), skip_reasons=reasons)['problems']
+
+
 def run_suite(name, common):
     suite = SUITES[name]
     deadline = time.monotonic() + 60 * suite['timeout-minutes']
-    with tempfile.TemporaryDirectory(prefix='xp-') as folder:
+    with tempfile.TemporaryDirectory(prefix='xp-', dir=RUNNER_TEMP_DIR) as folder:
         directory = Path(folder).resolve()
-        temporary = directory / 'tmp'
+        # Keep the runner's own temporary alias (macOS /var, Windows short names), as the separate jobs had.
+        temporary = Path(folder) / 'tmp'
         temporary.mkdir()
         env = prepare_worker_environment(APP, directory, common, temporary)
+        # The separate jobs set no PYTHONPATH, and only the Qwen job set an output encoding.
+        for variable in ('PYTHONPATH', 'PYTHONIOENCODING'):
+            env.pop(variable, None)
         if name == 'qwen-readalong':
             env.update(PYTHONUTF8='1', PYTHONIOENCODING='utf-8', PYTHONOPTIMIZE='0')
 
         def run(command, cwd=APP):
             print(f'[{name}] {shlex.join(command)}', flush=True)
-            result = subprocess.run(command, cwd=cwd, env=env, timeout=deadline - time.monotonic(),
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            try:
+                result = subprocess.run(command, cwd=cwd, env=env, timeout=deadline - time.monotonic(),
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            except subprocess.TimeoutExpired as error:
+                # Show what the command printed before it stopped responding.
+                print((error.output or b'').decode('utf-8', errors='replace'), flush=True)
+                raise
             output = result.stdout.decode('utf-8', errors='replace')
             print(output, flush=True)
             result.check_returncode()
             if 'unittest' in command:
-                if not re.search(r'^Ran [1-9]\d* tests? in ', output, re.MULTILINE) or 'skipped=' in output:
-                    raise RuntimeError(f'{name} must run tests without skips')
+                problems = get_unittest_problems(output)
+                if problems:
+                    raise RuntimeError(f"{name} unittest run refused: {'; '.join(problems)}")
 
         python = sys.executable
         if name in AUDIO:

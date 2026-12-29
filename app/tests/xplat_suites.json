@@ -240,6 +240,7 @@
       "app/tests/test_source_upload_publication.py",
       "app/tests/test_source_upload_stage.py",
       "app/tests/test_book_exchange_primitive.py",
+      "app/tests/windows_only_skip_baseline.txt",
       ".github/workflows/source-upload-publication.yml"
     ],
     "timeout-minutes": 5,
