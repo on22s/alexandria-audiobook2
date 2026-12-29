@@ -31639,6 +31639,10 @@
     , "tests.test_voice_roster_dropdowns_js.VoiceRosterDropdownTests.test_speaker_name_identifies_line_without_using_untrusted_speaker_text"
     , "tests.test_voice_roster_dropdowns_js.VoiceRosterDropdownTests.test_startup_waits_for_configuration_before_roster_ownership"
   ]
+  , "test_voice_save_preview": [
+    "tests.test_voice_save_preview.VoiceSavePreviewTests.test_failed_backup_or_publication_is_a_server_error"
+    , "tests.test_voice_save_preview.VoiceSavePreviewTests.test_full_disk_keeps_its_own_error_during_backup_and_publication"
+  ]
   , "test_voice_script_speakers": [
     "tests.test_voice_script_speakers.VoiceScriptSpeakerTests.test_listing_and_required_speaker_share_legacy_precedence"
     , "tests.test_voice_script_speakers.VoiceScriptSpeakerTests.test_recovery_accepts_legacy_speaker_and_preserves_contextual_error"

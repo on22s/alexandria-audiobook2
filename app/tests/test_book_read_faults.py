@@ -122,6 +122,13 @@ class BookReadFaultTests(unittest.TestCase):
                     self.assertEqual(422, client.post("/api/" + route, json={}).status_code)
                 bad = {"character": "A", "suggestion": {**suggestion, "adapter_id": "missing"}}
                 self.assertEqual(400, client.post("/api/suggest_voices/apply", json=bad).status_code)
+                for route in writes:
+                    error = OSError(errno.EIO, "Lock failed", str(root / books.JOURNAL))
+                    with self.subTest(admission_eio=route), patch.object(books, "book_operator_locked", side_effect=error):
+                        response = client.post("/api/" + route, json=writes[route])
+                        self._assert_fault(response, root, 409, detail, "safety.generation.book_recovery_detail")
+                        self.assertEqual({"detail": detail}, response.json()["message_values"])
+                self.assertEqual(before, {path: path.read_bytes() for path in before})
                 for route in ("voice_config/save", "voice_config/seed_unseeded", "suggest_voices/apply"):
                     response = client.post("/api/" + route, json=writes[route])
                     self.assertEqual(200, response.status_code, response.text)
