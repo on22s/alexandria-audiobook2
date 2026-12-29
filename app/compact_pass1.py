@@ -249,9 +249,10 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, 
     from generate_script import call_llm_for_entries
     from pass_quality import (analyze_outer_quote_regions, classify_lexical_quote_regions,
                               get_system_mask_views, get_system_quote_analysis)
+    from sylphiette_segment_step import get_question_params
     import three_pass_generate as TPG
 
-    quote_analysis = TPG.get_segment_analysis(chunk, params, quote_analysis)
+    params, quote_analysis = get_question_params(chunk, params, TPG.get_segment_analysis(chunk, params, quote_analysis))
     units, tags = get_compact_units(chunk, quote_analysis)
     if not units:
         return []
