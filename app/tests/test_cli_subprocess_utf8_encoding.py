@@ -288,6 +288,35 @@ class LegacyLocaleSubprocessTests(unittest.TestCase):
         with _answer_subprocess(gpu_stats.subprocess, "run", lambda _cmd, _opts: (rocm_stdout, nv_stderr, 0)):
             self.assertEqual(card, gpu_stats.run_rocm_smi_json(["--showuse"], timeout=10))
 
+    def test_lmstudio_keeps_nvidia_info_despite_invalid_stderr(self):
+        import lmstudio_settings
+        import sylvaril_gpu_probe
+
+        def answer(command, options):
+            return b"Synthetic, 16000, 15800\n", b"\x81 corrupt warning\n", 0
+
+        with patch.object(sylvaril_gpu_probe, "run_rocm_smi_json", return_value=None), \
+                _answer_subprocess(subprocess, "run", answer) as run:
+            self.assertEqual({"name": "Synthetic", "backend": "cuda",
+                              "used": 15800 * 1024**2, "total": 16000 * 1024**2},
+                             lmstudio_settings.get_local_gpu_info())
+        run.assert_called_once_with(
+            ["nvidia-smi", "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
+
+    def test_review_refuses_full_nvidia_gpu_despite_invalid_stderr(self):
+        import review_script
+
+        def answer(command, options):
+            return b"15800, 16000\n", b"\x81 corrupt warning\n", 0
+
+        with patch.object(review_script, "run_rocm_smi_json", return_value=None), \
+                _answer_subprocess(subprocess, "run", answer) as run:
+            self.assertFalse(review_script.wait_for_vram_headroom(fail_fast=True))
+        run.assert_called_once_with(
+            ["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
+
     def test_system_has_gpu_falls_back_after_non_ascii_nvidia_error(self):
         payload = SAMPLE_UTF8.encode("utf-8") + INVALID_UTF8
 
@@ -583,6 +612,26 @@ class SubprocessEncodingPropertyTests(unittest.TestCase):
             which.side_effect = lambda name: sys.executable if name == "rocm-smi" else None
             self.assertEqual((True, "AMD/ROCm") if present else (False, None), gpu_stats.system_has_gpu())
 
+    @given(noise=RAW_NOISE, used=st.integers(min_value=0, max_value=16000))
+    @example(noise=b"\x81 corrupt warning\n", used=15800)
+    def test_nvidia_stderr_cannot_change_vram_readings(self, noise, used):
+        import lmstudio_settings
+        import review_script
+        import sylvaril_gpu_probe
+
+        def fake_run(command, **options):
+            stdout = (f"Synthetic, 16000, {used}\n" if "=name," in command[1]
+                      else f"{used}, 16000\n").encode("ascii")
+            return subprocess.CompletedProcess(
+                command, 0, _decode_as_legacy_pipe(stdout, options), _decode_as_legacy_pipe(noise, options)
+            )
+
+        with patch.object(sylvaril_gpu_probe, "run_rocm_smi_json", return_value=None), \
+                patch.object(review_script, "run_rocm_smi_json", return_value=None), \
+                patch.object(subprocess, "run", side_effect=fake_run):
+            self.assertEqual((16000 * 1024**2, used * 1024**2), lmstudio_settings.get_local_vram_bytes())
+            self.assertEqual((used * 1024**2, 16000 * 1024**2), review_script.get_vram_usage())
+
     @given(noise=RAW_NOISE, label=UNICODE_TEXT, util=st.integers(min_value=0, max_value=100))
     @example(noise=INVALID_UTF8, label=SAMPLE_UTF8, util=37)
     def test_gpu_stats_non_take_identity_helpers_survive_arbitrary_bytes(self, noise, label, util):
@@ -672,7 +721,7 @@ class SubprocessEncodingPropertyTests(unittest.TestCase):
 
     def test_hypothesis_properties_use_shared_profile(self):
         found = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(5, len(found))
+        self.assertEqual(6, len(found))
         for name, configured in found.items():
             self.assertEqual(hypothesis_profile.ACTIVE_SETTINGS, configured, name)
 
