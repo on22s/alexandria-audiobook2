@@ -6,6 +6,7 @@ from functools import lru_cache
 import logging
 import os
 from pathlib import Path
+import stat
 import sys
 import time
 
@@ -570,7 +571,8 @@ def _read_scan_hash(path, version, token, *, adapter):
         return get_file_sha256(path)
     try:
         info = os.fstat(reader.fileno())
-        if (info.st_dev, info.st_ino) != version[:2]:
+        if (not stat.S_ISREG(info.st_mode)
+                or (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns) != version[:4]):
             raise ValueError('Voice changed during recovery')
         # Read the protected file itself, even if a parent link changes.
         digest = get_file_sha256(reader.fileno())
