@@ -17612,10 +17612,16 @@
     , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_delimiters_split_at_64_kib"
     , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_equals_count_skips_only_feeds_within_both_limits"
     , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_invalid_bytes_do_not_discard_a_wide_tag"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_odd_aligned_closer_does_not_end_a_utf16_declaration"
     , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_plain_attribute_limit_matches_elementtree"
     , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_property_uses_shared_profile"
     , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_scan_never_runs_a_codec_named_by_the_feed"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_slash_after_attribute_whitespace_ends_the_tag"
     , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_utf16_comment_terminator_after_a_lone_surrogate"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_utf16_declaration_cannot_move_a_wide_tag_to_a_single_byte_codec"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_utf16_declaration_limit_matches_elementtree"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_utf16_feed_that_expat_keeps_in_utf16_is_still_scanned_as_utf16"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_utf16_feed_without_a_declaration_is_not_decoded_to_look_for_one"
     , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_whitespace_around_equals"
   ]
   , "test_open_quote_recovery": [

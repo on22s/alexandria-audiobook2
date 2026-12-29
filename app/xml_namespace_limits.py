@@ -19,6 +19,10 @@ _SCAN_CHUNK_BYTES = 65_536
 _XML_WS_RE = re.compile(r'[ \t\r\n]+')
 _TAG_NAME_END_RE = re.compile(r'[ \t\r\n/><]')
 _ATTR_NAME_END_RE = re.compile(r'[ \t\r\n=/><"\']')
+_XML_DECL_RE = re.compile(r'<\?xml[ \t\r\n]')
+_XML_DECL_ENCODING_RE = re.compile(
+    r'''[ \t\r\n]encoding[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')''')
+_EXPAT_UTF16_NAMES = frozenset({'utf-16', 'utf-16le', 'utf-16be'})
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +47,35 @@ def _make_parse_error(exc: expat.ExpatError) -> ET.ParseError:
     error.code = exc.code
     error.position = (exc.lineno, exc.offset)
     return error
+
+
+def _find_single_byte_tail(data: bytes, encoding: str, offset: int) -> int | None:
+    """Return where Expat stops reading UTF-16, or None if it reads UTF-16 throughout.
+
+    Expat keeps UTF-16 only for its own UTF-16 names. For any other name in a
+    UTF-16 XML declaration it asks pyexpat for a single-byte table and reads
+    the bytes after the declaration with that table.
+    """
+    if not data.startswith('<?xml'.encode(encoding), offset):
+        return None
+    closer = '?>'.encode(encoding)
+    end = data.find(closer, offset)
+    while end >= 0 and (end - offset) % 2:
+        # These bytes belong to neighbouring characters, not to '?>'.
+        end = data.find(closer, end + 1)
+    if end < 0:
+        return None
+    # Expat accepts only ASCII here, so a declaration it accepts decodes exactly.
+    declaration = data[offset:end].decode(encoding, 'replace')
+    if _XML_DECL_RE.match(declaration) is None:
+        return None
+    match = _XML_DECL_ENCODING_RE.search(declaration)
+    if match is None:
+        return None
+    name = match.group(1) if match.group(1) is not None else match.group(2)
+    if name.lower() in _EXPAT_UTF16_NAMES:
+        return None
+    return end + len(closer)
 
 
 def _iter_xml_chunks(data: str | bytes, *, errors: str):
@@ -71,6 +104,11 @@ def _iter_xml_chunks(data: str | bytes, *, errors: str):
         encoding = 'utf-16-le'
     elif data.startswith(b'\xef\xbb\xbf'):
         offset = 3
+
+    if encoding.startswith('utf-16'):
+        tail = _find_single_byte_tail(data, encoding, offset)
+        if tail is not None:
+            encoding, offset = 'latin-1', tail
 
     # Expat takes another declared encoding only if its markup bytes are ASCII,
     # so Latin-1 finds the same tags. Never run a codec that the document names.

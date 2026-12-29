@@ -70,6 +70,57 @@ class OpdsAttributeScanTests(unittest.TestCase):
                 valid = f'<feed><!-- \ufffd--><![CDATA[ --><w{WIDE}/>]]></feed>'
                 self.assertEqual(URL, opds.parse_feed(valid.encode(encoding), URL).feed_url)
 
+    def test_utf16_declaration_cannot_move_a_wide_tag_to_a_single_byte_codec(self):
+        # Expat leaves UTF-16 after such a declaration and reads the rest as single bytes.
+        atom = '<feed xmlns="http://www.w3.org/2005/Atom">'
+        wide = f'{atom}<title>x</title><w{WIDE}/></feed>'.encode('ascii')
+        small = f'{atom}<!--{WIDE}--><title>x</title></feed>'.encode('ascii')
+        declarations = [f'<?xml version="1.0" encoding="{name}"?>'
+                        for name in ('latin1', 'cp1252', 'koi8-r', 'utf8', 'raw_unicode_escape')]
+        declarations += ["<?xml version='1.0'\tencoding = 'LATIN1' standalone='yes' ?>",
+                         f'<?xml version="1.0"{" " * 70_000}encoding="latin1"?>']
+        for encoding, bom in (('utf-16-le', b'\xff\xfe'), ('utf-16-be', b'\xfe\xff')):
+            for prefix in (bom, b''):
+                for declaration in declarations:
+                    with self.subTest(encoding=encoding, bom=prefix, declaration=declaration[:48]):
+                        head = prefix + declaration.encode(encoding)
+                        self.assert_refused_before_expat(head + wide)
+                        self.assertEqual('x', opds.parse_feed(head + small, URL).title)
+
+    def test_utf16_feed_that_expat_keeps_in_utf16_is_still_scanned_as_utf16(self):
+        body = f'<feed xmlns="http://www.w3.org/2005/Atom"><w{WIDE}/></feed>'
+        for opening in ('<?xml version="1.0" encoding="UTF-16"?>',
+                        '<?xml version="1.0" encoding="utf-16"?>',
+                        '<?xml version="1.0"?>',
+                        '<?xml-stylesheet href="a.xsl" encoding="latin1"?>',
+                        '<?xmlfoo encoding="latin1"?>',
+                        '\n'):
+            for encoding, bom in (('utf-16-le', b'\xff\xfe'), ('utf-16-be', b'\xfe\xff')):
+                for prefix in (bom, b''):
+                    with self.subTest(opening=opening, encoding=encoding, bom=prefix):
+                        self.assert_refused_before_expat(prefix + (opening + body).encode(encoding))
+
+    def test_odd_aligned_closer_does_not_end_a_utf16_declaration(self):
+        # Next to a zero byte, U+3F00 U+3E00 holds the bytes of '?>' at an odd offset.
+        declaration = '<?xml version="1.0" \u0100\u3f00\u3e00\u0100 encoding="latin1"?>'
+        body = f'<feed><w{WIDE}/></feed>'.encode('ascii')
+        for encoding, bom in (('utf-16-le', b'\xff\xfe'), ('utf-16-be', b'\xfe\xff')):
+            closer = '?>'.encode(encoding)
+            for prefix in (bom, b''):
+                with self.subTest(encoding=encoding, bom=prefix):
+                    head = prefix + declaration.encode(encoding)
+                    self.assertEqual(1, head.find(closer) % 2)
+                    self.assertEqual(len(head), limits._find_single_byte_tail(head + body, encoding, len(prefix)))
+                    self.assert_refused_before_expat(head + body)
+                    unclosed = head.removesuffix(closer) + body
+                    self.assertIsNone(limits._find_single_byte_tail(unclosed, encoding, len(prefix)))
+
+    def test_utf16_feed_without_a_declaration_is_not_decoded_to_look_for_one(self):
+        for encoding in ('utf-16-le', 'utf-16-be'):
+            with self.subTest(encoding=encoding), patch.object(limits, '_XML_DECL_RE', None):
+                feed = '<feed><?pi x?></feed>'.encode(encoding)
+                self.assertIsNone(limits._find_single_byte_tail(feed, encoding, 0))
+
     def test_delimiters_split_at_64_kib(self):
         for opener, closer in (('<!--', '-->'), ('<![CDATA[', ']]>'), ('<?pi ', '?>')):
             for split in range(1, len(opener)):
@@ -88,6 +139,12 @@ class OpdsAttributeScanTests(unittest.TestCase):
     def test_whitespace_around_equals(self):
         spaced = WIDE.replace('=', ' \t = \n ')
         self.assert_refused_before_expat(f'<feed{spaced}/>'.encode())
+
+    def test_slash_after_attribute_whitespace_ends_the_tag(self):
+        self.assert_refused_before_expat(f'<feed><w a="1" /><w{WIDE}/></feed>'.encode())
+        # '/ >' is malformed. Expat stops there and never reads the wide tag.
+        with self.assertRaisesRegex(opds.OpdsError, 'not well-formed'):
+            opds.parse_feed(f'<feed><w a="1" / ><w{WIDE}/></feed>'.encode(), URL)
 
     def test_equals_count_skips_only_feeds_within_both_limits(self):
         for data, count in ((b'<feed><!----><?pi x?></feed>', 0),
@@ -173,6 +230,32 @@ class OpdsAttributeScanTests(unittest.TestCase):
             )
             self.assertEqual(total_actual, usage.plain_attrs)
 
+    @given(
+        encoding=st.sampled_from(('utf-16-le', 'utf-16-be')),
+        bom=st.booleans(),
+        name=st.sampled_from(('latin1', 'cp1252', 'koi8-r', 'utf-16', 'UTF-16')),
+        quote=st.sampled_from('"\''),
+        space=st.text(' \t\r\n', min_size=1, max_size=4),
+        count=st.integers(0, 8),
+        limit=st.integers(0, 7),
+    )
+    @example(encoding='utf-16-le', bom=True, name='latin1', quote='"', space=' ', count=65, limit=64)
+    def test_utf16_declaration_limit_matches_elementtree(
+        self, encoding, bom, name, quote, space, count, limit,
+    ):
+        declaration = (f'<?xml{space}version="1.0"{space}encoding{space}={space}'
+                       f'{quote}{name}{quote}{space}?>')
+        body = '<feed' + ''.join(f' a{i}=""' for i in range(count)) + '/>'
+        raw = (('\ufeff' if bom else '') + declaration).encode(encoding)
+        raw += body.encode(encoding if name.lower() == 'utf-16' else 'ascii')
+        self.assertEqual(count, len(ET.fromstring(raw).attrib))
+        if count > limit:
+            with patch.object(expat, 'ParserCreate', side_effect=AssertionError('ran expat')):
+                with self.assertRaisesRegex(ValueError, 'plain attribute'):
+                    limits.check_xml_names(raw, max_plain_attrs_per_tag=limit)
+        else:
+            self.assertEqual(count, limits.check_xml_names(raw, max_plain_attrs_per_tag=limit).plain_attrs)
+
     def test_property_uses_shared_profile(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual([hypothesis_profile.ACTIVE_SETTINGS], list(configured.values()))
+        self.assertEqual([hypothesis_profile.ACTIVE_SETTINGS] * 2, list(configured.values()))
