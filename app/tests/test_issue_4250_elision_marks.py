@@ -7,12 +7,15 @@ import contextlib
 import io
 import re
 import unittest
+from unittest import mock
 
 import pass_quality as pq
 import three_pass_generate as worker
 from generate_script import LLMGenParams
+from roxy_quote_region_match import _iter_term_paragraphs, _quote_region_findings
 from roxy_single_quote_spans import _get_marks_without_elisions, _get_single_turns, get_copy_apostrophes
 from tests.refactor_patch_helpers import patch_family
+from tests.test_issue_2928_comma_quotes import get_client
 from tests.test_property_british_replies import SWALLOW, TOLD, get_continued, get_rows, run_step1, straighten
 from tests.three_pass_family import THREE_PASS_FAMILY
 
@@ -164,6 +167,169 @@ class NarratorRowInAnUncertainChunkTests(unittest.TestCase):
         repaired, changes, codes = self.get_repaired(self.CHUNK, self.ROWS, unquoted_must_be_narrator=False)
         self.assertEqual([*self.ROWS[:3], ("NARRATOR", "The"), ("SPOKEN", "Swallow"), ("NARRATOR", "was an old boat.")], repaired)
         self.assertEqual((["split_mixed_quote_regions"], []), (changes, codes))
+
+
+class TermParagraphInAnUncertainChunkTests(unittest.TestCase):
+    """The gate takes a narrator row whole in a paragraph whose quotations are all terms, and in no other one."""
+
+    UNSURE = "“I went ‘cause home,” he said. “The boys’ boat is gone.”"  # Auto cannot verify a chunk with this paragraph.
+    TERM = "The “Swallow” was an old boat."
+    CARRIED = "“I went home. It was late. It was cold."
+
+    def get_analysis(self, chunk, before=(), **options):
+        analysis = list(pq.iter_chunk_quote_analyses([*before, chunk], **{"auto_quote_roles": True, **options}))[-1]
+        self.assertFalse(analysis.get("auto_quote_spans"))
+        return analysis
+
+    def is_refused(self, chunk, row, role="NARRATOR", **options):
+        analysis = self.get_analysis(chunk, **options)
+        self.assertTrue(analysis.get("auto_quote_unverified"))
+        source = analysis["marks"].copy if analysis.get("marks") else chunk
+        return bool(_quote_region_findings(source, [{"type": role, "text": row}], analysis)[0])
+
+    def run_step1(self, chunk, rows, **options):
+        """-> (the saved rows, the number of requests, the labels) with a model that always answers with `rows`"""
+        client, labels = get_client([{"type": role, "text": text} for role, text in rows]), []
+        with contextlib.redirect_stdout(io.StringIO()):
+            saved = worker.segment_chunk_adaptively(
+                client, "stub", chunk, LLMGenParams(segmentation="auto"), quote_analysis=self.get_analysis(chunk, **options),
+                resolution_sink=labels)
+        return [(row["type"], row["text"]) for row in saved], client.chat.completions.create.call_count, labels
+
+    def test_a_whole_run_saves_the_row_on_the_first_request_and_no_speech_in_a_narrator_row(self):
+        unsure = NarratorRowInAnUncertainChunkTests.ROWS[:3]
+        rows = [*unsure, ("NARRATOR", self.TERM)]
+        self.assertEqual((rows, 1, ["clean"]), self.run_step1(f"{self.UNSURE}\n\n{self.TERM}", rows))
+        for paragraph in ("“Go home,” he said.", "The “Swallow” was “old.", "The “Swallow” was old. “Go home,” he said."):
+            with self.subTest(paragraph):
+                saved, _, labels = self.run_step1(f"{self.UNSURE}\n\n{paragraph}", [*unsure, ("NARRATOR", paragraph)])
+                self.assertEqual(([], ["fail"]), (saved, labels))
+
+    def test_a_whole_run_of_a_british_chunk(self):
+        rows = [("SPOKEN", "Yes,"), ("NARRATOR", "he said."), ("NARRATOR", "The word ‘stop’ was red."),
+                ("NARRATOR", "He sat."), ("SPOKEN", "Go home,"), ("NARRATOR", "he said.")]
+        chunk = "‘Yes,’ he said.\n\nThe word ‘stop’ was red.\n\nHe sat. “Go home, he said."
+        self.assertIn("The word “stop” was red.", self.get_analysis(chunk, style="‘’")["marks"].copy)
+        self.assertEqual((rows, 1, ["clean"]), self.run_step1(chunk, rows, style="‘’"))
+        merged = [*rows[:3], ("NARRATOR", "He sat. “Go home, he said.")]
+        self.assertEqual([], self.run_step1(chunk, merged, style="‘’")[0])
+
+    def test_a_term_paragraph_anywhere_in_the_chunk(self):
+        term, unsure = self.TERM, self.UNSURE
+        for end in ("\n\n", "\r\n\r\n", "\r\r", "\u2029", "\n \t\n", "\n\n\n\n", "\r\n\r\n\r\n\r\n"):
+            for name, parts in (("last", [unsure, term]), ("first", [term, unsure]), ("between", [unsure, term, unsure]),
+                                ("between spaces", ["", f"  {term}\t", unsure, " "]), ("twice", [term, unsure, term])):
+                with self.subTest(end=end, place=name):
+                    chunk = end.join(parts)
+                    self.assertFalse(self.is_refused(chunk, term))
+                    self.assertEqual([term] * sum(term in part for part in parts), [
+                        chunk[start:stop].strip() for start, stop in _iter_term_paragraphs(chunk, self.get_analysis(chunk))])
+
+    def test_the_words_of_a_term_paragraph(self):
+        for paragraph in ("The “Swallow”\r\nwas an old boat.", "The “Swallow” met the “Tern” at sea.", "The word “stop” was red.",
+                          "The sign said “No entry”.", "The \"Swallow\" was an old boat.", "The word “stop!” was red."):
+            with self.subTest(paragraph):
+                self.assertFalse(self.is_refused(f"{self.UNSURE}\n\n{paragraph}", paragraph))
+
+    def test_a_paragraph_with_speech_or_with_marks_that_do_not_pair_is_still_refused(self):
+        for name, paragraph in {
+                "speech and a tag": "“Go home,” he said.",
+                "speech alone": "“Go home.”",
+                "speech behind a verb": "He said “go home” and left.",
+                "speech that Auto would guess": "She heard “go home” and left.",
+                "a cry that Auto leaves undecided": "The “Go home!” was loud.",
+                "a remark that Auto leaves undecided": "The “Yes, Mara” was loud.",
+                "a term and a cry": "The “Swallow” met the “Go home!” at sea.",
+                "a term and speech": "The “Swallow” was old. “Go home,” he said.",
+                "a term and speech without a tag": "The “Swallow” was old. “Go home.”",
+                "a term and single-quoted speech": "The “Swallow” was old. ‘Go home,’ he said.",
+                "a term and an undecided speech in single quotes": "He took the “Swallow”. ‘Go home!’",
+                "a term and a single-quoted speech without a closer": "He took the “Swallow”. ‘Go home, he said.",
+                "a term and a single-quoted speech that ends at an apostrophe": "He took the “Swallow”. ‘Go home, the boys’ boat, he said.",
+                "a term and speech in guillemets": "The “Swallow” was old. «Go home,» he said.",
+                "a term in speech behind a dash": "—The “Swallow” is mine, he said.",
+                "a term and an opener": "The “Swallow” was “old.",
+                "a term and a closer": "The “Swallow” was old.”",
+                "a term and a mark that can open speech": "The “Swallow” was the boys' 'boat.",
+                "straight marks that do not pair": "Swallow\" \"and\" Mara went home\"."}.items():
+            for place in ("{0}\n\n{1}", "{1}\n\n{0}"):
+                with self.subTest(name, place=place):
+                    self.assertTrue(self.is_refused(place.format(self.UNSURE, paragraph), paragraph))
+
+    def test_a_term_in_a_speech_that_is_still_open_belongs_to_the_speaker(self):
+        term, unsure = self.TERM, self.UNSURE
+        closed = "It was cold,” he said."
+        for name, refused, before, parts in (
+                ("carried into the chunk", True, [self.CARRIED], [term, unsure]),
+                ("carried behind a German opener", True, ["„I went home. It was late."], ["He called it “old” then.", term]),
+                ("carried past a paragraph without marks", True, [self.CARRIED], ["It was dark.", term, unsure]),
+                ("carried and closed", False, [self.CARRIED], [closed, unsure, term]),
+                ("opened in the paragraph before", True, [], [unsure, "“I went home.", term]),
+                ("opened, reopened and closed", False, [], [unsure, "“I went home.", f"“{closed}", term])):
+            with self.subTest(name):
+                self.assertEqual(refused, self.is_refused("\n\n".join(parts), term, before=before))
+
+    def test_many_single_quoted_speeches_do_not_change_the_marks_of_the_book(self):
+        # The gate gets the chunk in American marks, so a `“` without its closer still opens a speech.
+        speeches = ["‘Go home,’ he said.", "‘Yes,’ said Mara. ‘No.’"] * 2
+        chunk = "\n\n".join([self.UNSURE, *speeches, "‘He took the “Swallow.’", self.TERM, "‘I went home."])
+        self.assertTrue(self.is_refused(chunk, self.TERM, style=""))
+
+    def test_a_paragraph_is_read_with_one_break_behind_it(self):
+        # The time to read a paragraph grows with the square of the blank lines that it ends with.
+        chunk = "\n" * 50 + f"  {self.UNSURE}" + "\r\n" * 50 + self.TERM + "\n" * 50
+        with mock.patch("roxy_quote_region_match.iter_chunk_quote_analyses", wraps=pq.iter_chunk_quote_analyses) as read:
+            self.assertEqual([chunk[chunk.index(self.TERM):]],
+                             [chunk[start:end] for start, end in _iter_term_paragraphs(chunk, self.get_analysis(chunk))])
+        self.assertEqual(["\n\n", f"  {self.UNSURE}\n\n", f"{self.TERM}\n\n"], read.call_args.args[0])
+
+    def test_only_a_narrator_row_inside_one_paragraph_is_taken(self):
+        chunk = f"{self.UNSURE}\n\n{self.TERM}\n\nThe “Tern” was new.\n\nShe sat."
+        for name, refused, role, row in (
+                ("the paragraph", False, "NARRATOR", self.TERM), ("a part of it", False, "NARRATOR", "The “Swallow” was"),
+                ("the paragraph as speech", True, "SPOKEN", self.TERM),
+                ("speech and the paragraph", True, "NARRATOR", f"The boys’ boat is gone.”\n\n{self.TERM}"),
+                ("two paragraphs", True, "NARRATOR", f"{self.TERM}\n\nThe “Tern” was new.")):
+            with self.subTest(name):
+                self.assertEqual(refused, self.is_refused(chunk, row, role))
+
+    def test_a_row_without_words_keeps_its_check(self):
+        for pause in ("“…”", "“?”", "“—”"):
+            for parts in ([self.UNSURE, pause, self.TERM], [self.TERM, pause, self.UNSURE], [self.UNSURE, pause]):
+                with self.subTest(pause=pause, parts=parts):
+                    self.assertTrue(self.is_refused("\n\n".join(parts), pause))
+
+    def test_a_pause_that_the_edge_of_the_chunk_cuts_keeps_the_check_beside_it(self):
+        # As in the live checks of #3305. A speech with words does not change the paragraph beside it.
+        for refused, first, last in ((True, "“…", "?”"), (True, "“. .", ". .”"), (True, "«…", "!»"), (False, "“I went", "home.”")):
+            for space in ("", " \n"):
+                for slot, chunks in enumerate(([f"{self.UNSURE}\n\n{self.TERM}\n\n{first}{space}", last],
+                                               [first, f"{space}{last}\n\n{self.TERM}\n\n{self.UNSURE}"])):
+                    with self.subTest(chunks=chunks):
+                        analysis = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=True))[slot]
+                        self.assertEqual((True, None), (analysis["auto_quote_unverified"], analysis.get("auto_quote_spans")))
+                        self.assertEqual(refused, bool(_quote_region_findings(
+                            chunks[slot], [{"type": "NARRATOR", "text": self.TERM}], analysis)[0]))
+        # The space behind this closer is no pause.
+        self.assertFalse(self.is_refused(f'{self.UNSURE}\n\nShe read "Tern" \n', 'She read "Tern"'))
+
+    def test_what_the_gate_knows_from_elsewhere_stays(self):
+        # The roles of this chunk are known, although a speech runs into it.
+        chunk = f"It was cold,” he said.\n\n{self.TERM}\n\n“Go home,” she said."
+        analysis = list(pq.iter_chunk_quote_analyses([self.CARRIED, chunk], auto_quote_roles=True))[-1]
+        self.assertEqual((True, 3), (analysis["auto_quote_unverified"], len(analysis["auto_quote_spans"])))
+        self.assertTrue(_quote_region_findings(chunk, [{"type": "NARRATOR", "text": self.TERM}], analysis)[0])
+        # The words behind a remark between dashes were the model's choice before.
+        chunk = f"«Go home, — he said. — It is late.»\n\n{self.UNSURE}\n\n{self.TERM}"
+        for row in ("It is late.", self.TERM):
+            with self.subTest(row):
+                self.assertFalse(self.is_refused(chunk, row))
+
+    def test_a_reading_without_the_policy_of_the_run_gives_no_exemption(self):
+        chunk = f"{self.UNSURE}\n\n{self.TERM}"
+        row = [{"type": "NARRATOR", "text": self.TERM}]
+        self.assertTrue(_quote_region_findings(chunk, row)[0])
+        self.assertTrue(_quote_region_findings(chunk, row, self.get_analysis(chunk, auto_quote_roles=False))[0])
 
 
 if __name__ == "__main__":

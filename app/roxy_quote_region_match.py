@@ -8,6 +8,7 @@ from typing import NamedTuple
 from lazy_regex import lazy_compile
 from cliff_review_source_order import normalize_text
 from silent_word_characters import remove_silent_word_characters
+from source_normalization import iter_source_paragraph_ranges
 from zenith_text_normalization import _APOSTROPHE_FOLD
 from bracket_roles import is_model_system_row
 from dialogue_spans import (
@@ -23,11 +24,13 @@ from dialogue_spans import (
 
 from roxy_quote_vocabulary import (
     QUOTE_MARKS,
+    _LEADING_PAUSE_HALF,
     _PAIR_OPENERS,
     _QUOTE_CHARS,
     _ROW_PLACEMENT_WORDS,
     _SENTENCE_END,
     _SINGLE_QUOTE_OPEN_CLOSE,
+    _TRAILING_PAUSE_HALF,
 )
 from roxy_single_quote_spans import (
     _get_outer_quote_intervals,
@@ -42,7 +45,7 @@ from roxy_single_quote_spans import (
     matches_auto_quote_roles,
 )
 from roxy_quote_regions import _iter_single_quote_regions, analyze_outer_quote_regions
-from roxy_system_quotes import _get_carried_paragraph_reading
+from roxy_system_quotes import _get_carried_paragraph_reading, iter_chunk_quote_analyses
 
 
 
@@ -916,6 +919,31 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
     return role_findings
 
 
+def _iter_term_paragraphs(source_text, analysis):
+    """-> the ranges of the paragraphs whose quotations are all words that the narrator may say (#4250).
+
+    Marks elsewhere in the chunk that Auto cannot verify say nothing about such a paragraph. The paragraphs are read in
+    order, as the chunks of a book are, because a term in a speech that is still open belongs to the speaker.
+    """
+    if _LEADING_PAUSE_HALF.match(source_text.strip()) or _TRAILING_PAUSE_HALF.search(source_text.strip()):
+        return  # Beside a pause that a chunk edge cuts, every row keeps its check (#3305, #3358).
+    ranges = list(iter_source_paragraph_ranges(source_text))
+    # Without the break behind it, a paragraph hides a single-quoted speech that has no closer.
+    readings = iter_chunk_quote_analyses(
+        [source_text[start:end].rstrip() + "\n\n" for start, end in ranges], style="",
+        initial_depth=analysis.get("initial_depth", 0), initial_outer_opener=analysis.get("initial_outer_opener"))
+    for (start, end), reading in zip(ranges, readings, strict=True):
+        spans = [(source_text[start + first:start + last], role) for first, last, role in reading.get("auto_quote_spans") or ()]
+        if spans and not reading.get("auto_quote_unverified") and all(_is_narrated_term(*span) for span in spans):
+            yield start, end
+
+
+def _is_narrated_term(quote, role):
+    """An undecided quotation can be speech if it is a sentence (`The “Go home!” was loud.`) or in single quotes."""
+    return quote[0] not in _SINGLE_QUOTE_OPEN_CLOSE and (
+        role == "NARRATOR" or role is None and "," not in quote and _SENTENCE_END.isdisjoint(quote))
+
+
 def _is_local_dash_paste_candidate(source_text):
     """True when a paste without saved analysis may hold #3067/#3069 dash or guillemet turns."""
     return (("—" in source_text or "–" in source_text)
@@ -1132,6 +1160,11 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
                                                          speech_starts=speech_starts, narrated_ranges=quote_ranges,
                                                          spoken_ranges=[span[:2] for span in reply_ranges])
                           if unverified_ranges or quote_ranges or reply_ranges else set())
+    if range_analysis and range_analysis.get("auto_quote_unverified") and not range_analysis.get("auto_quote_spans"):
+        terms = _get_unverified_entry_numbers(source_text, entries, (), speech_starts=speech_starts,
+                                              narrated_ranges=_iter_term_paragraphs(source_text, range_analysis))
+        # A row without words has no place in a paragraph.
+        unverified_numbers |= {number for number in terms if _ROW_PLACEMENT_WORDS.search(str(entries[number - 1].get("text")))}
     german_inches = {_number_mark_token(source_text, at)
                      for at in source_analysis.get("carried_german_inches", _classify_german_high_marks(source_text)[2])}
     content_ranges = [(start, end) for _, start, end, _ in adopted_spans]
