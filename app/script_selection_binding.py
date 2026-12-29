@@ -888,11 +888,12 @@ def _get_voice_remap(root, name, mapping, remap, expected_sha256):
     def get_bytes(follow=None, *, rebind=False):
         """Join the saved cards, or with `rebind` only pass the cards of the last join through `follow`."""
         nonlocal joined
-        if not mapping or not callable(remap):
-            return raw, 0
         before, moved = joined if rebind else (config, 0)
         cards = follow(before) if follow else before
-        updated, moved = (cards, moved) if rebind else remap(cards, mapping)
+        if rebind or not mapping or not callable(remap):
+            updated = cards
+        else:
+            updated, moved = remap(cards, mapping)
         if cards != before:
             moved = moved or 1  # a voice change went with its line, even if no card moved
         joined = updated, moved
@@ -1301,15 +1302,21 @@ def publish_controlled_script_edit(data_dir, old_script, new_script, *,
                 data_dir, alias_capture.name, limit=MAX_SELECTION_STATE_BYTES, include_bytes=True)
         moved = 0
         voice_committed = None
-        if capture_voice:
-            get_voice_bytes = _get_voice_remap(data_dir, voice.name, voice_mapping,
-                                               remap_voice_config, expected_voice_sha256)
+        get_voice_bytes = (_get_voice_remap(data_dir, voice.name, voice_mapping,
+                                            remap_voice_config, expected_voice_sha256)
+                           if capture_voice else None)
 
         def stage_review_voices(rows, follow=None, *, rebind=False):
             # Use the same proposed rows as the take checks, under the same
             # book and file locks. The proof must describe these exact bytes.
+            # When voice_config_path was omitted, still follow/rebind anchors in
+            # an existing active voice_config.json for bound chunk plans (#4435).
             from timeline_anchors import build_uid_index, full_uid_index_context
-            nonlocal voice_committed, moved
+            nonlocal get_voice_bytes, voice_committed, moved
+            if get_voice_bytes is None:
+                if follow is None:
+                    return None
+                get_voice_bytes = _get_voice_remap(data_dir, voice.name, None, None, None)
             with full_uid_index_context(build_uid_index(rows)):
                 voice_committed, moved = get_voice_bytes(follow, rebind=rebind)
             if moved:
@@ -1321,7 +1328,7 @@ def publish_controlled_script_edit(data_dir, old_script, new_script, *,
         result = _apply_active_publication_locked(
             data_dir, replacements, old_script if binding else None,
             speaker_mapping=voice_mapping, same_book=True,
-            stage_review_voices=stage_review_voices if capture_voice else None)
+            stage_review_voices=stage_review_voices)
         companions = {'aliases': _committed_identity(alias_capture or registry, alias_committed),
                       'voice': _committed_identity(voice if capture_voice else None, voice_committed)}
         raw_sha, entries_sha = _output_proof_values(new_script)
