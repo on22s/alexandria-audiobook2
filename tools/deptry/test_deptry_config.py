@@ -31,7 +31,7 @@ MODULES = {
     'undeclared_user.py': 'import aa2_synthetic_undeclared_package\n',
     # idna arrives only through requests: installed but undeclared.
     'transitive_user.py': 'import idna\n',
-    'ignored_user.py': 'import torch\nimport argostranslate\n',
+    'ignored_user.py': 'import torch\nimport argostranslate\nimport pyloudnorm\n',
     'first_party_user.py': (
         'import gpu_stats\n'
         'import epub_html5\n'
@@ -135,6 +135,7 @@ class DeptryConfigTests(unittest.TestCase):
                 self.assertNotIn(('aa2_synthetic_qwen_package', 'qwen_user.py'), reported)
                 self.assertNotIn(('torch', 'ignored_user.py'), reported)
                 self.assertNotIn(('argostranslate', 'ignored_user.py'), reported)
+                self.assertNotIn(('pyloudnorm', 'ignored_user.py'), reported)
                 self.assertNotIn(('gpu_stats', 'first_party_user.py'), reported)
                 self.assertNotIn(('epub_html5', 'first_party_user.py'), reported)
                 self.assertNotIn(('epub_html5_helper', 'first_party_user.py'), reported)
@@ -183,8 +184,9 @@ class DeptryConfigTests(unittest.TestCase):
         # dev requirements file declares; no such ignore has a reason today.
         self.assertEqual({'DEP001', 'DEP002', 'DEP003'}, set(ignored))
         platform = {'torch', 'torchaudio', 'triton', 'qwen_tts', 'qwen_asr', 'llama_cpp'}
-        self.assertEqual(platform, set(ignored['DEP003']))
-        self.assertEqual({'triton', 'qwen_tts', 'qwen_asr', 'llama_cpp', 'argostranslate', 'mlx', 'mlx_audio', 'booknlp'},
+        self.assertEqual(platform | {'pyloudnorm'}, set(ignored['DEP003']))
+        self.assertEqual({'triton', 'qwen_tts', 'qwen_asr', 'llama_cpp', 'argostranslate',
+                          'pyloudnorm', 'mlx', 'mlx_audio', 'booknlp'},
                          set(ignored['DEP001']))
         # The #3425 packages stay live.
         for package in ('safetensors', 'huggingface_hub', 'tokenizers', 'psutil'):

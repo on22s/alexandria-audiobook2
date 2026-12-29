@@ -97,6 +97,8 @@ DEP001 = [
     # Optional backends behind an ImportError guard, never in requirements.txt:
     # argostranslate (translated_edition.py reports "not available"),
     "argostranslate",
+    # app/chunk_outliers.py guards the pyloudnorm import and falls back to active RMS.
+    "pyloudnorm",
     # mlx and mlx_audio (Apple only, installed from root requirements-mlx.txt
     # by install.js on macOS; mlx_tts_worker.py runs only there),
     "mlx",
@@ -155,4 +157,6 @@ DEP003 = [
     # The HIP build comes from llama_cpp.js; the PyPI wheel is CPU-only
     # (requirements.txt says why it is not listed).
     "llama_cpp",
+    # Local pyloudnorm installs are optional and not declared in requirements.txt.
+    "pyloudnorm",
 ]
