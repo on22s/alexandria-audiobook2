@@ -873,9 +873,9 @@ def _get_observed_minor_unit(side, index):
     return None
 
 
-def _get_amount_sign(side, index, *, allow_spaced=False):
+def _get_amount_sign(side, index, *, allow_spaced=False, prefix_start=None):
     """Read a unary sign next to the amount or before its currency code."""
-    first = side.prefixes.get(index, (index, None))[0]
+    first = side.prefixes.get(index, (index, None))[0] if prefix_start is None else prefix_start
     for pos in ((index, first) if first != index else (index,)):
         prev_end = side.rows[pos - 1][2] if pos else 0
         stop = side.rows[pos][1]
@@ -897,37 +897,127 @@ def _get_amount_sign(side, index, *, allow_spaced=False):
     return ''
 
 
-def _get_unaligned_prefix(side, index, aligned_positions):
+def _get_kept_dollar_codes(authored, aligned):
+    """Keep only whole authored codes whose letters stayed together in the transcript."""
+    kept = {}
+    spans = [(first, amount, name) for amount, (first, name) in authored.prefixes.items()]
+    spans.extend(authored.suffixes.values())
+    for first, end, name in spans:
+        if not name or first not in aligned:
+            continue
+        stop = _get_boundary_before_cues(authored, end)
+        start = aligned[first]
+        if all(aligned.get(pos) == start + pos - first for pos in range(first, stop)):
+            kept[start, start + stop - first] = name
+    return kept
+
+
+def _get_transcript_dollar_code(heard, first, end, aligned_heard, kept_codes):
+    """A retained code or a new, known multi-letter code. An isolated A or a cup is prose."""
+    raw = heard.text[heard.rows[first][1]:heard.rows[end - 1][2]]
+    if end - first > 1 and not _DOTTED_DOLLAR_QUALIFIER.fullmatch(raw):
+        return None
+    name = kept_codes.get((first, end))
+    if not name:
+        if any(pos in aligned_heard or heard.notes[pos] for pos in range(first, end)):
+            return None
+        code = _get_spaced_dollar_code(raw)
+        if not code or len(code) < 2 or code not in _DOLLAR_PREFIX_NAMES:
+            return None
+        name = _DOLLAR_PREFIX_NAMES[code].casefold()
+    return _DOLLAR_CODES[name] + '$'
+
+
+def _get_transcript_prefix(heard, j, aligned_heard, kept_codes):
+    """The sign may precede a code or follow it, as in "-USD 50" or "USD -50"."""
+    end = _get_boundary_before_cues(heard, j)
+    if end:
+        gap = heard.text[heard.rows[end - 1][2]:heard.rows[j][1]]
+        for first in range(max(0, end - 3), end):
+            code = _get_transcript_dollar_code(heard, first, end, aligned_heard, kept_codes)
+            if code:
+                # An abbreviation can end in a dot. A period after plain USD ends the reading.
+                between = gap.removeprefix('.') if end - first > 1 else gap
+                if between.strip(_AMOUNT_SPACES) in ('', *_AMOUNT_SIGNS):
+                    return code, (first, end)
+    return None, None
+
+
+def _get_unaligned_prefix(side, index, aligned_positions, *, prefix_start=None):
     """Return the inserted or deleted word before this amount, skipping sound notes."""
-    first = side.prefixes.get(index, (index, None))[0]
+    first = side.prefixes.get(index, (index, None))[0] if prefix_start is None else prefix_start
     pos = _get_boundary_before_cues(side, first) - 1
     if pos < 0 or pos in aligned_positions:
         return ''
     _, start, stop = side.rows[pos]
+    # Before a currency prefix ("minus [pause]. US $500"), the insert handler owns the break.
+    if (first == index or first not in aligned_positions) and _has_reading_break(side.text, stop, side.rows[first][1]):
+        return ''
     return side.text[start:stop]
 
 
-def _is_bare_amount(heard, j, aligned_heard):
-    """True when no spoken currency denomination follows this heard amount or range."""
-    pos = j + 1
-    while pos < len(heard.rows):
-        word, tok_start, tok_end = heard.rows[pos]
-        if word in _DENOMINATIONS:
-            if pos not in aligned_heard:
-                return False
-            return _has_reading_break(heard.text, heard.rows[j][2], tok_start, skip_sound_notes=True)
-        if pos not in aligned_heard and _get_spaced_dollar_code(heard.text[tok_start:tok_end]):
-            return False
-        if (heard.notes[pos] or pos in heard.code_indices or _is_amount_start(heard.rows, pos)
-                or word in ('and', 'or', 'to') or (word,) in _SPOKEN_PREFIX_SIGNS
-                or word in _CURRENCY_MODIFIERS or word == 'american'
-                or (len(word) == 1 and word.isascii() and word.isalpha()
-                    and (heard.text.startswith('.', tok_end)
-                         or (tok_start > 0 and heard.text[tok_start - 1] == '.')))):
-            pos += 1
+def _get_inserted_denomination(heard, first, aligned_heard):
+    """Leave the whole unit to _get_currency_reading, including unfamiliar qualifiers."""
+    count = 0
+    for pos in range(first, len(heard.rows)):
+        if heard.notes[pos]:
             continue
-        return True
-    return True
+        if pos in aligned_heard:
+            break
+        if heard.rows[pos][0] in _DENOMINATIONS:
+            return heard.rows[pos][0]
+        count += 1
+        if count == 4:
+            break
+    return None
+
+
+def _get_following_unit(heard, j, aligned_heard, kept_codes):
+    """Return the currency code, a spoken unit, or None for a bare amount."""
+    for pos in range(j + 1, len(heard.rows)):
+        word, start, stop = heard.rows[pos]
+        if heard.notes[pos]:
+            continue
+        if pos not in aligned_heard:
+            denomination = _get_inserted_denomination(heard, pos, aligned_heard)
+            if denomination:
+                return denomination, None
+        if word in _DENOMINATIONS:
+            return (None if _has_reading_break(heard.text, heard.rows[j][1], start) else word), None
+        if pos in heard.code_indices or _is_amount_start(heard.rows, pos) or word in ('and', 'or', 'to'):
+            continue
+        for end in range(min(pos + 3, len(heard.rows)), pos, -1):
+            code = _get_transcript_dollar_code(heard, pos, end, aligned_heard, kept_codes)
+            if code:
+                # Include the first digit so decimal points and range dashes keep both neighbours.
+                if _has_reading_break(heard.text, heard.rows[j][1], start):
+                    return None, None
+                return code, (pos, end)
+        if ((word,) in _SPOKEN_PREFIX_SIGNS or word in _CURRENCY_MODIFIERS or word == 'american'
+                or (len(word) == 1 and word.isascii() and word.isalpha()
+                    and (heard.text.startswith('.', stop) or (start > 0 and heard.text[start - 1] == '.')))):
+            continue
+        break
+    return None, None
+
+
+def _get_amount_readings(authored, heard, aligned, aligned_heard):
+    """Bind codes once so the number and the inserted initials share the same evidence."""
+    readings, code_spans = {}, set()
+    kept = _get_kept_dollar_codes(authored, aligned)
+    for i, j in aligned.items():
+        if (i < 0 or authored.notes[i] or heard.notes[j] or not _is_amount_or_shorthand(authored.rows, i)
+                or not _get_currency_symbol(authored, i) or _get_currency_symbol(heard, j)
+                or j in heard.prefixes or _get_amount_prefix(heard, j)[-1:] in _CURRENCY_SIGNS):
+            continue
+        unit, span = _get_transcript_prefix(heard, j, aligned_heard, kept)
+        first = span[0] if span else None
+        if not unit:
+            unit, span = _get_following_unit(heard, j, aligned_heard, kept)
+        if span:
+            code_spans.add(span)
+        readings[j] = first, unit
+    return readings, code_spans
 
 
 def _is_thousands_group_candidate(authored, i, k, right_digits):
@@ -940,35 +1030,36 @@ def _is_thousands_group_candidate(authored, i, k, right_digits):
     return 1 <= len(left_word) <= 3 and bool(left_word.lstrip('0'))
 
 
-def _get_notation_change(authored, heard, i, j, aligned, aligned_heard, english):
+def _get_notation_change(authored, heard, i, j, aligned, aligned_heard, english, readings):
     """Check notation that word alignment leaves out. Keep the original token positions."""
     if (authored.notes[i] or heard.notes[j] or not _is_amount_or_shorthand(authored.rows, i)
             or not _is_amount_or_shorthand(heard.rows, j)):
         return None
     symbol, other = _get_currency_symbol(authored, i), _get_currency_symbol(heard, j)
     word, start, end = authored.rows[i]
-    if _is_currency_conflict(symbol, other):
-        return 'currency_symbol_mismatch', 1, symbol + word, other + heard.rows[j][0], False
+    heard_prefix_start, unit = readings.get(j, (None, None))
+    # Keep the actual currency in the evidence. USD and CAD cannot confirm each other.
+    currency = other or (unit if english and unit and unit.endswith('$') else None)
+    if _is_currency_conflict(symbol, currency):
+        return 'currency_symbol_mismatch', 1, symbol + word, currency + heard.rows[j][0], False
     is_decimal_token = word.isdecimal()
     if not is_decimal_token and _SHORTHAND_AMOUNT.fullmatch(word) is None:
         return None
 
     sign = _get_amount_sign(authored, i)
-    spoken_sign = _get_amount_sign(heard, j, allow_spaced=bool(sign))
-    prefix = _get_unaligned_prefix(heard, j, aligned_heard)
+    spoken_sign = _get_amount_sign(heard, j, allow_spaced=bool(sign), prefix_start=heard_prefix_start)
+    prefix = _get_unaligned_prefix(heard, j, aligned_heard, prefix_start=heard_prefix_start)
     inserted_signs = _SPOKEN_PREFIX_SIGNS.get((prefix.casefold(),), '')
     deleted = _get_unaligned_prefix(authored, i, aligned)
     deleted_signs = _SPOKEN_PREFIX_SIGNS.get((deleted.casefold(),), '')
     # The insert handler already reports "about US $500" for "-US$500".
     heard_has_prefixed_approx = j in heard.prefixes and '~' in inserted_signs
-    missing = bool(symbol and not other and j not in heard.prefixes
-                   and prefix.casefold() not in _DENOMINATIONS and not _get_spaced_dollar_code(prefix))
-    if missing and i:
+    bare = j in readings and not unit and prefix.casefold() not in _DENOMINATIONS
+    if bare and i:
         gap = authored.text[authored.rows[i - 1][2]:start].strip(_AMOUNT_SPACES + _CURRENCY_CHARS)
         # One sign can cover both ends of "$25–$50".
         if gap in ('-', '–') and _get_currency_symbol(authored, i - 1) == symbol:
-            missing = False
-    bare = missing and _is_bare_amount(heard, j, aligned_heard)
+            bare = False
     lost_sign = bool(sign and spoken_sign != sign and sign not in inserted_signs and not heard_has_prefixed_approx)
     added_sign = bool(not sign and spoken_sign and spoken_sign not in deleted_signs)
     sign_changed = lost_sign or added_sign
@@ -977,8 +1068,8 @@ def _get_notation_change(authored, heard, i, j, aligned, aligned_heard, english)
         while (aligned.get(i + size) == j + size and _is_amount_continuation(authored, i + size)
                and _is_amount_continuation(heard, j + size)):
             size += 1
-        # A spoken unit has its own evidence. Report just the sign when the unit is present.
-        shown_written_symbol = (symbol or '') if bare or not missing else ''
+        # A spoken unit or kept code has its own evidence. Report just the sign when present.
+        shown_written_symbol = (symbol or '') if bare or other else ''
         written = sign + shown_written_symbol + authored.text[start:authored.rows[i + size - 1][2]]
         spoken = spoken_sign + (other or '') + heard.text[heard.rows[j][1]:heard.rows[j + size - 1][2]]
         return 'number_notation_mismatch', size, written, spoken, not english and not lost_sign
@@ -1016,7 +1107,7 @@ def _get_notation_change(authored, heard, i, j, aligned, aligned_heard, english)
         else:
             break
     if size >= 2:
-        has_swap = False
+        swaps = set()
         unambiguous = False
         for k in range(size - 1):
             a_end = authored.rows[i + k][2]
@@ -1024,10 +1115,12 @@ def _get_notation_change(authored, heard, i, j, aligned, aligned_heard, english)
             a_sep = authored.text[a_end:authored.rows[i + k + 1][1]].strip()
             h_sep = heard.text[h_end:heard.rows[j + k + 1][1]].strip()
             if {a_sep, h_sep} == {'.', ','} and (a_end in authored.decimal_points or h_end in heard.decimal_points):
-                has_swap = True
+                swaps.add((a_sep, h_sep))
                 if not _is_thousands_group_candidate(authored, i, k, authored.rows[i + k + 1][0]):
                     unambiguous = True
-        if has_swap:
+        if swaps:
+            if len(swaps) > 1:
+                unambiguous = True
             return ('number_notation_mismatch', size, authored.text[start:authored.rows[i + size - 1][2]],
                     heard.text[heard.rows[j][1]:heard.rows[j + size - 1][2]], not unambiguous)
     return None
@@ -2156,13 +2249,15 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
     aligned = {i: j for kind, i, _, j, *_ in steps if kind == 'equal'}
     aligned[-1] = -1
     aligned_heard = frozenset(aligned.values())
+    readings, code_spans = _get_amount_readings(authored, heard, aligned, aligned_heard)
     covered = 0
     for kind, left, right, start, end, silent_cue, numbers in steps:
         if kind == 'equal':
             matched += right - left
             if wanted_text == observed_text or left < covered:
                 continue
-            change = _get_notation_change(authored, heard, left, start, aligned, aligned_heard, english)
+            change = _get_notation_change(
+                authored, heard, left, start, aligned, aligned_heard, english, readings)
             if change:
                 ensure_block_capacity()
                 defect, size, written_amount, heard_amount, uncertain = change
@@ -2231,7 +2326,10 @@ def get_speech_comparison(expected, transcript, *, ambiguous_expected_tokens=(),
                             reading, unit_mismatch = leading, leading_mismatch
                 if reading is None and _is_spoken_amount_sign_prefix(spoken, authored, left, heard, spoken_indices):
                     reading = 'numeric_normalization'
-            reading = _get_dollar_code_reading(heard, start, end) or reading
+            if (start, end) in code_spans:
+                reading = 'numeric_normalization'
+            else:
+                reading = _get_dollar_code_reading(heard, start, end) or reading
             if (left < len(wanted) and end < len(observed)
                     and spoken in (['hashtag'], ['hash', 'tag'], ['hash'])):
                 offset = wanted_rows[left][1]

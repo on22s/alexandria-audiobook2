@@ -304,6 +304,17 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
         clause = 'He paused - $5 was missing from the old wooden safe.'
         self.assertEqual('no_content_candidate',
                          self.run_case('He paused $5 was missing from the old wooden safe.', text=clause)['status'])
+        # Faithful United States dollars and kept ISO currency codes must not corroborate; disagreeing qualifiers stay at review.
+        us_spoken = self.run_case(line.format('5 million United States dollars'),
+                                  line.format('5 million United States dollars'),
+                                  text=line.format('US$5 million'))
+        self.assertEqual(('review', None), (us_spoken['status'], us_spoken.get('confirmation')))
+        self.assertEqual('no_content_candidate',
+                         self.run_case(line.format('50 USD'), line.format('50 USD'),
+                                       text=line.format('$50 USD'))['status'])
+        self.assertEqual('review',
+                         self.run_case(line.format('5 H. K dollars'), line.format('5 N. Z dollars'),
+                                       text=line.format('HK$5'))['status'])
 
     def test_a_changed_number_needs_the_same_value_from_both_recognizers(self):
         if not is_close_owned_cpu_asr_supported():
