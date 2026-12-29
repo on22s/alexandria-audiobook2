@@ -108,9 +108,9 @@ audio en sí (ver [Rango emocional](#rango-emocional)).
 
 ### Opción 3: Voice Lab (una biblioteca completa)
 
-La pestaña Voice Lab convierte audiolibros en voces LoRA con nombre en bloque: el Preparer alinea un
-audiolibro con su texto, y luego siguen la deduplicación, el entrenamiento por lotes, el perfilado y el nombrado. Ver
-la sección [Interfaz web](../../README_ES.md#interfaz-web) del README.
+En el [Laboratorio de voz](../guides/WEB_INTERFACE.md#advanced-tools) puedes crear voces LoRA a partir de varios audiolibros. Usa el [Preparador](../guides/PREPARER_GUIDE_ES.md) para alinear las grabaciones con el texto. Luego elimina los duplicados, entrena las voces por lotes, crea sus perfiles y ponles nombre.
+
+Consulta las guías de [procesamiento por lotes](../guides/BATCH_PROCESSOR_GUIDE_ES.md) y [entrenamiento LoRA](../guides/lora_ES.md).
 
 ### Cómo es un conjunto de datos en disco
 
@@ -255,7 +255,8 @@ porque la voz nunca aprende a pasar de una frase a la siguiente. Incluye un rang
 ## Otros idiomas
 
 Un adaptador entrenado con un idioma lleva el acento de ese idioma. Un adaptador entrenado en inglés
-lee texto alemán con pronunciación inglesa: a veces aceptable, a menudo no.
+lee texto alemán con pronunciación inglesa: a veces aceptable, a menudo no. Escucha una
+muestra para decidir si el acento encaja.
 
 **Entrena un adaptador separado por idioma para cada hablante**, y ajusta el **Idioma** de la pestaña **Entrenamiento**
 al idioma del conjunto de datos (inglés, chino, coreano, japonés, francés, alemán,

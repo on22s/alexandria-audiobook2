@@ -4,6 +4,8 @@
 
 話者判定の結果をまとめた索引です。生の JSON の成果物が正本で、このページはテストセットを混同せずに実行を比較するための地図です。すべての成果物は [RESULTS_INDEX.md](../../RESULTS_INDEX.md) に一覧があります。
 
+英語版には[プロンプトの比較](Results.md#prompt-comparisons)、[音声品質](Results.md#speech-quality)、[処理時間](Results.md#run-times)の測定結果もあります。
+
 ## これらの表の読み方
 
 - **精度**は、未回答や不正な行を誤りとして数えます。

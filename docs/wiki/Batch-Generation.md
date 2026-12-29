@@ -12,9 +12,9 @@ If you are generating scripts for several books at once in the **Script** tab's 
 | **External Server** (`external`) | one call per line, sent in parallel across the server or server pool |
 | **Apple MLX (experimental, Apple Silicon)** (`mlx`) | local Apple Silicon MLX backend (`mlx_env`); supports custom, cloned, designed, and LoRA voices (ensembles need Local) |
 
-Batched rendering is the fast path: about 3–6× real time on a mid-range card. It uses one
-seed per native model call. With **Batch Seed** blank or `-1`, each call honors the effective
-saved/version-selected voice seed; a negative voice seed leaves that call unseeded. A
+Batched rendering is the fast path. On an RX 9070 XT, [our test](#tuning) ran at 2.2× real
+time with 4 lines per batch and 3.9× with 16. Each native model call uses one seed. With
+**Batch Seed** blank or `-1`, each call honors the effective saved/version-selected voice seed; a negative voice seed leaves that call unseeded. A
 nonnegative **Batch Seed** overrides all saved voice seeds and reseeds each existing
 sub-batch, as before. The per-line path also uses saved voice seeds and works with every
 voice type, but is slower.
@@ -29,22 +29,19 @@ as rendering each line individually, or audible voice identity across a book.
 
 ## The order voice types are rendered
 
-1. **Custom voices** — batched natively (fastest).
-2. **Clone voices** — batched per speaker.
-3. **LoRA voices** — batched per adapter.
-4. **Voice Design** — one line at a time, because each line may have a different description.
-
-The types with the most lines usually go first, so most of the book finishes early.
+The local engine batches custom voices, clones and LoRA voices.
+It generally starts with the largest groups. Voice Design runs one line
+at a time because each line can have a different description.
 
 ## How each type is batched
 
-- **Custom** — all Custom lines are collected, sorted by length, and split
-  into sub-batches. Each sub-batch is one call with a list of texts.
-- **Clone** — lines are grouped by **speaker**, since each speaker has its own reference audio.
-  The voice prompt is built once per speaker and cached.
-- **LoRA** — lines are grouped by **adapter**, since each adapter has its own weights. Each
-  line's instruction and character style travel with it.
-- **Voice Design** — rendered one by one after all batched types finish.
+- For custom voices, the app sorts lines by length and sends a list of texts
+  in each call.
+- For clones, the app groups lines by speaker and caches each speaker's
+  voice prompt.
+- For LoRA voices, the app groups lines by adapter. Each line keeps its
+  instruction and character style.
+- Voice Design runs after the batched groups.
 
 ## Sub-batching
 
@@ -73,23 +70,32 @@ Disabling length-ratio splitting still honors memory/manual item caps and seed b
 
 ## Tuning
 
-**Click Auto-Configure first.** It reads your GPU memory and sets the batch settings from
-`app/tts_vram_benchmark.py` on an RX 9070 XT (16 GB, ROCm, mixed-length 40–500 character chunks,
-codec not compiled, measured with `torch.cuda.max_memory_allocated()`). Loaded in `bfloat16`,
-the model takes about 4.2–4.3 GB (measured on an NVIDIA L4: 4.18 GB PyTorch allocated, 4.31 GB
-PyTorch reserved, and a 4,277 MiB increase in `nvidia-smi`), and 4-, 8-, and 16-line batches peak at about **7.3, 9.6, and
-11.8 GB** allocated. Shorter samples peak lower (the 48-line CustomVoice throughput run in
-`README.md` measured 5.9, 5.7, and 6.8 GB allocated at 4, 8, and 16 workers, and 4 lines on an
-NVIDIA L4 reached 5.08 GB), while PyTorch reserved memory and driver totals (`nvidia-smi` or
-`rocm-smi`) are higher.
+Click **Auto-Configure** first. It uses your GPU memory and measurements
+from [the VRAM benchmark](../../app/tts_vram_benchmark.py). With a mix of
+40 to 500 character lines and no codec compilation, an RX 9070 XT reached
+7.3, 9.6 and 11.8 GB of peak allocated memory at 4, 8 and 16 lines per batch.
+
+Loading a single `bfloat16` model takes about 4.2 to 4.3 GB. On an NVIDIA L4,
+PyTorch allocated 4.18 GB and reserved 4.31 GB. The increase in `nvidia-smi`
+was 4,277 MiB. Four lines reached 5.08 GB allocated. Driver totals and
+reserved memory can exceed `torch.cuda.max_memory_allocated()`.
+
+Shorter lines can use much less memory. This separate 48-line CustomVoice
+run used the production batch path on a 16 GB RX 9070 XT with ROCm,
+without codec compilation, on September 28, 2026.
+
+| Parallel Workers | 1 | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| Audio seconds per second of work | 1.20 | 1.56 | 2.24 | 2.78 | 3.93 |
+| Peak allocated memory | 4.6 GB | 5.1 GB | 5.9 GB | 5.7 GB | 6.8 GB |
 
 | setting | what it does |
 |---|---|
 | TTS Mode | `local` is needed for batched rendering |
-| Parallel Workers | the batch size for local rendering; Auto-Configure sets 1–4 depending on GPU memory. More is faster while it fits: on the RX 9070 XT 1 / 4 / 16 workers rendered at 1.2 / 2.2 / 3.9× real time (2026-09-28) |
+| Parallel Workers | Local batch size. Auto-Configure selects 1 to 4 according to GPU memory. |
 | Max Items/Batch | a cap on lines per batch |
-| Compile Codec | 3–4× faster decoding after a one-time 30–60 s warm-up |
-| Sub-batching | on — reduces padding waste |
+| Compile Codec | No effect with the installed TTS library. Leave it off. See [codec compilation](#codec-compilation). |
+| Sub-batching | Groups similar lengths to reduce padding. On by default. |
 
 Upstream Alexandria measured larger worker counts (20–60) on a 24 GB RX 7900 XTX. Those
 numbers were not re-measured in this fork; start from Auto-Configure and raise the value only
@@ -97,16 +103,19 @@ if memory allows.
 
 ### Upstream benchmarks (RX 7900 XTX, 24 GB, ROCm 6.3)
 
+**Compile Codec** has [no effect in this version](#codec-compilation). The upstream
+results with codec compilation don't apply here.
+
 | configuration | speed |
 |---|---|
 | one line at a time | about 1× real time |
 | batched, no codec compile | about 2× real time |
-| batched with codec compile | **3–6× real time** |
+| batched with codec compile | 3–6× real time |
 | LoRA, one line at a time | about 0.5× real time |
 | LoRA, batched | **about 5.5× real time** |
 
-A 273-line audiobook (about 54 minutes of audio) rendered in about 16 minutes with batching and
-codec compilation.
+Upstream rendered a 273-line audiobook (about 54 minutes of audio) in about 16 minutes
+with batching and codec compilation.
 
 ## GPU memory
 
@@ -121,15 +130,24 @@ codec compilation.
 
 ## Codec compilation
 
-With **Compile Codec** on, `torch.compile` optimises the codec decoder the first time it is
-used. That adds 30–60 seconds once, then decoding is 3–4× faster for the rest of the session.
-It does not recompile for each batch — only after the app restarts.
+**Compile Codec** currently has no effect. The installed TTS library decodes outside the
+compiled code, so render speed stays the same (measured, [#1113](https://github.com/on22s/alexandria-audiobook2/issues/1113)).
+Leave it off.
 
 ## AMD (ROCm) notes
 
-The app applies ROCm-specific fixes automatically; you do not need to configure anything:
+The app applies [ROCm optimizations](../../app/device_utils.py) automatically.
 
-- **MIOpen fast-find mode** — prevents workspace allocation failures.
-- **Triton AMD flash attention** — enables flash attention for the Whisper encoder.
-- **A `triton_key` compatibility shim** — fixes `torch.compile` on pytorch-triton-rocm.
-- **APUs** (660M/680M/780M class) run the TTS in fp32, because bf16 is broken there.
+- MIOpen fast-find mode helps prevent workspace allocation failures.
+- Triton AMD flash attention runs in the Whisper encoder.
+- A `triton_key` compatibility fix supports `torch.compile` on pytorch-triton-rocm.
+- Integrated AMD graphics such as the 660M, 680M and 780M use fp32 for
+  speech because bf16 fails on these chips.
+
+On Linux with an AMD card, keep the HIP build of `llama-cpp-python`.
+Installing the CPU wheel from PyPI over it removes GPU support.
+For language models, check the [inference measurements](../operations/INFERENCE_STACK_NOTES.md)
+before choosing a backend or reducing key and value cache precision.
+On the RX 9070 XT, llama.cpp took 0.1959 seconds per call with ROCm and
+0.2101 with Vulkan. The builds also differed. Reducing cache precision
+can free memory for speech on a 16 GB card.

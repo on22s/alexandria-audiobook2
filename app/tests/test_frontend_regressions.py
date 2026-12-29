@@ -316,10 +316,12 @@ class FrontendTests(unittest.TestCase):
         self.assertTrue(checked)
 
     def test_readme_api_examples_do_not_reference_removed_routes(self):
-        readme = (Path(__file__).resolve().parent.parent.parent / "README.md").read_text(encoding="utf-8")
-        for removed in ("/api/parse_voices", "/api/lora/generate_dataset",
-                        "/api/voice_design/delete/", "/api/status/script_generation"):
-            self.assertNotIn(removed, readme)
+        root = Path(__file__).resolve().parent.parent.parent
+        for name in ("README.md", "docs/wiki/API-Reference.md"):
+            text = (root / name).read_text(encoding="utf-8")
+            for removed in ("/api/parse_voices", "/api/lora/generate_dataset",
+                            "/api/voice_design/delete/", "/api/status/script_generation"):
+                self.assertNotIn(removed, text, name)
 
     def test_docker_image_includes_root_runtime_dependencies(self):
         root = Path(__file__).resolve().parent.parent.parent

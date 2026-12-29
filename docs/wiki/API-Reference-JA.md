@@ -12,7 +12,7 @@
 
 [日本語ホーム](Home-JA.md) · [English](API-Reference.md)
 
-UI の操作はすべて HTTP API からも実行できるため、スクリプトから自動化できます。このページでは普段よく使う操作を日本語でまとめ、Python / JavaScript での本全体のサンプルコードや細かい全仕様は[英語の API リファレンス](API-Reference.md)、自動生成された全 HTTP ルート一覧は[英語 README の Routes](../../README.md#routes)に掲載しています。起動中のアプリの `/docs` は対話式ドキュメント、`/openapi.json` は OpenAPI スキーマです。
+このページでは、よく使う操作を HTTP API で自動化する方法を紹介します。[全ルートの一覧](API-Reference.md#routes)は API の定義から自動生成しています。アプリの起動後は、`/docs` でリクエストを試し、`/openapi.json` で OpenAPI スキーマを確認できます。
 
 ## 基本
 
@@ -223,4 +223,4 @@ curl http://127.0.0.1:4200/api/export_audacity --output audacity_export.zip
 
 ## 完全な例と全ルート一覧
 
-Dataset Builder の詳細な curl 例、Python / JavaScript による本全体の自動処理コード、および生成音声検証の完全な仕様はすべて[英語の API リファレンス](API-Reference.md)にまとまっており、全 HTTP ルートの自動生成一覧は[英語 README の Routes](../../README.md#routes)で確認できます。
+[英語版の API リファレンス](API-Reference.md)には、データセット作成用の curl コマンド、1 冊分の処理を自動化する Python と JavaScript の例、生成音声を検証する手順があります。

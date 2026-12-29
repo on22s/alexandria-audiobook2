@@ -397,14 +397,19 @@ class ApiContractTests(unittest.TestCase):
                                  actual.read_bytes().replace(b'\r\n', b'\n'))
 
     def test_readme_api_reference_matches_contract(self):
-        readme = (Path(__file__).resolve().parent.parent.parent / "README.md").read_text(encoding="utf-8")
-        current = readme[readme.index(readme_api.START):readme.index(readme_api.END) + len(readme_api.END)]
+        root = Path(__file__).resolve().parent.parent.parent
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        self.assertIn("](docs/wiki/API-Reference.md#routes)", readme)
+        self.assertNotIn(readme_api.START, readme)
+        self.assertEqual(root / "docs/wiki/API-Reference.md", readme_api.REFERENCE)
+        guide = readme_api.REFERENCE.read_text(encoding="utf-8")
+        current = guide[guide.index(readme_api.START):guide.index(readme_api.END) + len(readme_api.END)]
         self.assertEqual(readme_api.build_reference().rstrip("\n"), current,
-                         "README API reference is stale; run app/update_readme_api_reference.py")
+                         "Wiki API reference is stale. Run app/update_readme_api_reference.py")
 
     def test_readme_api_reference_covers_every_router_with_decorators(self):
-        readme = (Path(__file__).resolve().parent.parent.parent / "README.md").read_text(encoding="utf-8")
-        section = readme[readme.index(readme_api.START):readme.index(readme_api.END)]
+        guide = readme_api.REFERENCE.read_text(encoding="utf-8")
+        section = guide[guide.index(readme_api.START):guide.index(readme_api.END)]
         methods = {"api_route", "delete", "get", "head", "options", "patch", "post", "put", "trace"}
         decorated = set()
         for path in (Path(__file__).resolve().parent.parent / "routers").glob("*.py"):

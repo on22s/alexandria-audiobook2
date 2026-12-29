@@ -6,6 +6,8 @@ Un índice compacto de los resultados de atribución de hablantes. Los artefacto
 verdad; esta página es un mapa para comparar ejecuciones sin mezclar conjuntos de prueba. Cada artefacto está
 listado en [RESULTS_INDEX.md](../../RESULTS_INDEX.md).
 
+Consulta también las [comparaciones de prompts](Results.md#prompt-comparisons), la [calidad de voz](Results.md#speech-quality) y los [tiempos de ejecución](Results.md#run-times) en inglés.
+
 ## Cómo leer estas tablas
 
 - **Precisión** cuenta las líneas sin responder o inválidas como incorrectas.
