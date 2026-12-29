@@ -3894,6 +3894,14 @@
     , "tests.test_cast_bulk_outcome_js.CastBulkOutcomeJsTests.test_bulk_match_and_apply_keep_the_reviewed_cast_and_books"
     , "tests.test_cast_bulk_outcome_js.CastBulkOutcomeJsTests.test_bulk_match_reviews_saved_books_without_current_book_context"
   ]
+  , "test_cast_bulk_skipped_books": [
+    "tests.test_cast_bulk_skipped_books.SkippedBookTests.test_a_request_without_tokens_works_as_before"
+    , "tests.test_cast_bulk_skipped_books.SkippedBookTests.test_a_review_of_every_book_shows_no_warning"
+    , "tests.test_cast_bulk_skipped_books.SkippedBookTests.test_the_page_applies_only_the_reviewed_book_and_still_names_the_other"
+    , "tests.test_cast_bulk_skipped_books.SkippedBookTests.test_the_page_shows_a_warning_as_text"
+    , "tests.test_cast_bulk_skipped_books.SkippedBookTests.test_the_server_refuses_a_book_that_the_match_skipped"
+    , "tests.test_cast_bulk_skipped_books.SkippedBookTests.test_the_server_refuses_a_book_with_other_characters_than_the_review_showed"
+  ]
   , "test_cast_chance_joins": [
     "tests.test_cast_chance_joins.ChanceJoinTests.test_a_bare_group_mention_in_a_later_reply_joins_nobody"
     , "tests.test_cast_chance_joins.ChanceJoinTests.test_a_description_at_the_start_of_a_sentence_joins_nobody"
@@ -10654,6 +10662,34 @@
   ]
   , "test_external_tts_worker_bounds": [
     "tests.test_external_tts_worker_bounds.ExternalWorkerBoundsTests.test_repeated_single_and_batch_timeouts_share_a_bounded_worker_pool"
+  ]
+  , "test_failed_persona_previews": [
+    "tests.test_failed_persona_previews.PersonaPartTests.test_a_failed_text_is_no_second_voice_of_a_person"
+    , "tests.test_failed_persona_previews.PersonaPartTests.test_the_page_asks_for_a_description_of_a_failed_character_first"
+    , "tests.test_failed_persona_previews.PersonaPartTests.test_the_parts_make_the_failed_voices_and_the_first_two_change_no_card"
+    , "tests.test_failed_persona_previews.PersonaPartTests.test_the_voices_of_two_ages_replace_the_failed_text"
+    , "tests.test_failed_persona_previews.RecordTests.test_a_damaged_record_hides_no_voice"
+    , "tests.test_failed_persona_previews.RecordTests.test_a_record_that_cannot_be_saved_does_not_stop_the_run"
+    , "tests.test_failed_persona_previews.RecordTests.test_a_run_without_a_failure_writes_no_record"
+    , "tests.test_failed_persona_previews.RecordTests.test_a_save_puts_back_the_failed_texts_only"
+    , "tests.test_failed_persona_previews.RecordTests.test_each_book_has_its_own_record"
+    , "tests.test_failed_persona_previews.RetryTests.test_a_chosen_line_is_spoken_with_the_failed_description"
+    , "tests.test_failed_persona_previews.RetryTests.test_a_described_voice_whose_new_preview_failed_stays"
+    , "tests.test_failed_persona_previews.RetryTests.test_a_described_voice_without_a_failure_stays"
+    , "tests.test_failed_persona_previews.RetryTests.test_a_failed_character_whose_card_was_removed_gets_a_voice"
+    , "tests.test_failed_persona_previews.RetryTests.test_a_failure_in_a_run_for_all_characters_or_one_can_be_retried"
+    , "tests.test_failed_persona_previews.RetryTests.test_a_link_to_a_failed_name_that_has_a_voice_stays"
+    , "tests.test_failed_persona_previews.RetryTests.test_a_resumed_run_is_refused_for_a_person_with_two_voices_as_before"
+    , "tests.test_failed_persona_previews.RetryTests.test_a_retry_for_one_character_leaves_the_text_of_the_others"
+    , "tests.test_failed_persona_previews.RetryTests.test_a_retry_gives_the_book_that_a_first_run_would_have_given"
+    , "tests.test_failed_persona_previews.RetryTests.test_a_retry_keeps_what_else_the_user_set_after_the_failure"
+    , "tests.test_failed_persona_previews.RetryTests.test_a_retry_makes_the_voices_that_failed_and_no_others"
+    , "tests.test_failed_persona_previews.RetryTests.test_a_retry_that_fails_again_keeps_the_new_text_and_can_run_again"
+    , "tests.test_failed_persona_previews.RetryTests.test_a_run_that_resumes_from_the_saved_text_still_has_it"
+    , "tests.test_failed_persona_previews.RetryTests.test_a_run_without_that_option_also_takes_the_failed_ones_as_new"
+    , "tests.test_failed_persona_previews.RetryTests.test_a_text_that_the_user_goes_back_to_after_the_voice_was_made_stays"
+    , "tests.test_failed_persona_previews.RetryTests.test_a_voice_that_the_user_chose_after_the_failure_stays"
+    , "tests.test_failed_persona_previews.RetryTests.test_the_lines_are_compared_with_the_card_that_had_the_failed_text"
   ]
   , "test_failover_client_cleanup": [
     "tests.test_failover_client_cleanup.FailoverClientCleanupTests.test_close_releases_both_real_transports_before_and_after_switch"
