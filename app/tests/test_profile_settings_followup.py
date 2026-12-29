@@ -1017,6 +1017,8 @@ def _payload_via_js(tmp, document, mode, preset=None):
     source = open(str(build_frontend_js_dir() / 'app-core.js'),
                   encoding="utf-8").read()
     start = source.index("        function buildConfigPayload(")
+    prompt_helpers = source[source.index("        let savedPromptTexts ="):
+                            source.index("        function isPassPromptFieldUnchanged(")]
     depth = 0
     for index in range(source.index("{", start), len(source)):
         if source[index] == "{":
@@ -1032,7 +1034,7 @@ def _payload_via_js(tmp, document, mode, preset=None):
                                 "remote": document["llm_remote"]}, "mode": mode,
                    "preset": preset}, handle)
     result = subprocess.run(["node", "-e", PAYLOAD_JS, fixture],
-                            input=source[start:end], text=True, check=True,
+                            input=prompt_helpers + source[start:end], text=True, check=True,
                             capture_output=True, timeout=20)
     built = json.loads(result.stdout)
     prompts = {**(document.get("prompts") or {}), **built.pop("prompts", {})}

@@ -5809,6 +5809,7 @@
     , "tests.test_config_change_preview.ConfigChangePreviewTests.test_invalid_proposals_and_endpoint_sentinel_refusals_return_no_input_details"
     , "tests.test_config_change_preview.ConfigChangePreviewTests.test_legacy_local_and_remote_changes_have_correct_scope_and_no_inherited_cap"
     , "tests.test_config_change_preview.ConfigChangePreviewTests.test_missing_and_damaged_baselines_are_explicit_without_backup_or_creation"
+    , "tests.test_config_change_preview.ConfigChangePreviewTests.test_setup_round_trip_preserves_active_prompts_and_completed_review"
     , "tests.test_config_change_preview.ConfigChangePreviewTests.test_unsent_fields_and_preset_models_are_preserved_and_presenter_does_not_mutate"
   ]
   , "test_config_engine_reset": [
@@ -11156,6 +11157,7 @@
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_only_canonical_classic_tags_can_make_up_the_block"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_raw_text_with_native_scripting_and_legacy_parser"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_select_raw_text_cannot_hide_a_duplicate_script"
+    , "tests.test_frontend_source_helper.FrontendSourceTests.test_show_key_waits_for_setup_handler"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_split_preserves_bytes_scope_and_order"
     , "tests.test_frontend_source_helper.FrontendSourceTests.test_template_foreign_and_script_boundaries_match_in_both_readers"
   ]
@@ -12158,6 +12160,7 @@
     , "tests.test_inflight_guards_js.InflightGuardTests.test_distinct_items_run_together_but_apply_all_excludes_single"
     , "tests.test_inflight_guards_js.InflightGuardTests.test_double_click_during_post_and_retry_after_success_or_failure"
     , "tests.test_inflight_guards_js.InflightGuardTests.test_missing_action_container_does_not_block_generation"
+    , "tests.test_inflight_guards_js.InflightGuardTests.test_single_reviews_share_guard_through_confirmations_and_post"
   ]
   , "test_inline_ids": [
     "tests.test_inline_ids.InlineIdTests.test_inline_element_straddling_two_sentences_keeps_id_once"
@@ -31512,6 +31515,9 @@
     , "tests.test_voice_candidates.SameVoiceTests.test_the_copy_the_card_names_stays_active"
     , "tests.test_voice_candidates.UseKeepsTheReplacedVoiceTests.test_the_designed_voice_survives_using_an_older_candidate"
     , "tests.test_voice_candidates.UseKeepsTheReplacedVoiceTests.test_use_keeps_candidate_bookkeeping_off_the_card_and_adds_no_duplicates"
+  ]
+  , "test_voice_character_maps_js": [
+    "tests.test_voice_character_maps_js.VoiceCharacterMapTests.test_absent_and_present_names_across_load_apply_and_clear"
   ]
   , "test_voice_clustering": [
     "tests.test_voice_clustering.ClusterOverridePropertyTests.test_invalid_utf8_bytes_always_raise_value_error"

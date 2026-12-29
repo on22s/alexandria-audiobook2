@@ -47,12 +47,13 @@
         }
         function toggleLlmKeyVisibility() {
             const input = document.getElementById('llm-key');
-            const button = document.getElementById('llm-key-toggle');
             const visible = input.type === 'password';
             input.type = visible ? 'text' : 'password';
-            button.textContent = visible ? t('setup.llm.key.hide', 'Hide key') : t('setup.llm.llm-key-toggle.button', 'Show key');
-            button.setAttribute('aria-pressed', String(visible));
+            llmKeyToggle.textContent = visible ? t('setup.llm.key.hide', 'Hide key') : t('setup.llm.llm-key-toggle.button', 'Show key');
+            llmKeyToggle.setAttribute('aria-pressed', String(visible));
         }
+        const llmKeyToggle = document.getElementById('llm-key-toggle');
+        llmKeyToggle.disabled = false;
 
         function toggleTTSMode() {
             window.applyTtsCapabilityGuidance?.();
@@ -333,23 +334,40 @@
             if (pass === 'attribution') { document.getElementById('prompt-example').value = boxes.example; }
         }
 
+        // Active text and its preset can have different line endings. Compare as
+        // the textarea displays them, but preserve each saved string separately.
+        let savedPromptTexts = {};
+        function normalizePromptText(text) {
+            return (text ?? '').replace(/\r\n?/g, '\n');
+        }
+
+        function getActivePromptText(key, id) {
+            const value = document.getElementById(id).value;
+            const saved = savedPromptTexts[key];
+            return typeof saved === 'string' && normalizePromptText(value) === normalizePromptText(saved) ? saved : value;
+        }
+
         function isPassPromptFieldUnchanged(pass, key, value, preset, defaults) {
-            // A textarea exposes both CRLF and lone CR as LF. Compare that text only.
-            const normalize = text => (text ?? '').replace(/\r\n?/g, '\n');
-            const shown = normalize(value);
-            const saved = normalize(preset?.[key]);
-            if (shown === (saved || normalize(defaults[key]))) { return true; }
+            const shown = normalizePromptText(value);
+            const saved = normalizePromptText(preset?.[key]);
+            if (shown === (saved || normalizePromptText(defaults[key]))) { return true; }
             if (preset && shown === saved) { return true; }
             return !preset && pass === 'voice_design' && key === 'system_prompt' && !value.trim();
         }
 
-        function getPromptPresetEdits(pass, preset, defaults) {
-            const boxes = getPromptEditorBoxes(pass);
+        function getPromptPresetEdits(pass, preset, defaults, boxes = getPromptEditorBoxes(pass)) {
             const edits = Object.entries(boxes).filter(([key, value]) =>
                 !isPassPromptFieldUnchanged(pass, key, value, preset, defaults));
             if (!edits.length) { return null; }
             // A new copy needs every field. Keep untouched fields of a saved preset verbatim.
             return preset && !preset.builtin ? Object.fromEntries(edits) : boxes;
+        }
+
+        function getPresetForSave(pass, current, name, description, submitted) {
+            const fields = current && !current.builtin && current.name === name.trim()
+                ? {...current, ...getPromptPresetEdits(pass, current, passPromptDefaults[pass] || {}, submitted)}
+                : submitted;
+            return {...fields, name: name.trim(), description: description.trim()};
         }
 
         function getPassPromptPresetPayload(pass) {
@@ -475,11 +493,12 @@
             const {name, description} = values;
             const nameError = getPassPromptPresetNameError(name);
             if (nameError) { showToast(nameError, 'warning'); return; }
-            const preset = {name: name.trim(), description: description.trim(), ...getPromptEditorBoxes(pass)};
+            const submitted = getPromptEditorBoxes(pass);
+            const current = passPromptPresets[pass].find(item => item.name === activePassPromptPreset[pass]);
+            const preset = getPresetForSave(pass, current, name, description, submitted);
             const presets = passPromptPresets[pass].map(item => ({...item}));
             const index = presets.findIndex(p => p.name === preset.name);
             if (index >= 0) { presets[index] = preset; } else { presets.push(preset); }
-            const submitted = getPromptEditorBoxes(pass);
             try {
                 await persistPromptPresets({prompts: {[`${pass}_preset`]: preset.name, [`${pass}_prompt_presets`]: presets}},
                     () => applyPromptPresetSave(pass, presets, preset.name, submitted));
@@ -635,6 +654,7 @@
             if (status) { status.textContent = t('setup.config.saving-status', 'Saving configuration…'); }
             try {
                 await API.post('/api/config', payload);
+                if (payload?.prompts) { savedPromptTexts = payload.prompts; }
                 if (payload && payload.tts && typeof payload.tts.mode === 'string') {
                     window.setTtsSavedMode?.(payload.tts.mode);
                 }
@@ -749,13 +769,13 @@
                 return;
             }
             const {name, description} = values;
-            const preset = {name: name.trim(), description: description.trim(),
-                variant: (current && current.variant) || 'default', ...promptBoxes(), builtin: false};
+            const submitted = promptBoxes();
+            const preset = {...getPresetForSave('attribution', current, name, description, submitted),
+                variant: (current && current.variant) || 'default', builtin: false};
             const presets = promptPresets.map(item => ({...item}));
             const existing = presets.findIndex(p => !p.builtin && p.name === preset.name);
             if (existing >= 0) { presets[existing] = preset; }
             else { presets.push(preset); }
-            const submitted = promptBoxes();
             try {
                 await persistPromptPresets({prompts: {attribution_preset: preset.name}, prompt_presets: presets.filter(item => !item.builtin)},
                     () => applyPromptPresetSave('attribution', presets, preset.name, submitted));
@@ -1326,6 +1346,7 @@
                 toggleTTSMode();
 
                 // Load custom prompts if they exist and are non-empty
+                savedPromptTexts = config.prompts || {};
                 if (config.prompts) {
                     if (config.prompts.system_prompt) {
                         document.getElementById('system-prompt').value = config.prompts.system_prompt;
@@ -1535,16 +1556,16 @@
                     ...getDesignTextRangeInput()
                 },
                 prompts: {
-                    system_prompt: document.getElementById('system-prompt').value,
-                    user_prompt: document.getElementById('user-prompt').value,
+                    system_prompt: getActivePromptText('system_prompt', 'system-prompt'),
+                    user_prompt: getActivePromptText('user_prompt', 'user-prompt'),
                     attribution_preset: presetPayload.active,
-                    review_system_prompt: document.getElementById('review-system-prompt').value,
-                    review_user_prompt: document.getElementById('review-user-prompt').value,
+                    review_system_prompt: getActivePromptText('review_system_prompt', 'review-system-prompt'),
+                    review_user_prompt: getActivePromptText('review_user_prompt', 'review-user-prompt'),
                     review_labels_only: document.getElementById('review-labels-only').checked,
-                    persona_system_prompt: document.getElementById('persona-system-prompt').value,
-                    persona_user_prompt: document.getElementById('persona-user-prompt').value,
-                    persona_advanced_prompt: document.getElementById('persona-advanced-prompt').value,
-                    voice_design_system_prompt: document.getElementById('voice_design-system-prompt').value,
+                    persona_system_prompt: getActivePromptText('persona_system_prompt', 'persona-system-prompt'),
+                    persona_user_prompt: getActivePromptText('persona_user_prompt', 'persona-user-prompt'),
+                    persona_advanced_prompt: getActivePromptText('persona_advanced_prompt', 'persona-advanced-prompt'),
+                    voice_design_system_prompt: getActivePromptText('voice_design_system_prompt', 'voice_design-system-prompt'),
                     persona_reference_chars: Number(document.getElementById('persona-reference-chars').value || 12000),
                     persona_allow_unknown_network_context: document.getElementById('persona-unknown-network-context').checked,
                     ...passPayload
