@@ -893,6 +893,9 @@ class LlmReviewTests(unittest.TestCase):
             "stop", 950, 1000, quality))
 
     def test_context_clamped_truncation_does_not_retry(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
         calls = []
         valid = json.dumps([
             {"speaker": "NARRATOR", "text": "done", "instruct": "neutral"}
@@ -903,18 +906,22 @@ class LlmReviewTests(unittest.TestCase):
             return SimpleNamespace(choices=[SimpleNamespace(
                 message=SimpleNamespace(content=valid), finish_reason="length")], usage=None)
 
-        client = SimpleNamespace(chat=SimpleNamespace(
+        client = SimpleNamespace(base_url="https://provider.invalid/v1", chat=SimpleNamespace(
             completions=SimpleNamespace(create=create)))
         params = generate_script.LLMGenParams(
             max_tokens=4096, context_length=2000, hard_max_tokens=16384)
 
-        result = generate_script.call_llm_for_entries(
-            client, "model", "system", "text", params,
-            "test_responses.log", "TEST", max_retries=2)
+        with redirect_stdout(StringIO()) as log:
+            result = generate_script.call_llm_for_entries(
+                client, "model", "system", "text", params,
+                "test_responses.log", "TEST", max_retries=2)
 
         self.assertEqual([], result)
         self.assertEqual(1, len(calls))
         self.assertLess(calls[0], params.max_tokens)
+        self.assertIn(f"Response was truncated (hit effective max_tokens={calls[0]}). "
+                      "Check your AI model server's context size and output token limit.", log.getvalue())
+        self.assertNotIn("LM Studio", log.getvalue())
 
     def test_hard_capped_truncation_does_not_retry(self):
         calls = []

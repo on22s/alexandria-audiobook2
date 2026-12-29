@@ -38,7 +38,6 @@ from language_prompt_packs import (
 from lmstudio_settings import TokenBudgetError
 from json_metadata import safe_load_json
 from utils import atomic_json_write, file_lock
-from review_startup import get_safe_file_name
 
 from sylphiette_three_pass_settings import BATCH_SIZE, copy_run_params
 from sylphiette_segment_step import (
@@ -57,6 +56,7 @@ from sylphiette_annotate_steps import (
 from sylphiette_segment_cut_plan import (
     _get_segment_chunk_plan,
     _is_sha256,
+    get_checkpoint_display_name,
     get_fresh_native_cut_plan,
     get_initial_three_pass_artifacts,
     get_start_over_advice,
@@ -507,7 +507,8 @@ def _load_three_pass_checkpoint(output_path, fingerprint, chunk_count=None, *,
                     return None
             validate_three_pass_checkpoint(data, chunk_count)
         except (OSError, ValueError, UnicodeError) as exc:
-            raise RuntimeError(f"Invalid three-pass checkpoint {get_safe_file_name(path)}: {exc}") from exc
+            name = get_checkpoint_display_name(path) or "<redacted>"
+            raise RuntimeError(f"Invalid three-pass checkpoint {name}: {exc}") from exc
     return data
 
 
