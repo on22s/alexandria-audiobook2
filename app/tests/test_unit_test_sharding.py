@@ -662,6 +662,58 @@ class ReportTimingTests(unittest.TestCase):
             (bad / "2" / "release-report.json").write_text("{", encoding="utf-8")
             refuse()
 
+    def test_a_stall_does_not_set_the_speed_when_runners_differ(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            names = [f"m{i:02d}" for i in range(24)]
+            first, second, even, odd = names[:12], names[12:], names[::2], names[1::2]
+            # The stalled shard also holds the only timing of "solo", so a biased speed shows in its weight.
+            one = self.write_run(root / "one", dict.fromkeys(first, 15.0), {**dict.fromkeys(second, 10), "spike": 0.6})
+            two = self.write_run(root / "two", {**dict.fromkeys(even, 8.0), "spike": 6, "solo": 16.0},
+                                 dict.fromkeys(odd, 10))
+            three = self.write_run(root / "three", dict.fromkeys(first, 12.5),
+                                   {**dict.fromkeys(second, 10), "spike": 0.6})
+            weights = self.refresh(root / "out", "--from-reports", one, two, three)
+            self.assertEqual({**dict.fromkeys(names, 10), "spike": 0.6, "solo": 20}, weights)
+
+    def test_timings_between_half_a_second_and_a_second_link_runners(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            links = {"l1": 0.5, "l2": 0.6, "l3": 0.7, "l4": 0.9}
+            slow = self.write_run(root / "slow", {**{name: value * 1.6 for name, value in links.items()}, "big": 32})
+            fast = self.write_run(root / "fast", {**links, "other": 7})
+            weights = self.refresh(root / "out", "--from-reports", slow, fast)
+            scale = 1.6 ** 0.5  # Two runners: each is this far from their middle speed.
+            expected = {name: round(value * scale, 1) for name, value in links.items()}
+            self.assertEqual({**expected, "big": round(32 / scale, 1), "other": round(7 * scale, 1)}, weights)
+
+    def test_each_median_window_selects_its_own_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runs = [self.write_run(root / str(index), {"a": 8, "tiny": tiny})
+                    for index, tiny in enumerate((0.02, 0.04, 0.22, 0.46))]
+            for window, tiny in ((None, 0.1), (4, 0.1), (3, 0.2), (2, 0.3), (1, 0.5)):
+                with self.subTest(window=window):
+                    extra = [] if window is None else ["--median-runs", str(window)]
+                    self.assertEqual({"a": 8, "tiny": tiny},
+                                     self.refresh(root / "out", "--from-reports", *runs, *extra))
+
+    def test_saved_times_still_refresh_without_report_options(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            times = root / "times.json"
+            times.write_text(json.dumps({"times": {"tests.test_a.Case.test_one": 1.26,
+                                                   "tests.test_a.Case.test_two": 0.01,
+                                                   "tests.test_b.Case.test_one": 0}}), encoding="utf-8")
+            self.assertEqual({"test_a": 1.3, "test_b": 0.1}, self.refresh(root / "out", "--from-times", str(times)))
+
+    def test_shard_checker_imports_without_installed_packages(self):
+        # tests.yml runs check_shard_reports.py before any package is installed, and it imports time_unit_suite.
+        code = f"import sys; sys.path.insert(0, {str(APP)!r}); import check_shard_reports, time_unit_suite"
+        result = subprocess.run([sys.executable, "-S", "-I", "-c", code], cwd=APP, capture_output=True, text=True,
+                                timeout=120)
+        self.assertEqual((0, ""), (result.returncode, result.stderr))
+
 
 class ShardReportCheckTests(unittest.TestCase):
     def write_timed_shards(self, root, seconds, first=10):

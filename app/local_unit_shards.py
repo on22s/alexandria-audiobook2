@@ -768,11 +768,23 @@ def prepare_numba_cache(temporary):
     cache = Path(temporary) / 'numba'
     template = os.environ.get('AA2_NUMBA_CACHE_TEMPLATE')
     if template and Path(template).is_dir():
+        failure = None
+        try:
+            shutil.copytree(template, cache, copy_function=shutil.copyfile)
+        except FileExistsError:
+            raise  # The caller reused a folder, and its cache is not this call's to remove.
+        except OSError as error:
+            failure = error
         # copyfile gives files fresh permissions. copytree still copies directory
         # modes, so restore owner access for Numba's temporary files and renames.
-        shutil.copytree(template, cache, copy_function=shutil.copyfile)
         for directory, _, _ in os.walk(cache):
             os.chmod(directory, 0o700)
+        if failure is not None:
+            # The template only saves time. A partial copy can hold an index
+            # without its code, so this worker compiles from an empty folder.
+            shutil.rmtree(cache, ignore_errors=True)
+            print(f'Numba cache template {template} was not copied ({type(failure).__name__}). '
+                  'This worker compiles librosa again.', file=sys.stderr, flush=True)
     return str(cache)
 
 

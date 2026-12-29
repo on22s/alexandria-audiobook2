@@ -235,7 +235,7 @@ class ChoiceTests(unittest.TestCase):
         report = lab.get_preflight(**body)
         saved = []
         with patch.object(voicelab_router, "check_global_gpu_lock"), \
-             patch_family((core, voicelab_router), "claim_gpu_task", return_value="claim") as claim, \
+             patch_family((core, voicelab_router), "claim_gpu_task") as claim, \
              patch.object(voicelab_router, "schedule_claimed_background_task",
                           lambda tasks, _name, _run, _task, work, **_options: tasks.add_task(work)), \
              patch.object(voicelab_router, "_revalidate_voicelab_runtime", return_value=None), \

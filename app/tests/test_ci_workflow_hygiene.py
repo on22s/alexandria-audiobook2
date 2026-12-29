@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -268,6 +269,27 @@ prepare() {
                     for path in [cache, *cache.iterdir()]:
                         self.addCleanup(path.chmod, 0o700)
                         self.assertFalse(path.stat().st_mode & 0o222)
+
+    def test_cache_build_leaves_no_compiled_helper_beside_the_bind_mounts(self):
+        docker = self.dockerfile.replace("\\\n", " ")
+        command = "/opt/aa2env/bin/python /tmp/prepare_librosa_cache.py"
+        step = next(part for part in docker.split("&&") if command in part)
+        settings = step[:step.index(command)]
+        environment = {name: value for name, value in os.environ.items()
+                       if name not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")}
+        environment["AA2_NUMBA_CACHE_TEMPLATE"] = str(self.root / "cache")
+        # Python compiles a helper that the script imports, as the build script does.
+        for name, prefix, compiled in (("build", settings, False), ("control", "", True)):
+            with self.subTest(name=name):
+                folder = self.root / name
+                folder.mkdir()
+                (folder / "helper.py").write_text("VALUE = 1\n", encoding="utf-8")
+                (folder / "main.py").write_text("import helper\nprint(helper.VALUE)\n", encoding="utf-8")
+                output = subprocess.check_output(
+                    ["bash", "-c", prefix + ' "$0" "$1"', sys.executable, str(folder / "main.py")],
+                    env=environment, text=True, timeout=30)
+                self.assertEqual("1", output.strip())
+                self.assertEqual(compiled, (folder / "__pycache__").exists())
 
 
 class CiWorkflowHygieneTests(unittest.TestCase):

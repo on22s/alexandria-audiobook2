@@ -714,6 +714,9 @@ def _run_adapter_fixture_process(ready, environment, target_payload, args, prelo
     if preload_peft:
         import peft
         import safetensors
+    else:
+        # An opted-out worker must never validate adapters, on any start method.
+        sys.modules['peft'] = None
     target = pickle.loads(target_payload)
     ready.set()
     target(*args)
@@ -750,11 +753,14 @@ def start_adapter_fixture_process(target, *args, startup_timeout=HANG_SECONDS, p
     are failures, never skips or successful transaction evidence. The target
     must be a module-level function; it is imported in the child only after
     the caller's environment is applied. Arguments must be plain data or
-    synchronization objects from ensure_adapter_fixture_context().
+    synchronization objects from ensure_adapter_fixture_context(). See the
+    comment above _PRELOAD_ENVIRONMENT_PREFIXES for what a Linux child shares
+    with its forkserver.
 
     Only rollback and recovery workers that never validate adapters can
     skip the imports with preload_peft=False. Linux forkserver children
-    still inherit the server's preloaded modules.
+    still inherit the server's preloaded modules, except that an opted-out
+    child blocks peft in sys.modules so adapter validation still fails loud.
     """
     import multiprocessing
     payload = pickle.dumps(target)

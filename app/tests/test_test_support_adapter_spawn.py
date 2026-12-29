@@ -11,7 +11,16 @@ from tests import test_support
 
 
 def _report_preloads(report):
-    report.write_text(" ".join(name for name in ("peft", "safetensors") if name in sys.modules))
+    report.write_text(" ".join(name for name in ("peft", "safetensors") if sys.modules.get(name) is not None))
+
+
+def _report_peft_import_blocked(report):
+    try:
+        importlib.import_module("peft")
+    except ModuleNotFoundError:
+        report.write_text("blocked")
+    else:
+        report.write_text("imported")
 
 
 def _report_http_imports(report):
@@ -45,6 +54,11 @@ class AdapterSpawnTests(unittest.TestCase):
             self.check_imports(_report_preloads, "peft safetensors")
             self.check_imports(_report_preloads, "peft safetensors", preload_peft=True)
             self.check_imports(_report_preloads, "", preload_peft=False)
+
+    def test_opted_out_child_blocks_peft_imports(self):
+        self.check_imports(_report_peft_import_blocked, "blocked", preload_peft=False)
+        with patch.object(test_support, "_ADAPTER_PLATFORM", "win32"):
+            self.check_imports(_report_peft_import_blocked, "blocked", preload_peft=False)
 
     def test_spawn_fallback_keeps_the_opt_out(self):
         server = Mock()

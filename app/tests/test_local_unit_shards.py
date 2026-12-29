@@ -284,6 +284,48 @@ class NumbaWorkerTests(unittest.TestCase):
             cwd=APP, env=env, text=True, timeout=30)
         self.assertEqual('False', output.strip())
 
+    def test_a_template_that_cannot_be_copied_leaves_a_cold_private_cache(self):
+        for path in [*self.template.rglob('*'), self.template]:
+            path.chmod(0o555 if path.is_dir() else 0o444)
+            self.addCleanup(path.chmod, 0o700)
+        copy_file = shutil.copyfile
+
+        def refuse_code(source, target):
+            if str(source).endswith('.nbc'):
+                raise PermissionError(13, 'Permission denied', str(source))
+            return copy_file(source, target)
+
+        def refuse_folder(source, target, **_):
+            raise PermissionError(13, 'Permission denied', str(source))
+
+        # The first case leaves an index without its code in read-only folders.
+        for name, function, stand_in in [('code', 'copyfile', refuse_code), ('folder', 'copytree', refuse_folder)]:
+            with self.subTest(name=name):
+                errors = io.StringIO()
+                with patch.object(shutil, function, stand_in), contextlib.redirect_stderr(errors):
+                    cache = self.worker(name, str(self.template))
+                self.assertFalse(cache.exists())
+                self.assertIn('was not copied (', errors.getvalue())
+        self.assertEqual(b'code', (self.template / self.code).read_bytes())
+        # A folder that already holds a cache is a caller error, and its cache stays.
+        cache = self.worker('twice', str(self.template))
+        with patch.dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=str(self.template)):
+            with self.assertRaises(FileExistsError):
+                self.local.prepare_numba_cache(cache.parent)
+        self.assertEqual(b'code', (cache / self.code).read_bytes())
+
+    def test_direct_unittest_process_keeps_the_lock_watch_on_the_shard_runner(self):
+        # The cache hook imports the shard runner, which imports file_lock by name.
+        env = dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=str(self.template))
+        env.pop('NUMBA_CACHE_DIR', None)
+        output = subprocess.check_output(
+            [sys.executable, '-c',
+             "import sys, tests, utils; shards = sys.modules['local_unit_shards']; "
+             "print(shards.file_lock is utils.file_lock, hasattr(shards.file_lock, 'is_watched'), "
+             "'numba' in sys.modules)"],
+            cwd=APP, env=env, text=True, timeout=30)
+        self.assertEqual('True True False', output.strip())
+
 
 class RegisteredWindowsSkipTests(unittest.TestCase):
     """A native Windows shard passes on skips only when the registry names them.

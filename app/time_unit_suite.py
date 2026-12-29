@@ -102,6 +102,8 @@ def _load_run_shards(source):
 
 def _get_runner_factors(shards):
     """Fit log(seconds) = module cost + runner delay, one column per shard job."""
+    # Keep this import local: CI runs check_shard_reports.py, which imports this
+    # module, on an interpreter with no packages installed.
     import numpy as np
 
     # Short timings are noisy. Only repeated measurements can identify a

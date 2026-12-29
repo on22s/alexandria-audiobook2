@@ -109,13 +109,14 @@ jobs:
             && chmod 0644 /opt/aa2env.envkey
 
           # The builder and workers can have different CPUs. Only this build step
-          # writes the template. Bind mounts keep both helpers out of the image.
+          # writes the template. Bind mounts keep both helpers out of the image,
+          # and PYTHONDONTWRITEBYTECODE keeps their compiled copy out of /tmp.
           ENV NUMBA_CPU_NAME=generic
           ENV AA2_NUMBA_CACHE_TEMPLATE=/opt/aa2env/numba-cache
           RUN --mount=type=bind,source=prepare_librosa_cache.py,target=/tmp/prepare_librosa_cache.py \
               --mount=type=bind,source=subprocess_ownership.py,target=/tmp/subprocess_ownership.py \
               mkdir "$AA2_NUMBA_CACHE_TEMPLATE" \
-            && NUMBA_CACHE_DIR="$AA2_NUMBA_CACHE_TEMPLATE" /opt/aa2env/bin/python /tmp/prepare_librosa_cache.py \
+            && PYTHONDONTWRITEBYTECODE=1 NUMBA_CACHE_DIR="$AA2_NUMBA_CACHE_TEMPLATE" /opt/aa2env/bin/python /tmp/prepare_librosa_cache.py \
                | tee /dev/stderr | grep -Fx 'librosa is ready.' \
             && test -n "$(find "$AA2_NUMBA_CACHE_TEMPLATE" -name '*.nbi' -type f -print -quit)" \
             && test -n "$(find "$AA2_NUMBA_CACHE_TEMPLATE" -name '*.nbc' -type f -print -quit)" \
