@@ -30,8 +30,7 @@ class VoiceLabPathPolicyTests(unittest.TestCase):
         self.stack.enter_context(patch.object(core, '_VOICELAB_FORBIDDEN_DIRS', [str(self.bad)]))
         self.stack.enter_context(patch.object(v, 'DATA_DIR', str(self.root)))
         self.stack.enter_context(patch.object(v, 'VOICELAB_CONFIG_PATH', str(self.config)))
-        self.stack.enter_context(patch.object(v, '_load_voicelab_config',
-                                             side_effect=lambda: json.loads(self.config.read_text())))
+        self.stack.enter_context(patch.object(core, 'VOICELAB_CONFIG_PATH', str(self.config)))
         app = FastAPI()
         app.include_router(v.router)
         self.client = self.stack.enter_context(TestClient(app))
