@@ -19325,6 +19325,7 @@
     , "tests.test_preparer_manifest_zip_safety.DatasetZipMetadataStreamingTests.test_complete_dataset_zip_rejects_huge_leading_whitespace_within_cap"
     , "tests.test_preparer_manifest_zip_safety.DatasetZipMetadataStreamingTests.test_complete_dataset_zip_streams_metadata_without_calling_read"
     , "tests.test_preparer_manifest_zip_safety.DatasetZipMetadataStreamingTests.test_complete_dataset_zip_whitespace_boundaries_and_corrupt_crc_or_deflate"
+    , "tests.test_preparer_manifest_zip_safety.DatasetZipMetadataStreamingTests.test_zip_errors_include_available_zstd_without_importing_compression"
   ]
   , "test_preparer_metadata_reads": [
     "tests.test_preparer_metadata_reads.PreparerMetadataReadTests.test_annotation_keeps_native_zip_name_and_wave_title_tag"
