@@ -13,6 +13,7 @@ from audio_validation import is_audio_file_present
 from book_state_transaction import get_book_operation_token, get_book_snapshot
 from chunk_status_journal import ChunkStatusJournal
 from editor_review_facts import get_editor_review_facts
+from elinalise_failed_previews import FailedPreviews
 from export_quality_session import get_export_input_revision, get_session_evidence
 from project_scope_exports import get_historical_export_reason
 from script_recovery_facts import get_saved_script_recovery_manifest, three_pass_manifest_path
@@ -66,7 +67,7 @@ def get_book_workspace(data_dir, output_paths, get_voice_rows, get_audio_path, *
         three_pass_manifest_path(str(root / 'annotated_script.json')))
     script_recovery = {'status': 'candidate' if recovery else 'not_reported',
                        'eligibility': 'not_rechecked'}
-    voice_rows = get_voice_rows(entries, snapshot['voices'])
+    voice_rows = FailedPreviews(data_dir, snapshot['book_id']).get_marked_rows(get_voice_rows, entries, snapshot['voices'])
     pending = sum(bool(row.get('persona_pending') or row.get('persona_states_pending'))
                   for row in voice_rows)
     audio = {'status': 'not_started', 'total': 0, 'present': 0, 'failed': 0,

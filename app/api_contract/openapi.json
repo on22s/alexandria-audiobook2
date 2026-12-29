@@ -3779,6 +3779,20 @@
       },
       "LibraryApplyBulkRequest": {
         "properties": {
+          "book_tokens": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book Tokens"
+          },
           "cast": {
             "title": "Cast",
             "type": "string"

@@ -25,6 +25,7 @@ from json_metadata import safe_load_json
 from utils import atomic_json_write as _atomic_json_write, file_lock
 from speaker_identity import get_validated_alias_graph
 from elinalise_speaker_aliases import _is_card_voice_set, get_safe_persona_alias_proposals
+from elinalise_failed_previews import PERSONA_TEXT_FIELDS, FailedPreviews
 
 
 class StatePublisher:
@@ -36,18 +37,20 @@ class StatePublisher:
     completed character and no alias proposals - alias merges are committed
     by the final save, so a cancelled run commits none (#1040 review C19).
     Only that character's entry is copied (C26).
-    `added` are the cards that this run added: those of new speakers, and the links that keep a voice (#3674)."""
+    `added` are the cards that this run added: those of new speakers, and the links that keep a voice (#3674).
+    `failed_text_hidden` is that of `save_generated_voice_config`."""
 
-    def __init__(self, path, initial, book_snapshot, roster=()):
+    def __init__(self, path, initial, book_snapshot, roster=(), failed_text_hidden=False):
         self.path, self.base, self.book_snapshot = path, copy.deepcopy(initial), book_snapshot
-        self.roster, self.added = list(roster), {}
+        self.roster, self.added, self.failed_text_hidden = list(roster), {}, failed_text_hidden
 
     def publish(self, generated, speaker, version_id, *, get_current_card=None):
         # Only the completed character's entry is offered for writing; other
         # characters' in-progress work waits for the final save.
         current = save_generated_voice_config(self.path, {speaker: generated[speaker]}, self.base, [speaker, *self.roster], {},
                                               book_snapshot=self.book_snapshot, added=self.added,
-                                              on_added=self.added.update, get_current_card=get_current_card)
+                                              on_added=self.added.update, get_current_card=get_current_card,
+                                              failed_text_hidden=self.failed_text_hidden)
         # Refresh only the completed target's version baseline. A user may
         # have edited/deleted a later target while this one was generating.
         base_card = self.base.get(speaker)
@@ -85,9 +88,6 @@ def get_validated_voice_alias_map(voice_config):
         if isinstance(voice, dict) and voice.get("alias_of") not in (None, "")})
 
 
-PERSONA_TEXT_FIELDS = ("description", "ref_text", "persona_status", "persona_ref")
-
-
 def get_voice_source(card):
     """What makes a card another voice, apart from its seed and its style."""
     return get_voice_identity({field: card[field] for field in ("type", *USED_BY_CATEGORY) if field in card})
@@ -100,15 +100,18 @@ def get_cards_without(added, voices):
 
 def save_generated_voice_config(path, generated, initial, roster, alias_proposals,
                                 book_snapshot=None, *, pending_events=(), failed=(), added=(), on_added=None,
-                                get_current_card=None):
+                                get_current_card=None, failed_text_hidden=False):
     """Publish generated changes while preserving newer human edits.
 
     This is the one place that keeps the voice of every name in `roster`, the names of the script, and of
     every name that speaks a line (#3674). Only a voice that the run made replaces one: a name in `failed`,
     whose preview was not made, keeps the voice that it has. `added` are the cards that earlier saves of the run
     added, and `on_added` gets those of this save. A voice that a name has only from them is not one to keep.
-    `get_current_card` can refresh an offered card from the locked voice map before the merge."""
+    `get_current_card` can refresh an offered card from the locked voice map before the merge.
+    With `failed_text_hidden`, `initial`, `generated` and the result have no text of a failed preview (`get_run_voices`).
+    The saved card keeps that text until the run has something else for the name."""
     root = os.path.dirname(path)
+    previews = None if book_snapshot is None else FailedPreviews(root, book_snapshot["book_id"])
     pending_skips = []
     committed_events = []
     changed_cards = {}
@@ -127,7 +130,9 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
         current = safe_load_json(path, default=None) if os.path.exists(path) else {}
         existing_aliases = get_validated_voice_alias_map(current)
         empty = {name: None for name, card in current.items() if card is None}  # null stands for a name without a card
-        current = {name: card for name, card in current.items() if name not in empty}
+        current = on_disk = {name: card for name, card in current.items() if name not in empty}
+        if failed_text_hidden:
+            current = previews.get_voices_without_texts(on_disk)
         saved = get_cards_without(added, current)
         # If the user changed a card that the run added, it speaks for its own name, and takes no voice from other spellings.
         voices = {name: card for name, card in saved.items() if name not in added}
@@ -263,10 +268,16 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                 merged[speaker]["alias_of"] = target["alias_of"]  # two spellings with links to different names would stop the next run
         merged = get_voices_with_kept_names(voices, merged, names, texts)
         get_validated_voice_alias_map(merged)
+        final = merged
+        if failed_text_hidden:
+            replaced = {name for name, card in merged.items() if card != current.get(name)}
+            final = previews.get_voices_with_texts(on_disk, merged, replaced)
         written = merged != current or not os.path.exists(path)
         if written:
-            reset_replaced_voice_lines_locked(lines, current, merged)
-            _atomic_json_write({**empty, **merged}, path, allow_nonatomic_fallback=False)
+            reset_replaced_voice_lines_locked(lines, on_disk, final)
+            _atomic_json_write({**empty, **final}, path, allow_nonatomic_fallback=False)
+        if previews is not None:
+            previews.save(on_disk, final, texts)
         if on_added is not None:
             on_added({name: copy.deepcopy(card) for name, card in merged.items() if name not in saved})
         if written and pending_events:

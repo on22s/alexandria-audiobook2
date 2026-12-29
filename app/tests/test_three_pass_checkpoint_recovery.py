@@ -139,7 +139,7 @@ with patch.object(GenerationCheckpointDeltas,'save_checkpoint',save),patch_famil
                 check_restart(counted)
 
     def test_native_restart_keeps_a_compact_reply_that_the_worker_accepted(self):
-        # With System lines allowed, the compact gate has no single-quote reading.
+        # Before #4419 the compact gate had no single-quote reading with System lines allowed.
         first = "‘Keep going,’ Inez said. Then she waited by the gate."
         second = "Across the harbor a barge came slowly through the morning fog."
 
@@ -169,7 +169,11 @@ with patch.object(GenerationCheckpointDeltas,'save_checkpoint',save),patch_famil
             def run():
                 tp.run_three_pass(client, 'fixture', first + '\n\n' + second, params, 80, output_path=output)
 
-            with self.assertRaises(Interrupted):
+            # Recreate the old reading only when writing the checkpoint.
+            analyze = tp.iter_chunk_quote_analyses
+            with patch_family(_TP_FAMILY, 'iter_chunk_quote_analyses',
+                              side_effect=lambda *a, **kw: analyze(*a, earlier_reading=True, **kw)), \
+                    self.assertRaises(Interrupted):
                 run()
             saved = tp.load_generation_delta_checkpoint(Path(tp.three_pass_checkpoint_path(output)))
             self.assertEqual(['compact'], saved['resolutions'])
@@ -184,6 +188,54 @@ with patch.object(GenerationCheckpointDeltas,'save_checkpoint',save),patch_famil
         for checkpoint, controls in ((saved, ordinary), (dict(saved, resolutions=['clean']), vars(params))):
             with self.assertRaisesRegex(ValueError, 'interrupted source prefix'):
                 tp.get_interrupted_checkpoint_cut(records, checkpoint, controls)
+
+    def test_live_compact_falls_back_to_a_split_that_resumes_with_system_allowed(self):
+        second = "Across the harbor a barge came slowly through the morning fog."
+        params = LLMGenParams(max_tokens=500, segmentation='llm', structured_output='off',
+                              pass1_format='compact', model_system=True)
+
+        class Interrupted(BaseException):
+            pass
+
+        def check(first, labels, split, expected_saved=None):
+            requests = []
+
+            def create(**kwargs):
+                prompt = kwargs['messages'][-1]['content']
+                if second in prompt:
+                    requests.append('next')
+                    raise Interrupted()
+                compact = 'N1: ' in prompt
+                requests.append('compact' if compact else 'full')
+                rows = [dict(n=i, type=label) for i, label in enumerate(labels, 1)] if compact else split
+                return SimpleNamespace(usage=None, choices=[SimpleNamespace(
+                    message=SimpleNamespace(content=json.dumps(rows)), finish_reason='stop')])
+
+            client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+            with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+                output = str(Path(tmp) / 'book.json')
+                for expected in (['compact', 'full', 'next'], ['next']):
+                    requests.clear()
+                    with self.assertRaises(Interrupted):
+                        tp.run_three_pass(client, 'fixture', first + '\n\n' + second, params, 80, output_path=output)
+                    self.assertEqual(expected, requests)
+                    saved = tp.load_generation_delta_checkpoint(Path(tp.three_pass_checkpoint_path(output)))
+                    self.assertEqual(['clean'], saved['resolutions'])
+                    self.assertEqual(split if expected_saved is None else expected_saved, saved['segmented'])
+
+        check("‘Keep going,’ Inez said.", ['NARRATOR'],
+              [dict(type='SPOKEN', text='Keep going,'), dict(type='NARRATOR', text='Inez said.')])
+        # The old compact reading cannot resume this mixed split even when the labels are right.
+        for label in ('NARRATOR', 'SPOKEN'):
+            with self.subTest(label=label):
+                check("‘Stop!’ Inez said. “Ready?” Ada asked.", [label, 'NARRATOR', 'SPOKEN', 'NARRATOR'],
+                      [dict(type='SPOKEN', text='Stop!'), dict(type='NARRATOR', text='Inez said.'),
+                       dict(type='SPOKEN', text='Ready?'), dict(type='NARRATOR', text='Ada asked.')])
+        check("[Notice: ‘Active.]\n‘Keep going,’ Inez said.", ['SYSTEM', 'NARRATOR'],
+              [dict(type='SYSTEM', text='[Notice: ‘Active.]'),
+               dict(type='SPOKEN', text='Keep going,'), dict(type='NARRATOR', text='Inez said.')],
+              [dict(type='NARRATOR', text='[Notice: ‘Active.]', bracket_role='system'),
+               dict(type='SPOKEN', text='Keep going,'), dict(type='NARRATOR', text='Inez said.')])
 
     def test_native_tag_check_keeps_a_saved_near_miss_in_another_chunk(self):
         from chunk_quality import is_segment_near_miss

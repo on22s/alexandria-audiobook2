@@ -75,6 +75,7 @@ from roxy_single_quote_spans import (
     _paired_quote_intervals,
     _scan_single_quoted_speech_spans,
     get_auto_quote_reply_spans,
+    get_copy_apostrophes,
     get_range_reach,
     get_single_quoted_speech_spans,
 )
@@ -223,6 +224,8 @@ def _read_single_marks(text, is_cut, next_head):
             is_open = copy[at] == "‘"
         elif copy[at] == "'" and _TYPED_APOSTROPHE.match(text, max(at - 2, 0)):
             copy[at] = "’"  # Inside a word it opens nothing.
+    for at in get_copy_apostrophes("".join(copy)):
+        copy[at] = "’"
     return BookMarks(text, "".join(copy), tuple(doubts), text)
 
 

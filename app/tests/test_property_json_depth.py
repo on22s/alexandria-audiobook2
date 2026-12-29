@@ -9,6 +9,7 @@ import unittest
 from hypothesis import example, given, strategies as st
 
 import llm_provider
+import paul_cast_parsing
 from tests import hypothesis_profile
 
 _TEXT = st.text(alphabet='\\"[]{}\n,:a\u4e2d', max_size=8)
@@ -38,6 +39,32 @@ class JsonDepthRuleTests(unittest.TestCase):
         self.assertFalse(llm_provider._is_json_nesting_deeper_than(text, depth))
         if depth:
             self.assertTrue(llm_provider._is_json_nesting_deeper_than(text, depth - 1))
+
+    @given(items=st.lists(_JSON, max_size=4), position=st.integers(min_value=0),
+           edit=st.sampled_from(("", ",", "}", "]", ":", '"', "\\", "\t", " ")))
+    @example(items=[{"key": [True, False, None, -2.5e-12, '\\"\t']}], position=0, edit=",")
+    @example(items=[0], position=1, edit=" ")
+    def test_cast_array_syntax_matches_json_loads(self, items, position, edit):
+        # The caller has already seen the opening bracket. Keep it while editing
+        # one character anywhere else, including the final closing bracket.
+        array = json.dumps(items, ensure_ascii=False)
+        index = 1 + position % (len(array) - 1)
+        edited = array[:index] + edit + array[index + 1:]
+        for text in (array, edited, " \t" + edited + "\r\n"):
+            try:
+                expected = isinstance(json.loads(text), list)
+            except json.JSONDecodeError:
+                expected = False
+            self.assertEqual(expected, paul_cast_parsing._is_json_array_text(text), repr(text))
+
+    def test_cast_array_grammar_edges(self):
+        for text in ('[1,]', '[{"a":1,}]', '[]]', '[0] ]', '[0 ', '[{"a":1]]',
+                     '[{1:2}]', '["a\tb"]', '[NaN]', '[Infinity]', '[-Infinity]'):
+            with self.subTest(text=text):
+                self.assertFalse(paul_cast_parsing._is_json_array_text(text))
+        for text in ('[ ] ', ' \t[{}, [], {"a": [1, 2]}]\n', r'["a\tb", "\u0009"]'):
+            with self.subTest(text=text):
+                self.assertTrue(paul_cast_parsing._is_json_array_text(text))
 
 
 if __name__ == '__main__':

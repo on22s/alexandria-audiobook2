@@ -28,9 +28,9 @@ for(const [results,expected,isError] of [
         code = r'''const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const source=fs.readFileSync(process.argv[1],'utf8'),panel={innerHTML:'',querySelector:()=>panel},button={},posts=[];
 const c={dismissClosedCastBulkWork(){},window:{_selectedCast:'series'},document:{getElementById:id=>id==='cast-panel'?panel:id==='series-cast-card'?{open:true}:button,
-querySelectorAll:()=>[{dataset:{name:'one'}},{dataset:{name:'two'}}]},API:{post:async(path,body)=>{posts.push({path,body});return{book_count:2,proposals:[{character:'Hero',match:{key:'hero'}}]};}},
+querySelectorAll:()=>[{dataset:{name:'one'}},{dataset:{name:'two'}}]},API:{post:async(path,body)=>{posts.push({path,body});return{book_count:2,book_tokens:{one:'1',two:'2'},proposals:[{character:'Hero',match:{key:'hero'}}]};}},
 _getCastMatchPool:()=>[],_renderCastMatchRows:rows=>rows.map(row=>row.character).join(','),escapeHtml:String,
-submitCastApplyBulk:(names,cast)=>posts.push({names,cast}),setCastStatus(){throw Error('unexpected status');}};
+getCastApplyWarningsHtml:()=>'',submitCastApplyBulk:(names,cast)=>posts.push({names,cast}),setCastStatus(){throw Error('unexpected status');}};
 (vm.createContext(c),c.t=c.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english))),c.formatUiSafetyText=c.formatUiSafetyText||((key,english,values=Object())=>c.t(key,english,values)),c.tSafety=c.tSafety||((key,english,values=Object())=>Object.fromEntries([['primary',c.t(key,english,values)],['secondary',null]])),c);const a=source.indexOf('async function openCastApplyBulkMatch()');
 vm.runInContext(source.slice(a,source.indexOf('let castApplyBulkPending',a)),c);
 (async()=>{await c.openCastApplyBulkMatch();assert(panel.innerHTML.includes('2 selected books'));assert(panel.innerHTML.includes('Hero'));

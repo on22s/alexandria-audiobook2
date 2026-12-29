@@ -33,7 +33,7 @@ listening; that limit is disclosed in the evidence. Absent/stale/corrupt
 evidence stays ``needs_review``/``unknown`` — render knowledge is never
 invented from an inactive book or a partial/scoped/chapter artifact.
 """
-from json_depth import SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH, loads_bounded
+from json_depth import CHECKPOINT_MAX_JSON_DEPTH, SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH, loads_bounded
 import hashlib
 import json
 import os
@@ -387,7 +387,7 @@ def _has_finished_threepass_checkpoint(snapshot, name):
         if entry.get('raw') is None or entry.get('sha') == 'unavailable':
             return False
         try:
-            checkpoint = _parse_json_bytes(entry['raw'], max_depth=SCRIPT_MAX_JSON_DEPTH)
+            checkpoint = _parse_json_bytes(entry['raw'], max_depth=CHECKPOINT_MAX_JSON_DEPTH)
         except (OSError, ValueError, TypeError, RecursionError):
             return False
         if (not isinstance(checkpoint, dict) or 'storage' in checkpoint
