@@ -72,7 +72,7 @@ result = {
     "rtf_including_model_load": elapsed / duration,
     "gpu": subprocess.check_output(
         ["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
     ).strip(),
 }
 (out / "result.json").write_text(json.dumps(result, indent=2) + "\n")
