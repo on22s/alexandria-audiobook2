@@ -38,13 +38,14 @@ import badigadi_artifacts
 
 DIR_MARK = 'PrivDirMarkerQ7'
 SENTENCE = 'Zephyrine marmalade drifted over the cobalt harbour'
+# A pronoun keeps the marker line in Pass 2 so the bad speaker triggers a log entry.
 BOOK = ('Quill Varnaby stood by the gate. Quill Varnaby waited.\n\n'
-        f'"{SENTENCE}," said Quill Varnaby.\n\n'
+        f'"{SENTENCE}," he said.\n\n'
         'The gulls circled once and the bell rang twice across the water.\n')
 SEGMENT_ROWS = [
     {'type': 'NARRATOR', 'text': 'Quill Varnaby stood by the gate. Quill Varnaby waited.'},
     {'type': 'SPOKEN', 'text': f'"{SENTENCE},"'},
-    {'type': 'NARRATOR', 'text': 'said Quill Varnaby.'},
+    {'type': 'NARRATOR', 'text': 'he said.'},
     {'type': 'NARRATOR', 'text': 'The gulls circled once and the bell rang twice across the water.'},
 ]
 CONFIG = {'llm_mode': 'local', 'llm_local': {'model_name': 'fixture', 'base_url': 'http://127.0.0.1:9/v1'},
