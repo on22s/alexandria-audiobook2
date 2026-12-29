@@ -26,6 +26,7 @@ const ui = {
 };
 ui.batch_preparer = ui.preparer;
 const [start, cancel, pause, section, bar] = ui[task].map(id => id && el(id));
+for (const id of ['preparer-logs', 'voicelab-logs']) { el(id).appendChild = node => { el(id).innerText += node.text; }; }
 el('script-progress').hidden = true;
 bar.dataset = {};
 const wrap = {hidden:false, querySelector:()=>null};
@@ -155,7 +156,7 @@ state = {running:false, status:'idle', logs:[]};
 await boot();
 assertControls(false);
 for (const status of ['failed','done']) {
-    state = {...live, paused:true, eta:null};
+    state = {...live, paused:true, eta:null, logs:undefined};
     await restore(); await settle();
     assertControls(true, null);
     state = {...done, status, paused:true};
@@ -164,8 +165,19 @@ for (const status of ['failed','done']) {
     await restore(); await settle();
     assertControls(false);
 }
+if (task === 'voicelab') {
+    state = {...live, paused:false, eta:null};
+    await restore(); await settle();
+    assertControls(true, null);
+    const noticesBefore = effects.notifications.length;
+    state = {...done, status:'failed', paused:true, logs:['[AUTO-PAUSE]']};
+    await tick(); await settle();
+    assertControls(false);
+    assert.strictEqual(pause.classList.contains('btn-outline-success'), false);
+    assert.strictEqual(effects.notifications.slice(noticesBefore).filter(([type])=>type === 'toast').length, 0);
+}
 assert.deepStrictEqual(effects.posts, []);
-assert.strictEqual(effects.notifications.filter(([type])=>type === 'job').length, 2);
+assert.strictEqual(effects.notifications.filter(([type])=>type === 'job').length, task === 'voicelab' ? 3 : 2);
 """)
 
     def test_registry_before_config_binds_script_to_saved_book(self):

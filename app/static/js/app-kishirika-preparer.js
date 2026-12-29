@@ -97,11 +97,15 @@
             prepBatchQueue.forEach(task => { task.picker?.setDisabled?.(submitting || taskName === 'batch_preparer'); });
         }
 
+        function _showPreparerProgressSection() {
+            document.getElementById('preparer-progress-section').style.display = 'block';
+        }
+
         async function _submitPreparer(taskName, formData, onAccepted) {
             if (prepSubmitting || prepActiveTask) { return; }
             const task = PREPARER_TASKS[taskName];
             _applyPreparerControls(null, true);
-            document.getElementById('preparer-progress-section').style.display = 'block';
+            _showPreparerProgressSection();
             document.getElementById('prep-status-msg').innerHTML = `<span class="text-info">${escapeHtml(taskName === 'batch_preparer' ? t('preparer.start.starting-batch', 'Starting batch…') : t('preparer.start.starting', 'Starting…'))}</span>`;
             try {
                 const res = await fetch(task.start, {method: 'POST', body: formData});
@@ -221,7 +225,7 @@
 
         function _pollPreparerLogs(taskName) {
             _applyPreparerControls(taskName);
-            document.getElementById('preparer-progress-section').style.display = 'block';
+            _showPreparerProgressSection();
             const logEl = document.getElementById('preparer-logs');
             const renderLogs = createTaskLogRenderer(logEl);
 

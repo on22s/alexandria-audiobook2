@@ -232,6 +232,9 @@
                 const el = document.getElementById(id); if (el) { el.disabled = true; }
             };
 
+            const attachPreparer = taskName => () => {
+                if (!alreadyPolling(taskName)) { _pollPreparerLogs(taskName); }
+            };
             const reattachers = {
                 batch_script: () => {
                     disable('btn-gen-script');
@@ -328,8 +331,8 @@
                     show('lora-progress-section', 'block');
                     pollLoraTraining();
                 },
-                preparer: () => { if (!alreadyPolling('preparer')) { _pollPreparerLogs('preparer'); } },
-                batch_preparer: () => { if (!alreadyPolling('batch_preparer')) { _pollPreparerLogs('batch_preparer'); } },
+                preparer: attachPreparer('preparer'),
+                batch_preparer: attachPreparer('batch_preparer'),
                 audio: () => {
                     show('btn-cancel-merge');
                     pollLogs('audio', 'audio-logs', () => {
