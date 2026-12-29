@@ -170,7 +170,7 @@ def _get_copy_speeches(text, continuations):
 
 def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
                             label_hints=(), straight_roles=True, content_marks=(), soft_marks=True, speeches=(),
-                            open_ranges=(), adopted=(), is_copy=False):
+                            open_ranges=(), adopted=(), is_copy=False, before_asked_her=False):
     """-> the analysis keys that carry Auto quote roles for `text` (#2735).
 
     The strict pairing is the one every build before #2735 used. The
@@ -223,7 +223,8 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
                                       abstention_sink=abstention_sink, default_sink=defaults,
                                       label_hints=label_hints, continuations=continuations,
                                       soft_hint_sink=soft_hints, keeps_defaults=is_copy, is_copy=is_copy,
-                                      earlier_reading=not soft_marks, **single_options)
+                                      earlier_reading=not soft_marks, before_asked_her=before_asked_her,
+                                      **single_options)
         if spans is None:
             return {"auto_quote_unverified": True}
         if not spans or soft_hints:
@@ -245,7 +246,7 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
     spans = None if strict is None else _get_auto_quote_spans(
         text, strict, single_spans, auto_quote_roles, before, after, abstention_sink=abstention_sink,
         default_sink=defaults, label_hints=label_hints, continuations=reopened_marks,
-        earlier_reading=not soft_marks, **single_options)
+        earlier_reading=not soft_marks, before_asked_her=before_asked_her, **single_options)
     return {"auto_quote_unverified": True, **({"auto_quote_spans": spans} if spans else {}),
             **({"auto_quote_continuations": tuple(reopened_marks)} if spans and reopened_marks else {}),
             **({"auto_quote_defaults": tuple(defaults)} if spans and defaults else {})}

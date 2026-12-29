@@ -157,16 +157,20 @@ _AUTO_CLAUSE_INTRODUCER = frozenset({
     "under", "unless", "until", "upon", "via", "when", "where", "whereas", "which", "while", "who", "whom",
     "whose", "with", "within", "without", "yet",
 })
-_QUOTE_AFTER_HER = lazy_compile(r"(?<=[^\W\d_])\s+her\s*$")
+_QUOTE_AFTER_HER = lazy_compile(r"(?<=[^\W\d_])\s+(?:her|HER)\s*$")
 _NAMED_HER_LEAD = lazy_compile(r"\b(?:call|christen|dubb?|nam|nicknam|term)(?:e|es|s|ed|ing)?\s+her\s*$", re.I)
 _HEARER_HER_LEAD = lazy_compile(
-    r"\b(?:(?:(?:answer|ask|assur|advis|beg|begg|bid|bidd|command|implor|inform|order|promis|reassur|remind|tell|urg|warn)"
+    r"\b(?:(?:(?:address|advis|answer|ask|assur|beg|begg|bid|bidd|caution|command|entreat|implor|inform|instruct|"
+    r"order|promis|question|reassur|remind|tell|urg|warn)"
     r"(?:e|es|s|ed|ing)?|bade|told)|"
-    r"(?:(?:answer|bark|bellow|call|cr[iy]|exclaim|growl|hiss|mumble|murmur|mutter|remark|repl[iy]|respond|say|scream|"
-    r"shout|shriek|snap|speak|whisper|yell)(?:es|s|ed|d|ped|ing|ping)?|said|spoke)"
-    rf"(?:\s+(?:{_AUTO_MODIFIER}|across|back|down|out|over|up)){{0,2}}\s+(?:at|to|towards?|unto))\s+her\s*$", re.I)
+    r"(?:(?:answer|bark|bellow|call|confid|cr[iy]|exclaim|explain|growl|hiss|mumbl|murmur|mutter|plead|remark|"
+    r"repl[iy]|respond|roar|say|scream|shout|shriek|snap|speak|stammer|talk|whisper|yell)(?:e|es|s|ed|ped|ing|ping)?|said|spoke)"
+    rf"(?:\s+(?:{_AUTO_MODIFIER}|across|back|down|out|over|up)){{0,2}}\s+(?:at|to|towards?|unto)|"
+    # `She answered with her “Never!”` names her own words.
+    rf"(?:(?:plead|speak|talk)(?:s|ed|ing)?|spoke)(?:\s+{_AUTO_MODIFIER}){{0,2}}\s+with)\s+her\s*$", re.I)
 _WORD_AFTER_HER_QUOTE = lazy_compile(
-    rf"[^\S\n]*\n?[^\S\n]*-?(?:(?:{_AUTO_MODIFIER}|more|twice)\s+){{0,3}}(?P<word>[^\W\d_]+(?:[’'-][^\W\d_]+)*)")
+    rf"[^\S\n]*\n?[^\S\n]*-?(?:(?:{_AUTO_MODIFIER}|more|most|quite|rather|twice|very)\s+){{0,3}}"
+    r"(?P<word>[^\W\d_]+(?:[’'-][^\W\d_]+)*)")
 _NO_NOUN_AFTER_HER = _AUTO_CLAUSE_INTRODUCER | _DISPLAYED_DETERMINERS | frozenset({
     "all", "aloud", "each", "he", "here", "i", "instead", "it", "its", "just", "later", "more", "no", "not", "one",
     "she", "there", "they", "too", "twice", "we", "you",

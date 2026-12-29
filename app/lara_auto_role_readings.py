@@ -162,8 +162,12 @@ def _is_auto_described_writing(prefix, body, suffix):
 
 
 def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suffix_truncated=False,
-                                  earlier_reading=False, quoted_lead=None):
-    """Return a role only for a governing tag, a display, or a lexical use."""
+                                  earlier_reading=False, before_asked_her=False, quoted_lead=None):
+    """Return a role only for a governing tag, a display, or a lexical use.
+
+    `before_asked_her` gives the role from before #4305 and #4289, for saved rows. So does `earlier_reading`.
+    """
+    opens_terms = policy is True and not (earlier_reading or before_asked_her)
     # A quotative particle supplies the speech tag even without punctuation.
     if policy is True:
         tail = suffix.lstrip()
@@ -256,7 +260,7 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
     if reading == "AMBIGUOUS":
         return reading
     quote_role = _get_quote_role(prefix, body, suffix, allow_ambiguous=True)
-    if quote_role and policy is True and not earlier_reading and _is_quote_addressed_to_her(prefix, body, suffix):
+    if quote_role and opens_terms and _is_quote_addressed_to_her(prefix, body, suffix):
         return "AMBIGUOUS"
     if quote_role == "AMBIGUOUS":
         if (attached and _LEXICAL_USAGE_CONTEXT.search(prefix) and _AUTO_NOUN_HEAD.match(suffix)
@@ -288,7 +292,7 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
         if (prefix[:article.start()].rstrip()[-1:].isalpha()
                 and _AUTO_OBJECT_END.match(suffix) and not _AUTO_FINITE_PREDICATE.match(suffix)):
             return "NARRATOR"
-    if policy is True and not earlier_reading and _is_auto_described_writing(prefix, body, suffix):
+    if opens_terms and _is_auto_described_writing(prefix, body, suffix):
         return "AMBIGUOUS"
     return None
 

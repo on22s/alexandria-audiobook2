@@ -8,6 +8,7 @@ from lara_written_quote_roles import _is_quote_addressed_to_her
 import pass_quality as pq
 import three_pass_generate as worker
 from generate_script import LLMGenParams
+from roxy_checkpoint_prefix import _row_matches_slice_role
 from tests import hypothesis_profile  # noqa: F401 - install the shared test profile
 from tests.pass_quality_family import PASS_QUALITY_FAMILY
 from tests.test_issue_2928_comma_quotes import get_client
@@ -33,6 +34,25 @@ HEARER_LEADS = (
     "She shouted across at", "After asking", "While telling", "Mr. Vale warned", "They urged", "The guard assured",
     "He was calling to", "She will tell", "Tom bade", "And he said unto", "They spoke to", "He turned and cried toward",
 )
+
+
+# Each form of each verb that has her as its listener, and of each verb that needs `to`, `at`, or `with`.
+TOLD_HER = """address addresses addressed addressing advise advises advised advising answer answers answered answering
+    ask asks asked asking assure assures assured assuring beg begs begged begging bid bids bade bidding caution cautions
+    cautioned cautioning command commands commanded commanding entreat entreats entreated entreating implore implores implored
+    imploring inform informs informed informing instruct instructs instructed instructing order orders ordered ordering
+    promise promises promised promising question questions questioned questioning reassure reassures reassured reassuring
+    remind reminds reminded reminding tell tells told telling urge urges urged urging warn warns warned warning""".split()
+SAID_TO_HER = """answer answers answered answering bark barks barked barking bellow bellows bellowed bellowing call calls
+    called calling confide confides confided confiding cry cries cried crying exclaim exclaims exclaimed exclaiming explain
+    explains explained explaining growl growls growled growling hiss hisses hissed hissing mumble mumbles mumbled mumbling
+    murmur murmurs murmured murmuring mutter mutters muttered muttering plead pleads pleaded pleading remark remarks remarked
+    remarking reply replies replied replying respond responds responded responding roar roars roared roaring say says said
+    saying scream screams screamed screaming shout shouts shouted shouting shriek shrieks shrieked shrieking snap snaps
+    snapped snapping speak speaks spoke speaking stammer stammers stammered stammering talk talks talked talking whisper
+    whispers whispered whispering yell yells yelled yelling""".split()
+SPOKE_WITH_HER = "plead pleads pleaded pleading speak speaks spoke speaking talk talks talked talking".split()
+BAD_TYPES = ("SYSTEM", "BOGUS_ROLE", "", None, 123, ["SPOKEN"])
 
 
 class AskedHerTests(unittest.TestCase):
@@ -74,6 +94,16 @@ class AskedHerTests(unittest.TestCase):
                 with self.subTest(lead=lead, marks=marks):
                     self.assert_speech(f"{lead} her", "Stay here", " and left.", marks)
 
+    def test_every_form_of_a_speech_verb_can_address_her(self):
+        for lead in (*TOLD_HER, *(f"{verb} to" for verb in SAID_TO_HER), *(f"{verb} at" for verb in SAID_TO_HER),
+                     *(f"{verb} softly with" for verb in SPOKE_WITH_HER)):
+            for her in ("her", "HER"):
+                with self.subTest(lead=lead, her=her):
+                    self.assertTrue(_is_quote_addressed_to_her(f"Then {lead} {her} ", "It is late,", " and left.", needs_speech_verb=True))
+        for lead in ("mumbleing to", "added to", "answered with", "replied with"):
+            with self.subTest(lead=lead):
+                self.assertFalse(_is_quote_addressed_to_her(f"Then {lead} her ", "It is late,", " and left."))
+
     def test_a_question_or_a_sentence_after_her_allows_speech_without_a_speech_verb(self):
         for lead, body, tail in (
             ("He turned to her", "Are you ready?", " She nodded."),
@@ -100,6 +130,15 @@ class AskedHerTests(unittest.TestCase):
             ("He told her", "no, only the old one,", " and left."),
             ("He asked her", "Where are you going?", " looking at the door."),
             ("He asked her", "Where are you going?", " slowly and clearly."),
+            ("He asked her", "Where are you going?", " very softly."),
+            ("He asked her", "Where are you going?", " most politely."),
+            ("He asked her", "Where are you going?", " quite calmly and rather slowly."),
+            ("He asked her", "Where are you going?", " rather slowly."),
+            ("He asked HER", "Where are you going?", " She smiled."),
+            ("He stood mumbling to her", "Wait here,", " and left."),
+            ("He explained to her", "It is late,", " and left."),
+            ("He questioned her", "Where were you?", " She looked down."),
+            ("He pleaded with her", "Please stay!", " She hesitated."),
             ("He asked her", "Where are you going?", " his hand on the door."),
         ):
             for marks in MARKS:
@@ -113,6 +152,8 @@ class AskedHerTests(unittest.TestCase):
             ("She wore her", "New", " coat."),
             ("She gave him her", "Are you sure?", " look."),
             ("She gave him her", "Are you sure?", " friendly look."),
+            ("She gave him her", "Are you sure?", " very friendly look."),
+            ("She gave him her", "Are you sure?", " most friendly look."),
             ("She gave him her", "Are you sure?", "\nlook."),
             ("She gave him her", "Are you sure?", "-look."),
             ("She pinned on her", "Go away!", " OK badge."),
@@ -137,6 +178,8 @@ class AskedHerTests(unittest.TestCase):
             ("Her", "Are you sure?", " and her smile hurt him."),
             ("He sighed, her", "Are you sure?", " and her smile in his mind."),
             ("Her", "Good night, sir,", " was cold."),
+            ("CHAPTER ONE\nHer", "Are you sure?", " and her smile hurt him."),
+            ("Georgiana added to her", "How do you do?", " several remarks."),
             ("She gave him her", "Good night, sir!", " was all he heard."),
         ):
             for marks in ("“”", '""'):
@@ -145,6 +188,15 @@ class AskedHerTests(unittest.TestCase):
         for owner in ("his", "their"):
             with self.subTest(owner=owner):
                 self.assert_term(f"She told {owner}", "Go home!", "", "“”")
+
+    def test_lexical_keeps_the_words_that_she_speaks_herself(self):
+        for lead in ("She answered with her", "He turned to her"):
+            text = f"{lead} “Never!” and left."
+            params, analysis = get_reading(text, "lexical")
+            for role in ("NARRATOR", "SPOKEN"):
+                with self.subTest(lead=lead, role=role):
+                    report = pq.get_segment_chunk_quality(text, get_rows(lead, "Never!", "and left.", role), analysis, params)
+                    self.assertEqual(role == "NARRATOR", report["passed"])
 
     def test_marks_without_words_are_not_addressed_to_her(self):
         for body in ("?!", "…"):
@@ -201,6 +253,56 @@ class AskedHerTests(unittest.TestCase):
                         wrong = [*new, *term]
                         wrong[index] = dict(wrong[index], type="SPOKEN")
                         self.assertFalse(is_matching(wrong, counts), wrong[index])
+                    for wrong in (*(dict(new[1], type=kind) for kind in BAD_TYPES), {"text": "Ready?"}):
+                        self.assertFalse(is_matching([new[0], wrong, new[2], *term], counts), wrong)
+
+    def test_a_system_row_cannot_stand_for_what_he_asked_her(self):
+        # The type itself is allowed here. Only the two readings of a quote that the marks settle can refuse it.
+        chunk = "He asked her “Ready?” She nodded."
+        params = LLMGenParams(segmentation="lexical", model_system=True)
+        for role in ("SPOKEN", "NARRATOR", "SYSTEM"):
+            for counts in (None, [3]):
+                with self.subTest(role=role, counts=counts):
+                    self.assertEqual(role != "SYSTEM", pq.is_completed_prefix_matching(
+                        get_rows("He asked her", "Ready?", "She nodded.", role), [chunk], 1, model_system=True, segment_controls=params,
+                        quote_resolutions=["quote_presegmented"], resolutions=["quote_presegmented"], segment_chunk_counts=counts))
+
+    def test_the_marks_never_settled_what_he_asked_her_in_auto(self):
+        chunks, params = ["He asked her “Ready?” She nodded.", "Then she left soon."], LLMGenParams(segmentation="auto")
+        for role in ("SPOKEN", "NARRATOR"):
+            rows = [*get_rows("He asked her", "Ready?", "She nodded.", role), {"type": "NARRATOR", "text": "Then she left, soon."}]
+            for label in ("clean", "quote_presegmented", "quote_presegmented_continuation"):
+                for counts in (None, [3, 1]):
+                    with self.subTest(role=role, label=label, counts=counts):
+                        self.assertEqual(label == "clean", pq.is_completed_prefix_matching(
+                            rows, chunks, 2, auto_quote_roles=True, segment_controls=params, resolutions=[label, "clean"],
+                            quote_resolutions=worker.get_step1_quote_resolutions(chunks, params), segment_chunk_counts=counts))
+
+    def test_a_row_needs_a_role_that_all_its_words_allow(self):
+        both = ("SPOKEN", "NARRATOR")
+        for roles, allowed in (([both], set(both)), ([both, "NARRATOR", None], {"NARRATOR"}), (["SPOKEN", both], {"SPOKEN"}),
+                               (["SPOKEN", "NARRATOR", both], set()), ([None], {*both, "SYSTEM"})):
+            for role in (*both, "SYSTEM"):
+                with self.subTest(roles=roles, role=role):
+                    self.assertEqual(role in allowed, _row_matches_slice_role({"type": role}, roles))
+
+    def test_a_lexical_chunk_that_the_model_split_can_resume(self):
+        # The nested quotation leaves the chunk to the model. Its reply left out the last period, so only the gate can accept it.
+        chunk = "He asked her “Ready?” ‘Then he said “Wait,”’ she added."
+        params = LLMGenParams(segmentation="lexical")
+        decisions = worker.get_step1_quote_resolutions([chunk], params)
+        self.assertEqual([None], decisions)
+        saved = [{"type": "NARRATOR", "text": "He asked her"}, {"type": "NARRATOR", "text": "Ready?"},
+                 {"type": "SPOKEN", "text": "‘Then he said “Wait,”’"}, {"type": "NARRATOR", "text": "she added"}]
+        cases = [(saved, True), ([saved[0], dict(saved[1], type="SPOKEN"), *saved[2:]], True),
+                 ([dict(saved[0], type="SPOKEN"), *saved[1:]], False), ([*saved[:3], dict(saved[3], type="SPOKEN")], False),
+                 *(([saved[0], dict(saved[1], type=kind), *saved[2:]], False) for kind in BAD_TYPES)]
+        for rows, expected in cases:
+            for counts in (None, [4]):
+                with self.subTest(rows=rows, counts=counts):
+                    self.assertEqual(expected, pq.is_completed_prefix_matching(
+                        rows, [chunk], 1, auto_quote_roles=False, segment_controls=params, quote_resolutions=decisions,
+                        resolutions=["clean"], segment_chunk_counts=counts))
 
     def test_single_quotes_resume_with_either_role(self):
         chunks = ["He asked her ‘Ready?’ She nodded.", "Then she left."]
@@ -217,6 +319,16 @@ class AskedHerTests(unittest.TestCase):
                             rows, chunks, 2, auto_quote_roles=worker.get_segment_auto_quote_policy(params),
                             segment_controls=params, quote_resolutions=worker.get_step1_quote_resolutions(chunks, params),
                             resolutions=["clean", "quote_presegmented"], segment_chunk_counts=counts))
+                        for index in range(len(rows)):
+                            for kind in BAD_TYPES:
+                                wrong = [*rows]
+                                wrong[index] = dict(rows[index], type=kind)
+                                # Auto has its own rule for a SYSTEM row in a chunk without quotes (#3214).
+                                expected = (mode, kind, index) == ("auto", "SYSTEM", 3)
+                                self.assertEqual(expected, pq.is_completed_prefix_matching(
+                                    wrong, chunks, 2, auto_quote_roles=worker.get_segment_auto_quote_policy(params),
+                                    segment_controls=params, quote_resolutions=worker.get_step1_quote_resolutions(chunks, params),
+                                    resolutions=["clean", "quote_presegmented"], segment_chunk_counts=counts), wrong[index])
 
     def test_saved_auto_policies_keep_the_old_reading(self):
         policies = {value for module in PASS_QUALITY_FAMILY for name, value in vars(module).items()

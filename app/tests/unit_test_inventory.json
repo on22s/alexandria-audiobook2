@@ -13053,6 +13053,7 @@
   ]
   , "test_issue_3261_quoted_exclamations": [
     "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_book_saved_with_the_described_cry_as_speech_can_resume"
+    , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_british_book_saved_with_the_described_sign_as_speech_can_resume"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_clause_with_as_ends_the_delivery_phrase"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_comparison_or_choice_does_not_doubt_the_cry"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_described_thought_or_term_keeps_its_old_reading"
@@ -13071,6 +13072,7 @@
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_reading_that_did_not_happen_narrates"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_reading_that_happened_nowhere_narrates"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_reading_that_is_doubted_or_taken_back_narrates"
+    , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_sign_beside_a_speech_that_goes_on_in_the_next_chunk_can_resume"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_silent_listener_does_not_silence_the_cry"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_very_long_lead_stays_cheap"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_a_word_of_doubt_is_no_first_name"
@@ -13121,6 +13123,7 @@
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_the_next_sentence_does_not_decide_the_quote"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_the_opening_of_a_comment_shows_its_doubt"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_the_previous_sentence_does_not_decide_the_quote"
+    , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_the_reading_from_before_the_described_signs_is_the_one_that_the_base_had"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_the_speaker_stays_silent_past_a_time_clause"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_the_words_on_a_described_sign_are_not_forced_into_a_voice"
     , "tests.test_issue_3261_quoted_exclamations.QuotedExclamationTests.test_time_place_and_repetition_can_limit_a_completed_reading"
@@ -19746,15 +19749,21 @@
   ]
   , "test_property_4305_asked_her": [
     "tests.test_property_4305_asked_her.AskedHerTests.test_a_book_saved_with_the_old_narration_can_resume"
+    , "tests.test_property_4305_asked_her.AskedHerTests.test_a_lexical_chunk_that_the_model_split_can_resume"
     , "tests.test_property_4305_asked_her.AskedHerTests.test_a_question_or_a_sentence_after_her_allows_speech_without_a_speech_verb"
+    , "tests.test_property_4305_asked_her.AskedHerTests.test_a_row_needs_a_role_that_all_its_words_allow"
+    , "tests.test_property_4305_asked_her.AskedHerTests.test_a_system_row_cannot_stand_for_what_he_asked_her"
     , "tests.test_property_4305_asked_her.AskedHerTests.test_a_tag_after_the_quote_still_settles_it"
     , "tests.test_property_4305_asked_her.AskedHerTests.test_a_term_that_belongs_to_her_stays_narration"
+    , "tests.test_property_4305_asked_her.AskedHerTests.test_every_form_of_a_speech_verb_can_address_her"
     , "tests.test_property_4305_asked_her.AskedHerTests.test_every_speech_verb_can_address_her"
+    , "tests.test_property_4305_asked_her.AskedHerTests.test_lexical_keeps_the_words_that_she_speaks_herself"
     , "tests.test_property_4305_asked_her.AskedHerTests.test_marks_without_words_are_not_addressed_to_her"
     , "tests.test_property_4305_asked_her.AskedHerTests.test_saved_auto_policies_keep_the_old_reading"
     , "tests.test_property_4305_asked_her.AskedHerTests.test_single_quotes_resume_with_either_role"
     , "tests.test_property_4305_asked_her.AskedHerTests.test_step_1_accepts_the_reply_that_it_refused"
     , "tests.test_property_4305_asked_her.AskedHerTests.test_the_hearer_of_a_speech_verb_allows_speech_in_every_mode"
+    , "tests.test_property_4305_asked_her.AskedHerTests.test_the_marks_never_settled_what_he_asked_her_in_auto"
     , "tests.test_property_4305_asked_her.AskedHerTests.test_the_next_speech_keeps_its_own_role"
     , "tests.test_property_4305_asked_her.AskedHerTests.test_the_shape_of_the_words_and_the_tail_do_not_hide_the_hearer"
   ]

@@ -9,9 +9,11 @@ from hypothesis import example, given, strategies as st
 from lara_auto_role_readings import _get_grounded_auto_quote_role
 import pass_quality as pq
 from quotation_style import get_book_style
+from roxy_system_quotes import _get_analysis_before
 from tests import hypothesis_profile  # noqa: F401 - install the shared test profile
 from tests.pass_quality_family import PASS_QUALITY_FAMILY
 from tests.test_issue_2928_comma_quotes import get_client
+from tests.test_issue_3784_long_single_quotes import read_rows
 import three_pass_generate as tp
 
 
@@ -29,8 +31,8 @@ WRITTEN_WORDINGS = (
     ("{The}", "Help!", "{noun} was cut back into the stone."),
     ("{The}", "Help!", "{noun} covered half the bus."),
     ("He ignored {the}", "Keep out!", "{noun} when he saw the sign."),
-    ("He read the poster but ignored {the}", "To arms!", "{noun}."),
-    ("He read the message and ignored {the}", "Come home!", "{noun}."),
+    ("He read the poster but ignored {the}", "To arms!", "cry."),
+    ("He read the message and ignored {the}", "Come home!", "order."),
     ("He saw a hoarding giving {the}", "Keep out!", "{noun}."),
     ("He saw a sign, rusty and bent, giving {the}", "Keep out!", "{noun}."),
 )
@@ -1353,6 +1355,81 @@ class QuotedExclamationTests(unittest.TestCase):
                             quote_resolutions=tp.get_step1_quote_resolutions(chunks, params),
                             resolutions=["quote_presegmented" if mode != "llm" and "“" in text else "clean",
                                          "quote_presegmented"], segment_chunk_counts=counts))
+
+    def test_a_british_book_saved_with_the_described_sign_as_speech_can_resume(self):
+        # The second chunk has one more comma than its source, so only the gate can accept it.
+        chunks = ["He saw a rusty ‘Keep out!’ sign by the gate.", "Then she walked away slowly."]
+        saved = [{"type": "NARRATOR", "text": "He saw a rusty"}, {"type": "SPOKEN", "text": "Keep out!"},
+                 {"type": "NARRATOR", "text": "sign by the gate."}, {"type": "NARRATOR", "text": "Then she walked away, slowly."}]
+        params = tp.LLMGenParams(segmentation="auto", quotation_style="‘’")
+        for swap, counts in ((False, [3, 1]), (True, [1, 3]), (False, None), (True, None)):
+            def is_matching(rows, labels, chunks=chunks[::-1] if swap else chunks, swap=swap, counts=counts):
+                return pq.is_completed_prefix_matching(
+                    rows[3:] + rows[:3] if swap else rows, chunks, 2, auto_quote_roles=tp.get_segment_auto_quote_policy(params),
+                    segment_controls=params, quote_resolutions=tp.get_step1_quote_resolutions(chunks, params),
+                    resolutions=labels[::-1] if swap else labels, segment_chunk_counts=counts)
+
+            with self.subTest(swap=swap, counts=counts):
+                self.assertTrue(is_matching(saved, ["quote_presegmented", "clean"]))
+                narrated = [saved[0], dict(saved[1], type="NARRATOR"), *saved[2:]]
+                self.assertTrue(is_matching(narrated, ["clean", "clean"]))
+                # The marks alone never made these rows.
+                self.assertFalse(is_matching(narrated, ["quote_presegmented", "clean"]))
+                for index in (0, 2):
+                    wrong = [*saved]
+                    wrong[index] = dict(wrong[index], type="SPOKEN")
+                    self.assertFalse(is_matching(wrong, ["quote_presegmented", "clean"]), index)
+
+    def test_a_sign_beside_a_speech_that_goes_on_in_the_next_chunk_can_resume(self):
+        # The base saved these labels. Its reading is newer than #2928, so the reading from before #2928 is no help here.
+        last = "Then she walked away slowly."
+        story = ["«…", "—» Then ‘Stay quiet.\n\n‘Meet me by the gate.’ He saw a rusty ‘Keep out!’ sign.", last]
+        for chunks, labels, *batches in (
+            (["He saw a rusty ‘Keep out!’ sign. ‘I will go.", "‘Look,’ she said.", last],
+             ["quote_presegmented_continuation", "quote_presegmented", "clean"],
+             ("-He saw a rusty", "+Keep out!", "-sign.", "+I will go."), ("+Look,", "-she said."), ("-Then she walked away, slowly.",)),
+            (story, ["clean"] * 3, ("+«…",), ("-—» Then", "+Stay quiet.", "+Meet me by the gate.", "-He saw a rusty", "+Keep out!", "-sign."),
+             ("-Then she walked away, slowly.",)),
+        ):
+            params = tp.LLMGenParams(segmentation="auto", quotation_style="‘’")
+            rows = [read_rows(*batch) for batch in batches]
+            for counts in (None, list(map(len, rows))):
+                def is_matching(rows, chunks=chunks, labels=labels, params=params, counts=counts):
+                    return pq.is_completed_prefix_matching(
+                        rows, chunks, 3, auto_quote_roles=True, segment_controls=params, resolutions=labels,
+                        quote_resolutions=tp.get_step1_quote_resolutions(chunks, params), segment_chunk_counts=counts)
+
+                saved = sum(rows, [])
+                with self.subTest(chunks=chunks, counts=counts):
+                    self.assertTrue(is_matching(saved))
+                    for index, row in enumerate(saved):
+                        if row["text"] not in ("«…", "Then she walked away, slowly."):
+                            wrong = [*saved]
+                            wrong[index] = dict(row, type="NARRATOR" if row["type"] == "SPOKEN" else "SPOKEN")
+                            self.assertFalse(is_matching(wrong), row)
+
+    def test_the_reading_from_before_the_described_signs_is_the_one_that_the_base_had(self):
+        turn = ["«…", "—» Then ‘Stay quiet.\n\n‘Meet me", "by the gate.’ He saw a rusty “Keep out!” sign."]
+        for style, chunks, number, roles, rows in (
+            ("‘’", ["He saw a rusty ‘Keep out!’ sign. ‘I will go.", "‘Look,’ she said."], 0, ["SPOKEN", "SPOKEN"],
+             ("-He saw a rusty", "+Keep out!", "-sign.", "+I will go.")),
+            ("‘’", ["She said, ‘I will stay here ", "and wait.’ He saw a rusty ‘Keep out!’ sign."], 1, ["SPOKEN", "SPOKEN"],
+             ("+and wait.", "-He saw a rusty", "+Keep out!", "-sign.")),
+            ("", turn, 2, [], ("+by the gate.’", "-He saw a rusty", "+Keep out!", "-sign.")),
+            ("", ["«…", "—» He saw a rusty “Keep out!” sign. ‘Go home.\n\n‘And then", "and wait.’ She left."], 1, [],
+             ("-He saw a rusty", "+Keep out!", "-sign.", "+‘Go home.", "+‘And then")),
+            # The inch mark leaves two ways to pair the marks.
+            ("", ["He saw a rusty “Keep out!” sign. “First.\n\n“Second,” he said. It was 6” tall."], 0, [],
+             ("-He saw a rusty", "+Keep out!", "-sign.", "+First.", "+Second,", "-he said. It was 6” tall.")),
+            ("", ["He asked her “Ready?” She nodded."], 0, ["NARRATOR"], ("-He asked her", "+Ready?", "-She nodded.")),
+        ):
+            with self.subTest(chunks=chunks):
+                now = list(pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=True, style=style))[number]
+                chunk = now["marks"].copy if "marks" in now else chunks[number]
+                before = _get_analysis_before("before_asked_her", chunk, now, True)
+                self.assertEqual(roles, [role for *_, role in before.get("auto_quote_spans") or ()])
+                self.assertEqual(read_rows(*rows), before["regions"])
+                self.assertFalse(pq.is_same_quote_reading(chunk, before, now))
 
     def test_older_auto_policies_keep_their_reading_of_a_described_sign(self):
         policies = {value for module in PASS_QUALITY_FAMILY for name, value in vars(module).items()
