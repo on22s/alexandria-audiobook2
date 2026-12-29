@@ -639,7 +639,7 @@ app/routers/voicelab.py	BLE001	5bfab2a81ea2a37c	voicelab_get_config - Boundary r
 app/routers/voicelab.py	F401	edc49bdfab74daae	Tests patch or read this name on the module.
 app/routers/voices.py	B008	09892cae154daddf 9445415e647f2f54 adf3ba6e6960f0cb 42ecf56d770d0f92	Preserve definition-time initialization.
 app/routers/voices.py	B905	5de46770540a48a8 684ac796f06e5b1f	Preserve zip truncation until input lengths are checked.
-app/roxy_checkpoint_prefix.py	B905	e4cc6028a4809bd4 1487bdd6744d0360	Preserve zip truncation until input lengths are checked.
+app/roxy_checkpoint_prefix.py	B905	e4cc6028a4809bd4	Preserve zip truncation until input lengths are checked.
 app/roxy_divider_rows.py	PERF401	524f870cb76b01dd	The loop reads more clearly than a comprehension of this size.
 app/roxy_quote_region_match.py	BLE001	957e53ef20d178ca	_quote_region_findings - Boundary reports failure or records an unavailable result.
 app/roxy_quote_regions.py	B905	3af0365bdbf5549c	Preserve zip truncation until input lengths are checked.

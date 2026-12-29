@@ -2,7 +2,7 @@
 
 [中文主页](Home-CN.md) · [English](Setup-and-Serving.md)
 
-应用通过任何 OpenAI 兼容端点与语言模型通信，端点可以在本机，也可以在远程机器上。README 的[首次启动一节](../../README.md#first-launch-what-to-expect)说明了如何启动 llama.cpp、LM Studio、Ollama 或托管 API。本页说明经过测量、确实重要的服务端设置。
+应用通过任何 OpenAI 兼容端点与语言模型通信，端点可以在本机，也可以在远程机器上。README 的[首次启动一节](../../README_CN.md#首次启动)说明了如何启动 llama.cpp、LM Studio、Ollama 或托管 API。本页说明经过测量、确实重要的服务端设置。
 
 ## 通用规则
 

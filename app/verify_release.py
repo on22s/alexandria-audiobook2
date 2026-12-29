@@ -3,6 +3,7 @@
 
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import io
 import json
@@ -45,7 +46,7 @@ def stop_process_group(process, interrupt=False, timeout=5):
 
 
 def run_command(label, command, cwd, reject_unittest_skips=False, capture_output=True, timeout=None,
-                unittest_shard=None):
+                unittest_shard=None, env=None):
     if timeout is not None and (not isinstance(timeout, (int, float)) or isinstance(timeout, bool)
                                 or not math.isfinite(timeout) or timeout <= 0):
         raise ValueError(f"{label} timeout must be finite and positive")
@@ -60,7 +61,7 @@ def run_command(label, command, cwd, reject_unittest_skips=False, capture_output
     with tempfile.TemporaryDirectory(prefix='alexandria-verifier-owner-') as directory, ExitStack() as stack:
         notice = Path(directory) / 'root-exit.json'
         process = start_owned_subprocess(
-            command, cwd=cwd, stdout=subprocess.PIPE,
+            command, cwd=cwd, env=env, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, errors="backslashreplace",
             start_new_session=(os.name == "posix"),
             creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0),
@@ -102,7 +103,9 @@ def run_command(label, command, cwd, reject_unittest_skips=False, capture_output
                     break
                 if kind == 'error':
                     raise value
-                print(value, end="")
+                # The CI gates stream concurrently. Keep the captured text unchanged
+                # for the unittest parser, and identify each line on the console.
+                print(f"[{label}] {value}" if env is not None else value, end="")
                 if output is not None:
                     output.append(value)
                 if summary_stream is not None:
@@ -152,13 +155,14 @@ def run_report_command(*args, **kwargs):
     return run_command(*args, **kwargs, capture_output=False)
 
 
-def run_ci_workers(app_dir, shard, workers, timeout):
+def run_ci_workers(app_dir, shard, workers, timeout, *, clean_ci=False, census=None):
     """Run isolated parts of one matrix shard and publish only the CI receipt fields."""
     from local_unit_shards import run_local_unit_tests
 
     result = run_local_unit_tests(
         Path(app_dir).parent, workers=workers, shard_count=workers, ci_shard=shard,
-        timeout=timeout, serial_on_low_disk=True, minimum_tests=get_unit_test_floor(shard[1]))
+        timeout=timeout, serial_on_low_disk=True, minimum_tests=get_unit_test_floor(shard[1]),
+        clean_ci=clean_ci, census=census)
     problems = list(result['problems'])
     for worker in result['shards']:
         # Check each final unittest summary independently of the structured receipt.
@@ -190,7 +194,7 @@ def run_ci_workers(app_dir, shard, workers, timeout):
 
 
 def run_unit_test_report(label, command, app_dir, *, workers=None, report_dir=None,
-                         timeout=None, serial_on_low_disk=False, shard=None):
+                         timeout=None, serial_on_low_disk=False, shard=None, clean_ci=False):
     """Record executed identities alongside the independently checked count.
 
     module_duration_seconds sums elapsed startTest/stopTest intervals per module,
@@ -202,7 +206,7 @@ def run_unit_test_report(label, command, app_dir, *, workers=None, report_dir=No
     after the gate succeeds. Older receipts omit them.
     """
     if workers is not None and shard is not None:
-        return run_ci_workers(app_dir, shard, workers, timeout)
+        return run_ci_workers(app_dir, shard, workers, timeout, clean_ci=clean_ci)
     if workers is not None:
         from local_unit_shards import run_local_unit_tests
         result = run_local_unit_tests(Path(app_dir).parent, workers=workers, report_dir=report_dir,
@@ -363,7 +367,7 @@ def validate_unittest_output(output, shard=None, *, minimum_tests=None):
     return int(ran.group(1))
 
 
-def run_api_suite(app_dir, full):
+def run_api_suite(app_dir, full, *, env=None):
     label = "Full isolated API suite" if full else "Quick isolated API suite"
     with tempfile.TemporaryDirectory(prefix="alexandria-release-") as tmp:
         summary_path = Path(tmp) / "api-summary.json"
@@ -372,7 +376,8 @@ def run_api_suite(app_dir, full):
         ]
         if full:
             command.append("--full")
-        run_report_command(label, command, app_dir)
+        options = {} if env is None else {"env": env}
+        run_report_command(label, command, app_dir, **options)
         try:
             summary = json.loads(summary_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
@@ -417,6 +422,71 @@ def run_report_gate(report, name, callback):
         report["gates"].append(gate)
 
 
+TIMEOUT_MODULES = (
+    "tests.test_chain_stage_lib", "tests.test_chain_stage_commit_failures",
+    "tests.test_regate_deadline", "tests.test_e_row_cache_and_scoring",
+    "tests.test_unseen_books_reporting",
+)
+
+
+def get_release_checks(app_dir, full):
+    """Share the release commands between the local and CI runners."""
+    repo = app_dir.parent
+    return {
+        "compile_python": lambda env: compile_python_files(repo) if env is None else run_report_command(
+            "Compile Python files", [sys.executable, "-c",
+            "from verify_release import compile_python_files; compile_python_files('.')"], repo, env=env),
+        "test_inventory": lambda env: run_report_command(
+            "Unit test inventory", [sys.executable, "update_test_inventory.py", "--check"], app_dir, env=env),
+        "tracked_source_text": lambda env: run_report_command(
+            "Tracked source-text hygiene gate",
+            [sys.executable, "tools/audit/check_tracked_source_text.py", "--check"], repo, env=env),
+        "api_contract": lambda env: run_report_command(
+            "API contract snapshots", [sys.executable, "update_api_contract_snapshots.py", "--check"],
+            app_dir, env=env),
+        "api_tests": lambda env: run_api_suite(app_dir, full, env=env),
+        "timeout_contracts": lambda env: validate_unittest_output(run_command(
+            "Verify timeout contracts", [sys.executable, "-m", "ci_env", *TIMEOUT_MODULES, "-v"],
+            app_dir, env=env), minimum_tests=1),
+        "ty": lambda env: run_report_command(
+            "Check Python types with ty", ["uvx", "--isolated", "ty@1.5.0", "check", "--config-file",
+            "tools/typecheck/ty-pilot.toml", "--python", sys.executable], repo, env=env),
+    }
+
+
+def run_ci_gates(report, app_dir, checks, workers):
+    """Join all checks and keep each verdict even if several commands fail."""
+    from local_unit_shards import cache_common_directory, prepare_worker_environment
+
+    def isolated(check):
+        with tempfile.TemporaryDirectory(prefix="aa2-gate-") as directory:
+            return check(prepare_worker_environment(app_dir, Path(directory), common, directory))
+
+    results = {name: {"gates": []} for name in checks}
+    started = time.monotonic()
+    try:
+        common = str(cache_common_directory(app_dir.parent))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {name: pool.submit(run_report_gate, results[name], name,
+                                         lambda check=check: isolated(check))
+                       for name, check in checks.items()}
+    except (OSError, RuntimeError, ValueError, KeyboardInterrupt):
+        report["gates"].append({"name": "ci_gate_pool", "status": "failed",
+                                "duration_seconds": time.monotonic() - started})
+        raise
+    # The verifier reports the last gate as the cause of failure. Keep all
+    # sibling results and put the failing command whose error we raise last.
+    ordered = sorted(futures, key=lambda name: futures[name].exception() is not None)
+    for name in ordered:
+        gates = results[name]["gates"]
+        report["gates"].extend(gates)
+        for gate in gates:
+            if gate["status"] == "failed":
+                print(f"{name} failed: {gate['failure']['message']}", file=sys.stderr, flush=True)
+    for name in reversed(ordered):
+        futures[name].result()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -454,6 +524,10 @@ def main(argv=None):
              "every derived file; ignored when --check-evidence is explicit; other "
              "unsharded gates still run",
     )
+    parser.add_argument("--clean-ci-workers", action="store_true",
+                        help="require an unmodified full shard 1 or depth-one sparse checkout")
+    parser.add_argument("--gate-workers", type=int, choices=range(1, 5),
+                        help="run the seven shard 1 checks in isolated environments, 1 for serial")
     args = parser.parse_args(argv)
     try:
         shard = parse_shard_spec(args.shard) if args.shard is not None else None
@@ -467,6 +541,8 @@ def main(argv=None):
         parser.error('Local unit worker/report/timeout options cannot be combined with --shard')
     if args.workers is not None and (shard is None or args.workers < 1 or args.local_units):
         parser.error('--workers needs a positive count and --shard without --local-units')
+    if (args.clean_ci_workers or args.gate_workers) and args.workers is None:
+        parser.error('CI checkout and gate options require --workers')
     if args.unit_shard_timeout is not None and not 0 < args.unit_shard_timeout < float('inf'):
         parser.error('--unit-shard-timeout must be finite and positive')
     unit_options = {}
@@ -478,7 +554,9 @@ def main(argv=None):
                             timeout=args.unit_shard_timeout, serial_on_low_disk=args.serial_on_low_disk)
     elif shard is not None:
         unit_options = dict(timeout=CI_UNIT_SHARD_TIMEOUT_SECONDS, shard=shard)
-        if args.workers is not None and args.workers > 1:
+        if args.clean_ci_workers:
+            unit_options['clean_ci'] = True
+        if args.workers is not None and (args.workers > 1 or args.clean_ci_workers):
             unit_options['workers'] = args.workers
     runs_other_gates = shard is None or shard[0] == 1
     app_dir = Path(__file__).resolve().parent
@@ -495,20 +573,12 @@ def main(argv=None):
     failure = None
     try:
         if runs_other_gates:
-            run_report_gate(report, "compile_python", lambda: compile_python_files(repo_dir))
-            run_report_gate(
-                report, "test_inventory", lambda: run_report_command(
-                    "Unit test inventory",
-                    [sys.executable, "update_test_inventory.py", "--check"], app_dir,
-                ),
-            )
-            run_report_gate(
-                report, "tracked_source_text", lambda: run_report_command(
-                    "Tracked source-text hygiene gate",
-                    [sys.executable, "tools/audit/check_tracked_source_text.py", "--check"],
-                    repo_dir,
-                ),
-            )
+            checks = get_release_checks(app_dir, args.full)
+            if args.gate_workers:
+                run_ci_gates(report, app_dir, checks, args.gate_workers)
+            else:
+                for name in ("compile_python", "test_inventory", "tracked_source_text"):
+                    run_report_gate(report, name, lambda name=name: checks[name](None))
         # One owner for the checks formerly repeated by ready.sh and CI.
         # ready.sh marks them skipped after regeneration; an explicit
         # --check-evidence still forces them on every shard.
@@ -543,14 +613,9 @@ def main(argv=None):
                 unit_command, app_dir, **unit_options,
             ),
         )
-        if runs_other_gates:
-            run_report_gate(
-                report, "api_contract", lambda: run_report_command(
-                    "API contract snapshots",
-                    [sys.executable, "update_api_contract_snapshots.py", "--check"], app_dir,
-                ),
-            )
-            run_report_gate(report, "api_tests", lambda: run_api_suite(app_dir, args.full))
+        if runs_other_gates and not args.gate_workers:
+            for name in ("api_contract", "api_tests"):
+                run_report_gate(report, name, lambda name=name: checks[name](None))
     except BaseException as exc:
         failure = exc
         report["status"] = "failed"

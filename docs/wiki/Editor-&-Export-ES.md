@@ -68,8 +68,8 @@ revisión de audio, así que notas de revisión posteriores no pueden reetiqueta
 - **Regenerar todo** (en **Lote y herramientas**) vuelve a renderizar todos los fragmentos.
 - **Generar por capítulo** (en **Herramientas del editor**) renderiza solo los capítulos elegidos y muestra un mapa de progreso.
 - **Reparar audio por capítulo y hablante** (en **Herramientas del editor**) permite elegir capítulo y hablantes, previsualizar las líneas exactas y volver a renderizar solo esas líneas.
-- Con el TTS integrado (modo `local`), **Renderizar pendientes** y **Regenerar todo** usan renderizado por lotes, unas 3-6× el tiempo real. Con
-  un servidor TTS externo envían una solicitud por línea en paralelo. Ver
+- Con el TTS integrado (modo `local`), **Renderizar pendientes** y **Regenerar todo** usan renderizado por lotes. Con
+  un servidor TTS externo envían una solicitud por línea en paralelo. Las velocidades medidas están en
   [Generación por lotes](Batch-Generation-ES.md).
 - Ambas respetan el bloqueo de GPU: no empiezan mientras la generación de guion está usando la tarjeta,
   salvo que el modelo de lenguaje esté marcado como no presente en esta GPU.

@@ -25,5 +25,8 @@ class InflightGuardTests(unittest.TestCase):
     def test_cancellation_and_empty_line_release_before_retry(self):
         self.run_scenario('cancellations')
 
+    def test_single_reviews_share_guard_through_confirmations_and_post(self):
+        self.run_scenario('singleReviews')
+
     def test_missing_action_container_does_not_block_generation(self):
         self.run_scenario('missingActions')

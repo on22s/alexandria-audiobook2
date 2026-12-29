@@ -2003,6 +2003,7 @@
   "help.field.export-quality-noise.what": "在下一次 MP3、M4B 或章节检查中，所有声道低于此电平即视为静音。作者设计的停顿不计入；Audacity 检查改为跟踪结构。",
   "help.field.export-quality-reject.what": "如果检测到意外的长时间静音间隔，则拒绝下一次 MP3、M4B 或章节导出。不勾选则仅给出提示结果。失败的尝试会保留先前的交付。",
   "help.field.file-upload.what": "Text、Markdown、EPUB 或 DOCX policy v2：正文段落、已知元数据和经过检查的样式继承。DOCX 需要预览并 Accept；原始文件、文本和回执都会保留。不支持的结构会被拒绝。不会开始任何推断。可查看保留的 DOCX 文件以获取元数据和离线清理指引。",
+  "help.field.levelnarrator.what": "在组装下一次导出前，将每个旁白片段均衡到旁白响度中位数。不会改动源片段，也不会启动任务。",
   "help.field.llm-api-retry-limit.what": "失败的 API 调用（连接错误、速率限制、服务器错误）在放弃前重试多少次。留空则使用各阶段的默认值。",
   "help.field.llm-connect-timeout.what": "打开连接要等待多久。留空则使用请求超时。",
   "help.field.llm-context-length.what": "配置方案用于提示与回复的 token 预算。检测到的更小上下文仍然优先。降低它会限制请求；它不会卸载模型或释放 GPU 内存。",

@@ -2,6 +2,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import wave
 
 import numpy as np
@@ -70,6 +71,21 @@ class ShortAcousticEvidenceTests(unittest.TestCase):
         self.assertEqual(16, len(result['voiced_islands']))
         self.assertEqual('unavailable_island_limit', result['status'])
         self.assertEqual([], result['repetition_candidates'])
+
+    def test_energy_tail_uses_actual_samples_without_counting_frame_padding(self):
+        from hypothesis import example, given, strategies as st
+        from tests import hypothesis_profile
+
+        @given(st.integers(min_value=0, max_value=48000))
+        @example(23999)
+        @example(24000)
+        def check(tail):
+            self.write(np.r_[self.get_modulated_clip(), np.zeros(tail)])
+            with patch('speech_verification_acoustic._load_vad_session', return_value=None):
+                result = get_short_acoustic_evidence(self.path)
+            self.assertEqual('review' if tail >= 24000 else 'no_acoustic_candidate', result['status'])
+            self.assertEqual(1, result['voiced_seconds'])
+        check()
 
 
 if __name__ == '__main__':

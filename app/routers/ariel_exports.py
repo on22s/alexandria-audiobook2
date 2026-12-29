@@ -331,6 +331,7 @@ async def resolve_m4b_publication(request: PublicationSelectionRequest):
 
 
 class M4bExportRequest(BaseModel):
+    level_narrator: StrictBool = False
     export_quality: Optional[ExportQualityOptions] = None
     mastering: Optional[MasteringOptions] = None
     per_chunk_chapters: bool = False
@@ -405,6 +406,7 @@ async def cancel_m4b_export():
 
 
 class ChapterExportRequest(BaseModel):
+    level_narrator: StrictBool = False
     export_quality: Optional[ExportQualityOptions] = None
     mastering: Optional[MasteringOptions] = None
     format: str = "mp3"
@@ -508,6 +510,7 @@ async def preview_chapter_filenames(format: str = "mp3", per_chunk_chapters: boo
                                     book_name: str = "", series_name: str = "",
                                     volume_number: str = "", chapters: Annotated[Optional[List[int]], Query()] = None,
                                     changed_only: bool = False, require_ready: bool = False,
+                                    level_narrator: bool = False,
                                     mastering: Annotated[Optional[str], Query(max_length=512)] = None):
     """The selected filenames an export would write after existing-file reuse."""
     if format not in ("mp3", "wav"):
@@ -529,6 +532,7 @@ async def preview_chapter_filenames(format: str = "mp3", per_chunk_chapters: boo
             padding=padding, book_name=book_name,
             series_name=series_name, volume_number=volume_number,
             chapters=chapters, changed_only=changed_only,
+            **({"level_narrator": True} if level_narrator else {}),
             **({"mastering": mastering_options} if mastering_options is not None else {}))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -555,13 +559,23 @@ def _get_chapter_export_listing():
         raise AppError(409, "Saved book state is unreadable. Reload or switch books before continuing; saved progress and audio have been preserved.", key='error.book.chunk_snapshot_unreadable') from error
 
 
+_HISTORICAL_CHAPTER_KEYS = frozenset((
+    "safety.export.previous_book",
+    "safety.export.pending_recovery",
+    "safety.export.previous_scope",
+))
+
+
 def _get_chapter_export_listing_locked():
     manifest = safe_load_json(os.path.join(_chapter_export_dir(), "manifest.json"), {}) or {}
     rows = []
     for row in get_chapter_export_rows(manifest):
         try:
             path, _ = _exported_chapter_path(row["file"])
-        except HTTPException:
+        except HTTPException as error:
+            historical = error.status_code == 409 and getattr(error, "message_key", None) in _HISTORICAL_CHAPTER_KEYS
+            if error.status_code != 404 and not historical:
+                raise
             rows.append({**row, "exists": False, "bytes": 0})
         else:
             rows.append({**row, "exists": True, "bytes": os.path.getsize(path)})

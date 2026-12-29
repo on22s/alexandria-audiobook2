@@ -308,7 +308,7 @@
             --bs-btn-hover-color: #fff; --bs-btn-hover-bg: #146c43; --bs-btn-hover-border-color: #146c43;
             --bs-btn-active-color: #fff; --bs-btn-active-bg: #146c43; --bs-btn-active-border-color: #146c43;
         }
-        html[data-theme="bread"] .btn-outline-danger {
+        html:not([data-theme]) .btn-outline-danger, html[data-theme="bread"] .btn-outline-danger {
             --bs-btn-color: #b02a37; --bs-btn-border-color: #b02a37;
             --bs-btn-hover-color: #fff; --bs-btn-hover-bg: #b02a37; --bs-btn-hover-border-color: #b02a37;
             --bs-btn-active-color: #fff; --bs-btn-active-bg: #b02a37; --bs-btn-active-border-color: #b02a37;
@@ -317,6 +317,7 @@
            surfaces. Route plain links and outline-primary controls through the
            per-theme accent, whose ratio is pinned by the contrast tests. */
         a, a:hover { color: var(--accent-strong); }
+        html:not([data-theme]) { --bs-link-color: var(--accent-strong); --bs-link-hover-color: var(--accent-strong); }
         .btn-outline-primary {
             --bs-btn-color: var(--accent-strong); --bs-btn-border-color: var(--accent-strong);
             --bs-btn-hover-color: var(--bg-card); --bs-btn-hover-bg: var(--accent-strong); --bs-btn-hover-border-color: var(--accent-strong);
@@ -325,6 +326,12 @@
         .btn:not(:disabled):hover { filter: brightness(1.06); }
         .btn:not(:disabled):active { transform: translateY(1px); }
         .btn:disabled, .btn.disabled { cursor: not-allowed; opacity: 0.62; }
+        /* Light: keep disabled labels at 3:1 or better. An outline button fades its
+           own ink; Bootstrap would switch it to raw yellow or cyan (1.4:1). */
+        html:not([data-theme]) .btn:is(:disabled, .disabled) { opacity: 0.78; }
+        html:not([data-theme]) :is([class*="btn-outline-"], .btn-link):is(:disabled, .disabled) {
+            --bs-btn-disabled-color: var(--bs-btn-color); --bs-btn-disabled-border-color: var(--bs-btn-border-color);
+        }
         .card { border-radius: var(--radius-md); }
         .card-header { border-top-left-radius: inherit; border-top-right-radius: inherit; }
         .form-control, .form-select { border-radius: var(--radius-sm); }
@@ -491,7 +498,7 @@
             background-color: #0d6efd;
             color: #fff;
         }
-        .report-list-item.active .text-muted { color: rgba(255,255,255,0.75) !important; }
+        .report-list-item.active .text-muted { color: #fff !important; }
 
         /* Step indicator */
         .step-indicator {
@@ -832,6 +839,15 @@
             border-color: #198754;
         }
 
+        /* Light: Bootstrap draws an unticked box or switch in #dee2e6, 1.3:1 on
+           white. Use the field border every other input has. */
+        html:not([data-theme]) .form-check-input:not(:checked) { border-color: var(--border-input); }
+        html:not([data-theme]) .form-switch .form-check-input:not(:checked) {
+            --bs-form-switch-bg: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='3' fill='%23606970'/%3e%3c/svg%3e");
+        }
+        html:not([data-theme]) .form-check-input:disabled,
+        html:not([data-theme]) .form-check-input:disabled ~ .form-check-label { opacity: 0.78; }
+
         /* ── Bootstrap bg utility overrides ────────────────────────────── */
         html[data-theme="night"] .bg-white,
         html[data-theme="leek"] .bg-white,
@@ -859,6 +875,11 @@
            there or #sys-status-error would drop to ~2.5:1. */
         html:not([data-theme]) .text-warning,
         html[data-theme="bread"] .text-warning { color: #856404 !important; }
+        /* Same problem for the other status inks: info cyan is 1.96:1 on white,
+           and red, green and blue drop to 4.3:1 on --bg-card-header. */
+        html:not([data-theme]) :is(.text-info, .text-primary) { color: var(--accent-strong) !important; }
+        html:not([data-theme]) .text-success { color: #146c43 !important; }
+        html:not([data-theme]) .text-danger { color: #b02a37 !important; }
         html:not([data-theme]) .navbar .text-warning,
         html[data-theme="bread"] .navbar .text-warning { color: #ffc107 !important; }
         html[data-theme="night"] .bg-body,
@@ -1121,7 +1142,7 @@
             --pc98-focus:            #0000cc;
             --pc98-dither-a:         #bbbbbb;
             --pc98-dither-b:         #dddddd;
-            --pc98-disabled-ink:     #777777;
+            --pc98-disabled-ink:     #444444;
             --pc98-tint-success:     #ccffcc;
             --pc98-tint-danger:      #ffcccc;
             --pc98-tint-warning:     #ffffcc;
@@ -1483,6 +1504,9 @@
             --bs-btn-disabled-bg: var(--accent-fill);
             --bs-btn-disabled-border-color: var(--accent-fill);
         }
+        /* Light: Bootstrap sets outline: 0 and draws focus as a box-shadow, which the
+           keycap lip in micro-interactions.css replaces, so buttons had no ring. */
+        html:not([data-theme]) :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 3px solid var(--accent-strong); outline-offset: 2px; }
         html:is([data-theme="night"], [data-theme="super-night"]) :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible,
         html:is([data-theme="night"], [data-theme="super-night"]) .navbar .nav-link:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 
@@ -1834,7 +1858,7 @@
                             <label data-i18n="setup.llm.llm-key.label" class="form-label" for="llm-key">API Key</label>
                             <div class="input-group">
                                 <input type="password" class="form-control" id="llm-key" value="local" aria-describedby="llm-key-help">
-                                <button data-i18n="setup.llm.llm-key-toggle.button" type="button" class="btn btn-outline-secondary" id="llm-key-toggle" aria-controls="llm-key" aria-pressed="false" onclick="toggleLlmKeyVisibility()">Show key</button>
+                                <button data-i18n="setup.llm.llm-key-toggle.button" type="button" class="btn btn-outline-secondary" id="llm-key-toggle" aria-controls="llm-key" aria-pressed="false" disabled onclick="toggleLlmKeyVisibility()">Show key</button>
                             </div>
                             <div data-i18n-html="setup.llm.llm-key-help.help" class="form-text" id="llm-key-help">Use <code>env:NAME</code> to read the key from an environment variable instead of storing it here.</div>
                         </div>
@@ -4674,6 +4698,11 @@
                             <details id="export-mastering-options" class="workflow-disclosure mt-3 text-start">
                                 <summary data-i18n="audio.mastering.title" data-i18n-attr="title:audio.mastering.title-attr" title="Optional processing applied to assembled exports, with measured output results">Optional export mastering</summary>
                                 <p class="small mt-2" data-i18n="audio.mastering.intro">Applies to the next merged MP3, MP3/WAV chapters or M4B. Source clips and Audacity tracks stay unchanged. Analysis and encoding use CPU and extra disk/time. These targets do not certify distribution compliance.</p>
+                                <label class="form-check">
+                                    <input type="checkbox" id="levelNarrator" class="form-check-input" autocomplete="off" onchange="resetExportMasteringView()" data-i18n-attr="title:audio.mastering.intro" title="Applies to the next merged MP3, MP3/WAV chapters or M4B. Source clips and Audacity tracks stay unchanged. Analysis and encoding use CPU and extra disk/time. These targets do not certify distribution compliance.">
+                                    <span class="form-check-label"><span data-i18n="audio.m4b.narrator-label">Narrator</span> · <span data-i18n="audio.mastering.loudness-label">Integrated loudness (LUFS)</span>
+                                        <small class="text-muted">−38, −30, −22 → −30, −30, −30</small></span>
+                                </label>
                                 <label class="form-check"><input type="checkbox" id="export-mastering-enabled" class="form-check-input" onchange="resetExportMasteringView()"><span class="form-check-label" data-i18n="audio.mastering.enable">Enable mastering for the next export</span></label>
                                 <div class="row g-2 mt-1"><div class="col-sm-6"><label class="form-label" for="export-mastering-loudness" data-i18n="audio.mastering.loudness-label">Integrated loudness (LUFS)</label><input id="export-mastering-loudness" type="number" class="form-control" value="-18" min="-24" max="-14" step="0.5" oninput="resetExportMasteringView()"></div><div class="col-sm-6"><label class="form-label" for="export-mastering-peak" data-i18n="audio.mastering.peak-label">True-peak ceiling (dBTP)</label><input id="export-mastering-peak" type="number" class="form-control" value="-2" min="-9" max="-1" step="0.5" oninput="resetExportMasteringView()"></div></div>
                                 <button type="button" class="btn btn-outline-secondary btn-sm mt-2" onclick="loadExportMasteringReports()" data-i18n="audio.mastering.show" data-i18n-attr="title:audio.mastering.show-title" title="Verify output file identity and show measured results for this book">Show verified export measurements</button>

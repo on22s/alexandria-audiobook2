@@ -4,6 +4,8 @@
 
 说话人归属结果的紧凑索引。原始 JSON 产物是事实来源；本页是一张地图，用来比较各次运行而不混淆测试集。所有产物都列在 [RESULTS_INDEX.md](../../RESULTS_INDEX.md) 中。
 
+另见英文版的[提示词对比](Results.md#prompt-comparisons)、[语音质量](Results.md#speech-quality)和[运行时间](Results.md#run-times)。
+
 ## 怎么读这些表
 
 - **准确率**把未回答或无效的行计为错误。
@@ -58,6 +60,17 @@
 - **《太阳照常升起》** 是版权干净 `michel2v1` 适配器（Qwen3.8 那些行）的训练小说之一。它们诚实的留出数字是另外八部：Q4_K_M、UD-Q3_K_XL 和 UD-IQ2_XXS 上 +1.0 到 +1.3。window25 和 KL 适配器从未在这九部中的任何一部上训练。
 - **Muse KL seed 1 在 IQ3_XXS** 上在 A6000 上得 −1.5（p=0.003），而上面的 seed 2 在 A100 上得 +1.5。一次在 A6000 上测试 seed 2、以区分 seed 与 GPU 的测试已排队。
 - 一些产物只存在于实验文件夹里、未提交；给出名称是为了能在 [RESULTS_INDEX.md](../../RESULTS_INDEX.md) 里找到它们。
+
+## 中文说话人归属测试
+
+[中文测试程序](../../app/experiments/chinese_attribution.py)用编号代替人物姓名，默认模型为 `qwen/qwen3-14b`。在 2026年9月8日的一组对照测试中，分别关闭（scale 0）和开启（scale 1）适配器，结果如下。
+
+| 测试集 | 不用适配器 | 使用适配器 |
+|---|---:|---:|
+| [JY](../../ab_test_runtime/experiments/chinese_attribution__r16_seed20260904__jy_test__20260908.json) | 146/150 | 146/150 |
+| [WP](../../ab_test_runtime/experiments/chinese_attribution__r16_seed20260904__wp_test__20260908.json) | 84/150 | 79/150 |
+
+两个测试集各有 150 个样本。任务和英文小说测试不同，分数不能直接比较。
 
 ## 纯基座结果
 

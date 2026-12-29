@@ -2808,6 +2808,52 @@ class ContextualDashResumeTests(unittest.TestCase):
         if mode == "auto":
             self.assertEqual(["quote_presegmented"], tp.get_step1_quote_resolutions([source], _auto_params()))
 
+    def test_sign_after_a_spoken_quote_survives_the_worker_and_resume(self):
+        source = "— “Go!” said Jo. “Welcome!” read the sign."
+        for mode in ("auto", "lexical", "quotes", "llm"):
+            with self.subTest(mode=mode):
+                first = "“Go!”" if mode == "quotes" else "Go!"
+                truth = _rows(("S", first), ("N", "said Jo. “Welcome!” read the sign."))
+                wrong = _rows(("S", first), ("N", "said Jo."), ("S", "Welcome!"), ("N", "read the sign."))
+                self.check_worker_and_resume(mode, source, truth, wrong)
+
+    def test_comma_tail_accepts_narration_and_resumes_an_earlier_marks_split(self):
+        from fastapi import HTTPException
+        from routers import script
+        from tests.test_dash_tag_tails import _COMMA_TAGS
+
+        for opening, tag, tail in _COMMA_TAGS:
+            source = f"— {opening} {tag} {tail}"
+            old = _rows(("S", opening), ("N", tag), ("S", tail))
+            narrated = _turn(opening, f"{tag} {tail}")
+            for mode in ("auto", "lexical"):
+                with self.subTest(source=source, mode=mode):
+                    self.check_worker_and_resume(mode, source, narrated, _rows(("S", source[2:])), keep_reply=True)
+                    params = _auto_params()
+                    params.segmentation = mode
+                    params.quotation_style = ""
+                    records = [{"text": chunk} for chunk in (source, "A bell rang.", "It was noon.")]
+                    spec = dict(chunk_digests=tp.get_segment_chunk_digests(records), params=vars(params),
+                                **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+                    for counted in (True, False):
+                        checkpoint = dict(stage="segment", chunks_done=2, resolutions=["quote_presegmented", "clean"],
+                                          segmented=old + _rows(("N", "A bell rang.")))
+                        if counted:
+                            checkpoint["segment_chunk_counts"] = [3, 1]
+                        self.assertIsNone(script._get_verified_checkpoint_cut(checkpoint, records, spec))
+                        checkpoint["segmented"][1] = dict(old[1], type="SPOKEN")
+                        with self.assertRaises(HTTPException) as error:
+                            script._get_verified_checkpoint_cut(checkpoint, records, spec)
+                        self.assertEqual(409, error.exception.status_code)
+
+    def test_nested_title_in_comma_tail_stays_narrated_across_modes(self):
+        source = "— Yes, he said, reading “Emma.”"
+        truth = _turn("Yes,", "he said, reading “Emma.”")
+        wrong = _rows(("S", "Yes, he said,"), ("N", "reading “Emma.”"))
+        for mode in ("auto", "lexical", "llm"):
+            with self.subTest(mode=mode):
+                self.check_worker_and_resume(mode, source, truth, wrong, keep_reply=True)
+
     def test_an_inscription_after_a_reporting_clause_stays_narrated(self):
         for sentence in ('“Keep out!” was painted on the wall.', '“Look out!” is the book’s title.',
                          '“Time’s up.” became the school motto.'):

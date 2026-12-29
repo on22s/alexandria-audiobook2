@@ -13,12 +13,12 @@ y cómo; las páginas de guía de usuario dicen cómo usar la app.
 
 - **Usa la app:** [Instala](../../README_ES.md#instalación), conecta un LLM y luego sigue
   [Tu primer audiolibro](../../README_ES.md#tu-primer-audiolibro). Empieza con la
-  [muestra corta](../examples/first-book.txt) original, asigna presets de CustomVoice, renderiza, combina y
+  [muestra corta](../examples/first-book.txt) original (en inglés), asigna presets de CustomVoice, renderiza, combina y
   descarga un MP3 antes de intentar un libro completo.
 - **中文入门：**[安装与第一本有声书](../../README_CN.md#从这里开始)。本 Wiki 的详细页面也有[中文版](Home-CN.md)。
 - **Investiga o desarrolla:** las [páginas de investigación de abajo](#investigación),
   [GOALS](../../GOALS.md), [RECIPES](../../RECIPES.md) y
-  [las instrucciones para colaboradores](../../README_ES.md#colaborar) conservan las mediciones,
+  [las instrucciones para colaboradores](../../.github/CONTRIBUTING.md) conservan las mediciones,
   los pasos de reproducción y el flujo de desarrollo. Nada de eso es requisito para hacer un libro.
 
 - **日本語：**[日本語 Wiki](Home-JA.md)と[インストール・最初のオーディオブック](../../README_JA.md#インストール)。

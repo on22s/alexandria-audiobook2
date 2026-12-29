@@ -36,6 +36,8 @@ from xml_namespace_limits import check_xml_names
 EPUB_MIME = "application/epub+zip"
 MAX_FEED_PLAIN_ATTRS_PER_TAG = 64
 MAX_FEED_PLAIN_ATTRS = 40_000
+MAX_FEED_DEPTH = 512
+MAX_FEED_NODES = 100_000
 _ACQ_RELS = {"http://opds-spec.org/acquisition", "acquisition"}
 _DRM_MARKERS = ("drm", "protected", "adobe.adept", "obfuscated-swdrm",
                 "rights.hashes", "license")
@@ -700,6 +702,8 @@ def parse_feed(data, feed_url):
     try:
         check_xml_names(
             raw,
+            max_depth=MAX_FEED_DEPTH,
+            max_nodes=MAX_FEED_NODES,
             max_plain_attrs_per_tag=MAX_FEED_PLAIN_ATTRS_PER_TAG,
             max_plain_attrs=MAX_FEED_PLAIN_ATTRS,
         )

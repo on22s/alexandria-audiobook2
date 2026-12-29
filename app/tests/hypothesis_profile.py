@@ -1,6 +1,6 @@
 """The one bounded, deterministic Hypothesis profile for the unit suite.
 
-The suite runs as six CI shards under ``unittest discover``, so a property test
+The suite runs on eight Linux CI shards with four workers each, so a property test
 must cost a few seconds at most and must never flake. These settings buy that:
 
 * ``derandomize=True`` makes every run draw the same sequence, so a red CI run

@@ -39,6 +39,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(["tests", "oldest Python tests", "rolling Ubuntu qualification"], names)
 
     def test_bound_only_the_advisory_matrices(self):
+        paths = _load_workflow("rolling-ubuntu.yml")["on"]["pull_request"]["paths"]
+        self.assertLessEqual({"app/ci_sparse.py", "app/ci_sparse_census.py", "app/local_unit_shards.py"},
+                             set(paths))
         inputs = self.workflow["on"]["workflow_call"]["inputs"]
         self.assertEqual({"type": "number", "default": "8"}, inputs["unit_max_parallel"])
         self.assertNotIn("stage_behind_derived", inputs)
@@ -105,10 +108,10 @@ class WorkflowTests(unittest.TestCase):
             if os_name == "linux":
                 self.assertEqual("${{ inputs.linux_runner || 'ubuntu-24.04' }}", seed["runs-on"])
                 wanted = [step for step in job["steps"] if step.get("id") in {
-                    "setup-python", "runner", "apt-cache", "env-key", "env-cache", "dependencies"
+                    "setup-python", "runner", "apt-cache", "env-key", "env-cache", "dependencies", "numba"
                 } or step.get("name") == "Install system libraries (pydub)"
                     or step.get("uses", "").startswith("astral-sh/setup-uv@")]
-                self.assertEqual(8, len(wanted))
+                self.assertEqual(9, len(wanted))
             else:
                 self.assertEqual("windows-latest", seed["runs-on"])
                 self.assertEqual(self.jobs["windows-owner"]["runs-on"], seed["runs-on"])
@@ -124,11 +127,86 @@ class WorkflowTests(unittest.TestCase):
             checkout, *install = seed["steps"]
             self.assertEqual(job["steps"][0]["uses"], checkout["uses"])
             paths = checkout["with"]["sparse-checkout"].splitlines()
-            expected_paths = ["app", ".github/workflows"]
-            if os_name == "windows":
-                expected_paths.append("tools/ci")
+            expected_paths = (
+                ["app", "tools", ".github/workflows"]
+                if os_name == "linux"
+                else ["app", ".github/workflows", "tools/ci"]
+            )
             self.assertEqual(expected_paths, paths)
             self.assertEqual(wanted, install)
+
+    def test_weekly_census_pairs_the_same_full_and_sparse_trees_as_the_eight_shards(self):
+        unit = self.jobs["unit"]
+        census = self.jobs["sparse-census"]
+        self.assertEqual("github.event_name == 'schedule' && github.workflow == 'tests'", census["if"])
+        self.assertEqual([{"cron": "37 7 * * 0"}], self.workflow["on"]["schedule"])
+        self.assertEqual({"shard": [f"{i}/8" for i in range(1, 9)]}, unit["strategy"]["matrix"])
+        self.assertEqual(unit["strategy"]["matrix"], census["strategy"]["matrix"])
+        self.assertEqual("false", census["strategy"]["fail-fast"])
+        full, sparse = unit["steps"][:2]
+        self.assertEqual("matrix.shard == '1/8'", full["if"])
+        self.assertEqual("matrix.shard != '1/8'", sparse["if"])
+        self.assertEqual({"fetch-depth": "0", "persist-credentials": "false"}, full["with"])
+        self.assertEqual({"fetch-depth": "1", "persist-credentials": "false",
+                          "sparse-checkout-cone-mode": "false",
+                          "sparse-checkout": "/*\n!/ab_test_runtime/\n"}, sparse["with"])
+        self.assertEqual(full["with"], census["steps"][0]["with"])
+        self.assertEqual(dict(sparse["with"], path=".census-sparse"), census["steps"][1]["with"])
+        self.assertEqual('python ci_sparse_census.py ../.census-sparse "${{ matrix.shard }}"',
+                         census["steps"][-1]["run"])
+        verify, = [step for step in unit["steps"] if step.get("id") == "verify"]
+        install = "bash ../tools/vale/install.sh"
+        vale, = [step for step in unit["steps"] if step.get("run") == install]
+        for step in (vale, verify):
+            self.assertEqual("${{ !cancelled() && steps.dependencies.outcome == 'success' "
+                             "&& steps.numba.outcome == 'success' }}", step["if"])
+        self.assertEqual({"run": install}, census["steps"][-2])
+        self.assertEqual(dict.fromkeys(("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"), "1"),
+                         verify["env"])
+        self.assertEqual(verify["env"], census["steps"][-1]["env"])
+
+    def test_cache_miss_warms_once_and_hits_require_a_complete_template(self):
+        step, = [step for step in self.jobs["unit"]["steps"] if step.get("id") == "numba"]
+        self.assertIn(step, self.jobs["sparse-census"]["steps"])
+        self.assertEqual({"NUMBA_CPU_NAME": "generic"}, step["env"])
+        prepare = r'''
+python() {
+    test "$1" = ../tools/prepare_librosa_cache.py || exit 5
+    echo warm >> "$pythonLocation/calls"
+    touch "$NUMBA_CACHE_DIR/pitch.nbi" "$NUMBA_CACHE_DIR/pitch.1.nbc"
+    echo "$message"
+}
+'''
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            cache = root / "numba-cache"
+            output = root / "env"
+            env = dict(os.environ, **step["env"], pythonLocation=folder, GITHUB_ENV=str(output))
+
+            def run(hit, message="librosa is ready."):
+                script = step["run"].replace("${{ steps.env-cache.outputs.cache-hit }}", hit)
+                return subprocess.run(["bash", "-c", prepare + script], env=dict(env, message=message),
+                                      capture_output=True, timeout=10).returncode
+
+            self.assertNotEqual(0, run("true"))
+            self.assertEqual(0, run("false"))
+            try:
+                for path in (cache, *cache.iterdir()):
+                    self.assertEqual(0, path.stat().st_mode & 0o222, path)
+                self.assertEqual(0, run("true"))
+                self.assertEqual(["warm"], (root / "calls").read_text(encoding="utf-8").splitlines())
+                self.assertEqual([f"AA2_NUMBA_CACHE_TEMPLATE={cache}", "NUMBA_CPU_NAME=generic"] * 2,
+                                 output.read_text(encoding="utf-8").splitlines())
+            finally:
+                cache.chmod(0o700)
+            for file in cache.iterdir():
+                file.unlink()
+                self.assertNotEqual(0, run("true"))
+                file.touch()
+            for file in cache.iterdir():
+                file.unlink()
+            cache.rmdir()
+            self.assertNotEqual(0, run("false", message="could not prepare"))
 
     def test_disable_only_the_duplicate_wheel_cache_and_log_topology_once(self):
         for name, enabled in (("unit", "false"), ("colab-python-313", "true"),
@@ -138,7 +216,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(enabled, uv["with"]["enable-cache"])
         steps = self.jobs["unit"]["steps"]
         topology, = [step for step in steps if "lscpu" in step.get("run", "")]
-        self.assertEqual("matrix.shard == '1/6'", topology["if"])
+        self.assertEqual("matrix.shard == '1/8'", topology["if"])
         self.assertEqual("lscpu | tee -a runner-identity.txt", topology["run"])
         self.assertLess(steps.index(topology), next(i for i, step in enumerate(steps)
                                                    if step.get("name") == "Upload runner identity"))

@@ -40,7 +40,23 @@ _PREFLIGHT_FORMAT_WIDTH_RE = re.compile(r"\d+")
 _MAX_PREFLIGHT_FORMAT_WIDTH = 1000
 
 
-class _ExcessiveFormatWidthError(ValueError):
+class _Step1FormatError(ValueError):
+    """A saved Step 1 template failed while sizing an actual model request."""
+
+
+class _SizingTemplate(str):
+    def format(self, *args, **kwargs):
+        # Auto can skip Step 1. Only the actual lookup proves that the
+        # template was used, and a shorter sample can fail at a different field.
+        try:
+            return super().format(*args, **kwargs)
+        except (KeyError, IndexError, ValueError, AttributeError, TypeError) as exc:
+            if args or kwargs.keys() != {"chunk"} or not isinstance(kwargs["chunk"], str):
+                raise
+            raise _Step1FormatError("Invalid saved Step 1 prompt placeholder.") from exc
+
+
+class _ExcessiveFormatWidthError(_Step1FormatError):
     """Raised before str.format allocates memory on an excessive format width (#3957)."""
 
 
@@ -310,8 +326,9 @@ def get_script_sizing_settings(config):
         'segment_system_prompt', 'segment_user_prompt_template',
         'instruct_system_prompt', 'instruct_user_prompt_template')}
     seg_tpl = prompts.get('segment_user_prompt_template')
-    if isinstance(seg_tpl, str) and _has_excessive_format_width(seg_tpl):
-        prompts['segment_user_prompt_template'] = _GuardedFormatTemplate(seg_tpl)
+    if isinstance(seg_tpl, str):
+        template = _GuardedFormatTemplate if _has_excessive_format_width(seg_tpl) else _SizingTemplate
+        prompts['segment_user_prompt_template'] = template(seg_tpl)
     variant, texts = resolve_attribute_prompt(config)
     reasoning_effort = _get_effective_reasoning_effort(params) or None
     return {**settings, **{field: value for field, value in prompts.items() if value},

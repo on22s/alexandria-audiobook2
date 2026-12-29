@@ -3,6 +3,7 @@
 Part of the roxy_single_quote_spans split (#4403).
 """
 
+import bisect
 import re
 from lazy_regex import lazy_compile
 from dialogue_spans import (
@@ -20,6 +21,7 @@ from dialogue_spans import (
 )
 
 from roxy_quote_vocabulary import QUOTE_MARKS, _PAIRED_QUOTE_CHARS, _SENTENCE_END, _SINGLE_QUOTE_OPEN_CLOSE
+from roxy_auto_quote_roles import _AUTO_REPORTING_CLAUSES, _is_auto_reporting_subject
 from lara_paired_quotes import _get_wrapped_line_start
 
 # The words before a title that name it as a source (`— Excerpt from “War and Peace.”`), and before its author.
@@ -388,8 +390,34 @@ def _has_stopped_dash_lead(text, start, end):
     return _STOPPED_DASH_LEAD.search(text, start, end) is not None
 
 
-def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_spans=()):
-    """-> ({dash: reading}, {dash: range the reply decides}, {dash: [range behind a clause]}) for the dialogue turns.
+def _is_independent_quote(text, at, end, opener, parts):
+    """A complete sentence precedes the quote, with no earlier reporting clause."""
+    return ((_has_stopped_dash_lead(text, at + 1, opener)
+             or _STANDALONE_NO.fullmatch(text, at + 1, opener))
+            and not any(role == "NARRATOR" and stop <= opener for role, _, stop in parts)
+            and not _is_wrapped_narration_dash(text, at, end))
+
+
+def _get_tagged_dash_single(text, at, end, speeches):
+    """Find a whole single-quoted turn with its own English dash tag (#4466)."""
+    index = bisect.bisect_left(speeches, (at,))
+    if index == len(speeches) or speeches[index][3] >= end:
+        return None
+    opener, _, _, close = speech = speeches[index]
+    # Skip extra opening dashes (`——He left.`), then reject an earlier
+    # interior dialogue break that can give the lead its own speaker and tag.
+    if re.search("[—–]", text[at + 1:opener].lstrip("—–")):
+        return None
+    tail = text[close + 1:end].strip().rstrip(".!?…")
+    if not tail.startswith(("—", "–")):
+        return None
+    tag = _AUTO_REPORTING_CLAUSES[True][1].fullmatch(tail[1:])
+    return speech if tag and _is_auto_reporting_subject(tag, attached=True) else None
+
+
+def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_spans=(),
+                    single_speeches=(), lexical_singles=(), defer_unsettled_singles=False):
+    """Return each dash reading, undecided range, resumed clause and independently tagged single quotation.
 
     A chunk that also has quotation marks outside its dash lines can be a book
     in quotation marks. There, a line dash also begins a credit (`— Leo
@@ -401,7 +429,9 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
     """
     readings = {}
     undecided = []
-    stopped = set()
+    stopped = set(lexical_singles)
+    tagged = {}
+    all_dash_lines = dash_lines
     reporting_starts = {}
     clauses = {}
     explicit_credits = set()
@@ -416,17 +446,24 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
         if _is_explicit_russian_credit(text, at, end, nested):
             reading = ([("NARRATOR", at, end)], False, None, [], nested)
             explicit_credits.add(at)
-        if nested:
+        # The dash mask recognizes curly marks but not straight apostrophes.
+        # Keep the single-quote scanner's offsets for the Lexical reading.
+        if single_speeches and (speech := _get_tagged_dash_single(text, at, end, single_speeches)):
+            if (nested is not None and all(speech[0] <= a and b <= speech[3] + 1 for a, b in nested)
+                    and _is_independent_quote(text, at, end, speech[0], reading[0])):
+                tagged[at] = speech
+        if nested and _is_independent_quote(text, at, end, nested[0][0], reading[0]):
             opener, closer = nested[0]
             tail = text[closer:end]
-            if ((_has_stopped_dash_lead(text, at + 1, opener)
-                 or _STANDALONE_NO.fullmatch(text, at + 1, opener))
-                    and (_is_quote_reporting_tag(
-                            tail, quote_stopped=_is_stopped_reporting_quote(text, opener, closer))
-                         or _get_inner_stop(text, opener, closer) == "," and _is_dash_attribution(tail.strip(" .")))
-                    and not any(role == "NARRATOR" and stop <= opener for role, _, stop in reading[0])
-                    and not _is_wrapped_narration_dash(text, at, end)):
+            quote_tag = _is_quote_reporting_tag(
+                tail, quote_stopped=_is_stopped_reporting_quote(text, opener, closer))
+            if quote_tag or _get_inner_stop(text, opener, closer) == "," and _is_dash_attribution(tail.strip(" .")):
                 stopped.add(at)
+                # Only Lexical replays these lines. None leaves an extended tag or
+                # comma attribution to the reply instead of certifying narration.
+                if (defer_unsettled_singles and text[opener] in _SINGLE_QUOTE_OPEN_CLOSE
+                        and (tail.lstrip(_HORIZONTAL_SPACE).startswith(("—", "–")) or not quote_tag)):
+                    tagged.setdefault(at, None)
         readings[at] = reading
         if reading[4] is None and reading[2] is None and nested:
             undecided.append(at)
@@ -493,8 +530,14 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
     wrapped_narr = {at for at, end in dash_lines.items()
                     if readings[at][4] and not is_quote_alone(at)
                     and _is_wrapped_narration_dash(text, at, end)}
+
+    def has_other_tag(turns):
+        return any(is_tagged(at) for at in dash_lines.keys() - turns - wrapped_narr)
+
+    if tagged and has_other_tag(stopped | tagged.keys()):
+        tagged.clear()
     owned = []
-    if stopped and not any(is_tagged(at) for at in dash_lines.keys() - stopped - wrapped_narr):
+    if stopped and not has_other_tag(stopped):
         # The ordinary quote reader owns a new sentence with its own marked speech (`— Wait here. “Go,” Paul.`).
         # Beside a turn with a tag, the dash speaks its first sentence too, so the reply decides.
         owned = [(at, dash_lines[at]) for at in stopped]
@@ -533,7 +576,7 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
                 and not has_marks_outside([*dash_lines.items(), *wrapped, *owned])):
             # Only the owned lines hold marks, and they are dash lines too. So nothing shows a book in quotation marks,
             # and a finished sentence beside them is speech (`—I stay.\n—He left. “Go!”—said Paul.`, #4311).
-            # Single marks alone settle no line, because Lexical would certify `‘Go!’` as narration. The reply decides.
+            # Single marks alone leave the plain lines to the reply (#4311).
             settled = ({at for at in dash_lines if is_finished_speech(at)}
                        if any(mark in text for mark in QUOTE_MARKS) else set())
             undecided = [at for at, end in dash_lines.items() if at not in settled and not is_quote_alone(at)
@@ -550,6 +593,8 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
         readings = {at: reading for at, reading in readings.items() if at in proven or at in explicit_credits}
     else:
         undecided = sorted({*undecided, *credits, *wrapped_narr})
+    if lexical_singles:
+        undecided = sorted({*undecided, *(at for at, span in lexical_singles.items() if span is None)})
     ranges = {}
     resumed = {}
     previous = (0, -2)
@@ -557,8 +602,9 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
         readings.pop(at, None)
         # A narrated row can cover adjacent lines.
         start = previous[0] if previous[1] + 1 == at else _get_wrapped_line_start(text, at)
-        ranges[at] = previous = (start, reporting_starts.get(at, dash_lines[at]))
+        line_end = dash_lines.get(at, all_dash_lines[at])
+        ranges[at] = previous = (start, reporting_starts.get(at, line_end))
         if at in clauses:
             ranges[at] = start, clauses[at][0]
-            resumed[at] = [(clauses[at][1], dash_lines[at], False)]
-    return readings, ranges, resumed
+            resumed[at] = [(clauses[at][1], line_end, False)]
+    return readings, ranges, resumed, tagged

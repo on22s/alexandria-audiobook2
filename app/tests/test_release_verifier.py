@@ -6,6 +6,7 @@ import locale
 import math
 import os
 import re
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -124,7 +125,7 @@ class CiEnvParityTests(unittest.TestCase):
     def test_ci_runs_the_shared_release_verifier(self):
         workflow = self._workflow()
         self.assertIn(
-            'python verify_release.py --shard "${{ matrix.shard }}" --workers 2 '
+            'python verify_release.py --shard "${{ matrix.shard }}" --workers 4 --clean-ci-workers --gate-workers 4 '
             '--skip-evidence-recheck --json-report release-report.json',
             workflow)
         self.assertNotIn("python -m unittest discover", workflow)
@@ -133,6 +134,7 @@ class CiEnvParityTests(unittest.TestCase):
         matrix = re.search(r'shard:\s*\[([^\]]*)\]', workflow)
         shards = [item.strip().strip('"') for item in matrix.group(1).split(",")]
         count = len(shards)
+        self.assertEqual(8, count)
         self.assertEqual([f"{i}/{count}" for i in range(1, count + 1)], shards)
         self.assertIn(f"python check_shard_reports.py ../shard-reports --shards {count}", workflow)
         self.assertIn("actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0", workflow)
@@ -158,7 +160,7 @@ class CiEnvParityTests(unittest.TestCase):
         self.assertIn('apt-ffmpeg-${{ steps.runner.outputs.image }}-v1', workflow)
         for module in ('chain_stage_lib', 'chain_stage_commit_failures', 'regate_deadline',
                        'e_row_cache_and_scoring', 'unseen_books_reporting'):
-            self.assertIn('tests.test_' + module, workflow)
+            self.assertIn('tests.test_' + module, verify_release.TIMEOUT_MODULES)
         canary = (Path(__file__).resolve().parents[2] / '.github/workflows/rolling-ubuntu.yml').read_text(encoding='utf-8')
         self.assertIn('uses: ./.github/workflows/tests.yml', canary)
         self.assertIn('linux_runner: ubuntu-latest', canary)
@@ -288,7 +290,7 @@ class CiEnvParityTests(unittest.TestCase):
         key = steps["Cache installed Python packages"]["with"]["key"]
         for part in ("hashFiles('app/requirements.txt', 'app/constraints-fastapi.txt', "
                      "'app/requirements-test.txt', 'app/requirements-test-gradio.txt', "
-                     "'.github/workflows/tests.yml')",
+                     "'tools/prepare_librosa_cache.py', 'app/subprocess_ownership.py', '.github/workflows/tests.yml')",
                      "steps.setup-python.outputs.python-version",
                      "steps.runner.outputs.image", "steps.env-key.outputs.week"):
             self.assertIn(part, key)
@@ -711,12 +713,246 @@ class ReleaseVerifierTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, message):
                         verify_release.validate_unittest_output(value)
 
+    def test_ci_gate_pool_isolates_workers_and_can_serialize_the_same_checks(self):
+        app = Path(verify_release.__file__).parent
+        expected = {'compile_python', 'test_inventory', 'tracked_source_text', 'api_contract',
+                    'api_tests', 'ty', 'timeout_contracts'}
+        self.assertEqual(expected, set(verify_release.get_release_checks(app, False)))
+        for workers in (4, 1):
+            arrivals = threading.Barrier(workers, timeout=10)
+            seen = []
+
+            def check(env, seen=seen, workers=workers, arrivals=arrivals):
+                seen.append((threading.get_ident(), env))
+                if len(seen) <= workers:
+                    arrivals.wait()
+                self.assertTrue(Path(env['ALEXANDRIA_DATA_DIR']).is_dir())
+                self.assertTrue(Path(env['GPU_LOCK']).parent.is_dir())
+                self.assertEqual('', env['CUDA_VISIBLE_DEVICES'])
+
+            report = {'gates': []}
+            with self.subTest(workers=workers), patch.dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=''):
+                verify_release.run_ci_gates(report, app, dict.fromkeys(expected, check), workers)
+                self.assertEqual(workers, len({tid for tid, _ in seen}))
+                self.assertEqual(expected, {g['name'] for g in report['gates'] if g['status'] == 'passed'})
+                for key in ('ALEXANDRIA_DATA_DIR', 'GPU_LOCK', 'TMPDIR', 'NUMBA_CACHE_DIR'):
+                    self.assertEqual(7, len({env[key] for _, env in seen}))
+                    self.assertFalse(any(Path(env[key]).exists() for _, env in seen))
+
+    def test_ci_gate_command_failure_survives_a_passing_sibling_and_fails_the_report(self):
+        def fail(env):
+            verify_release.run_report_command('fixture', [sys.executable, '-c', 'raise SystemExit(7)'],
+                                              Path.cwd(), env=env)
+
+        for workers in (1, 4):
+            with self.subTest(workers=workers), tempfile.TemporaryDirectory() as directory, \
+                    patch.object(verify_release, 'get_release_checks',
+                                 return_value={'first': fail, 'last': lambda env: None}), \
+                    patch.object(verify_release, 'run_ci_workers', return_value={}) as units:
+                path = Path(directory) / 'report.json'
+                self.assertEqual(1, verify_release.main([
+                    '--shard', '1/8', '--workers', '4', '--clean-ci-workers', '--gate-workers', str(workers),
+                    '--skip-evidence-recheck', '--json-report', str(path)]))
+                units.assert_not_called()
+                report = json.loads(path.read_text(encoding='utf-8'))
+                self.assertEqual('failed', report['status'])
+                self.assertEqual('first', report['failure']['gate'])
+                self.assertIn('exit status 7', report['failure']['message'])
+                self.assertEqual({'first': 'failed', 'last': 'passed'},
+                                 {g['name']: g['status'] for g in report['gates']})
+
+    def test_ci_gate_pool_reports_the_message_of_the_gate_it_names(self):
+        def fail(status):
+            return lambda env: verify_release.run_report_command(
+                f'check {status}', [sys.executable, '-c', f'print("detail"); raise SystemExit({status})'],
+                Path.cwd(), env=env)
+
+        calls = []
+        checks = {'first': fail(7), 'api_contract': lambda env: calls.append('api_contract'), 'last': fail(9)}
+        with tempfile.TemporaryDirectory() as directory, \
+                contextlib.redirect_stdout(io.StringIO()) as output, \
+                contextlib.redirect_stderr(io.StringIO()) as errors, \
+                patch.object(verify_release, 'get_release_checks', return_value=checks), \
+                patch.object(verify_release, 'run_ci_workers', return_value={}) as units:
+            path = Path(directory) / 'report.json'
+            self.assertEqual(1, verify_release.main([
+                '--shard', '1/8', '--workers', '4', '--clean-ci-workers', '--gate-workers', '4',
+                '--skip-evidence-recheck', '--json-report', str(path)]))
+            units.assert_not_called()
+            report = json.loads(path.read_text(encoding='utf-8'))
+        messages = {gate['name']: gate.get('failure', {}).get('message') for gate in report['gates']}
+        self.assertEqual(['first', 'last'], sorted(name for name, message in messages.items() if message))
+        self.assertIn('exit status 7', messages['first'])
+        self.assertIn('exit status 9', messages['last'])
+        for name, status in (('first', 7), ('last', 9)):
+            self.assertIn(f'[check {status}] detail', output.getvalue().splitlines())
+            self.assertIn(f'{name} failed: {messages[name]}', errors.getvalue().splitlines())
+        # Two gates failed. The report must not pair one gate's name with the other's message.
+        self.assertEqual(messages[report['failure']['gate']], report['failure']['message'])
+        self.assertEqual(['api_contract'], calls)
+
+    def test_ci_checkout_options_need_workers_and_reach_the_unit_runner(self):
+        calls = []
+        checks = {name: (lambda env, name=name: calls.append(name)) for name in ('api_contract', 'api_tests')}
+        units = dict(tests_ran=1, test_ids=['tests.test_example.Example.test_value'], module_duration_seconds={})
+        # The unit runner is replaced whole, so a wrong route cannot start a real suite.
+        with patch.object(verify_release, 'get_release_checks', return_value=checks), \
+                patch.object(verify_release, 'run_unit_test_report', return_value=units) as run:
+            for options in (['--clean-ci-workers'], ['--gate-workers', '4']):
+                with self.subTest(options=options), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    with self.assertRaises(SystemExit):
+                        verify_release.main(['--shard', '2/8', '--skip-evidence-recheck', *options])
+                    self.assertIn('require --workers', stderr.getvalue())
+            run.assert_not_called()
+            for shard, options, gates in (((2, 8), [], []),
+                                          ((1, 8), ['--gate-workers', '4'], ['api_contract', 'api_tests'])):
+                with self.subTest(shard=shard), tempfile.TemporaryDirectory() as directory:
+                    calls.clear()
+                    run.reset_mock()
+                    self.assertEqual(0, verify_release.main([
+                        '--shard', '%d/%d' % shard, '--workers', '1', '--clean-ci-workers', *options,
+                        '--skip-evidence-recheck', '--json-report', str(Path(directory) / 'report.json')]))
+                    run.assert_called_once()
+                    # One worker still takes the isolated route when the clean checkout is requested.
+                    self.assertEqual((shard, 1, True), tuple(run.call_args.kwargs.get(name) for name in (
+                        'shard', 'workers', 'clean_ci')))
+                    # The pool owns the API gates. They must not run a second time after the units.
+                    self.assertEqual(gates, sorted(calls))
+
+    def test_ci_timeout_gate_rejects_success_with_skips_and_ty_uses_the_current_interpreter(self):
+        app = Path(verify_release.__file__).parent
+        checks = verify_release.get_release_checks(app, False)
+        with patch.object(verify_release, 'run_command', return_value='Ran 9 tests in 1s\nOK (skipped=1)') as run:
+            with self.assertRaisesRegex(ValueError, 'skipped'):
+                checks['timeout_contracts']({})
+            self.assertEqual([sys.executable, '-m', 'ci_env', *verify_release.TIMEOUT_MODULES, '-v'],
+                             run.call_args.args[1])
+            checks['ty']({})
+            self.assertEqual(['uvx', '--isolated', 'ty@1.5.0', 'check', '--config-file',
+                              'tools/typecheck/ty-pilot.toml', '--python', sys.executable], run.call_args.args[1])
+
+    def test_ci_timeout_gate_accepts_its_small_suite_and_rejects_an_empty_run(self):
+        checks = verify_release.get_release_checks(Path(verify_release.__file__).parent, False)
+        # The timeout modules hold far fewer tests than the floor of one unit shard.
+        with patch.object(verify_release, 'run_command', return_value='Ran 9 tests in 1s\n\nOK\n'):
+            self.assertEqual(9, checks['timeout_contracts']({}))
+        with patch.object(verify_release, 'run_command', return_value='Ran 0 tests in 0s\n\nOK\n'):
+            with self.assertRaisesRegex(ValueError, 'under the 1 floor'):
+                checks['timeout_contracts']({})
+
+    def test_ci_gate_pool_that_cannot_start_is_recorded_as_failed(self):
+        class Clock:
+            monotonic = staticmethod(iter((10.0, 25.0)).__next__)
+
+        report = {'gates': []}
+        # Only the verifier's own clock is replaced. The pool starts at 10 s and fails at 25 s.
+        with patch.object(local_unit_shards, 'cache_common_directory', side_effect=OSError('no common folder')), \
+                patch.object(verify_release, 'time', Clock):
+            with self.assertRaisesRegex(OSError, 'no common folder'):
+                verify_release.run_ci_gates(
+                    report, Path(verify_release.__file__).parent, {'first': lambda env: None}, 4)
+        self.assertEqual([dict(name='ci_gate_pool', status='failed', duration_seconds=15.0)], report['gates'])
+
+    def test_console_label_marks_pool_lines_only_and_stays_out_of_the_captured_text(self):
+        # The unittest parser reads the captured text. A label there would hide the summary line.
+        command = [sys.executable, '-c', 'print("Ran 3 tests in 0.1s")']
+        for env, line in ((None, 'Ran 3 tests in 0.1s'), (dict(os.environ), '[Label] Ran 3 tests in 0.1s')):
+            with self.subTest(pool=env is not None), contextlib.redirect_stdout(io.StringIO()) as console:
+                captured = verify_release.run_command('Label', command, Path.cwd(), env=env)
+                self.assertEqual('Ran 3 tests in 0.1s\n', captured)
+                # The console shows the heading and then each line once, with no blank line added.
+                self.assertEqual(f'\n== Label ==\n{line}\n', console.getvalue())
+
+    def test_command_child_runs_in_the_given_folder_with_the_given_environment(self):
+        # A pool gate must use its worker's environment, and the child's error text must stay in the log.
+        command = [sys.executable, '-c', 'import os, sys; print(os.getcwd(), flush=True); '
+                                         'print(os.environ.get("AA2_GATE_PROBE"), file=sys.stderr)']
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()), \
+                patch.dict(os.environ):
+            os.environ.pop('AA2_GATE_PROBE', None)
+            folder = str(Path(directory).resolve())
+            for env, probe in ((None, 'None'), (dict(os.environ, AA2_GATE_PROBE='worker'), 'worker')):
+                with self.subTest(pool=env is not None):
+                    self.assertEqual([folder, probe],
+                                     verify_release.run_command('Label', command, folder, env=env).splitlines())
+
+    def test_each_shared_check_runs_its_command_in_its_folder_with_the_environment_it_was_given(self):
+        app = Path(verify_release.__file__).parent
+        repo, python = app.parent, sys.executable
+        commands = {
+            'compile_python': ('Compile Python files', [
+                python, '-c', "from verify_release import compile_python_files; compile_python_files('.')"], repo),
+            'test_inventory': ('Unit test inventory', [python, 'update_test_inventory.py', '--check'], app),
+            'tracked_source_text': ('Tracked source-text hygiene gate', [
+                python, 'tools/audit/check_tracked_source_text.py', '--check'], repo),
+            'api_contract': ('API contract snapshots', [python, 'update_api_contract_snapshots.py', '--check'], app),
+            'timeout_contracts': ('Verify timeout contracts', [
+                python, '-m', 'ci_env', *verify_release.TIMEOUT_MODULES, '-v'], app),
+            'ty': ('Check Python types with ty', [
+                'uvx', '--isolated', 'ty@1.5.0', 'check', '--config-file', 'tools/typecheck/ty-pilot.toml',
+                '--python', python], repo),
+        }
+        checks = verify_release.get_release_checks(app, False)
+        self.assertEqual(sorted([*commands, 'api_tests']), sorted(checks))
+        # The serial verifier passes no environment. A pool gate passes its worker's environment.
+        for env in (None, {'AA2_GATE_PROBE': 'worker'}):
+            with self.subTest(pool=env is not None), \
+                    patch.object(verify_release, 'run_command', return_value='Ran 9 tests in 1s\n\nOK\n') as run, \
+                    patch.object(verify_release, 'compile_python_files') as compile_files, \
+                    patch.object(verify_release, 'run_api_suite') as api:
+                for name, expected in commands.items():
+                    run.reset_mock()
+                    checks[name](env)
+                    if name == 'compile_python' and env is None:
+                        # The serial verifier compiles in its own process.
+                        run.assert_not_called()
+                        compile_files.assert_called_once_with(repo)
+                        continue
+                    run.assert_called_once()
+                    self.assertEqual(expected, run.call_args.args, name)
+                    self.assertIs(env, run.call_args.kwargs['env'], name)
+                self.assertEqual(int(env is None), compile_files.call_count)
+                checks['api_tests'](env)
+                api.assert_called_once_with(app, False, env=env)
+
+    def test_api_suite_passes_an_environment_only_when_it_was_given_one(self):
+        summary = self._api_summary('quick', 'skipped')
+        seen = []
+
+        def command(_label, args, _cwd, **options):
+            seen.append(options)
+            Path(args[args.index('--json-summary') + 1]).write_text(json.dumps(summary), encoding='utf-8')
+
+        worker = {'AA2_GATE_PROBE': 'worker'}
+        with patch.object(verify_release, 'run_report_command', side_effect=command):
+            for env in (None, worker):
+                verify_release.run_api_suite(Path(verify_release.__file__).parent, False, env=env)
+        # Without an environment the suite runs as it did before the gate pool existed.
+        self.assertEqual([{}, {'env': worker}], seen)
+
+    def test_gate_worker_count_outside_one_to_four_is_refused(self):
+        units = dict(tests_ran=1, test_ids=['tests.test_example.Example.test_value'], module_duration_seconds={})
+        # The gates and the unit runner are replaced whole, so an accepted count cannot start a real suite.
+        with patch.object(verify_release, 'get_release_checks', return_value={}), \
+                patch.object(verify_release, 'run_unit_test_report', return_value=units) as run:
+            for count in ('0', '5', '-1'):
+                with self.subTest(count=count), tempfile.TemporaryDirectory() as directory, \
+                        contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    with self.assertRaises(SystemExit) as stopped:
+                        verify_release.main([
+                            '--shard', '1/8', '--workers', '4', '--gate-workers', count, '--skip-evidence-recheck',
+                            '--json-report', str(Path(directory) / 'report.json')])
+                    self.assertEqual(2, stopped.exception.code)
+                    self.assertIn('--gate-workers', stderr.getvalue())
+            run.assert_not_called()
+
     def test_json_report_records_successful_gates_and_api_results(self):
         api_result = {
             "counts": {"passed": 1, "failed": 0, "skipped": 1, "total": 2},
             "skips": [{"name": "gpu", "reason": "requires --full"}],
         }
-        def run_command(label, command, cwd, reject_unittest_skips=False, capture_output=True):
+        def run_command(label, command, cwd, reject_unittest_skips=False, capture_output=True, env=None):
+            self.assertIsNone(env)
             # Only the unit gate reports a value (its test count); the others return nothing.
             if "--test-report" in command:
                 Path(command[command.index("--test-report") + 1]).write_text(

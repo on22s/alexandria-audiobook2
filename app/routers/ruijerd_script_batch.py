@@ -30,7 +30,7 @@ from core import (
     process_state,
 )
 from fastapi import APIRouter, BackgroundTasks, HTTPException
-from review_startup import get_path_free_text
+from review_startup import get_path_free_text, get_safe_load_error
 from pydantic import BaseModel, Field, StrictBool
 from llm_provider import get_effective_authorization
 from config_settings import load_app_config
@@ -110,13 +110,13 @@ async def generate_script_batch_preflight(request: BatchScriptRequest):
             _validate_saved_script_prompts(config)
         try:
             return build_batch_script_preflight(active_jobs, config=config)
-        except (KeyError, IndexError, ValueError, AttributeError, TypeError) as exc:
+        except ValueError as exc:
             _validate_saved_script_prompts_for_format_error(config, exc)
             raise
     try:
         return await asyncio.to_thread(preflight)
     except (ValueError, OSError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=get_safe_load_error(exc)) from exc
 
 
 _batch_destination_lock = threading.Lock()
@@ -351,6 +351,7 @@ def get_prepared_batch_script_jobs(request):
     """Validate source identities, narrator evidence and sizing off the event loop."""
     if not request.tasks:
         raise HTTPException(status_code=400, detail="No files provided.")
+    config = None
     try:
         config = load_app_config(CONFIG_PATH)
         _validate_saved_script_prompts(config)
@@ -387,14 +388,9 @@ def get_prepared_batch_script_jobs(request):
             prepared.append({**job, "prepared_source": cached})
         refusal = three_pass_refusal([job for job in prepared if job["output_action"] != "skip"],
                                      config=config, settings=settings, admission=(context, None))
-    except (KeyError, IndexError) as exc:
+    except (OSError, ValueError) as exc:
         _validate_saved_script_prompts_for_format_error(config, exc)
-        raise
-    except OSError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except ValueError as exc:
-        _validate_saved_script_prompts_for_format_error(config, exc)
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=get_safe_load_error(exc)) from exc
     if refusal:
         raise HTTPException(status_code=400, detail=refusal)
     return prepared

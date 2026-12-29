@@ -754,7 +754,7 @@ def get_script_design_text(speaker, samples, design_text_range):
 
 def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, speaker,
                      samples, system_prompt, advanced_prompt, context_length=None,
-                     llm_config=None, book_id=None, preview_saver=None, **text_options):
+                     llm_config=None, book_id=None, preview_saver=None, *, steps=None, state_target=None, **text_options):
     """Compile one speaker's accumulated reference data into a final persona
     (description + ref_text) and generate its preview audio. A supplied
     preview_saver handles this call only; production uses its usual saver.
@@ -765,6 +765,9 @@ def _compile_persona(client, model_name, engine, voice_config, root, ref_dir, sp
         context_length, llm_config, **text_options)
     if not description:
         return False
+    # Part 2 is complete even if the preview fails or leaves the old voice on the card.
+    if steps is not None:
+        steps.keep_description(speaker, state_target, description, ref_text)
     return save_persona_voice(engine, voice_config, root, ref_dir, speaker, description, ref_text,
                               book_id, preview_saver)
 
@@ -903,8 +906,8 @@ def _run_advanced_speaker_generation(script, selected_speakers, samples, voice_c
         script, selected_speakers, client, model_name, root, args, context_length, llm_config, book_id)
     if not has_answer:
         steps = None  # personas without any detail must not replace the saved ones
-    if steps is not None:
-        steps.keep_personas(selected_speakers, state_target, ref_dir)
+    if steps is not None and not steps.keep_personas(selected_speakers, state_target, ref_dir):
+        steps = None  # A new description must not attach to an older persona.
 
     # Phase 2: compile each speaker's refs into a final persona + preview.
     print("Compiling character reference files into final voice personas.")
@@ -914,10 +917,8 @@ def _run_advanced_speaker_generation(script, selected_speakers, samples, voice_c
             if _compile_persona(client, model_name, engine, voice_config, root, ref_dir,
                                 speaker, samples, system_prompt, advanced_prompt, context_length,
                                 llm_config, book_id=book_id, **get_compile_options(args),
-                                narration_lines=narration_lines) is False:
+                                narration_lines=narration_lines, steps=steps, state_target=state_target) is False:
                 failures.append(speaker)
-            elif steps is not None:
-                steps.keep_description(speaker, state_target, voice_config[speaker])
         except Exception as error:
             print(f"Unhandled error for {speaker}: {type(error).__name__}")
             failures.append(speaker)

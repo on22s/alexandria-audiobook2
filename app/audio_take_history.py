@@ -19,7 +19,7 @@ import uuid
 from adapter_publication import sync_adapter_directory
 from audio_generation_owner import AudioGenerationCancelled
 from audio_validation import GeneratedAudioError, validate_wav_container
-from file_access import TakeCopyError
+from file_access import FileAliasError, TakeCopyError
 from utils import file_lock
 from take_metadata_pool import compact_metadata, expand_metadata
 
@@ -166,7 +166,7 @@ def _ensure_plain_path(path, root):
     from direct_path_admission import is_plain_path
     path = Path(os.path.abspath(path))
     if not is_plain_path(path) or not is_plain_path(root):
-        raise ValueError('Take history does not accept file or directory aliases.')
+        raise FileAliasError('Take history does not accept file or directory aliases.')
     # Admitted administrator aliases (#1659) resolve away; compare canonical forms.
     path = Path(os.path.realpath(path))
     try:

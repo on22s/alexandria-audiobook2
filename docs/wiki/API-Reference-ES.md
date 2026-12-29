@@ -11,12 +11,7 @@ en bruto de abajo requieren ambos valores de la instantánea de origen como par�
 recarga y revisa el libro actual antes de reintentar. Nunca obtengas guardas nuevas
 solo para enviar una carga creada para un libro anterior.
 
-Todo lo que hace la interfaz web es una llamada HTTP, así que la app se puede programar. Esta página muestra
-las tareas habituales con ejemplos. La **lista generada de la API**, construida a partir de
-`app/api_contract/routes.json`, está en la sección
-[Routes](../../README.md#routes) del README en inglés (también enlazada desde la
-[referencia de la API](../../README_ES.md#referencia-de-la-api) del README en español); la documentación interactiva está
-en `/docs` y el esquema OpenAPI en `/openapi.json` en una app en ejecución.
+Aquí encontrarás ejemplos para automatizar tareas con la API HTTP. La [lista completa de rutas](API-Reference.md#routes) se genera a partir de `app/api_contract/routes.json` y de la documentación de cada ruta. Con la aplicación en marcha, abre `/docs` para probar las solicitudes o `/openapi.json` para consultar el esquema OpenAPI.
 
 ## Fundamentos
 

@@ -8,6 +8,9 @@ on:
       - run_chains/**
       - app/verify_release.py
       - app/ci_env.py
+      - app/ci_sparse.py
+      - app/ci_sparse_census.py
+      - app/local_unit_shards.py
       - app/ci_timeout_probe.py
       - app/check_shard_reports.py
       - app/unit_test_sharding.py

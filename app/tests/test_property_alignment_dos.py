@@ -2,6 +2,7 @@
 
 All inputs are synthetic. Runs under ``tests.hypothesis_profile``.
 """
+import html
 import io
 import re
 import sys
@@ -239,6 +240,15 @@ def dtd_pages(draw):
     return f'<!DOCTYPE r [{"".join(declarations)}]><r>{body}{"x" * draw(st.sampled_from((0, 30000)))}</r>'
 
 
+# Visible text, each piece followed by the silent characters that a book may hold there.
+_SILENTLY_MARKED_TEXT = st.lists(st.tuples(
+    st.sampled_from(['', 'a', 'a*', '*b', '*', '&', "'", '\u2019', '.', '-', ' ']),
+    st.sampled_from(['', '\u00ad', '\u2060', '\u00ad\u2060'])), max_size=12)
+
+# The last three also hide the tags that follow from the scan before the parse.
+_RECOVERY_PREFIXES = st.sampled_from(['', _EXPAT_STOPS[0], '<!x [', "<=='", '<?>'])
+
+
 class AlignmentDosPropertyTests(unittest.TestCase):
     @given(page=dtd_pages())
     @example(page='<!DOCTYPE r [<!ENTITY e0 "' + 'v' * 1000 + '">]><r>' + '&e0;' * 99 + '</r>')
@@ -395,6 +405,39 @@ class AlignmentDosPropertyTests(unittest.TestCase):
         else:
             self.assertEqual('Prose.', alignment.load_epub(io.BytesIO(raw)).strip())
 
+    @given(tags=st.lists(st.tuples(st.integers(0, 4), st.integers(0, 4)), min_size=1, max_size=5),
+           prefix=_RECOVERY_PREFIXES)
+    @example(tags=[(6, 0)], prefix='<!x [')
+    @example(tags=[(7, 0)], prefix='<!x [')
+    @example(tags=[(4, 2), (4, 2)], prefix="<=='")
+    @example(tags=[(4, 2), (4, 2), (1, 0)], prefix="<=='")
+    def test_recovered_names_are_refused_only_past_a_limit(self, tags, prefix):
+        metadata = prefix + ''.join(
+            '<meta' + ''.join(f' xmlns:p{i}="u"' for i in range(declared))
+            + ''.join(f' a{i}=""' for i in range(plain)) + '/>' for declared, plain in tags)
+        counts = [sum(tag) for tag in tags]
+        # The other tags of this package hold seven names.
+        with patch.object(alignment, '_MAX_OPF_ATTRIBUTES_PER_ELEMENT', 6), \
+                patch.object(alignment, '_MAX_OPF_ATTRIBUTES', 7 + 12):
+            raw = io.BytesIO(_make_package_epub('', metadata))
+            if max(counts) > 6 or sum(counts) > 12:
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'too many attributes'):
+                    alignment.load_epub(raw)
+            else:
+                self.assertEqual('Prose.', alignment.load_epub(raw).strip())
+
+    @given(parts=_SILENTLY_MARKED_TEXT)
+    @example(parts=[('a*', '\u00ad'), ('*b', '')])
+    def test_silent_characters_never_change_the_source_words(self, parts):
+        plain, marked = ''.join(text for text, _ in parts), ''.join(map(''.join, parts))
+        display, words = alignment.get_source_word_lists(plain)
+        marked_display, marked_words = alignment.get_source_word_lists(marked)
+        self.assertEqual(words, marked_words)
+        self.assertEqual(display, [re.sub('[\u00ad\u2060]', '', piece) for piece in marked_display])
+        # The display text keeps every character of each token that holds a word.
+        self.assertEqual(''.join(token for token in re.split('[- ]', marked) if re.search("[ab&'\u2019]", token)),
+                         ''.join(marked_display))
+
     @given(values=st.lists(st.text(alphabet='a=<> ', max_size=40), min_size=1, max_size=12),
            quote=st.sampled_from(['"', "'"]))
     @example(values=['<=', '><', '==='], quote="'")
@@ -443,6 +486,36 @@ class AlignmentDosPropertyTests(unittest.TestCase):
                 self.assertEqual(expected, book.metadata)
                 self.assertEqual('Prose.', text.strip())
                 self.assertLessEqual(sum(map(len, kept)), limit + 10 * len(kept))
+
+
+class ChapterAttributeProperties(unittest.TestCase):
+    @given(name=st.sampled_from(('x', 'é', '章')), count=st.integers(1, 12),
+           quote=st.sampled_from(('"', "'")))
+    @example(name='x', count=9, quote='"')
+    def test_chapter_attribute_growth_matches_the_shared_limit(self, name, count, quote):
+        ref = f'&{name};'
+        value = 'a' * (512 + len(ref.encode()))
+        doc = (f'<!DOCTYPE p [<!ENTITY {name} "{value}">]>'
+               f'<p title={quote}{ref * count}{quote}>Visible</p>')
+        if count <= 8:
+            self.assertEqual(doc, alignment.cut_xml_subtrees(doc).visible)
+        else:
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'DTD'):
+                alignment.cut_xml_subtrees(doc)
+
+    @given(zeros=st.integers(0, 5000), code=st.sampled_from(('65', 'x41', 'X41')), end=st.sampled_from((';', '')))
+    @example(zeros=4500, code='65', end=';')
+    @example(zeros=637, code='65', end='')
+    @example(zeros=638, code='65', end='')
+    def test_both_html_readers_keep_the_same_references_literal(self, zeros, code, end):
+        prefix, digits = code[:-2], '0' * zeros + code[-2:]
+        ref = f'&#{prefix}{digits}{end}'
+        text = 'A' if len(digits) < 640 else ref
+        doc = f'<p title="{ref}">- {ref} -</p>'
+        soup = nanahoshi_epub_html_flow._parse_html_soup(doc)
+        self.assertEqual((text, f'- {text} -'), (soup.p['title'], soup.p.get_text()))
+        flow = alignment.HtmlFlowParser.read_chapter(doc, omit_hidden=True)
+        self.assertEqual(f'<p title="{text}">- {text} -</p>', html.unescape(''.join(flow.parts)))
 
 
 if __name__ == '__main__':

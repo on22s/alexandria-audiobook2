@@ -97,7 +97,10 @@ def verify_finished_speech(audio_path, actual_text, language, primary_runtime,
                 comparison=comparison, seconds=time.monotonic() - pass_start)
             acoustic = report.get('short_acoustic', {})
             acoustic_unavailable = len(tokens) < 6 and acoustic.get('status', '').startswith('unavailable')
-            suspicious_short = len(tokens) < 6 and (comparison['differences'] or
+            # A transcript that matches the text shows that speech is there. The voice detector
+            # misses whispers and sounds such as "Shh!", so no_speech alone is not a defect.
+            defects = set(acoustic.get('defect_candidates', ())) - {'no_speech'}
+            suspicious_short = len(tokens) < 6 and (comparison['differences'] or defects or
                 acoustic.get('repetition_candidates') or acoustic.get('voiced_seconds') == 0)
             needs_confirmation = bool(get_material_regions(comparison) or suspicious_short)
             if needs_confirmation:

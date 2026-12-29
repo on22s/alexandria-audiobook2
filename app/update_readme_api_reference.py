@@ -1,4 +1,4 @@
-"""Regenerate the README HTTP route reference from the checked-in API contract.
+"""Regenerate the wiki HTTP route reference from the checked-in API contract.
 
 The route list comes from ``app/api_contract/routes.json`` (the same ordered
 snapshot the release verifier checks) and the one-line description of each
@@ -15,7 +15,7 @@ import sys
 
 APP_DIR = Path(__file__).resolve().parent
 ROOT_DIR = APP_DIR.parent
-README = ROOT_DIR / "README.md"
+REFERENCE = ROOT_DIR / "docs" / "wiki" / "API-Reference.md"
 ROUTES_SNAPSHOT = APP_DIR / "api_contract" / "routes.json"
 ROUTERS_DIR = APP_DIR / "routers"
 
@@ -68,6 +68,10 @@ def get_operation_definitions(routers_dir=ROUTERS_DIR):
             description = docstring.split("\n", 1)[0].strip()
             if not description:
                 description = node.name.replace("_", " ").lower()
+            # Keep a wrapped explanation together when a dash introduces it.
+            if " - " in description:
+                description = docstring.split("\n\n", 1)[0].replace(" - ", ", ")
+            description = description.replace(" -> ", " maps to ")
             description = " ".join(description.split()).replace("|", "\\|")
             definitions.setdefault(node.name, []).append({
                 "module": path.stem,
@@ -109,9 +113,9 @@ def build_reference(contract=None, definitions=None):
         "",
         f"{count} API operations across {len(grouped)} router modules. Generated from "
         "`app/api_contract/routes.json` and the route docstrings in `app/routers/` by "
-        "`app/update_readme_api_reference.py`; regenerate after changing a route. "
-        "Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are "
-        "in the contract but are not application endpoints.",
+        "`app/update_readme_api_reference.py`. Run it after changing a route. "
+        "The table excludes static mounts and framework routes "
+        "(`/openapi.json`, `/docs`, `/redoc`).",
         "",
     ]
     for module, routes in grouped.items():
@@ -130,13 +134,13 @@ def build_reference(contract=None, definitions=None):
     return "\n".join(lines)
 
 
-def replace_reference(readme_text, reference):
-    """Replace the marked block in README, failing loudly if the markers moved."""
-    if START not in readme_text or END not in readme_text:
-        raise ValueError(f"README must contain both {START} and {END}")
-    start = readme_text.index(START)
-    end = readme_text.index(END, start) + len(END)
-    return readme_text[:start] + reference.rstrip("\n") + readme_text[end:]
+def replace_reference(text, reference):
+    """Replace the marked block in the API guide."""
+    if START not in text or END not in text:
+        raise ValueError(f"{REFERENCE.name} must contain both {START} and {END}")
+    start = text.index(START)
+    end = text.index(END, start) + len(END)
+    return text[:start] + reference.rstrip("\n") + text[end:]
 
 
 def main(argv=None):
@@ -144,19 +148,19 @@ def main(argv=None):
     parser.add_argument("--check", action="store_true",
                         help="report drift without writing, as the unit tests do")
     args = parser.parse_args(argv)
-    original = README.read_text(encoding="utf-8")
+    original = REFERENCE.read_text(encoding="utf-8")
     expected = replace_reference(original, build_reference())
     if args.check:
         if expected != original:
-            print("README API reference is stale; run app/update_readme_api_reference.py",
+            print("Wiki API reference is stale. Run app/update_readme_api_reference.py",
                   file=sys.stderr)
             return 1
         return 0
     if expected != original:
-        README.write_text(expected, encoding="utf-8")
-        print("README API reference regenerated")
+        REFERENCE.write_text(expected, encoding="utf-8")
+        print("Wiki API reference regenerated")
     else:
-        print("README API reference already current")
+        print("Wiki API reference already current")
     return 0
 
 

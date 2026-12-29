@@ -1,5 +1,6 @@
 """Voice suggestion orchestration and bulk application helpers for voice routes (#4261)."""
 
+from contextlib import ExitStack
 import copy
 import json
 import os
@@ -11,7 +12,6 @@ from config_settings import load_app_config
 from voice_config_store import ensure_voice_config_storable
 from speaker_identity import get_normalized_speaker_label
 from core import (
-    AppError,
     CAST_MAJOR_LINE_THRESHOLD,
     CONFIG_PATH,
     LLMConfigError,
@@ -36,7 +36,7 @@ from core import (
     require_readable_cast,
 )
 from lmstudio_settings import get_active_llm_config, get_current_status, get_effective_max_tokens
-from voice_storage import _lock_voice_library, translate_voice_storage_errors
+from voice_storage import _lock_voice_library, translate_book_storage_errors, translate_voice_storage_errors
 from tts import voice_category
 from replaced_voice_lines import get_speaking_card, get_voice_card_entry
 from speaker_traits import get_persona_state_entries, is_state_version_current
@@ -50,6 +50,7 @@ from rudeus_voice_common import (
     _get_voice_with_checked_archive,
     _has_damaged_candidates,
     _read_voice_json,
+    _refuse_damaged_candidates,
     _refuse_unverified_adapter_identity,
     _require_versions_dict,
     _voice_adapter_identity_same,
@@ -105,7 +106,7 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
     # Sync implementation that makes a blocking LLM call and file I/O.
     # Called via asyncio.to_thread from the async endpoint above.
     data_dir = os.path.dirname(SCRIPT_PATH)
-    with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
+    with translate_book_storage_errors(), ensure_book_state(data_dir):
         if not os.path.exists(SCRIPT_PATH):
             raise HTTPException(status_code=400, detail="No script found. Generate a script first.")
 
@@ -489,7 +490,9 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
         raise HTTPException(status_code=409, detail="State suggestions must be saved and selected on their state card")
     catalog, identities = _get_verified_lora_catalog()
     candidates = {c["adapter_id"]: c for c in catalog}
-    with translate_voice_storage_errors(book=True), ensure_book_state(os.path.dirname(SCRIPT_PATH)):
+    with translate_voice_storage_errors(book=True), ExitStack() as locks:
+        with translate_book_storage_errors():
+            locks.enter_context(ensure_book_state(os.path.dirname(SCRIPT_PATH)))
         counts = _get_suggestion_line_counts()
         book_id = get_active_book_id()
         if cast_name and not book_id:
@@ -498,8 +501,9 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
         with _lock_voice_library(VOICE_LIBRARY_PATH):
             current_token = None
             if any(value.get("book_token") is not None for value in suggestions.values()):
-                current_token = get_book_snapshot_token(get_book_snapshot(
-                    os.path.dirname(SCRIPT_PATH), allow_missing_script=True, include_voices=False))
+                with translate_book_storage_errors():
+                    current_token = get_book_snapshot_token(get_book_snapshot(
+                        os.path.dirname(SCRIPT_PATH), allow_missing_script=True, include_voices=False))
             lib = _load_voice_library(for_update=bool(cast_name))
             if cast_name and cast_name not in lib["casts"]:
                 raise HTTPException(status_code=404, detail=f"Cast '{cast_name}' not found.")
@@ -530,7 +534,11 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                         raise HTTPException(status_code=400, detail=f"Unknown or unavailable LoRA adapter: {adapter_id}")
                     style = (suggestion.get("character_style") or "").strip()[:500]
                     _, existing_cfg = get_voice_card_entry(voice_config, character, same_person_only=True)
-                    cfg = copy.deepcopy(existing_cfg) if isinstance(existing_cfg, dict) else {}
+                    if existing_cfg is not None and not isinstance(existing_cfg, dict):
+                        _refuse_damaged_candidates(character)
+                    cfg = copy.deepcopy(existing_cfg) if existing_cfg is not None else {}
+                    if cast_name:  # The cast copies the manual versions out of this history.
+                        _require_versions_dict(character, cfg)
                     override = get_masking_voice_overrides(character, cfg)
                     if override and not clear_overrides:
                         blocked.append(override)
@@ -553,9 +561,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                             left_out.append(f'The voice of "{character}" stays, because its saved voices are damaged. '
                                             f"Restore {file} from a backup, then apply the suggestion again.")
                             continue
-                        raise AppError(409, f'The saved voices of "{character}" are damaged, so no voice was changed. '
-                                            f"Restore {file} from a backup, then apply the suggestion again.",
-                                       key="error.voice.candidates_damaged", values={"character": character, "file": file})
+                        _refuse_damaged_candidates(character)
                     cfg = get_card_with_seeds(character, _get_voice_with_checked_archive(character, cfg), seed, "global")
                     if override:
                         # Confirmed: make the suggestion effective. Saved

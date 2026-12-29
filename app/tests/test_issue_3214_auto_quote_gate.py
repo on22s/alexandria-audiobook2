@@ -831,13 +831,12 @@ class AutoQuoteGateTests(unittest.TestCase):
             rows = [*narrated("ミキが見た。"), {"type": "SPOKEN", "text": "行こう......！"}, *narrated("と彼女は言った。")]
             self.assert_pause_reply(chunk, rows, not gap, exact=False)
 
-    def test_single_cut_worker_refuses_both_roles_for_the_heard_quotation(self):
-        # Also on main: see #3358
+    def test_single_cut_worker_takes_the_heard_quotation_as_speech(self):
         left = "‘…"
         previous = [{"type": "SPOKEN", "text": "…"}]
         for lead, words, tail, role in (
                 ("She heard the", "The courier has arrived! Bring the blue ledger at once!",
-                 "which burst from the doorway.", None),
+                 "which burst from the doorway.", "SPOKEN"),
                 ("She said,", "Run now!", "and left.", "SPOKEN"),
                 ("She wrote the word", "sorry", "twice.", "NARRATOR")):
             chunk = f'?’\n\n{lead} "{words}" {tail}'
@@ -896,8 +895,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                 live.insert(index, turn)
                 self.assert_pause_reply(chunks[index], live, role == "SPOKEN", system=False)
 
-    def test_split_pause_refuses_both_command_roles_but_keeps_the_written_word(self):
-        # Also on main: see #3358
+    def test_split_pause_keeps_the_heard_command_spoken_and_the_written_word_narrated(self):
         command = "Turn the valve! Let the steam out!"
         tail = "which echoed off the stairwell."
         before = ("‘…", [{"type": "SPOKEN", "text": "…"}])
@@ -913,7 +911,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                     rows = [{"type": "SPOKEN", "text": "?"}, *narrated(lead),
                             {"type": kind, "text": words}, *narrated(ending)]
                     chunks = [before[0], chunk]
-                    self.assert_split_recovery(chunks, [before[1], rows], 1, written and kind == "NARRATOR", system)
+                    self.assert_split_recovery(chunks, [before[1], rows], 1, (kind == "NARRATOR") == written, system)
                     self.assert_split_recovery(chunks, [before[1], [*narrated("?"), *rows[1:]]], 1, False, system)
 
     def test_grouped_pauses_after_a_separate_worded_turn(self):
@@ -961,25 +959,25 @@ class AutoQuoteGateTests(unittest.TestCase):
                                         before=before, after='...” The axle held.', system=system)
 
     def test_split_pause_leaves_a_written_quotation_to_the_ordinary_gate(self):
-        # A neutral relative clause is no evidence of speech. Neither role
-        # may pass beside the cut, which is how the chunk reads without the
-        # split reading. The uncut sentence keeps its narrated reading.
+        # A neutral relative clause is no evidence of speech. The uncut sentence keeps its narrated reading.
+        # Beside the cut, a copying verb gives the same role (#3358). Without one, neither role may pass there.
         before = ("‘…", [{"type": "SPOKEN", "text": "…"}])
         words = "Keep these panes shut!"
-        for lead, tail in (("Nela photocopied the", "which occupied the center of the card."),
-                           ("Nela took a photo of the", "that spanned the width of the board."),
-                           ("Nela pasted over the", "which occupied the top of the poster."),
-                           ("Nela underlined the", "which stood in the middle of the placard."),
-                           ("She heard the bell. Nela erased the", "which ran down the board.")):
+        for lead, tail, copied in (("Nela photocopied the", "which occupied the center of the card.", True),
+                                   ("Nela took a photo of the", "that spanned the width of the board.", False),
+                                   ("Nela pasted over the", "which occupied the top of the poster.", True),
+                                   ("Nela underlined the", "which stood in the middle of the placard.", False),
+                                   ("She heard the bell. Nela erased the", "which ran down the board.", True)):
             for opener, closer in ('""', "“”", "「」"):
                 line = f"{lead} {opener}{words}{closer} {tail}"
                 for system in (False, True):
                     for kind in ("SPOKEN", "NARRATOR"):
                         rows = [*narrated(lead), {"type": kind, "text": words}, *narrated(tail)]
                         self.assert_pause_reply(line, rows, kind == "NARRATOR", system=system)
-                        self.assert_pause_reply(f"?’\n\n{line}", [{"type": "SPOKEN", "text": "?"}, *rows], False,
+                        beside = copied and kind == "NARRATOR"
+                        self.assert_pause_reply(f"?’\n\n{line}", [{"type": "SPOKEN", "text": "?"}, *rows], beside,
                                                 system=system, before=before)
-                        self.assert_pause_reply(f"{line}\n\n‘—", [*rows, {"type": "SPOKEN", "text": "—"}], False,
+                        self.assert_pause_reply(f"{line}\n\n‘—", [*rows, {"type": "SPOKEN", "text": "—"}], beside,
                                                 system=system, after="…’ Kito waited.")
 
     # What a reply gets (live, exact match, resume of a book that was saved with it):
@@ -1165,7 +1163,7 @@ class AutoQuoteGateTests(unittest.TestCase):
             rows = [{"type": "SPOKEN", "text": "找找找…"}, {"type": "SYSTEM", "text": marks}]
             self.assert_cut_marks(rows, False, True, single=False, exact=True, counted=True)
 
-    def assert_neighbor_roles(self, lead, words, tail, live_role, *, retained=False, hall=""):
+    def assert_neighbor_roles(self, lead, words, tail, role, *, retained=False, hall=""):
         first, last = ("“...", "?”") if retained else ("‘…", "?’")
         left = {"type": "SPOKEN", "text": first if retained else first[1:]}
         right = {"type": "SPOKEN", "text": last if retained else last[:-1]}
@@ -1182,11 +1180,8 @@ class AutoQuoteGateTests(unittest.TestCase):
                             chunks = [line + "\n\n" + first, last]
                             batches = [[*rows, left], [right]]
                         with self.subTest(chunks=chunks, kind=kind, system=system):
-                            live = kind == live_role
-                            # Retained halves permit either saved role. Stripped halves
-                            # need the counted live gate with SYSTEM enabled.
-                            self.assert_split_recovery(chunks, batches, target, live, system,
-                                                       exact=retained, counted=retained or (system and live))
+                            # Both saved checks give the live answer (#3358).
+                            self.assert_split_recovery(chunks, batches, target, kind == role, system)
                             bad = [*batches]
                             if target:
                                 bad[1] = [*narrated(right["text"]), *rows]
@@ -1194,17 +1189,15 @@ class AutoQuoteGateTests(unittest.TestCase):
                                 bad[0] = [*rows, *narrated(left["text"])]
                             self.assert_split_recovery(chunks, bad, target, False, system)
 
-    def test_split_pause_keeps_both_notice_and_cry_spoken_live(self):
-        # Also on main: see #3358
-        for lead in ("I heard the latch click, but I copied the notice",
-                     "I heard the bell and copied the warning",
-                     "I copied the label, then heard the warning",
-                     "At the empty station I heard the cry"):
+    def test_split_pause_gives_the_notice_and_the_cry_the_role_of_their_own_verb(self):
+        for lead, role in (("I heard the latch click, but I copied the notice", "NARRATOR"),
+                           ("I heard the bell and copied the warning", "NARRATOR"),
+                           ("I copied the label, then heard the warning", "SPOKEN"),
+                           ("At the empty station I heard the cry", "SPOKEN")):
             self.assert_neighbor_roles(lead, "Return by dawn!", "which I remembered all week.",
-                                       "SPOKEN", hall="The hall cooled.")
+                                       role, hall="The hall cooled.")
 
-    def test_complete_pause_keeps_the_copied_warning_spoken_live(self):
-        # Also on main: see #3358
+    def test_complete_pause_keeps_the_copied_warning_narrated(self):
         chunks = ["‘…", "?’\n\n“...?” he said. I copied the warning “Turn back!” twice."]
         first = [{"type": "SPOKEN", "text": "…"}]
         for kind in ("NARRATOR", "SPOKEN"):
@@ -1213,27 +1206,23 @@ class AutoQuoteGateTests(unittest.TestCase):
                     *narrated("twice.")]
             for system in (False, True):
                 with self.subTest(kind=kind, system=system):
-                    spoken = kind == "SPOKEN"
-                    self.assert_split_recovery(chunks, [first, rows], 1, spoken, system,
-                                               exact=False, counted=system and spoken)
+                    self.assert_split_recovery(chunks, [first, rows], 1, kind == "NARRATOR", system)
                     for index in (0, 1):
                         bad = [*rows]
                         bad[index] = dict(rows[index], type="NARRATOR")
                         self.assert_split_recovery(chunks, [first, bad], 1, False, system)
 
-    def test_retained_pause_allows_either_saved_photocopy_role_but_neither_live(self):
-        # Also on main: see #3358
+    def test_retained_pause_keeps_the_photocopy_narrated(self):
         self.assert_neighbor_roles("Nela photocopied the", "Keep these panes shut!",
-                                   "which occupied the center of the card.", None, retained=True)
+                                   "which occupied the center of the card.", "NARRATOR", retained=True)
 
-    def test_split_pause_refuses_both_roles_before_relative_clauses(self):
-        # Also on main: see #3358
-        for lead in ("I heard the latch click, but I photocopied the",
-                     "After I heard the latch click, I photocopied the",
-                     "I heard the latch click and photocopied the",
-                     "I never heard the",
-                     "I photocopied the card, but I heard the"):
-            self.assert_neighbor_roles(lead, "Go past the gate!", "which occupied the center of the card.", None)
+    def test_split_pause_follows_the_verb_of_the_quotation_before_relative_clauses(self):
+        for lead, role in (("I heard the latch click, but I photocopied the", "NARRATOR"),
+                           ("After I heard the latch click, I photocopied the", "NARRATOR"),
+                           ("I heard the latch click and photocopied the", "NARRATOR"),
+                           ("I never heard the", None),
+                           ("I photocopied the card, but I heard the", "SPOKEN")):
+            self.assert_neighbor_roles(lead, "Go past the gate!", "which occupied the center of the card.", role)
         self.assert_neighbor_roles("She noticed the", "Go past the gate!", "which echoed off the stairwell.", None)
         self.assert_neighbor_roles("She heard the", "Go past the gate!", "that was printed on the sign.", None)
 

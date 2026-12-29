@@ -7,7 +7,7 @@ import shutil
 import time
 from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 from book_state_transaction import ensure_book_state, get_book_snapshot, get_book_operation_token
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from typing import Callable, Optional
 from fastapi import HTTPException
@@ -27,6 +27,7 @@ from tts import (
     voice_is_set,
 )
 from bracket_roles import SYSTEM_SPEAKER, is_bracket_system_row
+from elinalise_failed_previews import FailedPreviews
 from core import (
     AppError,
     CHUNKS_PATH,
@@ -35,7 +36,7 @@ from core import (
     get_cast_importance_order,
     get_script_line_counts,
 )
-from voice_storage import translate_voice_storage_errors
+from voice_storage import translate_book_storage_errors, translate_voice_storage_errors
 from replaced_voice_lines import get_speaking_name, get_voice_card_entry, is_same_person_card
 from delivery_clips import is_delivery_version_id
 from timeline_anchors import TIMELINE_KEYS, build_uid_index, resolve_timeline_index
@@ -230,12 +231,14 @@ def _mutate_book_voice_entry(speaker, mutator, book_token=None, *, include_seed_
                              backup_holder=None):
     timeline_edit = isinstance(mutator, _TimelineMutation)
     root = os.path.dirname(VOICE_CONFIG_PATH)
-    with translate_voice_storage_errors(book=True), ensure_book_state(root):
-        expected_book_token = mutator.expected_book_token if timeline_edit else None
-        if expected_book_token is not None and get_book_operation_token(root) != expected_book_token:
-            raise AppError(409, 'Active book changed; reload Editor before saving',
-                           key='safety.voice.timeline_editor_book_changed')
-        _require_book_token(root, book_token)
+    with translate_voice_storage_errors(book=True), ExitStack() as locks:
+        with translate_book_storage_errors():
+            locks.enter_context(ensure_book_state(root))
+            expected_book_token = mutator.expected_book_token if timeline_edit else None
+            if expected_book_token is not None and get_book_operation_token(root) != expected_book_token:
+                raise AppError(409, 'Active book changed; reload Editor before saving',
+                               key='safety.voice.timeline_editor_book_changed')
+            _require_book_token(root, book_token)
         if speaker == "NARRATOR":
             speaker = get_script_narrator_speaker()
         _require_script_speaker(speaker)
@@ -538,7 +541,6 @@ def _ensure_voice_listing():
     # guarded snapshot route uses. Corrupt/unreadable PRESENT script or
     # voice data refuses clearly instead of folding into plausible
     # defaults; absent files stay ordinary (empty roster / unconfigured).
-    from contextlib import ExitStack
     with ExitStack() as stack:
         _enter_read_admission(stack, lambda: ensure_book_state(os.path.dirname(SCRIPT_PATH)))
         try:
@@ -558,7 +560,8 @@ def _ensure_voice_listing():
                 "Active book could not be verified while reading voices. "
                 "Restore the book state or try again.")) from exc
         try:
-            return get_voice_rows(script_data, voice_config)
+            return FailedPreviews(os.path.dirname(SCRIPT_PATH), snapshot["book_id"]).get_marked_rows(
+                get_voice_rows, script_data, voice_config)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

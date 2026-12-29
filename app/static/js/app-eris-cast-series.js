@@ -1,6 +1,6 @@
         // --- Series Cast: reuse character voices across books ---
         window._voiceLibrary = { casts: [], shared: [], current_characters: [] };
-        window._lineCounts = {};
+        window._lineCounts = Object.create(null);
         window._selectedCast = window._selectedCast || '';
         let castBulkScripts = [];   // saved-script list for the "apply to multiple books" picker
 
@@ -20,7 +20,7 @@
             catch (error) { if (!isCurrent()) { return; } throw error; }
             if (!isCurrent()) { return; }
             window._voiceLibrary = lib;
-            window._lineCounts = {};
+            window._lineCounts = Object.create(null);
             (lib.current_characters || []).forEach(c => { window._lineCounts[c.name] = c.line_count; });
 
             // Populate the cast selector, preserving the current selection if still valid
@@ -292,6 +292,7 @@
                 <div class="border rounded p-2">
                     <div class="small fw-bold mb-1">${escapeHtml(t('voice.cast.apply-heading', 'Apply "{cast}" to this book', {cast: context.cast}))}</div>
                     <div class="alert alert-light border py-1 px-2 small mb-2"><i class="fas fa-info-circle me-1"></i>${escapeHtml(t('safety.voice.cast_apply_note', 'Review matches before applying.'))} <span class="badge bg-warning text-dark">~score</span> ${escapeHtml(t('safety.voice.cast_apply_note2', "rows are fuzzy guesses — confirm or change the target. Applying replaces those characters' voices. Their saved candidates are kept, and the voice each one has now joins them, unless it is a preset without a persona or any typed text."))}</div>
+                    <div class="mb-2">${getCastApplyWarningsHtml(res.warnings)}</div>
                     ${anyMatch ? '' : '<div class="alert alert-warning small py-1 px-2">' + escapeHtml(t('voice.cast.no-matches', 'No matches found for this cast.')) + '</div>'}
                     <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
                         <table class="table table-sm table-hover mb-0">

@@ -4,12 +4,12 @@
 
 [中文主页](Home-CN.md) · [English](API-Reference.md)
 
-Web 界面做的每一件事都是一次 HTTP 调用，所以应用可以被脚本驱动。本页用示例展示常见任务。**由代码生成的完整 API 清单**来自 `app/api_contract/routes.json` 和路由 docstring，见 README 的 [API 参考](../../README.md#api-reference)；运行中的应用在 `/docs` 有交互式文档，`/openapi.json` 是 schema。
+本页用示例介绍常用的 HTTP 请求。应用启动后，打开 `/docs` 可以试发请求，`/openapi.json` 提供 OpenAPI 架构。[完整路由表](API-Reference.md#routes)由 `app/api_contract/routes.json` 和路由函数的文档字符串生成。
 
 ## 基础
 
 - **地址：**`http://127.0.0.1:<port>`。Pinokio 选择端口；Docker 使用 4200。下面的示例使用 `http://127.0.0.1:4200`。
-- **认证：**默认关闭。如果你设置了 `ALEXANDRIA_AUTH_PASSWORD`，每个请求都需要 HTTP Basic 凭据——见 README 的 [Authentication](../../README.md#authentication-optional) 一节。
+- **认证：**默认关闭。如果你设置了 `ALEXANDRIA_AUTH_PASSWORD`，每个请求都需要 HTTP Basic 凭据。详见[身份验证](../../README_CN.md#身份验证可选)。
 - **后台任务：**长任务在后台启动。轮询 `GET /api/status/<task>` 直到 `running` 为 false，或用 `GET /api/status/eta` 查看正在运行的任务的进度和剩余时间。
 
 可以轮询的任务名（调用 `GET /api/status` 可动态列出所有已注册任务名）：

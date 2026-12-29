@@ -8,8 +8,8 @@ listen and check each one. The Result tab exports the finished book.
 Each chunk shows:
 
 - **Status**: pending (no audio yet), done, or error;
-- **Speaker** — editable;
-- **Text** — the spoken line or narration, editable;
+- **Speaker**: editable;
+- **Text**: the spoken line or narration, editable;
 - **Delivery** (`instruct` in JSON): the delivery instruction, editable.
 
 Each chunk can also be played, re-rendered on its own, and inserted or deleted. The toolbar includes **Editor Keyboard Shortcuts** (`Space` to play or pause, `↑`/`↓` to move between lines, `R` to re-render, and `E` to edit text; click the shortcut badge to open the full list).
@@ -17,8 +17,8 @@ Each chunk can also be played, re-rendered on its own, and inserted or deleted. 
 ### Editing a line
 
 1. Click a field and edit it; changes save automatically.
-2. Click the chunk's **generate** button to re-render just that line — useful for fixing a line
-   after an edit, trying a different instruction, or comparing voices.
+2. Click the chunk's **generate** button to re-render just that line. Use this to fix a line
+   after an edit, try a different instruction, or compare voices.
 3. Or click **Render Pending** to render every chunk that still needs audio.
 
 ## Pronunciation
@@ -66,9 +66,9 @@ audio revision, so later review notes cannot relabel an earlier performance.
 - **Regenerate All** (under **Batch & Tools**) re-renders every chunk.
 - **Generate by chapter** (under **Editor tools**) renders only the chapters you select and shows a chapter progress map.
 - **Repair audio by chapter and speaker** (under **Editor tools**) lets you pick a chapter and one or more speakers, preview the exact lines, and re-render only those lines.
-- With the built-in TTS (`local` mode) both use batched rendering, about 3–6× real time. With
+- With the built-in TTS (`local` mode) both use batched rendering. With
   an external TTS server they send one request per line in parallel. See
-  [Batch generation](Batch-Generation.md).
+  [Batch generation](Batch-Generation.md) for measured speeds.
 - Both respect the GPU lock: they will not start while script generation is using the card,
   unless the language model is marked as not on this GPU.
 - **Cancel** stops a render; finished chunks are kept.
@@ -84,8 +84,8 @@ audio revision, so later review notes cannot relabel an earlier performance.
 
 - **Play** a single chunk with its play button.
 - **Play Sequence** plays chunks in order, with natural pauses:
-  - between different speakers — 500 ms by default (**Speaker Change Pause**);
-  - between lines from the same speaker — 250 ms by default (**Same Speaker Pause**).
+  - between different speakers: 500 ms by default (**Speaker Change Pause**);
+  - between lines from the same speaker: 250 ms by default (**Same Speaker Pause**).
 
   Both are set in the Setup tab.
 
@@ -224,7 +224,7 @@ adjusting the timing between lines, and professional post-production.
 
 ## Broken or tiny MP3 files
 
-A 428-byte MP3 means ffmpeg is missing or cannot encode MP3. The installer builds ffmpeg into
+A 428-byte MP3 means FFmpeg is missing or cannot encode MP3. The installer builds FFmpeg into
 the app's environment, so this usually means the app is running outside `app/env`. Start it
 from Pinokio (or activate `app/env`) and render again. See
 [Troubleshooting](Troubleshooting.md).

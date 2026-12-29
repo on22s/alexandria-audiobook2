@@ -297,7 +297,8 @@ def get_review_effect(novel, manifest_path, baseline_path, arms, profile):
     helpers = ['dialogue_spans.py', 'aisha_dash_dialogue.py', 'aisha_quote_conventions.py',
                'lucy_quote_marks.py', 'lucy_quote_shapes.py', 'lucy_inch_marks.py',
                'lucy_quote_pairing.py', 'lucy_reply_attribution.py', 'lucy_paired_spans.py',
-               'lazy_regex.py', 'silent_word_characters.py', 'source_normalization.py',
+               'english_noun_heads.py', 'roxy_quote_vocabulary.py', 'lazy_regex.py',
+               'silent_word_characters.py', 'source_normalization.py',
                'speaker_identity.py', 'apostrophe_repair.py', 'experiments/scoring.py',
                'experiments/stats.py', 'experiments/pdnc_fixture.py', 'experiments/provenance.py']
     input_hashes = {'raw_source': get_sha256(source),

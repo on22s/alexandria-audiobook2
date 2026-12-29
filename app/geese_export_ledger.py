@@ -247,7 +247,7 @@ def export_reader_admission(root):
     except TimeoutError as error:
         from fastapi import HTTPException
         raise HTTPException(status_code=409, detail='Book metadata is busy; retry the download.') from error
-    except ValueError as error:
+    except (OSError, ValueError) as error:
         if entered:
             raise
         from voice_storage import raise_book_fault

@@ -1,5 +1,6 @@
 """Guarded voice saves, snapshots, single-voice preview proposals, masking overrides, and seed repair (#4261)."""
 
+from contextlib import ExitStack
 import copy
 import json
 import os
@@ -21,7 +22,7 @@ from voice_config_store import (
     read_voice_config,
 )
 from core import AppError, VOICE_CONFIG_PATH
-from voice_storage import translate_voice_storage_errors
+from voice_storage import translate_book_storage_errors, translate_voice_storage_errors
 from voice_manifest import validate_adapter_name
 from tts import get_voice_alias, voice_category
 from elinalise_failed_previews import FailedPreviews
@@ -52,12 +53,14 @@ from rudeus_voice_mutations import _apply_book_voice_update, get_validated_voice
 
 
 def _apply_voice_save(config_data, expected_revision=None, book_token=None):
-    with translate_voice_storage_errors(book=True), ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
-        if book_token is not None:
-            snapshot = get_book_snapshot(os.path.dirname(VOICE_CONFIG_PATH),
-                                         allow_missing_script=True, include_voices=False)
-            if get_book_snapshot_token(snapshot) != book_token:
-                raise VoiceConfigConflict("Active book changed; reload voices before saving")
+    with translate_voice_storage_errors(book=True), ExitStack() as locks:
+        with translate_book_storage_errors():
+            locks.enter_context(ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)))
+            if book_token is not None:
+                snapshot = get_book_snapshot(os.path.dirname(VOICE_CONFIG_PATH),
+                                             allow_missing_script=True, include_voices=False)
+                if get_book_snapshot_token(snapshot) != book_token:
+                    raise VoiceConfigConflict("Active book changed; reload voices before saving")
         def apply_updates(current_config, chunks):
             uid_index = build_uid_index(chunks)
             ambiguous = ambiguous_uids(chunks)
@@ -164,7 +167,6 @@ def _apply_voice_save(config_data, expected_revision=None, book_token=None):
 
 
 def _ensure_voice_snapshot():
-    from contextlib import ExitStack
     manager = _get_book_voice_manager(VOICE_CONFIG_PATH)
     with ExitStack() as stack:
         _enter_read_admission(stack, lambda: ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)),
@@ -638,7 +640,6 @@ def build_single_voice_proposal(voices, script, source_speaker):
 
 
 def _ensure_single_voice_preview(request):
-    from contextlib import ExitStack
     with ExitStack() as stack:
         # Entry-stage admission failures (book state / voice lock) are
         # honest 409/503 refusals, not corrupt-data 400s; body-stage
@@ -668,15 +669,17 @@ def _ensure_single_voice_preview(request):
 
 
 def _apply_voice_seed_repair(request):
-    with translate_voice_storage_errors(book=True), ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
-        with file_lock(VOICE_CONFIG_PATH):
-            snapshot = get_book_snapshot(os.path.dirname(VOICE_CONFIG_PATH), allow_missing_script=True)
-            if get_book_snapshot_token(snapshot) != request.book_token:
-                raise VoiceConfigConflict("Active book changed; reload voices before seeding")
-            config = snapshot["voices"]
-            if get_voice_config_revision(config) != request.revision:
-                raise VoiceConfigConflict("Voice configuration changed; reload it before seeding")
-            changes = get_unseeded_voice_seed_changes(config)
+    with translate_voice_storage_errors(book=True), ExitStack() as locks:
+        with translate_book_storage_errors():
+            locks.enter_context(ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)))
+            with file_lock(VOICE_CONFIG_PATH):
+                snapshot = get_book_snapshot(os.path.dirname(VOICE_CONFIG_PATH), allow_missing_script=True)
+                if get_book_snapshot_token(snapshot) != request.book_token:
+                    raise VoiceConfigConflict("Active book changed; reload voices before seeding")
+                config = snapshot["voices"]
+                if get_voice_config_revision(config) != request.revision:
+                    raise VoiceConfigConflict("Voice configuration changed; reload it before seeding")
+                changes = get_unseeded_voice_seed_changes(config)
         backup = None
         updated = config
         if changes:

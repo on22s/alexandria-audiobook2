@@ -60,7 +60,7 @@ async function reload(failure, stale = false, missing = []) {
         },
         currentBookFilename:'One', t:(_, text)=>text, escapeHtml:String, _makePauseResumeHandler(){},
         confirmIfRemote:async()=>true, ensureScriptStartConfirmed:async()=>true, showConfirm:async()=>true,
-        _resetPauseBtn(){}, pollScriptLogs(){}, pollReviewBatch(){}, _pollScriptBatchLogs(){},
+        _resetPauseBtn(){}, pollScriptLogs(){}, pollReviewBatch(){}, _pollScriptBatchLogs(){}, isTaskFailed: () => false,
         scriptBatchQueue:[{storedFilename:'One'}], scriptBatchStartOperation:null, _scriptStartOver:false,
         makeScriptRecoveryStatus:()=>({}), scriptRecoverySelectionMatches:()=>true,
         reserveScriptRecoveryRun:()=>1, confirmScriptRecoveryRun:()=>true, bookPreflightJob:null,
@@ -194,6 +194,8 @@ let page = await reload();
 for (const id of [merge, force, strip, literal]) { page.toggle(id); }
 page = await reload();
 await page.el('btn-review-script').click();
+assert.equal(page.el('btn-review-script-contextual').disabled, true);
+page.ctx._onReviewDone({status:'completed'});
 await page.el('btn-review-script-contextual').click();
 const flags = {dedupe_speakers:false, force_review:true};
 assert.deepEqual(page.posts['/api/review_script'], flags);

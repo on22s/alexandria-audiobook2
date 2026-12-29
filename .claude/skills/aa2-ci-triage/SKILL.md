@@ -1,6 +1,6 @@
 ---
 name: aa2-ci-triage
-description: Triage failing GitHub Actions CI on an alexandria-audiobook2 PR - list the exact failing unit tests per shard, label each against main, and separate PR-caused failures from flakes and local-environment noise before fixing anything. Use when a PR's checks are red, when the user pastes failing checks ("tests / unit (2/6) failing"), asks why CI failed or whether a failure is real, or before re-running CI or pushing a fix.
+description: Triage failing GitHub Actions CI on an alexandria-audiobook2 PR. List the exact failing unit tests per shard, label each against main, and separate PR-caused failures from flakes and local-environment noise before fixing anything. Use when a PR's checks are red, when the user pastes failing checks ("tests / unit (2/8) failing"), asks why CI failed or whether a failure is real, or before re-running CI or pushing a fix.
 ---
 
 # aa2 CI triage

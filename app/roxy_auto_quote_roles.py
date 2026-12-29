@@ -7,6 +7,7 @@ from english_noun_heads import (
     get_canonical_noun_head as _canonical_role_stem,
 )
 from lazy_regex import lazy_compile
+from linia_align_core import _ABBREVIATIONS
 from qwen_align import (
     CLOSERS as _SENTENCE_CLOSERS,
     DOTTED_TITLE_PREFIXES,
@@ -104,7 +105,7 @@ from roxy_quote_vocabulary import (
     _UNASSERTED,
 )
 from roxy_quote_marks import _contains_paired_quote
-from roxy_alias_identity import _TAG_WORD
+from roxy_alias_identity import _TAG_INITIALS, _TAG_WORD
 from roxy_speaker_phrases import (
     _is_plural_human_form,
     _is_valid_proper_name_words,
@@ -532,6 +533,7 @@ from lara_auto_emissions import (
 )
 from lara_auto_role_readings import (
     _AUTO_DESCRIBED_QUOTE,
+    _AUTO_MODIFIED_NAME_ABBREVS,
     _AUTO_DRIVEN_PULSE,
     _AUTO_PREDICATE_COMPLEMENT,
     _AUTO_SENTENCE_START,
@@ -549,6 +551,7 @@ from lara_auto_role_readings import (
     _get_legacy_auto_quote_choice,
     _get_legacy_auto_quote_role,
     _is_auto_described_writing,
+    _is_modified_plain_speaker_tail,
 )
 from lara_facade import forward_facade_writes as _forward_facade_writes
 
@@ -605,6 +608,7 @@ _FACADE_NAMES = (
     _AUTO_LABEL_RELATIVE, _AUTO_LANDMARK_PARTICIPLE, _AUTO_LEAD_WINDOW, _AUTO_LETTER_DOC_LEAD,
     _AUTO_LEXICAL_SOUND_COMPLEMENT, _AUTO_LOCATION, _AUTO_LOCATION_ADJECTIVE, _AUTO_LOCATION_PREP,
     _AUTO_MATERIALS, _AUTO_MATRIX_REPORT_POLICIES, _AUTO_MEDIA_NOUNS, _AUTO_MENTAL_NOUNS,
+    _ABBREVIATIONS, _AUTO_MODIFIED_NAME_ABBREVS,
     _AUTO_MODIFIED_NOUN, _AUTO_MODIFIER, _AUTO_MOVED_VERB, _AUTO_NAMED_SUBJECT,
     _AUTO_NEGATED_PREDICATE, _AUTO_NEGATION, _AUTO_NEGATIVE_DEVICE, _AUTO_NEG_SILENCE_ACTION,
     _AUTO_NEXT_CLAUSE, _AUTO_NOD_DELIVERY, _AUTO_NOISE_WORD, _AUTO_NOMINAL, _AUTO_NON_NAME_WORDS,
@@ -671,7 +675,7 @@ _FACADE_NAMES = (
     _PRINTED_LABEL, _PROPER_NAME_SUBJECT, _QUOTED_CLAUSE_END, _QUOTE_AFTER_HER, _REPORTING_SUBJECT,
     _REPORTING_VERBS, _SENTENCE_CLOSERS, _SENTENCE_END, _SENTENCE_OPENING_WORDS,
     _SENTENCE_TERMINATORS, _SINGLE_LINE_BREAK, _SPACES_WITH_BREAK, _TAG_ABBREVIATIONS,
-    _TAG_DOTTED_TITLE, _TAG_OTHER_TITLE, _TAG_WORD, _TRAILING_QUOTE_PUNCT, _UNASSERTED,
+    _TAG_DOTTED_TITLE, _TAG_INITIALS, _TAG_OTHER_TITLE, _TAG_WORD, _TRAILING_QUOTE_PUNCT, _UNASSERTED,
     _WORD_AFTER_HER_QUOTE, _WRITTEN_MIMIC_ABBREV_GUARD, _WRITTEN_MIMIC_ADJ,
     _WRITTEN_MIMIC_CLAUSE_BOUNDARY, _WRITTEN_MIMIC_DET, _WRITTEN_MIMIC_PLURAL_NOUN,
     _WRITTEN_MIMIC_PREFIX, _WRITTEN_MIMIC_SENT_BOUNDARY, _WRITTEN_MIMIC_SINGULAR_NOUN,
@@ -695,6 +699,7 @@ _FACADE_NAMES = (
     _is_auto_open_delivery, _is_auto_plain_speaker_subject, _is_auto_predicate_qualifier,
     _is_auto_quoted_noun_modifier, _is_auto_reader_group, _is_auto_reading_reference,
     _is_auto_reporting_subject, _is_auto_sentence_dot, _is_auto_speaker_word,
+    _is_modified_plain_speaker_tail,
     _is_auto_unasserted_emission, _is_auto_utterance_noun, _is_auto_written_quote,
     _is_bound_confirmation_remainder, _is_plural_human_form, _is_positive_mixed_sibling_speaker,
     _is_quote_addressed_to_her, _is_title_case_phrase, _is_valid_proper_name_words,

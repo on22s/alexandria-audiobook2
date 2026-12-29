@@ -318,6 +318,8 @@ def get_tolerant_xhtml_markup(text):
     """
     if '<!DOCTYPE' not in text:
         return text
+    from nanahoshi_epub_text_decode import check_epub_xml_dtd
+    check_epub_xml_dtd(text, attributes_only=True)
     try:
         data = text.encode('utf-8')
     except UnicodeEncodeError:
@@ -367,7 +369,10 @@ _HTML5_COMMENT_END_RE = re.compile(r'--!?>')
 _HTML5_COMMENT_ABRUPT_END_RE = re.compile(r'-?>')
 _HTML_HEADING_END_RE = re.compile(r'</h[1-6]\s*>', re.IGNORECASE)
 # An entity that the end of the file cuts. lxml reads it differently (#3759).
-_HTML_CUT_ENTITY_RE = re.compile(r'&[^\s;<&]{0,33}\Z')
+# The fallback must also project overlong numbers before an HTML reader
+# converts them. 640 is Python's lowest configurable integer digit limit.
+_LONG_HTML_REFERENCE_RE = re.compile(r'&(?=#(?:[0-9]{640}|[xX][0-9a-fA-F]{640}))')
+_HTML_CUT_ENTITY_RE = re.compile(r'&[^\s;<&]{0,33}\Z|' + _LONG_HTML_REFERENCE_RE.pattern)
 
 
 class Html5CommentMixin:
@@ -386,6 +391,14 @@ class Html5CommentMixin:
     """
 
     _html5_at_end = False
+
+    def feed(self, data):
+        # HTMLParser decodes attributes even with convert_charrefs off, and
+        # BeautifulSoup converts each number in text itself. Quote overlong
+        # references here so every reader that shares this mixin is bounded.
+        if '&#' in data:
+            data = _LONG_HTML_REFERENCE_RE.sub('&amp;', data)
+        super().feed(data)
 
     def parse_comment(self, i, report=True):
         rawdata = self.rawdata
@@ -620,6 +633,9 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
     def feed(self, data):
         # Callers feed a whole chapter at once. So the scan finds each start
         # tag at the position where this parser finds it.
+        # HTMLParser decodes attributes even with convert_charrefs off.
+        # Quote only the ampersand before either pass sees the chapter.
+        data = _LONG_HTML_REFERENCE_RE.sub('&amp;', data)
         folded = data.lower()
         if self._omit_hidden and 'hidden' in folded or '<template' in folded:
             scan = _MissingEndScan()

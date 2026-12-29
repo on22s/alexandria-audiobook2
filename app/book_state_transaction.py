@@ -20,7 +20,7 @@ from editor_poll_snapshot import get_snapshot_digest
 from pathlib import Path
 from utils import file_lock
 from adapter_publication import save_adapter_publication_bytes, sync_adapter_directory
-from file_access import get_file_refusal
+from file_access import FileAliasError, get_file_refusal
 from export_file_io import EXPORT_RETIREMENT_DIRECTORY, PUBLICATION_JOURNAL, PUBLICATION_SET_JOURNAL
 from ghislaine_book_path_identity import (BOOK_DISK_FULL_DETAIL, BOOK_DISK_FULL_KEY, BOOK_EXCHANGE_DIVERGED_DETAIL,
     BOOK_JOURNAL_MIGRATION_DETAIL, BOOK_JOURNAL_UNCERTAIN_DETAIL, BOOK_STORAGE_FAILURE_DETAIL, BookExchangeDiverged,
@@ -233,7 +233,7 @@ def get_book_fault_response(error):
             "saved progress and audio have been preserved.",
             "error.book.chunk_snapshot_unreadable",
         )
-    if isinstance(error, (OSError, RecursionError)):
+    if isinstance(error, (OSError, RecursionError, FileAliasError)):
         return BookFaultResponse(409, BOOK_STORAGE_FAILURE_DETAIL)
     return None
 
@@ -1868,8 +1868,9 @@ def _read_book_snapshot_bytes(path, *, limit, required=False, label="Book snapsh
             raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
         return None
     reparse = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)
-    if (stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode)
-            or (reparse and getattr(info, 'st_file_attributes', 0) & reparse)):
+    if stat.S_ISLNK(info.st_mode) or (reparse and getattr(info, 'st_file_attributes', 0) & reparse):
+        raise FileAliasError(f"{label} must be a regular file")
+    if not stat.S_ISREG(info.st_mode):
         raise ValueError(f"{label} must be a regular file")
     if info.st_size > limit:
         raise ValueError(f"{label} exceeds its size limit")
@@ -1879,8 +1880,9 @@ def _read_book_snapshot_bytes(path, *, limit, required=False, label="Book snapsh
     try:
         descriptor = os.open(path, flags)
     except OSError as error:
-        if error.errno in (errno.ELOOP, errno.EISDIR,
-                           getattr(errno, 'EMLINK', -1), getattr(errno, 'ENXIO', -1)):
+        if error.errno in (errno.ELOOP, getattr(errno, 'EMLINK', -1)):
+            raise FileAliasError(f"{label} must be a regular file") from error
+        if error.errno in (errno.EISDIR, getattr(errno, 'ENXIO', -1)):
             raise ValueError(f"{label} must be a regular file") from error
         if error.errno == errno.ENOENT and not required:
             return None

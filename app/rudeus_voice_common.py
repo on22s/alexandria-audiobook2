@@ -27,7 +27,7 @@ from core import (
     is_task_running,
     project_manager,
 )
-from voice_storage import translate_voice_storage_errors
+from voice_storage import translate_book_storage_errors, translate_voice_storage_errors
 from voice_manifest import get_resolved_adapter_id_mapping, validate_adapter_name
 from tts import get_voice_alias, get_voice_config_for_version, voice_category
 from replaced_voice_lines import get_voice_card_entry
@@ -105,7 +105,7 @@ def require_current_state_target(speaker, version_id, book_token, *, script=None
         raise HTTPException(status_code=409, detail="State actions require the current book token")
     if snapshot_token is None:
         data_dir = os.path.dirname(SCRIPT_PATH)
-        with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
+        with translate_book_storage_errors(), ensure_book_state(data_dir):
             snapshot_token = get_book_snapshot_token(
                 get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False))
     if snapshot_token != book_token:
@@ -378,7 +378,7 @@ def _get_persona_steps(data_dir, snapshot):
 def get_persona_steps_view():
     """-> what the separate persona parts saved for the active book, in script order (#4307). Blocking: call from a thread."""
     data_dir = os.path.dirname(SCRIPT_PATH)
-    with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
+    with translate_book_storage_errors(), ensure_book_state(data_dir):
         snapshot = get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False)
         script = _get_voice_json_or_default(SCRIPT_PATH, [])
         everyone = GeneratePersonasRequest(advanced=True)
@@ -400,7 +400,7 @@ def save_persona_description(request):
         raise AppError(409, "A persona task is running. Wait until it has finished, then save the description again.",
                        key="error.voice.persona_description_busy")
     data_dir = os.path.dirname(SCRIPT_PATH)
-    with translate_voice_storage_errors(book=True), ensure_book_state(data_dir):
+    with translate_book_storage_errors(), ensure_book_state(data_dir):
         snapshot = get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False)
         if get_book_snapshot_token(snapshot) != request.book_token:
             raise AppError(409, 'Active book changed; reload voices', key='safety.voice.book_changed')
@@ -458,6 +458,23 @@ def _voice_adapter_identity_same(old_type, old_adapter_id, new_type, new_adapter
 def _has_damaged_candidates(entry):
     """Whether a card's saved candidates hold something that is not a list."""
     return isinstance(entry, dict) and not isinstance(entry.get("candidates") or [], list)
+
+
+def _refuse_damaged_candidates(character):
+    file = os.path.basename(VOICE_CONFIG_PATH)
+    raise AppError(409, f'The saved voices of "{character}" are damaged, so no voice was changed. '
+                        f"Restore {file} from a backup, then apply the suggestion again.",
+                   key="error.voice.candidates_damaged", values={"character": character, "file": file})
+
+
+def _get_saved_candidates(speaker, entry):
+    """Unlike whole-card edits, candidate actions accept only lists, null or a missing field."""
+    saved = entry.get("candidates")
+    if saved is None:
+        return []
+    if not isinstance(saved, list):
+        _refuse_damaged_candidates(speaker)
+    return saved
 
 
 def _is_unchanged_voice_echo(metadata: dict, fields: dict) -> bool:

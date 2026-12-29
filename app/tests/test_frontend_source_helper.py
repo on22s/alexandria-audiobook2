@@ -197,6 +197,41 @@ class FrontendSourceTests(unittest.TestCase):
             assert.equal(typeof context.bindLlmModelPickerListeners, 'function');
         """)
 
+    def test_show_key_waits_for_setup_handler(self):
+        self.run_node(r"""
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const root = path.join(path.dirname(process.argv[1]), '../static');
+            const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+            const tag = html.match(/<button\b[^>]*\bid="llm-key-toggle"[^>]*>/)[0];
+            const click = tag.match(/onclick="([^"]+)"/)[1];
+            const input = {type: 'password', value: 'synthetic'};
+            const button = {disabled: /\sdisabled\b/.test(tag), setAttribute(k, v) { this[k] = v; }};
+            const el = {style: {}, dataset: {}, classList: {toggle() {}, add() {}, remove() {}, contains: () => false},
+                addEventListener() {}, getAttribute: () => null, setAttribute() {}, removeAttribute() {}};
+            const ctx = vm.createContext({
+                document: {body: el, documentElement: el, readyState: 'loading',
+                    querySelectorAll: () => [], querySelector: () => el, addEventListener() {},
+                    getElementById: id => id === 'llm-key' ? input : id === 'llm-key-toggle' ? button : el},
+                localStorage: {getItem: () => null}, MutationObserver: class { observe() {} },
+                t: (_, fallback) => fallback, addEventListener() {}, fetch: () => new Promise(() => {})
+            });
+            ctx.window = ctx;
+            const load = name => vm.runInContext(fs.readFileSync(path.join(root, 'js', name), 'utf8'), ctx);
+            load('app-core.js');
+            assert.equal(button.disabled, true);
+            assert.equal(input.type, 'password');
+            load('app-eris-setup.js');
+            assert.equal(button.disabled, false);
+            for (const visible of [true, false]) {
+                vm.runInContext(click, ctx);
+                assert.equal(input.type, visible ? 'text' : 'password');
+                assert.equal(button['aria-pressed'], String(visible));
+                assert.equal(button.textContent, visible ? 'Hide key' : 'Show key');
+                assert.equal(input.value, 'synthetic');
+            }
+        """)
+
     def test_split_preserves_bytes_scope_and_order(self):
         self.write_page(tag('app-core'), tag('app-z'), tag('app-a'))
         first = 'let count = initial;\r\n'

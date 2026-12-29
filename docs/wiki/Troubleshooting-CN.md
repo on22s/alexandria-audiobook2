@@ -9,7 +9,11 @@
 - `logs/llm_responses.log` 和 `logs/review_responses.log`——脚本生成和审阅期间每一次语言模型的回复，含结束原因、token 数和耗时。旁边的 `*.requests.log` 保存每条回复背后的确切请求，用 `request=` 编号对应，所以出错的回复可以重放；
 - `logs/api/start.js/latest`——启动器的日志；`logs/sessions/` 把相关的安装、启动和辅助运行归组。
 
-README 的 [Troubleshooting](../../README.md#troubleshooting) 一节覆盖启动器（Pinokio 到不了 "Open Web UI"）。本页覆盖其余部分。
+## Pinokio 启动和更新
+
+如果看不到 **Open Web UI**，请先[检查启动日志](../../README_CN.md#故障排查)。如果 Pinokio 提示 Whisper 安装不完整，先停止仍在运行的安装程序，再选择 **Repair bundled Whisper installation**。校验失败时，先备份并移走日志指出的文件或目录，再重试。应用会保留原有环境和书籍。
+
+更新失败时，可继续用原来的环境，或再次点击 **Update**。参阅[更新和回退步骤](Troubleshooting.md#pinokio-updates)以及[如何提交故障报告](Troubleshooting.md#report-a-failure)（英文）。
 
 ## 书与保存
 
@@ -79,7 +83,7 @@ python app/book_state_recovery.py quarantine --accept-current-files
 
 ### 模型下载失败或很慢
 
-- TTS 模型（每个约 3.5 GB）在第一次渲染时从 Hugging Face 下载。卡在 0% 的下载是网络问题，不是应用死机。
+- 每个语音模型约需 4.5 GB。在搭载 Apple 芯片的 Mac 上，Pinokio 会在安装时下载模型。其他平台首次使用模型时才下载。如果进度停在 0%，请查看“编辑器”中的日志，并检查网络和代理设置。
 - **中国或受限网络：**启动前把下载指向镜像：
 
   ```
@@ -94,8 +98,8 @@ python app/book_state_recovery.py quarantine --accept-current-files
 ### 模型加载失败
 
 - 读 `logs/api/audio-latest.log` 里的第一个 traceback。
-- 确认显存足够（见 README 的 [GPU 兼容性](../../README.md#gpu-compatibility)）。
-- 最后手段：把**设备**设为 `cpu`——会慢很多。
+- 确认显存足够（见 README 的 [GPU 兼容性](../../README_CN.md#gpu-兼容性)）。
+- 最后手段：把“设备”设为 `cpu`——会慢很多。
 - 在 AMD APU 上应用会自动使用 fp32；如果你强制了 `bf16`，去掉它。
 
 ### 克隆声音不工作
@@ -129,11 +133,10 @@ python app/book_state_recovery.py quarantine --accept-current-files
 
 ### 渲染很慢
 
-1. 在 **1. 设置**里点击**自动配置**。
-2. 开启**编译编解码器**——一次性 30–60 秒预热后快 3–4 倍。
-3. 开启**子批处理**——减少在填充上浪费的 GPU 时间。
-4. 如果内存允许，提高**并行工作进程**。
-5. 同一张卡上的语言模型会让 TTS 可用的显存减半。如果你的 LLM 托管在别处，打开**提供方请求选项**，把**在此机器的 GPU 上运行？**设为**否**。
+1. 在“1. 设置”里点击“自动配置”。
+2. 开启“子批处理”——减少在填充上浪费的 GPU 时间。
+3. 如果内存允许，提高“并行工作进程”。
+4. 同一张卡上的语言模型会让 TTS 可用的显存减半。如果你的 LLM 托管在别处，打开“提供方请求选项”，把“在此机器的 GPU 上运行？”设为“否”。
 
 见[批量生成](Batch-Generation-CN.md)。
 

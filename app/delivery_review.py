@@ -1,5 +1,5 @@
 """Pure reconciliation of pass-3 delivery retries with existing editor audio."""
-from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
+from json_depth import loads_bounded
 import copy
 import json
 import uuid
@@ -131,9 +131,10 @@ def _ensure_delivery_review_snapshot_locked(data_dir, manager):
     from chunk_status_journal import get_chunk_status_journal_path
     from generation_checkpoint_shards import get_generation_checkpoint_artifacts
     from three_pass_generate import three_pass_checkpoint_path, three_pass_manifest_path
+    from ruijerd_script_requests import decode_annotated_script_document
     root = Path(data_dir)
     snapshot = get_book_snapshot(data_dir)
-    entries = loads_bounded(snapshot["script_bytes"], max_depth=SCRIPT_MAX_JSON_DEPTH)
+    entries = decode_annotated_script_document(snapshot["script_bytes"])
     if not isinstance(entries, list) or any(not isinstance(row, dict) or
             not isinstance(row.get("text"), str) or not isinstance(row.get("speaker"), str)
             for row in entries):

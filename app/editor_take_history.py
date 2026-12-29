@@ -4,6 +4,7 @@ import os
 from audio_take_history import AudioTakeHistory
 from book_state_transaction import ensure_book_state, get_book_operation_token, get_book_operation_identity
 from chunk_status_journal import get_chunk_audio_key
+from file_access import FileAliasError
 from utils import file_lock
 from take_retention import get_captured_take, get_retained_audio_paths
 
@@ -26,10 +27,14 @@ def capture_editor_take(manager, index, request):
             if not manager._is_project_audio_path(row['audio_path']):
                 raise ValueError('Take snapshots require saved audio inside the project.')
             captured = get_captured_take(row)
+            book_label = get_book_operation_identity(manager.root_dir)[1] or ''
             history = AudioTakeHistory(manager.root_dir)
-            return history.capture(os.path.join(manager.root_dir, row['audio_path']),
-                request.expected_book_token, request.expected_uid, captured,
-                book_label=get_book_operation_identity(manager.root_dir)[1] or '')
+            try:
+                return history.capture(os.path.join(manager.root_dir, row['audio_path']),
+                    request.expected_book_token, request.expected_uid, captured,
+                    book_label=book_label)
+            except FileAliasError as error:
+                raise ValueError(str(error)) from error
 
 def get_editor_takes(manager, book_token, uid=None, *, all_books=False, offset=0):
     from synthesis_workspace import is_synthesis_workspace_supported

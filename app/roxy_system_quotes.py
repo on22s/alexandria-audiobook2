@@ -6,6 +6,8 @@ import unicodedata
 from lazy_regex import lazy_compile
 from recall_core import tokens
 from quotation_style import (
+    _CJK,
+    _MARKS,
     BookMarks,
     Doubt,
     get_book_style,
@@ -297,6 +299,22 @@ def get_book_marks(chunks, style, is_cut=False):
     return result
 
 
+# Any mark of a quotation style but the apostrophe inside a word. Chinese or Japanese text needs no space beside a mark.
+# The planned cuts depend on these marks, so another list can move the cuts of a saved book.
+_LOOSE_MARK = lazy_compile(rf"(?!(?<=\w)(?<!{_CJK.pattern})['’](?!{_CJK.pattern})\w)[{''.join(sorted(_MARKS))}]")
+
+
+class AdmittedSpeechStart(str):
+    """The first piece of a speech and the remaining pieces the planner proved belong to it.
+
+    The worker and recovery both project records to strings. Only the planner
+    has the source gaps. JSON keeps the original text and drops this evidence,
+    so a saved reply cannot supply it.
+    """
+
+    following: tuple[str, ...] = ()
+
+
 def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True, bracket_roles=None,
                               initial_depth=0, initial_outer_opener=None, allow_open_end=False,
                               unverified_parent=False, previous_tail="", after_pause=False, earlier_reading=False,
@@ -331,8 +349,13 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     prev_depth, prev_opener, prev_turns = 0, None, ()
     carry_cut_roles = False
     unclosed = (initial_depth, initial_outer_opener), (-1, 0)  # what `_get_unclosed_reading` carries
+    speech_end = -1
     for index, chunk in enumerate(chunks):
         before = chunks[index - 1] if index else previous_tail
+        if (auto_quote_roles is True and isinstance(chunk, AdmittedSpeechStart)
+                and not depth and not unverified_parent
+                and tuple(chunks[index + 1:index + 1 + len(chunk.following)]) == chunk.following):
+            speech_end = index + len(chunk.following)
         if depth and marks and marks[index] and _is_new_speech_first(chunk):
             depth, outer_opener, unverified = 0, None, False
         enclosing, chunk_turns, cut_prefix, closes_later = False, (), "", True
@@ -376,7 +399,8 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
                                                 or own["adopted_single_quote_spans"]):
                 analysis = {**own, "auto_quote_unverified": True, "unverified_quote_split": True}
         analysis = analysis or _analyze_chunk_quotes(
-            chunk, context, auto_quote_roles, html[index] if html else None, bracket_roles)
+            chunk, context, auto_quote_roles, html[index] if html else None, bracket_roles,
+            index <= speech_end and depth == 1)
         if marks and marks[index]:
             analysis["marks"] = marks[index]
             if marks[index].doubts:
@@ -386,6 +410,8 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
             if html is None:
                 regions, *unclosed = _get_unclosed_reading(chunks, index, analysis, *unclosed)
             analysis[UNCLOSED_REGIONS_KEY] = regions
+        if analysis.get("unverified_quote_split") or analysis.get("auto_quote_unverified") or analysis["repairs"]:
+            speech_end = -1
         yield analysis
         prev_depth, prev_opener, prev_turns = depth, outer_opener, chunk_turns
         depth = analysis["final_depth"]
@@ -497,12 +523,12 @@ def _has_straight_closer_ahead(chunks, start, opener):
     return False
 
 
-def _analyze_chunk_quotes(chunk, context, auto_quote_roles, lines, bracket_roles):
+def _analyze_chunk_quotes(chunk, context, auto_quote_roles, lines, bracket_roles, same_speech=False):
     """Apply the same admitted cut and markup rules before and after a model reply."""
     context = dict(context)
     if context.get("previous_tail"):
         context["unmarked_start"] = bool(
-            context["initial_depth"] and _DEFER_UNMARKED_QUOTE_PARAGRAPHS
+            context["initial_depth"] and _DEFER_UNMARKED_QUOTE_PARAGRAPHS and not same_speech
             and not _is_quote_reopener(chunk.lstrip()[:1], context.get("initial_outer_opener"), QUOTE_MARKS))
     # Attribute delimiters are data. Preserve offsets and restore the
     # original spelling before any source, gate or checkpoint comparison.

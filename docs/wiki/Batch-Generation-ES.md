@@ -14,9 +14,9 @@ Si generas guiones para varios libros a la vez con el **Modo por lotes** de la p
 | **Servidor externo** (`external`) | una llamada por línea, enviadas en paralelo al servidor Gradio o al pool de servidores |
 | **Apple MLX (en pruebas, Apple Silicon)** (`mlx`) | motor MLX local en Apple Silicon (`mlx_env`); admite voces personalizadas, clonadas, diseñadas y LoRA (los conjuntos necesitan modo local) |
 
-El renderizado por lotes es la ruta rápida: unas 3-6× el tiempo real en una tarjeta de gama media. Usa una
-semilla por llamada nativa al modelo. Con **Semilla del lote** vacío o `-1`, cada llamada respeta la semilla de voz
-efectiva guardada/seleccionada por la versión; una semilla de voz negativa deja esa llamada sin semilla. Una
+El renderizado por lotes es la ruta rápida. En [nuestra prueba](#ajuste) con una RX 9070 XT alcanzó 2.2× el
+tiempo real con 4 líneas por lote y 3.9× con 16. Usa una semilla por llamada nativa al modelo.
+Con **Semilla del lote** vacío o `-1`, cada llamada respeta la semilla de voz efectiva guardada/seleccionada por la versión; una semilla de voz negativa deja esa llamada sin semilla. Una
 **Semilla del lote** no negativa anula todas las semillas de voz guardadas y vuelve a sembrar cada sublote
 existente, como antes. La ruta por línea también usa las semillas de voz guardadas y funciona con todos los
 tipos de voz, pero es más lenta.
@@ -80,7 +80,7 @@ Desactivar la división por ratio de longitud sigue respetando los topes de memo
 códec sin compilar, medido con `torch.cuda.max_memory_allocated()`). Cargado en `bfloat16`, el modelo ocupa
 unos 4.2-4.3 GB (medido en una NVIDIA L4: 4.18 GB asignados por PyTorch, 4.31 GB reservados por PyTorch y un aumento de 4,277 MiB en `nvidia-smi`),
 y los lotes de 4, 8 y 16 líneas alcanzan picos de unos **7.3, 9.6 y 11.8 GB** asignados. Las muestras más cortas
-usan menos (la prueba de rendimiento CustomVoice de 48 líneas en `README_ES.md` midió 5.9, 5.7 y 6.8 GB asignados
+usan menos (la [prueba de CustomVoice con 48 líneas](Batch-Generation.md#tuning) midió 5.9, 5.7 y 6.8 GB asignados
 con 4, 8 y 16 trabajadores, y 4 líneas en una NVIDIA L4 llegaron a 5.08 GB), mientras que la memoria reservada
 por PyTorch y el total del controlador (`nvidia-smi` o `rocm-smi`) son más altos.
 
@@ -89,7 +89,7 @@ por PyTorch y el total del controlador (`nvidia-smi` o `rocm-smi`) son más alto
 | Modo de TTS | `local` es necesario para el renderizado por lotes |
 | Trabajadores en paralelo | el tamaño de lote para el renderizado local; Configuración automática fija 1-4 según la memoria de la GPU. Más es más rápido mientras quepa: en la RX 9070 XT, 1 / 4 / 16 workers renderizaron a 1.2 / 2.2 / 3.9× el tiempo real (2026-09-28) |
 | Máx. de elementos por lote | un tope de líneas por lote |
-| Compilar el códec | decodificación 3-4× más rápida tras un calentamiento único de 30-60 s |
+| Compilar el códec | no tiene efecto con la biblioteca TTS instalada; déjalo desactivado (ver [Compilación del códec](#compilación-del-códec)) |
 | Subdivisión de lotes | activado: reduce el desperdicio por relleno |
 
 Alexandria upstream midió recuentos de workers mayores (20-60) en una RX 7900 XTX de 24 GB. Esos
@@ -98,15 +98,18 @@ si la memoria lo permite.
 
 ### Benchmarks de upstream (RX 7900 XTX, 24 GB, ROCm 6.3)
 
+**Compilar el códec** [no tiene efecto en esta versión](#compilación-del-códec). Los resultados de upstream
+con compilación de códec no se aplican aquí.
+
 | configuración | velocidad |
 |---|---|
 | una línea a la vez | unas 1× el tiempo real |
 | por lotes, sin compilación de códec | unas 2× el tiempo real |
-| por lotes con compilación de códec | **3-6× el tiempo real** |
+| por lotes con compilación de códec | 3-6× el tiempo real |
 | LoRA, una línea a la vez | unas 0.5× el tiempo real |
 | LoRA, por lotes | **unas 5.5× el tiempo real** |
 
-Un audiolibro de 273 líneas (unos 54 minutos de audio) se renderizó en unos 16 minutos con lotes y
+Upstream renderizó un audiolibro de 273 líneas (unos 54 minutos de audio) en unos 16 minutos con lotes y
 compilación de códec.
 
 ## Memoria de GPU
@@ -122,9 +125,9 @@ compilación de códec.
 
 ## Compilación del códec
 
-Con **Compilar el códec** activado, `torch.compile` optimiza el decodificador del códec la primera vez que se
-usa. Eso añade 30-60 segundos una vez, y luego la decodificación es 3-4× más rápida durante el resto de la sesión.
-No recompila en cada lote: solo tras reiniciar la app.
+**Compilar el códec** actualmente no tiene efecto. La biblioteca TTS instalada decodifica fuera del código
+compilado, así que la velocidad de renderizado no cambia (medido, [#1113](https://github.com/on22s/alexandria-audiobook2/issues/1113)).
+Déjalo desactivado.
 
 ## Notas sobre AMD (ROCm)
 

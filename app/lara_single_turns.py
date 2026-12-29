@@ -405,7 +405,8 @@ def _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens
     typed = 0  # The marks that can open a term inside the turn or be an apostrophe. The mark of `'em` ("word") opens none.
     ends = []
     turn = index - 1
-    asked = settled = reopened = has_term = False
+    asked = settled = reopened = has_term = can_elide = False
+    checked = 0  # Each possible end before a run of elisions needs checking only once.
     # The place in `ends` where the paragraph starts, or None when something else than the mark starts it.
     earlier = 0 if padded and index and _is_paragraph_continuation_opener(source, marks[index - 1][0]) else None
 
@@ -439,9 +440,13 @@ def _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens
                 ends = ends if earlier is None else get_proved_ends(at)
                 earlier = len(ends)
             if ends and low == 1 and kind != "word":
+                # After "the boys’ boat" a reopened paragraph can contain an unlisted
+                # elision ("find ‘im"). Let the usual inner-quote scan try both readings
+                # until the paragraph has a closer of its own (#4447).
                 if asked and not (reopens and kind == "reopen"):
-                    # The speech after the mark has ended, and the next one shows nothing new.
-                    break
+                    if not (can_elide and kind == "open" and source[at + 1:at + 2].islower()
+                            and all(_is_apostrophe_before_word(source, marks[mark][0], at) for mark in ends[checked:])):
+                        break
                 if not asked and not orphans[ends[-1]]:
                     asked = True
                     if padded and kind == "open" and _is_apostrophe_shaped_opener(source, at) and turn >= 0 and not _is_reporting_tag_after(
@@ -452,6 +457,10 @@ def _find_single_turn_end(source, marks, orphans, index, stop, complete, reopens
                     chosen = _choose_single_turn_end(source, marks, ends, stop, kind, padded)
                     if chosen:
                         return chosen
+                    can_elide = (padded and kind == "reopen" and turn >= 0
+                                 and not _is_single_opener_behind_word(source, marks[turn][0])
+                                 and _is_apostrophe_before_word(source, marks[ends[-1]][0], at))
+                checked = len(ends)
             # A mark can open a quotation inside the turn or be an apostrophe (`'Oh! go 'long!'`).
             if padded and kind == "open" and _is_apostrophe_shaped_opener(source, at):
                 typed += 1
