@@ -13,6 +13,7 @@ Covers:
   button faces rather than navy selection colours.
 - #4023, #4022, #4006: warning, info and primary badges, the batch-review totals
   box and every .btn-outline-dark link meet WCAG AA across all 8 themes.
+- #4459: casting tag labels and remove buttons reach 4.5:1 in all 8 themes.
 """
 import html
 import json
@@ -22,7 +23,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tests.test_dropdown_layers import find_browser
+from tests.test_dropdown_layers import EXPECTED_THEMES, find_browser
 from tests.test_table_themes import extract_function
 from tests.frontend_source import build_frontend_js_dir
 
@@ -56,6 +57,7 @@ def _load_rendered_fixture():
     if not theme_list:
         raise RuntimeError("Could not extract THEMES from app-core.js")
     i18n = (STATIC / "js/app-i18n.js").read_text(encoding="utf-8")
+    casting = (STATIC / "js/app-casting-research.js").read_text(encoding="utf-8")
     theme_js = theme_list.group(0) + "\n" + "\n".join(
         extract_function(core, name)
         for name in ("applyTheme", "getThemeLabel", "renderThemeControl")
@@ -668,12 +670,6 @@ def _load_rendered_fixture():
         document.querySelector('#audio-tab .card-body').appendChild(badge);
         return [cls, badge];
     });
-    // The markup tagEditor() in app-casting-research.js builds for a blue tag.
-    const castingBlueTag = document.createElement('span');
-    castingBlueTag.className = 'badge casting-custom-tag bg-primary text-white';
-    castingBlueTag.innerHTML = '<span>Tag</span><button type="button" class="btn btn-sm btn-link p-0 ms-1 text-white"><i class="fas fa-times"></i></button>';
-    document.getElementById('casting-tab').appendChild(castingBlueTag);
-    badges.push(['#casting-tab bg-primary remove', castingBlueTag.querySelector('button')]);
     const totals = document.getElementById('review-batch-totals');
     totals.innerHTML = '<div>Totals <span class="text-muted">(book)</span></div>';
     const surfaces = {
@@ -747,6 +743,34 @@ def _load_rendered_fixture():
         });
         out.contrast4006[theme] = row;
     }
+
+    // #4459: let the tag editor choose the badge and button classes, including the uncoloured case.
+    const mark = {
+        tags: ['neutral', ...CastingResearch.COLORS],
+        tag_colors: Object.fromEntries(CastingResearch.COLORS.map(color => [color, color])),
+    };
+    const research = CastingResearch.create({getMark: () => mark});
+    const controls = research.cardMarkControls({id: 'probe', name: 'Voice'}, document.createElement('textarea'));
+    const castingTab = document.getElementById('casting-tab');
+    castingTab.style.display = 'block';
+    castingTab.appendChild(controls);
+    controls.querySelector('details').open = true;
+    out.castingTags = {};
+    for (const theme of allThemes) {
+        applyTheme(theme, false);
+        const row = {};
+        for (const editor of controls.querySelectorAll('.casting-tag-editor')) {
+            const color = editor.querySelector('select').value || 'neutral';
+            const badge = editor.querySelector('.casting-custom-tag');
+            const remove = badge.querySelector('button');
+            const icon = remove.querySelector('i');
+            row[color] = {label: textRatio(badge.querySelector('span')), remove: textRatio(remove), icon: textRatio(icon)};
+            remove.focus();
+            row[color].focus = remove.matches(':focus-visible') ? textRatio(icon) : 0;
+            remove.blur();
+        }
+        out.castingTags[theme] = row;
+    }
     settled.remove();
 
     const pre = document.createElement('pre');
@@ -755,7 +779,7 @@ def _load_rendered_fixture():
     document.body.appendChild(pre);
 })();
 """
-    source = source.replace("</body>", f"<script>{i18n}\n{theme_js}\n{probe}</script></body>")
+    source = source.replace("</body>", f"<script>{i18n}\n{theme_js}\n{casting}\n{probe}</script></body>")
     with tempfile.TemporaryDirectory(prefix="aa2-ui-themes-") as directory:
         fixture = Path(directory) / "fixture.html"
         fixture.write_text(source, encoding="utf-8")
@@ -956,7 +980,7 @@ class UiThemesContrastTests(unittest.TestCase):
         """#4023: a badge is readable from its colour class alone, with or without a text class."""
         self.assertEqual(8, len(self.data["contrast4006"]))
         for theme, row in self.data["contrast4006"].items():
-            self.assertEqual(13, len(row["badges"]))
+            self.assertEqual(12, len(row["badges"]))
             for name, ratio in row["badges"].items():
                 with self.subTest(theme=theme, badge=name):
                     self.assertGreaterEqual(ratio, 4.5)
@@ -965,6 +989,16 @@ class UiThemesContrastTests(unittest.TestCase):
             for name, ratio in self.data["contrast4006"][theme]["tinted"].items():
                 with self.subTest(theme=theme, badge=name, tint="bg-opacity-10"):
                     self.assertGreaterEqual(ratio, 4.5)
+
+    def test_casting_tag_remove_buttons_meet_aa_in_every_theme(self):
+        """#4459: the remove icon and label must contrast with the tag behind them."""
+        self.assertEqual(set(EXPECTED_THEMES), set(self.data["castingTags"]))
+        for theme, tags in self.data["castingTags"].items():
+            self.assertEqual({"neutral", "red", "amber", "green", "blue", "purple"}, set(tags))
+            for color, ratios in tags.items():
+                for part in ("label", "remove", "icon", "focus"):
+                    with self.subTest(theme=theme, color=color, part=part):
+                        self.assertGreaterEqual(ratios[part], 4.5)
 
     def test_batch_review_totals_box_meets_aa_in_every_theme(self):
         """#4022: the totals box paints the theme surface, so its text and muted text pass."""
