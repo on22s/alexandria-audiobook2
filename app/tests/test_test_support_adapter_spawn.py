@@ -1,13 +1,29 @@
 """Exercise the adapter fixture's spawn path even on Linux."""
 from collections import Counter
 import importlib
+import os
 from pathlib import Path
+import pickle
 import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 from tests import test_support
+
+
+_DEVICE_MASK = {"CUDA_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": "", "ROCR_VISIBLE_DEVICES": ""}
+
+
+def _run_without_device_mask(*args):
+    # Reproduce the missing empty values in a fresh Windows interpreter.
+    for name in _DEVICE_MASK:
+        os.environ.pop(name, None)
+    test_support._run_adapter_fixture_process(*args)
+
+
+def _report_device_mask(report):
+    report.write_text(repr({name: os.environ.get(name) for name in _DEVICE_MASK}))
 
 
 def _report_preloads(report):
@@ -49,6 +65,31 @@ class AdapterSpawnTests(unittest.TestCase):
                     child.kill()
                     child.join(5)
 
+    def test_spawn_applies_missing_empty_device_mask_before_running_target(self):
+        with patch.dict(os.environ, _DEVICE_MASK), \
+             patch.object(test_support, "_ADAPTER_PLATFORM", "win32"), \
+             patch.object(test_support, "_run_adapter_fixture_process", _run_without_device_mask):
+            self.check_imports(_report_device_mask, repr(_DEVICE_MASK))
+
+    def test_fresh_child_skips_preload_check_and_restores_empty_device_mask(self):
+        ready, report = Mock(), Mock()
+        with patch.object(os, "environ", {}), patch.dict(sys.modules), \
+             patch.object(tempfile, "tempdir", None), \
+             patch.object(test_support, "get_stale_preload_variables") as check:
+            test_support._run_adapter_fixture_process(
+                ready, _DEVICE_MASK, pickle.dumps(_report_device_mask), (report,),
+                preload_peft=False, check_stale_preload=False)
+        check.assert_not_called()
+        ready.set.assert_called_once_with()
+        report.write_text.assert_called_once_with(repr(_DEVICE_MASK))
+
+    def test_forkserver_rejects_missing_empty_device_mask_before_ready_by_default(self):
+        ready = Mock()
+        with patch.object(os, "environ", {}), self.assertRaises(SystemExit) as caught:
+            test_support._run_adapter_fixture_process(ready, _DEVICE_MASK, b"target", (), False)
+        self.assertEqual(test_support._STALE_PRELOAD_EXIT, caught.exception.code)
+        ready.set.assert_not_called()
+
     def test_spawn_preloads_both_dependencies_unless_disabled(self):
         with patch.object(test_support, "_ADAPTER_PLATFORM", "win32"):
             self.check_imports(_report_preloads, "peft safetensors")
@@ -69,6 +110,7 @@ class AdapterSpawnTests(unittest.TestCase):
         process.exitcode = test_support._STALE_PRELOAD_EXIT
         with patch.object(test_support, "ensure_adapter_fixture_context", return_value=server):
             self.check_imports(_report_preloads, "", preload_peft=False)
+        self.assertEqual((False, True), server.Process.call_args.kwargs["args"][4:])
         process.join.assert_called_once_with(5)
 
     def test_promotion_targets_import_without_http_stack(self):
