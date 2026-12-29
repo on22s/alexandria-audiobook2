@@ -1060,7 +1060,8 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                           "this batch instead of subdividing.")
                     record_rejection("response_rejected", ["reasoning_overflow"])
                     return []
-                print(f"  WARNING: Response was truncated (hit effective max_tokens={effective_max}). Consider optimizing LM Studio context.")
+                print(f"  WARNING: Response was truncated (hit effective max_tokens={effective_max}). "
+                      "Check your AI model server's context size and output token limit.")
                 if attempt < max_retries:
                     next_max = get_next_retry_max_tokens(
                         requested_max, "token_truncated", params.hard_max_tokens)
