@@ -5,6 +5,7 @@ Part of the roxy_auto_quote_roles split (#4403).
 
 import re
 from lazy_regex import lazy_compile
+from linia_align_core import _ABBREVIATIONS
 from qwen_align import DOTTED_TITLE_PREFIXES
 from dialogue_spans import BLANK_LINE as _BLANK_LINE
 
@@ -140,6 +141,8 @@ _AUTO_DESCRIBED_QUOTE = lazy_compile(
     rf"(?<![\w’'-])(?i:{_AUTO_REPORT_DET}|its|one|another)"
     rf"(?P<words>(?:\s+{_AUTO_NP_WORD}){{0,3}})\s+$")
 _AUTO_WRITTEN_MEDIUM = lazy_compile(_AUTO_WRITTEN_MEDIA_WORDS, re.I)
+# A period after "old Mt" or "old Co" ends no tag. "Al", "Ed", "Max" and "Min" are names there.
+_AUTO_MODIFIED_NAME_ABBREVS = _AUTO_EXTRA_ABBREVS | (_ABBREVIATIONS - {"al", "ed", "max", "min"})
 
 
 def _is_auto_described_writing(prefix, body, suffix):
@@ -167,22 +170,31 @@ def _is_auto_described_writing(prefix, body, suffix):
 
 def _is_modified_plain_speaker_tail(match, suffix):
     """True for an inverted reporting tag with a plain modifier before a named speaker (#4469)."""
-    name = match["proper_name"]
-    if not name or (words := name.split())[0] not in _AUTO_PLAIN_NAME_ADJS:
+    if not match["inverted"]:
+        return False
+    words = match["inverted"].split()
+    # The grammar takes "Em’ly" or "Polly" for an adverb. A capital makes it part of the name.
+    for word in match["adverbs"].split():
+        if not word[0].isupper():
+            break
+        words.append(word)
+    if len(words) < 2 or words[0] not in _AUTO_PLAIN_NAME_ADJS:
         return False
     # A period in "poor Dr. J. Smith was late" cannot end a reporting tag.
     end = match.end()
     if suffix.startswith(".", end) and (
-            not _is_auto_sentence_dot(suffix, end) or words[-1].casefold() in _AUTO_EXTRA_ABBREVS
+            not _is_auto_sentence_dot(suffix, end) or words[-1].casefold() in _AUTO_MODIFIED_NAME_ABBREVS
             or len(words[-1]) == 1 and suffix[end + 1:].strip()):
         return False
     # The grammar has already checked the dotted initials before the surname.
     rest = [word for word in words[1:] if not (len(word) == 2 and word.endswith("."))]
-    if rest[0].casefold().rstrip(".") in _AUTO_HONORIFICS:
+    title = rest[0].casefold().rstrip(".")
+    # "Poor Mother" names somebody. A bare "poor Mr" does not.
+    if title in _AUTO_HONORIFICS and (len(rest) >= 2 or title in _AUTO_EXTRA_ABBREVS):
         # "Mr. Brown" is a name even though "Brown" alone could be a color.
         return len(rest) >= 2 and (_is_auto_plain_speaker_subject(" ".join(rest))
                                    or rest[0].endswith(".") and _is_valid_proper_name_words(rest))
-    return all(len(word) > 1 for word in rest) and _is_auto_plain_speaker_subject(name)
+    return all(len(word) > 1 for word in rest) and _is_auto_plain_speaker_subject(" ".join(words))
 
 
 def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suffix_truncated=False,

@@ -40,6 +40,10 @@ class QuoteReadingTests(unittest.TestCase):
         self.assertTrue(read_quotes(text, soft_marks=False).get("auto_quote_unverified"))
         self.assertTrue(read_quotes(text, policy=GROUNDED_AUTO_QUOTE_ROLES).get("auto_quote_unverified"))
 
+    def test_an_elision_and_a_possessive_in_one_speech_stay_a_term(self):
+        # Only a mark in a later speech makes the pair apostrophes. These two can still be ‘em the boys’.
+        self.assertEqual({}, read_quotes('"Give ‘em the boys’ boat," he said. "Go."'))
+
     def test_a_genuine_crossing_stays_unverified(self):
         for text in ("“I called ‘Mara home,” he said. “The boys’ boat is gone.”",
                      "“I called ‘wait,” he said. “Come back’ before dark.”",
@@ -98,6 +102,11 @@ class QuoteReadingTests(unittest.TestCase):
         turns = _get_single_turns([later], scanned={})
         self.assertEqual(later.index(" She") - 1, turns[1][2])
         self.assertEqual(later.index("‘look"), turns[2][0])
+        # The mark that starts a chunk opens a speech there. It is no elision of the earlier turn.
+        for word in ("‘look!’ he said.", "‘im now.’"):
+            chunks = ["‘Go,’ he said. ‘The boys’ boat sank.\n\n‘We found", word]
+            with self.subTest(chunks):
+                self.assertEqual((15, chunks[0].index("boys") + 4), _get_single_turns(chunks, scanned={})[1][:3:2])
         carried = "The boys’ boat sank.\n\n‘Look over ‘ere.’"
         self.assertEqual(carried.index("‘Look"), _get_single_turns([carried], scanned={}, opener="‘")[1][0])
 
@@ -105,10 +114,15 @@ class QuoteReadingTests(unittest.TestCase):
         for tag in ("said poor Mina.", "asked little Nell.", "replied old Ben quietly.",
                     "whispered tired Anne Lee.", "cried young Émile.",
                     "said poor Mr. Tupman.", "said little Mrs. Cluppins.", "said poor Mr. K.",
-                    "said poor Mr. Harker quietly.", "said old Dr. J. Smith.", "said little Mrs. Brown."):
+                    "said poor Mr. Harker quietly.", "said old Dr. J. Smith.", "said little Mrs. Brown.",
+                    # These names end like an adverb. The lowercase adverb still stays outside the name.
+                    "said little Em’ly.", "said little Em'ly.", "said little\nEm’ly.", "cried poor Emily quietly.", "said poor Emily Kelly.",
+                    "said poor Aunt Polly.", "said old Uncle Billy sadly.", "said young Émily.",
+                    "said poor Mother.", "said old Captain.", "said little Ed. He left.", "said old Max. He left.",
+                    "said poor Al. He left.", "said little Min. He left."):
             with self.subTest(tag):
                 self.assertEqual("SPOKEN", _get_grounded_auto_quote_role("", "Look here!", " " + tag, False, True))
-        for tag in ("said poor Mina with a sigh.", "said poor Mina at last.", "said poor Mr. Harker with a faint smile."):
+        for tag in ("said poor Mina with a sigh.", "said little Em’ly with a sigh.", "said poor Mina at last.", "said poor Mr. Harker with a faint smile."):
             text = f"‘Look here!’ {tag}"
             with self.subTest(adjunct=tag):
                 analysis = next(pq.iter_chunk_quote_analyses([text], auto_quote_roles=False))
@@ -124,6 +138,9 @@ class QuoteReadingTests(unittest.TestCase):
                              ("", " said that Mr. Harker."), ("", " said to Mrs. Brown."), ("", " said poor Mr!"),
                              ("", " said old Plan B."), ("", " said old Model T."), ("", " said old Grade A."),
                              ("", " said old K."), ("", " said poor I."), ("", " said poor Mr."),
+                             ("", " said poor Emily was late."), ("", " said poor Aunt Polly was late."),
+                             ("", " said poor Emily's note."), ("", " said little."), ("", " said poor quietly Emily."), ("", " the sign said."),
+                             ("", " said that Emily."), ("", " said major Delays."),
                              ("The sign said ", " in red.")):
             with self.subTest(prefix=prefix, tail=tail):
                 self.assertNotEqual("SPOKEN", _get_grounded_auto_quote_role(prefix, "Stop!", tail, False, True))
@@ -133,7 +150,13 @@ class QuoteReadingTests(unittest.TestCase):
                      "The report 'Floods' said old St. Louis was flooded.",
                      "The report 'Floods' said old U.S. ships sank.",
                      "The report 'Floods' said poor J. Smith was late.",
-                     "The article 'Debt' said old Co. bonds fell."):
+                     "The article 'Debt' said old Co. bonds fell.",
+                     "The article 'Debt' said old Co. Bonds fell.",
+                     "The article 'Debt' said old Inc. Shares fell.",
+                     "The report 'Floods' said old Mt. Hood was covered.",
+                     "The report 'Floods' said poor Jr. Harker was late.",
+                     "The report 'Floods' said poor Emily was safe.",
+                     "The report 'Floods' said poor Aunt Polly was safe."):
             with self.subTest(report=text):
                 spans = next(pq.iter_chunk_quote_analyses([text], auto_quote_roles=True)).get("auto_quote_spans")
                 self.assertEqual("NARRATOR", spans[0][2])

@@ -53,8 +53,11 @@ class EnglishQuoteTests(unittest.TestCase):
     @example(marks="''", tag="said poor Mina.", system=True)
     @example(marks="‘’", tag="asked young Tom.", system=False)
     @example(marks="‘’", tag="said poor Mr. Harker quietly.", system=True)
+    @example(marks="‘’", tag="said little Em’ly.", system=True)
+    @example(marks="''", tag="said poor Aunt Polly quietly.", system=False)
     @given(marks=st.sampled_from(("‘’", "''")), system=st.booleans(),
-           tag=st.sampled_from(("said poor Mina.", "cried little Nell.", "replied old Ben.", "asked pale Anne Lee.")))
+           tag=st.sampled_from(("said poor Mina.", "cried little Nell.", "replied old Ben.", "asked pale Anne Lee.",
+                                "said poor Emily.", "cried old Uncle Billy.")))
     def test_a_tag_keeps_the_speech_out_of_narration_in_both_formats(self, marks, tag, system):
         quote = f"{marks[0]}Look here!{marks[1]}"
         self.assert_tagged_speech(quote, tag, system)
@@ -63,7 +66,7 @@ class EnglishQuoteTests(unittest.TestCase):
             [text], auto_quote_roles=True))["auto_quote_spans"])
 
     @example(name="poor Mina", adjunct="with a sigh", system=True)
-    @given(name=st.sampled_from(("poor Mina", "little Nell", "old Mr. Harker")),
+    @given(name=st.sampled_from(("poor Mina", "little Nell", "old Mr. Harker", "little Em’ly", "poor Aunt Polly")),
            adjunct=st.sampled_from(("with a sigh", "at last", "with a quiet smile")), system=st.booleans())
     def test_a_tag_with_an_adjunct_still_separates_the_speech(self, name, adjunct, system):
         self.assert_tagged_speech("‘Look here!’", f"said {name} {adjunct}.", system)

@@ -362,8 +362,8 @@ def _compile_auto_reporting_clauses(subject, attachment, location, *, inverted=N
     subject_verb = rf"(?P<subject>{subject}){attachment}{_AUTO_ADVERBS}\s+{_AUTO_TAG_VERB}"
     lead = rf"\b{subject_verb}{_AUTO_ADVERBS}(?:\s+{location})?\s*(?:[:,]\s*)?$"
     tail = (rf"^\s*(?:[,;:]\s*)?(?:{subject_verb}{_AUTO_ADVERBS}|"
-            rf"(?:{_AUTO_MODIFIER}\s+){{0,2}}{_AUTO_TAG_VERB}\s+(?P<inverted>{inverted or subject}){_AUTO_ADVERBS})"
-            rf"(?:\s+{location})?(?=\s*[,.;:!?]|\s*$)")
+            rf"(?:{_AUTO_MODIFIER}\s+){{0,2}}{_AUTO_TAG_VERB}\s+(?P<inverted>{inverted or subject})"
+            rf"(?P<adverbs>{_AUTO_ADVERBS}))(?:\s+{location})?(?=\s*[,.;:!?]|\s*$)")
     return lazy_compile(lead), lazy_compile(tail)
 
 
