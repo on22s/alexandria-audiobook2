@@ -449,6 +449,7 @@ class ProviderSplitTests(unittest.TestCase):
 
         req_count = [0]
         release_stall = threading.Event()
+        eof_recorded = threading.Condition()
         server_saw_eof = []
         created_threads = []
         real_thread = threading.Thread
@@ -479,7 +480,9 @@ class ProviderSplitTests(unittest.TestCase):
                     except OSError:
                         eof_at = time.monotonic() - t0
                         break
-                server_saw_eof.append(eof_at)
+                with eof_recorded:
+                    server_saw_eof.append(eof_at)
+                    eof_recorded.notify()
             else:
                 payload = json.dumps({'choices': [{'index': 0, 'finish_reason': 'stop',
                     'message': {'role': 'assistant', 'content': '[{"type":"NARRATOR","text":"ok"}]'}}]}).encode()
@@ -515,6 +518,9 @@ class ProviderSplitTests(unittest.TestCase):
             self.assertEqual(req_count[0], len([t for t in created_threads if t.name != 'accept']))
             self.assertEqual(6, req_count[0])
             self.assertTrue(all(elapsed < 1.0 for elapsed in elapsed_list), elapsed_list)
+            # The retry can finish before the stalled handler records EOF.
+            with eof_recorded:
+                self.assertTrue(eof_recorded.wait_for(lambda: len(server_saw_eof) >= 3, timeout=1.0), server_saw_eof)
             self.assertEqual(3, len(server_saw_eof))
             self.assertTrue(all(eof is not None and eof < 1.0 for eof in server_saw_eof), server_saw_eof)
         finally:
