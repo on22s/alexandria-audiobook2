@@ -33,6 +33,7 @@ from roxy_quote_vocabulary import (
     _PAIRED_CLOSERS,
     _PAIR_OPENERS,
     _PATH_CONDITIONS,
+    _PAUSE_HALF,
     _POSSESSIVE,
     _PRINTED_LABEL,
     _REPORTING_SUBJECT,
@@ -1007,6 +1008,9 @@ def _get_checkpoint_regions(chunk, analysis, segmentation):
     return regions
 
 
+_LONE_SINGLE_HALF = lazy_compile(rf"\s*(?:’|'(?:{_PAUSE_HALF})?|{_PAUSE_HALF}')\s*")
+
+
 def _row_matches_slice_role(row, slice_roles, words=None, *, by_word=False, has_spoken_pause=False):
     """A row cannot join words with different required roles.
 
@@ -1023,7 +1027,10 @@ def _row_matches_slice_role(row, slice_roles, words=None, *, by_word=False, has_
         required.add("SPOKEN")
     if len(required) != 1:
         return not required
-    return row.get("type") == next(iter(required))
+    if row.get("type") == next(iter(required)):
+        return True
+    # A chunk edge can cut a pause at a mark that can also be an apostrophe. The live gate gives that mark no role (#3358).
+    return row.get("type") == "SPOKEN" and _LONE_SINGLE_HALF.fullmatch(row.get("text") or "") is not None
 
 
 def _get_range_checkpoint_regions(chunks, analyses):
