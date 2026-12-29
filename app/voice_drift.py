@@ -291,7 +291,7 @@ def _get_line_voice_groups(chunks, voice_config, resolve_alias=None):
             inputs = get_chunk_voice_inputs(voice_config, chunk, index, resolve_alias)
         except RecursionError as exc:
             raise ValueError("Voice configuration exceeds maximum nesting depth") from exc
-        except (TypeError, ValueError) as exc:
+        except (AttributeError, TypeError, ValueError) as exc:
             if not isinstance(voice_config, dict):
                 raise
             errors[index] = exc
@@ -303,7 +303,7 @@ def _get_line_voice_groups(chunks, voice_config, resolve_alias=None):
                 digest.update(part.encode("utf-8"))
         except RecursionError as exc:
             raise ValueError("Voice configuration exceeds maximum nesting depth") from exc
-        except ValueError as exc:  # NaN or infinity in this voice's settings
+        except (TypeError, ValueError) as exc:  # NaN, infinity, or non-JSON value in this voice's settings
             errors[index] = exc
             continue
         key = digest.hexdigest()
@@ -329,8 +329,8 @@ def _decode_to_wav(src, dest_dir, stem):
             raise CouldntDecodeError("audio file has no samples")
         with audio.export(out, format="wav"):
             pass
-    except (OSError, CouldntDecodeError):
-        raise
+    except (OSError, CouldntDecodeError, MemoryError, ImportError, RecursionError, SystemError):
+        raise  # The last four are host faults: they stop the check and keep the saved scores.
     except Exception as exc:
         # pydub indexes ffprobe's answer unchecked: an image named .mp3 has no
         # audio stream and raises IndexError.
@@ -526,6 +526,8 @@ def _check_voice_drift_batch(chunks, voice_config, root_dir, python_bin, thresho
                 pairs.append([wav_for(chunk_path, f"chunk_{index}"),
                               wav_for(ref_path, f"ref_{len(decoded)}")])
                 pair_owner.append((index, chunk.get("uid"), label))
+            except RecursionError:
+                raise
             except (OSError, ValueError, RuntimeError, CouldntDecodeError) as exc:
                 results.append({"index": index, "uid": chunk.get("uid"),
                                 "score": None, "flagged": False,

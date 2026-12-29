@@ -1197,6 +1197,7 @@ class DriftLineErrorIsolationTests(unittest.TestCase):
     def test_undecodable_file_error_types_stay_on_the_line(self):
         import struct
         from pydub import AudioSegment
+        from pydub.exceptions import CouldntDecodeError
         real = AudioSegment.from_file
         # A missing program keeps its own reason instead of blaming the file.
         for error, reason in (
@@ -1204,6 +1205,7 @@ class DriftLineErrorIsolationTests(unittest.TestCase):
                 IndexError("x"), KeyError("codec_type"), struct.error("x"), TypeError("x"), ZeroDivisionError("x"))),
             (FileNotFoundError(2, "No such file or directory", "ffmpeg"),
              "FileNotFoundError (No such file or directory)"),
+            (CouldntDecodeError("long " * 100), "CouldntDecodeError (long long"),
         ):
             calls = []
 
@@ -1215,15 +1217,21 @@ class DriftLineErrorIsolationTests(unittest.TestCase):
 
             with self.subTest(error=type(error).__name__), \
                  patch.object(AudioSegment, "from_file", side_effect=decode):
-                self._assert_only_bad_line_failed(self._check(), "clone:BAD", "audio decode failed", reason)
+                report = self._check()
+                self._assert_only_bad_line_failed(report, "clone:BAD", "audio decode failed", reason)
+                self.assertLessEqual(len(report["results"][1]["error"]), len("audio decode failed: ") + 160)
+        self.assertEqual(len("audio decode failed: ") + 160, len(report["results"][1]["error"]))
 
     def test_unreadable_voice_settings_fail_only_their_own_line(self):
         good = {"type": "clone", "ref_audio": "ref.wav"}
-        for bad, reason in (
-            ({"alias_of": "BAD"}, "Alias cycle detected"),
-            ("not an entry", "is malformed"),
-            ({**good, "seed": float("nan")}, "not JSON compliant"),
-            ({**good, "style_timeline": [{"from_index": "x", "character_style": "old"}]}, "nonnegative integer"),
+        for bad, exc_type, reason in (
+            ({"alias_of": "BAD"}, ValueError, "Alias cycle detected"),
+            ("not an entry", ValueError, "is malformed"),
+            ({**good, "seed": float("nan")}, ValueError, "not JSON compliant"),
+            ({**good, "style_timeline": [{"from_index": "x", "character_style": "old"}]}, ValueError, "nonnegative integer"),
+            ({**good, "style_timeline": [{"from_index": 0, "character_style": 123}]}, AttributeError, "strip"),
+            ({**good, "character_style": 123, "style_timeline": [{"from_index": 5, "character_style": "old"}]}, AttributeError, "strip"),
+            ({**good, "seed": b"\x00"}, TypeError, "not JSON serializable"),
         ):
             with self.subTest(bad=bad):
                 self.config["BAD"] = bad
@@ -1233,7 +1241,7 @@ class DriftLineErrorIsolationTests(unittest.TestCase):
                 self.assertIsNone(selected["error"])
                 self.assertEqual([("u0", 0.8)], [(row["uid"], row["score"]) for row in selected["results"]])
                 # The outlier check shares this index and still refuses the book.
-                with self.assertRaisesRegex(ValueError, reason):
+                with self.assertRaisesRegex(exc_type, reason):
                     voice_drift.get_drift_voice_groups(self.chunks, self.config)
                 # No other line can take the bad line as its reference.
                 groups, keys, errors = voice_drift._get_line_voice_groups(self.chunks, self.config)
@@ -1244,7 +1252,7 @@ class DriftLineErrorIsolationTests(unittest.TestCase):
         self.chunks[1]["speaker"] = long_name
         report = self._check()
         self._assert_only_bad_line_failed(report, "none", "voice settings unreadable")
-        self.assertLess(len(report["results"][1]["error"]), 200)
+        self.assertEqual(len("voice settings unreadable: ") + 160, len(report["results"][1]["error"]))
         self.config["BAD"] = good
         self.chunks[1]["speaker"] = ["BAD"]
         self._assert_only_bad_line_failed(self._check(), "none", "voice settings unreadable", "TypeError")
@@ -1274,19 +1282,59 @@ class DriftLineErrorIsolationTests(unittest.TestCase):
                  patch.object(voice_drift, "get_resolved_adapter_path", side_effect=error):
                 report = self._check()
                 self._assert_only_bad_line_failed(report, "lora:BAD", "reference audio unavailable")
-                self.assertLess(len(report["results"][1]["error"]), 200)
+                if str(error).startswith("long "):
+                    self.assertEqual(len("reference audio unavailable: ") + 160, len(report["results"][1]["error"]))
+                else:
+                    self.assertLess(len(report["results"][1]["error"]), 200)
         with patch.object(voice_drift, "get_resolved_adapter_path", side_effect=TimeoutError("busy")):
             with self.assertRaises(TimeoutError):
                 self._check()
 
     def test_faults_of_the_whole_check_are_not_written_on_every_line(self):
+        import asyncio
+        from fastapi import BackgroundTasks
+        from pydub import AudioSegment
+        from routers import editor
+        from tests.refactor_patch_helpers import get_editor_family, patch_family
+
         for config in (5, ["GOOD"], "GOOD"):
             with self.subTest(config=config), self.assertRaises((AttributeError, TypeError)):
                 self.config = config
                 self._check()
-        self.config = {"GOOD": {"type": "clone", "ref_audio": "ref.wav"}}
+        self.config = {"GOOD": {"type": "clone", "ref_audio": "ref.wav"},
+                       "BAD": {"type": "clone", "ref_audio": "ref.wav"}}
         with patch.dict(sys.modules, {"pydub.exceptions": None}), self.assertRaises(ImportError):
             self._check()
+        for fatal in (MemoryError("oom"), ImportError("missing decoder"), RecursionError("deep"), SystemError("vm")):
+            with self.subTest(fatal=type(fatal).__name__), \
+                 patch.object(AudioSegment, "from_file", side_effect=fatal), \
+                 self.assertRaises(type(fatal)):
+                self._check()
+
+        # MemoryError during decode must abort the route and preserve saved drift scores.
+        prior_drift = {"score": 0.91, "flagged": False, "reference": "clone:GOOD", "threshold": 0.45, "checked_at": 100.0}
+        saved_chunks = [{**self.chunks[0], "drift": prior_drift}]
+        manager = ProjectManager(str(self.root))
+        Path(manager.chunks_path).write_text(json.dumps(saved_chunks), encoding="utf-8")
+        Path(manager.voice_config_path).write_text(json.dumps(self.config), encoding="utf-8")
+        state = {"running": False, "logs": []}
+
+        async def invoke():
+            background = BackgroundTasks()
+            await editor.drift_check_endpoint(editor.DriftCheckRequest(), background)
+            await background()
+
+        with patch.dict(editor.process_state, drift_check=state), \
+             patch.object(core_module, "DATA_DIR", str(self.root)), \
+             patch_family(get_editor_family(), "project_manager", manager), \
+             patch_family(get_editor_family(), "load_app_config", return_value={}), \
+             patch.object(editor, "_load_voicelab_config", return_value={}), \
+             patch.object(voice_drift, "get_speaker_model_python", return_value=sys.executable), \
+             patch.object(AudioSegment, "from_file", side_effect=MemoryError("oom")):
+            asyncio.run(invoke())
+        self.assertIn("Voice-drift check error: MemoryError (oom)", "\n".join(state["logs"]))
+        after = json.loads(Path(manager.chunks_path).read_text(encoding="utf-8"))
+        self.assertEqual(prior_drift, after[0]["drift"])
 
     def test_route_saves_the_good_scores_beside_the_line_errors(self):
         import asyncio
