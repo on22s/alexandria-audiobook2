@@ -1,0 +1,69 @@
+name: Clean up closed PR caches
+
+on:
+  pull_request:
+    types: [closed]
+  merge_group:
+  schedule:
+    - cron: '23 5 * * *'
+
+permissions:
+  actions: write
+  pull-requests: read
+
+jobs:
+  cleanup:
+    if: github.event_name == 'pull_request' || github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Delete only merge caches for closed pull requests
+        shell: python -I {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUM: ${{ github.event.number }}
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+
+          repo = "repos/" + os.environ["GITHUB_REPOSITORY"]
+          url = f"{repo}/actions/caches?per_page=100"
+          target = None
+          if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
+              # Fork PRs have read-only tokens. The daily run also catches
+              # caches that finish uploading after the close event.
+              with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+                  payload = json.load(event)
+              head = (payload.get("pull_request") or {}).get("head", {})
+              if (head.get("repo") or {}).get("fork", True) or os.environ.get("GITHUB_ACTOR") == "dependabot[bot]":
+                  print("Leaving fork or bot caches for the daily run.")
+                  raise SystemExit(0)
+              number = os.environ["PR_NUM"]
+              if not re.fullmatch(r"[1-9][0-9]*", number):
+                  raise ValueError("Invalid pull request number")
+              target = f"refs/pull/{number}/merge"
+              url += "&ref=" + target
+
+          # Finish pagination before deleting anything, so pages cannot shift.
+          pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp", url]))
+          by_ref = {}
+          for page in pages:
+              for cache in page["actions_caches"]:
+                  ref = cache["ref"]
+                  if target is not None and ref != target:
+                      continue
+                  if re.fullmatch(r"refs/pull/[1-9][0-9]*/merge", ref):
+                      by_ref.setdefault(ref, []).append(cache["id"])
+
+          for ref, ids in by_ref.items():
+              number = ref.split("/")[2]
+              pull = json.loads(subprocess.check_output(["gh", "api", f"{repo}/pulls/{number}"]))
+              if pull["number"] != int(number) or pull["state"] != "closed":
+                  continue
+              for cache_id in ids:
+                  if type(cache_id) is not int or cache_id <= 0:
+                      raise ValueError("Invalid cache ID")
+                  print(f"Deleting cache {cache_id} for {ref}")
+                  subprocess.run(["gh", "api", "--method", "DELETE", f"{repo}/actions/caches/{cache_id}"], check=True)

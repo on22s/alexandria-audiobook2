@@ -106,6 +106,7 @@ include = [
     "app/editor_speech_verification.py",
     "app/editor_take_history.py",
     "app/editor_word_timing.py",
+    "app/elinalise_failed_previews.py",
     "app/elinalise_persona_parts.py",
     "app/elinalise_speaker_aliases.py",
     "app/english_noun_heads.py",

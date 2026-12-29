@@ -16,6 +16,7 @@ from packaging.requirements import Requirement
 
 import local_unit_shards
 from tests.test_support import app_python_files
+from tests.xplat_native import SUITES
 
 APP = Path(__file__).resolve().parent.parent
 ROOT = APP.parent
@@ -114,7 +115,9 @@ class QwenTtsInstallTests(unittest.TestCase):
         current = str(get_requirements(APP / 'requirements.txt', '3.14')['pillow'].specifier)
         files = [*(ROOT / '.github/workflows').glob('*.yml'), *APP.glob('requirements-*.txt')]
         pins = {path.name: set(re.findall(r'(?i)(?<![\w-])pillow(==[\d.]+)', path.read_text(encoding='utf-8'))) for path in files}
-        self.assertLessEqual({'tests.yml', 'sound-assets.yml', 'qwen-readalong.yml', 'requirements-hypfuzz.txt'},
+        for name, suite in SUITES.items():
+            pins[name] = {pin for step in suite['steps'] for pin in re.findall(r'(?i)(?<![\w-])pillow(==[\d.]+)', step['run'])}
+        self.assertLessEqual({'tests.yml', 'sound-assets', 'qwen-readalong', 'requirements-hypfuzz.txt'},
                              {name for name, versions in pins.items() if versions})
         self.assertEqual({}, {name: versions for name, versions in pins.items() if versions - {current}})
 
@@ -137,22 +140,23 @@ class TestServerRequirementTests(unittest.TestCase):
 
     def test_every_workflow_installs_it_after_the_other_packages_and_without_dependencies(self):
         import yaml
-        found = 0
+        found = set()
         for path in sorted((ROOT / '.github/workflows').glob('*.yml')):
-            for job in yaml.safe_load(path.read_text(encoding='utf-8')).get('jobs', {}).values():
+            for name, job in yaml.safe_load(path.read_text(encoding='utf-8')).get('jobs', {}).items():
                 commands = [line for step in job.get('steps', []) for line in step.get('run', '').splitlines()
                             if re.search(r'pip3? install .*-r \S*requirements', line)]
                 names = [re.findall(r'-r \S*?(requirements[\w-]*\.txt)', line) for line in commands]
                 if ['requirements-test-gradio.txt'] not in names:
                     continue
-                found += 1
+                found.add((path.name, name))
                 with self.subTest(workflow=path.name):
                     position = names.index(['requirements-test-gradio.txt'])
                     self.assertIn(' --no-deps ', commands[position])
                     self.assertLessEqual({'requirements.txt', 'requirements-test.txt'},
                                          {name for command in names[:position] for name in command})
         self.assertEqual(
-            3,
+            {('tests.yml', 'unit'), ('tests.yml', 'seed-linux-cache'),
+             ('mutation.yml', 'mutation'), ('test-env-image.yml', 'publish-test-env')},
             found,
             'tests.yml, mutation.yml, and test-env-image.yml install the test server',
         )

@@ -18,7 +18,9 @@ class MergeGroupWorkflowTests(unittest.TestCase):
                 checked.append(path.name)
         self.assertIn("eslint.yml", checked)
         self.assertIn("ruff.yml", checked)
-        self.assertEqual(16, len(checked))
+        self.assertIn("pr-cache-cleanup.yml", checked)
+        self.assertIn("xplat-native.yml", checked)
+        self.assertEqual(13, len(checked))
         manual = (ROOT / '.github/workflows/windows-export-staging-evidence.yml').read_text(encoding='utf-8')
         self.assertRegex(manual, r'(?m)^  workflow_dispatch:')
         self.assertNotRegex(manual, r'(?m)^  (pull_request|merge_group):')
@@ -44,11 +46,15 @@ class MergeGroupWorkflowTests(unittest.TestCase):
         self.assertEqual({"${{ inputs.python_version || '3.14' }}"}, set(versions))
         self.assertIn('python_version:\n        type: string\n        default: "3.14"\n', tests)
         caller = (workflows / 'oldest-python.yml').read_text(encoding='utf-8')
-        # The job name keeps these checks apart from the required ones, and main always runs them.
-        self.assertRegex(caller, r'\n  oldest-python:\n    uses: \./\.github/workflows/tests\.yml\n    with:\n      python_version: "3\.12"\n(?!    )')
+        # The job name keeps these checks apart from the required ones.
+        self.assertIn('\n  oldest-python:\n    uses: ./.github/workflows/tests.yml\n    with:\n'
+                      '      python_version: "3.12"\n'
+                      "      unit_max_parallel: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 4 || 2 }}\n",
+                      caller)
         self.assertIn('\n  push:\n    branches: [main]\n', caller)
         self.assertIn('\npermissions:\n  contents: read\n', caller)
-        self.assertRegex(caller, r"\nconcurrency:\n  group: oldest-python-\$\{\{ github\.ref \}\}\n  cancel-in-progress: \$\{\{ github\.ref != 'refs/heads/main' \}\}\n")
+        self.assertIn("\nconcurrency:\n  group: oldest-python-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}\n"
+                      "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", caller)
         # A renamed file would leave its pattern behind, and the run would stop without a message.
         watched = re.findall(r'(?m)^      - (\S+)$', caller)
         self.assertLessEqual({'app/requirements*.txt', 'app/take_code_identity.py', 'install.js', 'python_environment.js', 'torch.js'}, set(watched))
@@ -65,5 +71,5 @@ class MergeGroupWorkflowTests(unittest.TestCase):
             job_names = re.findall(r'^    name: (.+)$', text, re.MULTILINE)
             self.assertEqual(1, len(job_names), path.name)
             names.extend(job_names)
-        self.assertEqual(6, len(names))
+        self.assertEqual(2, len(names))
         self.assertEqual(len(names), len(set(names)))

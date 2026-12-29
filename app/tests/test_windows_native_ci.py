@@ -20,13 +20,15 @@ import types
 import unittest
 from unittest import mock
 
+from tests.xplat_native import SUITES, get_steps
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'app/tests/native_windows_owner_checks.py'
 TRANSACTION_SCRIPT = ROOT / 'app/tests/native_windows_transaction_checks.py'
 DIALOGUE_SCRIPT = ROOT / 'app/tests/native_windows_dialogue_cleanup_checks.py'
 ALIAS_SCRIPT = ROOT / 'app/tests/native_windows_sound_temp_root_checks.py'
 SKIP_REGISTRY = ROOT / 'app/tests/windows_only_skip_baseline.txt'
-WORKFLOW = ROOT / '.github/workflows/sound-assets.yml'
+WORKFLOW = ROOT / '.github/workflows/xplat-native.yml'
 TRANSACTION_CLASSES = {'NativeWindowsRecoveryQuotaTests': 11, 'NativeWindowsBookStateTests': 5,
                        'NativeWindowsBookMoveTests': 5, 'NativeWindowsPublicationCancellationTests': 3,
                        'NativeWindowsPathAdmissionTests': 2, 'NativeWindowsUploadStageTests': 3,
@@ -2761,9 +2763,15 @@ def _assert_workflow_contract(case):
     required = _required_paths()
     case.assertEqual(11, len(required))
     _assert_native_decisions(case, sound_assets, required)
-    install = sound_assets.index('Install upload-route CPU test dependencies')
-    modules_step = sound_assets.index(NORMAL_STEP)
-    alias_step = sound_assets.index(ALIAS_COMMAND)
+    suite = SUITES['sound-assets']
+    case.assertLessEqual(required - {_repo_path(WORKFLOW)}, set(suite['paths']))
+    windows = get_steps(suite, windows=True)
+    names = [step['name'] for step in windows]
+    install = names.index('Install upload-route CPU test dependencies')
+    modules_step = names.index(NORMAL_STEP)
+    alias_step = names.index(ALIAS_STEP)
+    case.assertIn('fastapi==', windows[install]['run'])
+    case.assertEqual(windows[:alias_step], get_steps(suite, windows=False))
     case.assertLess(install, modules_step)
     case.assertLess(modules_step, alias_step)
     native_job_lines = _job_lines(sound_assets, 'native')
@@ -2776,10 +2784,11 @@ def _assert_workflow_contract(case):
     case.assertIsNone(_pull_request(['on:', '  push:']))
     case.assertNotEqual([], _paths_ignore(_pull_request(
         ['on:', '  pull_request:', '    paths-ignore:', '      app/tests/**'])))
-    normal = _step(native_job_lines, NORMAL_STEP)
+    case.assertIn('python -m tests.xplat_native run --workers', _step(native_job_lines, 'Run the selected native suites')['run'])
+    normal = windows[modules_step]
     case.assertNotIn('if', normal)
     case.assertEqual('python -m unittest ' + ' '.join(_alias_module_names()) + ' -v', normal['run'])
-    alias = _step(native_job_lines, ALIAS_STEP)
+    alias = windows[alias_step]
     case.assertEqual(ALIAS_COMMAND, alias['run'])
     gate_value = alias.get('if')
     case.assertIsNotNone(gate_value, f'{ALIAS_STEP} must declare a step-level if gate')
@@ -2841,23 +2850,23 @@ def _assert_workflow_contract(case):
     case.assertEqual(['app/a.py', 'app/b.py'], _declared_paths(quoted_trigger))
 
     matrix_only_in_comment = _replace(
-        sound_assets, '[ubuntu-24.04, windows-latest, macos-latest]',
-        '[ubuntu-24.04, macos-latest]  # windows-latest')
+        sound_assets, '[ubuntu-latest, windows-latest, macos-latest]',
+        '[ubuntu-latest, macos-latest]  # windows-latest')
     message = _refuses(matrix_only_in_comment, 'must run on windows-latest')
-    case.assertIn("['ubuntu-24.04', 'macos-latest']", message)
+    case.assertIn("['ubuntu-latest', 'macos-latest']", message)
     sibling_key = _replace(
-        sound_assets, '[ubuntu-24.04, windows-latest, macos-latest]',
-        '[ubuntu-24.04, macos-latest]\n        python: [windows-latest]')
+        sound_assets, '[ubuntu-latest, windows-latest, macos-latest]',
+        '[ubuntu-latest, macos-latest]\n        python: [windows-latest]')
     message = _refuses(sibling_key, 'must run on windows-latest')
-    case.assertIn("['ubuntu-24.04', 'macos-latest']", message)
+    case.assertIn("['ubuntu-latest', 'macos-latest']", message)
     run_mention = _replace(
-        sound_assets, '[ubuntu-24.04, windows-latest, macos-latest]',
-        '[ubuntu-24.04, macos-latest]')
+        sound_assets, '[ubuntu-latest, windows-latest, macos-latest]',
+        '[ubuntu-latest, macos-latest]')
     run_mention = _replace(
-        run_mention, '        run: ' + ALIAS_COMMAND,
-        '        run: echo windows-latest  # ' + ALIAS_COMMAND)
+        run_mention, '        run: python -m tests.xplat_native select',
+        '        run: echo windows-latest  # python -m tests.xplat_native select')
     message = _refuses(run_mention, 'must run on windows-latest')
-    case.assertIn("['ubuntu-24.04', 'macos-latest']", message)
+    case.assertIn("['ubuntu-latest', 'macos-latest']", message)
     entry = '      - ' + quote + 'app/upload_operation.py' + quote
     case.assertIn(entry, sound_assets)
     commented_path = _replace(sound_assets, entry, '      #' + entry)
