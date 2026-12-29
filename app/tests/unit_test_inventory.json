@@ -27034,6 +27034,19 @@
   , "test_speaker_review_ui": [
     "tests.test_speaker_review_ui.SpeakerReviewUiTests.test_review_lifecycle_and_stale_book_guards"
   ]
+  , "test_speaker_sieve": [
+    "tests.test_speaker_sieve.SpeakerSieveTests.test_alias_is_canonical_and_provider_remembers_the_complete_turn"
+    , "tests.test_speaker_sieve.SpeakerSieveTests.test_ambiguous_or_incomplete_evidence_stays_with_model"
+    , "tests.test_speaker_sieve.SpeakerSieveTests.test_keep_marks_only_the_unresolved_position"
+    , "tests.test_speaker_sieve.SpeakerSieveTests.test_known_tags_and_continuations_need_no_vote"
+    , "tests.test_speaker_sieve.SpeakerSieveTests.test_mixed_batch_keeps_context_indexes_metadata_and_real_votes"
+    , "tests.test_speaker_sieve.SpeakerSieveTests.test_production_run_skips_only_the_speaker_request"
+    , "tests.test_speaker_sieve.SpeakerSieveTests.test_remaining_tag_conflict_still_fails_validation_at_its_new_index"
+    , "tests.test_speaker_sieve.SpeakerSieveTests.test_source_proof_does_not_promote_a_fragment_or_a_detached_continuation"
+    , "tests.test_speaker_sieve.SpeakerSieveTests.test_system_context_keeps_the_original_window"
+    , "tests.test_speaker_sieve.SpeakerSieveTests.test_traits_and_judge_still_require_model_evidence"
+    , "tests.test_speaker_sieve.SpeakerSieveTests.test_two_known_speakers_never_supply_untagged_turns"
+  ]
   , "test_speaker_similarity": [
     "tests.test_speaker_similarity.TestSpeakerSimilarity.test_embedding_decodes_and_resamples_without_torchaudio"
     , "tests.test_speaker_similarity.TestSpeakerSimilarity.test_empty_audio_fails_loudly"
