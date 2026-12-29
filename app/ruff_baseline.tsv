@@ -929,7 +929,6 @@ app/tests/test_project_scope_voices.py	B905	dc753019bf5b47b5	Preserve zip trunca
 app/tests/test_project_status_journal.py	B023	0897fd11add90237 074e2d2ee86b7859 15b7f258ad267cc0 ec9de35b563dc01a ec9de35b563dc01a 2394989070a9eece 6719a4f15f0d2fc7 13c157191c407812 d95d259e01c078ce	Keep loop closure binding pending a lifetime review.
 app/tests/test_project_status_journal.py	BLE001	28b4f40317348030	run - Fixture captures exceptions for observation or cleanup.
 app/tests/test_promote_adapters.py	B023	5a3c1dca39486ee6 4784a2593e06b5f4 06d97e4d526c907f	Keep loop closure binding pending a lifetime review.
-app/tests/test_promotion_publication_transaction.py	B905	edd8168dd76c4d0b	Preserve zip truncation until input lengths are checked.
 app/tests/test_prompt_negative_cache.py	B007	98365956278e3cfa	Retain the existing loop unpacking.
 app/tests/test_prompt_token_truncation.py	B023	be3313765bc32774 e0f0e2c9eae0defc	Keep loop closure binding pending a lifetime review.
 app/tests/test_pronunciation_dispatch.py	B023	55210401519bb7fb 4ba445e013655709 b650f85779410e93 b7d237f04433e566 f1e93b59534ec343 3fe7aacbcb5b98b0 fa404a62177c4d10 81d8c677f4ac8041 886844f17a5a1cda 41db714cc5256d2a 785c9adf2c56410d	Keep loop closure binding pending a lifetime review.
