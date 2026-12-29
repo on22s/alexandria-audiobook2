@@ -38,4 +38,4 @@ Suggested labels: <!-- for example bug, area: voices. A maintainer adds them if 
 
 > Pull requests target `main`. See the [PR guidelines](https://github.com/on22s/alexandria-audiobook2/blob/main/.github/CONTRIBUTING.md#pr-guidelines), the [labels](https://github.com/on22s/alexandria-audiobook2/blob/main/.github/CONTRIBUTING.md#labels), and the [directions for AI agents](https://github.com/on22s/alexandria-audiobook2/blob/main/.github/CONTRIBUTING.md#directions-for-ai-agents).
 
-<!-- Review: <rounds> (<scores>). Fixer: <model>. Scorer: <model>. -->
+<!-- AI agents: after the review, add this line below this comment: Review: <rounds> (<scores>). Fixer: <model>. Scorer: <model>. -->

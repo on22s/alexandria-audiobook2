@@ -108,10 +108,12 @@ quietly mutate state. Matches the existing pattern in `lmstudio_settings.py`
 (`get_current_status` vs. `ensure_ideal_settings` vs.
 `apply_remote_lmstudio_settings`). Keep new functions consistent with it.
 
-The frontend in `app/static/index.html` and `app/static/js/` also uses these
-verbs to signal side effects. Don't flag or rename a function for using them.
+The frontend in `app/static/index.html` and `app/static/js/` uses three more
+name prefixes to signal side effects. Don't flag or rename a function for using
+them.
 
-- `render*` updates the DOM, for example, `renderAll` or `renderCastMembers`.
+- `render*` updates the DOM, for example, `renderBookWorkspace` or
+  `renderCastMembers`.
 - `on*` handles a DOM event and matches the HTML attribute that calls it,
   such as `onchange` or `onclick`.
 - `open*` reveals or populates a UI section.
@@ -330,8 +332,9 @@ learned by getting them wrong:
 
 ### Rule 25: Run `./ready.sh` Before Committing, Not the Verifier After
 
-Alexandria delegate lanes use `tools/regen_derived.sh` and `fast_gates.sh`
-instead of running local `./ready.sh` shards.
+Alexandria delegate lanes follow the owner's delegate guide, which is not in
+this repository. They run `tools/regen_derived.sh` and that guide's
+changed-file checks instead of local `./ready.sh` shards.
 
 Four CI failures in two days, none of them a code fault. Every one was a
 generated file that had not been regenerated before the commit: the structural
@@ -506,10 +509,10 @@ It raises HTTP 400 on either conflict and returns no value on success.
 2. Otherwise, start with `GPU_TASKS`, which contains all `process_state`
    keys except those six. Exclude the new task and any task with an owned
    `cpu_only` claim.
-3. Use `llm_on_gpu` if supplied. For `None`, `llm_is_on_this_gpu()` treats
-   manual input as off the GPU. For other profiles it reads `on_this_gpu`
-   or, if unset, checks whether the endpoint is local. If reading the
-   configuration fails, assume the LLM uses this GPU.
+3. Use `llm_on_gpu` if supplied. For `None`, `llm_is_on_this_gpu()` treats a
+   profile whose `transport` is `manual` as off the GPU. For other profiles it
+   reads `on_this_gpu` or, if unset, checks whether the endpoint is local. If
+   reading the configuration fails, assume the LLM uses this GPU.
 
 - **On this GPU.** Every remaining candidate conflicts under the full VRAM lock.
 - **Off this GPU.** Tasks in `LLM_TASKS` conflict only with each other for
