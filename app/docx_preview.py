@@ -26,6 +26,9 @@ MAX_XML = 8 * 1024**2
 MAX_TEXT = 4 * 1024**2
 MAX_DEPTH = 64
 MAX_NODES = 200000
+# Allow two attributes per node on average for run and paragraph formatting.
+MAX_ATTRIBUTES = 400_000
+MAX_TAG_ATTRIBUTES = 16_384
 MAX_RATIO = 100
 W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 R = 'http://schemas.openxmlformats.org/package/2006/relationships'
@@ -167,15 +170,22 @@ def get_style_checker(parts):
 
 
 class BoundedTree(ET.TreeBuilder):
-    def __init__(self):
+    def __init__(self, *, nodes=0, attributes=0):
         super().__init__()
-        self.depth = self.nodes = 0
+        self.depth = 0
+        self.nodes = nodes
+        self.attributes = attributes
 
     def start(self, tag, attrs):
         self.depth += 1
         self.nodes += 1
         if self.depth > MAX_DEPTH or self.nodes > MAX_NODES:
             raise ValueError('DOCX XML exceeds depth or node limit')
+        # ElementTree omits namespace declarations. Count every attribute
+        # it retains, even if the same name appeared in another part.
+        self.attributes += len(attrs)
+        if self.attributes > MAX_ATTRIBUTES:
+            raise ValueError('DOCX XML exceeds attribute limit')
         return super().start(tag, attrs)
 
     def end(self, tag):
@@ -192,8 +202,34 @@ class BoundedTree(ET.TreeBuilder):
         raise ValueError('DOCX XML comments are unsupported')
 
 
-def _parse_xml_part(raw, *, max_declarations=None, max_distinct_expanded_chars=None,
-                    max_name_chars=None):
+def _check_tag_width(value):
+    # Expat allocates all attributes, including declarations, before either
+    # start callback. Skip the scan unless one tag could hold that many
+    # '=' signs. A literal '<' cannot occur anywhere in a start tag.
+    if not re.search(r'<[^<]{%d}' % MAX_TAG_ATTRIBUTES, value):
+        return
+    # Count quoted values only inside tags. Consume even unterminated
+    # sections once so that a missing terminator cannot cause rescans.
+    count = None
+    tokens = r'''<!\[CDATA\[.*?(?:\]\]>|\Z)
+               | <!--.*?(?:-->|\Z)
+               | <\?.*?(?:\?>|\Z)
+               | (?P<start><) | >
+               | (?P<value>"[^"<]*"|'[^'<]*')
+               '''
+    for token in re.finditer(tokens, value, re.DOTALL | re.VERBOSE):
+        if token.lastgroup == 'start':
+            count = 0
+        elif token.lastgroup is None:
+            count = None
+        elif count is not None:
+            count += 1
+            if count > MAX_TAG_ATTRIBUTES:
+                raise ValueError('Too many attributes on one DOCX XML tag')
+
+
+def _parse_xml_part(raw, *, nodes=0, attributes=0, max_declarations=None,
+                    max_distinct_expanded_chars=None, max_name_chars=None):
     if len(raw) > MAX_XML:
         raise ValueError('DOCX XML exceeds member limit')
     try:
@@ -209,16 +245,19 @@ def _parse_xml_part(raw, *, max_declarations=None, max_distinct_expanded_chars=N
         encoding = re.search(r'encoding\s*=\s*[\'"]([^\'"]+)', declaration.group())
         if encoding and encoding[1].lower() not in ('utf-8', 'utf8'):
             raise ValueError('DOCX XML requires UTF-8 encoding')
+    _check_tag_width(value)
     usage = check_xml_names(
         value,
         max_depth=MAX_DEPTH,
-        max_nodes=MAX_NODES,
+        max_nodes=MAX_NODES - nodes,
         max_declarations=max_declarations,
         max_distinct_expanded_chars=max_distinct_expanded_chars,
         max_name_chars=max_name_chars,
     )
     # MAX_XML and both passes bound the tree and reject DTDs.
-    return ET.fromstring(value, parser=ET.XMLParser(target=BoundedTree())), usage  # nosec B314
+    tree = BoundedTree(nodes=nodes, attributes=attributes)
+    root = ET.fromstring(value, parser=ET.XMLParser(target=tree))  # nosec B314
+    return root, usage, tree.nodes, tree.attributes
 
 
 def parse_xml(raw):
@@ -268,6 +307,7 @@ def extract_docx_preview(raw):
             if len(entries) > MAX_ENTRIES:
                 raise ValueError('DOCX has too many entries')
             seen, parts, total = set(), {}, 0
+            nodes = attributes = 0
             remaining_declarations = xml_namespace_limits.MAX_DECLARATIONS
             remaining_distinct = xml_namespace_limits.MAX_DISTINCT_EXPANDED_CHARS
             remaining_name_chars = xml_namespace_limits.MAX_NAME_CHARS
@@ -294,8 +334,10 @@ def extract_docx_preview(raw):
                     content = source.read(min(MAX_XML, MAX_EXPANDED) + 1)
                 if len(content) != entry.file_size or len(content) > MAX_XML:
                     raise ValueError('DOCX member exceeds actual size limit')
-                parts[name], usage = _parse_xml_part(
+                parts[name], usage, nodes, attributes = _parse_xml_part(
                     content,
+                    nodes=nodes,
+                    attributes=attributes,
                     max_declarations=remaining_declarations,
                     max_distinct_expanded_chars=remaining_distinct,
                     max_name_chars=remaining_name_chars,

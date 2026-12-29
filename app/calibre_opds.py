@@ -34,6 +34,8 @@ import requests
 from xml_namespace_limits import check_xml_names
 
 EPUB_MIME = "application/epub+zip"
+MAX_FEED_DEPTH = 512
+MAX_FEED_NODES = 100_000
 _ACQ_RELS = {"http://opds-spec.org/acquisition", "acquisition"}
 _DRM_MARKERS = ("drm", "protected", "adobe.adept", "obfuscated-swdrm",
                 "rights.hashes", "license")
@@ -696,7 +698,7 @@ def parse_feed(data, feed_url):
     if b"<!DOCTYPE" in raw.upper():
         raise OpdsError("DOCTYPE is not allowed in OPDS feeds (entity-expansion defence)")
     try:
-        check_xml_names(raw)
+        check_xml_names(raw, max_depth=MAX_FEED_DEPTH, max_nodes=MAX_FEED_NODES)
         # The feed reader caps bytes. Both passes reject DTDs.
         root = ET.fromstring(raw, parser=ET.XMLParser(target=_FeedTreeBuilder()))  # nosec B314
     except (ET.ParseError, ValueError) as exc:

@@ -7928,6 +7928,16 @@
     "tests.test_docx_admission.DocxAdmissionTests.test_group_changes_refused_by_selection_and_generation"
     , "tests.test_docx_admission.DocxAdmissionTests.test_ordinary_text_is_not_docx"
   ]
+  , "test_docx_opds_limits": [
+    "tests.test_docx_opds_limits.DocxBudgetTests.test_all_parts_share_node_and_attribute_limits"
+    , "tests.test_docx_opds_limits.DocxBudgetTests.test_default_budgets_and_shared_profile"
+    , "tests.test_docx_opds_limits.DocxBudgetTests.test_nodes_include_each_root_before_building_the_next_tree"
+    , "tests.test_docx_opds_limits.DocxBudgetTests.test_standalone_attributes_ignore_declarations_and_literal_text"
+    , "tests.test_docx_opds_limits.DocxBudgetTests.test_standalone_tree_starts_with_a_full_budget"
+    , "tests.test_docx_opds_limits.DocxBudgetTests.test_wide_tag_stops_before_expat_allocates_its_attribute_map"
+    , "tests.test_docx_opds_limits.OpdsBudgetTests.test_default_feed_limits"
+    , "tests.test_docx_opds_limits.OpdsBudgetTests.test_feed_limits_apply_before_tree_construction"
+  ]
   , "test_docx_preview": [
     "tests.test_docx_preview.DocxPreviewTests.test_ambiguous_body_structures_are_specific_refusals"
     , "tests.test_docx_preview.DocxPreviewTests.test_bounds_and_malformed_zip"
