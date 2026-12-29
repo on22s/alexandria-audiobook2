@@ -8,6 +8,7 @@ times. The source still has the marks: set7_part01 carries 6,925 of them
 while its generated entries kept 16.
 """
 import json
+import os
 import random
 import re
 import signal
@@ -36,6 +37,15 @@ from pass_quality import analyze_outer_quote_regions, validate_segment_quality
 from tests import hypothesis_profile
 from tests.refactor_patch_helpers import patch_family
 from tests.test_support import HANG_SECONDS, assert_linear_time
+
+
+def _is_in_coverage_collector(frame):
+    # A signal can also interrupt a Python callback below the collector.
+    while frame is not None:
+        if frame.f_globals.get("__name__") == "coverage.collector":
+            return True
+        frame = frame.f_back
+    return False
 
 
 def _call_with_deadline(call, label, timeout=5.0):
@@ -68,15 +78,39 @@ def _call_with_deadline(call, label, timeout=5.0):
         started = time.monotonic()
         deadline = started + timeout
         outer = started + remaining if remaining else None
+        deferred_at = None
 
         def arm():
             due = min(deadline, outer) if outer is not None else deadline
             signal.setitimer(signal.ITIMER_REAL, max(due - time.monotonic(), 1e-6))
 
         def expire(signum, frame):
-            nonlocal outer
+            nonlocal outer, deferred_at
+            # Raising between coverage's lock_data and unlock_data deadlocks
+            # the next traced call (#4498). Retry delivery without changing
+            # either deadline.
+            if _is_in_coverage_collector(frame):
+                now = time.monotonic()
+                if deferred_at is None:
+                    deferred_at = now
+                elif now - deferred_at >= 1:
+                    # A stuck collector cannot safely run even test teardown.
+                    try:
+                        os.write(2, f"Deadline expired inside coverage during {label}\n".encode())
+                    finally:
+                        os._exit(1)
+                signal.setitimer(signal.ITIMER_REAL, .001)
+                return
+            deferred_at = None
             if outer is not None and outer <= deadline:
                 outer = outer + interval if interval else None
+                # Both deadlines may now be overdue. Let our enclosing
+                # handler raise first. Arming this scan for the next microsecond
+                # can interrupt it and hide the whole-test timeout.
+                if nested:
+                    previous(signum, frame)
+                    arm()
+                    return
                 arm()
                 if callable(previous):
                     previous(signum, frame)
@@ -86,10 +120,18 @@ def _call_with_deadline(call, label, timeout=5.0):
                 return
             raise DeadlineExpired
 
+        nested = isinstance(previous, type(expire)) and previous.__code__ is expire.__code__
         signal.signal(signal.SIGALRM, expire)
         try:
             arm()
-            return call()
+            try:
+                return call()
+            finally:
+                # A fast return (or exception) can beat the retry. Deliver
+                # the pending alarm here before restoring the caller's timer.
+                if deferred_at is not None:
+                    signal.setitimer(signal.ITIMER_REAL, 0)
+                    expire(signal.SIGALRM, sys._getframe())
         except DeadlineExpired:
             raise AssertionError(f"{label} did not return within {timeout:g}s") from None
         finally:
@@ -236,6 +278,79 @@ class ScannerDeadlineTests(unittest.TestCase):
                     "outer runner", timeout=0.05)
         finally:
             release.set()
+
+    def test_a_deadline_in_coverage_survives_unlock_and_a_quick_return(self):
+        # Deliver the alarm between the tracer's two callbacks, even on a
+        # machine without coverage or SIGALRM. Raising here strands the lock.
+        collector = SimpleNamespace(f_globals={"__name__": "coverage.collector"}, f_back=None)
+        callback = SimpleNamespace(f_globals=globals(), f_back=collector)
+
+        def check(resume, outer_first):
+            clock = SimpleNamespace(handler=None, remaining=0, now=0)
+            lock = threading.Lock()
+            retries = []
+
+            def set_timer(_, seconds, interval=0):
+                old, clock.remaining = clock.remaining, seconds
+                if 0 < seconds <= 1e-6:  # an overdue timer can interrupt the very next call
+                    fire(sys._getframe())
+                return old, 0
+
+            def fire(frame):
+                self.assertGreater(clock.remaining, 0)
+                clock.remaining = 0
+                clock.handler(1, frame)
+
+            def scan():
+                lock.acquire()
+                # When the outer alarm came first, let the scan's own
+                # deadline pass too before the collector releases its lock.
+                clock.now = 2 if outer_first else 1
+                fire(callback)
+                lock.release()
+                retries.append(clock.remaining)
+                if resume:
+                    fire(sys._getframe())
+                    retries.append(clock.remaining)
+
+            timer = SimpleNamespace(SIGALRM=1, ITIMER_REAL=0, setitimer=set_timer,
+                                    getsignal=lambda _: clock.handler,
+                                    signal=lambda _, handler: setattr(clock, "handler", handler))
+            first = "outer" if outer_first else "scan"
+            with patch(__name__ + ".signal", timer), \
+                    patch(__name__ + ".time", SimpleNamespace(monotonic=lambda: clock.now)), \
+                    self.assertRaisesRegex(AssertionError, f"{first} did not return within 1s"):
+                _call_with_deadline(lambda: _call_with_deadline(scan, "scan", 2 if outer_first else 1),
+                                    "outer", 1 if outer_first else 2)
+            self.assertFalse(lock.locked())
+            self.assertEqual(1, len(retries))
+            self.assertGreater(retries[0], 0)
+            self.assertLess(retries[0], .05)
+            self.assertIsNone(clock.handler)
+            self.assertEqual(0, clock.remaining)
+
+        for resume, outer_first in ((False, False), (True, False), (False, True), (True, True)):
+            with self.subTest(resume=resume, outer_first=outer_first):
+                check(resume, outer_first)
+
+    def test_a_stuck_coverage_collector_cannot_defer_the_deadline_forever(self):
+        collector = SimpleNamespace(f_globals={"__name__": "coverage.collector"}, f_back=None)
+
+        def scan():
+            handler = timer.signal.call_args.args[1]
+            handler(timer.SIGALRM, collector)
+            clock.monotonic.return_value += 1
+            handler(timer.SIGALRM, collector)
+
+        with patch(__name__ + ".signal") as timer, patch(__name__ + ".time") as clock, \
+                patch(__name__ + ".os") as process:
+            timer.setitimer.return_value = (0, 0)
+            clock.monotonic.return_value = 0
+            # Only the mock returns from _exit, reaching the pending alarm.
+            with self.assertRaisesRegex(AssertionError, "stuck scan did not return"):
+                _call_with_deadline(scan, "stuck scan")
+            process._exit.assert_called_once_with(1)
+            self.assertIn(b"stuck scan", process.write.call_args.args[1])
 
     def test_stalled_scan_fails_and_restores_the_enclosing_deadline(self):
         release = threading.Event()
