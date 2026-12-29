@@ -16,18 +16,12 @@ from norn_epub_xml_safety import (
     _DtdAttlistRefScanner,
     _EXPAT_AMPLIFICATION_ERROR,
     _EXTRA_CORRUPT_ZIP_ERRORS,
-    _MAX_XML_ATTRIBUTE_DECLARATIONS,
     _MAX_XML_ENTITY_EXPANSION_BYTES,
-    _UTF16_32_CODECS,
     _XML_ATTLIST_FREE_NAME_BYTES,
     _XML_GENERAL_ENTITY_REF_RE,
-    _XML_GROWTH_PER_BYTE,
-    _check_xml_entity_decl,
     _exceeds_expansion_ratio,
-    _get_attribute_limit,
     _get_retained_archive_limit,
     _get_retained_svg_limit,
-    _get_xml_growth_limit,
     _read_member_chunk,
     _tighten_expat_amplification,
     _validate_max_ratio,
@@ -48,6 +42,14 @@ from alexandria_alignment import (
     get_epub_xml_parser_encoding,
     is_safe_epub_member_name,
     is_unusable_epub_codec,
+)
+from nanahoshi_epub_text_decode import (
+    EpubDtdDeclarations,
+    EpubDtdRefusal,
+    _DTD_GROWTH_PER_BYTE,
+    _UTF16_32_CODECS,
+    get_dtd_attribute_limit,
+    get_dtd_growth_limit,
 )
 from epub_package import get_epub_declaration_refusal, get_epub_encoding_refusal
 from ruby_text import RUBY_TAG
@@ -279,7 +281,7 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
     are not retained, and the stream is consumed in 64 KiB chunks under
     a tight per-member SVG byte cap (default :func:`_get_retained_svg_limit`)
     and expansion-ratio guard. Internal DTD entity declarations are
-    validated by the shared :func:`_check_xml_entity_decl` policy and
+    validated by the shared :class:`EpubDtdDeclarations` policy and
     quadratic entity amplification is rejected before Expat expands
     attributes or text; bounded internal entities expand normally so
     markup inside entities matches ``ET.XMLParser``, while
@@ -357,14 +359,14 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
     found = False
     text_depth = 0
     entities = {}
-    entity_state = {"decls": 0, "value_bytes": 0, "str_entities": {}}
+    declarations = EpubDtdDeclarations(resource)
     seen_attlist_attrs = set()
     attlist_defaults = {}
     entity_growth = 0
     burst_growth = 0
     default_growth = 0
     attlist_total_growth = 0
-    attlist_decls = attributes = emitted_chars = 0
+    attributes = emitted_chars = 0
     entity_tail = ""
     current_chunk_text = ""
     current_window_tail = ""
@@ -382,7 +384,7 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
         nonlocal burst_growth
         if burst_growth:
             size = len(text.translate(_XML_WHITESPACE_TABLE).encode(source_codec, "replace"))
-            burst_growth = max(0, burst_growth - _XML_GROWTH_PER_BYTE * size)
+            burst_growth = max(0, burst_growth - _DTD_GROWTH_PER_BYTE * size)
 
     def _scan_entity_growth():
         nonlocal entity_growth, entity_tail, burst_growth
@@ -391,11 +393,10 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
         window = current_window_tail
         start = len(window) - len(current_chunk_text)
         cursor = start
-        str_entities = entity_state["str_entities"]
         for match in _XML_GENERAL_ENTITY_REF_RE.finditer(window):
             if match.end() <= start:
                 continue
-            add = str_entities.get(match.group(1), 0)
+            add = entities.get(match.group(1), 0)
             if add:
                 consume_source(window[cursor:match.end()])
                 cursor = match.end()
@@ -428,8 +429,9 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
     def check_element(name, attrs):
         # The guard has each DTD default too, so stop its growth there.
         nonlocal entity_growth, default_growth, attlist_total_growth, attributes
+        declarations.check_element(name)
         attributes += len(attrs) // 2
-        if attributes > _get_attribute_limit(total_read):
+        if attributes > get_dtd_attribute_limit(total_read):
             raise UnsafeXmlEntityError(
                 f"XML ATTLIST default expansion exceeds the safety limit{label}.")
         add = attlist_defaults.get(name.rsplit(":", 1)[-1], 0)
@@ -469,20 +471,17 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
         # Undeclared, for example &nbsp; under an external DTD: malformed, as in the tree parser.
         raise ET.ParseError(f"undefined entity &{name};{label}")
 
-    def entity_decl(name, is_parameter_entity, value, _base, system_id, public_id, notation_name):
+    def entity_decl(name, is_parameter_entity, value, *_):
         nonlocal max_entity_token, entity_growth, entity_tail
-        is_new = name not in entity_state["str_entities"]
-        _check_xml_entity_decl(
-            entities, entity_state, name, is_parameter_entity, value,
-            system_id, public_id, notation_name, resource)
-        if is_parameter_entity:
+        add = declarations.check_entity(name, is_parameter_entity, value)
+        if is_parameter_entity or name in entities:
             return
+        entities[name] = add
         max_entity_token = max(max_entity_token, len(name) + 2)
-        add = entity_state["str_entities"].get(name, 0)
         if dtd_scanner is not None and add > 0 and name in dtd_scanner.refs:
             raise UnsafeXmlEntityError(
                 f"XML ATTLIST default entity expansion is disallowed{label}.")
-        if is_new and add > 0:
+        if add > 0:
             refs = current_chunk_text.count(f"&{name};")
             if refs:
                 entity_growth += refs * add
@@ -490,10 +489,7 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
             entity_tail = current_window_tail[-max_entity_token:] if max_entity_token else ""
 
     def attlist_decl(elname, attname, _typ, default, _required):
-        nonlocal attlist_decls
-        attlist_decls += 1
-        if attlist_decls > _MAX_XML_ATTRIBUTE_DECLARATIONS:
-            raise UnsafeXmlEntityError(f"XML document declares too many attributes{label}.")
+        declarations.check_attribute(elname, default)
         if default is None:
             return
         key = (elname, attname)
@@ -537,7 +533,7 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
             if not chunk:
                 break
             scan_slice = chunk[scan_skip:] if chunk_start_offset == 0 and scan_skip else chunk
-            growth_limit = _get_xml_growth_limit(total_read)
+            growth_limit = get_dtd_growth_limit(total_read)
             current_chunk_text = scan_decoder.decode(scan_slice, False)
             current_window_tail = entity_tail + current_chunk_text
             previous_growth = entity_growth, burst_growth
@@ -548,7 +544,7 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
                 dtd_scanner.refs.clear()
                 dtd_scanner.feed(dtd_decoder.decode(chunk, False))
                 if any(add > 0 and name in dtd_scanner.refs
-                       for name, add in entity_state["str_entities"].items()):
+                       for name, add in entities.items()):
                     raise UnsafeXmlEntityError(
                         f"XML ATTLIST default entity expansion is disallowed{label}.")
             guard.feed(chunk)
@@ -575,6 +571,8 @@ def _svg_has_text(stream, cancel_check=None, resource=None, *,
         parse_error.code = error.code
         parse_error.position = (error.lineno, error.offset)
         raise parse_error from error
+    except EpubDtdRefusal as error:
+        raise UnsafeXmlEntityError.from_dtd(error, resource) from error
     except (LookupError, ValueError) as error:
         # An Expat refusal class that remains (an unknown name or a codec it
         # cannot stream) is the same malformed input as at the tree sites, so

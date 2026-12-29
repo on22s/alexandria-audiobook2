@@ -44,6 +44,7 @@ from nanahoshi_epub_html_flow import (
 )
 from nanahoshi_epub_text_decode import (
     EPUB_XML_DECL_MAX_BYTES,
+    EpubDtdRefusal,
     EpubMarkupRefusal,
     _DECODE_DAMAGE_MARK_REFERENCE_RE,
     _DECODE_DAMAGE_MARK_UTF8,
@@ -69,6 +70,7 @@ from nanahoshi_epub_text_decode import (
     _is_xml_character,
     _normalize_xml_declaration_to_utf8,
     _read_utf16_markup_for_decision,
+    check_epub_xml_dtd,
     encode_epub_markup_as_utf8,
     get_epub_declared_encoding,
     get_epub_utf8_recovery,
@@ -161,6 +163,10 @@ def is_well_formed_xml(content) -> bool:
     encoding: the extraction pass works on the same decoded string and
     overrides any XML declaration the same way.
     """
+    try:
+        check_epub_xml_dtd(content, attributes_only=True)
+    except (LookupError, ValueError):
+        return False
     if isinstance(content, str):
         try:
             content = content.encode('utf-8')
@@ -289,6 +295,8 @@ def _is_marked_damage_narrated(marked, *, partial=False,
         encoded = marked.encode('utf-8')
     except UnicodeEncodeError:
         return True  # the walk below cannot read it either
+    # A mark can change an XML name. Check exactly what this parser will see.
+    check_epub_xml_dtd(marked, attributes_only=True)
     # Check the same XML projection that load_epub hands to ebooklib.
     hidden = (strip_hidden_xml(marked) if EPUB_AVAILABLE and (
         'hidden' in marked or needs_xhtml_projection(marked) or HTML_SKIP_OPEN_RE.search(marked)) else None)
@@ -936,6 +944,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     pending ignored element when one is open. Raises ``UnicodeEncodeError`` for
     text that cannot be UTF-8 encoded.
     """
+    check_epub_xml_dtd(content, attributes_only=True)
     data = content.encode('utf-8')
     skip_set = frozenset(skip_tags)
     parser = expat.ParserCreate(encoding='utf-8')
@@ -1457,6 +1466,8 @@ def strip_hidden_xml(content):
     if not isinstance(content, str):
         try:
             content, declared_usable = _read_epub_markup(content)
+        except EpubDtdRefusal:
+            raise
         except (LookupError, ValueError, UnicodeError):
             # The declaration is unusable and the bytes are not UTF-8 either.
             # origin/main narrated such a document through ebooklib; hidden
@@ -1485,6 +1496,9 @@ def strip_hidden_xml(content):
                     keep_subtree_at=cut.head_body_start,
                 )
         return cut
+    except EpubDtdRefusal:
+        # Falling back to HTML would read the page that failed the safety check.
+        raise
     except (UnicodeEncodeError, UnicodeDecodeError, ValueError, TypeError,
             LookupError):
         return None

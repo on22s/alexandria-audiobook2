@@ -2,6 +2,7 @@
 
 All inputs are synthetic. Runs under ``tests.hypothesis_profile``.
 """
+import html
 import io
 import re
 import sys
@@ -443,6 +444,36 @@ class AlignmentDosPropertyTests(unittest.TestCase):
                 self.assertEqual(expected, book.metadata)
                 self.assertEqual('Prose.', text.strip())
                 self.assertLessEqual(sum(map(len, kept)), limit + 10 * len(kept))
+
+
+class ChapterAttributeProperties(unittest.TestCase):
+    @given(name=st.sampled_from(('x', 'é', '章')), count=st.integers(1, 12),
+           quote=st.sampled_from(('"', "'")))
+    @example(name='x', count=9, quote='"')
+    def test_chapter_attribute_growth_matches_the_shared_limit(self, name, count, quote):
+        ref = f'&{name};'
+        value = 'a' * (512 + len(ref.encode()))
+        doc = (f'<!DOCTYPE p [<!ENTITY {name} "{value}">]>'
+               f'<p title={quote}{ref * count}{quote}>Visible</p>')
+        if count <= 8:
+            self.assertEqual(doc, alignment.cut_xml_subtrees(doc).visible)
+        else:
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'DTD'):
+                alignment.cut_xml_subtrees(doc)
+
+    @given(zeros=st.integers(0, 5000), code=st.sampled_from(('65', 'x41', 'X41')), end=st.sampled_from((';', '')))
+    @example(zeros=4500, code='65', end=';')
+    @example(zeros=637, code='65', end='')
+    @example(zeros=638, code='65', end='')
+    def test_both_html_readers_keep_the_same_references_literal(self, zeros, code, end):
+        prefix, digits = code[:-2], '0' * zeros + code[-2:]
+        ref = f'&#{prefix}{digits}{end}'
+        text = 'A' if len(digits) < 640 else ref
+        doc = f'<p title="{ref}">- {ref} -</p>'
+        soup = nanahoshi_epub_html_flow._parse_html_soup(doc)
+        self.assertEqual((text, f'- {text} -'), (soup.p['title'], soup.p.get_text()))
+        flow = alignment.HtmlFlowParser.read_chapter(doc, omit_hidden=True)
+        self.assertEqual(f'<p title="{text}">- {text} -</p>', html.unescape(''.join(flow.parts)))
 
 
 if __name__ == '__main__':
