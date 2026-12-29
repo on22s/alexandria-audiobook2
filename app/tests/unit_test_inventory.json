@@ -20669,6 +20669,7 @@
   , "test_property_alignment_dos": [
     "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_bounded_entity_damage_matches_recursive_reference"
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_dtd_growth_is_bounded_and_matches_read_aloud"
+    , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_every_normalized_word_keeps_its_exact_source_span"
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_iterative_navigation_helpers_match_recursive_reference"
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_linear_unspoken_scanner_matches_reference_regex"
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_namespace_limit_counts_the_names_that_elementtree_builds"

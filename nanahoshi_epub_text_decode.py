@@ -1325,7 +1325,7 @@ def _get_epub_item_text(item, html5_reader):
         events = html5_reader.get_xhtml_events(content)
         if events is not None:
             return _get_visible_text(events, collapse_spaces=True)
-    return _extract_bs4_visible_text(_parse_html_soup(content))
+    return _extract_bs4_visible_text(_parse_html_soup(content, bounded=False))
 
 
 def _get_epub_markup_structure_refusal(raw, resource=None, *, reading):

@@ -1,5 +1,6 @@
 """Chapter, XML and streaming SVG boundaries (#4503, #4510, #4515)."""
 import html
+from html.parser import HTMLParser
 import io
 import unittest
 from unittest.mock import Mock, patch
@@ -294,6 +295,9 @@ class ChapterLimitTests(unittest.TestCase):
                 html_flow.HtmlFlowParser.read_chapter('<p/>' * 65, omit_hidden=True)
             with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'tag count limit'):
                 html_flow.check_epub_html_limits('<p/>' * 65)
+            html_flow.check_epub_html_limits('</p>' * 64)
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'tag count limit'):
+                html_flow.check_epub_html_limits('</p>' * 65)
             at_depth = '<div>' * 16 + 'ok' + '</div>' * 16
             html_flow.HtmlFlowParser.read_chapter(at_depth, omit_hidden=True)
             html_flow.check_epub_html_limits(at_depth)
@@ -316,11 +320,18 @@ class ChapterLimitTests(unittest.TestCase):
             html_flow.check_epub_html_limits(sibling_p)
             if alignment.EPUB_AVAILABLE:
                 self.assertIn('w', html_flow._parse_html_soup(sibling_p).get_text())
+            # The limits are for text/html. No reader applies them to XHTML.
+            raw = self._make_chapter_epub('<p>w</p>' * 65)
+            self.assertEqual(65, extract_epub_text('t.epub', archive_bytes=raw).count('w'))
+            self.assertEqual(65, epub_readaloud.get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2].count('w'))
+            if alignment.EPUB_AVAILABLE:
+                self.assertEqual(65, alignment.load_epub(io.BytesIO(raw)).count('w'))
         # Full-scale 300k <p/> and 5k nested <div> text/html chapters refuse
         # cleanly across extraction, load_epub, and read-aloud segmentation,
         # and fuzz classifiers accept only genuine limit sites.
         for label, body, pattern in (
             ('300k <p/>', '<p/>' * 300_000 + '<p>End.</p>', 'tag count limit'),
+            ('300k </p>', '</p>' * 300_000 + '<p>End.</p>', 'tag count limit'),
             ('5k <div>', '<div>' * 5_000 + 'End.' + '</div>' * 5_000, 'nesting depth limit'),
         ):
             raw = self._make_chapter_epub(body, 'text/html')
@@ -370,12 +381,58 @@ class ChapterLimitTests(unittest.TestCase):
             '<p>Seen &#12f one.</p><p>Two.</p>',
             '<p>Seen &#%s65a; one.</p><p>Two.</p>' % ('0' * 4299),
             '<textarea>&#1a; one.</textarea><p>Two.</p>',
+            '<p>Seen &# one &#zz.</p><p>Two.</p>',
         ):
             with self.subTest(sample=sample[:36]):
                 text = ' '.join(html_flow._parse_html_soup(sample).get_text().split())
                 self.assertIn('Two.', text)
                 self.assertNotIn('</p>', text)
                 self.assertNotIn('<p>', text)
-        # Comments and raw-text <script> must stay untouched.
+        # Many such references cost one tokenizer pass, not one pass each.
+        for unit in ('&#1a;', '&#x;', '&# '):
+            with self.subTest(unit=unit), patch.object(
+                    HTMLParser, 'goahead', autospec=True, side_effect=HTMLParser.goahead) as goahead:
+                html_flow._parse_html_soup(f'<p>{unit * 500}</p><p>Two.</p>')
+                self.assertLessEqual(goahead.call_count, 3)
+        # Comments, attributes, and raw-text elements (<xmp>, <script>) must
+        # keep literal text untouched, while preceding and chunk-split
+        # references still decode normally.
         self.assertEqual('After.', html_flow._parse_html_soup('<!-- &#1a; --><p>After.</p>').get_text())
+        self.assertEqual("<!-- &#1a; &# -->", str(html_flow._parse_html_soup('<!-- &#1a; &# -->')))
         self.assertEqual('', html_flow._parse_html_soup('<script>&#1a; <p>hidden</p>').get_text().strip())
+        self.assertEqual("<script>x = '&#1a; &# ';</script>",
+                         str(html_flow._parse_html_soup("<script>x = '&#1a; &# ';</script>")))
+        for xmp_body, expected in (
+            ('<xmp>Seen &# one.</xmp><p>Two.</p>', 'Seen &# one. Two.'),
+            ('<xmp>Seen &#1a; one.</xmp><p>Two.</p>', 'Seen &#1a; one. Two.'),
+        ):
+            raw_xmp = self._make_chapter_epub(xmp_body, 'application/xhtml+xml; charset=utf-8')
+            self.assertEqual(expected, ' '.join(alignment.load_epub(io.BytesIO(raw_xmp)).split()))
+        attr_soup = html_flow._parse_html_soup('<p title="a > b &#1a; &# ">&#1a;</p><p>Two.</p>')
+        self.assertEqual('a > b a; &# ', attr_soup.p['title'])
+        self.assertEqual('\x01a;Two.', attr_soup.get_text())
+        self.assertEqual('A\x01a;', html_flow._parse_html_soup('<p>&#65&#1a;</p>').get_text())
+        self.assertEqual('&\x01a;', html_flow._parse_html_soup('<p>&amp&#1a;</p>').get_text())
+
+        class _ChunkRecorder(html_flow.Html5CommentMixin, HTMLParser):
+            def __init__(self):
+                super().__init__(convert_charrefs=False)
+                self.parts = []
+
+            def handle_data(self, data):
+                self.parts.append(data)
+
+            def handle_charref(self, name):
+                code = int(name[1:], 16) if name[:1] in 'xX' else int(name)
+                self.parts.append(chr(code))
+
+        for chunks, expected in (
+            (('<p>&#', '65;</p>'), 'A'),
+            (('<p>&#x', '41;</p>'), 'A'),
+            (('<p>&#1', 'a;</p><p>Two.</p>'), '\x01a;Two.'),
+        ):
+            recorder = _ChunkRecorder()
+            for chunk in chunks:
+                recorder.feed(chunk)
+            recorder.close()
+            self.assertEqual(expected, ''.join(recorder.parts))

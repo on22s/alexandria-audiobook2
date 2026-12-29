@@ -375,7 +375,12 @@ _HTML_HEADING_END_RE = re.compile(r'</h[1-6]\s*>', re.IGNORECASE)
 # converts them. 640 is Python's lowest configurable integer digit limit.
 _LONG_HTML_REFERENCE_RE = re.compile(r'&(?=#(?:[0-9]{640}|[xX][0-9a-fA-F]{640}))')
 _HTML_CUT_ENTITY_RE = re.compile(r'&[^\s;<&]{0,33}\Z|' + _LONG_HTML_REFERENCE_RE.pattern)
-_DECIMAL_HEX_TAIL_CHARREF_RE = re.compile(r'&#([0-9]+)(?=[a-fA-F])')
+# With ``convert_charrefs`` off, ``HTMLParser`` waits at a decimal reference
+# before a hex letter (``&#1a;``) and at ``&#`` before anything else, and
+# close() then reads the rest of the chapter, tags included, as text (#4565).
+_STALLING_HTML_REFERENCE_RE = re.compile(r'&#(?:([0-9]+)(?=[a-fA-F])|(?![0-9]|[xX][0-9a-fA-F]))')
+_HTML_CHARREF_BEFORE_AMP_RE = re.compile(r'&#([0-9]+|[xX][0-9a-fA-F]+)\Z')
+_HTML_ENTITYREF_BEFORE_AMP_RE = re.compile(r'&([a-zA-Z][-.a-zA-Z0-9]*)\Z')
 MAX_HTML_TAGS = 131_072
 MAX_HTML_DEPTH = 4_096
 
@@ -417,6 +422,133 @@ class Html5CommentMixin:
             data = _LONG_HTML_REFERENCE_RE.sub('&amp;', data)
         super().feed(data)
 
+    def _advance_pos(self, text):
+        nlines = text.count('\n')
+        if nlines:
+            self.lineno += nlines
+            self.offset = len(text) - text.rindex('\n') - 1
+        else:
+            self.offset += len(text)
+
+    def goahead(self, end):
+        if self.convert_charrefs or '&#' not in self.rawdata:
+            super().goahead(end)
+            return
+        pending = self.rawdata
+        match = _STALLING_HTML_REFERENCE_RE.search(pending)
+        if match is None:
+            super().goahead(end)
+            return
+        # Handle stalling '&#' runs in one O(n) pass over ``pending`` without
+        # mutating raw-text elements (<xmp>, <script>, <style>), comments, tag
+        # attributes, or references split across chunked feed() calls (#4565).
+        self.rawdata = ''
+        cursor = 0
+        n = len(pending)
+        in_open_tag = False
+        while match is not None:
+            start = match.start()
+            if self.cdata_elem is not None and not getattr(self, '_escapable', False):
+                end_match = self.interesting.search(pending, cursor)
+                if end_match is None or end_match.start() == n:
+                    self.rawdata += pending[cursor:]
+                    cursor = n
+                    break
+                gt = pending.find('>', end_match.end())
+                next_pos = gt + 1 if gt >= 0 else n
+                self.rawdata += pending[cursor:next_pos]
+                cursor = next_pos
+                super().goahead(0)
+                match = _STALLING_HTML_REFERENCE_RE.search(pending, cursor)
+                continue
+
+            if start > cursor:
+                gap = pending[cursor:start]
+                if not self.rawdata and '<' not in gap and '&' not in gap:
+                    self.handle_data(gap)
+                    self._advance_pos(gap)
+                else:
+                    self.rawdata += gap
+                    super().goahead(0)
+                cursor = start
+
+            if self.rawdata:
+                if self.rawdata.startswith('<'):
+                    buf_start = cursor - len(self.rawdata)
+                    if self.rawdata.startswith('<!--'):
+                        close_m = _HTML5_COMMENT_END_RE.search(pending, cursor)
+                        if close_m is None:
+                            self.rawdata += pending[cursor:]
+                            cursor = n
+                            break
+                        next_pos = close_m.end()
+                    else:
+                        gt = pending.find('>', cursor)
+                        if gt < 0:
+                            self.rawdata += pending[cursor:]
+                            cursor = n
+                            break
+                        next_pos = (
+                            max(gt + 1, min(n, cursor + len(self.rawdata)))
+                            if in_open_tag else gt + 1
+                        )
+                    self.rawdata += pending[cursor:next_pos]
+                    cursor = next_pos
+                    super().goahead(0)
+                    new_start = cursor - len(self.rawdata)
+                    if new_start == buf_start:
+                        in_open_tag = True
+                    else:
+                        in_open_tag = False
+                        if self.rawdata:
+                            cursor = new_start
+                            self.rawdata = ''
+                    match = _STALLING_HTML_REFERENCE_RE.search(pending, cursor)
+                    continue
+                if self.rawdata.startswith('&'):
+                    ch = _HTML_CHARREF_BEFORE_AMP_RE.match(self.rawdata)
+                    if ch is not None:
+                        digits = ch.group(1)
+                        if len(digits.lstrip('xX')) >= 640:
+                            self.handle_data(self.rawdata)
+                        else:
+                            self.handle_charref(digits)
+                    else:
+                        ent = _HTML_ENTITYREF_BEFORE_AMP_RE.match(self.rawdata)
+                        if ent is not None:
+                            self.handle_entityref(ent.group(1))
+                        else:
+                            self.handle_data(self.rawdata)
+                    self._advance_pos(self.rawdata)
+                    self.rawdata = ''
+
+            if self.cdata_elem is not None and not getattr(self, '_escapable', False):
+                continue
+
+            digits = match.group(1)
+            if digits is not None:
+                if len(digits) >= 640:
+                    self.handle_data(match.group(0))
+                else:
+                    self.handle_charref(digits)
+                self._advance_pos(match.group(0))
+                cursor = match.end()
+            else:
+                rem = n - start
+                if not end and (rem == 2 or (rem == 3 and pending[start + 2] in 'xX')):
+                    self.rawdata += pending[start:]
+                    cursor = n
+                    break
+                self.handle_data('&#')
+                self._advance_pos('&#')
+                cursor = start + 2
+            match = _STALLING_HTML_REFERENCE_RE.search(pending, cursor)
+
+        if cursor < n:
+            self.rawdata += pending[cursor:]
+        if self.rawdata or end:
+            super().goahead(end)
+
     def parse_comment(self, i, report=True):
         rawdata = self.rawdata
         match = (_HTML5_COMMENT_END_RE.search(rawdata, i + 4)
@@ -438,35 +570,6 @@ class Html5CommentMixin:
     def close(self):
         self._html5_at_end = True
         super().close()
-
-    def goahead(self, end):
-        if self.convert_charrefs:
-            super().goahead(end)
-            return
-        # Python 3.14's html.parser treats a decimal reference followed by a
-        # hex letter (such as ``&#1a;``) as an incomplete charref when
-        # convert_charrefs is off, stalling until close() and feeding all
-        # following markup as text (#4565). Consume the decimal digits in
-        # place, matching HTML5 and html.unescape, then resume tokenizing.
-        while self.rawdata:
-            before = len(self.rawdata)
-            super().goahead(0)
-            if self.cdata_elem is not None and not getattr(self, '_escapable', False):
-                break
-            match = _DECIMAL_HEX_TAIL_CHARREF_RE.match(self.rawdata)
-            if match is not None:
-                digits = match.group(1)
-                if len(digits) >= 640:
-                    self.handle_data(match.group(0))
-                else:
-                    self.handle_charref(digits)
-                self.updatepos(0, match.end())
-                self.rawdata = self.rawdata[match.end():]
-                continue
-            if len(self.rawdata) >= before:
-                break
-        if end:
-            super().goahead(1)
 
 
 HTML_HEADINGS = frozenset({'h1', 'h2', 'h3', 'h4', 'h5', 'h6'})
@@ -784,6 +887,9 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             if tag in HTML_HEADINGS and self._open[depth] != tag:
                 self.heading_mismatched = True
             self._close_from(depth)
+        else:
+            # HTML5 makes an element of a stray ``</p>`` or ``</br>`` too.
+            self._check_html_tag_count()
 
     def unknown_decl(self, data):
         # HTMLParser reports CDATA as a declaration. In an HTML graphic or
@@ -988,16 +1094,6 @@ if EPUB_AVAILABLE:
     class _Html5CommentSoupParser(Html5CommentMixin, BeautifulSoupHTMLParser):
         """BeautifulSoup's ``html.parser`` tokenizer with HTML5 comment ends."""
 
-        def reset(self):
-            super().reset()
-            self._tag_count = 0
-
-        def handle_starttag(self, tag, attrs, *args, **kwargs):
-            self._tag_count += 1
-            if self._tag_count > MAX_HTML_TAGS:
-                _raise_html_limit('EPUB HTML chapter exceeds tag count limit')
-            super().handle_starttag(tag, attrs, *args, **kwargs)
-
     class _Html5CommentTreeBuilder(HTMLParserTreeBuilder):
         """BeautifulSoup's ``html.parser`` builder on that tokenizer.
 
@@ -1009,9 +1105,15 @@ if EPUB_AVAILABLE:
             super().feed(markup, _parser_class=_Html5CommentSoupParser)
 
 
-def _parse_html_soup(markup):
-    """Return ``load_epub``'s BeautifulSoup tree of ``markup`` (Rule 15)."""
-    if isinstance(markup, bytes):
+def _parse_html_soup(markup, *, bounded=True):
+    """Return ``load_epub``'s BeautifulSoup tree of ``markup`` (Rule 15).
+
+    Pass ``bounded=False`` for a chapter that ``load_epub`` already checked, or
+    for XHTML, which has no text/html limits (#4552).
+    """
+    if not bounded:
+        pass
+    elif isinstance(markup, bytes):
         if markup.count(b'<') > MAX_HTML_DEPTH:
             check_epub_html_limits(markup.decode('utf-8', 'ignore'))
     elif isinstance(markup, str):

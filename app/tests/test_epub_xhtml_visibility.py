@@ -403,6 +403,25 @@ class XhtmlVisibilityTests(unittest.TestCase):
                                      [''.join(e.itertext()) for e in root.iter('{http://www.w3.org/2000/svg}style')])
                     legacy_rows, _ = _clips(_build(raw, [get_spoken_text(p) for p in legacy_parts], qwen=qwen)[0])
                     self.assertEqual(3, len(legacy_rows))
+        # A graphic without words of its own: the CSS was the only spoken text,
+        # and both timings still export the script that holds it.
+        for tag in ('style', 'script'):
+            raw = make_epub(
+                f'<p>Alpha one.</p><svg xmlns="http://www.w3.org/2000/svg"><{tag}>.wheel {{ fill: red }}</{tag}>'
+                '<path d="M0 0h9"/></svg><p>Beta two.</p>', toc_links=[('ch1.xhtml', 'Alpha')])
+            for parts in (['Alpha one.', 'Beta two.'], ['Alpha one.', '.wheel { fill: red }', 'Beta two.']):
+                for qwen in (False, True):
+                    with self.subTest(tag=tag, parts=len(parts), qwen=qwen):
+                        rows, _ = _clips(_build(raw, [get_spoken_text(p) for p in parts], qwen=qwen)[0])
+                        self.assertEqual(parts, [row[1] for row in rows])
+        # Legacy Qwen export keeps foreign ruby spacing consistent with _visible_pieces.
+        ruby_svg = make_epub(
+            '<svg xmlns="http://www.w3.org/2000/svg"><text>Alpha</text>'
+            f'<ruby xmlns="{XHTML_NS}"><svg xmlns="http://www.w3.org/2000/svg"><style>.wheel {{}}</style></svg>'
+            '<rt>Note</rt></ruby><text>Beta</text></svg>',
+            toc_links=[('ch1.xhtml', 'Alpha')])
+        ruby_legacy_rows, _ = _clips(_build(ruby_svg, [get_spoken_text('Alpha .wheel {} Beta')], qwen=True)[0])
+        self.assertEqual(['Alpha .wheel {} Note Beta'], [row[1] for row in ruby_legacy_rows])
         # Headless XHTML with style-only prefixed SVG hits load_epub's
         # un-omitted branch (hidden_scan.omitted is False) and still skips CSS.
         headless_prefixed = (
