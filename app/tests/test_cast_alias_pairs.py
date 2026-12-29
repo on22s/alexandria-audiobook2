@@ -1,4 +1,4 @@
-"""Asymmetric name and description claims in Cast in Parts (#4467, #4522)."""
+"""Asymmetric name and description claims in Cast in Parts (#4467, #4522, #4563, #4579)."""
 
 import collections
 import itertools
@@ -8,7 +8,9 @@ import tests.hypothesis_profile  # noqa: F401
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from speaker_identity import get_speaker_identity_key as get_key
 from tests.test_cast_identity_graph import (
+    CONTESTED,
     CROWD,
     ENGLISH,
     GUARD,
@@ -24,6 +26,11 @@ from tests.test_cast_identity_graph import (
 
 CLARA, HART, TOBY = "CLARA HART", "HART", "TOBY HART"
 SPLIT = [(CLARA, []), (HART, [])]
+HER_CLAIMS = [[(CLARA, [GUARD])], [(GUARD, [CLARA])], [(CLARA, [GUARD]), (GUARD, [CLARA])]]
+# Replies that never say in a name's own row that HART is MILES.
+OTHER_REPLIES = [[("MILES", [GUARD])], [(GUARD, ["MILES"])], [("MILES", [])], [(HART, [])], [(GUARD, [HART])], [(GUARD, [])], [(CLARA, [])],
+                 [("MILES", [GUARD]), (GUARD, ["MILES"])], [("MILES", [TALL])], [(TALL, [GUARD])], [(GUARD, [TALL])], [(HART, [GUARD])],
+                 [(CLARA, []), (GUARD, []), ("MILES", [])], [(GUARD, [CLARA, "MILES"])], [(CLARA, [HART])], [(GUARD, [HART, TALL])]]
 
 
 class AliasPairTests(unittest.TestCase):
@@ -337,3 +344,107 @@ class AliasPairTests(unittest.TestCase):
         self.check_windows([*first, [(GUARD, [TOBY, TALL])], [(GUARD, ["MILES", TOBY, TALL])]], {CLARA}, {"MILES"}, {GUARD}, {TOBY},
                            text=ENGLISH, questions=1)
         self.check_windows([*first, [(GUARD, ["MILES", TALL]), ("MILES", [])]], {CLARA}, {"MILES", TALL}, {GUARD}, text=ENGLISH)
+
+    def test_a_family_name_does_not_join_another_person_through_the_guard(self):
+        """#4563. CLARA HART had the guard too, so HART in THE GUARD [HART, MILES] can be Clara. Saying it twice proves no more."""
+        apart = {frozenset({name}) for name in (CLARA, HART, "MILES", GUARD)}
+        for her, him in itertools.product(HER_CLAIMS, ([("MILES", [GUARD])], [(GUARD, ["MILES"])], [("MILES", [])], None)):
+            # After MILES [THE GUARD], the build refuses the reply with Clara's two rows, so the cast doesn't have her.
+            for first in [[her]] if him is None else [[her, him]] if len(her) > 1 else [[her, him], [him, her]]:
+                for names, times, text, clear in itertools.product(([HART, "MILES"], ["MILES", HART]), (1, 2), (ONE_HART, ENGLISH), (True, False)):
+                    windows = [*first, *[[(GUARD, names)]] * times]
+                    with self.subTest(windows=windows, one_hart=text is ONE_HART, clear=clear):
+                        cast, _, _, report = build_parts(windows, text, clear=clear)
+                        self.assertEqual({"completed"}, {w["status"] for w in report})
+                        self.assertEqual(apart, get_groups(cast))
+
+    def test_the_guard_can_be_hart_before_miles_comes(self):
+        """The order of the two names makes no difference, and neither does a claim of Clara's in the same reply."""
+        self.check_windows([HER_CLAIMS[2], [(GUARD, [HART])], [(GUARD, [HART, "MILES"])]], {CLARA}, {HART}, {"MILES"}, {GUARD}, questions=1)
+        for first in ([("MILES", [])], [("MILES", []), ("TOBY", [])]):
+            self.check_windows([first, [(CLARA, [GUARD]), (GUARD, [HART, "MILES"])]],
+                               {CLARA}, {HART}, {GUARD}, *({name} for name, _ in first), questions=1)
+
+    def test_only_the_family_name_leaves_the_row(self):
+        """MILO is nobody else's name, so he is still Miles. HART and BELL are two names in dispute, and no row says that they are one."""
+        guard = [("MILES", [GUARD])]
+        self.check_windows([HER_CLAIMS[2], guard, [(GUARD, [HART, "MILO", "MILES"])]], {CLARA}, {HART}, {"MILES", "MILO"}, {GUARD}, questions=1)
+        self.check_windows([[(CLARA, [GUARD]), ("HARRIET BELL", [GUARD])], [(GUARD, [HART, "BELL"])]],
+                           {CLARA}, {"HARRIET BELL"}, {HART}, {"BELL"}, {GUARD}, questions=5)
+
+    def test_a_family_name_still_joins_if_the_replies_say_whose_it_is(self):
+        """An answer, a row of his own, a full name next to it, or no claim of Clara's: then HART goes where it went before #4563."""
+        guard, both = [("MILES", [GUARD])], [(GUARD, [HART, "MILES"])]
+        cast, _, model, _ = build_parts([HER_CLAIMS[2], guard, both], ONE_HART, people=[[HART, "MILES"]])
+        self.assertEqual({frozenset({CLARA}), frozenset({HART, "MILES", GUARD})}, get_groups(cast))
+        self.assertEqual(1, len(model.questions))
+        self.check_windows([[(CLARA, [])], guard, both], {CLARA}, {HART, "MILES", GUARD})
+        self.check_windows([HER_CLAIMS[2], guard, [("MILES", [HART, GUARD])]], {CLARA}, {HART, "MILES", GUARD})
+        self.check_windows([HER_CLAIMS[2], [(TOBY, [GUARD])], [(GUARD, [HART, TOBY])]], {CLARA}, {HART, TOBY, GUARD}, text=ENGLISH)
+        self.check_windows([HER_CLAIMS[2], guard, [(GUARD, [HART, TOBY, "MILES"])]], {CLARA}, {HART, TOBY, "MILES", GUARD}, text=ENGLISH)
+        # HART leads the new row, as in the reply. So a later CLARA HART [HART] doesn't take the name from Toby.
+        self.check_windows([HER_CLAIMS[0], [(GUARD, ["MILES"])], [(GUARD, [HART, TOBY])], [(CLARA, [HART])]],
+                           {CLARA}, {"MILES"}, {HART, TOBY}, {GUARD}, text=ENGLISH, questions=3)
+
+    def test_a_claim_under_another_name_or_in_the_same_reply_counts(self):
+        """CLARA HART [CLARA] and THE GUARD [CLARA] say that CLARA HART had the guard. So does a second row of the reply with HART and MILES."""
+        text, both = ONE_HART + write_text("Clara"), (GUARD, [HART, "MILES"])
+        for claim, questions in ((("CLARA", [GUARD]), 3), ((GUARD, ["CLARA"]), 2)):
+            self.check_windows([[(CLARA, ["CLARA"])], [claim], [both]], {CLARA, "CLARA"}, {HART}, {"MILES"}, {GUARD}, text=text, questions=questions)
+        for row in (both, (GUARD, [HART, CLARA, "MILES"])):
+            self.check_windows([[(CLARA, [GUARD]), row]], {CLARA}, {HART}, {"MILES"}, {GUARD}, questions=1)
+
+    def test_who_else_is_in_the_row(self):
+        """HART doesn't go with Miles because the row has Toby, whom the build knows. A group label goes with the first person of the row."""
+        self.check_windows([[(TOBY, []), ("MILES", [GUARD])], [(CLARA, [GUARD])], [(GUARD, ["MILES", TOBY, HART])]],
+                           {CLARA}, {TOBY}, {HART}, {"MILES"}, {GUARD}, text=ENGLISH, questions=5)
+        self.check_windows([[(GUARD, [TOBY, CROWD])], [("MILES", [GUARD])]], {TOBY, CROWD}, {"MILES"}, {GUARD}, text=ENGLISH, questions=1)
+        self.check_windows([[(CLARA, [GUARD])], [("MILES", [GUARD])], [(GUARD, [HART, "MILES", CROWD])]],
+                           {CLARA}, {HART}, {"MILES", CROWD}, {GUARD}, questions=3)
+        # THE HART BOY is a description, and Miles can be the Hart boy. So this is no full name of another Hart.
+        self.check_windows([[("THE HART BOY", [GUARD])], [(GUARD, [HART, "MILES"])]], {"THE HART BOY"}, {HART, "MILES"}, {GUARD},
+                           text=ONE_HART + write_text("the Hart boy"), questions=1)
+
+    @given(her=st.sampled_from(HER_CLAIMS), before=st.lists(st.sampled_from(OTHER_REPLIES), max_size=2), names=st.permutations([HART, "MILES"]),
+           extra=st.sampled_from([(), (TALL,), ("MILO",)]), later=st.lists(st.sampled_from([*OTHER_REPLIES, None]), max_size=2),
+           text=st.sampled_from([ONE_HART, ENGLISH]), clear=st.booleans())
+    @example(her=HER_CLAIMS[2], before=[[("MILES", [GUARD])]], names=[HART, "MILES"], extra=(), later=[], text=ONE_HART, clear=True)
+    @example(her=HER_CLAIMS[0], before=[], names=["MILES", HART], extra=(TALL,), later=[None], text=ENGLISH, clear=False)
+    def test_the_guard_never_makes_hart_and_miles_one_person(self, her, before, names, extra, later, text, clear):
+        """#4563. Whatever the other replies say about the guard, he doesn't give HART to MILES. CLARA HART [HART] can still give her the name,
+        and THE GUARD [CLARA HART, MILES] can say that she is Miles."""
+        both = [(GUARD, [*names, *extra])]
+        windows = [her, *before, both, *(both if reply is None else reply for reply in later)]
+        cast, _, _, _ = build_parts(windows, text, clear=clear)
+        self.assertEqual([], [group for group in get_groups(cast) if {HART, "MILES"} <= group and CLARA not in group], windows)
+
+    def test_a_label_with_a_row_is_not_in_dispute(self):
+        """#4579. MILES is no alias of CLARA HART, but he has a row of his own. THE TALL MAN has none, so he stays in the list."""
+        contested = {}
+        cast, drops, _, _ = build_parts([[(HART, [GUARD]), (GUARD, [HART, TALL])], [(GUARD, [CLARA, "MILES"])],
+                                         [(CLARA, []), (GUARD, []), ("MILES", [])]], ONE_HART, contested_out=contested)
+        self.assertEqual({frozenset({name}) for name in (HART, GUARD, CLARA, "MILES")}, get_groups(cast))
+        self.assertEqual({get_key(TALL): TALL}, contested)
+        self.assertIn(("MILES", CLARA, CONTESTED), drops)
+
+    def test_an_alias_of_a_row_is_not_in_dispute(self):
+        """#4579. HART is an alias of the guard here, so he isn't in the list. A name without a row is there as the first reply spells it."""
+        for windows, text, group, expected in (
+                ([[(CLARA, [HART])], [("MILES", [HART]), (GUARD, [])], [(HART, [GUARD])]], ONE_HART, {GUARD, HART}, []),
+                ([[("MILES", ["JOSÉ HART"])], [(CLARA, ["JOSE HART"])]], ONE_HART + write_text("José Hart, Jose Hart"), {CLARA}, ["JOSÉ HART"])):
+            with self.subTest(windows=windows):
+                contested = {}
+                cast, drops, _, _ = build_parts(windows, text, contested_out=contested)
+                self.assertIn(group, get_groups(cast))
+                self.assertEqual({"MILES", CLARA}, {name for _, name, reason in drops if reason == CONTESTED})
+                self.assertEqual({get_key(label): label for label in expected}, contested)
+
+    @given(windows=st.lists(st.sampled_from([*OTHER_REPLIES, *HER_CLAIMS, [(GUARD, [HART, "MILES"])], [("MILES", [HART])],
+                                             [(HART, [GUARD]), (GUARD, [HART, TALL])]]), min_size=2, max_size=5), clear=st.booleans())
+    @example(windows=[[(HART, [GUARD]), (GUARD, [HART, TALL])], [(GUARD, [CLARA, "MILES"])], [(CLARA, []), (GUARD, []), ("MILES", [])]], clear=True)
+    def test_the_list_of_disputes_has_each_disputed_label_without_a_row(self, windows, clear):
+        """#4579. No label is in the cast and in the list, and a label that nobody got because of a dispute is never missing."""
+        contested = {}
+        cast, drops, _, _ = build_parts(windows, ONE_HART, clear=clear, contested_out=contested)
+        placed = {get_key(label) for group in get_groups(cast) for label in group}
+        self.assertEqual({get_key(alias) for alias, _, reason in drops if reason == CONTESTED} - placed, {*contested}, (windows, cast))

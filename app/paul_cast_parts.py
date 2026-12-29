@@ -786,7 +786,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         repeated.update((key, alias) for key, (alias, _) in restated.items())
         repeated_leads.update(((index, key), get_speaker_identity_key(alias)) for key, alias in repeated.items())
         restated_leads.update(((index, key), own) for key, (_, own) in restated.items())
-        contribution, described, kept_out = _get_reply_rows(contribution, cast, people, near_names, text, restated)
+        contribution, described, kept_out = _get_reply_rows(contribution, cast, people, near_names, text, restated, earlier=rows)
         dropped.extend(kept_out)
         rows += [(index, row) for row in described]
         cast = _get_cast_for_merge(cast, contribution, rows, answers, labels, text, repeated_leads=repeated_leads)
@@ -854,9 +854,6 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                            if suspect else {})})
     people = _get_people(cast, rows, answers, labels, text, repeated_leads=repeated_leads, restated=restated_leads, is_finished=True)[0]
     dropped.extend(_get_people_drops(people, dropped, rows, labels, text))
-    if contested_out is not None:
-        contested_out.update((get_speaker_identity_key(alias), alias) for alias, _, reason in reversed(dropped)
-                             if reason == "more than one character claims it")
     # Only a name joins A MAN IN THE CROWD and a person who has a name or two labels. The doctor in the crowd can be another doctor.
     people_labels = [(item["name"], *item["aliases"]) for item in people]
     persons = {get_speaker_identity_key(label) for its_labels in people_labels
@@ -870,4 +867,10 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
     cast, dropped = _get_finished_cast(people, dropped, replies, accepted, text, answers)
     if isolated:
         report(f"Kept {len(isolated)} unrelated row(s) from refused windows in the partial cast.")
-    return cast + isolated, windows, dropped
+        cast = cast + isolated
+    if contested_out is not None:
+        # MILES can be in dispute as an alias of CLARA HART and still get a row of his own. Then only the drops tell of the dispute (#4579).
+        in_cast = {get_speaker_identity_key(label) for row in cast for label in (row["name"], *row["aliases"])}
+        contested_out.update((key, alias) for alias, _, reason in reversed(dropped)
+                             if reason == "more than one character claims it" and (key := get_speaker_identity_key(alias)) not in in_cast)
+    return cast, windows, dropped
