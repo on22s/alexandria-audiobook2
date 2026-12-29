@@ -78,6 +78,7 @@ from pass_quality import (
     ParagraphCutEvidence,
     get_admitted_segment_cut,
     get_name_attestation_verdict,
+    get_preceding_entries,
     classify_lexical_quote_regions,
     validate_segment_for_controls,
     iter_chunk_quote_analyses,
@@ -1606,6 +1607,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                         exhaustion_sink=exhausted,
                         source_text=source_text, surround=surround,
                         neighbor_contexts=contexts,
+                        preceding_entries=get_preceding_entries(
+                            segmented, [index for index, _ in current]),
                         entries_provider=entries_provider, cast=cast)
                 except PassExhausted as exc:
                     failure = exc

@@ -19,6 +19,7 @@ from pass_quality import (
     validate_attribution,
     get_attribution_tag_evidence,
     get_attribution_shift_feedback_report,
+    get_aligned_preceding_entries,
     validate_instruct,
     index_head_check,
     coerce_index,
@@ -467,7 +468,7 @@ def attribute_batch(client, model_name, frozen_batch, params, roster,
                     exhaustion_sink=None, entries_provider=None, surround=None,
                     cast=None, keep_scope="line", speaker_traits=False, roster_traits=None,
                     *, repair_exact_shift=False, targeted_shift_feedback=False,
-                    _batch_offset=0):
+                    preceding_entries=None, _batch_offset=0):
     """Assign speakers to one batch of frozen {type,text} entries. Enforces the
     text freeze; retries on invalid output. On exhaustion: 'fail' raises
     PassExhausted (testing default); 'fallback' keeps frozen text and labels
@@ -477,6 +478,8 @@ def attribute_batch(client, model_name, frozen_batch, params, roster,
     keep_scope='batch' a multi-entry batch whose last answer failed only
     keepable checks is kept whole instead of subdivided (#668: one rejected
     label otherwise costs a halving per level, ~25 requests for 25 lines).
+    preceding_entries is the script row before each entry, so a quote divided
+    between batches keeps the proof from its closing tag (#3225).
     targeted_shift_feedback is an evaluation-only retry-wording opt-in; it
     does not repair labels or change validation, prompts on first attempts,
     schemas or retry budgets."""
@@ -494,15 +497,16 @@ def attribute_batch(client, model_name, frozen_batch, params, roster,
     known_names = set((cast or {}).get("known_names") or ())
     established_names = set(roster or ())
     aliases = (cast or {}).get("alias_to_name") or {}
+    preceding_entries = get_aligned_preceding_entries(frozen_batch, preceding_entries)
     if repair_exact_shift:
         proofs, continuations = get_attribution_tag_proofs(
-            frozen_batch, source_text, established_names | known_names, aliases)
+            frozen_batch, source_text, established_names | known_names, aliases, preceding_entries)
         tag_evidence = get_attribution_tag_evidence_projection(proofs, continuations)
         snapshot = get_attribution_snapshot_digest([
             frozen_batch, sorted(established_names), sorted(known_names), aliases])
     else:
         tag_evidence = get_attribution_tag_evidence(
-            frozen_batch, source_text, established_names | known_names, aliases)
+            frozen_batch, source_text, established_names | known_names, aliases, preceding_entries)
     validated = {}
     attempts = []
 
@@ -625,6 +629,7 @@ def attribute_batch(client, model_name, frozen_batch, params, roster,
                 speaker_traits=speaker_traits, roster_traits=roster_traits,
                 repair_exact_shift=repair_exact_shift,
                 targeted_shift_feedback=targeted_shift_feedback,
+                preceding_entries=preceding_entries[start:end],
                 _batch_offset=_batch_offset + start))
         return combined
     if exhaustion_sink is not None:
@@ -939,6 +944,10 @@ def attribute_batch_voted(client, model_name, frozen_batch, params, roster,
     caller can flag contested lines - a signal greedy cannot produce.
     """
     validate_attribution_vote_settings(votes, vote_temperature)
+    if kwargs.get("preceding_entries") is not None:
+        # Every vote reads the rows again.
+        kwargs["preceding_entries"] = get_aligned_preceding_entries(
+            frozen_batch, kwargs["preceding_entries"])
     if votes == 1:
         result = attribute_batch(client, model_name, frozen_batch, params,
                                  roster, **kwargs)
