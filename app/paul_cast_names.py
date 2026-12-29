@@ -8,7 +8,16 @@ import collections
 import functools
 import re
 import unicodedata
-from luke_group_labels import _get_ja_honorific_ending
+from luke_group_labels import (
+    _JA_PERSON_NAME_RE,
+    _JA_SPOKEN_ROLES,
+    _JA_STANDALONE_SURNAMES,
+    _ZH_COMPOUND_SURNAME,
+    _ZH_FULL_NAME_RE,
+    _ZH_PERSON_NOUN_RE,
+    _ZH_SHORT_NAME_RE,
+    _get_ja_honorific_ending,
+)
 from speaker_identity import (
     get_person_key,
     get_speaker_identity_key,
@@ -550,15 +559,27 @@ def _get_words(label):
     return [get_speaker_identity_key(word) for word in _ATTESTATION_TOKEN_RE.findall(label)]
 
 
-_NAME_JOINERS = str.maketrans("", "", "-'’ʼ＇")
-_ROMANIZED_HONORIFIC = re.compile(r"(?<=\w)-(?:san|kun|chan|sama|senpai|sensei|dono)$", re.I)
+_NAME_JOINERS = str.maketrans("", "", "'’ʼʻ＇")
+_ROMANIZED_ADDRESS = frozenset("oji ojii oba obaa onii onee otou okaa kami".split())
+_ROMANIZED_HONORIFIC = re.compile(
+    r"(?<=\w)(?:-(?:san|kun|chan|sama|se[nm]pai|sensei|dono|shi|tan|chin|pyon|shishou|hime|heika|denka|kyou|bozu"
+    r"|onii|onee|oji|oba|ojisan|obasan|ojichan|obachan)){1,2}$", re.I)
 
 
 @functools.lru_cache(maxsize=4096)
 def _get_name_words(label):
     """Keep Smith-Jones and O'Connor whole. The source index uses finer tokens to find spelling variants."""
-    joined = _normalize_group_dashes(label).translate(_NAME_JOINERS)
-    return tuple(word for word in get_person_key(joined) if word[:1].isalnum())
+    # Preserve the separator itself. Ki-sama and Kisama have different meanings.
+    words = []
+    hyphen = False
+    for part in get_person_key(_normalize_group_dashes(label).translate(_NAME_JOINERS)):
+        if part[:1].isalnum():
+            if hyphen:
+                words[-1] += "-" + part
+            else:
+                words.append(part)
+        hyphen = part == "-" and bool(words)
+    return tuple(words)
 
 
 def _get_romanized_honorific(label):
@@ -573,31 +594,79 @@ def _iter_name_forms(label):
         yield _get_name_words(label[:title.start()])
 
 
-def _has_single_kanji_stem(key):
-    stem = key.removesuffix(_get_ja_honorific_ending(key))
-    return len(stem) == 1 and unicodedata.name(stem, "").startswith(("CJK UNIFIED IDEOGRAPH", "CJK COMPATIBILITY IDEOGRAPH"))
+def _is_kanji(char):
+    return len(char) == 1 and unicodedata.name(char, "").startswith(("CJK UNIFIED IDEOGRAPH", "CJK COMPATIBILITY IDEOGRAPH"))
+
+
+def _get_untitled_name(label):
+    title = _get_romanized_honorific(label)
+    key = get_speaker_identity_key(label[:title.start()] if title else label)
+    # The group detector requires two characters before 殿 to avoid buildings and surnames.
+    if len(key) == 2 and key.endswith("殿") and key not in ("神殿", "宮殿", "御殿", "高殿"):
+        return key[0]
+    return key.removesuffix(_get_ja_honorific_ending(key))
+
+
+def _is_kanji_name_part(char, full):
+    """Require evidence for both sides of a split. 蓮 can follow 佐藤, but 蓮見 alone proves nothing."""
+    if full == char:
+        return True
+    if full in _JA_STANDALONE_SURNAMES or not full.startswith(char) and not full.endswith(char):
+        return False
+    if full.endswith(char) and (full[:-1] in _JA_STANDALONE_SURNAMES or re.fullmatch(_ZH_COMPOUND_SURNAME, full[:-1])):
+        return True
+    if full[:2] in _JA_STANDALONE_SURNAMES or re.match(_ZH_COMPOUND_SURNAME, full):
+        return False
+    if full.startswith(char) and _JA_PERSON_NAME_RE.fullmatch(full[1:]):
+        return True
+    # A three-character Chinese name can have a two-character given name. Its last character alone is ambiguous.
+    return not _ZH_PERSON_NOUN_RE.fullmatch(full) and bool(
+        _ZH_SHORT_NAME_RE.fullmatch(full) or full.startswith(char) and _ZH_FULL_NAME_RE.fullmatch(full))
+
+
+@functools.lru_cache(maxsize=2)
+def _get_text_with_normalized_dashes(text):
+    return _normalize_group_dashes(text)
 
 
 def _has_kanji_name_in_text(label, text):
-    """Hiragana can flank a single kanji and its title, as in と蓮さんが. Require the entire spelling."""
+    """Allow particles around a name, as in と蓮さんが, without matching 走 in 走る or 茶 in お茶."""
+    label = _normalize_group_dashes(label)
     title = _get_romanized_honorific(label)
-    if not _has_single_kanji_stem(get_speaker_identity_key(label[:title.start()] if title else label)):
+    key = get_speaker_identity_key(label[:title.start()] if title else label)
+    if title:
+        if not key or not all(map(_is_kanji, key)):
+            return False
+    elif not _is_kanji(_get_untitled_name(key)):
         return False
-    return re.search(r"(?:^|[\Wぁ-ん])" + re.escape(label) + r"(?=$|[\Wぁ-ん])", text, re.I) is not None
+    elif key in _JA_SPOKEN_ROLES or key in ("敵", "誰", "何", "月"):
+        # A particle after a common noun is weak evidence. 王 and 月 can also recur as separate speaker labels.
+        return len(_get_attestation_tokens(text)[2].get(key, ())) > 1
+    if "-" in label:
+        text = _get_text_with_normalized_dashes(text)
+    return re.search(r"(?:^|[\Wはがをにへでのもと])" + re.escape(label) + r"(?=$|[\Wはがをにへでのもと])", text, re.I) is not None
 
 
 def _is_part_of(label, other):
-    """A single kanji needs a word boundary or a title. 蓮 is in 蓮さん but need not be the person named 蓮見."""
+    """A single kanji needs a boundary, a title or a recognizable family and given name."""
     from pass_quality import _has_cased_letter
     if not _has_cased_letter(label):
-        key = get_speaker_identity_key(label)
-        full = get_speaker_identity_key(other)
-        if not _has_single_kanji_stem(key):
-            return key in full
-        if key == full.removesuffix(_get_ja_honorific_ending(full)):
+        stem = _get_untitled_name(label)
+        if not _is_kanji(stem):
+            return get_speaker_identity_key(label) in get_speaker_identity_key(other)
+        if _is_kanji_name_part(stem, _get_untitled_name(other)):
             return True
-    words = set(_get_name_words(label))
-    return any(words <= set(full) for full in _iter_name_forms(other))
+        if any(stem == _get_untitled_name(part) for part in other.split()):
+            return True
+    words = _get_name_words(label)
+    full_words = _get_name_words(other)
+    if " ".join(words).replace("-", " ") == " ".join(full_words).replace("-", " "):
+        return True
+    # A short form can use the start of the first word, never the shared tail of a compound.
+    if (len(words) == 1 and len(words[0]) > 1 and words[0] not in _NAME_START_WORDS
+            and full_words and full_words[0].startswith(words[0] + "-")):
+        return True
+    return any(set(words) <= set(form) for form in _iter_name_forms(other))
 
 
 def _is_form_of(label, other):
@@ -608,8 +677,8 @@ def _is_form_of(label, other):
 def _is_first_name_of(label, other):
     """True if ``label`` is the first name in the full name ``other``: ANNA in ANNA KELLER, 太郎 in 田中太郎, ノラ in ノラ・ベルク."""
     from pass_quality import _has_cased_letter
-    if not _has_cased_letter(label) and not _FOREIGN_NAME_RE.search(other):
-        return _is_part_of(label, other) and get_speaker_identity_key(other).endswith(get_speaker_identity_key(label))
+    if not _has_cased_letter(label) and (not _FOREIGN_NAME_RE.search(other) or _get_romanized_honorific(other)):
+        return _is_part_of(label, other) and _get_untitled_name(other).endswith(_get_untitled_name(label))
     words = _get_name_words(label)
     return any(full[:len(words)] == words for full in _iter_name_forms(other))
 
@@ -690,7 +759,9 @@ def _get_label_style(label, text, *, for_link=False):
         spans = [(start, end) for start, end in spans if not _get_romanized_honorific(text[max(0, start - 2):end])]
     if not spans:
         return None
-    if not for_link and _get_romanized_honorific(label) and any(_get_romanized_honorific(text[start:end]) for start, end in spans):
+    title = _get_romanized_honorific(label)
+    if (not for_link and title and get_speaker_identity_key(label[:title.start()]) not in _ROMANIZED_ADDRESS
+            and any(_get_romanized_honorific(text[start:end]) for start, end in spans)):
         return "name"
     small = [(start, end) for start, end in spans if text[start].islower()]
     capitals = sum(_is_single_word_attested_by_mid_sentence_capital(text, [span]) for span in spans)
