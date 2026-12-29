@@ -22,6 +22,35 @@ class MasteringJsTests(unittest.TestCase):
         result=subprocess.run(['node','-e',DOM_FIXTURE+SETUP+code+'\nfinished=true;})().catch(e=>{console.error(e);process.exitCode=1;});',str(STATIC/'js/app-mastering.js'),str((build_frontend_js_dir() / 'app-core.js'))],capture_output=True,text=True,timeout=15)
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
 
+    def test_narrator_option_is_independent_of_whole_book_mastering(self):
+        html = (STATIC / 'index.html').read_text(encoding='utf-8')
+        self.assertNotIn('checked', html.split('id="levelNarrator"', 1)[1].split('>', 1)[0])
+        self.run_js(r'''
+const control = new Element('input', {id:'levelNarrator'});
+body.appendChild(control);
+assert.equal(JSON.stringify(context.getExportProcessingOptions()), '{}');
+control.checked = true;
+assert.equal(JSON.stringify(context.getExportProcessingOptions()), '{"level_narrator":true}');
+const core=fs.readFileSync(process.argv[2],'utf8');
+const start=core.indexOf('window.exportM4B =');
+vm.runInContext(core.slice(start,core.indexOf('\n        };',start)+12), context);
+await context.exportM4B();
+assert.strictEqual(posts[0].data.level_narrator, true);
+assert(!('mastering' in posts[0].data));
+document.getElementById('export-mastering-enabled').checked = true;
+await context.exportM4B();
+assert.strictEqual(posts[1].data.level_narrator, true);
+assert.strictEqual(posts[1].data.mastering.loudness, -18);
+control.checked = false;
+assert(!('level_narrator' in context.getExportProcessingOptions()));
+context.URLSearchParams = URLSearchParams;
+const preview=core.indexOf('async function getChapterExportPreview(');
+vm.runInContext(core.slice(preview,core.indexOf('let chapterPreviewRequest',preview)), context);
+context.API.get=async url=>new URL(url,'https://example.test').searchParams;
+assert.strictEqual((await context.getChapterExportPreview({chapters:null,level_narrator:true})).get('level_narrator'),'true');
+assert(!(await context.getChapterExportPreview({chapters:null})).has('level_narrator'));
+''')
+
     def test_off_bounds_and_export_start_invalidate_old_and_pending_measurements(self):
         self.run_js(r'''
 assert.equal(context.getExportMasteringOptions(),null);document.getElementById('export-mastering-enabled').checked=true;document.getElementById('export-mastering-peak').value='Infinity';assert.throws(()=>context.getExportMasteringOptions());document.getElementById('export-mastering-peak').value='-2';

@@ -11,7 +11,7 @@ from typing import NamedTuple, Optional
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from audio_mastering import MasteringOptions
 from export_quality import ExportQualityOptions
 from export_quality_session import ExportQualityAttempt
@@ -205,6 +205,7 @@ def _ensure_editor_chunks():
 
 
 class MergeRequest(BaseModel):
+    level_narrator: StrictBool = False
     export_quality: Optional[ExportQualityOptions] = None
     mastering: Optional[MasteringOptions] = None
     integrity_confirmation: Optional[str] = Field(None, min_length=64, max_length=64,
@@ -238,13 +239,14 @@ def record_export_quality_error(attempt, error):
 def ensure_export_mastering_context(request, state):
     """Initialize measurements only after this worker owns its task slot."""
     state['mastering_reports'] = []
+    options = {'level_narrator': True} if request is not None and request.level_narrator else {}
     if request is None or request.mastering is None:
-        return {}
+        return options
     with ensure_book_state(DATA_DIR):
         token = get_snapshot_digest(get_editor_book_identity(DATA_DIR))
     def publish(report):
         state['mastering_reports'].append({**report, 'book_token': token})
-    return {'mastering': request.mastering.model_dump(), 'mastering_callback': publish}
+    return {**options, 'mastering': request.mastering.model_dump(), 'mastering_callback': publish}
 
 
 def _cancel_cpu_export(task_name, missing_message, *, expected_claim_id=None,

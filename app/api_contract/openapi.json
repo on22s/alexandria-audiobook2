@@ -1897,6 +1897,11 @@
             "title": "Format",
             "type": "string"
           },
+          "level_narrator": {
+            "default": false,
+            "title": "Level Narrator",
+            "type": "boolean"
+          },
           "mastering": {
             "anyOf": [
               {
@@ -4281,6 +4286,11 @@
               }
             ]
           },
+          "level_narrator": {
+            "default": false,
+            "title": "Level Narrator",
+            "type": "boolean"
+          },
           "mastering": {
             "anyOf": [
               {
@@ -4416,6 +4426,11 @@
               }
             ],
             "title": "Integrity Confirmation"
+          },
+          "level_narrator": {
+            "default": false,
+            "title": "Level Narrator",
+            "type": "boolean"
           },
           "mastering": {
             "anyOf": [
@@ -11987,6 +12002,16 @@
             "schema": {
               "default": false,
               "title": "Require Ready",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "level_narrator",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Level Narrator",
               "type": "boolean"
             }
           },
