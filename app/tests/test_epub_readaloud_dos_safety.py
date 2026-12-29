@@ -709,6 +709,20 @@ class EntityExpansionAndShiftedEncodingTests(unittest.TestCase):
                 with self.subTest(boundary=boundary, split=split), self.assertRaises(er.UnsafeXmlEntityError):
                     er._svg_has_text(io.BytesIO(svg))
 
+    def test_svg_growth_uses_bytes_read_across_the_whole_page(self):
+        # Each reference adds 100 bytes. The complete page is exactly half
+        # that growth, and the first read has fewer references per byte.
+        head = b'<!DOCTYPE svg [<!ENTITY x "' + b"A" * 103 + b'">]><svg><!--'
+        body = b'-->' + b'<path id="p" d="M0 0 L20 20 Z" style="&x;"/>' * 2000 + b'</svg>'
+        padding = b"p" * (100_000 - len(head) - len(body))
+        page = head + padding + body
+        self.assertEqual(len(page), 100_000)
+        self.assertFalse(er._svg_has_text(io.BytesIO(page)))
+        stream = io.BytesIO(head + padding[1:] + body)
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er._svg_has_text(stream)
+        self.assertEqual(stream.tell(), 99_999)
+
     def test_svg_references_are_counted_when_expat_would_delay_the_declaration(self):
         # Expat 2.6 waits for more input after a long comment, so without the fix the
         # entity handler runs after the read that holds the references.
@@ -732,8 +746,11 @@ class EntityExpansionAndShiftedEncodingTests(unittest.TestCase):
         }
         for case, (dtd, fill) in cases.items():
             svg = f"<!DOCTYPE svg [{dtd}]><svg>{lead}{fill}</svg>".encode()
-            with self.subTest(case=case), self.assertRaises(er.UnsafeXmlEntityError):
-                er._svg_has_text(io.BytesIO(svg))
+            with self.subTest(case=case):
+                stream = io.BytesIO(svg)
+                with self.assertRaises(er.UnsafeXmlEntityError):
+                    er._svg_has_text(stream)
+                self.assertGreater(stream.tell(), er.EPUB_XML_DECL_MAX_BYTES + 3)
         late = {
             "nested": '<!ENTITY a "x"><!ENTITY b "&a;&a;">',
             "external": '<!ENTITY a SYSTEM "file:///nowhere">',
@@ -1647,6 +1664,39 @@ class ParserOutputLimitTests(unittest.TestCase):
             audio_filename="audiobook.mp3",
             script_entries=_script_entries(),
         )[0]
+
+    def test_large_svg_spine_page_with_repeated_styles_exports_unchanged(self):
+        style = "fill-rule:evenodd;clip-rule:evenodd;fill:#FFFFFF;stroke:#000000;"
+        styles = "".join(f'<!ENTITY st{i} "{style}">' for i in range(4))
+        paths = "".join(
+            f'<path style="&st{i % 4};" d="M1{i},2c3.2,1.1,4.5,6.6,1.2,9.9z"/>'
+            for i in range(1500))
+        svg = (
+            f'<?xml version="1.0" encoding="utf-8"?><!DOCTYPE svg [{styles}]>'
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">{paths}</svg>'
+        ).encode()
+        self.assertGreater(len(svg), 85 * 1024)
+        self.assertGreater((len(style) - len("&st0;")) * 1500, 64 * 1024)
+        self.assertFalse(er._svg_has_text(io.BytesIO(svg)))
+        epub = _make_epub(
+            extra_manifest='<item id="s" href="s.svg" media-type="image/svg+xml"/>',
+            extra_spine='<itemref idref="s"/>',
+            extra_entries=[("OEBPS/s.svg", svg, zipfile.ZIP_DEFLATED, 0)])
+        built = self._build(epub)
+        er.validate_epub_readaloud(built)
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            self.assertEqual(svg, archive.read("OEBPS/s.svg"))
+        self.assertTrue(er._svg_has_text(io.BytesIO(svg.replace(b"</svg>", b"<text>Label</text></svg>"))))
+
+    def test_mislabelled_utf8_chapter_preserves_non_ascii_text_and_literal_reference(self):
+        raw = (
+            '<?xml version="1.0" encoding="utf-16"?>'
+            '<!DOCTYPE html [<!ENTITY x "expanded">]>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Café &x;</p></body></html>'
+        ).encode()
+        _, segments, full = er.get_xhtml_segments(_make_epub(chapter_bytes=raw), "OEBPS/ch1.xhtml")
+        self.assertEqual(["Café &x;"], [s["text"] for s in segments])
+        self.assertEqual("Café &x;", full)
 
     def test_unclosed_tokens_take_linear_time(self):
         cases = {

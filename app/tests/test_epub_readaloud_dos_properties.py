@@ -31,6 +31,34 @@ _ENTITY_VALUE = st.from_regex(r"[A-Za-z0-9 ]{1,32}", fullmatch=True)
 
 class EpubReadaloudSecurityProperties(unittest.TestCase):
     @given(
+        letter=st.sampled_from(["A", "П", "é", "界", "🎶"]),
+        name=st.sampled_from(["a", "й", "例"]),
+        count=st.integers(min_value=160, max_value=220),
+    )
+    @example(letter="П", name="a", count=166)
+    @example(letter="A", name="a", count=166)
+    def test_xhtml_entity_growth_counts_each_utf8_byte_once(self, letter, name, count):
+        """A long chapter may grow by twice its byte size, regardless of script."""
+        ref = f"&{name};"
+        value_size = len(ref.encode()) + 500
+        copies, tail = divmod(value_size, len(letter.encode()))
+        value = letter * copies + "a" * tail
+        head = (
+            f'<!DOCTYPE html [<!ENTITY {name} "{value}">]>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><body><!--'
+        ).encode()
+        body = ("--><p>" + " ".join([ref] * count) + "</p></body></html>").encode()
+        # Put the padding first so Expat sees the source before the growth.
+        size = 500 * count // 2
+        padding = b"x" * (size - len(head) - len(body))
+        page = head + padding + body
+        self.assertEqual(size, len(page))
+        _, _, full = er.get_xhtml_segments(_make_epub(chapter_bytes=page), "OEBPS/ch1.xhtml")
+        self.assertEqual([ref] * count, full.split())
+        with self.assertRaises(er.UnsafeXmlEntityError):
+            er.get_xhtml_segments(_make_epub(chapter_bytes=head + padding[1:] + body), "OEBPS/ch1.xhtml")
+
+    @given(
         name=_ENTITY_NAME,
         value=_ENTITY_VALUE,
         media_type=st.sampled_from(["application/xhtml+xml", "text/html"]),

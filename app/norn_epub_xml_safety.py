@@ -58,6 +58,7 @@ _MAX_XML_ATTRIBUTE_DECLARATIONS = 4096
 _MAX_XML_ENTITY_TOTAL_VALUE_BYTES = 4096
 _MAX_XML_ENTITY_EXPANSION_BYTES = 64 * 1024
 _MAX_XML_ENTITY_AMPLIFICATION_FACTOR = 4
+_XML_GROWTH_PER_BYTE = 2
 _PREDEFINED_XML_ENTITIES = frozenset({'amp', 'lt', 'gt', 'quot', 'apos'})
 _ASCII_PRESERVING_CODECS = frozenset({'utf-8', 'utf-8-sig', 'ascii', 'iso8859-1', 'cp1252'})
 _UTF16_32_CODECS = frozenset({
@@ -206,10 +207,16 @@ def _get_attribute_limit(source_bytes):
     return max(16 * 1024, source_bytes // 5)
 
 
+def _get_xml_growth_limit(source_bytes):
+    """Allow twice the source size, with the existing allowance for small documents."""
+    return max(_XML_GROWTH_PER_BYTE * source_bytes, min(
+        _MAX_XML_ENTITY_EXPANSION_BYTES, max(4096, source_bytes * _MAX_XML_ENTITY_AMPLIFICATION_FACTOR)))
+
+
 def _validate_xml_entities(markup, resource=None, *, _byte_view=False):
-    """Reject billion-laughs, nested, external, or quadratic entity bombs."""
+    """Reject unsafe expansion. Return False if malformed syntax stopped the scan."""
     if '<!ENTITY' not in markup and '<!ATTLIST' not in markup:
-        return
+        return True
     data = encode_epub_markup_as_utf8(markup.lstrip('\ufeff'), preserve_declaration_limit=True)
     label = f": {resource}" if resource else ""
     attlist_entity_refs = set()
@@ -219,9 +226,7 @@ def _validate_xml_entities(markup, resource=None, *, _byte_view=False):
     state = {"decls": 0, "value_bytes": 0, "str_entities": {}}
     attlist_defaults, seen_defaults = {}, set()
     attlist_decls = emitted = attributes = 0
-    # Growth over the source: at most 4x and 64 KiB for a short document, 2x for a long one.
-    limit = len(data) + max(2 * len(data), min(
-        _MAX_XML_ENTITY_EXPANSION_BYTES, max(4096, len(data) * _MAX_XML_ENTITY_AMPLIFICATION_FACTOR)))
+    limit = len(data) + _get_xml_growth_limit(len(data))
 
     def start_doctype(_name, _system_id, _public_id, has_internal_subset):
         if has_internal_subset:
@@ -314,13 +319,14 @@ def _validate_xml_entities(markup, resource=None, *, _byte_view=False):
     try:
         parser.Parse(data, True)
     except _DoctypeChecked:
-        return
+        return True
     except expat.ExpatError as error:
         if error.code == _EXPAT_AMPLIFICATION_ERROR or 'amplification' in str(error).lower():
             raise UnsafeXmlEntityError(
                 f"XML entity expansion exceeds the safety limit{label}.") from error
         # Malformed XML syntax keeps the caller's normal ParseError path.
-        return
+        return False
+    return True
 
 
 def _validate_raw_xml_entities(raw, resource=None):
@@ -331,7 +337,8 @@ def _validate_raw_xml_entities(raw, resource=None):
     is malformed only for this check would hide the whole DTD from it. So check a
     view in which each non-ASCII byte is a different name letter: of the source,
     and of the decoded text for UTF-16 and codecs that shift ASCII. A name that
-    any of those readers accepts is well formed in a view.
+    any of those readers accepts is well formed in a view. Use the name
+    letters only when the original UTF-8 scan cannot finish.
     """
     if not raw:
         return
@@ -368,6 +375,17 @@ def _validate_raw_xml_entities(raw, resource=None):
         bom_end += len(codecs.BOM_UTF8)
     raw_view = raw[bom_end:] if bom_end else raw
     for data in dict.fromkeys((decoded, raw_view)):
+        # The byte view turns each high byte into a two-byte letter. Keep the
+        # actual byte widths for the reference scan, callbacks and Expat's own
+        # amplification check whenever it can read the document as UTF-8.
+        if not data.isascii():
+            try:
+                text = data.decode('utf-8')
+            except UnicodeDecodeError:
+                pass
+            else:
+                if _validate_xml_entities(text, resource):
+                    continue
         _validate_xml_entities(
             codecs.charmap_decode(data, 'strict', _XML_BYTE_VIEW)[0],
             resource,
