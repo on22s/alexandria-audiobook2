@@ -13256,6 +13256,24 @@
     , "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_save_reports_journal_damage_and_preserves_both_files"
     , "tests.test_issue_3278_voice_storage_book_faults.VoiceStorageBookFaultTests.test_script_and_scope_routes_keep_migration_actionable"
   ]
+  , "test_issue_3403_saved_bracket_choice": [
+    "tests.test_issue_3403_saved_bracket_choice.BatchChildTests.test_a_child_that_fails_after_saving_leaves_its_own_choice"
+    , "tests.test_issue_3403_saved_bracket_choice.BatchChildTests.test_a_finished_child_keeps_the_other_metadata_and_needs_no_second_write"
+    , "tests.test_issue_3403_saved_bracket_choice.BatchChildTests.test_metadata_the_child_cannot_read_is_kept_and_reported"
+    , "tests.test_issue_3403_saved_bracket_choice.BatchOutputOrderTests.test_a_changed_source_saves_neither_the_script_nor_the_choice"
+    , "tests.test_issue_3403_saved_bracket_choice.BatchOutputOrderTests.test_a_failed_choice_write_still_saves_the_script"
+    , "tests.test_issue_3403_saved_bracket_choice.BatchOutputOrderTests.test_the_choice_is_saved_before_the_script_and_the_source_is_checked_last"
+    , "tests.test_issue_3403_saved_bracket_choice.BatchOutputOrderTests.test_the_choice_is_written_under_the_metadata_lock_without_a_copy_fallback"
+    , "tests.test_issue_3403_saved_bracket_choice.ChoiceFollowsTheScriptProperty.test_save_as_stores_the_choice_of_the_run_that_wrote_the_script"
+    , "tests.test_issue_3403_saved_bracket_choice.CommandLinePublicationTests.test_an_app_run_without_stored_options_drops_the_old_record"
+    , "tests.test_issue_3403_saved_bracket_choice.CommandLinePublicationTests.test_the_record_follows_the_script"
+    , "tests.test_issue_3403_saved_bracket_choice.SaveAsTests.test_a_later_run_that_never_published_does_not_change_the_saved_choice"
+    , "tests.test_issue_3403_saved_bracket_choice.SaveAsTests.test_a_loaded_book_keeps_its_choice_when_saved_under_another_name"
+    , "tests.test_issue_3403_saved_bracket_choice.SaveAsTests.test_a_retry_after_setup_changed_saves_the_first_choice"
+    , "tests.test_issue_3403_saved_bracket_choice.SaveAsTests.test_a_run_without_an_app_identity_records_its_own_choice"
+    , "tests.test_issue_3403_saved_bracket_choice.SaveAsTests.test_a_script_without_a_record_keeps_the_setup_choice_and_a_damaged_one_refuses"
+    , "tests.test_issue_3403_saved_bracket_choice.SaveAsTests.test_save_as_stores_the_choice_the_run_started_with"
+  ]
   , "test_issue_3412_voice_422_schema": [
     "tests.test_issue_3412_voice_422_schema.VoiceErrorContractTests.test_missing_script_and_bad_request_keep_distinct_422_bodies"
     , "tests.test_issue_3412_voice_422_schema.VoiceErrorContractTests.test_only_routes_with_voice_refusals_publish_both_detail_shapes"
