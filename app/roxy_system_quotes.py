@@ -409,6 +409,7 @@ def _get_unclosed_reading(chunks, index, analysis, carried, closer_at):
     `closer_at` the (chunk, offset) of the mark that closes the open speech.
 
     It reads one paragraph at a time, so a chunk with many lost closers is not read again to its end for each of them.
+    A reading holds the text around it, so only one is kept.
     """
     chunk, context = chunks[index], analysis["chunk_quote_context"]
 
@@ -428,7 +429,7 @@ def _get_unclosed_reading(chunks, index, analysis, carried, closer_at):
     agrees = carried == (analysis["initial_depth"], analysis.get("initial_outer_opener"))
     if agrees and not analysis.get("unverified_carried_ranges"):
         return None, get_open_speech(analysis), closer_at
-    parts = [(0, carried)]  # where each part of the split starts, and the speech that runs into it
+    regions, first, before = [], 0, carried  # `first` starts a part of the split, and the speech `before` runs into it
     for start, stop in iter_source_paragraph_ranges(chunk):
         reading = read(start, stop, *carried)
         if reading.get("unverified_carried_ranges") and carried[1] in _PAIR_OPENERS and closer_at < (index, start):
@@ -436,8 +437,10 @@ def _get_unclosed_reading(chunks, index, analysis, carried, closer_at):
             opened = (chunk[:start].strip() or context["previous_tail"]).rstrip(" \n_*")
             closer = find_speech_closer(following, carried[1], is_lead_in=opened.endswith((",", ":", "—", "–")))
             if closer is None:
-                carried, agrees = (0, None), False
-                parts.append((start, carried))
+                if first < start:
+                    regions += get_regions(read(first, start, *before), first, start)
+                first, before = start, (0, None)
+                carried, agrees = before, False
                 reading = read(start, stop, *carried)
             else:
                 closer_at = index + closer[0], closer[1] + (0 if closer[0] else start)
@@ -446,9 +449,8 @@ def _get_unclosed_reading(chunks, index, analysis, carried, closer_at):
             closer_at = -1, 0  # that speech is over
     if agrees:
         return None, get_open_speech(analysis), closer_at
-    split = [(read(start, stop, *before), start, stop)
-             for (start, before), (stop, _) in itertools.pairwise([*parts, (len(chunk), None)]) if start < stop]
-    return [region for part in split for region in get_regions(*part)], get_open_speech(split[-1][0]), closer_at
+    reading = read(first, len(chunk), *before)
+    return regions + get_regions(reading, first, len(chunk)), get_open_speech(reading), closer_at
 
 
 def _has_straight_closer_ahead(chunks, start, opener):
@@ -601,7 +603,8 @@ def get_lexical_question(chunk, analysis):
     to the model before too, and it keeps the prompt and the gate that it had.
 
     A chunk with dash dialogue asks nothing. Auto's gate refuses the right reply for a quoted term there, so the question
-    could only stop the book.
+    could only stop the book. Beside a closer that nothing opened, that gate refuses the same reply. The marks pair without
+    such a closer, so `reading` is then of the text without it, which it holds as `paired_text`.
     """
     if UNCLOSED_REGIONS_KEY not in analysis or not analysis["regions"] or has_strong_dash_line(chunk):
         return None
@@ -615,6 +618,8 @@ def get_lexical_question(chunk, analysis):
         if not doubt or (roles and not rest.get("source_label_hints") and not rest.get("dash_title_hint")
                          and all(role == "SPOKEN" or paired[first] in _SINGLE_QUOTE_OPEN_CLOSE for first, _, role in roles)):
             return None
+        if paired != chunk:
+            reading, spans, reason = {**rest, "paired_text": paired}, roles, doubt
     if not reason or _is_narrated_by_lexical_rules(chunk, analysis, reading, spans):
         return None
     return reading, spans, reason

@@ -1063,7 +1063,7 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
                              resolution_sink=None, failure_sink=None,
                              attempt_sink=None, quote_analysis=None,
                              quote_decision=None, attempt_observer=None,
-                             piece_start=0, blocker_sink=None):
+                             piece_start=0, blocker_sink=None, lexical_reading=None):
     """Pass 1 with the full safety net: full-chunk attempt, then a
     natural-boundary split whose halves each recurse, and exhaustion-only
     trigram-only near-miss acceptance. Mirrors process_chunk_adaptively but for
@@ -1071,15 +1071,22 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
     resolution_sink is given, appends exactly one resolution string describing
     how the chunk was handled (clean / adaptive_split / recombination_near_miss /
     near_miss / fail). Only the top-level call should pass a sink; recursive
-    part-calls do not, so inner resolutions don't pollute the record."""
+    part-calls do not, so inner resolutions don't pollute the record.
+    A half of a chunk that a lexical run asks about as Auto does also gets its
+    `lexical_reading`, the (params, analysis) of that run. What they settle in
+    a chunk, they settle in a half (#3244)."""
     quote_analysis = get_segment_analysis(chunk, params, quote_analysis)
     if params.segmentation != "llm":
-        regions, resolution = (quote_decision if quote_decision is not None else
-            quote_regions_decision(
+        def decide(params, quote_analysis):
+            return quote_regions_decision(
                 params.segmentation, chunk,
                 quote_analysis,
                 params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
-                auto_quote_roles=params.auto_quote_roles, model_system=is_model_system_allowed(params)))
+                auto_quote_roles=params.auto_quote_roles, model_system=is_model_system_allowed(params))
+
+        regions, resolution = quote_decision if quote_decision is not None else decide(params, quote_analysis)
+        if regions is None and lexical_reading:
+            regions, resolution = decide(*lexical_reading)
         if regions is not None:
             _record_resolution(resolution_sink, resolution)
             return regions
@@ -1138,19 +1145,25 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
     starts = (len(chunk) - len(chunk.lstrip()), len(chunk.rstrip()) - len(parts[1]))
     marks = quote_analysis.get("marks")
     parts_marks = marks and [marks.get_part(start, start + len(part)) for part, start in zip(parts, starts, strict=True)]
-    analyses = iter_chunk_quote_analyses(
-        parts, auto_quote_roles=get_segment_auto_quote_policy(params), style="", marks=parts_marks,
-        bracket_roles=getattr(params, "bracket_roles", None),
-        initial_depth=quote_analysis.get("initial_depth", 0),
-        initial_outer_opener=quote_analysis.get("initial_outer_opener"),
-        allow_open_end=bool(quote_analysis.get("final_depth")),
-        unverified_parent=is_marks_split_unvouched(quote_analysis),
-        previous_tail=quote_analysis.get("previous_quote_tail", ""),
-        after_pause=is_turn_after_pause(quote_analysis))
-    for part, part_analysis, start in zip(parts, analyses, starts, strict=True):
+    def read_parts(params, quote_analysis):
+        return iter_chunk_quote_analyses(
+            parts, auto_quote_roles=get_segment_auto_quote_policy(params), style="", marks=parts_marks,
+            bracket_roles=getattr(params, "bracket_roles", None),
+            initial_depth=quote_analysis.get("initial_depth", 0),
+            initial_outer_opener=quote_analysis.get("initial_outer_opener"),
+            allow_open_end=bool(quote_analysis.get("final_depth")),
+            unverified_parent=is_marks_split_unvouched(quote_analysis),
+            previous_tail=quote_analysis.get("previous_quote_tail", ""),
+            after_pause=is_turn_after_pause(quote_analysis))
+
+    lexical, lexical_analysis = lexical_reading or (run_params, run_analysis)
+    lexical_parts = ([(lexical, reading) for reading in read_parts(lexical, lexical_analysis)]
+                     if lexical is not params else [None] * len(parts))
+    for part, part_analysis, lexical_part, start in zip(
+            parts, read_parts(params, quote_analysis), lexical_parts, starts, strict=True):
         part_entries = segment_chunk_adaptively(
             client, model_name, part, params, attempt_sink=attempt_sink,
-            piece_start=piece_start + start, blocker_sink=blockers,
+            piece_start=piece_start + start, blocker_sink=blockers, lexical_reading=lexical_part,
             quote_analysis=part_analysis, attempt_observer=attempt_observer)
         if part_entries:
             pieces.append((start, part_analysis, part_entries))

@@ -28,6 +28,7 @@ from roxy_quote_vocabulary import (
     _SELF_PAIRED,
     _SENTENCE_END,
     _SIBLING_TAG_VERB_RE,
+    _SINGLE_QUOTE_MARKS,
 )
 from roxy_quote_marks import (
     _contains_paired_quote,
@@ -252,7 +253,8 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None,
 
 
 # A closer that was printed as an opener (`“Go on,“ he said.`). A quotation behind the space makes it an opener (`—“ ‘No.’`).
-_OPENER_AS_CLOSER = lazy_compile(r"(?<=[^\s(\[{])[“»](?:\s*\Z|\s+[^\s“\"‘’']|[,;:!?)\]}—–-]|\.(?!\.))")
+_OPENER_AS_CLOSER = lazy_compile(r"(?<=[^\s(\[{])[“»](?:\s*\Z|\s+[^\s" + re.escape("".join(sorted(
+    _PAIR_OPENERS | _SINGLE_QUOTE_MARKS))) + r"]|[,;:!?)\]}—–-]|\.(?!\.))")
 
 
 def find_speech_closer(texts, opener, *, is_lead_in=False):

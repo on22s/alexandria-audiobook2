@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import re
+import tracemalloc
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace
@@ -180,6 +181,8 @@ class UnclosedQuoteTests(unittest.TestCase):
             "a speech lost in the chunk that closes another": (
                 ["“I am well.\n\nRain fell.", "It stopped,” Tom said. “Wait, Bob said.\n\nNobody came."],
                 [(S, "It stopped,"), (N, "Tom said."), (S, "Wait, Bob said."), (N, "Nobody came.")]),
+            "a speech in other marks behind two lost ones": (
+                ["「Go", 'Rain fell.\n\n"Go on\n\n「Go', "on.」 Rain."], [(S, "on."), (N, "Rain.")]),
             "a letter behind a lost speech": (
                 ["“Wait, Bob said.\n\nRain fell. “Dear Ann,\n\nAll is well.", "The hens are fat.", "Yours, Tom.”"],
                 [(S, "Yours, Tom.")]),
@@ -365,6 +368,8 @@ class SpeechCloserTests(unittest.TestCase):
         # A quotation or a reply follows, so the mark opens one.
         for text in ("She said—“ ‘No.’ Rain fell.", "She said, “...no and left.", "She said:“...no and left.", "(“ Go) he said."):
             self.check(None, [text])
+        for opener, closer in (*STYLES, ("»", "«"), ("„", "“"), ("「", "」"), ("『", "』")):
+            self.check(None, [f"He said—“ {opener}No{closer}\n\nWait still.”"])
         self.check(None, ["»—Then it rained."], '"')  # a paragraph that a mark starts goes on with a speech
 
     def test_many_unclosed_openers_in_one_chunk_stay_linear(self):
@@ -386,6 +391,32 @@ class SpeechCloserTests(unittest.TestCase):
         rows = get_rows(["“First speech", "ends here.” He paused. “Second speech\n\nRain fell."], "quotes")
         self.assertEqual((N, "Rain fell."), rows[1][-1])
         self.assertEqual("unclosed_quote", get_decisions(["“Wait, she called.\n\nRain fell."], "quotes")[0][2])
+
+    def test_many_unclosed_openers_in_one_chunk_take_little_memory(self):
+        # Each reading holds the text around its part, so all of them together grew with the square of the chunk.
+        chunk = "\n\n".join(f"“Wait {i}, she called.\n\nNarration {i}." for i in range(400))
+        get_analyses([chunk], "quotes")  # fills the caches
+        was_tracing = tracemalloc.is_tracing()
+        tracemalloc.start()
+        try:
+            before = tracemalloc.get_traced_memory()[0]
+            tracemalloc.reset_peak()
+            get_analyses([chunk], "quotes")
+            peak = tracemalloc.get_traced_memory()[1] - before
+        finally:
+            if not was_tracing:
+                tracemalloc.stop()
+        self.assertLess(peak, 150 * len(chunk))  # about 43 times the chunk now, and 880 times with every reading kept
+
+    def test_an_empty_chunk_behind_a_lost_closer_is_narration(self):
+        speech, narration = [(S, "Open"), (N, "Rain fell.")], [(N, "Next.")]
+        for chunks, want in (
+                (["“Open\n\nRain fell.", ""], [speech, [(N, "")]]),
+                (["“Open\n\nRain fell.", "", "", "Next."], [speech, [(N, "")], [(N, "")], narration]),
+                (["“Open\n\nRain fell.", "\n\n  ", "Next."], [speech, [(N, "")], narration]),
+                (["", "“Open\n\nRain fell."], [[(N, "")], speech])):
+            with self.subTest(chunks=chunks):
+                self.assertEqual(want, get_rows(chunks, "quotes"))
 
     def test_the_rows_of_a_part_say_whether_its_speech_is_still_open(self):
         # `“she left”` alone would close the German speech. In its whole part it is a quoted term.
@@ -610,6 +641,62 @@ class QuotedTermTests(unittest.TestCase):
         self.assertEqual((make_rows(*((N, half) for half in halves)), ["adaptive_split"]), seen[0][:2])
         self.assertEqual(seen[0], seen[1])
 
+    ROAD = ("The road ran on past the mill and the low stone wall. " * 17).strip()
+
+    def split_chunk(self, paragraphs, replies, mode="lexical"):
+        """-> (rows, labels, asked): what a run does when the model fails on every text that has no entry in `replies`."""
+        asked, labels = [], []
+
+        def reply(**request):
+            prompt = request["messages"][-1]["content"]
+            text = max((text for text in texts if text in prompt), key=len, default=None)
+            asked.append(text)
+            answers = replies.get(text) or ["no answer"]
+            return get_client(answers.pop(0) if len(answers) > 1 else answers[0]).chat.completions.create()
+
+        texts = ["\n\n".join(paragraphs[a:b]) for a in range(len(paragraphs)) for b in range(a + 1, len(paragraphs) + 1)]
+        client, chunk = Mock(), "\n\n".join(paragraphs)
+        client.chat.completions.create.side_effect = reply
+        with contextlib.redirect_stdout(io.StringIO()):
+            rows = tp.segment_chunk_adaptively(client, "stub", chunk, get_params(mode), resolution_sink=labels)
+        if rows:
+            self.assertTrue(is_resumed([chunk], mode, [(row["type"], row["text"]) for row in rows], labels))
+        return [(row["type"], row["text"]) for row in rows], labels, set(asked)
+
+    def test_the_marks_settle_a_half_as_they_settle_a_chunk(self):
+        # Lexical knows `known as`. Auto asks the model about it.
+        term, quiet = f'Each page repeated "DRAFT" in red. {self.ROAD}', f'{self.ROAD} The place was known as "Quiet" to all.'
+        settled = [(N, f"{self.ROAD} The place was known as"), (N, "Quiet"), (N, "to all.")]
+        self.assertEqual([settled], get_rows([quiet], "lexical"))
+        narrated = {term: [make_rows((N, term))]}
+        self.assertEqual(([(N, term), *settled], ["adaptive_split"], {f"{term}\n\n{quiet}", term}),
+                         self.split_chunk([term, quiet], narrated))
+        self.assertEqual(([], ["fail"]), self.split_chunk([term, quiet], narrated, "auto")[:2])
+        # The same holds for a half of a half.
+        first, second = f"She was no “hero” to them. {self.ROAD}", f"They marked it “sugar” in blue. {self.ROAD}"
+        rows, labels, asked = self.split_chunk([first, second, term, quiet], {
+            f"{first}\n\n{second}": [make_rows((N, first), (N, second))], **narrated})
+        self.assertEqual(([(N, first), (N, second), (N, term), *settled], ["adaptive_split"]), (rows, labels))
+        self.assertIn(f"{term}\n\n{quiet}", asked)
+        self.assertNotIn(quiet, asked)
+
+    def test_a_half_never_gets_rows_that_its_chunk_refuses(self):
+        # The joined halves must pass the gate of Auto. Lexical has no question about single quotes, so its own gate takes
+        # them as narration too, and a half that passes only that gate would stop the run.
+        first = f"Then came “Mercy” from the crowd. {self.ROAD} “Stay!”"
+        settled = [(N, "Then came"), (S, "Mercy"), (N, f"from the crowd. {self.ROAD}"), (S, "Stay!")]
+        half = f"The captain says, ‘{self.ROAD}’"
+        want = [(N, "The captain says,"), (S, self.ROAD)]
+        rows, labels, asked = self.split_chunk([first, half], {
+            first: [make_rows(*settled)], half: [make_rows((N, half)), make_rows(*want)]})
+        self.assertEqual(([*settled, *want], ["adaptive_split"]), (rows, labels))
+        self.assertIn(half, asked)
+        # The marks settle a half with a closer that nothing opened. Auto can't pair them, so it would ask.
+        half = f"He was tired.” {self.ROAD} ‘Go now,’ she said. “No,” he said."
+        want = [(N, f"He was tired. {self.ROAD}"), (S, "Go now,"), (N, "she said."), (S, "No,"), (N, "he said.")]
+        rows, labels, asked = self.split_chunk([first, half], {first: [make_rows(*settled)]})
+        self.assertEqual(([*settled, *want], ["adaptive_split"], {f"{first}\n\n{half}", first}), (rows, labels, asked))
+
     def test_the_request_sizes_are_those_of_auto(self):
         source = "\n\n".join(["She was no “hero” to the men who knew her.", "“Wait for me, she called.\n\nThe wind picked up."])
         for pass1_format in ("ordinary", "compact"):
@@ -694,6 +781,46 @@ class QuotedTermTests(unittest.TestCase):
         for chunks in cases:
             with self.subTest(chunks=chunks):
                 self.assertIsNone(get_rows(chunks, "lexical")[-1])
+
+    def test_a_reply_beside_a_stray_closer_passes_as_it_does_without_one(self):
+        # The gate of Auto accepts one reply there, which voices the term and leaves the closer out.
+        said, params = [(S, "Go,"), (N, "she said.")], get_params("lexical")
+        for before, term, after, more in (
+                ("They marked it", "sugar", "in blue.", ""), ("She was no", "hero", "to them.", " Rain fell.”")):
+            chunk = f"{before} “{term}” {after}\n\nHe was tired.”{more} “Go,” she said."
+            for closer in ("”", ""):
+                tail = f"{after}\n\nHe was tired.”{more}".replace("”", closer)
+                for rows in ([(N, f"{before} “{term}” {tail}"), *said], [(N, before), (S, term), (N, tail), *said]):
+                    with self.subTest(term=term, closer=closer, rows=len(rows)):
+                        labels = []
+                        with contextlib.redirect_stdout(io.StringIO()):
+                            got = tp.segment_chunk_adaptively(
+                                get_client(make_rows(*rows)), "stub", chunk, params, resolution_sink=labels)
+                        self.assertEqual((rows, ["clean"]), ([(row["type"], row["text"]) for row in got], labels))
+                        self.assertTrue(is_resumed([chunk], "lexical", rows, labels))
+            asked, analysis = sylphiette_segment_step.get_question_params(chunk, params, get_analyses([chunk], "lexical")[0])
+            tail = f"{after}\n\nHe was tired.{more}".replace("”", "")
+            for wrong in ([(N, f"{before} “{term}” {tail} Go, she said.")], [(N, f"{before} “{term}”"), (S, tail), *said],
+                          [(N, f"{before} “{term}” {tail}"), (S, "Go, she said.")], [(N, f"{before} “{term}” {after}"), *said]):
+                with self.subTest(wrong=wrong):
+                    self.assertFalse(sylphiette_segment_step.validate_segment_for_params(
+                        chunk, make_rows(*wrong), asked, quote_analysis=analysis)["passed"])
+            # The findings go into the next request, so they name the wrong row of this reply.
+            wrong = make_rows((N, f"{before} “{term}” {after}\n\nHe was tired.”{more}"), (S, "Go, she said."))
+            self.assertEqual([2], [finding["entry_number"] for finding in sylphiette_segment_step.validate_segment_for_params(
+                chunk, wrong, asked, quote_analysis=analysis)["findings"]])
+
+    def test_the_question_beside_a_stray_closer_is_that_of_the_text_without_it(self):
+        def ask(*chunks):
+            return roxy_system_quotes.get_lexical_question(chunks[-1], get_analyses(chunks, "lexical")[-1])
+
+        text = "They marked it “sugar” in blue.\n\nHe was tired.” “Go,” she said."
+        reading, roles, reason = ask(text)
+        self.assertEqual(([(15, 21, None), (48, 52, S)], "auto_quote_role_undecided"), (roles, reason))
+        self.assertEqual(ask(text.replace("”", " ", 2).replace("“sugar ", "“sugar”"))[1:], (roles, reason))
+        # An opener that is only repeated is no stray mark, so the chunk still goes on with the speech.
+        reading, _, _ = ask("“I walked on.", "“And on,” he said. They marked it “sugar” in blue.")
+        self.assertEqual(1, reading["initial_depth"])
 
     def test_a_stray_closer_changes_nothing_else_that_lexical_settles(self):
         # Only the model can tell the label of a speech, or a title in dash dialogue.

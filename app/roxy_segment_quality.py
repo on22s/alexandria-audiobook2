@@ -799,6 +799,11 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                    source_cut=source_cut, auto_quote_roles=auto_quote_roles, model_system=model_system,
                    check_added_runs=check_added_runs)
     report = _validate_typed_segment_quality(source_text, entries, quote_analysis, **options)
+    if not report["passed"] and (paired := (quote_analysis or {}).get("paired_text")):
+        # A reply may keep a closer that nothing opened, as the source has it, or leave it out (#3244).
+        without_closer = _validate_typed_segment_quality(paired, entries, quote_analysis, **options)
+        if without_closer["passed"]:
+            return without_closer
     if (quote_analysis is None and auto_quote_roles is False and not report["passed"]
             and isinstance(entries, list) and entries
             and report["findings"] and all(f["code"] in _ROW_QUOTE_CODES for f in report["findings"])
