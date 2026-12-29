@@ -334,21 +334,32 @@
         }
 
         function isPassPromptFieldUnchanged(pass, key, value, preset, defaults) {
-            const effective = preset?.[key] || defaults[key] || '';
-            if (value === effective) { return true; }
-            if (preset && value === (preset[key] ?? '')) { return true; }
+            // A textarea exposes both CRLF and lone CR as LF. Compare that text only.
+            const normalize = text => (text ?? '').replace(/\r\n?/g, '\n');
+            const shown = normalize(value);
+            const saved = normalize(preset?.[key]);
+            if (shown === (saved || normalize(defaults[key]))) { return true; }
+            if (preset && shown === saved) { return true; }
             return !preset && pass === 'voice_design' && key === 'system_prompt' && !value.trim();
+        }
+
+        function getPromptPresetEdits(pass, preset, defaults) {
+            const boxes = getPromptEditorBoxes(pass);
+            const edits = Object.entries(boxes).filter(([key, value]) =>
+                !isPassPromptFieldUnchanged(pass, key, value, preset, defaults));
+            if (!edits.length) { return null; }
+            // A new copy needs every field. Keep untouched fields of a saved preset verbatim.
+            return preset && !preset.builtin ? Object.fromEntries(edits) : boxes;
         }
 
         function getPassPromptPresetPayload(pass) {
             const own = passPromptPresets[pass].map(preset => ({...preset}));
             const active = activePassPromptPreset[pass];
             const preset = own.find(item => item.name === active);
-            const defaults = passPromptDefaults[pass];
-            const boxes = getPromptEditorBoxes(pass);
-            if (Object.entries(boxes).every(([key, value]) => isPassPromptFieldUnchanged(pass, key, value, preset, defaults))) { return {active, own}; }
+            const edits = getPromptPresetEdits(pass, preset, passPromptDefaults[pass]);
+            if (!edits) { return {active, own}; }
             const name = preset?.name || 'default (edited)';
-            const edited = {...preset, name, ...boxes};
+            const edited = {...preset, name, ...edits};
             const index = own.findIndex(item => item.name === name);
             if (index >= 0) { own[index] = edited; } else { own.push(edited); }
             return {active: name, own};
@@ -370,10 +381,8 @@
             }
             const target = presets[index];
             if (attribution && !target) { return; }
-            const current = presets[previousIndex];
             const defaults = attribution ? {} : passPromptDefaults[pass];
-            const boxes = getPromptEditorBoxes(pass);
-            const edited = Object.entries(boxes).some(([key, value]) => !isPassPromptFieldUnchanged(pass, key, value, current, defaults));
+            const edited = getPromptPresetEdits(pass, presets[previousIndex], defaults);
             pendingPromptPresetSwitches.add(pass);
             try {
                 if (edited) {
@@ -537,15 +546,6 @@
             return promptPresets[Number(select?.value)] || null;
         }
 
-        // Does the text on screen differ from the selected preset's own text?
-        function promptBoxesEdited(preset) {
-            if (!preset) { return false; }
-            const boxes = promptBoxes();
-            return boxes.system_prompt !== (preset.system_prompt || '')
-                || boxes.user_prompt !== (preset.user_prompt || '')
-                || boxes.example !== (preset.example || '');
-        }
-
         function renderPromptPresets(presets, activeName) {
             promptPresets = Array.isArray(presets) ? presets : [];
             const select = document.getElementById('prompt-preset-select');
@@ -603,17 +603,17 @@
             const preset = selectedPromptPreset();
             let active = preset ? preset.name : 'default';
             const own = promptPresets.filter(p => !p.builtin).map(p => ({...p}));
-            if (preset && promptBoxesEdited(preset)) {
-                const boxes = promptBoxes();
+            const edits = preset && getPromptPresetEdits('attribution', preset, {});
+            if (edits) {
                 if (preset.builtin) {
                     const edited = {name: `${preset.name} (edited)`, description: `Edited copy of ${preset.name}`,
-                        variant: preset.variant || 'default', ...boxes, builtin: false};
+                        variant: preset.variant || 'default', ...edits, builtin: false};
                     const at = own.findIndex(p => p.name === edited.name);
                     if (at >= 0) { own[at] = edited; } else { own.push(edited); }
                     active = edited.name;
                 } else {
                     const at = own.findIndex(p => p.name === preset.name);
-                    if (at >= 0) { own[at] = {...own[at], ...boxes}; }
+                    if (at >= 0) { own[at] = {...own[at], ...edits}; }
                 }
             }
             return {active, own};
