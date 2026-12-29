@@ -36,7 +36,7 @@ from take_publication import (NATIVE_TAKE_KINDS, get_legacy_v3_voice_digest, get
 from take_retention import get_retained_book_bytes, make_retained_take
 from timeline_anchors import (TIMELINE_KEYS, build_uid_index, get_style_timeline_index, resolve_timeline_anchors,
                               resolve_timeline_index)
-from tts import (_resolve_asset_path, get_chunk_render_voice_selection, get_chunk_seed, get_chunk_voice_inputs,
+from tts import (_resolve_asset_path, get_chunk_render_voice_selection, get_chunk_seed,
                  get_render_speaker, get_reproducible_voice_config, get_seeded_batch_voice_config,
                  get_voice_config_key, get_voice_render_identity, is_voice_config_present,
                  iter_dispatch_voice_names, resolve_flat_ensemble_members, voice_category)
@@ -598,7 +598,7 @@ def _get_prepared_speech(row, index, voices, settings):
 
 def _get_prior_done_digest(manager, row, index, voices, receipt):
     """Return durable content evidence and the file versions for this check only."""
-    inputs = get_chunk_voice_inputs(voices, row, index)
+    inputs = manager.get_chunk_voice_inputs(voices, row, index)
     settings = _get_recovery_render_settings(manager, row, inputs)
     assets = {}
     # The marker suffix lists the positions of built-ins missing at render
