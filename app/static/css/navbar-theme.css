@@ -57,6 +57,19 @@ html:not([data-theme^="pc98"]) .navbar .status-pill .text-danger {
     color: #f1aeb5 !important;
 }
 
+/* Light's muted grey is made for white cards; on the dark bar the status icons
+   were 2.03:1, and Bootstrap's blue focus glow on the links was barely visible. */
+html:not([data-theme]) .navbar .status-pill .text-secondary {
+    color: var(--nav-control-border) !important;
+}
+html:not([data-theme]) .navbar :is(.nav-link:not(.dropdown-item), .navbar-toggler):focus-visible {
+    outline: 3px solid var(--nav-control);
+    outline-offset: 2px;
+}
+html:not([data-theme]) .navbar .dropdown-item:focus-visible {
+    outline-color: var(--accent-strong);
+}
+
 /* Brand and night Advanced toggle sit on dark navbar/accent fills where
    --accent-strong / --accent focus outlines drop under 3:1 (#3521). */
 html:not([data-theme^="pc98"]) .navbar .navbar-brand:focus-visible,

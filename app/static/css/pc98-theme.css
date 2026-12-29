@@ -196,6 +196,20 @@ html[data-theme="pc98"] :is(.card-header:not(.bg-opacity-10), .modal-header, .to
     --danger: var(--pc98-win-danger);
 }
 
+/* Tab-level rules in index.html draw this ring in --accent, which a button in a
+   title bar resets to the window blue: 1.38:1 on navy. */
+html[data-theme="pc98"] #app-main .card-header:not(.bg-opacity-10) :focus-visible {
+    outline-color: var(--pc98-focus);
+}
+/* Menus, lists and alerts in a title bar are white, so their ring stays blue. */
+html[data-theme="pc98"] :is(#app-main .card-header:not(.bg-opacity-10), .modal-header, .toast-header) :is(.dropdown-menu, .list-group, .alert) :focus-visible {
+    outline-color: var(--pc98-win-accent);
+}
+/* A summary that is itself the title bar: keep its yellow ring on the navy. */
+html[data-theme="pc98"] #app-main summary.card-header:not(.bg-opacity-10):focus-visible {
+    outline-offset: -5px;
+}
+
 /* ── Windows: cards, modals, drawers, toasts ────────────────────────────── */
 html[data-theme^="pc98"] :is(.card, .modal-content, .editor-drawer, .toast) {
     background-color: var(--bg-card);
@@ -604,10 +618,14 @@ html[data-theme^="pc98"] :is(.form-control, .form-select, textarea):focus {
     border-color: var(--border-input);
     box-shadow: var(--pc98-sunken);
 }
-html[data-theme^="pc98"] :is(.form-control, .form-select, textarea):disabled,
+/* Read-only text is there to be read or copied, so it keeps the full ink. */
 html[data-theme^="pc98"] .form-control[readonly] {
     background-color: var(--pc98-face);
-    color: var(--pc98-disabled-ink);
+    color: var(--pc98-btn-ink);
+}
+html[data-theme^="pc98"] :is(.form-control, .form-select, textarea):disabled {
+    background-color: var(--pc98-face);
+    color: var(--text-muted);
 }
 html[data-theme^="pc98"] .form-select {
     --bs-form-select-bg-img: var(--pc98-select-img);
@@ -648,6 +666,18 @@ html[data-theme^="pc98"] .form-switch .form-check-input:checked {
     --bs-form-switch-bg: linear-gradient(var(--pc98-sel-ink), var(--pc98-sel-ink));
     background-position: calc(100% - 2px) center;
 }
+/* Bootstrap fades these to 50%, which leaves the 16-colour palette. */
+html[data-theme^="pc98"] .form-check-input:disabled {
+    background-color: var(--pc98-face);
+    opacity: 1;
+}
+html[data-theme^="pc98"] .form-check-input:checked:disabled {
+    background-color: var(--text-muted);
+}
+html[data-theme^="pc98"] .form-check-input:disabled ~ .form-check-label {
+    color: var(--text-muted);
+    opacity: 1;
+}
 html[data-theme^="pc98"] .form-check-input:focus {
     outline: 3px solid var(--pc98-focus);
     outline-offset: 2px;
@@ -681,6 +711,9 @@ html[data-theme^="pc98"] input[type="checkbox"]:where(:not(.form-check-input)):c
 html[data-theme^="pc98"] input[type="checkbox"]:where(:not(.form-check-input)):disabled {
     background-color: var(--pc98-face);
     cursor: not-allowed;
+}
+html[data-theme^="pc98"] input[type="checkbox"]:where(:not(.form-check-input)):checked:disabled {
+    background-color: var(--text-muted);
 }
 html[data-theme^="pc98"] .voice-review-toggle input[type="checkbox"] {
     accent-color: auto;
@@ -794,7 +827,7 @@ html[data-theme^="pc98"] .status-pill > span {
     padding: 0 8px;
 }
 html[data-theme^="pc98"] .status-pill > span + span {
-    border-left: 1px solid var(--pc98-lo);
+    border-left: 1px solid var(--border-color);
 }
 html[data-theme^="pc98"] .status-cluster .text-light {
     color: var(--pc98-field-ink) !important;

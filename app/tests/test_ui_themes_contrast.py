@@ -14,6 +14,8 @@ Covers:
 - #4023, #4022, #4006: warning, info and primary badges, the batch-review totals
   box and every .btn-outline-dark link meet WCAG AA across all 8 themes.
 - #4459: casting tag labels and remove buttons reach 4.5:1 in all 8 themes.
+- Light and both PC-98 themes: focus rings, status inks, unticked boxes, status icons,
+  and read-only and disabled controls stay visible on cards, title bars and the navbar.
 """
 import html
 import json
@@ -771,6 +773,115 @@ def _load_rendered_fixture():
         }
         out.castingTags[theme] = row;
     }
+    // Light and PC-98 polish: one card with every control these themes used to lose.
+    const inks = ['text-info', 'text-primary', 'text-success', 'text-danger', 'btn btn-link', 'btn btn-outline-danger'];
+    const inkHtml = inks.map((cls) => `<span class="${cls}" data-ink="${cls}">Status</span>`).join('');
+    const offHtml = [
+        'primary', 'secondary', 'success', 'danger', 'warning', 'info', 'outline-primary', 'outline-secondary',
+        'outline-success', 'outline-danger', 'outline-warning', 'outline-info',
+    ].map((cls) => `<button type="button" class="btn btn-${cls}" data-off="${cls}" disabled>Off</button>`).join('');
+    const polish = document.createElement('div');
+    polish.innerHTML = `
+        <div class="card">
+            <div class="card-header" data-host="panel">
+                <button type="button" class="btn btn-outline-secondary" data-focus="header button">Go</button>
+                <div class="dropdown-menu show position-static"><button type="button" class="dropdown-item" data-focus="header menu item">Go</button></div>
+                ${offHtml}
+            </div>
+            <div class="card-body" data-host="card">
+                <button type="button" class="btn btn-primary" data-focus="solid button">Go</button>
+                <button type="button" class="btn btn-outline-secondary" data-focus="outline button">Go</button>
+                <button type="button" class="btn btn-link" data-focus="link button">Go</button>
+                <a href="#" data-focus="link">Go</a>
+                <input class="form-control" data-focus="text field">
+                <select class="form-select" data-focus="select"><option>One</option></select>
+                <input type="checkbox" class="form-check-input" data-focus="checkbox" data-box="checkbox">
+                <div class="form-check form-switch"><input type="checkbox" class="form-check-input" data-box="switch"></div>
+                <input class="form-control" value="Text" readonly data-field="read-only">
+                <input class="form-control" value="Text" disabled data-field="disabled">
+                <select class="form-select" disabled data-field="disabled select"><option>One</option></select>
+                <div class="form-check"><input type="checkbox" class="form-check-input" id="polish-off" disabled>
+                    <label class="form-check-label" for="polish-off" data-field="disabled checkbox label">Text</label></div>
+                <input type="checkbox" class="form-check-input" checked disabled data-tick="Bootstrap box">
+                <input type="checkbox" checked disabled data-tick="plain box">
+                ${offHtml}<button type="button" class="btn btn-link" data-off="link" disabled>Off</button>
+                ${inkHtml}
+            </div>
+            <div class="bg-light" data-host="light panel">${inkHtml}</div>
+        </div>
+        <details class="card"><summary class="card-header" data-focus="summary title bar">Go</summary></details>`;
+    document.getElementById('audio-tab').appendChild(polish);
+    const advancedItem = document.querySelector('.navbar .dropdown-menu .dropdown-item');
+    advancedItem.closest('.dropdown-menu').classList.add('show');
+    // The Voices tab has its own focus rule, which takes the ring colour from --accent.
+    document.getElementById('voices-tab').style.display = 'block';
+    const statusPill = document.querySelector('.navbar .status-pill');
+    const hostOf = (el) => el.closest('[data-host]').dataset.host;
+    // Returns 0 when the browser draws no ring of its own or only a hairline.
+    const ringRatio = (el) => {
+        el.focus();
+        const cs = getComputedStyle(el);
+        const drawn = el.matches(':focus-visible') && cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) >= 2;
+        // A negative offset draws the ring on the control itself.
+        const behind = effectiveBg(parseFloat(cs.outlineOffset) < 0 ? el : el.parentElement);
+        const ratio = drawn ? fadedRatio(cs.outlineColor, behind) : 0;
+        el.blur();
+        return ratio;
+    };
+    // Opacity fades the fill and the label together, over whatever is behind the button.
+    const fadedLabelRatio = (el) => {
+        const cs = getComputedStyle(el);
+        const behind = effectiveBg(el.parentElement);
+        const fade = (color) => composite([...color.slice(0, 3), Number(cs.opacity)], behind);
+        const fill = effectiveBg(el);
+        return contrast(fade(composite(parseRgba(cs.color), fill)), fade(fill));
+    };
+    // The colour of an SVG knob or tick against the control it is drawn on. Returns 0 when there is none.
+    const markRatio = (el) => {
+        const mark = getComputedStyle(el).backgroundImage.match(/fill='([^']+)'/);
+        return mark ? fadedRatio(resolveColorOn(polish, decodeURIComponent(mark[1])), effectiveBg(el)) : 0;
+    };
+    const offBox = document.getElementById('polish-off');
+    out.polish = {};
+    for (const theme of allThemes) {
+        applyTheme(theme, false);
+        reportItem.classList.add('active');
+        const row = {
+            focus: {}, inks: {}, boxes: {}, fields: {}, off: {}, ticks: {},
+            offBox: { opacity: getComputedStyle(offBox).opacity, bg: getComputedStyle(offBox).backgroundColor },
+            face: resolveVar('--pc98-face'),
+            activeReportMuted: textRatio(reportItem.querySelector('.text-muted')),
+            statusIcons: Array.from(statusPill.querySelectorAll('i.text-secondary'), textRatio),
+            statusDividers: Array.from(statusPill.querySelectorAll(':scope > span + span'),
+                (el) => fadedRatio(getComputedStyle(el).borderLeftColor, effectiveBg(statusPill))),
+        };
+        reportItem.classList.remove('active');
+        for (const el of polish.querySelectorAll('[data-focus]')) {
+            row.focus[el.dataset.focus] = ringRatio(el);
+        }
+        row.focus['Voices header button'] = ringRatio(document.getElementById('voices-expand-sections'));
+        row.focus['nav link'] = ringRatio(document.getElementById('nav-link-home'));
+        row.focus['nav menu item'] = ringRatio(advancedItem);
+        for (const el of polish.querySelectorAll('[data-ink]')) {
+            row.inks[`${hostOf(el)}: ${el.dataset.ink}`] = textRatio(el);
+        }
+        for (const el of polish.querySelectorAll('[data-box]')) {
+            row.boxes[`${el.dataset.box} border`] = fadedRatio(getComputedStyle(el).borderTopColor, effectiveBg(el.parentElement));
+        }
+        row.boxes['switch knob'] = markRatio(polish.querySelector('[data-box="switch"]'));
+        for (const el of polish.querySelectorAll('[data-tick]')) {
+            row.ticks[el.dataset.tick] = markRatio(el);
+        }
+        for (const el of polish.querySelectorAll('[data-field]')) {
+            row.fields[el.dataset.field] = fadedLabelRatio(el);
+        }
+        for (const el of polish.querySelectorAll('[data-off]')) {
+            row.off[`${hostOf(el)}: ${el.dataset.off}`] = fadedLabelRatio(el);
+        }
+        out.polish[theme] = row;
+    }
+    advancedItem.closest('.dropdown-menu').classList.remove('show');
+    polish.remove();
     settled.remove();
 
     const pre = document.createElement('pre');
@@ -1034,6 +1145,83 @@ class UiThemesContrastTests(unittest.TestCase):
                     for part in ("disabled", "disabledBorder"):
                         with self.subTest(theme=theme, button=button, state=part):
                             self.assertGreaterEqual(states[part], 3.0)
+
+    def test_light_and_pc98_draw_a_visible_focus_ring_on_every_kind_of_control(self):
+        """Light buttons lost their ring to the keycap lip; PC-98 title bars drew blue on navy."""
+        for theme in ("light", "pc98", "pc98-dark"):
+            rings = self.data["polish"][theme]["focus"]
+            self.assertEqual(13, len(rings))
+            for control, ratio in rings.items():
+                with self.subTest(theme=theme, control=control):
+                    self.assertGreaterEqual(ratio, 3.0)
+
+    def test_light_status_inks_and_links_meet_aa_on_white_and_on_panels(self):
+        """Bootstrap's cyan, red, green and blue were 1.9:1 to 4.3:1 on Light's grey panels."""
+        for theme in ("light", "pc98", "pc98-dark"):
+            inks = self.data["polish"][theme]["inks"]
+            self.assertEqual(12, len(inks))
+            for name, ratio in inks.items():
+                with self.subTest(theme=theme, ink=name):
+                    self.assertGreaterEqual(ratio, 4.5)
+
+    def test_light_unticked_boxes_and_switches_have_a_visible_outline(self):
+        """Bootstrap draws the outline at 1.3:1 and the switch knob at 1.8:1 on white."""
+        boxes = self.data["polish"]["light"]["boxes"]
+        self.assertEqual({"checkbox border", "switch border", "switch knob"}, set(boxes))
+        for part, ratio in boxes.items():
+            with self.subTest(part=part):
+                self.assertGreaterEqual(ratio, 3.0)
+
+    def test_navbar_status_icons_and_pc98_dividers_are_visible(self):
+        """Light's icons were card grey on the dark bar; PC-98 Dark's dividers were black on black."""
+        for theme in ("light", "pc98", "pc98-dark"):
+            row = self.data["polish"][theme]
+            self.assertEqual(4, len(row["statusIcons"]))
+            for index, ratio in enumerate(row["statusIcons"]):
+                with self.subTest(theme=theme, icon=index):
+                    self.assertGreaterEqual(ratio, 3.0)
+        for theme in ("pc98", "pc98-dark"):
+            dividers = self.data["polish"][theme]["statusDividers"]
+            self.assertEqual(3, len(dividers))
+            for index, ratio in enumerate(dividers):
+                with self.subTest(theme=theme, divider=index):
+                    self.assertGreaterEqual(ratio, 3.0)
+
+    def test_light_and_pc98_disabled_buttons_keep_a_readable_label(self):
+        """WCAG exempts disabled controls. These themes still keep their labels at 3:1."""
+        for theme in ("light", "pc98", "pc98-dark"):
+            off = self.data["polish"][theme]["off"]
+            self.assertEqual(25, len(off))
+            for name, ratio in off.items():
+                with self.subTest(theme=theme, button=name):
+                    self.assertGreaterEqual(ratio, 3.0)
+
+    def test_light_and_pc98_read_only_and_disabled_fields_meet_aa(self):
+        """People read and copy read-only text, so PC-98 must not paint it in the disabled ink."""
+        for theme in ("light", "pc98", "pc98-dark"):
+            fields = self.data["polish"][theme]["fields"]
+            self.assertEqual({"read-only", "disabled", "disabled select", "disabled checkbox label"}, set(fields))
+            for name, ratio in fields.items():
+                with self.subTest(theme=theme, field=name):
+                    self.assertGreaterEqual(ratio, 4.5)
+
+    def test_pc98_disabled_boxes_keep_the_palette_and_a_visible_tick(self):
+        """Bootstrap fades a disabled box to 50%, and plain boxes drew a white tick on grey."""
+        for theme in ("pc98", "pc98-dark"):
+            row = self.data["polish"][theme]
+            with self.subTest(theme=theme, box="unticked"):
+                self.assertEqual({"opacity": "1", "bg": row["face"]}, row["offBox"])
+            self.assertEqual({"Bootstrap box", "plain box"}, set(row["ticks"]))
+            for name, ratio in row["ticks"].items():
+                with self.subTest(theme=theme, box=name):
+                    self.assertGreaterEqual(ratio, 4.5)
+
+    def test_selected_report_muted_text_meets_aa_in_every_theme(self):
+        """The selected report's date line was 75% white on blue, 3.2:1."""
+        self.assertEqual(set(EXPECTED_THEMES), set(self.data["polish"]))
+        for theme, row in self.data["polish"].items():
+            with self.subTest(theme=theme):
+                self.assertGreaterEqual(row["activeReportMuted"], 4.5)
 
 
 if __name__ == "__main__":
