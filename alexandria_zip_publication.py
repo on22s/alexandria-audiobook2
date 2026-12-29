@@ -4,12 +4,16 @@ import errno
 import hashlib
 import json
 import logging
+import lzma
 import os
 from pathlib import Path
 import re
 import shutil
 import stat
+import sys
 import tempfile
+import zipfile
+import zlib
 
 from alexandria_file_lock import acquire_exclusive_file_lock, open_lock_file, release_exclusive_file_lock
 from alexandria_run_manifest import (RunStateError, ZIP_NAME_MAX_BYTES, sync_run_directory,
@@ -27,6 +31,52 @@ class ZipFamilyBusyError(ZipPublicationError):
 JOURNAL_SUFFIX = '.volumes.pending.json'
 MANIFEST_SUFFIX = '.volumes.json'
 logger = logging.getLogger(__name__)
+
+
+# AFTER-PY310: import compression.zstd directly (3.14)
+if sys.version_info >= (3, 14):
+    from compression.zstd import ZstdError as _ZSTD_ERROR
+    _CORRUPT_ZIP_ERRORS = (
+        OSError, zipfile.BadZipFile, RuntimeError, zlib.error, lzma.LZMAError, EOFError, _ZSTD_ERROR
+    )
+else:
+    _CORRUPT_ZIP_ERRORS = (
+        OSError, zipfile.BadZipFile, RuntimeError, zlib.error, lzma.LZMAError, EOFError
+    )
+
+
+METADATA_CHECK_CHUNK_BYTES = 4096
+METADATA_CHECK_MAX_BYTES = 64 * 1024
+
+
+def _has_non_empty_metadata(archive):
+    """Stream metadata.jsonl in small chunks and stop at the first non-whitespace byte."""
+    remaining = METADATA_CHECK_MAX_BYTES
+    with archive.open("metadata.jsonl") as stream:
+        while remaining > 0:
+            chunk = stream.read(min(METADATA_CHECK_CHUNK_BYTES, remaining))
+            if not chunk:
+                return False
+            if chunk.strip():
+                return True
+            remaining -= len(chunk)
+    return False
+
+
+def is_complete_dataset_zip_locked(path):
+    """Check a Preparer dataset while the caller holds its ZIP family lock."""
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) == 0:
+            return False
+        with zipfile.ZipFile(path) as archive:
+            names = set(archive.namelist())
+            if "metadata.jsonl" not in names or not any(
+                    name.startswith(("train/", "val/")) and name.endswith(".wav")
+                    for name in names):
+                return False
+            return _has_non_empty_metadata(archive) and archive.testzip() is None
+    except _CORRUPT_ZIP_ERRORS:
+        return False
 
 
 _STAGE_SUFFIX = '.volumes-stage-'
