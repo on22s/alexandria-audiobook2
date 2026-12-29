@@ -553,6 +553,7 @@
             'onInjectRecoverySegmentation': 'Validate the pasted recovery answer and inject the accepted segmentation into the waiting run.',
             'onSkipRecoveryChunk': 'Continue with a fallback for this chunk: UNKNOWN speaker labels for failed attribution, or quote-based NARRATOR/SPOKEN segmentation. The text is retained.',
             'addCastListRow': 'Add an editable character entry to the cast list.',
+            'rebuildCastList': 'Build the cast list of this book again with the current version of the app, after you confirm it.',
             'saveCastList': 'Save the cast-list entries shown in this editor.',
             'deleteCastList': 'Delete the saved cast list.',
             'addAliasRow': 'Add an editable character-name and alias row.',
