@@ -2,6 +2,7 @@
 
 import bisect
 import itertools
+import operator
 import re
 import unicodedata
 from collections import Counter, defaultdict, deque
@@ -26,10 +27,14 @@ from roxy_quote_vocabulary import (
     _AUTO_WORDS,
     _CHECKPOINT_QUOTE_MARK,
     _PAIRED_CLOSERS,
+    _PAIRED_QUOTE_CHARS,
     _SILENT_RANGE_SIGNS,
     _SINGLE_QUOTE_MARKS,
 )
-from roxy_auto_quote_roles import is_attached_auto_quote_policy
+from roxy_auto_quote_roles import _AUTO_REPORTING_CLAUSES, _is_auto_reporting_subject, is_attached_auto_quote_policy
+from lara_auto_utterances import _AUTO_DUAL_USE_NOUNS, _AUTO_VOCAL_NOUNS
+from roxy_alias_identity import _CONTINUATION_OWN_TAG_DETERMINER_INVERTED
+from roxy_quote_source_evidence import _is_mixed_sibling_reporting_tag
 from roxy_single_quote_spans import (
     DashSpeech,
     OpenSpeech,
@@ -51,8 +56,10 @@ from roxy_system_quotes import (
 )
 from roxy_quote_region_match import (
     _is_local_dash_paste_candidate,
+    _iter_entry_places,
     _place_row,
     _quote_region_findings,
+    get_narrated_term_reading,
 )
 from roxy_divider_rows import (
     _get_german_cut_stripped_rows,
@@ -824,6 +831,12 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             "message": "the row ends or goes on with a speech where the quotation marks do not allow it"}]}
     if report["passed"] or not entries:
         return report
+    if (all(finding["code"] in _ROW_QUOTE_CODES for finding in report["findings"])
+            and (reading := get_narrated_term_reading(source_text, entries, quote_analysis, auto_quote_roles))):
+        # The marks of a narrated term say nothing about the dash turns beside it (#4471).
+        without_terms = validate_segment_quality(*reading, **options)
+        if without_terms["passed"]:
+            return without_terms
     raw_analysis = quote_analysis
     if (raw_analysis is not None
             and ((bool(raw_analysis.get("initial_depth")) and raw_analysis.get("initial_outer_opener") == "„")
@@ -848,12 +861,49 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             return divider_report
     if get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles) is not True:
         return report
+    voiced = _get_voiced_retold_tags(source_text, reconciled, quote_analysis or analyze_outer_quote_regions(source_text))
+    if voiced is not reconciled:
+        voiced_report = _validate_typed_segment_quality(source_text, voiced, quote_analysis, **options)
+        if voiced_report["passed"]:
+            return voiced_report
     spelled = get_book_spelled_rows(
         source_text, reconciled, quote_analysis or analyze_outer_quote_regions(source_text, earlier_reading=False))
     if spelled is entries or spelled is cut_stripped or spelled is reconciled:
         return report
     spelled_report = _validate_typed_segment_quality(source_text, spelled, quote_analysis, **options)
     return spelled_report if spelled_report["passed"] else report
+
+
+def _is_reporting_clause(text):
+    """Is a whole row only the clause that reports a speech (`said I.`, `came the reply.`)?"""
+    tag = _AUTO_REPORTING_CLAUSES[True][1].match(text)
+    if tag and not re.search(r"\w", text[tag.end():]):
+        return _is_auto_reporting_subject(tag, attached=True) or _is_mixed_sibling_reporting_tag(text)
+    linked = _CONTINUATION_OWN_TAG_DETERMINER_INVERTED.match(text)
+    return (linked is not None and not re.search(r"\w", text[linked.end():])
+            and linked.group().split()[-1].casefold() in _AUTO_VOCAL_NOUNS | _AUTO_DUAL_USE_NOUNS)
+
+
+def _get_voiced_retold_tags(source_text, entries, analysis):
+    """-> the rows with each narrated clause that reports a turn inside a retold speech as SPOKEN, or `entries` itself (#3295).
+
+    A character retells a talk without inner quotation marks: `“Ready, came the reply. I put down the lantern.`, and the
+    speech goes on in the next paragraph or chunk. The clause is a part of that speech and the narration of the talk in
+    it, so the reply decides. In a speech that ends in its paragraph (`“Stop, I said!”`), the marks decide.
+    """
+    closed = [(start, end) for start, end, continuations in analysis.get("outer_quote_pairs", ()) if not continuations]
+    rows, speech_end = list(entries), None
+    for number, entry, place in _iter_entry_places(source_text, entries):
+        if not place:
+            continue
+        if entry.get("type") == "NARRATOR" and speech_end is not None:
+            gap = set(source_text[speech_end:place[0]])
+            pair = bisect.bisect_right(closed, place) - 1
+            if (gap & set(",!?…—–") and not gap & (_PAIRED_QUOTE_CHARS | _SINGLE_QUOTE_MARKS)
+                    and (pair < 0 or closed[pair][1] < place[0]) and _is_reporting_clause(str(entry["text"]).strip())):
+                rows[number - 1] = {**entry, "type": "SPOKEN"}
+        speech_end = place[1] if entry.get("type") == "SPOKEN" else None
+    return entries if all(map(operator.is_, rows, entries)) else rows
 
 
 def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *,

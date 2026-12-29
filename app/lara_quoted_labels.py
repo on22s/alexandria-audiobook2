@@ -481,10 +481,21 @@ def _matches_displayed_object_entries(source_text, entries, *, model_system=Fals
 
 
 def is_displayed_object_narrator_row(source_text, entry_text):
-    """True when `entry_text` is a valid narrator slice containing the displayed object."""
-    info = _match_displayed_object(source_text)
-    if not info or not info["regions"] or not entry_text:
+    """True when `entry_text` is a valid narrator slice containing the displayed object, or terms beside a dash turn (#4471)."""
+    if not entry_text:
         return False
+    info = _match_displayed_object(source_text)
+    if not info or not info["regions"]:
+        # That module reads chunks with the help of this one.
+        from roxy_quote_region_match import _has_strong_dash_line, analyze_outer_quote_regions, get_narrated_term_reading
+        if not _has_strong_dash_line(source_text):
+            return False
+        analysis = analyze_outer_quote_regions(source_text)
+        # Single-quoted words can hide the dash turns from the gate, which then takes them only beside quoted speech.
+        if any(source_text[start] in _SINGLE_QUOTE_OPEN_CLOSE for start, _, _ in analysis.get("outer_quote_pairs", ())):
+            return False
+        reading = get_narrated_term_reading(source_text, [{"type": "NARRATOR", "text": entry_text}], analysis, False)
+        return reading is not None and _PAIRED_QUOTE_CHARS.isdisjoint(reading[1][0]["text"])
     report = info["regions"][1]["text"]
     pos = report.find(entry_text)
     while pos != -1:
