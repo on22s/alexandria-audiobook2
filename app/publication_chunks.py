@@ -6,6 +6,8 @@ from functools import lru_cache
 import logging
 import os
 from pathlib import Path
+import stat
+import sys
 import time
 
 from adapter_publication import (CHECKPOINT_SWAP_JOURNAL, CLI_PUBLICATION_JOURNAL, NAMING_PUBLICATION_JOURNAL,
@@ -533,12 +535,63 @@ def _get_voice_file_sha256(path, version, token):
     return get_file_sha256(path)
 
 
-def _read_voice_hash(path, version):
+def _open_recovery_reader(path):
+    """Deny writes and replacement until this Windows reader closes."""
+    if sys.platform != 'win32':
+        raise OSError('Windows sharing modes are unavailable')
+    import _winapi
+    import msvcrt
+
+    def open_shared_read(name, flags):
+        # FILE_SHARE_READ only. An existing writer or writable mapping prevents the open.
+        handle = _winapi.CreateFile(name, _winapi.GENERIC_READ, 1, _winapi.NULL,
+                                    _winapi.OPEN_EXISTING, 0, _winapi.NULL)
+        try:
+            return msvcrt.open_osfhandle(handle, flags)
+        except BaseException:
+            _winapi.CloseHandle(handle)
+            raise
+
+    return open(path, 'rb', opener=open_shared_read)
+
+
+def _read_scan_hash(path, version, token, *, adapter):
+    scan = ChunkStatusJournal.recovery_voice_files.get()
+    if scan is None or not version[1]:
+        return get_file_sha256(path)
+    readers, hashes = scan
+    key = (path, version, token)
+    if key in hashes:
+        return hashes[key]
+    if not adapter or len(hashes) >= 256:  # Leave descriptors for the book and journal.
+        return get_file_sha256(path)
+    try:
+        reader = _open_recovery_reader(path)
+    except (ImportError, AttributeError, OSError):
+        return get_file_sha256(path)
+    try:
+        info = os.fstat(reader.fileno())
+        if (not stat.S_ISREG(info.st_mode)
+                or (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns) != version[:4]):
+            raise ValueError('Voice changed during recovery')
+        # Read the protected file itself, even if a parent link changes.
+        digest = get_file_sha256(reader.fileno())
+    except BaseException:
+        reader.close()
+        raise
+    readers.enter_context(reader)
+    hashes[key] = digest
+    return digest
+
+
+def _read_voice_hash(path, version, *, adapter=False):
     # Windows stat reports creation time. A native change token also sees
     # writes that preserve mtime. Rehash recent or uncertain files.
     token = get_file_cache_token(path)
     now = time.time_ns()
-    if version[3] >= now - 2_000_000_000 or not is_file_cache_token_trusted(token, now):
+    if token is None or not token[4]:
+        digest = _read_scan_hash(path, version, token, adapter=adapter)
+    elif version[3] >= now - 2_000_000_000 or not is_file_cache_token_trusted(token, now):
         digest = get_file_sha256(path)
     else:
         digest = _get_voice_file_sha256(path, version, token)
@@ -555,7 +608,7 @@ def _get_voice_file_identity(path, *, reference=False):
         return None, version
     if reference and not 0 < version[2] <= MAX_AUDIO_BYTES:
         raise ValueError('Invalid clone reference size')
-    return _read_voice_hash(resolved, version), version
+    return _read_voice_hash(resolved, version, adapter=not reference), version
 
 
 def _is_current_voice_file(path, version, voice_hash):
@@ -778,6 +831,7 @@ class _InterruptedStatuses(dict):
         if stale:
             raise ChunkStatusJournal.RecoveryChanged(stale)
 
+    @ChunkStatusJournal.recovery_scan(reuse=True)
     def _get_stale_indices(self, indices):
         voices = resolve_timeline_anchors(self.manager.get_voice_config_for_update(), uid_index=self.positions)
         stale = []
@@ -811,6 +865,7 @@ class _InterruptedStatuses(dict):
         return stale
 
 
+@ChunkStatusJournal.recovery_scan(reuse=True)
 def get_interrupted_chunk_statuses(manager, chunks, *, only_index=None, uid_index=None):
     """-> {index: 'done' or 'pending'} for every line that a stopped render left 'generating'.
 

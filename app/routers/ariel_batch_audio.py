@@ -8,6 +8,7 @@ import core
 from file_access import get_task_failure_text
 from review_startup import get_exception_evidence
 from book_state_transaction import ensure_book_state
+from chunk_status_journal import ChunkStatusJournal
 from voice_storage import raise_book_fault
 from task_ownership import ensure_startup_recovery
 from contextlib import ExitStack
@@ -337,7 +338,7 @@ def _apply_audio_cancel(batch_token=None):
                     if outcome is not None:
                         return outcome
                     return _block_late_batch_start(batch_token, "not_running")
-            with ensure_book_state(os.path.dirname(SCRIPT_PATH), timeout=0.25):
+            with ensure_book_state(os.path.dirname(SCRIPT_PATH), timeout=0.25), ChunkStatusJournal.recovery_scan():
                 # The startup admission barrier rejects new task leases while
                 # the idle reset holds it. An Editor writer can hold the chunk
                 # lock while waiting for the commit validator's task mutex.
