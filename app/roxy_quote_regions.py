@@ -142,7 +142,10 @@ _SPACED_ELLIPSIS = lazy_compile(rf"\.[{_HORIZONTAL_SPACE}]+\.[{_HORIZONTAL_SPACE
 
 def _get_text_without_marks(text, marks):
     """-> the text with a space in the place of each of these marks, so every other position stays."""
-    return "".join(" " if at in marks else char for at, char in enumerate(text)) if marks else text
+    if not marks:
+        return text
+    positions = marks if isinstance(marks, (set, frozenset)) else set(marks)
+    return "".join(" " if at in positions else char for at, char in enumerate(text))
 
 
 def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, mixed_siblings=True,
@@ -522,7 +525,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     # quadratic (#2787), so the paragraph's end is searched once and reused
     # while the walk is inside it, and the closing marks are bisected.
     first_blank_line = _BLANK_LINE.search(text)  # each dash line asks (#3926)
-    paragraph_span = [-1, -1]  # [searched from, paragraph end]
+    paragraph_span = [-1, -1, -1, ""]  # [searched from, paragraph end, rstripped end, next nonspace char]
     close_positions = {}
 
     def paragraph_end_after(start):
@@ -533,14 +536,22 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         """
         if not paragraph_span[0] <= start <= paragraph_span[1]:
             found = _BLANK_LINE.search(text, start)
-            paragraph_span[:] = [start, len(text) if found is None else found.start()]
+            end = len(text) if found is None else found.start()
+            trim = end
+            while trim > start and text[trim - 1].isspace():
+                trim -= 1
+            after = _NON_WHITESPACE.search(text, end) if end < len(text) else _NON_WHITESPACE.search(next_head)
+            paragraph_span[:] = [start, end, trim, "" if after is None else after[0]]
         return paragraph_span[1]
+
+    def mark_positions(closer):
+        if closer not in close_positions:
+            close_positions[closer] = [at for at, mark in enumerate(text) if mark == closer]
+        return close_positions[closer]
 
     def closers_after(index, count, closer="”"):
         """Return up to count matching offsets in this paragraph."""
-        if closer not in close_positions:
-            close_positions[closer] = [at for at, mark in enumerate(text) if mark == closer]
-        positions = close_positions[closer]
+        positions = mark_positions(closer)
         end = paragraph_end_after(index + 1)
         at = bisect.bisect_right(positions, index)
         return [pos for pos in positions[at:at + count] if pos < end]
@@ -713,38 +724,55 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
 
         A pair of marks that can also be a term goes into `wrapped_terms`.
         """
-        def is_line_opener(at):
+        def line_start(at):
             line = at
             while line and text[line - 1] in _HORIZONTAL_SPACE + "\u3000":
                 line -= 1
+            return line
+
+        def is_line_opener(at):
+            line = line_start(at)
             return line > 0 and text[line - 1] in "\r\n" and is_opener(at)
+
+        def is_next_line(prev, at):
+            line = line_start(at)
+            if line <= prev or text[line - 1] not in "\r\n":
+                return False
+            break_start = line - 2 if line >= 2 and text[line - 2:line] == "\r\n" else line - 1
+            return text.find("\n", prev + 1, break_start) < 0 and text.find("\r", prev + 1, break_start) < 0
 
         if index in line_reopenings:
             return True
         start = max(reopened_at, -1 if outer_open is None else outer_open)
         # The speech has to show its mark earlier in this paragraph. A paragraph without it can be narration (#3200).
-        if start < 0 or index >= paragraph_end_after(start + 1) or not is_opener(start) or not is_line_opener(index):
+        if (start < 0 or index >= paragraph_end_after(start + 1) or not is_opener(start)
+                or not is_line_opener(index) or not is_next_line(start, index)):
             return False
         end = paragraph_end_after(index + 1)
         lines, at = [index], text.find(mark, index + 1, end)
-        while at >= 0 and is_line_opener(at):
+        while at >= 0 and is_line_opener(at) and is_next_line(lines[-1], at):
             lines.append(at)
             at = text.find(mark, at + 1, end)
-        if len(lines) == 1 and at >= 0:
-            # A hard wrap can also put a quoted term at the start of one line. The speech around a term goes on behind it.
-            # A tag that the list does not know looks the same, so the model decides.
-            if not _is_straight_closer_shaped(text, at):
+        if len(lines) == 1:
+            start_line = line_start(start)
+            if start_line > 0 and text[start_line - 1] not in "\r\n":
                 return False
-            following = _NON_WHITESPACE.search(text, end) if end < len(text) else _NON_WHITESPACE.search(next_head)
-            if following is not None and following[0] == mark:
-                after = text.find(mark, at + 1, end)
-                tail = text[at + 1:end if after < 0 else after]
-                if tail.strip() and not _is_quote_reporting_tag(tail) and text[text.rfind(mark, at, end) + 1:end].strip():
-                    if after < 0:
-                        wrapped_terms[index] = at + 1
+            if at >= 0:
+                # A wrapped prose paragraph with a lost closer is not a two-line verse.
+                if (not _is_straight_closer_shaped(text, at)
+                        or text.find("\n", index + 1, at) >= 0 or text.find("\r", index + 1, at) >= 0):
                     return False
-            elif text.count(mark, at + 1, end) % 2:
-                return False  # a mark would stay without a partner, so a speech inside this speech starts the line
+                positions = mark_positions(mark)
+                end_at = bisect.bisect_left(positions, end)
+                if paragraph_span[3] == mark:
+                    after = text.find(mark, at + 1, end)
+                    tail = text[at + 1:end if after < 0 else after]
+                    if tail.strip() and not _is_quote_reporting_tag(tail) and positions[end_at - 1] + 1 < paragraph_span[2]:
+                        if after < 0:
+                            wrapped_terms[index] = at + 1
+                        return False
+                elif (end_at - bisect.bisect_right(positions, at)) % 2:
+                    return False  # a mark would stay without a partner, so a speech inside this speech starts the line
         line_reopenings.update(lines)
         return True
 

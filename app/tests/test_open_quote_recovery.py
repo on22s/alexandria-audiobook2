@@ -686,8 +686,7 @@ class OpenQuoteTests(unittest.TestCase):
     def check_ambiguous_replies(self, first, target, ending, wrong):
         from generate_script import LLMGenParams
 
-        # The Swedish worker may stop before the cut. The straight Lexical
-        # walk can bypass the gate in one chunk. Check both replies directly.
+        # The Swedish worker may stop before the cut. Check both replies directly.
         for mode in ("auto", "lexical", "llm"):
             params = LLMGenParams(segmentation=mode)
             for cut in (True, False):

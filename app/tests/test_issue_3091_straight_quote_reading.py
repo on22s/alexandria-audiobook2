@@ -2,12 +2,14 @@
 import itertools
 import json
 import unittest
+from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 from hypothesis import example, given, strategies as st
 
 import compact_pass1 as cp1
 import pass_quality as pq
+import roxy_quote_regions as rqr
 import three_pass_generate as tp
 from dialogue_spans import spoken_spans
 from routers import script
@@ -180,6 +182,40 @@ class VerseLinesTests(_GateCase):
                 with self.subTest(before=before, mode=mode):
                     self.assertTrue(_passes(chunks, rows, mode))
                     self.assertFalse(any(a.get("reads_later_marks") for a in _get_analyses(chunks, mode)))
+
+    def test_a_dropped_closer_in_wrapped_prose_is_not_certified_as_a_verse(self):
+        midline = '"Stop that," said Paul, "you can walk home alone. He added,\n"So there!"'
+        for mode in ("auto", "lexical"):
+            analysis = _get_analyses([midline], mode)[0]
+            self.assertIsNone(tp.quote_regions_decision(mode, midline, analysis)[0])
+            self.assertFalse(analysis.get("reads_later_marks"))
+        self.assertFalse(_passes([midline], ("+Stop that,", "-said Paul,", "+you can walk home alone. He added,\nSo there!"), "auto"))
+        wrapped = (
+            '"Paul, she said, in a quiet voice at the gate,\n'
+            '"Mary left early and took the map with her.\n'
+            'Nobody saw where she went after the bridge."'
+        )
+        analysis = _get_analyses([wrapped], "auto")[0]
+        self.assertIsNone(tp.quote_regions_decision("auto", wrapped, analysis)[0])
+        self.assertFalse(analysis.get("reads_later_marks"))
+        interrupted = '"Wait for me at the corner\nShe paused beside the gate\n"I will come.\n"Do not leave."'
+        self.assertFalse(_get_analyses([interrupted], "auto")[0].get("reads_later_marks"))
+
+    def test_line_reopening_checks_stay_linear_on_long_paragraphs(self):
+        class NoScanStr(str):
+            def count(self, *args, **kwargs):
+                raise AssertionError("line reopening must bisect cached positions instead of scanning text.count")
+
+            def rfind(self, *args, **kwargs):
+                raise AssertionError("line reopening must bisect cached positions instead of scanning text.rfind")
+
+        with_next = ('"s\n"b" x "c\n' * 60) + ' ' * 400 + '\n\n"Next."'
+        wrapped = Mock(wraps=rqr._NON_WHITESPACE)
+        with patch.object(rqr, "_NON_WHITESPACE", wrapped):
+            rqr.analyze_outer_quote_regions(NoScanStr(with_next), auto_quote_roles=False, earlier_reading=False)
+        self.assertLessEqual(wrapped.search.call_count, 2)
+        odd_tail = ('"s\n"b" x "c\n' * 60) + 'w' * 200
+        rqr.analyze_outer_quote_regions(NoScanStr(odd_tail), auto_quote_roles=False, earlier_reading=False)
 
     @given(st.lists(st.sampled_from(("Lamp one", "Snow, snow", "Won’t you wait", "Go on;", "All is well.")),
                     min_size=2, max_size=5),
@@ -415,6 +451,14 @@ class DoubledCloserTests(_GateCase):
 
     def test_a_run_of_cries_stays_one_speech(self):
         self.assertEqual([["+Ha!Haha!Hahaha!"]], _get_quotes_rows(["“Ha!”Haha!”Hahaha!”"]))
+
+    def test_doubled_closer_stripping_avoids_list_membership_scans(self):
+        class NoContainsList(list):
+            def __contains__(self, item):
+                raise AssertionError("_get_text_without_marks must convert sequence marks to a set")
+
+        stripped = rqr._get_text_without_marks("He asked “Ready?”” now.", NoContainsList([16]))
+        self.assertEqual("He asked “Ready? ” now.", stripped)
 
     @given(st.sampled_from(("””", "” ”", "”””")), st.sampled_from(("He asked her", "Tom said:")), st.sampled_from(("Ready?", "Go!", "Wait,")),
            st.sampled_from(("‘Keep going,’ Inez said.", "'Not now!' he said.", "“Go on,” she said.")),

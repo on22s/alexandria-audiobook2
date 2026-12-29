@@ -422,7 +422,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
             analysis[UNCLOSED_REGIONS_KEY] = regions
         if older or analysis.get("reads_later_marks"):
             # Rows that were saved before still have to match the reading that accepted them, also in the chunks behind.
-            before = _get_analysis_before("before_post_carry", chunk, {**analysis, "chunk_quote_context": {
+            older_analysis = _get_analysis_before("before_post_carry", chunk, {**analysis, "chunk_quote_context": {
                 **context, "initial_depth": older_carry[0], "initial_outer_opener": older_carry[1],
                 "unverified_continuation": unverified_parent or older_carry[2],
                 "straight_close_ahead": (older_carry[1] in _SELF_PAIRED and older_carry[1] in chunk
@@ -430,10 +430,10 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
             if UNCLOSED_REGIONS_KEY in analysis:
                 regions = None
                 if html is None:
-                    regions, *older_unclosed = _get_unclosed_reading(chunks, index, before, *older_unclosed)
-                before[UNCLOSED_REGIONS_KEY] = regions or before.get(UNCLOSED_REGIONS_KEY)
-            analysis["older_quote_analysis"] = before
-            older = get_carry(before), older_unclosed
+                    regions, *older_unclosed = _get_unclosed_reading(chunks, index, older_analysis, *older_unclosed)
+                older_analysis[UNCLOSED_REGIONS_KEY] = regions or older_analysis.get(UNCLOSED_REGIONS_KEY)
+            analysis["older_quote_analysis"] = older_analysis
+            older = get_carry(older_analysis), older_unclosed
             if older == (get_carry(analysis), unclosed):
                 older = None
         if analysis.get("unverified_quote_split") or analysis.get("auto_quote_unverified") or analysis["repairs"]:
