@@ -319,6 +319,23 @@ def _get_single_turn_marks(source, opener, breaks, quoted, padded=False):
     return marks, sorted(stops)
 
 
+def _get_marks_without_elisions(marks, stops):
+    """-> `marks` without the "word" marks of each paragraph where every closer has an opener without them.
+
+    The mark of `‘em` is an apostrophe there, as in `’em`, so it puts no end of a speech in doubt (#4250). Where a closer is
+    left over, the mark can be the opener that it asks for (`He said ‘round the corner.’`), and then it stays.
+    """
+    result = []
+    reopened = itertools.accumulate(kind in ("reopen", "edge") for _, kind in marks)
+    for _, found in itertools.groupby(zip(marks, reopened, strict=True),
+                                      key=lambda pair: (bisect.bisect_right(stops, pair[0][0]), pair[1])):
+        paragraph, closers = [mark for mark, _ in found], 0
+        for _, kind in reversed(paragraph):
+            closers = closers + 1 if kind == "close" else max(closers - (kind in ("open", "reopen", "edge")), 0)
+        result += paragraph if closers else [mark for mark in paragraph if mark[1] != "word"]
+    return result
+
+
 def _get_single_closer_level(source, at, stop):
     """-> how the text after a mark speaks for an end there.
 
@@ -551,6 +568,8 @@ def _get_single_turns(chunks, *, before="", opener=None, complete=True, scanned=
     kinds = []
     for mark in _SINGLE_QUOTE_OPEN_CLOSE:
         marks, stops = _get_single_turn_marks(source, mark, breaks, quoted, padded)
+        if padded:
+            marks = _get_marks_without_elisions(marks, stops)
         even_ends = _get_even_ends(marks) if padded else ()
         orphans, count, stop = [0] * len(marks), 0, len(stops) - 1
         for index in range(len(marks) - 1, -1, -1):
