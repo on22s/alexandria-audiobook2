@@ -8602,6 +8602,17 @@
     , "tests.test_epub_captured_bytes.EpubCapturedBytesTests.test_bytes_parser_preserves_path_output_without_reopening_source"
     , "tests.test_epub_captured_bytes.EpubCapturedBytesTests.test_corpus_reads_epub_source_once_and_creates_no_scratch_snapshot"
   ]
+  , "test_epub_chapter_limits": [
+    "tests.test_epub_chapter_limits.ChapterLimitTests.test_attribute_expansion_precedes_hidden_and_tolerant_walks"
+    , "tests.test_epub_chapter_limits.ChapterLimitTests.test_attributes_in_entity_markup_count_toward_the_output_limit"
+    , "tests.test_epub_chapter_limits.ChapterLimitTests.test_growth_boundary_in_each_reader"
+    , "tests.test_epub_chapter_limits.ChapterLimitTests.test_html_keeps_overlong_references_literal"
+    , "tests.test_epub_chapter_limits.ChapterLimitTests.test_implied_declarations_are_bounded_on_reuse_and_across_names"
+    , "tests.test_epub_chapter_limits.ChapterLimitTests.test_late_svg_bursts_use_only_intervening_source_bytes"
+    , "tests.test_epub_chapter_limits.ChapterLimitTests.test_shared_declaration_limits_and_nested_diagnostic"
+    , "tests.test_epub_chapter_limits.ChapterLimitTests.test_svg_native_limits_allow_the_stream_burst"
+    , "tests.test_epub_chapter_limits.ChapterLimitTests.test_utf16_damage_after_the_body_cannot_hide_declarations"
+  ]
   , "test_epub_experiment_uploads": [
     "tests.test_epub_experiment_uploads.EpubExperimentUploadsTests.test_discovery_and_explicit_inputs_under_either_upload_layout"
   ]
@@ -8686,7 +8697,9 @@
     , "tests.test_epub_head_metadata.StrayHeadContentTests.test_extraction_omits_head_text_and_the_export_builds"
   ]
   , "test_epub_hidden_attribute": [
-    "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_a_bom_first_utf16_lone_surrogate_is_refused_not_narrated"
+    "tests.test_epub_hidden_attribute.ChapterReaderLimitTests.test_html_readers_keep_overlong_references_and_hide_hidden_text"
+    , "tests.test_epub_hidden_attribute.ChapterReaderLimitTests.test_unsafe_chapter_attributes_stop_load_and_extraction"
+    , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_a_bom_first_utf16_lone_surrogate_is_refused_not_narrated"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_a_bom_first_utf16_member_with_u0000_is_refused_by_name"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_a_bom_utf16_lone_surrogate_outside_narrated_text_reads"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_a_bomless_utf16_control_is_named_for_the_control"
@@ -20229,6 +20242,7 @@
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_plain_attribute_limit_survives_package_recovery"
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_undo_delta_namespaces_match_reference_hidden_cut"
     , "tests.test_property_alignment_dos.AlignmentDosPropertyTests.test_uses_the_shared_profile"
+    , "tests.test_property_alignment_dos.ChapterAttributeProperties.test_chapter_attribute_growth_matches_the_shared_limit"
   ]
   , "test_property_british_replies": [
     "tests.test_property_british_replies.BritishReplyPropertyTests.test_a_sign_behind_the_closing_mark_may_be_left_out_or_moved_into_the_speech"

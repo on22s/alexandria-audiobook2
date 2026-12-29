@@ -445,5 +445,21 @@ class AlignmentDosPropertyTests(unittest.TestCase):
                 self.assertLessEqual(sum(map(len, kept)), limit + 10 * len(kept))
 
 
+class ChapterAttributeProperties(unittest.TestCase):
+    @given(name=st.sampled_from(('x', 'é', '章')), count=st.integers(1, 12),
+           quote=st.sampled_from(('"', "'")))
+    @example(name='x', count=9, quote='"')
+    def test_chapter_attribute_growth_matches_the_shared_limit(self, name, count, quote):
+        ref = f'&{name};'
+        value = 'a' * (512 + len(ref.encode()))
+        doc = (f'<!DOCTYPE p [<!ENTITY {name} "{value}">]>'
+               f'<p title={quote}{ref * count}{quote}>Visible</p>')
+        if count <= 8:
+            self.assertEqual(doc, alignment.cut_xml_subtrees(doc).visible)
+        else:
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'DTD'):
+                alignment.cut_xml_subtrees(doc)
+
+
 if __name__ == '__main__':
     unittest.main()

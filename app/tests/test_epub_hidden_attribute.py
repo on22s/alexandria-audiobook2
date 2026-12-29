@@ -6139,5 +6139,36 @@ class FuzzRefusalContractTests(unittest.TestCase):
                       common.is_expected_load_epub_value_error)
 
 
+class ChapterReaderLimitTests(unittest.TestCase):
+    def test_unsafe_chapter_attributes_stop_load_and_extraction(self):
+        value = 'x' * 1024
+        for codec in ('utf-8', 'utf-8-sig', 'utf-16-le', 'utf-16-be', 'iso-8859-1', 'windows-1252'):
+            label = 'UTF-16' if codec.startswith('utf-16') else codec.removesuffix('-sig')
+            doc = (f'<?xml version="1.0" encoding="{label}"?><!DOCTYPE html [<!ENTITY e "{value}">]>'
+                   f'<html xmlns="{XHTML_NS}"><body><p title="%s">Café.</p></body></html>')
+            for count in (1, 10):
+                raw = make_epub('', raw_document=(doc % ('&e;' * count)).encode(codec), toc_links=[])
+                with self.subTest(codec=codec, count=count):
+                    for read in (_load_bytes, lambda data: extract_epub_text('test.epub', archive_bytes=data)):
+                        if count == 1:
+                            self.assertEqual('Café.', read(raw).strip())
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'DTD'):
+                                read(raw)
+
+    def test_html_readers_keep_overlong_references_and_hide_hidden_text(self):
+        ref = '&#' + '9' * 4500 + ';'
+        for hidden in ('', '<p hidden="">Secret.</p>'):
+            for tag in ('p', 'textarea'):
+                doc = f'<html><body>{hidden}<{tag}>A {ref} &#66;.</{tag}></body></html>'
+                raw = make_epub('', media_type='text/html', raw_document=doc.encode(), toc_links=[])
+                with self.subTest(hidden=hidden, tag=tag):
+                    self.assertEqual(f'A {ref} B.', extract_epub_text('test.epub', archive_bytes=raw))
+                    self.assertEqual(f'A {ref} B.', _load_bytes(raw).strip())
+                    with mock.patch('epub_html5.Html5Reader.get_chapter', return_value=None):
+                        self.assertEqual(f'A {ref} B.', extract_epub_text('test.epub', archive_bytes=raw))
+                        self.assertEqual(f'A {ref} B.', _load_bytes(raw).strip())
+
+
 if __name__ == '__main__':
     unittest.main()
