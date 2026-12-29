@@ -27,7 +27,7 @@ from core import (
 )
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
-from review_startup import read_trace, get_failure_log_path
+from review_startup import read_trace, get_failure_log_path, get_safe_load_error
 from pydantic import BaseModel, Field
 from diagnostics import redact_text
 from llm_provider import (
@@ -313,7 +313,7 @@ def ensure_delivery_review_response():
             get_delivery_retry_chunks(snapshot["entries"], snapshot["entries"], snapshot["chunks"])
             retry_available = True
         except ValueError as exc:
-            reason = str(exc)
+            reason = redact_text(get_safe_load_error(exc))
     return {**info, "snapshot": snapshot["token"], "retry_available": retry_available,
             "retry_refusal": reason, "rows": [
                 {"entry": index, "speaker": snapshot["entries"][index - 1]["speaker"],
@@ -322,13 +322,17 @@ def ensure_delivery_review_response():
                 for index in info["entries"]]}
 
 
+def _raise_delivery_review_error(exc):
+    _raise_script_book_fault(exc)
+    raise HTTPException(status_code=409, detail=redact_text(get_safe_load_error(exc))) from exc
+
+
 @router.get("/api/annotated_script/delivery_review")
 async def get_delivery_review():
     try:
         return await asyncio.to_thread(ensure_delivery_review_response)
     except (OSError, ValueError) as exc:
-        _raise_script_book_fault(exc)
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        _raise_delivery_review_error(exc)
 
 
 def get_delivery_retry_instruct_context(snapshot):
@@ -417,7 +421,7 @@ async def retry_delivery_review(request: DeliveryRetryRequest, background_tasks:
     try:
         return await asyncio.to_thread(start_delivery_retry, background_tasks, request)
     except (OSError, ValueError) as exc:
-        raise HTTPException(status_code=409, detail=redact_text(str(exc))) from exc
+        _raise_delivery_review_error(exc)
 
 
 @router.post("/api/annotated_script/delivery_review/cancel")

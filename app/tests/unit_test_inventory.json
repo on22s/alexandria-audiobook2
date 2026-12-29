@@ -20475,6 +20475,19 @@
     , "tests.test_property_rules_state_machines.TestEditorStateMachine.runTest"
     , "tests.test_property_rules_state_machines.TestSavedBooksStateMachine.runTest"
   ]
+  , "test_property_script_route_refusals": [
+    "tests.test_property_script_route_refusals.ScriptRouteRefusalTests.test_an_unrelated_sizing_bug_with_the_same_message_propagates"
+    , "tests.test_property_script_route_refusals.ScriptRouteRefusalTests.test_batch_file_errors_keep_host_paths_private"
+    , "tests.test_property_script_route_refusals.ScriptRouteRefusalTests.test_delivery_does_not_translate_a_grouping_bug"
+    , "tests.test_property_script_route_refusals.ScriptRouteRefusalTests.test_delivery_file_errors_keep_host_paths_private"
+    , "tests.test_property_script_route_refusals.ScriptRouteRefusalTests.test_delivery_review_accepts_the_script_depth_limit"
+    , "tests.test_property_script_route_refusals.ScriptRouteRefusalTests.test_delivery_review_and_retry_reject_deep_scripts"
+    , "tests.test_property_script_route_refusals.ScriptRouteRefusalTests.test_delivery_review_refuses_corrupt_json_before_response_encoding"
+    , "tests.test_property_script_route_refusals.ScriptRouteRefusalTests.test_presets_cannot_expose_a_host_path_or_trace_in_localized_values"
+    , "tests.test_property_script_route_refusals.ScriptRouteRefusalTests.test_sizing_keeps_the_string_contract_and_does_not_relabel_caller_errors"
+    , "tests.test_property_script_route_refusals.ScriptRouteRefusalTests.test_unused_and_valid_prompts_still_start"
+    , "tests.test_property_script_route_refusals.ScriptRouteRefusalTests.test_used_invalid_lookups_get_the_same_localized_refusal_before_scheduling"
+  ]
   , "test_property_shared_voice": [
     "tests.test_property_shared_voice.SharedVoiceTests.test_a_spelling_that_had_a_card_keeps_it"
     , "tests.test_property_shared_voice.SharedVoiceTests.test_cards_speak_for_a_spelling_when_they_have_one_voice"

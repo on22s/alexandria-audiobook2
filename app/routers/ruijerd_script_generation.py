@@ -30,6 +30,7 @@ from book_state_transaction import (
 from script_recovery_guard import RECOVERY_CAST_INVALIDATED, get_fenced_recovery_status
 from script_recovery_facts import get_saved_source_proof
 from file_access import get_task_failure_text
+from review_startup import get_path_free_text
 from functools import partial
 from concurrent.futures import Future
 from pathlib import Path
@@ -140,7 +141,7 @@ from ruijerd_script_recovery_admission import (
     resolve_authoritative_run_spec,
 )
 from ruijerd_batch_script_jobs import (
-    _ExcessiveFormatWidthError,
+    _Step1FormatError,
     _has_excessive_format_width,
     _read_and_validate_batch_script_source,
     get_script_sizing_settings,
@@ -718,6 +719,7 @@ def _get_discard_confirmation(captured, state):
 
 
 def _raise_saved_prompt_brace_error(step, preset, allowed, *, cause=None):
+    preset = redact_text(get_path_free_text(preset)) if preset.isprintable() else "<redacted>"
     raise AppError(
         400,
         f'Saved {step} prompt preset "{preset}" has single curly braces ({{ and }}) '
@@ -744,33 +746,14 @@ def _validate_saved_script_prompts(config, *, step1_uses_model=None):
 
 
 def _validate_saved_script_prompts_for_format_error(config, exc):
-    """Rewrite a sizing str.format failure into the plain brace error, keeping other errors intact."""
-    generation = config.get("generation") if isinstance(config, dict) else None
-    mode = generation.get("three_pass_segmentation") if isinstance(generation, dict) else None
-    if mode == "quotes":
+    """Translate only a failure from the saved template itself."""
+    if not isinstance(exc, _Step1FormatError):
         return
-    if isinstance(exc, _ExcessiveFormatWidthError):
-        _validate_saved_script_prompts(config, step1_uses_model=True)
-        return
-    from experimental_prompts import get_prompt_templates_to_check, is_active_step1_format_error
-    step1_checks = [
-        check for check in get_prompt_templates_to_check(config, mode="start", step1_uses_model=True)
-        if check.step == "Step 1"
-    ]
-    if isinstance(exc, (KeyError, IndexError, AttributeError, TypeError)):
-        for check in step1_checks:
-            if _has_excessive_format_width(check.text):
-                continue
-            try:
-                check.text.format(**{field: "SAMPLE" for field in check.allowed_fields})
-            except (KeyError, IndexError, ValueError, AttributeError, TypeError) as probe_error:
-                if type(probe_error) is type(exc) and probe_error.args == exc.args:
-                    _validate_saved_script_prompts(config, step1_uses_model=True)
-        return
-    if any(_has_excessive_format_width(check.text) for check in step1_checks):
-        return
-    if is_active_step1_format_error(config, exc):
-        _validate_saved_script_prompts(config, step1_uses_model=True)
+    from experimental_prompts import get_prompt_templates_to_check
+    for check in get_prompt_templates_to_check(config, mode="start", step1_uses_model=True):
+        if check.step == "Step 1":
+            allowed = ", ".join(f"{{{field}}}" for field in check.allowed_fields)
+            _raise_saved_prompt_brace_error(check.step, check.preset, allowed, cause=exc)
 
 
 def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
@@ -812,9 +795,6 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
         def check_sizing(plan_settings):
             try:
                 return three_pass_refusal([job], config=config, settings=plan_settings, admission=capacity)
-            except (KeyError, IndexError) as exc:
-                _validate_saved_script_prompts_for_format_error(config, exc)
-                raise
             except OSError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             except ValueError as exc:
