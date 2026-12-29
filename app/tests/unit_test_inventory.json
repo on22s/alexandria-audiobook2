@@ -5304,7 +5304,8 @@
     , "tests.test_ci_cache_and_skip.WorkflowTests.test_seed_steps_match_each_live_cache_and_install_in_order"
   ]
   , "test_ci_ffmpeg_fallback": [
-    "tests.test_ci_ffmpeg_fallback.WindowsFfmpegInstallTests.test_every_windows_install_step_uses_the_shared_script"
+    "tests.test_ci_ffmpeg_fallback.WindowsFfmpegInstallTests.test_cached_archive_cannot_bypass_the_pinned_hash_or_use_path_or_chocolatey"
+    , "tests.test_ci_ffmpeg_fallback.WindowsFfmpegInstallTests.test_every_windows_install_step_uses_the_shared_script"
     , "tests.test_ci_ffmpeg_fallback.WindowsFfmpegInstallTests.test_installer_pins_url_and_sha256_and_verifies_before_extracting"
     , "tests.test_ci_ffmpeg_fallback.WindowsFfmpegInstallTests.test_no_workflow_installs_ffmpeg_with_chocolatey_directly"
     , "tests.test_ci_ffmpeg_fallback.WindowsFfmpegInstallTests.test_path_filters_trigger_on_the_shared_script"
@@ -17227,6 +17228,21 @@
     , "tests.test_native_windows_sound_temp_root_runner.NativeSoundWorkerReceiptTests.test_store_acceptance_refuses_before_loading_the_suite"
     , "tests.test_native_windows_sound_temp_root_runner.NativeSoundWorkerReceiptTests.test_success_receipt_reports_both_measured_flags"
     , "tests.test_native_windows_sound_temp_root_runner.NativeSoundWorkerReceiptTests.test_unrelated_store_error_propagates_before_loading_the_suite"
+  ]
+  , "test_native_windows_workers": [
+    "tests.test_native_windows_workers.NativeSelectionTests.test_default_splits_the_crash_loops_and_one_switch_serializes_both_jobs"
+    , "tests.test_native_windows_workers.NativeSelectionTests.test_owner_mode_refuses_another_platform_before_it_starts_a_worker"
+    , "tests.test_native_windows_workers.NativeSelectionTests.test_partition_never_drops_or_repeats_a_selector"
+    , "tests.test_native_windows_workers.NativeSelectionTests.test_per_method_selection_covers_both_promotion_classes_and_the_original_portable_set"
+    , "tests.test_native_windows_workers.NativeWorkerTests.test_four_parallel_workers_do_not_share_data_temp_locks_or_numba"
+    , "tests.test_native_windows_workers.NativeWorkerTests.test_hung_worker_reports_partial_stdout_and_stderr_before_failing"
+    , "tests.test_native_windows_workers.NativeWorkerTests.test_nonzero_exit_failure_skip_timeout_and_wrong_ids_cannot_certify_a_partial_run"
+    , "tests.test_native_windows_workers.NativeWorkerTests.test_owner_script_failure_is_fatal_even_when_every_unit_passes"
+    , "tests.test_native_windows_workers.NativeWorkerTests.test_real_child_reports_both_executed_test_ids"
+    , "tests.test_native_windows_workers.NativeWorkerTests.test_worker_limit_bounds_the_launches_that_run_at_once"
+    , "tests.test_native_windows_workers.NativeWorkerTests.test_workers_that_ran_in_the_windows_code_page_do_not_get_utf8_mode"
+    , "tests.test_native_windows_workers.NativeWorkflowTests.test_owner_keeps_the_six_unit_groups_and_all_three_native_invocations"
+    , "tests.test_native_windows_workers.NativeWorkflowTests.test_windows_cache_inputs_and_checkout_depths_are_job_specific"
   ]
   , "test_nested_dash_dialogue": [
     "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_a_clause_behind_the_last_quotation_is_narration"
