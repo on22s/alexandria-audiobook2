@@ -5267,6 +5267,13 @@
     "tests.test_cli_fixture.CliFixtureTests.test_real_command_preserves_arguments_output_and_nonzero_status"
     , "tests.test_cli_fixture.CliFixtureTests.test_real_command_runs_from_non_ascii_directory"
   ]
+  , "test_cli_stdout": [
+    "tests.test_cli_stdout.CliStdoutTests.test_benchmark_prints_sweep_and_saves_utf8_summary"
+    , "tests.test_cli_stdout.CliStdoutTests.test_compare_writes_corrected_rows_through_a_legacy_pipe"
+    , "tests.test_cli_stdout.CliStdoutTests.test_download_reports_the_original_error_and_removes_staged_files"
+    , "tests.test_cli_stdout.CliStdoutTests.test_evaluation_reports_the_adapter_and_saves_its_status"
+    , "tests.test_cli_stdout.CliStdoutTests.test_profiler_reports_an_empty_manifest"
+  ]
   , "test_cli_subprocess_utf8_encoding": [
     "tests.test_cli_subprocess_utf8_encoding.LegacyLocaleSubprocessTests.test_build_whisper_hip_rocminfo_decodes_utf8_and_invalid_bytes"
     , "tests.test_cli_subprocess_utf8_encoding.LegacyLocaleSubprocessTests.test_control_unencoded_text_subprocess_fails_on_utf8_and_invalid_bytes"

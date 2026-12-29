@@ -376,8 +376,14 @@ def snapshot_download(repo_id,local_dir,allow_patterns,revision=None):
     Path(local_dir,'model.safetensors').write_bytes(b'fixture')
     return local_dir
 ''')
-            result=subprocess.run([sys.executable,'download_model.py'],cwd=root,capture_output=True,text=True,timeout=20)
+            # The copied CLI uses the checkout's shared output helper and its imports.
+            env = dict(os.environ, PYTHONPATH=str(ROOT / 'app'), PYTHONIOENCODING='cp1252', PYTHONUTF8='0')
+            result=subprocess.run([sys.executable,'download_model.py'],cwd=root,capture_output=True,
+                                  encoding='cp1252',env=env,timeout=20)
             self.assertEqual(1,result.returncode,result.stderr)
+            self.assertIn(r'\u2713 Model weights downloaded', result.stdout)
+            self.assertIn(r'\u2717 ERROR: processor interrupted', result.stdout)
+            self.assertIn('OSError: processor interrupted', result.stderr)
             self.assertIn('processor interrupted',result.stdout)
             self.assertFalse((root/'models/whisper-base').exists())
             self.assertEqual([],list((root/'models').iterdir()))

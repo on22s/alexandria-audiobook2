@@ -60,7 +60,8 @@ from adapter_checkpoint_transaction import (AdapterReferenceError, ensure_adapte
                                             get_adapter_serving_metadata, GENERATION_FILES)
 from device_utils import normalize_device
 from utils import atomic_json_write
-from review_startup import get_safe_error, get_safe_file_name, install_path_free_excepthook
+from review_startup import (ensure_stdout_prints_all_text, get_safe_error, get_safe_file_name,
+                            install_path_free_excepthook)
 from archive_utils import read_zip_member_bounded
 # One EPUB markup decision (Rule 15): the shared readers name a UTF-32 or
 # NUL-bearing member instead of decoding it into a NUL-interleaved passage
@@ -1153,10 +1154,7 @@ def llm_describe(llm, narrator: str, summary: str,
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 def main() -> int:
-    # Preserve the selected output encoding, but escape characters a redirected
-    # legacy Windows console cannot represent instead of aborting publication.
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(errors="backslashreplace")
+    ensure_stdout_prints_all_text()
     parser = argparse.ArgumentParser(description="Profile narrator voices via acoustics + LLM")
     parser.add_argument("--manifest",   default=MANIFEST)
     parser.add_argument("--model",      default=MODEL_PATH,    help="Path to GGUF model")
