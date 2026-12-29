@@ -37,7 +37,7 @@ from device_utils import normalize_device, resolve_device
 from link_check import is_link_or_junction
 from review_startup import ensure_stdout_prints_all_text, get_path_free_text, get_safe_error, get_safe_file_name
 from tts import TTSEngine
-from utils import atomic_json_write, is_path_inside
+from utils import atomic_json_write, is_file_cache_token_trusted, is_path_inside
 from voicelab_language import (
     PROBES_BY_LANGUAGE,
     get_score_comparability,
@@ -252,11 +252,15 @@ def partition_unique_candidates(adapter_dir: str, candidates_root: str, *, produ
         raise ValueError("evaluation candidates are outside the adapter")
     # Windows st_ctime is creation time: a same-size rewrite can retain every
     # stat field after restoring mtime. Rehash there instead of trusting a
-    # cached content identity that native stat cannot attest.
+    # cached content identity that native stat cannot attest. Elsewhere, two
+    # writes in one clock tick can also leave every stat field equal (#4570), so
+    # each file must have been unchanged for a while when the snapshot began.
     if (not sys.platform == "win32"
-            and production_snapshot is not None and len(production_snapshot) == 3
-            and production_snapshot[1] == get_adapter_generation_file_identity(adapter_dir)):
-        production_generation, _identity, production_hash = production_snapshot
+            and production_snapshot is not None and len(production_snapshot) == 4
+            and production_snapshot[1] == get_adapter_generation_file_identity(adapter_dir)
+            and all(is_file_cache_token_trusted(entry[1:], production_snapshot[3])
+                    for entry in production_snapshot[1])):
+        production_generation, _identity, production_hash, _captured_at_ns = production_snapshot
     else:
         production_hash = get_checkpoint_sha256(adapter_dir)
         production_generation = get_adapter_generation_sha256(adapter_dir)
@@ -806,6 +810,7 @@ def main() -> int:
         candidate_id = "production"
         publication_started = False
         try:
+            captured_at_ns = time.time_ns()  # before the stat, so a slow capture stays conservative
             checkpoint_identity = get_adapter_generation_file_identity(adapter_dir)
             result = evaluate_adapter(entry, args.models_dir, active_engine, embedding_model, device,
                                       synthesis_settings=synthesis_settings,
@@ -819,7 +824,7 @@ def main() -> int:
             production_hash, unique_candidates, duplicate_candidates, skipped_candidates = (
                 partition_unique_candidates(adapter_dir, candidates_root,
                     production_snapshot=(result["evidence"]["adapter_generation_sha256"],
-                        checkpoint_identity, result["evidence"]["checkpoint_sha256"])))
+                        checkpoint_identity, result["evidence"]["checkpoint_sha256"], captured_at_ns)))
             result["checkpoint_sha256"] = production_hash
             available_candidates = [candidate_id for candidate_id, _path, _hash
                                     in unique_candidates]

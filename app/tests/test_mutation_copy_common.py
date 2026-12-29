@@ -1,5 +1,6 @@
 """Pin the shared tracked-file copy helper and selftest checks (#3435)."""
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -118,6 +119,49 @@ class MutationCopyHelperBehaviorTests(unittest.TestCase):
                 "{}\n",
                 (dst / "ab_test_runtime" / "fixtures" / "needed.json").read_text(encoding="utf-8"),
             )
+
+    def test_a_workflow_test_passes_its_baseline_inside_the_copy(self):
+        # #4575: like test_release_verifier, this module joins the parts of a path
+        # and lists the folder. The helper for literally named files finds neither.
+        with tempfile.TemporaryDirectory() as tmp:
+            root, dst, tracked = Path(tmp) / "src", Path(tmp) / "dst", Path(tmp) / "tracked"
+            dst.mkdir()
+            self._make_git_repo(root)
+            shutil.copytree(ROOT / ".github", root / ".github")
+            workflows = sorted(p.name for p in (root / ".github" / "workflows").glob("*.yml"))
+            self.assertIn("tests.yml", workflows)
+            os.symlink("release.yml", root / ".github" / "link.yml")
+            (root / "app" / "tests" / "__init__.py").write_text("", encoding="utf-8")
+            (root / "app" / "tests" / "test_workflows.py").write_text(
+                "import unittest\n"
+                "from pathlib import Path\n"
+                "FOLDER = Path(__file__).resolve().parents[2] / '.github' / 'workflows'\n"
+                "class WorkflowTests(unittest.TestCase):\n"
+                "    def test_named(self):\n"
+                "        self.assertIn('unit', (FOLDER / 'tests.yml').read_text(encoding='utf-8'))\n"
+                "    def test_listed(self):\n"
+                f"        self.assertEqual({workflows!r}, sorted(p.name for p in FOLDER.glob('*.yml')))\n",
+                encoding="utf-8")
+            env = {k: v for k, v in get_isolated_git_environment().items() if k != "PYTHONPATH"}
+            subprocess.run(["git", "-C", str(root), "add", "-f", "--", ".github", "app/tests"], check=True, env=env)
+            (root / ".github" / "untracked.yml").write_text("SECRET\n", encoding="utf-8")
+            script = (
+                f'source "{COMMON_HELPER}"\n'
+                'fail_probe() { echo "FAIL_PROBE: $*" >&2; exit 9; }\n'
+                'copy_tracked_repo_files "$1" "$2" "$3" "$4" fail_probe\n'
+            )
+            res = self._run_helper(script, str(root), str(dst), str(tracked), sys.executable)
+            self.assertEqual(0, res.returncode, res.stderr)
+            baseline = subprocess.run([sys.executable, "-m", "unittest", "tests.test_workflows"], cwd=dst / "app",
+                                      env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(0, baseline.returncode, baseline.stderr)
+            self.assertIn("Ran 2 tests", baseline.stderr)
+
+            def get_files(tree):
+                return {p.relative_to(tree).as_posix() for p in (tree / ".github").rglob("*") if not p.is_dir()}
+
+            self.assertEqual({".github/untracked.yml"}, get_files(root) - get_files(dst))
+            self.assertEqual("release.yml", os.readlink(dst / ".github" / "link.yml"))
 
     def test_inaccessible_tracked_file_invokes_fail_callback(self):
         with tempfile.TemporaryDirectory() as tmp:

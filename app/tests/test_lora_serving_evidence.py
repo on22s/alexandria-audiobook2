@@ -24,6 +24,8 @@ import pursena_lora_promotion
 import pursena_lora_serving
 from tests.refactor_patch_helpers import patch_family
 from tests import test_lora_evaluation as fixture
+from tests.test_lora_evaluation_io import (get_production_snapshot, rewrite_with_restored_mtime,
+                                           run_after_files_settle)
 from tests.test_support import SyntheticEvaluationEngine, get_speechbrain_fetching_modules, write_test_serving_adapter
 
 evaluation = fixture.evaluation
@@ -154,11 +156,9 @@ class ServingEvidenceTests(unittest.TestCase):
     def test_cache_reuse_tracks_config_and_metadata_native_versions_even_with_restored_mtime(self):
         for filename, old, new in (('adapter_config.json', '"lora_alpha": 4', '"lora_alpha": 8'),
                                    ('training_meta.json', 'Known synthetic reference.', 'Other synthetic reference.')):
-            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as tmp:
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as tmp, run_after_files_settle():
                 adapter = Path(tmp) / 'voice';write_test_serving_adapter(adapter)
-                snapshot = (evidence.get_adapter_generation_sha256(adapter),
-                            evidence.get_adapter_generation_file_identity(adapter),
-                            evaluation.get_checkpoint_sha256(str(adapter)))
+                snapshot = get_production_snapshot(adapter)
                 candidates = str(adapter / 'candidates')
                 with patch.object(evaluation, 'get_adapter_generation_sha256', wraps=evidence.get_adapter_generation_sha256) as hashing:
                     evaluation.partition_unique_candidates(str(adapter), candidates, production_snapshot=snapshot)
@@ -167,9 +167,8 @@ class ServingEvidenceTests(unittest.TestCase):
                     else:
                         hashing.assert_not_called()
                 path = adapter / filename;version = path.stat();text = path.read_text()
-                self.assertIn(old, text);path.write_text(text.replace(old, new))
+                self.assertIn(old, text);rewrite_with_restored_mtime(path, text.replace(old, new).encode())
                 self.assertEqual(version.st_size, path.stat().st_size)
-                os.utime(path, ns=(version.st_atime_ns, version.st_mtime_ns))
                 with patch.object(evaluation, 'get_adapter_generation_sha256', wraps=evidence.get_adapter_generation_sha256) as hashing:
                     evaluation.partition_unique_candidates(str(adapter), candidates, production_snapshot=snapshot)
                     hashing.assert_called_once_with(str(adapter))

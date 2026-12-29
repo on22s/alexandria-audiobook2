@@ -13,12 +13,13 @@ copy_tracked_repo_files() {
         # Runtime/user data stays out even in the impossible case that an ignore
         # rule was broken and one of these paths is tracked (Rule 27). The large
         # data/asset trees have no Python imports from the test suite;
-        # tools/listening_lab is 6.8 MB of JavaScript assets.
+        # tools/listening_lab is 6.8 MB of JavaScript assets. .github/ is small
+        # and stays in: tests list its workflows or build their paths (#4575).
         case "$f" in
             app/env/*|app/venv/*|app/.venv/*|app/uploads/*|app/logs/*| \
             app/output_audio/*|app/output_audio_cloned/*| \
             ab_test_runtime/*|docs/*|codebase-analysis-docs/*|run_chains/*| \
-            fork-adoption-evidence/*|reports/*|.github/*|.githooks/*| \
+            fork-adoption-evidence/*|reports/*|.githooks/*| \
             .claude/*|tools/listening_lab/*) continue ;;
         esac
         # Both test -e and git ls-files --deleted can mistake a permission
