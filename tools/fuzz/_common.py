@@ -547,7 +547,16 @@ def is_expected_load_epub_value_error(exc: BaseException) -> bool:
     """Return whether a ValueError is a documented load_epub refusal."""
     if not isinstance(exc, ValueError):
         return False
-    return ((str(exc).startswith(_LOAD_EPUB_VALUE_ERROR_PREFIXES)
+    message = str(exc)
+    if message in ('EPUB package XML exceeds the size limit',
+                   'EPUB package XML exceeds the size limit or changed'):
+        return _is_epub_refusal_site(exc, _BOUNDED_MEMBER_SITES)
+    if message in ('Unsafe EPUB archive member: directory',
+                   'Unsafe EPUB archive member: not a regular file'):
+        return _is_epub_refusal_site(exc, {_PACKAGE: {'_validate_zip_member_entry'}})
+    if message.startswith('EPUB package has too many attributes or namespace names: '):
+        return _is_epub_refusal_site(exc, {_ALIGNMENT: {'_check_opf_attribute_budget'}})
+    return ((message.startswith(_LOAD_EPUB_VALUE_ERROR_PREFIXES)
              and _is_epub_refusal_site(exc, _LOAD_SITES))
             or is_expected_zip_value_error(exc))
 
