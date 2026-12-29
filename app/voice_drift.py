@@ -26,7 +26,8 @@ from typing import Any
 from experiments.library_voice_fidelity import ecapa_pairs
 from review_startup import get_safe_error
 from utils import is_path_inside
-from tts import get_chunk_voice_inputs, get_resolved_speaker, voice_category, _resolve_asset_path
+from project_scope_voices import get_chunk_voice_inputs
+from tts import get_resolved_speaker, voice_category, _resolve_asset_path
 from timeline_anchors import resolve_timeline_anchors
 from voice_manifest import get_resolved_adapter_path
 from windows_file_identity import ensure_windows_file_identity

@@ -585,6 +585,10 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                             cfg.get("type") or "custom", cfg.get("adapter_id"),
                             candidate["type"], adapter_id):
                         cfg["adapter_generation_sha256"] = None
+                    # Clear stale legacy default_style when switching onto a LoRA voice,
+                    # matching Voices tab save behavior (#4460, #4507).
+                    if cfg.get("default_style") is not None:
+                        cfg["default_style"] = ""
                     cfg.update({
                         "type": candidate["type"], "adapter_id": adapter_id,
                         "adapter_path": (f"builtin_lora/{adapter_id}" if candidate["type"] == "builtin_lora"

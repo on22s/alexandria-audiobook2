@@ -235,6 +235,61 @@ class DriftVoiceStateTests(unittest.TestCase):
             self.assertEqual(before, Path(manager.chunks_path).read_bytes())
             self.assertNotIn('drift', manager.load_chunks()[2])
 
+    def test_ensemble_member_alias_change_splits_drift_groups_and_references(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = self.rows(root, 4, speaker='CROWD')
+            config = {
+                'CROWD': {'type': 'ensemble', 'members': ['ANNA', 'BEN', 'CARL']},
+                'ANNA': {'type': 'custom', 'voice': 'Ryan'},
+                'CARL': {'type': 'custom', 'voice': 'Serena'},
+                'BEN': {
+                    'alias_of': 'ANNA',
+                    'versions': {'v_carl': {'alias_of': 'CARL'}},
+                    'version_timeline': [{'from_index': 2, 'version_id': 'v_carl'}],
+                },
+            }
+            manager = ProjectManager(str(root))
+            for index, row in enumerate(rows):
+                self.assertEqual(
+                    manager.get_chunk_voice_inputs(config, row, index),
+                    voice_drift.get_chunk_voice_inputs(config, row, index),
+                )
+            groups, keys = voice_drift.get_drift_voice_groups(rows, config)
+            self.assertEqual(2, len(groups))
+            self.assertEqual(keys[0], keys[1])
+            self.assertEqual(keys[2], keys[3])
+            self.assertNotEqual(keys[0], keys[2])
+
+            report, pairs = self.run_check(root, config, rows)
+            self.assertEqual([(101, 100), (103, 102)], pairs)
+            by_uid = {row['uid']: row for row in report['results']}
+            self.assertEqual('self', by_uid['u0']['reference'])
+            self.assertEqual('chunk:u0', by_uid['u1']['reference'])
+            self.assertEqual('self', by_uid['u2']['reference'])
+            self.assertEqual('chunk:u2', by_uid['u3']['reference'])
+
+    def test_ensemble_member_cards_honors_custom_resolve_alias(self):
+        chunks = [
+            {'id': 0, 'uid': 'u0', 'speaker': 'CROWD', 'status': 'done', 'audio_path': 'a.wav'},
+            {'id': 1, 'uid': 'u1', 'speaker': 'CROWD', 'status': 'done', 'audio_path': 'b.wav'},
+        ]
+        config = {
+            'CROWD': {'type': 'ensemble', 'members': ['ANNA', 'BEN', 'CARL']},
+            'ANNA': {'type': 'custom', 'voice': 'Ryan'},
+            'BEN': {'type': 'custom', 'voice': 'Ryan'},
+            'CARL': {'type': 'custom', 'voice': 'Serena'},
+        }
+        first = voice_drift.get_chunk_voice_inputs(
+            config, chunks[0], 0, resolve_alias=lambda name, _cfg: 'ANNA' if name == 'BEN' else name,
+        )
+        second = voice_drift.get_chunk_voice_inputs(
+            config, chunks[0], 0, resolve_alias=lambda name, _cfg: 'CARL' if name == 'BEN' else name,
+        )
+        self.assertEqual(['ANNA', 'ANNA', 'CARL'], first['CROWD']['member_cards'])
+        self.assertEqual(['ANNA', 'CARL', 'CARL'], second['CROWD']['member_cards'])
+        self.assertNotEqual(first, second)
+
 
 if __name__ == '__main__':
     unittest.main()

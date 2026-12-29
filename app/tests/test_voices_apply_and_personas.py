@@ -657,5 +657,109 @@ class GeneratePersonasGpuClaimOrderTests(unittest.TestCase):
             self.assertEqual("successor", state["persona"]["accepts_manual_requests"])
 
 
+class VoiceSuggestionLegacyDefaultStyleTests(unittest.TestCase):
+    """#4507: applying a LoRA suggestion clears stale legacy default_style."""
+
+    def test_apply_and_bulk_apply_clear_legacy_default_style_for_lora_and_builtin_lora(self):
+        import tts
+
+        catalog = [
+            {"adapter_id": "warm_alto", "name": "Warm Alto", "type": "lora"},
+            {"adapter_id": "builtin_sage", "name": "Builtin Sage", "type": "builtin_lora"},
+        ]
+        for adapter_id in ("warm_alto", "builtin_sage"):
+            for style in ("", "   ", "Calm, measured"):
+                for bulk in (False, True):
+                    with self.subTest(adapter_id=adapter_id, style=style, bulk=bulk), \
+                         _suggestion_fixture() as (root, client), \
+                         patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=catalog):
+                        cfg_path = root / "voice_config.json"
+                        lib_path = root / "voice_library.json"
+                        atomic_json_write({
+                            "Hero": {"type": "custom", "voice": "Ryan", "default_style": "Legacy gruff"},
+                            "Companion": {"type": "custom", "voice": "Aiden"},
+                        }, str(cfg_path))
+                        suggestion = {
+                            "adapter_id": adapter_id,
+                            "book_id": "active-book",
+                            "character_style": style,
+                        }
+                        if bulk:
+                            res = client.post("/api/suggest_voices/apply_bulk", json={
+                                "cast": "series",
+                                "suggestions": {"Hero": suggestion},
+                            })
+                        else:
+                            res = client.post("/api/suggest_voices/apply", json={
+                                "character": "Hero",
+                                "cast": "series",
+                                "suggestion": suggestion,
+                            })
+                        self.assertEqual(200, res.status_code, res.text)
+                        saved = json.loads(cfg_path.read_text(encoding="utf-8"))["Hero"]
+                        self.assertEqual("", saved["default_style"])
+                        self.assertEqual(
+                            f"Line {style.strip()}".strip(),
+                            tts.get_lora_served_instruct(saved, "Line"),
+                        )
+                        # The archived previous custom voice retains its original default_style.
+                        self.assertEqual("Legacy gruff", saved["candidates"][0]["default_style"])
+                        # Cast library entry also has cleared default_style.
+                        lib = json.loads(lib_path.read_text(encoding="utf-8"))
+                        lib_cfg = lib["casts"]["series"]["members"]["hero"]["config"]
+                        self.assertEqual("", lib_cfg["default_style"])
+
+    def test_apply_clears_legacy_default_style_from_alternate_spelling_and_keeps_absent_absent(self):
+        import tts
+
+        with _suggestion_fixture() as (root, client):
+            cfg_path = root / "voice_config.json"
+            atomic_json_write({
+                "hero": {"type": "custom", "voice": "Ryan", "default_style": "Old fallback"},
+                "Companion": {"type": "custom", "voice": "Aiden"},
+            }, str(cfg_path))
+            res = client.post("/api/suggest_voices/apply_bulk", json={
+                "suggestions": {
+                    "Hero": {"adapter_id": "warm_alto", "book_id": "active-book", "character_style": ""},
+                    "Companion": {"adapter_id": "warm_alto", "book_id": "active-book", "character_style": ""},
+                },
+            })
+            self.assertEqual(200, res.status_code, res.text)
+            all_cards = json.loads(cfg_path.read_text(encoding="utf-8"))
+            self.assertEqual("Old fallback", all_cards["hero"]["default_style"])
+            self.assertEqual("", all_cards["Hero"]["default_style"])
+            self.assertEqual("Line", tts.get_lora_served_instruct(all_cards["Hero"], "Line"))
+            self.assertNotIn("default_style", all_cards["Companion"])
+
+    def test_reapplying_same_lora_with_empty_default_style_keeps_finished_audio(self):
+        from utils import character_voice_seed
+
+        with _suggestion_fixture() as (root, client):
+            cfg_path = root / "voice_config.json"
+            chunks_path = root / "chunks.json"
+            seed = str(character_voice_seed("Hero"))
+            atomic_json_write({
+                "Hero": {
+                    "type": "lora",
+                    "adapter_id": "warm_alto",
+                    "adapter_path": "lora_models/warm_alto",
+                    "character_style": "Calm",
+                    "default_style": "",
+                    "seed": seed,
+                },
+            }, str(cfg_path))
+            atomic_json_write([{
+                "id": 0, "uid": "u0", "speaker": "Hero", "text": "Synthetic hero line.",
+                "status": "done", "audio_path": "audio/c0.wav",
+            }], str(chunks_path))
+            res = client.post("/api/suggest_voices/apply", json={
+                "character": "Hero",
+                "suggestion": {"adapter_id": "warm_alto", "book_id": "active-book", "character_style": "Calm"},
+            })
+            self.assertEqual(200, res.status_code, res.text)
+            chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
+            self.assertEqual("done", chunks[0]["status"])
+
+
 if __name__ == "__main__":
     unittest.main()

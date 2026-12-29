@@ -203,6 +203,95 @@ class PersonaRecoverySpellingTests(unittest.TestCase):
         self.assertEqual(LORA_ELM, saved["pip"])
         self.assertIn(vid, saved["Pip"]["versions"])
 
+    def test_recover_absent_spelling_strips_idle_states_and_keeps_manual_and_playback_versions(self):
+        active_id = "_".join(("state", "active", "kept"))
+        timeline_id = "_".join(("state", "timeline", "kept"))
+        clip_id = "_".join(("state", "clip", "kept"))
+        idle_id = "_".join(("state", "idle", "dropped"))
+        source = {
+            **LORA_OAK,
+            "active_version": "_".join(("state", "active", "kept")),
+            "version_timeline": [
+                {"from_index": 0, "version_id": timeline_id},
+                {"from_index": 1, "version_id": f"delivery:whisper:{clip_id}"},
+            ],
+            "versions": {
+                "manual_ver": VIVIAN,
+                active_id: {"persona_state": {"speaker": "Amelie", "version_id": active_id}, **SERENA},
+                timeline_id: {"persona_state": {"speaker": "Amelie", "version_id": timeline_id}, **RYAN},
+                clip_id: {"persona_state": {"speaker": "Amelie", "version_id": clip_id}, **LORA_ELM},
+                idle_id: {"persona_state": {"speaker": "Amelie", "version_id": idle_id}, **VIVIAN},
+            },
+        }
+        # State recovery onto an absent accent spelling strips only the idle persona_state.
+        saved, vid = self._run_recover({"Amelie": source}, "AMELIE\u0301", with_state=True)
+        self.assertEqual(source, saved["Amelie"])
+        self.assertEqual(
+            {"manual_ver", active_id, timeline_id, clip_id, vid},
+            set(saved["AMELIE\u0301"]["versions"]),
+        )
+        self.assertNotIn(idle_id, saved["AMELIE\u0301"]["versions"])
+
+        # Base recovery onto an absent spelling with ONLY idle states omits `versions` completely.
+        only_idle = {**LORA_OAK, "versions": {idle_id: {"persona_state": {"speaker": "Amelie", "version_id": idle_id}, **VIVIAN}}}
+        saved_base, _ = self._run_recover({"Amelie": only_idle}, "AMELIE\u0301", with_state=False)
+        self.assertEqual(only_idle, saved_base["Amelie"])
+        self.assertNotIn("versions", saved_base["AMELIE\u0301"])
+
+        # Following an alias on an alternate spelling also strips idle states from the target card.
+        saved_alias, vid_alias = self._run_recover({"PIP": {"alias_of": "TOM"}, "TOM": source}, "Pip", with_state=True)
+        self.assertNotIn(idle_id, saved_alias["Pip"]["versions"])
+        self.assertEqual({"manual_ver", active_id, timeline_id, clip_id, vid_alias}, set(saved_alias["Pip"]["versions"]))
+
+        # Existing card on the exact spelling keeps its own idle persona_state versions untouched.
+        saved_own, vid_own = self._run_recover({"AMELIE\u0301": only_idle}, "AMELIE\u0301", with_state=True)
+        self.assertEqual({idle_id, vid_own}, set(saved_own["AMELIE\u0301"]["versions"]))
+
+    def test_recover_absent_spelling_still_refuses_malformed_versions_on_source(self):
+        with self.assertRaises(rv.HTTPException) as exc:
+            self._run_recover({"Amelie": {**LORA_OAK, "versions": 7}}, "AMELIE\u0301", with_state=True)
+        self.assertEqual(400, exc.exception.status_code)
+
+    def test_advanced_run_with_kept_voices_uses_shared_filter_and_tolerates_bad_timeline(self):
+        idle_id = "_".join(("state", "idle", "adv"))
+        active_id = "_".join(("state", "active", "adv"))
+        source = {
+            **LORA_OAK,
+            "active_version": "_".join(("state", "active", "adv")),
+            "version_timeline": [None, {}, {"version_id": ["bad"]}],
+            "versions": {
+                "manual_keep": VIVIAN,
+                active_id: {"persona_state": {"speaker": "Amelie", "version_id": active_id}, **SERENA},
+                idle_id: {"persona_state": {"speaker": "Amelie", "version_id": idle_id}, **RYAN},
+            },
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            script = (
+                [{"speaker": "AMELIE\u0301", "text": line, "speaker_gender": "female", "speaker_age_group": age}
+                 for age in ("teen", "adult") for line in LINES * 5]
+                + [{"speaker": "Amelie", "text": LINES[0]}]
+            )
+            for name, data in (
+                ("annotated_script", script),
+                ("voice_config", {"Amelie": source, "AMELIE\u0301": {}}),
+                ("config", {}),
+                ("state", {"active_book_id": "book", "book_generation": "one"}),
+            ):
+                (root / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
+            run_main(
+                folder,
+                ["--advanced", "--speaker", "AMELIE\u0301"],
+                engine=FakeEngine(folder),
+                reply=lambda *_a, **_kw: {"description": "Bright clear voice.", "ref_text": LINES[0]},
+            )
+            saved = json.loads((root / "voice_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(source, saved["Amelie"])
+            versions = saved["AMELIE\u0301"]["versions"]
+            self.assertIn("manual_keep", versions)
+            self.assertIn(active_id, versions)
+            self.assertNotIn(idle_id, versions)
+
 
 class LegacyAliasPersonaTests(unittest.TestCase):
     """#3841 and #3846: persona validation, save, and main() honor legacy `alias` links."""

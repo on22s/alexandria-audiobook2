@@ -14,14 +14,15 @@ from review_startup import get_safe_error
 from tts import get_voice_alias, voice_category
 from utils import atomic_json_write
 from elinalise_advanced_personas import get_persona_refs_dir
+from elinalise_speaker_aliases import _is_card_voice_set
 
 PERSONA_TEXT_FIELDS = ("description", "ref_text", "persona_status", "persona_ref")
 
 
-def _get_failed_text(card):
+def _get_failed_text(card, *, allow_approved_voice=False):
     """What a failed preview leaves on a card, or None if the card can't come from one."""
     if (not isinstance(card, dict) or card.get("ref_audio") or card.get("persona_status") != "generated"
-            or card.get("voice_status") == "approved"):
+            or (not allow_approved_voice and card.get("voice_status") == "approved")):
         return None
     texts = {field: card.get(field) for field in ("description", "ref_text")}
     if not all(isinstance(text, str) for text in texts.values()):
@@ -48,8 +49,11 @@ class FailedPreviews:
         self.failed = {name: entry for name, entry in failed.items() if isinstance(entry, dict)} if isinstance(failed, dict) else {}
 
     def is_failed(self, name, card):
-        text = _get_failed_text(card)
-        return text is not None and text == self.failed.get(name, {}).get("text")
+        entry = self.failed.get(name)
+        if not isinstance(entry, dict):
+            return False
+        text = _get_failed_text(card, allow_approved_voice=entry.get("pre_approved") is True)
+        return text is not None and text == entry.get("text")
 
     def get_voices_without_texts(self, voices):
         """`voices` as they were before the previews failed, so that a run decides as it did then."""
@@ -76,13 +80,23 @@ class FailedPreviews:
 
     def save(self, saved, voices, names):
         """After `voices` replaced the cards `saved`, record the texts that the failed `names` have now, and forget
-        each card that changed since its failure."""
+        each card that changed since its failure.
+
+        A bare preset that already carried `voice_status == "approved"` before the run was still pending
+        (`tts.voice_is_set` is False) and selected by `--new-only`, so it stays retryable via `pre_approved`
+        while post-failure approval of an ordinary failed card still keeps that voice (#4499, #4513)."""
         before = self.get_voices_without_texts(saved)
         failed = {name: entry for name, entry in self.failed.items() if self.is_failed(name, voices.get(name))}
         for name in names:
-            text = _get_failed_text(voices.get(name))
+            prior = before.get(name)
+            pre_approved = (isinstance(prior, dict) and prior.get("voice_status") == "approved"
+                            and not _is_card_voice_set(prior))
+            text = _get_failed_text(voices.get(name), allow_approved_voice=pre_approved)
             if text is not None:
-                failed[name] = {"text": text, "is_new": name not in before}
+                entry = {"text": text, "is_new": name not in before}
+                if pre_approved:
+                    entry["pre_approved"] = True
+                failed[name] = entry
         if failed == self.failed:
             return
         try:
