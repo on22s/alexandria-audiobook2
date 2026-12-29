@@ -19,6 +19,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
@@ -120,6 +121,70 @@ class FermutTests(unittest.TestCase):
         self.assertEqual(f["executed"], 1)
         found = report.warnings(f, None, {}, [])
         self.assertTrue(any("other statuses" in w for w in found), found)
+
+    def test_large_skipped_set_preserves_counts_and_diffs_in_bounded_memory(self):
+        # One non-BMP character widens a whole-file Python string to four bytes per character.
+        path = self.repo / "fermut.json"
+        drop = ',\n        "b": x + 2'
+        survivor = _fermut_outcome("survived", self.file, 3, "dict-item-drop", drop,
+                                   span=_span_of(SOURCE, drop))
+        killed = _fermut_outcome("killed", self.file)
+        expected = self.read([survivor, killed])
+        skipped = _fermut_outcome("skipped", self.file, original="x" * 4096, reason="coverage")
+        other = _fermut_outcome("skipped", str(self.repo / "calc.py"), filter="diff-only")
+        pair = json.dumps(skipped) + "," + json.dumps(other) + ","
+        expected["skipped_on_named_modules"] = {"coverage": 3000}
+        with path.open("w", encoding="utf-8") as stream:
+            stream.write('{"outcomes":[' + json.dumps(survivor) + ",")
+            for _ in range(3000):
+                stream.write(pair)
+            stream.write(json.dumps(killed) + '],"note":"\U0001f600"}')
+        tracemalloc.start()
+        try:
+            actual = report.read_fermut(path, self.repo, ["pkg/calc.py"])
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(actual, expected)
+        self.assertLess(peak, 4 * 1024 * 1024)
+
+    @ACTIVE_SETTINGS
+    @given(st.text(max_size=80), st.sampled_from([None, 2]), st.booleans())
+    @example('",\n  "outcomes": [ { "a": "x\\y" } ]\n', 2, False)
+    def test_only_top_level_outcomes_count_across_string_boundaries(self, text, indent, ascii_only):
+        path = self.repo / "fermut.json"
+        original = text + '",\\\n]}[\U0001f600' * 12000
+        survivor = _fermut_outcome("survived", self.file, 4, original=original, replacement=text,
+                                   span=_span_of(SOURCE, "+"), extra=[{"nested": [text, {}, None]}])
+        data = {"meta": {"outcomes": [{"status": "errored"}]}, "label": "outcomes",
+                "outcomes": [survivor], "tail": [{"outcomes": []}]}
+        path.write_text(json.dumps(data, ensure_ascii=ascii_only, indent=indent), encoding="utf-8")
+        result = report.read_fermut(path, self.repo, ["pkg/calc.py"])
+        self.assertEqual((result["executed"], result["errored"], result["survived"]), (1, 0, 1))
+        self.assertEqual(result["survivors"][0]["original"], original)
+        self.assertEqual(result["survivors"][0]["replacement"], text)
+
+    def test_malformed_json_never_returns_partial_counts(self):
+        path = self.repo / "fermut.json"
+        prefix = '{"outcomes":[{"status":"killed"}'
+        for raw in ("", '{"outcomes":{}}', prefix, prefix + "]", prefix + ",]}",
+                    prefix + '{"status":"killed"}]}', prefix + ',{"status":"unfinished',
+                    prefix + ',{"extra":[1,]}]}', prefix + '],"tail":}', prefix + "]} junk",
+                    prefix + '],"outcomes":[]}'):
+            with self.subTest(raw=raw):
+                path.write_text(raw, encoding="utf-8")
+                with self.assertRaises(json.JSONDecodeError):
+                    report.read_fermut(path, self.repo, ["pkg/calc.py"])
+
+    def test_splits_inside_keys_escapes_numbers_and_separators(self):
+        raw = r'{"count":1.2e-12,"out\u0063omes":[{"status":"killed","info":[true,null,"\u2603"]},{}]}'
+        expected = json.loads(raw)["outcomes"]
+        for split in range(1, len(raw)):
+            with self.subTest(split=split):
+                stream = mock.Mock(read=mock.Mock(side_effect=[raw[:split], raw[split:], "", ""]))
+                self.assertEqual(list(report.iter_json_array_items(stream, "outcomes")), expected)
+        for raw in ('{"outcomes":[]}', '{"meta":{"outcomes":[{}]}}', "{}"):
+            self.assertEqual(list(report.iter_json_array_items(raw, "outcomes")), [])
 
 
 def _make_cosmic_ray_db(path, rows, module="pkg/calc.py"):

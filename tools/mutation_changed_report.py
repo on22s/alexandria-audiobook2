@@ -21,37 +21,106 @@ that recheck, with the test that failed it on the first pass.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 import sqlite3
 import sys
 from collections import defaultdict
+from functools import lru_cache
 from pathlib import Path
+from typing import TextIO
 
 # fermut statuses that mean the mutant ran (or was proven equivalent).
 FERMUT_EXECUTED = ("killed", "survived", "timed_out", "errored")
 
 
-def iter_json_array_items(text: str, key: str):
-    """Yield the objects of the top-level array ``key`` without building the whole list.
+class _JSONStream:
+    """Keep just the unfinished value across reads, even for single-line reports."""
 
-    fermut's report keeps every skipped mutant, so it reaches hundreds of
-    megabytes; decoding one object at a time keeps memory near the file size.
-    """
-    decoder = json.JSONDecoder()
-    marker = f'"{key}"'
-    pos = text.find(marker)
-    if pos < 0:
-        return
-    pos = text.index("[", pos) + 1
-    end = len(text)
-    while pos < end:
-        while pos < end and text[pos] in " \t\r\n,":
-            pos += 1
-        if pos >= end or text[pos] == "]":
-            return
-        obj, pos = decoder.raw_decode(text, pos)
-        yield obj
+    def __init__(self, source: TextIO):
+        self.source = source
+        self.decoder = json.JSONDecoder()
+        self.text = ""
+        self.pos = 0
+
+    def _refill(self) -> bool:
+        # Grow geometrically for a single long value to avoid rescanning it quadratically.
+        rest = self.text[self.pos:]
+        block = self.source.read(max(64 * 1024, len(rest)))
+        if not block:
+            return False
+        self.text = rest + block
+        self.pos = 0
+        return True
+
+    def peek(self) -> str:
+        while True:
+            while self.pos < len(self.text) and self.text[self.pos] in " \t\r\n":
+                self.pos += 1
+            if self.pos < len(self.text):
+                return self.text[self.pos]
+            if not self._refill():
+                return ""
+
+    def expect(self, char: str) -> None:
+        if self.peek() != char:
+            raise json.JSONDecodeError(f"Expected {char!r}", self.text, self.pos)
+        self.pos += 1
+
+    def read_value(self):
+        self.peek()
+        while True:
+            try:
+                value, end = self.decoder.raw_decode(self.text, self.pos)
+            except json.JSONDecodeError as exc:
+                # A split string reports its opening quote. Other partial tokens
+                # (literals, escapes, exponents) fail within the last few characters.
+                # Don't read the rest of a huge report on a definite syntax error.
+                if not exc.msg.startswith("Unterminated string") and len(self.text) - exc.pos > len("-Infinity"):
+                    raise
+                if not self._refill():
+                    raise
+                continue
+            # raw_decode can accept a numeric prefix even with a partial exponent
+            # ("e-") still in the buffer. Read past it before committing the value.
+            if end + 2 >= len(self.text) and self.text[self.pos] in "-0123456789":
+                if self._refill():
+                    continue
+            self.pos = end
+            return value
+
+
+def iter_json_array_items(text: str | TextIO, key: str):
+    """Stream a top-level array, checking its separators and the rest of the document."""
+    reader = _JSONStream(io.StringIO(text) if isinstance(text, str) else text)
+    reader.expect("{")
+    first = True
+    found = False
+    while reader.peek() != "}":
+        if not first:
+            reader.expect(",")
+        first = False
+        if reader.peek() != '"':
+            raise json.JSONDecodeError("Expected a property name", reader.text, reader.pos)
+        name = reader.read_value()
+        reader.expect(":")
+        if name != key:
+            reader.read_value()
+            continue
+        if found:
+            raise json.JSONDecodeError(f"Duplicate {key!r}", reader.text, reader.pos)
+        found = True
+        reader.expect("[")
+        if reader.peek() != "]":
+            yield reader.read_value()
+            while reader.peek() == ",":
+                reader.expect(",")
+                yield reader.read_value()
+        reader.expect("]")
+    reader.expect("}")
+    if reader.peek():
+        raise json.JSONDecodeError("Extra data", reader.text, reader.pos)
 
 
 def _repo_rel(module: str, repo_relative: bool = False) -> str:
@@ -62,31 +131,33 @@ def _repo_rel(module: str, repo_relative: bool = False) -> str:
 
 
 def read_fermut(path: Path, repo: Path, modules: list[str], *, repo_relative: bool = False) -> dict:
-    text = path.read_text(encoding="utf-8")
     wanted = {_repo_rel(m, repo_relative) for m in modules}
+    # Most of the million skipped outcomes repeat the same small set of paths.
+    relative = lru_cache(maxsize=256)(_relative)
     counts: dict[str, int] = defaultdict(int)
     skipped_on_modules: dict[str, int] = defaultdict(int)
     survivors = []
-    for item in iter_json_array_items(text, "outcomes"):
-        status = item.get("status", "")
-        mutant = item.get("mutant") or {}
-        rel = _relative(mutant.get("file", ""), repo)
-        if status == "skipped":
-            if rel in wanted:
-                skipped_on_modules[str(item.get("filter") or item.get("reason") or "unknown")] += 1
-            continue
-        counts[status] += 1
-        if status == "survived":
-            survivors.append(
-                {
-                    "file": rel,
-                    "line": int(mutant.get("line") or 0),
-                    "operator": mutant.get("operator", ""),
-                    "original": mutant.get("original", ""),
-                    "replacement": mutant.get("replacement", ""),
-                    "range": mutant.get("range") or [0, 0],
-                }
-            )
+    with path.open(encoding="utf-8") as stream:
+        for item in iter_json_array_items(stream, "outcomes"):
+            status = item.get("status", "")
+            mutant = item.get("mutant") or {}
+            rel = relative(mutant.get("file", ""), repo)
+            if status == "skipped":
+                if rel in wanted:
+                    skipped_on_modules[str(item.get("filter") or item.get("reason") or "unknown")] += 1
+                continue
+            counts[status] += 1
+            if status == "survived":
+                survivors.append(
+                    {
+                        "file": rel,
+                        "line": int(mutant.get("line") or 0),
+                        "operator": mutant.get("operator", ""),
+                        "original": mutant.get("original", ""),
+                        "replacement": mutant.get("replacement", ""),
+                        "range": mutant.get("range") or [0, 0],
+                    }
+                )
     for s in survivors:
         s["diff"], s["end_line"] = _fermut_diff(repo / str(s["file"]), s)
     survivors.sort(key=lambda s: (s["file"], s["line"], s["operator"]))
