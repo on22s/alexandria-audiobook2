@@ -1321,10 +1321,12 @@ MATRIX_REPORT_QUOTE_CUT_PLAN = 'matrix_report_quote_roles_bounded_splits'
 REPORT_SUBJECT_QUOTE_CUT_PLAN = 'report_subject_quote_roles_bounded_splits'
 # #2625: report_subject_v1's grammar, accepted only where a dependency parse
 # picks the same matrix report verb. The parser versions are saved beside it.
-AUTO_QUOTE_CUT_PLAN = 'parse_agreement_quote_roles_bounded_splits'
+PREVIOUS_AUTO_CUT_PLAN = 'parse_agreement_quote_roles_bounded_splits'
+AUTO_QUOTE_CUT_PLAN = 'speech_parse_agreement_quote_roles_bounded_splits'
 TAIL_AUTO_CUT_PLAN = 'tail_parse_agreement_quote_roles_bounded_splits'
 BINARY_TAIL_AUTO_CUT_PLAN = 'binary_tail_parse_agreement_quote_roles_bounded_splits'
-CONTEXT_BINARY_AUTO_CUT_PLAN = 'context_binary_tail_parse_agreement_quote_roles_bounded_splits'
+PREVIOUS_CONTEXT_AUTO_PLAN = 'context_binary_tail_parse_agreement_quote_roles_bounded_splits'
+CONTEXT_BINARY_AUTO_CUT_PLAN = 'speech_context_binary_tail_parse_agreement_quote_roles_bounded_splits'
 # Native CLI without cut relocation still needs a durable segmentation policy.
 GROUNDED_NATIVE_QUOTE_PLAN = 'grounded_quote_roles_original_cuts'
 ATTACHED_NATIVE_QUOTE_PLAN = 'attached_quote_roles_original_cuts'
@@ -1352,7 +1354,9 @@ TIMED_QUALIFIER_NATIVE_QUOTE_PLAN = 'timed_qualifier_quote_roles_original_cuts'
 MATRIX_REPORT_NATIVE_QUOTE_PLAN = 'matrix_report_quote_roles_original_cuts'
 REPORT_SUBJECT_NATIVE_QUOTE_PLAN = 'report_subject_quote_roles_original_cuts'
 PARSE_AGREEMENT_NATIVE_QUOTE_PLAN = 'parse_agreement_quote_roles_original_cuts'
-NATIVE_AUTO_QUOTE_PLAN = 'context_parse_agreement_quote_roles_original_cuts'
+PREVIOUS_NATIVE_AUTO_PLAN = 'context_parse_agreement_quote_roles_original_cuts'
+NATIVE_AUTO_QUOTE_PLAN = 'speech_context_parse_agreement_quote_roles_original_cuts'
+SPEECH_CUT_PLANS = (AUTO_QUOTE_CUT_PLAN, CONTEXT_BINARY_AUTO_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 
 
 def get_auto_quote_policy(plan):
@@ -1409,9 +1413,9 @@ def get_auto_quote_policy(plan):
         return EVENT_AUTO_QUOTE_ROLES
     if plan in (UTTERANCE_QUOTE_CUT_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN):
         return UTTERANCE_AUTO_QUOTE_ROLES
-    return plan is True or plan in (
-        AUTO_QUOTE_CUT_PLAN, TAIL_AUTO_CUT_PLAN, BINARY_TAIL_AUTO_CUT_PLAN,
-        CONTEXT_BINARY_AUTO_CUT_PLAN, PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+    return plan is True or plan in SPEECH_CUT_PLANS or plan in (
+        PREVIOUS_AUTO_CUT_PLAN, PREVIOUS_CONTEXT_AUTO_PLAN, PREVIOUS_NATIVE_AUTO_PLAN,
+        TAIL_AUTO_CUT_PLAN, BINARY_TAIL_AUTO_CUT_PLAN, PARSE_AGREEMENT_NATIVE_QUOTE_PLAN)
 
 
 # Short lines such as "Yes." recur in both context and chunk. A match

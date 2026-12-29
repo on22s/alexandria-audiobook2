@@ -282,7 +282,7 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
                         fits_relocated_chunk(piece) for piece in stripped):
                     return False
                 if fits_relocated_group is not None:
-                    return fits_relocated_group(stripped, index, prior_text, last_pair)
+                    return fits_relocated_group(stripped, index, prior_text, last_pair, len(records))
                 if fits_relocated_pair is not None and len(stripped) == 2:
                     return fits_relocated_pair(stripped[0], stripped[1], index, prior_text, last_pair)
                 return True

@@ -13,8 +13,11 @@ from chunk_status_journal import is_active_script_output
 import os
 import re
 from dataclasses import replace
+from itertools import islice
 from qwen_align import is_scene_quote_policy
 from generate_script import split_into_chunk_records
+from roxy_system_quotes import _LOOSE_MARK, AdmittedSpeechStart
+from dialogue_spans import _PAIRED_MARK_RE
 from bracket_roles import (
     get_bracket_paragraphs,
     get_bracket_role_rows,
@@ -25,6 +28,7 @@ from default_prompts import load_segment_prompts
 from pass_quality import (
     ParagraphCutEvidence,
     get_admitted_segment_cut,
+    get_auto_quote_reply_spans,
     is_same_quote_reading,
     iter_chunk_quote_analyses,
     analyze_outer_quote_regions,
@@ -88,6 +92,9 @@ from sylphiette_segment_step import (
     ORDERED_ASIDE_NATIVE_QUOTE_PLAN,
     ORDERED_ASIDE_QUOTE_CUT_PLAN,
     PARSE_AGREEMENT_NATIVE_QUOTE_PLAN,
+    PREVIOUS_AUTO_CUT_PLAN,
+    PREVIOUS_CONTEXT_AUTO_PLAN,
+    PREVIOUS_NATIVE_AUTO_PLAN,
     QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN,
     QUALIFIED_PREDICATE_QUOTE_CUT_PLAN,
     READER_EVENT_NATIVE_QUOTE_PLAN,
@@ -100,6 +107,7 @@ from sylphiette_segment_step import (
     REPORT_SUBJECT_QUOTE_CUT_PLAN,
     SCOPED_NATIVE_QUOTE_PLAN,
     SCOPED_QUOTE_CUT_PLAN,
+    SPEECH_CUT_PLANS,
     TAIL_AUTO_CUT_PLAN,
     TIMED_QUALIFIER_NATIVE_QUOTE_PLAN,
     TIMED_QUALIFIER_QUOTE_CUT_PLAN,
@@ -167,18 +175,25 @@ TEMPORAL_HEAD_RANK_CUT_PLAN = 'temporal_head_rank_bounded_splits'
 EVENT_PHRASE_RANK_CUT_PLAN = 'event_phrase_rank_bounded_splits'
 TAIL_RANK_CUT_PLAN = 'tail_event_phrase_rank_bounded_splits'
 BINARY_TAIL_RANK_CUT_PLAN = 'binary_tail_event_phrase_rank_bounded_splits'
-CONTEXT_BINARY_RANK_CUT_PLAN = 'context_binary_tail_event_phrase_rank_bounded_splits'
+_PREVIOUS_CONTEXT_RANK_PLAN = 'context_binary_tail_event_phrase_rank_bounded_splits'
+CONTEXT_BINARY_RANK_CUT_PLAN = 'speech_context_binary_tail_event_phrase_rank_bounded_splits'
+_INPUT_RANK_PLAN = 'speech_tail_event_phrase_rank_bounded_splits'
 NATIVE_CUT_PLAN_KEY = 'native_cut_plan'
 NATIVE_CONTEXT_CUT_PLAN = 'context_original_cuts'
-NATIVE_QUOTE_PLANS = (GROUNDED_NATIVE_QUOTE_PLAN, ATTACHED_NATIVE_QUOTE_PLAN,
+NATIVE_QUOTE_PLANS = (PREVIOUS_NATIVE_AUTO_PLAN, GROUNDED_NATIVE_QUOTE_PLAN, ATTACHED_NATIVE_QUOTE_PLAN,
                       GOVERNING_NATIVE_QUOTE_PLAN, CLAUSE_NATIVE_QUOTE_PLAN,
                       READING_NATIVE_QUOTE_PLAN, BOUND_NATIVE_QUOTE_PLAN,
                       READER_EVENT_NATIVE_QUOTE_PLAN, ADJACENT_NATIVE_QUOTE_PLAN, REFERENCE_NATIVE_QUOTE_PLAN, SCOPED_NATIVE_QUOTE_PLAN, CONTEXT_NATIVE_QUOTE_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN, DEVICE_NATIVE_QUOTE_PLAN, EVENT_NATIVE_QUOTE_PLAN, TIME_NATIVE_QUOTE_PLAN, ASSERTION_NATIVE_QUOTE_PLAN, MAIN_CLAUSE_NATIVE_QUOTE_PLAN, ASIDE_SPAN_NATIVE_QUOTE_PLAN, ORDERED_ASIDE_NATIVE_QUOTE_PLAN, HOST_PREDICATE_NATIVE_QUOTE_PLAN, QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN, ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN, TIMED_QUALIFIER_NATIVE_QUOTE_PLAN, MATRIX_REPORT_NATIVE_QUOTE_PLAN, REPORT_SUBJECT_NATIVE_QUOTE_PLAN, PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
-NATIVE_CONTEXT_PLANS = (NATIVE_CONTEXT_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
-_CONTEXT_BINARY_PLANS = (CONTEXT_BINARY_AUTO_CUT_PLAN, CONTEXT_BINARY_RANK_CUT_PLAN)
+NATIVE_CONTEXT_PLANS = (NATIVE_CONTEXT_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN, PREVIOUS_NATIVE_AUTO_PLAN)
+_CONTEXT_BINARY_PLANS = (CONTEXT_BINARY_AUTO_CUT_PLAN, CONTEXT_BINARY_RANK_CUT_PLAN,
+                         PREVIOUS_CONTEXT_AUTO_PLAN, _PREVIOUS_CONTEXT_RANK_PLAN)
 _BINARY_CUT_PLANS = (BINARY_TAIL_AUTO_CUT_PLAN, BINARY_TAIL_RANK_CUT_PLAN, *_CONTEXT_BINARY_PLANS)
 _CONTEXT_SIZED_PLANS = (*_CONTEXT_BINARY_PLANS, *NATIVE_CONTEXT_PLANS)
 _RANK_BOUNDARY_POLICIES = {
+    PREVIOUS_AUTO_CUT_PLAN: 'event_phrase',
+    PREVIOUS_CONTEXT_AUTO_PLAN: 'event_phrase',
+    _PREVIOUS_CONTEXT_RANK_PLAN: 'event_phrase',
+    _INPUT_RANK_PLAN: 'event_phrase',
     DEVICE_QUOTE_CUT_PLAN: 'event_phrase',
     MATRIX_REPORT_QUOTE_CUT_PLAN: 'event_phrase',
     REPORT_SUBJECT_QUOTE_CUT_PLAN: 'event_phrase',
@@ -472,7 +487,72 @@ def get_context_cut_plan(plan, chunk_size, params):
     if plan is True and params.context_length and (chunk_size > 30000 or params.segmentation != "quotes"):
         return (CONTEXT_BINARY_AUTO_CUT_PLAN if get_segment_auto_quote_policy(params, plan) is True
                 else CONTEXT_BINARY_RANK_CUT_PLAN)
+    if (plan is True and chunk_size <= 30000 and params.segmentation != "quotes"
+            and params.max_input_tokens and not get_segment_auto_quote_policy(params, plan)):
+        return _INPUT_RANK_PLAN
     return plan
+
+
+def _iter_with_endings(analyses, chunks, continues, previous="", is_marked=False):
+    """Count the previous ending before each chunk whose paragraph can hold a speech that is open at the cut.
+
+    This sizes a book with its own marks. The reader of those marks can change, and a saved book must keep its cuts, so
+    this asks only for a mark earlier in the paragraph. `is_marked` says that the paragraph has one before the first chunk.
+    Without such a mark the chunk keeps its fixed reading, which can hold a speech from an earlier paragraph.
+    """
+    for analysis, chunk, is_inside in zip(analyses, chunks, continues, strict=True):
+        is_marked = is_inside and is_marked
+        yield ({**analysis, "previous_quote_tail": previous[-240:], "unmarked_start": True}
+               if is_marked else analysis)
+        is_marked = is_marked or _LOOSE_MARK.search(chunk) is not None
+        previous = chunk
+
+
+def _is_single_speech(text, first):
+    """A mixed ending such as a reporting tag still needs the model and paste path."""
+    marks = list(islice(_PAIRED_MARK_RE.finditer(text), 3))
+    if (len(marks) != 2 or (marks[0][0], marks[1][0]) not in (("“", "”"), ('"', '"'))
+            or marks[0].start() >= len(first) or marks[1].end() != len(text)
+            or len(text.splitlines()) != 1):
+        return False
+    whole = analyze_outer_quote_regions(text, earlier_reading=False)
+    # With no Auto overrides the outer pair speaks. Written or disputed
+    # words (for example the text on a sign) cannot prove a continuation.
+    return (not whole["repairs"] and not whole.get("unverified_quote_split")
+            and not whole.get("auto_quote_unverified")
+            and whole.get("outer_quote_pairs") == [(marks[0].start(), marks[1].start(), ())]
+            and all(role == "SPOKEN" for _, _, role in get_auto_quote_reply_spans(text, whole, True) or ()))
+
+
+def _get_speech_records(source, records):
+    """Prove a run of forced cuts lies inside one closed speech on one source line (#3195)."""
+    if not any(record.get("cut_inside_quote") for record in records):
+        return records
+    result = records
+    offset = opening = 0
+    first = 0
+    for index, record in enumerate(records):
+        # The splitter strips outside whitespace and joins short paragraphs
+        # with two LFs. Match in order, including repeated passages.
+        for part in record["text"].split("\n\n"):
+            start = source.find(part, offset)
+            if start < 0 or source[offset:start].strip():
+                return records
+            if index == first:
+                opening = start
+            offset = start + len(part)
+        if (record.get("cut_inside_quote") is True and record.get("continues_paragraph_to_next") is True
+                and index + 1 < len(records) and records[index + 1].get("cut_inside_quote") is True
+                and records[index + 1].get("continues_paragraph_from_previous") is True):
+            continue
+        if index > first and _is_single_speech(source[opening:offset], records[first]["text"]):
+            head = AdmittedSpeechStart(records[first]["text"])
+            head.following = tuple(r["text"] for r in records[first + 1:index + 1])
+            if result is records:
+                result = records.copy()
+            result[first] = dict(records[first], text=head)
+        first = index + 1
+    return records if source[offset:].strip() else result
 
 
 def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_source_cuts=False,
@@ -491,13 +571,31 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
                             count_unspaced_scripts=True, context_windows=None):
     """Return (records, cached_forecast_or_None) for get_segment_chunk_records and planners.
 
+    The speech proof never moves a cut. It is added to the finished layout, and
+    the forecast is dropped because it counted the proven pieces as requests."""
+    params = get_book_language_params(params, source_text)
+    plan = get_context_cut_plan(relocate_source_cuts, chunk_size, params)
+    records, forecast = _get_segment_layout(
+        source_text, chunk_size, params, relocate_source_cuts=plan,
+        count_unspaced_scripts=count_unspaced_scripts, context_windows=context_windows)
+    if (get_saved_cut_plan(plan, params=params) not in SPEECH_CUT_PLANS
+            or get_segment_auto_quote_policy(params, plan) is not True or is_model_system_allowed(params)):
+        return records, forecast
+    proven = _get_speech_records(source_text, records)
+    return (records, forecast) if proven is records else (proven, None)
+
+
+def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts, count_unspaced_scripts, context_windows):
+    """Choose the cuts for a book in its own language.
+
     Auto quotes are read here as they were before #2928, #3784 and #3803. A saved book is cut again when it resumes, and
     those cuts must be the ones it was saved with."""
-    params = get_book_language_params(params, source_text)
-    relocate_source_cuts = get_context_cut_plan(relocate_source_cuts, chunk_size, params)
     binary_search = relocate_source_cuts in _BINARY_CUT_PLANS
     context_sized_plan = relocate_source_cuts in _CONTEXT_SIZED_PLANS
-    count_tail = binary_search or relocate_source_cuts in (TAIL_AUTO_CUT_PLAN, TAIL_RANK_CUT_PLAN)
+    small_target = chunk_size <= 30000
+    saved_plan = get_saved_cut_plan(relocate_source_cuts, params=params)
+    check_short = small_target and saved_plan in (*SPEECH_CUT_PLANS, _INPUT_RANK_PLAN, CONTEXT_BINARY_RANK_CUT_PLAN)
+    count_tail = check_short or binary_search or relocate_source_cuts in (TAIL_AUTO_CUT_PLAN, TAIL_RANK_CUT_PLAN)
     if relocate_source_cuts:
         params = replace(params, auto_quote_roles=get_auto_quote_policy(relocate_source_cuts))
     if context_sized_plan:
@@ -508,7 +606,6 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
     legacy = relocate_source_cuts == LEGACY_CUT_PLAN
     # Old small-target plans (relocated or native) were issued without context
     # sizing. Only versioned context-sized plans shrink <= 30,000 targets.
-    small_target = chunk_size <= 30000
     size_to_context = params.context_length and (not small_target or context_sized_plan)
     if small_target and size_to_context:
         count_tail = True
@@ -528,7 +625,7 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
             user_template = params.segment_user_prompt_template or user_template
         else:
             system_prompt, user_template = get_segment_request_prompts(
-                params, chunk=text, quote_analysis=analysis if grounded else None)
+                params, chunk=text, quote_analysis=analysis if grounded or check_short else None)
         output_tokens = resolve_completion_ceiling(len(text.split()), params, source_text=text,
                                                    count_unspaced_scripts=count_unspaced_scripts)
         if (fresh and params.request_output_ceiling is not None
@@ -548,6 +645,23 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
     mixed_siblings = is_scene_quote_policy(rank_policy)
 
     grounded = _is_grounded_quote_policy(get_segment_auto_quote_policy(params))
+    # The fixed reading can miss an open speech in a book with its own marks. With None the reader looks for the style itself.
+    own_style = fresh and check_short and get_segment_auto_quote_policy(params) is True and (
+        get_book_style(source_text) if params.quotation_style is None else params.quotation_style)
+
+    def read_quotes(group, *, proposal=False, **context):
+        # Earlier planners omitted bracket roles on proposed cuts. Keep that for replay.
+        return iter_chunk_quote_analyses(
+            group, auto_quote_roles=get_segment_auto_quote_policy(params), mixed_siblings=mixed_siblings,
+            bracket_roles=params.bracket_roles if check_short or not proposal else None,
+            earlier_reading=True, **context)
+
+    def read_layout(records, chunks):
+        read = read_quotes(chunks)
+        if not own_style:
+            return read
+        continues = (record["continues_paragraph_from_previous"] for record in records)
+        return _iter_with_endings(read, chunks, continues)
 
     def fits_pass_one(text, analysis, *, context_only=False):
         regions, _ = quote_regions_decision(params.segmentation, text, analysis,
@@ -556,26 +670,33 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
                                              model_system=is_model_system_allowed(params))
         return regions is not None or fits_context(text, analysis, context_only=context_only)
 
-    def fits_pieces(pieces, index, prior_text, last):
-        nonlocal cursor, depth, prior_analysis
+    def fits_pieces(pieces, index, prior_text, last, paragraph_start=0):
+        nonlocal cursor, depth, prior_analysis, last_mark
         if params.segmentation == 'quotes':
             return True
         if count_tail:
             # Only accepted pieces advance the quote state. A rejected
             # proposal must leave the next candidate the same previous tail.
             def analyses(group, start, final):
-                return iter_chunk_quote_analyses(
-                    group, auto_quote_roles=get_segment_auto_quote_policy(params), mixed_siblings=mixed_siblings,
-                    earlier_reading=True, initial_depth=prior_analysis.get("final_depth", 0),
+                return read_quotes(
+                    group, proposal=True, initial_depth=prior_analysis.get("final_depth", 0),
                     initial_outer_opener=prior_analysis.get("final_outer_opener"),
                     unverified_parent=prior_analysis.get("unverified_open_end", False),
                     previous_tail=prior_text(start - 1) if start else "", allow_open_end=not final)
 
             while cursor < index:
-                prior_analysis = next(analyses([prior_text(cursor)], cursor, False))
+                piece = prior_text(cursor)
+                prior_analysis = next(analyses([piece], cursor, False))
+                # Count a mark once, even if several moves in this paragraph fail.
+                if own_style and cursor >= paragraph_start and _LOOSE_MARK.search(piece):
+                    last_mark = cursor
                 cursor += 1
-            return all(fits_pass_one(piece, analysis)
-                       for piece, analysis in zip(pieces, analyses(pieces, index, last), strict=True))
+            read = analyses(pieces, index, last)
+            if own_style:
+                read = _iter_with_endings(
+                    read, pieces, [True] * len(pieces), prior_text(index - 1) if index > paragraph_start else "",
+                    last_mark >= paragraph_start)
+            return all(fits_pass_one(piece, analysis) for piece, analysis in zip(pieces, read, strict=True))
         if not grounded and all(fits_context(piece) for piece in pieces):
             return True
         if params.segmentation == 'llm':
@@ -606,9 +727,7 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
         if params.segmentation == 'quotes':
             return 0
         chunks = [record["text"] for record in records]
-        analyses = iter_chunk_quote_analyses(chunks, auto_quote_roles=get_segment_auto_quote_policy(params),
-                                             mixed_siblings=mixed_siblings, bracket_roles=params.bracket_roles,
-                                             earlier_reading=True)
+        analyses = read_layout(records, chunks)
         for text, analysis in zip(chunks, analyses, strict=True):
             if not fits_pass_one(text, analysis, context_only=small_target):
                 return None
@@ -619,15 +738,17 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
 
     cursor = depth = 0
     prior_analysis = {}
+    last_mark = -1
     planned = {}
 
     def plan_for(target):
-        nonlocal cursor, depth, prior_analysis
+        nonlocal cursor, depth, prior_analysis, last_mark
         cached = planned.get(target)
         if cached is not None:
             return cached
         cursor = depth = 0
         prior_analysis = {}
+        last_mark = -1
         result = split_into_chunk_records(
             source_text, max_size=target, relocate_source_cuts=relocate, legacy_spelling=legacy,
             fits_relocated_chunk=fits_context if relocate_source_cuts == BOUNDED_CUT_PLAN else None,
@@ -661,9 +782,7 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
             seen_analyses = []
 
             def lazy_analyses():
-                for analysis in iter_chunk_quote_analyses(
-                        chunks, auto_quote_roles=get_segment_auto_quote_policy(params),
-                        mixed_siblings=mixed_siblings, bracket_roles=params.bracket_roles, earlier_reading=True):
+                for analysis in read_layout(records, chunks):
                     seen_analyses.append(analysis)
                     yield analysis
 
@@ -677,7 +796,7 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
                     return False
                 step1_tot += len(chunk)
                 segment_system, _ = get_segment_request_prompts(
-                    params, chunk=chunk, quote_analysis=analysis if grounded else None)
+                    params, chunk=chunk, quote_analysis=analysis if grounded or check_short else None)
                 has_rescue = False
                 for user in _iter_layout_rescue_windows(chunks, index, segment_system, params, context_windows):
                     has_rescue = True
