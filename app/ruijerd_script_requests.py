@@ -178,17 +178,22 @@ def _read_annotated_script_document():
         if exc.errno == errno.ENOSPC:
             raise
         _raise_unreadable_annotated_script(exc)
+    return script_bytes, decode_annotated_script_document(script_bytes)
+
+
+def decode_annotated_script_document(script_bytes):
+    """Apply the same limits to the active script and a locked delivery snapshot."""
     try:
         entries = loads_bounded(
             script_bytes, encoding="utf-8", max_depth=SCRIPT_MAX_JSON_DEPTH,
             parse_constant=_reject_json_constant,
             parse_float=_parse_finite_json_float,
         )
-        if _exceeds_json_depth(entries, reject_surrogates=True):
-            raise ValueError("Annotated script nesting or Unicode structure invalid")
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
         _raise_unreadable_annotated_script(exc)
-    return script_bytes, entries
+    if _exceeds_json_depth(entries, reject_surrogates=True):
+        _raise_unreadable_annotated_script()
+    return entries
 
 
 def _read_annotated_script_comparison(*, expected_source_sha256=None):
