@@ -17739,6 +17739,23 @@
     , "tests.test_one_serving_harness.OneServingHarnessTest.test_prompt_variants_import_resolves_in_this_tree"
     , "tests.test_one_serving_harness.OneServingHarnessTest.test_the_670_guards_survived_the_merge"
   ]
+  , "test_opds_attribute_scan": [
+    "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_declared_codec_cannot_hide_a_wide_tag"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_delimiters_split_at_64_kib"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_equals_count_skips_only_feeds_within_both_limits"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_invalid_bytes_do_not_discard_a_wide_tag"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_odd_aligned_closer_does_not_end_a_utf16_declaration"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_plain_attribute_limit_matches_elementtree"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_property_uses_shared_profile"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_scan_never_runs_a_codec_named_by_the_feed"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_slash_after_attribute_whitespace_ends_the_tag"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_utf16_comment_terminator_after_a_lone_surrogate"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_utf16_declaration_cannot_move_a_wide_tag_to_a_single_byte_codec"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_utf16_declaration_limit_matches_elementtree"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_utf16_feed_that_expat_keeps_in_utf16_is_still_scanned_as_utf16"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_utf16_feed_without_a_declaration_is_not_decoded_to_look_for_one"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_whitespace_around_equals"
+  ]
   , "test_open_quote_recovery": [
     "tests.test_open_quote_recovery.OpenQuoteTests.test_adaptive_split_keeps_the_parent_and_cut_in_doubt"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_bare_names_and_japanese_second_opener_keep_their_roles"
@@ -33191,7 +33208,11 @@
     , "tests.test_wp2021_fixture.ParseTests.test_two_instances_are_found_independently"
   ]
   , "test_xml_namespace_limits": [
-    "tests.test_xml_namespace_limits.XmlNamespaceTests.test_distinct_names_across_children_or_on_one_start_tag"
+    "tests.test_xml_namespace_limits.OpdsPlainAttributeLimitTests.test_opds_cumulative_plain_attribute_limit_across_elements"
+    , "tests.test_xml_namespace_limits.OpdsPlainAttributeLimitTests.test_opds_large_legitimate_catalogs_succeed_within_plain_attribute_limits"
+    , "tests.test_xml_namespace_limits.OpdsPlainAttributeLimitTests.test_opds_per_tag_plain_attribute_limit_refuses_before_expat_and_tree"
+    , "tests.test_xml_namespace_limits.OpdsPlainAttributeLimitTests.test_opds_plain_attribute_prescan_handles_comments_cdata_quotes_encodings_and_malformed"
+    , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_distinct_names_across_children_or_on_one_start_tag"
     , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_docx_package_checks_each_member_before_extraction"
     , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_docx_package_enforces_cumulative_namespace_budget_across_parts"
     , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_docx_preflight_obeys_existing_tree_limits"

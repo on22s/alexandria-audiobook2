@@ -1,5 +1,7 @@
 """Check DOCX and OPDS names before ElementTree expands namespaces."""
+import codecs
 from dataclasses import dataclass
+import re
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
 
@@ -13,12 +15,22 @@ MAX_DECLARATIONS = 200_000
 MAX_DISTINCT_EXPANDED_CHARS = 4 * 1024**2
 MAX_NAME_CHARS = 64 * 1024**2
 
+_SCAN_CHUNK_BYTES = 65_536
+_XML_WS_RE = re.compile(r'[ \t\r\n]+')
+_TAG_NAME_END_RE = re.compile(r'[ \t\r\n/><]')
+_ATTR_NAME_END_RE = re.compile(r'[ \t\r\n=/><"\']')
+_XML_DECL_RE = re.compile(r'<\?xml[ \t\r\n]')
+_XML_DECL_ENCODING_RE = re.compile(
+    r'''[ \t\r\n]encoding[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')''')
+_EXPAT_UTF16_NAMES = frozenset({'utf-16', 'utf-16le', 'utf-16be'})
+
 
 @dataclass(frozen=True, slots=True)
 class XmlNameUsage:
     declarations: int
     distinct_chars: int
     total_chars: int
+    plain_attrs: int = 0
 
 
 def _str_width(text: str) -> int:
@@ -37,6 +49,303 @@ def _make_parse_error(exc: expat.ExpatError) -> ET.ParseError:
     return error
 
 
+def _find_single_byte_tail(data: bytes, encoding: str, offset: int) -> int | None:
+    """Return where Expat stops reading UTF-16, or None if it reads UTF-16 throughout.
+
+    Expat keeps UTF-16 only for its own UTF-16 names. For any other name in a
+    UTF-16 XML declaration it asks pyexpat for a single-byte table and reads
+    the bytes after the declaration with that table.
+    """
+    if not data.startswith('<?xml'.encode(encoding), offset):
+        return None
+    closer = '?>'.encode(encoding)
+    end = data.find(closer, offset)
+    while end >= 0 and (end - offset) % 2:
+        # These bytes belong to neighbouring characters, not to '?>'.
+        end = data.find(closer, end + 1)
+    if end < 0:
+        return None
+    # Expat accepts only ASCII here, so a declaration it accepts decodes exactly.
+    declaration = data[offset:end].decode(encoding, 'replace')
+    if _XML_DECL_RE.match(declaration) is None:
+        return None
+    match = _XML_DECL_ENCODING_RE.search(declaration)
+    if match is None:
+        return None
+    name = match.group(1) if match.group(1) is not None else match.group(2)
+    if name.lower() in _EXPAT_UTF16_NAMES:
+        return None
+    return end + len(closer)
+
+
+def _iter_xml_chunks(data: str | bytes, *, errors: str):
+    if isinstance(data, str):
+        yield data, True
+        return
+    if not data:
+        return
+    encoding = 'latin-1'
+    offset = 0
+    if data.startswith(b'\x00\x00\xfe\xff'):
+        encoding, offset = 'utf-32-be', 4
+    elif data.startswith(b'\xff\xfe\x00\x00'):
+        encoding, offset = 'utf-32-le', 4
+    elif data.startswith(b'\x00\x00\x00<'):
+        encoding = 'utf-32-be'
+    elif data.startswith(b'<\x00\x00\x00'):
+        encoding = 'utf-32-le'
+    elif data.startswith(b'\xfe\xff'):
+        encoding, offset = 'utf-16-be', 2
+    elif data.startswith(b'\xff\xfe'):
+        encoding, offset = 'utf-16-le', 2
+    elif len(data) >= 2 and data[0] == 0 and data[1] in b'<\t\n\r ':
+        encoding = 'utf-16-be'
+    elif len(data) >= 2 and data[1] == 0 and data[0] in b'<\t\n\r ':
+        encoding = 'utf-16-le'
+    elif data.startswith(b'\xef\xbb\xbf'):
+        offset = 3
+
+    if encoding.startswith('utf-16'):
+        tail = _find_single_byte_tail(data, encoding, offset)
+        if tail is not None:
+            encoding, offset = 'latin-1', tail
+
+    # Expat takes another declared encoding only if its markup bytes are ASCII,
+    # so Latin-1 finds the same tags. Never run a codec that the document names.
+    length = len(data)
+    if encoding == 'latin-1':
+        for pos in range(offset, length, _SCAN_CHUNK_BYTES):
+            end = min(pos + _SCAN_CHUNK_BYTES, length)
+            yield data[pos:end].decode('latin-1'), end == length
+        return
+
+    decoder = codecs.getincrementaldecoder(encoding)(errors=errors)
+    for pos in range(offset, length, _SCAN_CHUNK_BYTES):
+        end = min(pos + _SCAN_CHUNK_BYTES, length)
+        final = end == length
+        text = decoder.decode(data[pos:end], final=final)
+        if text or final:
+            yield text, final
+
+
+def _check_plain_attrs_before_expat(
+    data: str | bytes,
+    max_per_tag: int | None,
+    max_total: int | None,
+) -> None:
+    """Reject oversized plain-attribute tags before Expat allocates tag tables."""
+    # Each attribute needs an '=' even in UTF-16 and UTF-32. Other occurrences
+    # can only overestimate the count, so skip the scanner when both caps hold.
+    limits = [cap for cap in (max_per_tag, max_total) if cap is not None]
+    if not limits:
+        return
+    equals = data.count('=') if isinstance(data, str) else data.count(b'=')
+    if equals <= min(limits):
+        return
+
+    # Keep scanning after a lone surrogate or a malformed final byte. Older
+    # Expat can consume a delimiter after a lone surrogate, so check the
+    # original bytes before handing them off. A literal U+FFFD is valid.
+    saw_replacement = False
+
+    def iter_pieces():
+        nonlocal saw_replacement
+        for text, final in _iter_xml_chunks(data, errors='replace'):
+            if '\ufffd' in text:
+                saw_replacement = True
+            yield text, final
+
+    _scan_plain_attrs(iter_pieces(), max_per_tag, max_total)
+    if saw_replacement:
+        for _ in _iter_xml_chunks(data, errors='strict'):
+            pass
+
+
+def _scan_plain_attrs(chunks, max_per_tag: int | None, max_total: int | None) -> None:
+    # States: 0=TEXT, 1=TAG_START, 2=COMMENT, 3=CDATA, 4=PI, 5=END_TAG,
+    # 6=TAG_NAME, 7=SELF_CLOSE, 8=ATTR_WS, 9=ATTR_NAME, 10=BEFORE_EQ,
+    # 11=AFTER_EQ, 12=ATTR_VAL, 13=ATTR_AFTER_VAL
+    state = 0
+    carry = ''
+    quote = ''
+    attr_prefix = ''
+    attr_has_colon = False
+    tag_plain = 0
+    total_plain = 0
+
+    for piece, final in chunks:
+        chunk = carry + piece if carry else piece
+        carry = ''
+        i = 0
+        n = len(chunk)
+        while i < n:
+            if state == 0:  # TEXT
+                pos = chunk.find('<', i)
+                if pos < 0:
+                    break
+                i = pos + 1
+                state = 1
+            elif state == 1:  # TAG_START (right after '<')
+                if n - i < 8 and not final:
+                    carry = chunk[i:]
+                    break
+                if chunk.startswith('!--', i):
+                    i += 3
+                    state = 2
+                elif chunk.startswith('![CDATA[', i):
+                    i += 8
+                    state = 3
+                elif chunk[i] == '!':
+                    # DOCTYPE or malformed declaration: defer to Expat.
+                    return
+                elif chunk[i] == '?':
+                    i += 1
+                    state = 4
+                elif chunk[i] == '/':
+                    i += 1
+                    state = 5
+                elif chunk[i] in ' \t\r\n<>"\'=':
+                    return
+                else:
+                    tag_plain = 0
+                    state = 6
+            elif state == 2:  # COMMENT
+                pos = chunk.find('-->', i)
+                if pos < 0:
+                    if not final:
+                        carry = chunk[max(i, n - 2):]
+                    break
+                i = pos + 3
+                state = 0
+            elif state == 3:  # CDATA
+                pos = chunk.find(']]>', i)
+                if pos < 0:
+                    if not final:
+                        carry = chunk[max(i, n - 2):]
+                    break
+                i = pos + 3
+                state = 0
+            elif state == 4:  # PI
+                pos = chunk.find('?>', i)
+                if pos < 0:
+                    if not final:
+                        carry = chunk[max(i, n - 1):]
+                    break
+                i = pos + 2
+                state = 0
+            elif state == 5:  # END_TAG
+                pos = chunk.find('>', i)
+                if pos < 0:
+                    break
+                i = pos + 1
+                state = 0
+            elif state == 6:  # TAG_NAME
+                match = _TAG_NAME_END_RE.search(chunk, i)
+                if match is None:
+                    break
+                ch = match.group()
+                i = match.end()
+                if ch == '>':
+                    state = 0
+                elif ch == '/':
+                    state = 7
+                elif ch == '<':
+                    return
+                else:
+                    state = 8
+            elif state == 7:  # SELF_CLOSE
+                if chunk[i] != '>':
+                    return
+                i += 1
+                state = 0
+            elif state == 8:  # ATTR_WS
+                match = _XML_WS_RE.match(chunk, i)
+                if match is not None:
+                    i = match.end()
+                    if i >= n:
+                        break
+                ch = chunk[i]
+                if ch == '>':
+                    i += 1
+                    state = 0
+                elif ch == '/':
+                    i += 1
+                    state = 7
+                elif ch in '<="\'':
+                    return
+                else:
+                    attr_prefix = ''
+                    attr_has_colon = False
+                    state = 9
+            elif state == 9:  # ATTR_NAME
+                match = _ATTR_NAME_END_RE.search(chunk, i)
+                end = n if match is None else match.start()
+                if end > i:
+                    seg = chunk[i:end]
+                    if not attr_has_colon and ':' in seg:
+                        attr_has_colon = True
+                    if len(attr_prefix) < 7:
+                        attr_prefix += seg[:7 - len(attr_prefix)]
+                if match is None:
+                    break
+                ch = match.group()
+                i = match.end()
+                if ch == '=':
+                    state = 11
+                elif ch in ' \t\r\n':
+                    state = 10
+                else:
+                    return
+            elif state == 10:  # BEFORE_EQ
+                match = _XML_WS_RE.match(chunk, i)
+                if match is not None:
+                    i = match.end()
+                    if i >= n:
+                        break
+                if chunk[i] != '=':
+                    return
+                i += 1
+                state = 11
+            elif state == 11:  # AFTER_EQ
+                match = _XML_WS_RE.match(chunk, i)
+                if match is not None:
+                    i = match.end()
+                    if i >= n:
+                        break
+                ch = chunk[i]
+                if ch not in ('"', "'"):
+                    return
+                quote = ch
+                i += 1
+                state = 12
+            elif state == 12:  # ATTR_VAL
+                pos = chunk.find(quote, i)
+                if pos < 0:
+                    break
+                i = pos + 1
+                if not attr_has_colon and attr_prefix != 'xmlns':
+                    tag_plain += 1
+                    total_plain += 1
+                    if max_per_tag is not None and tag_plain > max_per_tag:
+                        raise ValueError('XML tag exceeds plain attribute limit')
+                    if max_total is not None and total_plain > max_total:
+                        raise ValueError('XML exceeds plain attribute limit')
+                state = 13
+            else:  # state == 13: ATTR_AFTER_VAL
+                ch = chunk[i]
+                if ch in ' \t\r\n':
+                    i += 1
+                    state = 8
+                elif ch == '>':
+                    i += 1
+                    state = 0
+                elif ch == '/':
+                    i += 1
+                    state = 7
+                else:
+                    return
+
+
 def check_xml_names(
     data: str | bytes,
     *,
@@ -45,10 +354,15 @@ def check_xml_names(
     max_declarations: int | None = None,
     max_distinct_expanded_chars: int | None = None,
     max_name_chars: int | None = None,
+    max_plain_attrs_per_tag: int | None = None,
+    max_plain_attrs: int | None = None,
 ) -> XmlNameUsage:
     """Run Expat without namespaces. Even a single start tag can exceed
     the budget before a namespace-aware parser delivers its attributes.
     """
+    if max_plain_attrs_per_tag is not None or max_plain_attrs is not None:
+        _check_plain_attrs_before_expat(data, max_plain_attrs_per_tag, max_plain_attrs)
+
     decl_limit = MAX_DECLARATIONS if max_declarations is None else max_declarations
     distinct_limit = (
         MAX_DISTINCT_EXPANDED_CHARS
@@ -61,7 +375,7 @@ def check_xml_names(
         'xml': ('http://www.w3.org/XML/1998/namespace', 1),
     }
     undo: list[tuple[int, str, tuple[str, int] | None]] = []
-    depth = nodes = declarations = 0
+    depth = nodes = declarations = plain_attrs = 0
     distinct: set[tuple[str, str]] = set()
     distinct_chars = total = 0
 
@@ -92,12 +406,13 @@ def check_xml_names(
         return key == 'xmlns' or key.startswith('xmlns:')
 
     def start(name: str, attrs: dict[str, str]) -> None:
-        nonlocal depth, nodes, declarations
+        nonlocal depth, nodes, declarations, plain_attrs
         depth += 1
         nodes += 1
         if ((max_depth is not None and depth > max_depth)
                 or (max_nodes is not None and nodes > max_nodes)):
             raise ValueError('XML exceeds depth or node limit')
+        tag_plain_attrs = 0
         # Declarations apply to the whole tag, even attributes to their left.
         for key, uri in attrs.items():
             if is_declaration(key):
@@ -109,6 +424,14 @@ def check_xml_names(
                     raise ValueError('XML namespace prefix or URI is too long')
                 undo.append((depth, prefix, bindings.get(prefix)))
                 bindings[prefix] = (uri, _str_width(uri))
+            elif ':' not in key:
+                tag_plain_attrs += 1
+                plain_attrs += 1
+                if (max_plain_attrs_per_tag is not None
+                        and tag_plain_attrs > max_plain_attrs_per_tag):
+                    raise ValueError('XML tag exceeds plain attribute limit')
+                if max_plain_attrs is not None and plain_attrs > max_plain_attrs:
+                    raise ValueError('XML exceeds plain attribute limit')
         count_name(name)
         for key in attrs:
             if not is_declaration(key):
@@ -145,4 +468,5 @@ def check_xml_names(
         declarations=declarations,
         distinct_chars=distinct_chars,
         total_chars=total,
+        plain_attrs=plain_attrs,
     )

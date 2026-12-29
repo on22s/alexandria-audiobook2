@@ -276,3 +276,218 @@ class XmlNamespaceTests(unittest.TestCase):
     def test_property_uses_shared_profile(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
         self.assertEqual([hypothesis_profile.ACTIVE_SETTINGS], list(configured.values()))
+
+
+class OpdsPlainAttributeLimitTests(unittest.TestCase):
+    def test_opds_per_tag_plain_attribute_limit_refuses_before_expat_and_tree(self):
+        import xml_namespace_limits as limits
+        from xml.parsers import expat
+
+        per_tag = opds.MAX_FEED_PLAIN_ATTRS_PER_TAG
+        self.assertEqual(64, per_tag)
+        self.assertEqual(40_000, opds.MAX_FEED_PLAIN_ATTRS)
+
+        # Exact per-tag boundary with declarations and prefixed attributes still parses.
+        exact_attrs = ''.join(f' a{i}="{i}"' for i in range(per_tag - 1))
+        exact_raw = (
+            f'<feed xmlns="http://www.w3.org/2005/Atom" xmlns:p="urn:p" '
+            f'xml:lang="en" p:tag="1" xmlns_extra="1"{exact_attrs}>'
+            '<title>Boundary</title></feed>'
+        ).encode('utf-8')
+        self.assertEqual('Boundary', opds.parse_feed(exact_raw, URL).title)
+        usage = limits.check_xml_names(
+            exact_raw,
+            max_plain_attrs_per_tag=per_tag,
+            max_plain_attrs=opds.MAX_FEED_PLAIN_ATTRS,
+        )
+        expected_plain = sum(
+            1 for node in ET.fromstring(exact_raw).iter()
+            for key in node.attrib if not key.startswith('{')
+        )
+        self.assertEqual(per_tag, expected_plain)
+        self.assertEqual(expected_plain, usage.plain_attrs)
+
+        # One plain attribute over the per-tag limit fails before Expat and ElementTree.
+        over_root = (
+            f'<feed xmlns="http://www.w3.org/2005/Atom" xmlns_extra="1"{exact_attrs} extra="1"/>'
+        ).encode('utf-8')
+        over_child = (
+            f'<feed xmlns="http://www.w3.org/2005/Atom">'
+            f'<entry><link href="a.epub"{exact_attrs} extra="1"/></entry></feed>'
+        ).encode('utf-8')
+        for label, raw in (('root', over_root), ('child', over_child)):
+            with self.subTest(label=label), \
+                    patch.object(expat, 'ParserCreate', side_effect=AssertionError('ran expat')), \
+                    patch.object(ET, 'fromstring', side_effect=AssertionError('built a tree')):
+                with self.assertRaisesRegex(opds.OpdsError, 'plain attribute'):
+                    opds.parse_feed(raw, URL)
+
+        # Wide-attribute feeds inside 2 MB and direct 10 MB single-tag calls fail before Expat.
+        two_mb = b'<feed' + b''.join(f' a{i}=""'.encode() for i in range(190_000)) + b'/>'
+        self.assertLessEqual(len(two_mb), opds.Limits().max_feed_bytes)
+        ten_mb = b'<feed' + b''.join(f' a{i:07d}=""'.encode() for i in range(850_000)) + b'/>'
+        self.assertGreaterEqual(len(ten_mb), 10_000_000)
+        for label, raw in (('2mb_wide_tag', two_mb), ('10mb_wide_tag', ten_mb)):
+            with self.subTest(label=label), \
+                    patch.object(expat, 'ParserCreate', side_effect=AssertionError('ran expat')), \
+                    patch.object(ET, 'fromstring', side_effect=AssertionError('built a tree')):
+                with self.assertRaisesRegex(opds.OpdsError, 'plain attribute'):
+                    opds.parse_feed(raw, URL)
+
+    def test_opds_cumulative_plain_attribute_limit_across_elements(self):
+        import xml_namespace_limits as limits
+
+        # Small patched cap verifies exact cumulative boundary (cost vs cost - 1).
+        raw = (
+            '<feed xmlns="http://www.w3.org/2005/Atom" xmlns:p="urn:p" p:keep="1">'
+            '<entry a="1" b="2"/><entry c="3" d="4"/><entry e="5"/></feed>'
+        ).encode('utf-8')
+        with patch.object(opds, 'MAX_FEED_PLAIN_ATTRS', 5):
+            self.assertEqual(URL, opds.parse_feed(raw, URL).feed_url)
+        with patch.object(opds, 'MAX_FEED_PLAIN_ATTRS', 4), \
+                patch.object(ET, 'fromstring', side_effect=AssertionError('built a tree')):
+            with self.assertRaisesRegex(opds.OpdsError, 'plain attribute'):
+                opds.parse_feed(raw, URL)
+
+        # Default cumulative cap rejects multi-element plain-attribute packing within 2 MB.
+        per_tag = opds.MAX_FEED_PLAIN_ATTRS_PER_TAG
+        total_cap = opds.MAX_FEED_PLAIN_ATTRS
+        full_tags, rem = divmod(total_cap, per_tag)
+        tag_attrs = ''.join(f' a{i}=""' for i in range(per_tag))
+        rem_attrs = ''.join(f' a{i}=""' for i in range(rem + 1))
+        over_cumulative = (
+            '<feed>' + f'<e{tag_attrs}/>' * full_tags + f'<e{rem_attrs}/></feed>'
+        ).encode('ascii')
+        self.assertLessEqual(len(over_cumulative), opds.Limits().max_feed_bytes)
+        with patch.object(ET, 'fromstring', side_effect=AssertionError('built a tree')):
+            with self.assertRaisesRegex(opds.OpdsError, 'plain attribute'):
+                opds.parse_feed(over_cumulative, URL)
+
+        # Zero limits fail closed on any plain attribute while allowing zero plain attributes.
+        self.assertEqual(0, limits.check_xml_names(
+            b'<feed xmlns="urn:a" xml:lang="en"/>',
+            max_plain_attrs_per_tag=0,
+            max_plain_attrs=0,
+        ).plain_attrs)
+        with self.assertRaisesRegex(ValueError, 'plain attribute'):
+            limits.check_xml_names(b'<feed a="1"/>', max_plain_attrs_per_tag=0)
+        with self.assertRaisesRegex(ValueError, 'plain attribute'):
+            limits.check_xml_names(b'<feed a="1"/>', max_plain_attrs=0)
+
+    def test_opds_plain_attribute_prescan_handles_comments_cdata_quotes_encodings_and_malformed(self):
+        import xml_namespace_limits as limits
+        from xml.parsers import expat
+
+        fake_attrs = ''.join(f' a{i}="1"' for i in range(opds.MAX_FEED_PLAIN_ATTRS_PER_TAG + 50))
+        pad = 'x' * 70_000  # Crosses 64 KiB pre-scan chunk boundaries.
+        benign = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            f'<?pi {pad}{fake_attrs}?>'
+            f'<!-- {pad}<fake{fake_attrs}/> -->'
+            '<feed xmlns="http://www.w3.org/2005/Atom">'
+            f'<title>Catalog</title>'
+            f'<summary type="text"><![CDATA[{pad}<fake{fake_attrs}/>]]></summary>'
+            f'<link href="https://example.org/next" rel="next" title="{pad} > {fake_attrs.replace(chr(34), chr(39))}"/>'
+            f"<link href='https://example.org/start' rel='start' title='{pad} > {fake_attrs}'/>"
+            '</feed>'
+        ).encode('utf-8')
+        parsed = opds.parse_feed(benign, URL)
+        self.assertEqual('Catalog', parsed.title)
+        self.assertIsNotNone(parsed.next_link)
+        self.assertIsNotNone(parsed.start_link)
+
+        # Wide plain attributes in UTF-8 BOM, UTF-16 variants, and ISO-8859-1 are rejected before Expat.
+        over_attrs = ''.join(f' a{i}=""' for i in range(opds.MAX_FEED_PLAIN_ATTRS_PER_TAG + 1))
+        for label, raw in (
+            ('utf-8-bom', f'<feed{over_attrs}/>'.encode('utf-8-sig')),
+            ('utf-16', f'<?xml version="1.0" encoding="UTF-16"?><feed{over_attrs}/>'.encode('utf-16')),
+            ('utf-16-le', f'<?xml version="1.0" encoding="UTF-16"?><feed{over_attrs}/>'.encode('utf-16-le')),
+            ('utf-16-be', f'<?xml version="1.0" encoding="UTF-16"?><feed{over_attrs}/>'.encode('utf-16-be')),
+            ('latin-1', (
+                '<?xml version="1.0" encoding="ISO-8859-1"?>'
+                '<feed' + ''.join(f' \xe9{i}=""' for i in range(opds.MAX_FEED_PLAIN_ATTRS_PER_TAG + 1)) + '/>'
+            ).encode('latin-1')),
+            ('utf-8-non-ascii', (
+                '<feed' + ''.join(f' \u03b1{i}=""' for i in range(opds.MAX_FEED_PLAIN_ATTRS_PER_TAG + 1)) + '/>'
+            ).encode('utf-8')),
+            ('unclosed-wide-tag', f'<feed{over_attrs}'.encode('utf-8')),
+        ):
+            with self.subTest(label=label), \
+                    patch.object(expat, 'ParserCreate', side_effect=AssertionError('ran expat')), \
+                    patch.object(ET, 'fromstring', side_effect=AssertionError('built a tree')):
+                with self.assertRaisesRegex(opds.OpdsError, 'plain attribute'):
+                    opds.parse_feed(raw, URL)
+
+        # Malformed XML and DOCTYPE still preserve exact Expat ParseError / DOCTYPE errors.
+        with self.assertRaises(ET.ParseError) as expected_ctx:
+            ET.fromstring(b'<feed a="1">\n<title></feed>')
+        with self.assertRaises(ET.ParseError) as actual_ctx:
+            limits.check_xml_names(b'<feed a="1">\n<title></feed>', max_plain_attrs_per_tag=64, max_plain_attrs=40_000)
+        self.assertEqual(expected_ctx.exception.code, actual_ctx.exception.code)
+        self.assertEqual(expected_ctx.exception.position, actual_ctx.exception.position)
+
+        # Defense in depth: Expat-side accounting still enforces limits if pre-scan is bypassed.
+        with patch.object(limits, '_check_plain_attrs_before_expat', lambda *_args: None):
+            with self.assertRaisesRegex(opds.OpdsError, 'plain attribute'):
+                opds.parse_feed(f'<feed{over_attrs}/>'.encode('utf-8'), URL)
+            with patch.object(opds, 'MAX_FEED_PLAIN_ATTRS', 2):
+                with self.assertRaisesRegex(opds.OpdsError, 'plain attribute'):
+                    opds.parse_feed(b'<feed><a x="1" y="2"/><b z="3"/></feed>', URL)
+
+    def test_opds_large_legitimate_catalogs_succeed_within_plain_attribute_limits(self):
+        import xml_namespace_limits as limits
+
+        def build_catalog(count):
+            entries = [
+                f'<entry xml:lang="en">'
+                f'<id>urn:synthetic:book:{i}</id>'
+                f'<title>Synthetic Book {i}</title>'
+                f'<author><name>Author {i % 25}</name></author>'
+                f'<updated>2026-01-01T00:00:00Z</updated>'
+                f'<summary type="text">Synthetic catalog entry {i}.</summary>'
+                f'<category scheme="http://opds-spec.org/2010/categories/series" term="series-{i % 10}" label="Series {i % 10} - {i + 1}"/>'
+                f'<category scheme="http://example.org/tags" term="fiction" label="Fiction"/>'
+                f'<category scheme="http://example.org/tags" term="adventure" label="Adventure"/>'
+                f'<link href="covers/{i}.jpg" rel="http://opds-spec.org/image" type="image/jpeg" title="Cover"/>'
+                f'<link href="thumbs/{i}.jpg" rel="http://opds-spec.org/image/thumbnail" type="image/jpeg"/>'
+                f'<link href="books/{i}.epub" rel="http://opds-spec.org/acquisition" type="application/epub+zip" title="EPUB" length="512000"/>'
+                f'<link href="books/{i}.pdf" rel="http://opds-spec.org/acquisition" type="application/pdf" title="PDF"/>'
+                f'</entry>'
+                for i in range(count)
+            ]
+            return (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<feed xmlns="http://www.w3.org/2005/Atom" '
+                'xmlns:opds="http://opds-spec.org/2010/catalog" '
+                'xmlns:dc="http://purl.org/dc/terms/">'
+                '<title>Large Synthetic Catalog</title>'
+                '<link href="/opds" rel="start" type="application/atom+xml;profile=opds-catalog"/>'
+                '<link href="/opds?page=2" rel="next" type="application/atom+xml;profile=opds-catalog"/>'
+                '<link href="/opds/search" rel="search" type="application/opensearchdescription+xml" title="Search"/>'
+                + ''.join(entries)
+                + '</feed>'
+            ).encode('utf-8')
+
+        # 200-entry full page (Limits.max_entries_per_page) and 1,000-entry rich catalog (~1.1 MB, ~26k plain attrs).
+        for entry_count in (200, 1_000):
+            with self.subTest(entry_count=entry_count):
+                raw = build_catalog(entry_count)
+                self.assertLessEqual(len(raw), opds.Limits().max_feed_bytes)
+                feed = opds.parse_feed(raw, URL)
+                self.assertEqual('Large Synthetic Catalog', feed.title)
+                self.assertEqual(entry_count, len(feed.entries))
+                self.assertEqual(f'https://example.org/books/{entry_count - 1}.epub',
+                                 feed.entries[-1].acquisition.href)
+                # Each entry has: summary(1) + 3*category(3) + links(4+3+5+4) = 26 plain attrs;
+                # feed-level links have 3 + 3 + 4 = 10 plain attrs.
+                usage = limits.check_xml_names(
+                    raw,
+                    max_plain_attrs_per_tag=opds.MAX_FEED_PLAIN_ATTRS_PER_TAG,
+                    max_plain_attrs=opds.MAX_FEED_PLAIN_ATTRS,
+                )
+                expected_plain = sum(
+                    1 for node in ET.fromstring(raw).iter()
+                    for key in node.attrib if not key.startswith('{')
+                )
+                self.assertEqual(10 + 26 * entry_count, expected_plain)
+                self.assertEqual(expected_plain, usage.plain_attrs)
