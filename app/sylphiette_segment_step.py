@@ -45,7 +45,11 @@ from pass_quality import (
     get_range_reach,
     get_system_quote_analysis,
     is_apostrophe_shaped,
+    get_auto_role_question,
     get_earlier_quote_analysis,
+    get_lexical_question,
+    get_unasked_analysis,
+    UNCLOSED_REGIONS_KEY,
     is_segment_quality_accepted,
     validate_segment_for_controls,
     is_turn_after_pause,
@@ -181,6 +185,14 @@ def get_auto_segment_prompt(system_prompt):
             "names used as labels and inscriptions in NARRATOR. Spoken lines, quoted thoughts, "
             "and mimicked speech in either single or double quotes remain SPOKEN. "
             "Preserve every source word in order, including the reporting clause.")
+
+
+def get_question_params(chunk, params, analysis):
+    """-> (params, analysis) for a request about a chunk: those of Auto where a lexical run asks what Auto asks (#3244)."""
+    if (params.segmentation == "lexical" and params.quoted_must_be_spoken and params.unquoted_must_be_narrator
+            and analysis and (asked := get_lexical_question(chunk, analysis))):
+        return replace(params, segmentation="auto", auto_quote_roles=True), asked[0]
+    return params, analysis
 
 
 def get_segment_analysis(chunk, params, analysis=None):
@@ -796,6 +808,8 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
                           *, title_context, auto_quote_roles):
     if mode == "llm":
         return None, None, "llm_mode"
+    if mode == "quotes" and (regions := analysis.get(UNCLOSED_REGIONS_KEY)):
+        return regions, QUOTE_FORCED, "unclosed_quote"
     if marks := analysis.get("marks"):
         chunk = marks.copy  # The regions and the roles of the analysis are those of the copy.
     if mode != "quotes" and analysis.get("html_hints"):
@@ -803,24 +817,9 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
     if mode == "auto" and not (quoted_must_be_spoken and unquoted_must_be_narrator):
         return None, None, "quote_gate_disabled"
     policy = get_auto_quote_gate_policy(mode, quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles)
-    if policy and analysis.get("auto_quote_unverified"):
-        # #2735: Auto could not pair this chunk's quote marks, or could pair them
-        # only by a reading it cannot confirm. Ask the model rather than certify
-        # the pre-#2690 split.
-        return None, None, "auto_quote_unverified"
-    spans = get_auto_quote_reply_spans(chunk, analysis, policy) if policy else None
-    if policy is True and not spans:
-        spans = analysis.get("auto_quote_straight_defaults")
-    if spans:
-        if auto_quote_roles == LEGACY_AUTO_QUOTE_ROLES:
-            return None, None, "auto_quote_roles_legacy"
-        if any(role not in ("SPOKEN", "NARRATOR") for _, _, role in spans):
-            return None, None, "auto_quote_role_undecided"
-        if not matches_auto_quote_roles(chunk, analysis["regions"], spans,
-                                        analysis.get("auto_quote_continuations", ())):
-            return None, None, "auto_quote_roles_disagree"
-    if policy is True and (analysis.get("source_label_hints") or analysis.get("dash_title_hint")):
-        return None, None, "auto_quote_role_undecided"
+    spans, question = get_auto_role_question(chunk, analysis, policy) if policy else (None, None)
+    if question:
+        return None, None, question
     if mode != "quotes" and (analysis.get("nested_single_quoted_speech")
                              or analysis.get("uncertain_single_quoted_speech")):
         # Speech in another convention sits inside matched single-quoted
@@ -851,6 +850,8 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
                 _report_quote_gate_not_met(quality)
             return regions, QUOTE_FORCED, "single_quote_split_unvouched"
     if mode == "lexical":
+        if quoted_must_be_spoken and unquoted_must_be_narrator and (asked := get_lexical_question(chunk, analysis)):
+            return None, None, asked[-1]
         analysis = classify_lexical_quote_regions(chunk, analysis, title_context=title_context)
     regions = analysis["regions"]
     html = analysis.get("html_lines")
@@ -1030,15 +1031,17 @@ def _does_segment_request_fit(chunk, analysis, params):
 
 
 def _get_unasked_marks_split(chunk, analysis, params):
-    """-> the rows that the marks gave a chunk before #2928, #3784 and #3803, when its request to the model can't fit.
+    """-> the rows that the marks gave a chunk before #2928, #3784, #3803 and #3244, when its request to the model can't fit.
 
     Earlier builds never asked about such a chunk, so its length was never a reason to refuse a book. The cuts still
     don't count it. The forecast sizes the chunk with these rows. The run first asks about its halves."""
-    if (get_segment_auto_quote_policy(params) is not True or is_speech_end_doubtful(analysis)
+    is_lexical = get_question_params(chunk, params, analysis)[0] is not params
+    if (not (is_lexical or get_segment_auto_quote_policy(params) is True) or is_speech_end_doubtful(analysis)
             or _does_segment_request_fit(chunk, analysis, params)):
         return []
+    earlier = get_unasked_analysis(analysis) if is_lexical else get_earlier_quote_analysis(chunk, analysis)
     return quote_regions_decision(
-        params.segmentation, chunk, get_earlier_quote_analysis(chunk, analysis),
+        params.segmentation, chunk, earlier,
         params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
         auto_quote_roles=params.auto_quote_roles, model_system=is_model_system_allowed(params))[0] or []
 
@@ -1076,11 +1079,13 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         if regions is not None:
             _record_resolution(resolution_sink, resolution)
             return regions
+    run_params, run_analysis = params, quote_analysis
+    params, quote_analysis = get_question_params(chunk, params, quote_analysis)
     near_miss = []
     # A recovered branch contributes history, but none of its rejections
     # blocked the chunk. Only propagate evidence when recovery also fails.
     def exhausted(blockers):
-        if not near_miss and (regions := _get_unasked_marks_split(chunk, quote_analysis, params)):
+        if not near_miss and (regions := _get_unasked_marks_split(chunk, run_analysis, run_params)):
             _record_resolution(resolution_sink, "quote_continuation_fallback")
             return regions
         recovered = _resolved_near_miss(near_miss, resolution_sink)
@@ -1570,6 +1575,7 @@ def rescue_chunk_with_context(client, model_name, chunks, index, params,
     if max_retries is None:
         max_retries = _CONTEXT_RESCUE_MAX_RETRIES
     chunk = chunks[index]
+    params, quote_analysis = get_question_params(chunk, params, quote_analysis)
     contexts = _iter_rescue_contexts(chunks, index, windows)
     best_near_miss = []  # holds the single best [(entries, quality)] seen so far
     for window, (before, after) in zip(windows, contexts, strict=True):

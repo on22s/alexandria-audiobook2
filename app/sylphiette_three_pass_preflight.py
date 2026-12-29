@@ -35,6 +35,7 @@ from sylphiette_segment_step import (
     does_request_fit_context,
     get_auto_quote_policy,
     get_context_rescue_windows,
+    get_question_params,
     get_segment_request_prompts,
     get_segment_user_prompt,
 )
@@ -260,6 +261,7 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
         count_unspaced_scripts=settings.get("count_unspaced_scripts", True))
     for index, analysis in unresolved_analyses.items():
         chunk = chunks[index]
+        asked, analysis = get_question_params(chunk, params, analysis)
         completion = min(
             int(settings["max_tokens"]),
             resolve_completion_ceiling(
@@ -272,7 +274,7 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
                 chunk=chunk, quote_analysis=analysis, params=params)
             add_request("segment_compact", compact_system, get_segment_user_prompt(compact_user, analysis),
                         min(completion, COMPACT_MAX_TOKENS))
-        segment_system, segment_template = get_segment_request_prompts(params, chunk=chunk, quote_analysis=analysis)
+        segment_system, segment_template = get_segment_request_prompts(asked, chunk=chunk, quote_analysis=analysis)
         # The ordinary request remains a possible fallback after rejected labels.
         add_request("segment", segment_system,
                     get_segment_user_prompt(segment_template.format(chunk=chunk), analysis), completion)

@@ -114,6 +114,7 @@ from sylphiette_segment_step import (
     apply_segment_gate_controls,
     does_request_fit_context,
     get_auto_quote_policy,
+    get_question_params,
     get_segment_auto_quote_policy,
     get_segment_request_prompts,
     get_segment_user_prompt,
@@ -955,21 +956,23 @@ def _forecast_quote_plan_entries(chunks, params, *, analyses=None, records=None,
             unresolved_analyses[index] = analysis
             if not collect_entries:
                 continue
+            asked, analysis = get_question_params(chunk, params, analysis)
+            mode = segmentation if asked is params else asked.segmentation
             # Model-only mode still sends Pass 1. Where both gates enforce
             # the quote boundaries, size later passes with those source rows.
             # So does a chunk Auto could not verify: its marks still split it
             # the way the pre-#2690 rule did (#2735).
-            if (segmentation == "auto" and analysis.get("auto_quote_unverified")
+            if (mode == "auto" and analysis.get("auto_quote_unverified")
                     and analysis.get("unverified_quote_split") and params.quoted_must_be_spoken
                     and params.unquoted_must_be_narrator):
                 # A crossed paragraph blocks certification even with roles off.
                 # Keep the marks for sizing only. Pass 1 stays unresolved.
                 regions = analysis["regions"] or None
-            elif segmentation == "llm" or analysis.get("auto_quote_unverified"):
+            elif mode == "llm" or analysis.get("auto_quote_unverified"):
                 regions, _ = quote_regions_decision(
                     "auto", chunk, analysis, params.quoted_must_be_spoken,
                     params.unquoted_must_be_narrator, auto_quote_roles=False)
-            elif (_is_grounded_quote_policy(get_segment_auto_quote_policy(params))
+            elif (_is_grounded_quote_policy(get_segment_auto_quote_policy(asked))
                   and (spans := analysis.get("auto_quote_spans"))):
                 regions = get_forecast_quote_entries(chunk, spans)
         if not collect_entries:

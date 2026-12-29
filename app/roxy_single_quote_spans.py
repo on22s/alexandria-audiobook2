@@ -24,6 +24,7 @@ from dialogue_spans import (
     _DASH_ENGLISH_FORMS,
     _DASH_HEADING_SHAPE,
     _DASH_TAG_FORMS,
+    _PAIRED_MARK_RE,
     _is_closer_shaped as _is_straight_closer_shaped,
     get_dash_line_reading as _get_dash_line_reading,
     get_dash_mark as _get_dash_mark,
@@ -208,6 +209,7 @@ from lara_paired_quotes import (
     _is_title_shaped_single_span,
     _paired_quote_intervals,
     _paired_quote_ranges,
+    find_speech_closer,
 )
 from lara_single_quote_scan import (
     _ends_on_speech_punctuation,
@@ -476,7 +478,7 @@ _FACADE_NAMES = (
     _LATIN_LABEL_CHARS, _LATIN_WORD, _LEADING_PAUSE_HALF, _LETTER_PAIR, _LEXICAL_LABEL_CONTEXT,
     _LINE_BREAK, _LOCAL_ELISION, _LOW_HIGH_MARK, _METADATA_PARAGRAPH, _MID_PHRASE_ELISIONS,
     _NESTED_CLAUSE_BREAK, _NEXT_LABEL_WORD, _NEXT_SINGLE_MARK, _NOT_BEHIND_OPENER,
-    _PADDED_SINGLE_OPENER, _PAIRED, _PAIRED_CLOSERS, _PAIRED_QUOTE_CHARS, _PAIR_OPENERS,
+    _PADDED_SINGLE_OPENER, _PAIRED, _PAIRED_CLOSERS, _PAIRED_MARK_RE, _PAIRED_QUOTE_CHARS, _PAIR_OPENERS,
     _PATH_CONDITIONS, _PAUSE_BODY, _PAUSE_CANDIDATE, _PAUSE_HALF, _PAUSE_OPENER,
     _PERSONAL_PRONOUN_SUBJECT, _PLAIN_ELISION, _POSSESSIVE_CONTRACTION_STEMS, _QUOTED_CLAUSE_END,
     _QUOTED_PAUSE, _QUOTE_CHARS, _QUOTE_FIRST_TAG, _REPORTING_SUBJECT, _REPORTING_VERBS,
@@ -545,7 +547,7 @@ _FACADE_NAMES = (
     _merge_reply_ranges, _normalize_evidence_text, _opens_sentence, _paired_quote_intervals,
     _paired_quote_mark_positions, _paired_quote_ranges, _record_single_quote_closer,
     _scan_single_quoted_speech_spans, _single_quote_span_limit, _text_outside_nested_quotes,
-    _walk_auto_quote_rows, bisect, get_adopted_single_quote_spans, get_auto_quote_reply_spans,
+    _walk_auto_quote_rows, bisect, find_speech_closer, get_adopted_single_quote_spans, get_auto_quote_reply_spans,
     get_range_reach, get_single_quoted_speech_spans, get_unambiguous_single_quoted_speech_spans,
     is_apostrophe_shaped, is_bracket_system_row, is_displayed_object_narrator_row,
     is_double_quote_inside_span, is_model_system_row, is_paragraph_final_closer,

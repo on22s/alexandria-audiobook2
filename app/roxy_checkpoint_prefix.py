@@ -59,6 +59,7 @@ from roxy_single_quote_spans import (
 )
 from roxy_quote_regions import analyze_outer_quote_regions, split_outer_quote_regions
 from roxy_system_quotes import (
+    UNCLOSED_REGIONS_KEY,
     _get_carried_paragraph_reading,
     _get_earlier_analyses,
     _get_expected_resolutions,
@@ -69,9 +70,11 @@ from roxy_system_quotes import (
     _is_resolution_consistent,
     _iter_resume_readings,
     get_book_marks,
+    get_lexical_question,
     get_marks_reading,
     get_system_mask_views,
     get_system_quote_analysis,
+    get_unasked_analysis,
     is_segment_quality_accepted,
     iter_chunk_quote_analyses,
 )
@@ -988,6 +991,8 @@ def _get_pause_checkpoint_end(rows, cursor, chunk, analysis, model_system):
 
 
 def _get_checkpoint_regions(chunk, analysis, segmentation):
+    if segmentation == "quotes" and analysis.get(UNCLOSED_REGIONS_KEY):
+        analysis = {**analysis, "regions": analysis[UNCLOSED_REGIONS_KEY]}
     if segmentation == "lexical":
         analysis = classify_lexical_quote_regions(chunk, analysis)
     regions = analysis["regions"] or analysis.get("tagged_single_regions") or [
@@ -1461,6 +1466,46 @@ def _has_settled_single_quote_roles(analysis):
                 and not (analysis["initial_depth"] or analysis["final_depth"])))
 
 
+def _has_quote_controls(controls):
+    return bool(_get_control_value(controls, "quoted_must_be_spoken", True)
+                and _get_control_value(controls, "unquoted_must_be_narrator", True))
+
+
+def _get_unasked_analyses(chunks, analyses, controls):
+    """-> per chunk of a quotes or lexical run, its reading from before #3244, or None where that one still stands.
+
+    The rows of a book that stopped half way were accepted with it.
+    """
+    segmentation = _get_control_value(controls, "segmentation", "auto")
+    asks = segmentation == "lexical" and _has_quote_controls(controls)
+    return [get_unasked_analysis(analysis) if (segmentation == "quotes" and analysis.get(UNCLOSED_REGIONS_KEY)
+                                               or asks and get_lexical_question(chunk, analysis)) else None
+            for chunk, analysis in zip(chunks, analyses, strict=False)]
+
+
+def _are_asked_chunks_settled(prior, labels):
+    """Did the marks settle each chunk that has a `prior` reading?
+
+    Where the model did, the words can't show which rows of its reply still have a fixed role. Only the gate can.
+    """
+    return all(label is not None for before, label in zip(prior, labels or (), strict=False) if before)
+
+
+def _get_prior_resolutions(chunks, prior, controls, *, auto_quote_roles, model_system):
+    """-> per chunk the label that the quote marks gave it under its `prior` reading, or None."""
+    if not any(prior):
+        return [None] * len(prior)
+    from three_pass_generate import quote_regions_decision
+    return [
+        quote_regions_decision(
+            _get_control_value(controls, "segmentation", "auto"), chunk, before,
+            bool(_get_control_value(controls, "quoted_must_be_spoken", True)),
+            bool(_get_control_value(controls, "unquoted_must_be_narrator", True)),
+            auto_quote_roles=_get_control_value(controls, "auto_quote_roles", auto_quote_roles), model_system=model_system)[1]
+        if before is not None else None
+        for chunk, before in zip(chunks, prior, strict=False)]
+
+
 def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
                                     bracket_roles=None, model_system=False, expected=None, segmentation="auto",
                                     earlier_reading=False, marks=None, before_post_carry=False,
@@ -1626,11 +1671,17 @@ def get_segment_chunk_quality(source_text, entries, quote_analysis, controls, *,
     mode classifies the quote analysis first; literal mode audits source words.
     """
     segmentation = _get_control_value(controls, "segmentation", "auto")
+    auto_quote_roles = _get_control_value(controls, "auto_quote_roles", False)
     if segmentation == "lexical":
-        quote_analysis = classify_lexical_quote_regions(source_text, quote_analysis)
+        # A chunk that no quote mark splits went to the model before #3244 too, and its pasted replies keep that gate.
+        if (quote_analysis["regions"] and _has_quote_controls(controls)
+                and (asked := get_lexical_question(source_text, quote_analysis))):
+            quote_analysis, auto_quote_roles = asked[0], True
+        else:
+            quote_analysis = classify_lexical_quote_regions(source_text, quote_analysis)
     return validate_segment_for_controls(
         source_text, entries, quote_analysis=quote_analysis,
-        auto_quote_roles=_get_control_value(controls, "auto_quote_roles", False),
+        auto_quote_roles=auto_quote_roles,
         bracket_roles=_get_control_value(controls, "bracket_roles", None),
         model_system=is_model_system_allowed(controls),
         quoted_must_be_spoken=_get_control_value(controls, "quoted_must_be_spoken", True),
@@ -1936,25 +1987,14 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     # fall into the pre-#2928/#3784/#3803 branch and bypass `pre_carry`'s resolution check.
     earlier = (_get_earlier_analyses(admitted_chunks, [before or now for now, before in zip(analyses, pre_carry, strict=True)],
                                      bracket_roles=bracket_roles)
-               if auto_quote_roles is True and segmentation == "auto" and marks is None else [None] * chunks_done)
+               if auto_quote_roles is True and segmentation == "auto" and marks is None
+               else _get_unasked_analyses(admitted_chunks, analyses, segment_controls))
     earlier = [_get_earlier_checkpoint_analysis(chunk, old, now)
                for chunk, old, now in zip(admitted_chunks, earlier, analyses, strict=False)]
 
-    def get_prior_resolutions(prior):
-        if not any(prior):
-            return [None] * chunks_done
-        from three_pass_generate import quote_regions_decision
-        control_policy = _get_control_value(segment_controls, "auto_quote_roles", auto_quote_roles)
-        return [
-            quote_regions_decision(
-                segmentation, chunk, before, quoted, unquoted,
-                auto_quote_roles=control_policy, model_system=model_system)[1]
-            if before is not None else None
-            for chunk, before in zip(admitted_chunks, prior, strict=False)
-        ]
-
-    pre_expected = get_prior_resolutions(pre_carry)
-    earlier_expected = get_prior_resolutions(earlier)
+    pre_expected, earlier_expected = (
+        _get_prior_resolutions(admitted_chunks, prior, segment_controls, auto_quote_roles=auto_quote_roles, model_system=model_system)
+        for prior in (pre_carry, earlier))
     # The readings that can have accepted each chunk. The label says how: with a quote-mark label its rows must be the
     # marks' rows exactly, and with any other label they must pass the gate.
     settled = [resolution in STEP1_QUOTE_MARK_RESOLUTIONS for resolution in resolutions]
@@ -2203,13 +2243,25 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
             check_label = any(i in disputed and _needs_earlier_quote_split(admitted_chunks[i], analysis, segmentation)
                               for i, analysis in enumerate(itertools.islice(analyses, chunks_done)))
     check_llm_roles = expected is not None and _requires_llm_quote_roles(segment_controls)
+    prior = ()
+    if expected is not None and segmentation in ("quotes", "lexical"):
+        prior = _get_unasked_analyses(admitted_chunks, itertools.islice(iter_chunk_quote_analyses(
+            admitted_chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style=""), chunks_done), segment_controls)
+    decisions = [expected]
+    if any(prior):
+        labels = _get_prior_resolutions(
+            admitted_chunks, prior, segment_controls, auto_quote_roles=auto_quote_roles, model_system=model_system)
+        decisions.append([label if before else value for before, label, value in zip(prior, labels, expected, strict=True)])
     if not check_label:
-        for reading in _iter_resume_readings(admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
-                                             bracket_roles=bracket_roles, segmentation=segmentation, marks=marks):
-            if _matches_exact_completed_prefix(
-                    segmented, admitted_chunks, chunks_done, expected=expected, segmentation=segmentation,
-                    check_llm_roles=check_llm_roles, **options, **reading):
-                return True
+        for labels in decisions:
+            if not _are_asked_chunks_settled(prior, labels):
+                continue
+            for reading in _iter_resume_readings(admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
+                                                 bracket_roles=bracket_roles, segmentation=segmentation, marks=marks):
+                if _matches_exact_completed_prefix(
+                        segmented, admitted_chunks, chunks_done, expected=labels, segmentation=segmentation,
+                        check_llm_roles=check_llm_roles, **options, **reading):
+                    return True
     if segment_controls is None:
         return False
     return _matches_accepted_completed_prefix(
