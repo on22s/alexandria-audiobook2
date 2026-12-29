@@ -567,6 +567,7 @@
     "'The book or alias registry is busy; retry shortly.'",
     "'The cancelled script run or its selected source changed before automatic restart. Saved progress was preserved. Review the Script task and selected source before starting over.'",
     "'The cast list this run started with is missing or changed, so it cannot resume; start a new run.'",
+    "'The cast or book changed. Reopen Apply cast before submitting these matches.'",
     "'The change point could not be saved. Reload voices and Editor, then try again.'",
     "'The dataset ZIP could not be published safely; check the server log and retry.'",
     "'The dataset ZIP could not be published safely; check the server log and retry.'",

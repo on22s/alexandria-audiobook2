@@ -4,7 +4,9 @@ import asyncio
 import contextlib
 import copy
 import difflib
+import hashlib
 import itertools
+import json
 import logging
 import os
 import re
@@ -106,6 +108,7 @@ class LibraryApplyBulkRequest(BaseModel):
     cast: str
     mapping: Dict[str, str]                   # character name -> library member key
     script_names: List[str]                   # saved scripts to apply the mapping to
+    book_tokens: Optional[Dict[str, str]] = None  # from match_bulk: only these books, while they have the reviewed characters
 
 
 ## ── Series Voice Library (cross-book cast) ──────────────────────
@@ -264,7 +267,7 @@ def _remember_applied_labels(cast_name: str, mapping: Dict[str, str],
 # Refusals about one book's own voices: they stay in that book's row, with their catalog key.
 BOOK_VOICE_REFUSALS = {"error.voice.cast_splits_person", "error.voice.cast_file_damaged",
                        "error.voice.cast_entry_damaged", "error.voice.cast_member_damaged", "error.voice.cast_script_damaged",
-                       "error.voice.cast_book_failed", "error.voice.nesting_limit"}
+                       "error.voice.cast_book_failed", "error.voice.nesting_limit", "safety.voice.cast_changed_apply"}
 
 
 def _is_damaged_voice(speaker, entry):
@@ -733,12 +736,21 @@ def _get_saved_script_counts(script_path):
     return counts
 
 
-def _apply_cast_to_saved_book(name, cast_name, mapping):
+def _get_book_match_token(counts):
+    """Names the characters of a saved book, which are all that a cast review shows of it."""
+    return hashlib.sha256(json.dumps(sorted(counts)).encode("utf-8")).hexdigest()
+
+
+def _apply_cast_to_saved_book(name, cast_name, mapping, book_tokens=None):
     script_path = os.path.join(SCRIPTS_DIR, f"{name}.json")
     with _lock_voice_library(VOICE_LIBRARY_PATH), \
             ensure_saved_book_state(os.path.dirname(SCRIPT_PATH), SCRIPTS_DIR), file_lock(script_path):
         lib = _get_cast_library(cast_name)
         chars = _get_saved_script_counts(script_path)
+        if book_tokens is not None and book_tokens.get(name) != _get_book_match_token(chars):
+            # Match skipped this book, or it has other characters since then: nobody reviewed them (#4227).
+            raise AppError(409, "The cast or book changed. Reopen Apply cast before submitting these matches.",
+                           key="safety.voice.cast_changed_apply")
         book_id = _get_saved_book_id(name)
         return _apply_cast_to_config_file(
             os.path.join(SCRIPTS_DIR, f"{name}.voice_config.json"),
@@ -1046,8 +1058,8 @@ def _build_bulk_cast_match_response(request: CastMatchBulkRequest):
     pool = _cast_match_pool(lib, cast_name, include_all_generic=True)
 
     def _collect_counts():
-        """-> (the lines of each speaker, how many books were read, why each other book was not)."""
-        counts, book_count, left_out = {}, 0, []
+        """-> (the lines of each speaker, a token for each book that was read, why each other book was not)."""
+        counts, book_tokens, left_out = {}, {}, []
         for name in dict.fromkeys(request.script_names):
             try:
                 if not _is_safe_saved_script_name(name):
@@ -1058,21 +1070,21 @@ def _build_bulk_cast_match_response(request: CastMatchBulkRequest):
                 # One book never stops the others (#3747).
                 left_out.append(f"Book '{name}' was left out: {error.detail}")
                 continue
-            book_count += 1
+            book_tokens[name] = _get_book_match_token(book)
             for char, n in book.items():
                 counts[char] = counts.get(char, 0) + n
-        return counts, book_count, left_out
+        return counts, book_tokens, left_out
 
     # The complete response, including matching, runs in the route's worker.
     with ensure_saved_book_state(os.path.dirname(SCRIPT_PATH), SCRIPTS_DIR):
-        counts, book_count, left_out = _collect_counts()
+        counts, book_tokens, left_out = _collect_counts()
 
     if not counts:
         raise HTTPException(status_code=400, detail=" ".join(["No characters found in the selected books.", *left_out]))
 
     proposals = _build_match_proposals(counts, pool)
 
-    return {"cast": cast_name, "proposals": proposals, "book_count": book_count,
+    return {"cast": cast_name, "proposals": proposals, "book_count": len(book_tokens), "book_tokens": book_tokens,
             "warnings": left_out + _get_damaged_member_warnings(lib, cast_name)}
 
 
@@ -1165,7 +1177,8 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
             seen.add(name)
             try:
                 with _translate_unexpected_book_error(name), translate_book_storage_errors():
-                    applied, notes, book_sources = _apply_cast_to_saved_book(name, cast_name, request.mapping)
+                    applied, notes, book_sources = _apply_cast_to_saved_book(
+                        name, cast_name, request.mapping, request.book_tokens)
             except HTTPException as error:
                 result = {"name": name, "applied": [], "count": 0, "error": error.detail}
                 is_own = getattr(error, "message_key", None) in BOOK_VOICE_REFUSALS

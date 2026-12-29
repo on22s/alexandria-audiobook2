@@ -102,7 +102,7 @@ function setup() {
 
 async function settle(request, character) {
     if (character) {
-        request.resolve({book_count: 1, proposals: [{character, line_count: 2,
+        request.resolve({book_count: 1, book_tokens: {[request.body.script_names[0]]: 'reviewed'}, proposals: [{character, line_count: 2,
             match: {key: request.body.name + 'Voice', exact: true}}]});
     } else {
         request.reject(Error('match failed'));
@@ -125,7 +125,7 @@ for (const stale of ['OldHero', null]) {
             const done = f.submit();
             const apply = f.requests[2];
             assert.equal(apply.path, '/api/voice_library/apply_bulk');
-            assert.deepEqual(apply.body, {cast, script_names: ['Second'], mapping: {NewHero: cast + 'Voice'}});
+            assert.deepEqual(apply.body, {cast, script_names: ['Second'], mapping: {NewHero: cast + 'Voice'}, book_tokens: {Second: 'reviewed'}});
             apply.resolve({results: [{name: 'Second', count: 1}]});
             await done;
             assert.match(f.snapshot()[0], /Applied to 1 book/);
@@ -194,7 +194,7 @@ test('Apply uses the reviewed cast even if selection changes while collecting th
         return collect();
     };
     const done = f.submit();
-    assert.deepEqual(f.requests[1].body, {cast: 'CastA', script_names: ['First'], mapping: {Hero: 'CastAVoice'}});
+    assert.deepEqual(f.requests[1].body, {cast: 'CastA', script_names: ['First'], mapping: {Hero: 'CastAVoice'}, book_tokens: {First: 'reviewed'}});
     f.requests[1].resolve({results: [{name: 'First', count: 1}]});
     await done;
     assert.equal(f.snapshot()[1], '');

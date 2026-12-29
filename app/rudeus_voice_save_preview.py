@@ -24,6 +24,7 @@ from core import AppError, VOICE_CONFIG_PATH
 from voice_storage import translate_voice_storage_errors
 from voice_manifest import validate_adapter_name
 from tts import get_voice_alias, voice_category
+from elinalise_failed_previews import FailedPreviews
 from replaced_voice_lines import get_voice_card_entry
 from timeline_anchors import TIMELINE_KEYS, ambiguous_uids, build_uid_index
 from utils import file_lock
@@ -215,7 +216,8 @@ def _ensure_voice_snapshot():
                 "Active book could not be verified while reading voices. "
                 "Restore the book state or try again.")) from exc
         try:
-            voices = get_voice_rows(script, config)
+            voices = FailedPreviews(os.path.dirname(VOICE_CONFIG_PATH), snapshot["book_id"]).get_marked_rows(
+                get_voice_rows, script, config)
             seed_changes = get_unseeded_voice_seed_changes(config)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=(
