@@ -278,6 +278,22 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
             with self.subTest(source=source, heard=heard):
                 self._assert_render_verdict(source, get_speech_normalization(source), heard, status)
 
+    def test_4433_confirm_only_the_same_missing_sign_or_changed_separator(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        line = 'The clerk wrote {} in the old ledger before closing the shop.'
+        for source, changed, spoken in (('$50', '50', 'fifty dollars'), ('-$50', '$50', 'minus fifty dollars'),
+                                        ('-5', '5', 'negative five'), ('1/2', '1-2', 'one half'),
+                                        ('3.5', '3,5', 'three point five')):
+            with self.subTest(source=source):
+                text = line.format(source)
+                wrong, right = line.format(changed), line.format(spoken)
+                self.assertEqual('corroborated_content_difference', self.run_case(wrong, wrong, text)['status'])
+                disagreed = self.run_case(wrong, right, text)
+                self.assertEqual('review', disagreed['status'])
+                self.assertEqual([], disagreed['confirmation']['comparison']['differences'])
+                self.assertEqual('no_content_candidate', self.run_case(right, text=text)['status'])
+
     def test_a_changed_number_needs_the_same_value_from_both_recognizers(self):
         if not is_close_owned_cpu_asr_supported():
             return
