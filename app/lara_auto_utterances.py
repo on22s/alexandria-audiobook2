@@ -52,6 +52,7 @@ from lara_written_quote_roles import (
     CLAUSE_AUTO_QUOTE_ROLES,
     GOVERNING_AUTO_QUOTE_ROLES,
     READING_AUTO_QUOTE_ROLES,
+    _AUTO_CLAUSE_INTRODUCER,
     _AUTO_LOCATION,
     _AUTO_NOMINAL,
     _AUTO_QUALIFIED_LOCATION,
@@ -100,14 +101,6 @@ _AUTO_LABEL_RELATIVE = lazy_compile(
     r"\s+(?:[a-z]+\s+)?(?:(?:button|lever|mode|sign|label|icon|field|experiment)s?|box(?:es)?)"
     r"\s+(?:that|which)\b", re.I)
 
-_AUTO_CLAUSE_INTRODUCER = frozenset({
-    "after", "against", "along", "although", "among", "and", "around", "as", "at", "because", "before", "behind",
-    "below", "beneath", "beside", "between", "beyond", "but", "by", "despite", "during", "except", "for", "from",
-    "if", "in", "inside", "into", "near", "nor", "of", "off", "on", "onto", "or", "outside", "over", "past",
-    "since", "so", "than", "that", "then", "though", "through", "throughout", "till", "to", "toward", "towards",
-    "under", "unless", "until", "upon", "via", "when", "where", "whereas", "which", "while", "who", "whom",
-    "whose", "with", "within", "without", "yet",
-})
 _AUTO_PERSONAL_PRONOUNS = frozenset({"i", "you", "he", "she", "we", "they"})
 _AUTO_PLAIN_DETERMINERS = frozenset({"the", "a", "an", "his", "her", "my", "our", "their", "your"})
 _AUTO_HONORIFICS = frozenset({

@@ -12,10 +12,12 @@ from dialogue_spans import BLANK_LINE as _BLANK_LINE
 from roxy_quote_vocabulary import (
     GROUNDED_AUTO_QUOTE_ROLES,
     _AUTO_BOUND_POLICIES,
+    _AUTO_CLAUSE_SHAPED_BODY,
     _AUTO_LOCATION_PREP,
     _AUTO_MODIFIER,
     _AUTO_NP_WORD,
     _AUTO_PLACEMENT_PREP,
+    _DISPLAYED_DETERMINERS,
     _INANIMATE_WRITTEN_SOURCE_NOUNS,
     _IRREGULAR_HUMAN_PLURALS,
     _LEXICAL_LABEL,
@@ -147,11 +149,71 @@ _LEXICAL_QUOTE_SUFFIX = lazy_compile(
     r"^[ \t]+(?:magic|skill|spell|ability|technique|concept)\b")
 _TRAILING_QUOTE_PUNCT = lazy_compile(r"(?<![.!?…。！？,;:，、\s])[.!?…。！？,;:，、\s]+$")
 _INTERNAL_SPEECH_BREAK = lazy_compile(r"[;!?！？…]\s+\S|\b[a-z]{2,}\.\s+\S+\s+\S")
+_AUTO_CLAUSE_INTRODUCER = frozenset({
+    "after", "against", "along", "although", "among", "and", "around", "as", "at", "because", "before", "behind",
+    "below", "beneath", "beside", "between", "beyond", "but", "by", "despite", "during", "except", "for", "from",
+    "if", "in", "inside", "into", "near", "nor", "of", "off", "on", "onto", "or", "outside", "over", "past",
+    "since", "so", "than", "that", "then", "though", "through", "throughout", "till", "to", "toward", "towards",
+    "under", "unless", "until", "upon", "via", "when", "where", "whereas", "which", "while", "who", "whom",
+    "whose", "with", "within", "without", "yet",
+})
+_QUOTE_AFTER_HER = lazy_compile(r"(?<=[^\W\d_])\s+(?:her|HER)\s*$")
+_NAMED_HER_LEAD = lazy_compile(r"\b(?:call|christen|dubb?|nam|nicknam|term)(?:e|es|s|ed|ing)?\s+her\s*$", re.I)
+_HEARER_HER_LEAD = lazy_compile(
+    r"\b(?:(?:(?:address|advis|answer|ask|assur|beg|begg|bid|bidd|caution|command|entreat|implor|inform|instruct|"
+    r"order|promis|question|reassur|remind|tell|urg|warn)"
+    r"(?:e|es|s|ed|ing)?|bade|told)|"
+    r"(?:(?:answer|bark|bellow|call|confid|cr[iy]|exclaim|explain|growl|hiss|mumbl|murmur|mutter|plead|remark|"
+    r"repl[iy]|respond|roar|say|scream|shout|shriek|snap|speak|stammer|talk|whisper|yell)(?:e|es|s|ed|ped|ing|ping)?|said|spoke)"
+    rf"(?:\s+(?:{_AUTO_MODIFIER}|across|back|down|out|over|up)){{0,2}}\s+(?:at|to|towards?|unto)|"
+    # `She answered with her “Never!”` names her own words.
+    rf"(?:(?:plead|speak|talk)(?:s|ed|ing)?|spoke)(?:\s+{_AUTO_MODIFIER}){{0,2}}\s+with)\s+her\s*$", re.I)
+_WORD_AFTER_HER_QUOTE = lazy_compile(
+    rf"[^\S\n]*\n?[^\S\n]*-?(?:(?:{_AUTO_MODIFIER}|more|most|quite|rather|twice|very)\s+){{0,3}}"
+    r"(?P<word>[^\W\d_]+(?:[’'-][^\W\d_]+)*)")
+_NO_NOUN_AFTER_HER = _AUTO_CLAUSE_INTRODUCER | _DISPLAYED_DETERMINERS | frozenset({
+    "all", "aloud", "each", "he", "here", "i", "instead", "it", "its", "just", "later", "more", "no", "not", "one",
+    "she", "there", "they", "too", "twice", "we", "you",
+})
 
 
 def _has_internal_clause_break(quoted_text):
     stripped = _TRAILING_QUOTE_PUNCT.sub("", quoted_text)
     return bool(_INTERNAL_SPEECH_BREAK.search(stripped))
+
+
+def _is_quote_addressed_to_her(prefix, body, suffix, *, needs_speech_verb=False):
+    """True when `her` can hear the quote, and does not own its words or the noun after it (#4305).
+
+    `He asked her “Where are you going?”` is speech. `Her “back-hair”`, `called her “Mouse!”`, and
+    `gave him her “Are you sure?” look` are not. Without a speech verb, `turned to her “You should go.”` counts too,
+    unless `needs_speech_verb`, for a caller that cannot leave a doubt to the model.
+    """
+    if not _QUOTE_AFTER_HER.search(prefix) or _NAMED_HER_LEAD.search(prefix):
+        return False
+    is_hearer = bool(_HEARER_HER_LEAD.search(prefix))
+    if needs_speech_verb and not is_hearer:
+        return False
+    after = _WORD_AFTER_HER_QUOTE.match(suffix)
+    word = after["word"] if after else ""
+    if ((word[:1].islower() or word.isupper())
+            and word.casefold() not in _NO_NOUN_AFTER_HER and not re.fullmatch(_AUTO_MODIFIER, word)
+            and not (is_hearer and word.endswith("ing"))):
+        return False
+    words = re.findall(r"[^\W\d_]+", body)
+    if not words:
+        return False
+    end = body.rstrip()[-1:]
+    is_sentence = len(words) > 1 and _has_lowercase_content_word(body)
+    if end in "!?！？":
+        return is_hearer or is_sentence or len(words) == 1 and words[0][0].isupper()
+    if words[0][0].islower():
+        # `told her “no, only the old one,”` is a clause. `told her “secret”` can be a term.
+        return is_hearer and bool(_AUTO_CLAUSE_SHAPED_BODY.search(_TRAILING_QUOTE_PUNCT.sub("", body)))
+    if is_hearer:
+        # A title has capitals throughout: `told her “The Tale of Peter Rabbit”`.
+        return is_sentence or len(words) == 1 or len(words) == 2 and bool(_QUOTED_CLAUSE_END.search(body))
+    return is_sentence and end in ".…—"
 
 
 def _get_quote_role(prefix, quoted_text, suffix, *, title_context=True, allow_ambiguous=False):
@@ -182,8 +244,11 @@ def _get_quote_role(prefix, quoted_text, suffix, *, title_context=True, allow_am
     return None
 
 
-def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context=True):
-    """Classify only strongly signalled quoted reference terms as narration."""
+def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context=True, earlier_reading=False):
+    """Classify only strongly signalled quoted reference terms as narration.
+
+    `earlier_reading` gives the reading from before #4305, which saved rows can have.
+    """
     regions = []
     # An opener without a closer is read once, to the end of its line. Each opener after it on that line has none either (#3926).
     quoted = [match for match in re.finditer(r'["“「『]([^"”」』\n]+)(["”」』])?', source_text) if match[2]]
@@ -203,7 +268,8 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
                 prefix = source_text[max(0, match.start() - 100):match.start()]
                 suffix = source_text[match.end():match.end() + 100]
                 quote_role = _get_quote_role(prefix, match.group(1), suffix, title_context=title_context)
-                if quote_role:
+                if quote_role and (earlier_reading or not _is_quote_addressed_to_her(
+                        prefix, match.group(1), suffix, needs_speech_verb=True)):
                     updated["type"] = "NARRATOR"
                     updated["quote_role"] = quote_role
                 quote_cursor = match.end()
@@ -410,10 +476,12 @@ _AUTO_TITLE_MINOR_WORDS = frozenset({
 
 
 def _has_auto_speech_structure(body):
-    if not _AUTO_SPEECH_STRUCTURE_BODY.search(body):
-        return False
     # Title-case song/show titles ("Oh! Calcutta!", "Yes, Sir",
     # "Yes! We Have No Bananas") have no lowercase content words.
+    return bool(_AUTO_SPEECH_STRUCTURE_BODY.search(body)) and _has_lowercase_content_word(body)
+
+
+def _has_lowercase_content_word(body):
     return any(
         word[0].islower() and word not in _AUTO_TITLE_MINOR_WORDS
         for word in re.findall(r"(?<!\w)['’]n['’](?!\w)|[^\W\d_]+(?:['’][^\W\d_]+)*", body)
