@@ -1828,6 +1828,7 @@
     , "tests.test_background_speakers.BackgroundSpeakingArmGateTest.test_admit_descriptive_arm_differs_from_control_at_both_gates"
     , "tests.test_background_speakers.DescriptiveLabelTest.test_descriptive_forms"
     , "tests.test_background_speakers.DescriptiveLabelTest.test_names_and_titled_names_are_not_descriptive"
+    , "tests.test_background_speakers.DescriptiveLabelTest.test_one_person_in_a_group_has_a_descriptive_label"
     , "tests.test_background_speakers.GoldClassTest.test_bare_role_alias_does_not_make_an_extra_named"
     , "tests.test_background_speakers.GoldClassTest.test_descriptor_of_a_named_person_is_its_own_class"
     , "tests.test_background_speakers.GoldClassTest.test_missing_gold_count_raises_instead_of_banding_as_zero"
@@ -20063,6 +20064,7 @@
   , "test_property_speaker_identity_differential": [
     "tests.test_property_speaker_identity_differential.DeterministicAccentTagEvidenceTests.test_folded_alias_and_dotted_lookup_keep_mains_spelling"
     , "tests.test_property_speaker_identity_differential.DeterministicAccentTagEvidenceTests.test_split_roster_contradicts_like_main_and_the_fallback_survives"
+    , "tests.test_property_speaker_identity_differential.DeterministicAccentTagEvidenceTests.test_stressed_alias_before_a_period_needs_a_roster_entry"
     , "tests.test_property_speaker_identity_differential.DeterministicPersonaRepairTests.test_fold_only_canonical_source_and_known_key_control"
     , "tests.test_property_speaker_identity_differential.DeterministicPersonaRepairTests.test_persona_selection_and_voice_entries"
     , "tests.test_property_speaker_identity_differential.DeterministicPersonaRepairTests.test_repair_report_and_apply_keep_configured_voices"
