@@ -4166,18 +4166,22 @@
     , "tests.test_cast_list_ui.CastListUITests.test_incremental_cast_controls_default_off_have_limits_and_are_persisted"
   ]
   , "test_cast_name_boundaries": [
-    "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_a_role_or_a_stem_in_a_word_does_not_prove_a_name"
+    "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_a_particle_can_border_a_bare_name_or_follow_its_title"
+    , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_a_role_or_a_stem_in_a_word_does_not_prove_a_name"
     , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_a_shared_description_does_not_join_two_names_by_their_last_fragment"
     , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_a_single_kanji_is_not_a_shared_family_name_inside_a_longer_word"
+    , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_a_title_chain_preserves_only_its_own_name"
     , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_an_older_generated_cast_can_be_rebuilt"
     , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_both_builds_restore_an_unclaimed_single_kanji_and_keep_explicit_aliases"
     , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_compound_spellings_and_short_forms_keep_their_direction"
     , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_full_compounds_and_titles_still_match"
     , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_kanji_titles_accept_printed_hyphens_but_require_the_whole_stem"
+    , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_kinship_titles_can_be_joined_or_stacked"
     , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_one_character_keeps_a_short_form_in_the_finished_cast"
     , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_romanized_titles_keep_the_name_and_never_identify_two_people"
     , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_shared_honorific_does_not_link_reply_rows"
     , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_single_kanji_names_before_japanese_particles"
+    , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_two_kanji_can_be_a_complete_family_and_given_name"
     , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_two_windows_keep_each_name_when_the_model_cannot_resolve_the_description"
     , "tests.test_cast_name_boundaries.CastNameBoundaryTests.test_unspaced_family_and_given_names_have_evidence_for_the_split"
   ]

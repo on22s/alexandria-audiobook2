@@ -9,13 +9,14 @@ import functools
 import re
 import unicodedata
 from luke_group_labels import (
-    _JA_PERSON_NAME_RE,
+    _JA_HONORIFIC_ENDINGS,
     _JA_SPOKEN_ROLES,
     _JA_STANDALONE_SURNAMES,
     _ZH_COMPOUND_SURNAME,
     _ZH_FULL_NAME_RE,
     _ZH_PERSON_NOUN_RE,
     _ZH_SHORT_NAME_RE,
+    _get_dot_speaker_kind,
     _get_ja_honorific_ending,
 )
 from speaker_identity import (
@@ -560,10 +561,12 @@ def _get_words(label):
 
 
 _NAME_JOINERS = str.maketrans("", "", "'’ʼʻ＇")
-_ROMANIZED_ADDRESS = frozenset("oji ojii oba obaa onii onee otou okaa kami".split())
-_ROMANIZED_HONORIFIC = re.compile(
-    r"(?<=\w)(?:-(?:san|kun|chan|sama|se[nm]pai|sensei|dono|shi|tan|chin|pyon|shishou|hime|heika|denka|kyou|bozu"
-    r"|onii|onee|oji|oba|ojisan|obasan|ojichan|obachan)){1,2}$", re.I)
+_ROMANIZED_ADDRESS = frozenset("oji ojii oba obaa onii onee otou okaa ojou kami".split())
+_ROMANIZED_HONORIFICS = (
+    _ROMANIZED_ADDRESS
+    | frozenset("san kun chan sama senpai sempai sensei dono shi tan chin pyon shishou hime heika denka kyou bozu".split())
+    | {stem + title for stem in _ROMANIZED_ADDRESS for title in ("san", "chan", "sama", "kun")}
+)
 
 
 @functools.lru_cache(maxsize=4096)
@@ -582,16 +585,23 @@ def _get_name_words(label):
     return tuple(words)
 
 
-def _get_romanized_honorific(label):
-    return _ROMANIZED_HONORIFIC.search(_normalize_group_dashes(label))
+def _get_romanized_name_stem(label):
+    """Strip a run of titles from the right, stopping at the name's own hyphens."""
+    normalized = _normalize_group_dashes(label)
+    end = len(normalized)
+    while (dash := normalized.rfind("-", 0, end)) > 0 and normalized[dash - 1].isalnum():
+        if normalized[dash + 1:end].casefold() not in _ROMANIZED_HONORIFICS:
+            break
+        end = dash
+    return label[:end] if end < len(normalized) else None
 
 
 def _iter_name_forms(label):
     """Sato can be short for Sato-san. San alone says nothing about the speaker."""
     yield _get_name_words(label)
-    title = _get_romanized_honorific(label)
-    if title:
-        yield _get_name_words(label[:title.start()])
+    stem = _get_romanized_name_stem(label)
+    if stem:
+        yield _get_name_words(stem)
 
 
 def _is_kanji(char):
@@ -599,16 +609,19 @@ def _is_kanji(char):
 
 
 def _get_untitled_name(label):
-    title = _get_romanized_honorific(label)
-    key = get_speaker_identity_key(label[:title.start()] if title else label)
+    key = get_speaker_identity_key(_get_romanized_name_stem(label) or label)
     # The group detector requires two characters before 殿 to avoid buildings and surnames.
     if len(key) == 2 and key.endswith("殿") and key not in ("神殿", "宮殿", "御殿", "高殿"):
         return key[0]
     return key.removesuffix(_get_ja_honorific_ending(key))
 
 
+# Place endings (also common in family names), given-name endings and noun suffixes such as 術 in 忍術.
+_JA_COMPOUND_ENDINGS = frozenset("野見殿田畑沼川河山岡村坂谷沢澤島崎﨑橋塚子術字校日")
+
+
 def _is_kanji_name_part(char, full):
-    """Require evidence for both sides of a split. 蓮 can follow 佐藤, but 蓮見 alone proves nothing."""
+    """Allow two single-kanji parts unless the pair reads as one word. Longer names need evidence for a split."""
     if full == char:
         return True
     if full in _JA_STANDALONE_SURNAMES or not full.startswith(char) and not full.endswith(char):
@@ -617,11 +630,19 @@ def _is_kanji_name_part(char, full):
         return True
     if full[:2] in _JA_STANDALONE_SURNAMES or re.match(_ZH_COMPOUND_SURNAME, full):
         return False
-    if full.startswith(char) and _JA_PERSON_NAME_RE.fullmatch(full[1:]):
+    if len(full) == 2 and all(map(_is_kanji, full)):
+        if full in _JA_SPOKEN_ROLES or _ZH_PERSON_NOUN_RE.fullmatch(full):
+            return False
+        if _ZH_SHORT_NAME_RE.fullmatch(full):
+            return True
+        # A known word, including the place 花蓮 and the flower 蓮花 or 蓮華, is weak evidence for a split.
+        # Otherwise either character can stand for the person, even with an unfamiliar surname.
+        return not (_UNCASED_DESCRIPTION_RE.search(full) or _get_dot_speaker_kind(full)
+                    or full[-1] in _JA_COMPOUND_ENDINGS or full in ("花蓮", "蓮花", "蓮華"))
+    if full.startswith(char) and _get_dot_speaker_kind(full[1:]) == "name":
         return True
     # A three-character Chinese name can have a two-character given name. Its last character alone is ambiguous.
-    return not _ZH_PERSON_NOUN_RE.fullmatch(full) and bool(
-        _ZH_SHORT_NAME_RE.fullmatch(full) or full.startswith(char) and _ZH_FULL_NAME_RE.fullmatch(full))
+    return full.startswith(char) and not _ZH_PERSON_NOUN_RE.fullmatch(full) and bool(_ZH_FULL_NAME_RE.fullmatch(full))
 
 
 @functools.lru_cache(maxsize=2)
@@ -629,22 +650,36 @@ def _get_text_with_normalized_dashes(text):
     return _normalize_group_dashes(text)
 
 
+_JA_NAME_BOUNDARY = r"(?:\W|から|より|まで|だけ|こそ|さえ|しか|[はがをにへでのもとやかねよば])"
+_JA_NAME_TITLE = "(?:" + "|".join(map(re.escape, _JA_HONORIFIC_ENDINGS)) + ")"
+
+
 def _has_kanji_name_in_text(label, text):
     """Allow particles around a name, as in と蓮さんが, without matching 走 in 走る or 茶 in お茶."""
     label = _normalize_group_dashes(label)
-    title = _get_romanized_honorific(label)
-    key = get_speaker_identity_key(label[:title.start()] if title else label)
-    if title:
+    stem = _get_romanized_name_stem(label)
+    key = get_speaker_identity_key(stem or label)
+    ending = ""
+    if stem:
         if not key or not all(map(_is_kanji, key)):
             return False
     elif not _is_kanji(_get_untitled_name(key)):
         return False
-    elif key in _JA_SPOKEN_ROLES or key in ("敵", "誰", "何", "月"):
-        # A particle after a common noun is weak evidence. 王 and 月 can also recur as separate speaker labels.
-        return len(_get_attestation_tokens(text)[2].get(key, ())) > 1
+    elif _is_kanji(label):
+        ending = _JA_NAME_TITLE + "?"
+        if key in _JA_SPOKEN_ROLES or key in ("敵", "誰", "何", "月"):
+            # A particle alone is weak evidence for common nouns. Require a title or repeated separate labels.
+            if len(_get_attestation_tokens(text)[2].get(key, ())) > 1:
+                return True
+            ending = _JA_NAME_TITLE
     if "-" in label:
         text = _get_text_with_normalized_dashes(text)
-    return re.search(r"(?:^|[\Wはがをにへでのもと])" + re.escape(label) + r"(?=$|[\Wはがをにへでのもと])", text, re.I) is not None
+    pattern = rf"(?:^|{_JA_NAME_BOUNDARY})({re.escape(label)}{ending})(?=$|{_JA_NAME_BOUNDARY})"
+    for match in re.finditer(pattern, text, re.I):
+        marked = match[1]
+        if len(marked) == len(label) or (_get_untitled_name(marked) == key and _get_dot_speaker_kind(marked) != "role"):
+            return True
+    return False
 
 
 def _is_part_of(label, other):
@@ -677,7 +712,7 @@ def _is_form_of(label, other):
 def _is_first_name_of(label, other):
     """True if ``label`` is the first name in the full name ``other``: ANNA in ANNA KELLER, 太郎 in 田中太郎, ノラ in ノラ・ベルク."""
     from pass_quality import _has_cased_letter
-    if not _has_cased_letter(label) and (not _FOREIGN_NAME_RE.search(other) or _get_romanized_honorific(other)):
+    if not _has_cased_letter(label) and (not _FOREIGN_NAME_RE.search(other) or _get_romanized_name_stem(other)):
         return _is_part_of(label, other) and _get_untitled_name(other).endswith(_get_untitled_name(label))
     words = _get_name_words(label)
     return any(full[:len(words)] == words for full in _iter_name_forms(other))
@@ -756,12 +791,12 @@ def _get_label_style(label, text, *, for_link=False):
     spans = list(_iter_label_occurrences(keys, tokens, index)) if keys else []
     if not for_link and len(keys) == 1:
         # A lowercase suffix in Sato-san says nothing about how the book writes a separate San.
-        spans = [(start, end) for start, end in spans if not _get_romanized_honorific(text[max(0, start - 2):end])]
+        spans = [(start, end) for start, end in spans if not _get_romanized_name_stem(text[max(0, start - 2):end])]
     if not spans:
         return None
-    title = _get_romanized_honorific(label)
-    if (not for_link and title and get_speaker_identity_key(label[:title.start()]) not in _ROMANIZED_ADDRESS
-            and any(_get_romanized_honorific(text[start:end]) for start, end in spans)):
+    stem = _get_romanized_name_stem(label)
+    if (not for_link and stem and get_speaker_identity_key(stem) not in _ROMANIZED_ADDRESS
+            and any(_get_romanized_name_stem(text[start:end]) for start, end in spans)):
         return "name"
     small = [(start, end) for start, end in spans if text[start].islower()]
     capitals = sum(_is_single_word_attested_by_mid_sentence_capital(text, [span]) for span in spans)

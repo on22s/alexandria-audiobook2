@@ -194,3 +194,76 @@ class CastNameBoundaryTests(unittest.TestCase):
                     self.assertTrue(cast_list.get_cast_label_attestation(name + hyphen + "SAN", text.replace(hyphen, "-")))
                     self.assertFalse(cast_list.get_cast_label_attestation(name + "-SAN", "花" + name + hyphen + "sanは来た。"))
                     self.assertFalse(cast_list.get_cast_label_attestation(name + "-SAN", name + hyphen + "santaは来た。"))
+
+    def test_two_kanji_can_be_a_complete_family_and_given_name(self):
+        pairs = [(family, given) for family in "森林原関" for given in "蓮蘭凛葵誠健零銀雪龍月花"]
+        for family, given in pairs + [("林", "明"), ("金", "秀"), ("鄺", "寧"), ("辻", "航"), ("榊", "澪"), ("𠮷", "陽")]:
+            with self.subTest(family=family, given=given):
+                for full in (family + given, family + given + "さん", family + given + "-san"):
+                    self.assertTrue(paul_cast_names._is_part_of(family, full))
+                    self.assertTrue(paul_cast_names._is_part_of(given, full))
+                    self.assertTrue(paul_cast_names._is_first_name_of(given, full))
+                    self.assertFalse(paul_cast_names._is_first_name_of(family, full))
+        self.assertTrue(paul_cast_names._is_part_of("森", "森美咲"))
+        self.assertFalse(paul_cast_names._is_part_of("美", "森美咲"))
+        for full in ("蓮見", "花蓮", "忍野", "宮殿", "王子", "佐藤", "田中", "中野", "欧阳",
+                     "美咲", "太郎", "忍者", "長男", "蓮田", "蓮沼", "高山", "鈴村", "蓮子", "蓮華",
+                     "忍術", "文字", "学校", "明日"):
+            for part in full:
+                with self.subTest(full=full, part=part):
+                    self.assertFalse(paul_cast_names._is_part_of(part, full))
+        for full, part in (("森蓮", "森"), ("林明", "明"), ("林雪", "雪"), ("森美咲", "森"),
+                           ("丁蕾", "丁"), ("岸蓮", "蓮"), ("秦可", "可")):
+            rows = [("THE CLERK", [name]) for name in (full, part)]
+            text = write_text(f"{full}, {part}, the clerk")
+            expected = [{"name": "THE CLERK", "aliases": [full, part]}]
+            self.assertEqual((expected, []), build_whole(rows, text))
+            self.assertEqual(expected, build_parts([[row] for row in rows], text, people=[["THE CLERK", full, part]])[0])
+        for name in ("蓮田", "蓮沼", "蓮華"):
+            self.assertEqual(["蓮"], paul_cast_identity._get_lost_names(
+                [{"name": name, "aliases": []}], [{"name": name, "aliases": ["蓮"]}], f"蓮が来た。{name}も来た。"))
+
+    def test_kinship_titles_can_be_joined_or_stacked(self):
+        for suffix in ("ojii-san", "obaa-san", "otou-san", "okaa-san", "ojou-sama", "ojiisan", "obaasan",
+                       "otousan", "okaasan", "oniichan", "onii-chan-san", "onee-sama-chan-san"):
+            with self.subTest(suffix=suffix):
+                first = "Satō-" + suffix
+                self.assertTrue(paul_cast_names._is_first_name_of("SATO", first))
+                self.assertTrue(paul_cast_names._is_first_name_of("SATO", first.upper().replace("-", "‑")))
+                self.assertFalse(paul_cast_names._can_be_one_name(first, "Tanaka-" + suffix))
+                self.assertFalse(paul_cast_names._is_part_of(suffix, first))
+        self.assertTrue(paul_cast_names._is_first_name_of("Jean-Luc", "Jean-Luc-ojii-san"))
+        self.assertFalse(paul_cast_names._is_first_name_of("Jean", "Jean-Luc-ojii-san"))
+        self.assertFalse(paul_cast_names._is_first_name_of("Sato", "Sato-unknown-san"))
+        self.assertFalse(paul_cast_names._is_first_name_of("Sato", "Sato-ojii-santa"))
+
+    def test_a_particle_can_border_a_bare_name_or_follow_its_title(self):
+        for particle in ("から", "より", "や", "か", "ね", "よ", "ば", "まで", "だけ", "こそ", "さえ", "しか"):
+            with self.subTest(particle=particle):
+                for title in ("", "さん", "ちゃん", "くん", "君", "先生", "先輩"):
+                    text = f"蓮{title}{particle}。"
+                    self.assertEqual("name", paul_cast_names._get_label_style("蓮", text), text)
+                    self.assertEqual("name", paul_cast_names._get_label_style("蓮" + title, text), text)
+                self.assertTrue(cast_list.get_cast_label_attestation("蓮-SAN", f"蓮‑san{particle}。"))
+        for text in ("蓮さんは来た。", "蓮ちゃんは来た。", "駅から蓮まで。", "蘭や蓮が来た。"):
+            self.assertEqual("name", paul_cast_names._get_label_style("蓮", text), text)
+        for text in ("花蓮ちゃんは来た。", "蓮見さんから。", "蓮さんぽ。", "蓮しずか。"):
+            self.assertIsNone(paul_cast_names._get_label_style("蓮", text), text)
+        for text in ("宮殿も", "神様も", "王様が"):
+            self.assertIsNone(paul_cast_names._get_label_style(text[0], text), text)
+        for text in ("蓮殿も", "宮殿も宮さんも", "月さんが", "王先生が"):
+            self.assertEqual("name", paul_cast_names._get_label_style(text[0], text), text)
+        self.assertIsNone(paul_cast_names._get_label_kind("蓮", "蓮さんは来た。"))
+
+    @given(st.sampled_from(["ojii", "obaa", "otou", "okaa", "onii", "onee", "ojou"]),
+           st.lists(st.sampled_from(["chan", "san", "sama", "kun"]), min_size=1, max_size=8),
+           st.sampled_from(["-", "‐", "‑", "−", "－", "–"]), st.sampled_from(["より", "や", "か", "から"]))
+    @example("ojii", ["san"], "-", "から")
+    @example("onii", ["chan", "san"], "‑", "や")
+    def test_a_title_chain_preserves_only_its_own_name(self, address, titles, dash, particle):
+        suffix = dash + dash.join([address, *titles])
+        label = "蓮" + suffix
+        self.assertTrue(paul_cast_names._is_first_name_of("蓮", label))
+        self.assertFalse(paul_cast_names._can_be_one_name(label, "葵" + suffix))
+        self.assertTrue(cast_list.get_cast_label_attestation(label.upper(), f"駅から{label}{particle}。"))
+        self.assertFalse(cast_list.get_cast_label_attestation(label.upper(), f"駅から花{label}{particle}。"))
