@@ -13,7 +13,6 @@ from contextlib import ExitStack, contextmanager, nullcontext
 import functools
 import gc
 from http.server import BaseHTTPRequestHandler
-import importlib
 import inspect
 import json
 import locale
@@ -713,8 +712,11 @@ def _run_adapter_fixture_process(ready, environment, target_payload, args, prelo
     # Warm the actual structural-validator dependencies before starting the
     # transaction's existing hang deadline.
     if preload_peft:
-        importlib.import_module('peft')
-        importlib.import_module('safetensors')
+        # Use the import statement's own hook. The startup tests replace
+        # builtins.__import__ to pin this order, and importlib.import_module
+        # never calls it.
+        __import__('peft')
+        __import__('safetensors')
     else:
         # An opted-out worker must never validate adapters, on any start method.
         sys.modules['peft'] = None
