@@ -64,6 +64,34 @@ def pop_shard_option(argv, option="--shard"):
     return rest, spec
 
 
+def import_unpinned_test_modules(check_module):
+    """Import what discovery would, in its order, except the full checkout pins.
+
+    Discovery imported every test module before it ran one, and tests rely on
+    that order. Some modules put app/experiments first on sys.path while they
+    load, and a few module names exist in both folders. A worker that imported
+    only its own modules resolved those names differently.
+
+    check_module(name) runs after each import, so a runtime read while a module
+    loads is reported with the name of that module.
+    """
+    import importlib
+    from pathlib import Path
+    from unit_test_sharding import FULL_CHECKOUT_MODULES
+
+    tests = Path(__file__).resolve().parent / "tests"
+    for name in sorted(path.name for path in tests.glob("test_*.py")):
+        module = name[:-3]
+        if module in FULL_CHECKOUT_MODULES:
+            continue
+        # A failed import may have no tests in the inventory. Never lose it
+        # or retry it under a different sys.path when unittest loads the list.
+        try:
+            importlib.import_module("tests." + module)
+        finally:
+            check_module(module)
+
+
 def main(argv=None):
     """Run unittest with the same import exclusions as CI.
 
@@ -75,6 +103,22 @@ def main(argv=None):
     import unittest
 
     argv = list(sys.argv[1:] if argv is None else argv)
+    sentinel = None
+    if "--runtime-audit" in argv:
+        from pathlib import Path
+        from ci_sparse import guard_worker
+        position = argv.index("--runtime-audit")
+        sentinel = Path(argv[position + 1]).resolve()
+        del argv[position:position + 2]
+        observe = "--observe-runtime" in argv
+        if observe:
+            argv.remove("--observe-runtime")
+        guard_worker(sentinel, observe=observe)
+
+    def check_runtime_reads(module):
+        if sentinel is not None and sentinel.stat().st_size:
+            raise AssertionError(f"Runtime access outside the full checkout pin set in {module or 'imports'}: {sentinel}")
+
     receipt_path = None
     if "--test-report" in argv:
         position = argv.index("--test-report")
@@ -139,12 +183,19 @@ def main(argv=None):
         last_published = clock()
 
     class RecordedResult(unittest.TextTestResult):
+        last_module = None
+
         def __init__(self, *arguments, **kwargs):
             super().__init__(*arguments, **kwargs)
             result_holder[0] = self
 
         def startTest(self, test):
             nonlocal active_test
+            if sentinel is not None:
+                module = get_test_module_key(test)
+                if module != self.last_module:
+                    check_runtime_reads(self.last_module)
+                    self.last_module = module
             test_ids.append(test.id())
             super().startTest(test)
             active_test = test.id()
@@ -173,7 +224,10 @@ def main(argv=None):
     publish(force=True)
     try:
         block_ml_imports()
-        if shard is None:
+        if shard is None or sentinel is not None:
+            # Audited workers receive the exact module list from the coordinator.
+            if sentinel is not None:
+                import_unpinned_test_modules(check_runtime_reads)
             runner = unittest.main(module=None, argv=["python -m ci_env"] + argv,
                                    testRunner=RecordedRunner, exit=False)
         else:
@@ -192,6 +246,8 @@ def main(argv=None):
 
             runner = ShardedProgram(module=None, argv=["python -m ci_env"] + argv,
                                     testRunner=RecordedRunner, exit=False)
+        if sentinel is not None:
+            check_runtime_reads(runner.result.last_module)
     except BaseException as error:
         publish(status='interrupted' if isinstance(error, KeyboardInterrupt) else 'crashed', force=True)
         raise

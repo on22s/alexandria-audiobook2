@@ -993,7 +993,7 @@ stated otherwise:
 | identity gate, one adapter | 2.0–2.7 min |
 | three-pass attribution of a 40-window novel slice, local A3B IQ2/IQ3 at reasoning low | about 30–50 min per novel |
 | Qwen3-14B Q4_K_M in llama.cpp, fully on the card | about 32 tokens/s |
-| full unit-test suite (CPU, more than 23,000 tests) | runs across 6 CI shards |
+| full unit-test suite (CPU, more than 28,000 tests) | runs across 8 Linux CI shards with 4 workers each |
 
 **Batch settings:** raise Parallel Workers as far as memory allows, Sub-batching on, and
 Compile Codec on for long books (30–60 s warm-up, then 3–4× faster decoding). Measured on the

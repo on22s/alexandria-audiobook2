@@ -87,7 +87,7 @@ Exact job/check names (expand every listed matrix value):
 
 | Workflow | Check names |
 |---|---|
-| tests | `unit (1/6)` through `unit (6/6)`; `derived-files`; `test`; `windows-owner`; `windows-portability` |
+| tests | `unit (1/8)` through `unit (8/8)`, `derived-files`, `test`, `windows-owner`, `windows-portability` |
 | security lint | `bandit` |
 | pull request text | `pr-text` |
 | external TTS lifetime | `external-tts (ubuntu-latest)`; `external-tts (windows-latest)`; `external-tts (macos-latest)` |
@@ -97,10 +97,10 @@ Exact job/check names (expand every listed matrix value):
 | reports checkJs | `reports-checkjs (ubuntu-latest)`; `reports-checkjs (windows-latest)`; `reports-checkjs (macos-latest)` |
 | listening lab | `listening-lab (ubuntu-24.04)`; `listening-lab (windows-latest)`; `listening-lab (macos-latest)` |
 | macOS subprocess ownership | `native-prerequisites` |
-| rolling Ubuntu qualification | `rolling / unit (1/6)` through `rolling / unit (6/6)`; `rolling / derived-files`; `rolling / test` |
+| rolling Ubuntu qualification | `rolling / unit (1/8)` through `rolling / unit (8/8)`, `rolling / derived-files`, `rolling / test` |
 
 The main workflow runs on every PR: **`test` and `windows-owner` are safe
-unconditional required-check choices**. `test` already requires all six
+unconditional required-check choices**. `test` already requires all eight
 shards, derived-files and windows-portability. Its exact-inventory report
 aggregation remains intact. Six OS-matrix workflows now have distinct names,
 avoiding the previous ambiguous `native (OS)` contexts.

@@ -5,7 +5,7 @@ name: tests
 # intentionally NOT run here — they need a real GPU + LM Studio and belong in a
 # separate manual/self-hosted job.
 #
-# Six runners each split one shard between two isolated worktrees because the
+# Eight runners each split one shard among four isolated worktrees because the
 # tests write real files into the checkout. A shard is a set of
 # whole test modules chosen by app/unit_test_sharding.py from measured times.
 # Shard 1 runs the other gates except for the evidence checks. Those run
@@ -35,7 +35,7 @@ on:
   push:
     branches: [main]
   schedule:
-    # Weekly off-hour Colab Python 3.13 compatibility run (#3689).
+    # Weekly Colab Python 3.13 qualification and full/sparse comparison.
     - cron: '37 7 * * 0'
 
 permissions:
@@ -116,15 +116,26 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: ${{ inputs.unit_max_parallel || 8 }}
-      matrix:
-        shard: ["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"]
+      matrix: &linux-matrix
+        shard: ["1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8", "8/8"]
     defaults:
       run:
         working-directory: app
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
+        if: matrix.shard == '1/8'
+        with: &full-checkout
           fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: matrix.shard != '1/8'
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &sparse-patterns |
+            /*
+            !/ab_test_runtime/
 
       - &linux-python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
@@ -156,7 +167,7 @@ jobs:
           } | tee runner-identity.txt
 
       - name: Record runner CPU topology
-        if: matrix.shard == '1/6'
+        if: matrix.shard == '1/8'
         shell: bash
         run: lscpu | tee -a runner-identity.txt
 
@@ -258,7 +269,7 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ env.pythonLocation }}
-          key: py-env-v2-${{ steps.runner.outputs.image }}-py${{ steps.setup-python.outputs.python-version }}-${{ steps.env-key.outputs.week }}-${{ hashFiles('app/requirements.txt', 'app/constraints-fastapi.txt', 'app/requirements-test.txt', 'app/requirements-test-gradio.txt', '.github/workflows/tests.yml') }}
+          key: py-env-v2-${{ steps.runner.outputs.image }}-py${{ steps.setup-python.outputs.python-version }}-${{ steps.env-key.outputs.week }}-${{ hashFiles('app/requirements.txt', 'app/constraints-fastapi.txt', 'app/requirements-test.txt', 'app/requirements-test-gradio.txt', 'tools/prepare_librosa_cache.py', 'app/subprocess_ownership.py', '.github/workflows/tests.yml') }}
 
       - &linux-uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -289,39 +300,47 @@ jobs:
           python -c "from importlib.metadata import version; assert version('qwen-tts') == '0.1.1'"
           python -c "import torch, torchaudio, peft; from safetensors import safe_open; assert torch.version.cuda is None and torch.version.hip is None; assert torchaudio.__version__.endswith('+cpu')"
 
-      - name: Check Python types with ty
-        if: matrix.shard == '1/6'
-        working-directory: .
-        run: uvx --isolated ty@1.5.0 check --config-file tools/typecheck/ty-pilot.toml --python "$(command -v python)"
+      - &linux-numba
+        name: Prepare the private Numba cache template
+        id: numba
+        shell: bash
+        env:
+          NUMBA_CPU_NAME: generic
+        run: |
+          set -euo pipefail
+          template="$pythonLocation/numba-cache"
+          if [ "${{ steps.env-cache.outputs.cache-hit }}" != "true" ]; then
+            mkdir "$template"
+            # The installer can warn and exit zero. Require its success line and both file types.
+            NUMBA_CACHE_DIR="$template" python ../tools/prepare_librosa_cache.py | tee /dev/stderr | grep -Fx 'librosa is ready.'
+            chmod -R a-w "$template"
+          fi
+          test -n "$(find "$template" -type f -name '*.nbi' -print -quit)"
+          test -n "$(find "$template" -type f -name '*.nbc' -print -quit)"
+          echo "AA2_NUMBA_CACHE_TEMPLATE=$template" >> "$GITHUB_ENV"
+          echo "NUMBA_CPU_NAME=$NUMBA_CPU_NAME" >> "$GITHUB_ENV"
 
       - name: Snapshot maintenance hints
-        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && matrix.shard == '1/6'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && matrix.shard == '1/8'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: python diagnose_pr_changes.py --base "$BASE_SHA"
 
-      - name: Verify timeout contracts
-        if: matrix.shard == '1/6'
-        run: >-
-          python -m ci_env tests.test_chain_stage_lib
-          tests.test_chain_stage_commit_failures tests.test_regate_deadline
-          tests.test_e_row_cache_and_scoring tests.test_unseen_books_reporting -v
-
       # The prose-check tests run the pinned Vale; the verifier refuses skipped tests.
       # install.sh downloads Vale 3.32.0 and checks its SHA-256 before keeping it.
       - name: Install the pinned Vale for the prose-check tests
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && steps.numba.outcome == 'success' }}
         run: bash ../tools/vale/install.sh
 
       - name: Shared release verifier
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && steps.numba.outcome == 'success' }}
         id: verify
-        # Keep each worker's numerical libraries within half the four cores.
-        env:
-          OMP_NUM_THREADS: "2"
-          OPENBLAS_NUM_THREADS: "2"
-          MKL_NUM_THREADS: "2"
-        run: python verify_release.py --shard "${{ matrix.shard }}" --workers 2 --skip-evidence-recheck --json-report release-report.json
+        # Set --gate-workers to 1 to serialize all seven shard 1 checks.
+        env: &worker-threads
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: python verify_release.py --shard "${{ matrix.shard }}" --workers 4 --clean-ci-workers --gate-workers 4 --skip-evidence-recheck --json-report release-report.json
 
       - name: Upload verification report
         if: always()
@@ -438,9 +457,45 @@ jobs:
         # this exact run/checkout SHA. The checker selects each shard's highest
         # attempt, including failures; it never falls back to an older pass.
         run: >-
-          python check_shard_reports.py ../shard-reports --shards 6
+          python check_shard_reports.py ../shard-reports --shards 8
           --run-id "${{ github.run_id }}" --run-attempt "${{ github.run_attempt }}"
           --commit-sha "${{ github.sha }}"
+
+  # Existence checks produce no audit event. Run every unpinned module
+  # on both trees, including the unpinned portion of shard 1.
+  sparse-census:
+    if: github.event_name == 'schedule' && github.workflow == 'tests'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: *linux-matrix
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: *full-checkout
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .census-sparse
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *sparse-patterns
+      - *linux-python
+      - *linux-runner
+      - *linux-apt-cache
+      - *linux-apt-install
+      - *linux-env-key
+      - *linux-env-cache
+      - *linux-uv
+      - *linux-install
+      - *linux-numba
+      - run: bash ../tools/vale/install.sh
+      - name: Compare full and sparse unit coverage
+        env: *worker-threads
+        run: python ci_sparse_census.py ../.census-sparse "${{ matrix.shard }}"
 
   # Weekly non-blocking Colab runtime compatibility check on Python 3.13 (#3689).
   # Runs only on this workflow's own schedule (never on pull_request, merge_group,
@@ -735,6 +790,7 @@ jobs:
         with:
           sparse-checkout: |
             app
+            tools
             .github/workflows
       - *linux-python
       - *linux-runner
@@ -744,6 +800,7 @@ jobs:
       - *linux-env-cache
       - *linux-uv
       - *linux-install
+      - *linux-numba
 
   seed-windows-cache:
     needs: [same-tree]

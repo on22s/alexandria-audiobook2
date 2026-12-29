@@ -1173,7 +1173,7 @@ This is a UX layer over existing facts, not a new workflow engine.
 2. **The inventory is checked.** `app/tests/unit_test_inventory.json` lists test IDs; `update_test_inventory.py --check` and CI's shard checker fail if modules are dropped/duplicated.
 3. At `2b97cc1bf`, the inventory lists 2,025 modules and 27,435 test IDs.
 4. **Test modules import app code by bare name** (`import tts`) and each other by package path (`from tests.test_support import ...`). Adding a top-level import that requires a GPU breaks CI.
-5. **CI runs six unit shards plus a Windows-owner job.** The final `test` job verifies the shards together ran every inventoried test exactly once.
+5. **CI runs eight Linux unit shards plus a Windows-owner job.** The final `test` job verifies the shards together ran every inventoried test exactly once.
 6. **`./ready.sh` is required before committing.** It regenerates derived indexes/inventories/audits and runs the release verifier.
 7. **`verify_release.py --full` requires a real GPU/LLM and is manual.**
 8. **Fixtures must be synthetic or public-domain.** Never add copyrighted book text.

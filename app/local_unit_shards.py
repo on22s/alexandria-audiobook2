@@ -24,11 +24,12 @@ from experiments.language_packages import OPENJTALK
 from skip_registry import get_shard_verdict
 from subprocess_ownership import (get_owned_exit_result, run_owned_capture,
                                  start_owned_subprocess, stop_owned_subprocess)
-from unit_test_sharding import get_module_durations, get_test_module_key, get_test_shards, get_worker_shards
+from unit_test_sharding import (CI_SHARDS, get_ci_modules, get_module_durations,
+                                get_test_module_key, get_test_shards, get_worker_shards)
 from utils import atomic_json_write, file_lock
 
 
-LOCAL_SHARDS = 6
+LOCAL_SHARDS = CI_SHARDS
 DISK_RESERVE_BYTES = 1024 ** 3
 COUNT_FIELDS = ('tests_ran', 'tests_completed', 'failures', 'errors', 'skips',
                 'expected_failures', 'unexpected_successes')
@@ -250,6 +251,28 @@ def capture_source_files(repo, names, algorithm, *, overlay=None, entries=None):
         manifest[name] = dict(kind=kind, size=size, digest=digest,
                               mode=stat.S_IMODE(before.st_mode), version=version(before))
     return manifest
+
+
+def get_clean_ci_snapshot(repo, *, sparse):
+    """Use the checked-out commit only when the CI tree has exactly the expected omissions."""
+    head = run_git(repo, 'rev-parse', 'HEAD').strip().decode('ascii')
+    shallow = run_git(repo, 'rev-parse', '--is-shallow-repository').strip() == b'true'
+    if shallow != sparse or (sparse and run_git(repo, 'rev-list', '--count', head).strip() != b'1'):
+        raise ValueError('Expected full history on the full checkout and depth one on sparse CI')
+    # The runner probe uploads these before starting the verifier.
+    diagnostics = {b'?? app/' + name for name in (
+        b'runner-identity.txt', b'timeout-default.jsonl', b'timeout-selected.jsonl', b'timeout-provisioning.txt')}
+    changes = run_git(repo, 'status', '--porcelain=v1', '-z', '--untracked-files=all')
+    if any(record not in diagnostics for record in changes.split(b'\0') if record):
+        raise ValueError('Clean CI workers require a clean checkout')
+    tracked = run_git(repo, 'ls-files', '-t', '-z').split(b'\0')
+    for record in filter(None, tracked):
+        excluded = sparse and record[2:].startswith(b'ab_test_runtime/')
+        if record[:2] != (b'S ' if excluded else b'H '):
+            raise ValueError('Unexpected path in sparse CI index')
+    if os.path.lexists(repo / 'ab_test_runtime') == sparse:
+        raise ValueError('Runtime tree does not match the requested CI checkout')
+    return dict(commit=head, sparse=sparse)
 
 
 def create_working_tree_snapshot(repo, directory):
@@ -486,7 +509,14 @@ def add_snapshot_worktree(repo, snapshot, path, *, ownership=None, manifest=None
                 raise ValueError('Shard worktree manifest identity changed during creation')
             matches[0].update(ownership)
             atomic_json_write(record, str(manifest), allow_nonatomic_fallback=False)
+        if snapshot.get('sparse'):
+            # Set the patterns before reset so a partial clone never fetches the excluded blobs.
+            run_git(path, 'sparse-checkout', 'set', '--no-cone', '/*', '!/ab_test_runtime/')
         run_git(path, '-c', 'core.autocrlf=false', 'reset', '--hard', '--quiet', snapshot['commit'])
+    if 'sparse' in snapshot:
+        if get_clean_ci_snapshot(path, sparse=snapshot['sparse']) != snapshot:
+            raise ValueError('Clean CI worker changed commit during checkout')
+        return ownership
     for source in Path(snapshot['overlay']).rglob('*'):
         if source.is_file():
             shutil.copy2(source, path / source.relative_to(snapshot['overlay']))
@@ -831,7 +861,13 @@ def prepare_worker_environment(app, directory, protected_common, temporary):
 
 
 def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=None,
-                         timeout=None, serial_on_low_disk=False, minimum_tests=1, ci_shard=None):
+                         timeout=None, serial_on_low_disk=False, minimum_tests=1, ci_shard=None,
+                         clean_ci=False, census=None):
+    if clean_ci and ci_shard is None:
+        raise ValueError('Clean CI workers require a matrix shard')
+    if census is not None and (not clean_ci or census not in ('full', 'sparse')):
+        raise ValueError('The census requires a clean full or sparse checkout')
+    sparse = clean_ci and (census == 'sparse' if census else ci_shard[0] != 1)
     if type(workers) is not int or workers < 0 or type(shard_count) is not int or shard_count < 1:
         raise ValueError('Worker count must be nonnegative and shard count positive')
     if timeout is not None and (not isinstance(timeout, (int, float)) or isinstance(timeout, bool)
@@ -862,6 +898,8 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
             contextlib.ExitStack() as worker_temps:
         try:
             cleanup_stale_runs(repo)
+            if clean_ci:
+                snapshot = get_clean_ci_snapshot(repo, sparse=sparse)
             if workers:
                 names = get_source_paths(repo)
                 source_bytes = sum((repo / name).lstat().st_size for name in names
@@ -880,15 +918,19 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
                     workers, count, fallback = 0, 1, message
                     print(message + ' Falling back to serial as requested.', flush=True)
                 else:
-                    snapshot = create_working_tree_snapshot(repo, Path(temporary))
+                    if not clean_ci:
+                        snapshot = create_working_tree_snapshot(repo, Path(temporary))
                     atomic_json_write(snapshot, str(artifacts / 'snapshot.json'), allow_nonatomic_fallback=False)
             if snapshot is None:
                 inventory = json.loads((repo / 'app/tests/unit_test_inventory.json').read_text(encoding='utf-8'))
                 durations = get_module_durations(repo / 'app/tests/module_durations.json')
             else:
                 def frozen_file(name):
-                    overlay = Path(snapshot['overlay']) / name
-                    return overlay.read_bytes() if overlay.exists() else run_git(repo, 'show', snapshot['commit'] + ':' + name)
+                    if 'overlay' in snapshot:
+                        overlay = Path(snapshot['overlay']) / name
+                        if overlay.exists():
+                            return overlay.read_bytes()
+                    return run_git(repo, 'show', snapshot['commit'] + ':' + name)
                 inventory = json.loads(frozen_file('app/tests/unit_test_inventory.json'))
                 weights = Path(temporary) / 'weights.json'
                 weights.write_bytes(frozen_file('app/tests/module_durations.json'))
@@ -907,11 +949,11 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
                 assignment = get_test_shards(modules, durations, count)
             else:
                 # Even the low-disk fallback runs only the requested matrix shard.
-                selected = get_test_shards(modules, durations, ci_shard[1])[ci_shard[0]]
+                selected = get_ci_modules(modules, durations, ci_shard, census=bool(census))
                 # Keep one partition for empty outer shards so discovery still fails.
                 count = min(count, max(1, len(selected)))
                 workers = min(workers, count)
-                assignment = get_worker_shards(modules, durations, ci_shard, count)
+                assignment = get_worker_shards(modules, durations, ci_shard, count, census=bool(census))
                 expected_ids = [identifier for name in selected for identifier in inventory[name]]
             print(f'Local unit execution: workers={workers}, partitions={count}, GPU devices hidden', flush=True)
             protected_common = os.fsdecode(run_git(
@@ -943,6 +985,21 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
                                spec=spec, ci_shard=parent_spec, worktree=path, log_path=log_path, log=None,
                                notice=notice, started=time.monotonic(), closed=False,
                                ownership=ownerships.get(str(path)))
+                    if sparse or census:
+                        # Discovery imports even the excluded modules. test_runtime_ab_tools
+                        # loads its analyzer at import time, before suite filtering can run.
+                        modules_to_run = assignment[number]
+                        if not modules_to_run:
+                            raise ValueError('Empty audited worker assignment')
+                        command = [sys.executable, '-m', 'ci_env', '-v',
+                                   *('tests.' + name for name in modules_to_run),
+                                   '--test-report', str(receipt_path), '--shard', parent_spec, '--worker', spec]
+                        sentinel = directory / 'runtime-hits.txt'
+                        sentinel.touch(exist_ok=False)
+                        job['sentinel'] = sentinel
+                        command.extend(['--runtime-audit', str(sentinel)])
+                        if census == 'full':
+                            command.append('--observe-runtime')
                     jobs.append(job)
                     try:
                         if path is not None:
@@ -987,6 +1044,13 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
                             control.close()
                         job['log'].close()
                         report = publish_worker_report(job)
+                        if 'sentinel' in job:
+                            hits = job['sentinel'].read_text(encoding='ascii').splitlines()
+                            if hits:
+                                report['status'] = 'failed'
+                                problems.append(f"{job['spec']}: {len(hits)} runtime accesses ({hits[0]})")
+                                atomic_json_write(report, str(job['directory'] / 'shard.json'),
+                                                  allow_nonatomic_fallback=False)
                         wanted = {identifier for name in assignment[int(job['spec'].split('/')[0])]
                                   for identifier in inventory[name]}
                         ids = report['test_ids']

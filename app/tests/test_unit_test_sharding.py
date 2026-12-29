@@ -49,15 +49,93 @@ class AssignmentTests(unittest.TestCase):
     durations = sharding.get_module_durations()
 
     def test_inner_workers_split_only_their_outer_shard_without_a_second_head_start(self):
-        outer = sharding.get_test_shards(MODULES, self.durations, 6)
+        outer = sharding.get_test_shards(MODULES, self.durations, 8)
+        identities = []
+        census = []
         for number, modules in outer.items():
-            workers = sharding.get_worker_shards(MODULES, self.durations, (number, 6), 2)
-            self.assertEqual(sharding.get_test_shards(modules, self.durations, 2, head_start={}), workers)
-            self.assertCountEqual(modules, workers[1] + workers[2])
-            self.assertTrue(workers[1] and workers[2])
+            workers = sharding.get_worker_shards(MODULES, self.durations, (number, 8), 4)
+            self.assertEqual(sharding.get_test_shards(modules, self.durations, 4, head_start={}), workers)
+            self.assertTrue(all(workers.values()))
+            self.assertCountEqual(modules, [m for group in workers.values() for m in group])
+            identities.extend(t for group in workers.values() for m in group for t in INVENTORY[m])
+            unpinned = sharding.get_worker_shards(MODULES, self.durations, (number, 8), 4, census=True)
+            census.extend(m for group in unpinned.values() for m in group)
+        self.assertCountEqual(identities, [t for ids in INVENTORY.values() for t in ids])
+        self.assertEqual(len(set(identities)), len(identities))
+        self.assertCountEqual(census, set(MODULES) - sharding.FULL_CHECKOUT_MODULES)
+
+    def test_full_checkout_census_stays_on_shard_one(self):
+        # The 53 modules verified by the original two-arm census, including
+        # readers that returned success after silently checking fewer files.
+        verified = set("""
+            test_added_commit_determinism test_alias_correction_rescore test_archived_corpus_failures
+            test_artifact_provenance_integrity test_chain_artifact_scope test_chain_exit_codes
+            test_chain_failure_guards test_chain_skip_guards test_chain_stage_commit_failures
+            test_chain_stage_lib test_constraint_refine test_derived_file_hooks
+            test_derived_prose_staging test_dropdown_layers test_exit_code_is_not_destroyed
+            test_experiment_provenance test_goals_evidence_paths test_gpu_owner_death
+            test_gpu_queue_owner test_index_added_commit_lag test_inventory
+            test_legacy_attribution_audit test_morning_chain test_no_machine_paths
+            test_pair_pdnc_pilots test_pc98_theme_css test_pipeline_repeat_scoring
+            test_pixel_art test_pixel_art_mascot_visibility test_preparer_restart_lock
+            test_promote_adapters test_published_anchors test_reanchor_provenance
+            test_regate_campaign_chain test_replay_artifact test_resolve_generated
+            test_runtime_ab_tools test_scene_context_listening test_score_anchor
+            test_second_english_selection test_source_encoding_audit test_stage3_harnesses
+            test_table_themes test_thunder_fold_swap test_tight_selection
+            test_tracked_source_text_gate test_ui_contract test_ui_followups_rendered
+            test_ui_themes_contrast test_vale_ui_copy test_vale_unslop
+            test_voice_disclosure_state test_windows_import_boundary
+        """.split())
+        self.assertEqual(53, len(verified))
+        self.assertLessEqual(verified, sharding.FULL_CHECKOUT_MODULES)
+        self.assertLessEqual(sharding.FULL_CHECKOUT_MODULES, set(MODULES))
+        outer = sharding.get_test_shards(MODULES, self.durations, 8)
+        self.assertLessEqual(sharding.FULL_CHECKOUT_MODULES, set(outer[1]))
+
+    def test_reserve_the_pinned_weight_only_in_the_outer_split(self):
+        pin = "test_gpu_queue_owner"
+        weights = {f"test_heavy_{i}": 200 for i in range(7)}
+        weights.update({pin: 110, "test_next": 190})
+        # The pin and the 108 seconds of checks already outweigh each heavy module.
+        self.assertEqual([pin], sharding.get_test_shards(weights, weights, 8)[1])
+        # An eight-worker split inside a shard has no such reservation.
+        workers = sharding.get_worker_shards(weights, weights, (1, 1), 8)
+        self.assertEqual([pin, "test_next"], workers[8])
+
+    def test_eight_reports_match_the_inventory_and_keep_all_module_timings(self):
+        expected = [test for ids in INVENTORY.values() for test in ids]
+        reports = []
+        with tempfile.TemporaryDirectory() as tmp:
+            for number, group in sharding.get_test_shards(MODULES, self.durations, 8).items():
+                ids = [test for name in group for test in INVENTORY[name]]
+                result = dict(tests_ran=len(ids), test_ids=ids,
+                              module_duration_seconds=dict.fromkeys(group, 1.0))
+                gate = dict(name="unit_tests", status="passed", result=result)
+                report = dict(shard=f"{number}/8", status="passed", gates=[gate])
+                reports.append(report)
+                directory = Path(tmp) / str(number)
+                directory.mkdir()
+                (directory / "release-report.json").write_text(json.dumps(report), encoding="utf-8")
+            self.assertEqual([], checker.get_shard_report_errors(reports, 8, len(expected), expected))
+            self.assertEqual(dict.fromkeys(MODULES, 1.0), time_unit_suite.get_report_weights(tmp))
+        # Keep the total right while duplicating one ID across shards.
+        checker.get_unit_gate(reports[7])["result"]["test_ids"][0] = checker.get_unit_gate(
+            reports[0])["result"]["test_ids"][0]
+        errors = checker.get_shard_report_errors(reports, 8, len(expected), expected)
+        self.assertTrue(any("more than once" in error for error in errors))
+        self.assertTrue(any("not executed" in error for error in errors))
+
+    @given(st.dictionaries(st.sampled_from(["test_gpu_queue_owner", "test_legacy_attribution_audit",
+                                            "test_new", "test_other"]), st.integers(0, 10000)))
+    @example({"test_gpu_queue_owner": 0, "test_legacy_attribution_audit": 9999, "test_new": 12})
+    def test_weight_changes_cannot_move_full_checkout_tests(self, weights):
+        shards = sharding.get_test_shards(weights, weights, 8)
+        self.assertLessEqual(set(weights) & sharding.FULL_CHECKOUT_MODULES, set(shards[1]))
+        self.assertCountEqual(list(weights), [m for group in shards.values() for m in group])
 
     def test_real_modules_are_covered_exactly_once_for_every_shard_count(self):
-        for count in (1, 2, 3, 4, 7, 20):
+        for count in (1, 2, 3, 4, 7, 8, 20):
             with self.subTest(count=count):
                 shards = sharding.get_test_shards(MODULES, self.durations, count)
                 self.assertEqual(list(range(1, count + 1)), sorted(shards))
@@ -88,12 +166,12 @@ class AssignmentTests(unittest.TestCase):
 
     def get_ci_shard_seconds(self, assignment_weights):
         """Recorded seconds per CI shard, head start included, when assigned by other weights."""
-        shards = sharding.get_test_shards(MODULES, assignment_weights, 6)
+        shards = sharding.get_test_shards(MODULES, assignment_weights, 8)
         return [sharding.SHARD_HEAD_START_SECONDS.get(number, 0.0)
                 + sum(self.durations.get(name, sharding.DEFAULT_WEIGHT_SECONDS) for name in modules)
                 for number, modules in shards.items()]
 
-    def test_recorded_times_keep_the_six_ci_shards_even_and_losing_slow_ones_does_not(self):
+    def test_recorded_times_keep_the_eight_ci_shards_even_and_losing_slow_ones_does_not(self):
         recorded = self.get_ci_shard_seconds(self.durations)
         self.assertLess(max(recorded) - min(recorded), 5)
         # Issue 4043: a slow module without a recorded time counts as one second,
@@ -103,11 +181,11 @@ class AssignmentTests(unittest.TestCase):
         unrecorded = self.get_ci_shard_seconds(partial)
         self.assertGreater(max(unrecorded) - min(unrecorded), 60)
 
-    def test_the_two_workers_of_every_ci_shard_are_even(self):
+    def test_the_four_workers_of_every_ci_shard_are_even(self):
         weight = lambda name: self.durations.get(name, sharding.DEFAULT_WEIGHT_SECONDS)
-        for number in range(1, 7):
+        for number in range(1, 9):
             with self.subTest(shard=number):
-                workers = sharding.get_worker_shards(MODULES, self.durations, (number, 6), 2)
+                workers = sharding.get_worker_shards(MODULES, self.durations, (number, 8), 4)
                 totals = [sum(weight(name) for name in modules) for modules in workers.values()]
                 self.assertLess(max(totals) - min(totals), 5)
 
@@ -350,7 +428,7 @@ class VerifierShardTests(unittest.TestCase):
                   "module_duration_seconds": {"test_a": 0.125}}
         with patch.object(verify_release, "run_ci_workers", return_value=result) as run:
             code, names, commands, report = self.run_main("--shard", "2/6", "--workers", "2")
-            run.assert_called_once_with(APP, (2, 6), 2, verify_release.CI_UNIT_SHARD_TIMEOUT_SECONDS)
+            run.assert_called_once_with(APP, (2, 6), 2, verify_release.CI_UNIT_SHARD_TIMEOUT_SECONDS, clean_ci=False)
         self.assertEqual((0, ["unit_tests"], [], "2/6"), (code, names, commands, report["shard"]))
         self.assertEqual(result, checker.get_unit_gate(report)["result"])
         self.assertEqual(0, self.run_main("--shard", "2/6", "--workers", "1")[0])
@@ -396,7 +474,8 @@ class VerifierShardTests(unittest.TestCase):
         """#2667: one shard of N must meet ceil(500 / N); an unsharded run keeps 500."""
         self.assertEqual(500, verify_release.get_unit_test_floor())
         self.assertEqual(500, verify_release.get_unit_test_floor(1))
-        self.assertEqual(84, verify_release.get_unit_test_floor(6))  # CI's 6-way split
+        self.assertEqual(84, verify_release.get_unit_test_floor(6))
+        self.assertEqual(63, verify_release.get_unit_test_floor(8))
         self.assertEqual(72, verify_release.get_unit_test_floor(7))
         self.assertEqual(21, verify_release.get_unit_test_floor(24))
         for count in (0, -6, True, 6.0, "6", None):

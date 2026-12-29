@@ -20,11 +20,69 @@ from pathlib import Path
 DURATIONS_PATH = Path(__file__).parent / "tests" / "module_durations.json"
 # A module with no recorded time (a new test file) counts as this many seconds.
 DEFAULT_WEIGHT_SECONDS = 1.0
-# Run 52260457855: 61.4 s of non-unit gates after moving 46.5 s of audits
-# to derived-files. Allow another 17 s for timeout contracts and ty (run
-# 48504981373). Two workers could do 156 s of unit work in those 78 s.
+CI_SHARDS = 8
+# Budget four workers for the estimated 27 s of parallel checks on shard 1.
 # Keep this assignment identical for serial retries and parallel CI.
-SHARD_HEAD_START_SECONDS = {1: 156.0}
+SHARD_HEAD_START_SECONDS = {1: 108.0}
+
+# The full/sparse census found runtime content readers, including tests
+# that silently check fewer files. Keep history, browser and Vale tests
+# with them on the full checkout. New readers must join this set.
+FULL_CHECKOUT_MODULES = frozenset({
+    "test_added_commit_determinism",
+    "test_alias_correction_rescore",
+    "test_archived_corpus_failures",
+    "test_artifact_provenance_integrity",
+    "test_chain_artifact_scope",
+    "test_chain_exit_codes",
+    "test_chain_failure_guards",
+    "test_chain_skip_guards",
+    "test_chain_stage_commit_failures",
+    "test_chain_stage_lib",
+    "test_constraint_refine",
+    "test_derived_file_hooks",
+    "test_derived_prose_staging",
+    "test_dropdown_layers",
+    "test_exit_code_is_not_destroyed",
+    "test_experiment_provenance",
+    "test_goals_evidence_paths",
+    "test_gpu_owner_death",
+    "test_gpu_queue_owner",
+    "test_index_added_commit_lag",
+    "test_inventory",
+    "test_legacy_attribution_audit",
+    "test_morning_chain",
+    "test_no_machine_paths",
+    "test_pair_pdnc_pilots",
+    "test_pc98_theme_css",
+    "test_pipeline_repeat_scoring",
+    "test_pixel_art",
+    "test_pixel_art_mascot_visibility",
+    "test_preparer_restart_lock",
+    "test_promote_adapters",
+    "test_published_anchors",
+    "test_reanchor_provenance",
+    "test_regate_campaign_chain",
+    "test_replay_artifact",
+    "test_resolve_generated",
+    "test_runtime_ab_tools",
+    "test_scene_context_listening",
+    "test_score_anchor",
+    "test_second_english_selection",
+    "test_source_encoding_audit",
+    "test_stage3_harnesses",
+    "test_table_themes",
+    "test_thunder_fold_swap",
+    "test_tight_selection",
+    "test_tracked_source_text_gate",
+    "test_ui_contract",
+    "test_ui_followups_rendered",
+    "test_ui_themes_contrast",
+    "test_vale_ui_copy",
+    "test_vale_unslop",
+    "test_voice_disclosure_state",
+    "test_windows_import_boundary",
+})
 _SPEC = re.compile(r"(\d+)/(\d+)")
 
 
@@ -65,11 +123,14 @@ def get_test_shards(module_names, durations, count, head_start=None):
     if isinstance(count, bool) or not isinstance(count, int) or count < 1:
         raise ValueError("Shard count must be a positive integer")
     shards = {number: [] for number in range(1, count + 1)}
+    # Reserve the pinned weight before placing any other module. A worker
+    # split (explicit empty head start) must never pin a second time.
+    pinned = FULL_CHECKOUT_MODULES if head_start is None and count == CI_SHARDS else frozenset()
     head_start = SHARD_HEAD_START_SECONDS if head_start is None else head_start
     totals = {number: float(head_start.get(number, 0.0)) for number in shards}
     weight = lambda name: float(durations.get(name, DEFAULT_WEIGHT_SECONDS))
-    for name in sorted(names, key=lambda item: (-weight(item), item)):
-        number = min(totals, key=lambda item: (totals[item], item))
+    for name in sorted(names, key=lambda item: (item not in pinned, -weight(item), item)):
+        number = 1 if name in pinned else min(totals, key=lambda item: (totals[item], item))
         shards[number].append(name)
         totals[number] += weight(name)
     return {number: sorted(modules) for number, modules in shards.items()}
@@ -98,10 +159,16 @@ def get_leaf_tests(suite):
             yield item
 
 
-def get_worker_shards(modules, durations, shard, workers):
-    """Partition just one CI shard. Its non-unit gates have already been charged."""
+def get_ci_modules(modules, durations, shard, *, census=False):
+    """Compare the unpinned part of each shard without moving tests between shards."""
     index, count = shard
     chosen = get_test_shards(modules, durations, count)[index]
+    return [name for name in chosen if not census or name not in FULL_CHECKOUT_MODULES]
+
+
+def get_worker_shards(modules, durations, shard, workers, *, census=False):
+    """Partition just one CI shard. Its non-unit gates have already been charged."""
+    chosen = get_ci_modules(modules, durations, shard, census=census)
     return get_test_shards(chosen, durations, workers, head_start={})
 
 
