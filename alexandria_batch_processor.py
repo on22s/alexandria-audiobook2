@@ -17,25 +17,14 @@ import threading
 import math
 import tempfile
 import hashlib
-import lzma
-import zipfile
-import zlib
-
-# AFTER-PY310: import compression.zstd directly (3.14)
-if sys.version_info >= (3, 14):
-    from compression.zstd import ZstdError as _ZSTD_ERROR
-    _CORRUPT_ZIP_ERRORS = (
-        OSError, zipfile.BadZipFile, RuntimeError, zlib.error, lzma.LZMAError, EOFError, _ZSTD_ERROR
-    )
-else:
-    _CORRUPT_ZIP_ERRORS = (
-        OSError, zipfile.BadZipFile, RuntimeError, zlib.error, lzma.LZMAError, EOFError
-    )
 from datetime import datetime
 from pathlib import Path
 
 from alexandria_run_manifest import get_unfinished_work_lines, list_unfinished_work, sync_run_directory
 from alexandria_zip_publication import (ensure_zip_output_ready, ensure_zip_family_readable, ensure_zip_archive_readable,
+                                        is_complete_dataset_zip_locked as _is_complete_dataset_zip_locked,
+                                        METADATA_CHECK_CHUNK_BYTES as METADATA_CHECK_CHUNK_BYTES,
+                                        METADATA_CHECK_MAX_BYTES as METADATA_CHECK_MAX_BYTES,
                                         ZipPublicationError)
 from gpu_stats import run_rocm_smi_json
 sys.path.append(str(Path(__file__).resolve().parent / "app"))
@@ -373,39 +362,6 @@ def is_complete_dataset_zip(path):
         with ensure_zip_archive_readable(path):
             return _is_complete_dataset_zip_locked(path)
     except (OSError, ZipPublicationError):
-        return False
-
-
-METADATA_CHECK_CHUNK_BYTES = 4096
-METADATA_CHECK_MAX_BYTES = 64 * 1024
-
-
-def _has_non_empty_metadata(archive):
-    """Stream metadata.jsonl in small chunks and stop at the first non-whitespace byte."""
-    remaining = METADATA_CHECK_MAX_BYTES
-    with archive.open("metadata.jsonl") as stream:
-        while remaining > 0:
-            chunk = stream.read(min(METADATA_CHECK_CHUNK_BYTES, remaining))
-            if not chunk:
-                return False
-            if chunk.strip():
-                return True
-            remaining -= len(chunk)
-    return False
-
-
-def _is_complete_dataset_zip_locked(path):
-    try:
-        if not os.path.isfile(path) or os.path.getsize(path) == 0:
-            return False
-        with zipfile.ZipFile(path) as archive:
-            names = set(archive.namelist())
-            if "metadata.jsonl" not in names or not any(
-                    name.startswith(("train/", "val/")) and name.endswith(".wav")
-                    for name in names):
-                return False
-            return _has_non_empty_metadata(archive) and archive.testzip() is None
-    except _CORRUPT_ZIP_ERRORS:
         return False
 
 
