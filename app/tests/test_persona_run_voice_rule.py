@@ -662,6 +662,22 @@ class PersonaRunCaseTests(unittest.TestCase):
             self.assertEqual([speaker, speaker], [v["persona_state"]["speaker"] for v in saved[speaker]["versions"].values()])
         require_one_voice_per_person(saved, (name, other), (name, other))
 
+    def test_a_first_state_save_leaves_idle_states_on_the_original_spelling(self):
+        name = "Amelie"
+        prior = run_book(make_case({name: TRAINED}, (name,), ["--advanced"], states=True))
+        self.assertEqual("", prior["error"])
+        source = prior["saved"][name]
+        self.assertEqual(2, len(source["versions"]))
+        for other in ("AMELIE", "AMELIE\u0301"):
+            with self.subTest(other=other):
+                result = run_book(make_case({name: source}, (other, name), ["--advanced", "--speaker", other], states=True))
+                self.assertEqual("", result["error"])
+                first = next(cards for cards in result["written"] if other in cards)
+                for saved, count in ((first, 1), (result["saved"], 2)):
+                    self.assertEqual(source, saved[name])
+                    self.assertEqual(TRAINED, {k: v for k, v in saved[other].items() if k != "versions"})
+                    self.assertEqual([other] * count, [v["persona_state"]["speaker"] for v in saved[other]["versions"].values()])
+
     def test_a_targeted_state_run_copies_only_manual_and_playback_versions(self):
         name, other = "Jose", "JOSE\u0301"
         prior = run_book(make_case({name: TRAINED}, (name,), ["--advanced"], states=True))

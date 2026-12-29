@@ -20,7 +20,8 @@ PERSONA_TEXT_FIELDS = ("description", "ref_text", "persona_status", "persona_ref
 
 def _get_failed_text(card):
     """What a failed preview leaves on a card, or None if the card can't come from one."""
-    if not isinstance(card, dict) or card.get("ref_audio") or card.get("persona_status") != "generated":
+    if (not isinstance(card, dict) or card.get("ref_audio") or card.get("persona_status") != "generated"
+            or card.get("voice_status") == "approved"):
         return None
     texts = {field: card.get(field) for field in ("description", "ref_text")}
     if not all(isinstance(text, str) for text in texts.values()):
@@ -78,7 +79,10 @@ class FailedPreviews:
         each card that changed since its failure."""
         before = self.get_voices_without_texts(saved)
         failed = {name: entry for name, entry in self.failed.items() if self.is_failed(name, voices.get(name))}
-        failed.update({name: {"text": _get_failed_text(voices.get(name)), "is_new": name not in before} for name in names})
+        for name in names:
+            text = _get_failed_text(voices.get(name))
+            if text is not None:
+                failed[name] = {"text": text, "is_new": name not in before}
         if failed == self.failed:
             return
         try:
