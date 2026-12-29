@@ -1,9 +1,8 @@
 """Sanitized, bounded diagnostics bundles for support without leaking secrets.
 
-Pure and self-contained (no app imports) so it is fully unit-testable and cannot
-mutate app state. The caller (routers/voicelab.py) gathers raw sections and hands
-them to :func:`build_diagnostics`, which recursively redacts secrets, collapses
-home paths, and enforces per-value / list / total size limits before returning.
+The caller (routers/voicelab.py) gathers raw sections and hands them to
+:func:`build_diagnostics`, which recursively redacts secrets and local paths
+and enforces per-value / list / total size limits before returning.
 
 Full logs are intentionally NOT embedded — only their identifiers. Point users at
 Pinokio's native Get Help / session bundle for complete logs.
@@ -78,9 +77,53 @@ _BEARER_TOKEN = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{16,}")
 # Common home-directory shapes across platforms.
 _HOME_PATTERNS = (
     re.compile(r"/home/[^/\s]+"),
+    re.compile(r"[A-Za-z]:/Users/[^/\s]+"),
     re.compile(r"/Users/[^/\s]+"),
-    re.compile(r"[A-Za-z]:\\Users\\[^\\\s]+"),
+    re.compile(r"[A-Za-z]:\\{1,2}Users\\{1,2}[^\\\s]+"),
 )
+# Route formatted OS errors, file:// URIs, and UNC paths through the log path
+# scrubber while keeping home-collapsed paths, routes, dates, and model IDs.
+_OS_ERROR_CODE = r"\[(?:Errno|WinError) \d+\]"
+_IO_REASON = r"(?<!\S)\(?(?:Input/output|I/O) error\b"
+_OS_ERROR_DETAIL = re.compile(
+    rf"{_OS_ERROR_CODE}"
+    rf"""|{_IO_REASON}[^\r\n]*(?:\\|(?<!\d)/|/(?!\d)|['"][^\\/'"\r\n]*/)"""
+    rf"""|[\\/][^\\/\r\n]*['"]:\s+(?:Remote )?{_IO_REASON}"""
+    r"|\b(?i:file)://\S+"
+    r"""|^['"]?\\\\[^\\/\s]+[\\/][^\\/\s]+""")
+# Upload errors show the path relative to home. Only accept a complete
+# single-file error whose reason and path stay inside home without traversal,
+# UNC or double-separator prefixes, second paths, or endpoints.
+_HOME_IO_REASON = r"(?:Input/output|(?:Remote )?I/O) error"
+_HOME_FILE_ERROR = re.compile(
+    rf"""{_OS_ERROR_CODE} ([^\\/'":\r\n\x00]+|{_HOME_IO_REASON}): (['"])(~[\\/][^'":\r\n\x00]+)\2"""
+)
+_SECOND_HOME_ROOT = re.compile(r"(?:^|[\s\\/])~[\\/]")
+# The log scanner needs network context to distinguish addresses from versions.
+# A directory can consist of an address alone. Colons already exclude IPv6 here.
+_IPV4_OCTET = r"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
+_HOME_IPV4 = re.compile(rf"(?<![0-9])(?:{_IPV4_OCTET}\.){{3}}{_IPV4_OCTET}(?![0-9])")
+
+
+def _is_safe_home_file_error(match, get_path_free_text):
+    """Return True only for a clean single-file OS error inside home."""
+    reason, home_path = match.group(1), match.group(3)
+    tail = home_path[2:]
+    if " -> " in tail or _SECOND_HOME_ROOT.search(tail):
+        return False
+    # repr() of a Windows path doubles every backslash (e.g. '~\\books\\x.epub').
+    normalized = (
+        home_path.replace("\\\\", "/")
+        if home_path.startswith("~\\\\")
+        else home_path.replace("\\", "/")
+    )
+    if "//" in normalized or "\\" in normalized:
+        return False
+    segments = normalized.split("/")[1:]
+    if not any(segments) or any(segment == ".." for segment in segments):
+        return False
+    probe = "\n".join((reason, *segments))
+    return get_path_free_text(probe) == probe
 
 
 def _key_is_sensitive(key):
@@ -135,7 +178,7 @@ def get_redacted_credentials(value):
 
 
 def redact_text(value, home_dir=None):
-    """Scrub URL credentials, inline key=secret pairs, and home paths from a str."""
+    """Scrub credentials and show file errors relative to home or by filename."""
     if not isinstance(value, str):
         return value
     result = value
@@ -148,6 +191,13 @@ def redact_text(value, home_dir=None):
     # "Authorization: Bearer <tok>" the inline rule would otherwise treat "Bearer"
     # as the value and leave the real token exposed after it.
     result = get_redacted_credentials(result)
+    if _OS_ERROR_DETAIL.search(value):
+        from review_startup import get_path_free_text
+        home = _HOME_FILE_ERROR.fullmatch(result)
+        if home and _HOME_IPV4.search(result):
+            result = _HOME_IPV4.sub("<redacted>", get_path_free_text(result))
+        elif not home or not _is_safe_home_file_error(home, get_path_free_text):
+            result = get_path_free_text(result)
     if len(result) > MAX_STRING_CHARS:
         result = result[:MAX_STRING_CHARS] + STRING_TRUNCATION_MARKER
     return result

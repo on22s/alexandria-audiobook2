@@ -83,16 +83,22 @@ def _prompt_char_budget(context_length, max_tokens, system_chars):
     return budget
 
 
+def _get_entry_label(e):
+    # Empty speakers use the legacy type, as in get_script_line_counts.
+    speaker = e.get("speaker", "")
+    return speaker or e.get("type", speaker)
+
+
 def _is_damaged_entry(e):
-    """Whether this row is left out. The line counts leave out the same rows (get_script_line_counts)."""
-    return (not isinstance(e, dict) or not isinstance(e.get("speaker") or e.get("type") or "", str)
-            or not isinstance(e.get("text") or "", str))
+    """Check both fields before using a line as evidence, even without a sample."""
+    return (not isinstance(e, dict) or not isinstance(_get_entry_label(e), str)
+            or not isinstance(e.get("text", ""), str))
 
 
 def _entry_speaker(e):
     if not isinstance(e, dict):
         return ""
-    speaker = e.get("speaker") or e.get("type")  # as get_script_line_counts reads it
+    speaker = _get_entry_label(e)
     return speaker.strip() if isinstance(speaker, str) else ""
 
 
@@ -195,6 +201,8 @@ def collect_context(entries, max_per_speaker=6, max_cooccur=300):
     cooccur = []
     seen = set()
     for e in entries:
+        if _is_damaged_entry(e):
+            continue
         txt = _entry_text(e)
         if not txt or len(txt) > 600:
             continue

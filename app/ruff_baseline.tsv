@@ -49,7 +49,7 @@ app/almanfi_failover.py	BLE001	bcf2e4dffbb85b9e	ensure_active_runtime_profile - 
 app/app.py	E402	3237387358861c1f a19f5cf406be3c9b ae8bf36ea950dfcf 4b3f9d7add412adf 69021d5f5717b9db 9a679dcddd8265d0 c6650c8ec3214b08 2da2fb09db8548e0 0516373603e93c3f 0f719f13bf0aaa92 f789144b7695b42c 43ab51b57c12fc8e 5ff088c57740ee92 62f464ad3395b950 0acd6880f2ba7aa7 43a73d00c36367a7 be53d43d52546d67 153152fea369e915 ddf0bbe7d54d5e26	Register routers after the application, middleware and handlers exist.
 app/ariel_editor_views.py	B905	9a2dfb41330830e6	Preserve zip truncation until input lengths are checked.
 app/ariel_editor_views.py	BLE001	0b8e788f21496b6c	get_chunk_audio_durations - Unreadable audio increments a counter.
-app/attribution_prompt_variants.py	B905	7fd606fd3261397d 97f2c8d41d2c75c4 3b210f82c520efbc	Preserve zip truncation until input lengths are checked.
+app/attribution_prompt_variants.py	B905	7fd606fd3261397d	Preserve zip truncation until input lengths are checked.
 app/attribution_prompt_variants.py	BLE001	013c84685fc6df3f	rolling_summary - Summary failure warns and keeps the previous context.
 app/audio_encoding_layout.py	E402	7a22c51f56cc8f43	Hashed by take_code_identity. An edit would invalidate saved takes.
 app/audio_export.py	BLE001	c798ec1f4771b99a	write_pcm_wav - Close failure retained for the caller.
@@ -645,7 +645,6 @@ app/roxy_quote_region_match.py	BLE001	957e53ef20d178ca	_quote_region_findings - 
 app/roxy_quote_regions.py	B905	3af0365bdbf5549c	Preserve zip truncation until input lengths are checked.
 app/roxy_segment_quality.py	PERF401	763b40e1cc8dea63 763b40e1cc8dea63	The loop reads more clearly than a comprehension of this size.
 app/rudeus_voice_delivery.py	BLE001	5f28a8d4cd6d4a01	_is_catalogued_clip_file - Boundary reports failure or records an unavailable result.
-app/rudeus_voice_matching.py	PERF401	1fed396e2fe80e82	The loop reads more clearly than a comprehension of this size.
 app/rudeus_voice_mutations.py	B905	701ced25509c75e0	Preserve zip truncation until input lengths are checked.
 app/rudeus_voice_suggest.py	BLE001	8672322cca245c99	_suggest_voices_impl - Boundary reports failure or records an unavailable result.
 app/rudeus_voice_timeline.py	B905	64a0d593c539e82d 7afb094d3acb4e69 38f77189f90dd7cf	Preserve zip truncation until input lengths are checked.

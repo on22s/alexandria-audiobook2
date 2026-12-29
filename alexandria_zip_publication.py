@@ -10,7 +10,6 @@ from pathlib import Path
 import re
 import shutil
 import stat
-import sys
 import tempfile
 import zipfile
 import zlib
@@ -34,15 +33,15 @@ logger = logging.getLogger(__name__)
 
 
 # AFTER-PY310: import compression.zstd directly (3.14)
-if sys.version_info >= (3, 14):
-    from compression.zstd import ZstdError as _ZSTD_ERROR
-    _CORRUPT_ZIP_ERRORS = (
-        OSError, zipfile.BadZipFile, RuntimeError, zlib.error, lzma.LZMAError, EOFError, _ZSTD_ERROR
-    )
-else:
-    _CORRUPT_ZIP_ERRORS = (
-        OSError, zipfile.BadZipFile, RuntimeError, zlib.error, lzma.LZMAError, EOFError
-    )
+_zstd_error = getattr(getattr(zipfile, "zstd", None), "ZstdError", None)
+_EXTRA_CORRUPT_ZIP_ERRORS = (
+    (_zstd_error,)
+    if isinstance(_zstd_error, type) and issubclass(_zstd_error, BaseException)
+    else ()
+)
+_CORRUPT_ZIP_ERRORS = (
+    OSError, zipfile.BadZipFile, RuntimeError, zlib.error, lzma.LZMAError, EOFError, *_EXTRA_CORRUPT_ZIP_ERRORS
+)
 
 
 METADATA_CHECK_CHUNK_BYTES = 4096

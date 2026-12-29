@@ -4,6 +4,7 @@ import copy
 import logging
 import os
 import re
+from typing import NoReturn
 from json_depth import (
     JSONDepthError,
     SCRIPT_MAX_JSON_DEPTH,
@@ -271,11 +272,16 @@ def get_clone_reference_path(value):
         os.path.dirname(DESIGNED_VOICES_DIR), value.replace("\\", "/"))))
 
 
+def _has_matching_clone_reference(config):
+    value = config.get("ref_audio") if isinstance(config, dict) else None
+    return isinstance(value, str) and bool(value) and "\x00" not in value
+
+
 def get_adapter_users(voice_config, candidates=()):
     """-> {adapter_id: [speakers]} for every LoRA voice the book already uses,
     as a main voice or as a version; optionally include Designer references."""
     clone_ids = {get_clone_reference_path(c["config"]["ref_audio"]): c["adapter_id"]
-                 for c in candidates if c.get("type") == "clone"}
+                 for c in candidates if c.get("type") == "clone" and _has_matching_clone_reference(c.get("config"))}
     users = {}
     for name, entry in (voice_config or {}).items():
         if not isinstance(entry, dict):
@@ -284,7 +290,7 @@ def get_adapter_users(voice_config, candidates=()):
         configs = [(None, entry), *((key, v) for key, v in versions.items() if isinstance(v, dict))]
         for version_id, config in configs:
             adapter_id = _get_lora_adapter_id(get_voice_config_for_version(entry, version_id), status_code=400)
-            if config.get("type") == "clone" and isinstance(config.get("ref_audio"), str):
+            if config.get("type") == "clone" and _has_matching_clone_reference(config):
                 adapter_id = clone_ids.get(get_clone_reference_path(config["ref_audio"]))
             if adapter_id:
                 users.setdefault(adapter_id, [])
@@ -415,6 +421,10 @@ def _read_voice_json(path, *, max_depth=STATE_MAX_JSON_DEPTH):
             raise ValueError("Stored JSON is too deeply nested") from exc
 
 
+def _refuse_unverified_adapter_identity(exc: Exception) -> NoReturn:
+    raise AppError(409, 'Adapter identity could not be verified; restore the adapter manifest or reload voices before saving.', key='safety.voice.adapter_identity_unverified') from exc
+
+
 def _voice_adapter_identity_same(old_type, old_adapter_id, new_type, new_adapter_id):
     """Whether two LoRA identities name the same physical adapter (DS3031).
 
@@ -440,7 +450,7 @@ def _voice_adapter_identity_same(old_type, old_adapter_id, new_type, new_adapter
         resolved = get_resolved_adapter_id_mapping(
             LORA_MODELS_DIR, [str(old_adapter_id), str(new_adapter_id)])
     except (ValueError, OSError) as exc:
-        raise AppError(409, 'Adapter identity could not be verified; restore the adapter manifest or reload voices before saving.', key='safety.voice.adapter_identity_unverified') from exc
+        _refuse_unverified_adapter_identity(exc)
     return (os.path.normcase(str(resolved[str(old_adapter_id)]))
             == os.path.normcase(str(resolved[str(new_adapter_id)])))
 

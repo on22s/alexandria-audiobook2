@@ -5,7 +5,7 @@ then puts the rows in different requests. What this verifies, with synthetic
 text only:
 - a real run, both kinds of subdivision and the manual recovery route refuse a
   speaker that the closing tag contradicts;
-- the tag counts only when the script row just before the suffix supplies the
+- the tag counts only when the script rows just before the suffix supply the
   rest of the quote. Another row with the same words, a narrator row and a
   missing row prove nothing.
 """
@@ -97,6 +97,20 @@ class ScriptedModel:
 class DividedQuoteRunTests(unittest.TestCase):
     params = LLMGenParams(max_tokens=800, temperature=0.1, segmentation="llm", structured_output="off")
     answers = {"Look": ["MARA"], "under the stone,": ["TOM", "MARA"]}
+
+    def test_three_rows_across_windows_and_runtime_halves(self):
+        source = "“Hey, look under the stone,” Mara whispered."
+        rows = [spoken("Hey,"), spoken("look"), *ROWS[2:]]
+        for size in (2, 25):
+            with self.subTest(size=size):
+                client = ScriptedModel(rows, {**self.answers, "Hey,": ["MARA"], "look": ["MARA"]},
+                                       cut_off=lambda texts: len(texts) > 2)
+                with contextlib.redirect_stdout(io.StringIO()), patch("time.sleep"):
+                    result = tp.run_three_pass(
+                        client, "m", source, self.params, chunk_size=6000, attribute_batch_size=size,
+                        cast=_load_orchestration_fixture_cast(("MARA", "TOM")))
+                self.assertEqual(2, client.requests.count(["under the stone,", "Mara whispered."]))
+                self.assertEqual(["MARA", "MARA", "MARA", "NARRATOR"], [row["speaker"] for row in result])
 
     def run_book(self, batch_size, **model):
         client = ScriptedModel(ROWS, self.answers, **model)
@@ -256,6 +270,18 @@ class DividedQuoteEvidenceTests(unittest.TestCase):
 
 
 class DividedQuoteRecoveryTests(unittest.TestCase):
+    def test_recovery_checks_a_tag_after_four_spoken_rows(self):
+        source = "“Hey, look under the stone,” Mara whispered."
+        rows = [spoken("Hey,"), spoken("look"), spoken("under"), spoken("the stone,"), ROWS[-1]]
+        response, saved = self.inject(source, rows, [3, 4], ["TOM", "NARRATOR"])
+        self.assertEqual(422, response.status_code, response.text)
+        self.assertEqual(["speaker_contradicts_source_tag"],
+                         [item["code"] for item in response.json()["detail"]["findings"]])
+        self.assertEqual("attribute_failed", saved["stage"])
+        response, saved = self.inject(source, rows, [3, 4], ["MARA", "NARRATOR"])
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual(["MARA"] * 4 + ["NARRATOR"], [row["speaker"] for row in saved["named"][-5:]])
+
     def inject(self, source, rows, indices, speakers, change=None):
         """Post `speakers` for a failed batch at `indices` of the saved rows."""
         whole = [spoken("Look out"), narrator("Mara whispered.")]
@@ -400,8 +426,7 @@ def divided_scripts(draw):
         paragraphs.append(f"“{' '.join(pieces)},” {tag}")
         pieces[-1] += ","
         rows.extend(spoken(piece) for piece in pieces)
-        if len(pieces) < 3:  # one earlier row must supply the whole rest of the quote
-            proven[len(rows) - 1] = name.upper()
+        proven[len(rows) - 1] = name.upper()
         rows.append(narrator(tag))
     batch = draw(st.lists(st.integers(0, len(rows) - 1), min_size=1, unique=True).map(sorted))
     return "\n\n".join(paragraphs), rows, batch, proven
@@ -413,6 +438,8 @@ class DividedQuotePropertyTests(unittest.TestCase):
             self.assertEqual(hypothesis_profile.ACTIVE_SETTINGS, settings)
 
     @given(case=divided_scripts())
+    @example(case=("“Hey, look under the stone,” Mara whispered.",
+                   [spoken("Hey,"), spoken("look"), *ROWS[2:]], [2, 3], {2: "MARA"}))
     @example(case=("“amber birch,” Mara whispered.",
                    [spoken("amber"), spoken("birch,"), narrator("Mara whispered.")], [1, 2], {1: "MARA"}))
     def test_dividing_a_script_never_changes_what_a_tag_proves(self, case):
