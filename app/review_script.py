@@ -88,6 +88,7 @@ from speaker_identity import (
     get_resolved_speaker_merge_map,
 )
 from review_startup import (
+    ensure_stdout_prints_all_text,
     event as startup_event,
     bind_current as bind_startup_trace,
     record_failure,
@@ -985,6 +986,7 @@ def emit_review_failure(error):
 
 @record_run_refusal
 def main():
+    ensure_stdout_prints_all_text()
     ensure_review_not_cancelled()
     parser = argparse.ArgumentParser(description="Review and fix annotated audiobook script")
     parser.add_argument("--context-window", type=int, default=0,
