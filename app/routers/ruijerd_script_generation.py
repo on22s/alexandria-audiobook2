@@ -193,11 +193,11 @@ def get_bracket_roles_view():
 def save_bracket_roles(request):
     """Record the choice with the active book; the next run of that book uses it.
 
-    The value travels with the book: Save As writes it to the saved book's
-    .meta.json, loading a saved book restores it, and a new book starts at
-    narration. All narration removes the key, so the default book state is
-    the same as before the choice existed. A run already admitted keeps the
-    value it started with, and so does its Retry.
+    A run already admitted keeps the value it started with, and so does its
+    Retry. Save As writes the value the active script was generated with to the
+    saved book's .meta.json (#3403), loading a saved book restores it, and a
+    new book starts at narration. All narration removes the key, so the default
+    book state is the same as before the choice existed.
     """
     state_path = os.path.join(DATA_DIR, 'state.json')
     with ensure_book_state(DATA_DIR), file_lock(state_path):
@@ -1091,9 +1091,9 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                         recovery_proof=recovery_proof,
                         expected_source_sha256=(captured['source_sha256']
                                                 if saved_receipt is not None else None))
-                except (OSError, ValueError, UnicodeError):
+                except (OSError, ValueError, UnicodeError) as error:
                     raise AppError(409, 'The source could not be prepared for this run; saved progress was preserved.',
-                                   key='safety.generation.recovery_source_preparation_failed')
+                                   key='safety.generation.recovery_source_preparation_failed') from error
                 prior_manifest_sha256 = None
                 legacy_checkpoint_sha256 = None
                 pending_manifest_recovery = False
@@ -1135,9 +1135,9 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                                 _refuse_source_cut()
                         except HTTPException:
                             raise
-                        except (OSError, ValueError, TypeError, KeyError):
+                        except (OSError, ValueError, TypeError, KeyError) as error:
                             raise AppError(409, 'Saved progress could not be verified against the source.',
-                                           key='safety.generation.recovery_source_mismatch')
+                                           key='safety.generation.recovery_source_mismatch') from error
                     progress = (saved_manifest or {}).get('progress')
                     if (provenance != 'predecessor' and isinstance(progress, dict)
                             and isinstance(saved_segments, list)):

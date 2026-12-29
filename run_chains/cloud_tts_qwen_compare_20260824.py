@@ -69,7 +69,7 @@ duration = len(wavs[0]) / sample_rate
 try:
     gpu = subprocess.check_output(
         ["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],
-        text=True, timeout=5,
+        text=True, encoding="utf-8", errors="replace", timeout=5,
     ).strip()
     if not gpu:
         raise ValueError("GPU metadata probe returned empty output")

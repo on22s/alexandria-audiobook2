@@ -508,7 +508,7 @@ class BatchProcessor:
             "failed": [],
             "skipped": []
         }
-        self.total_time = 0
+        self.total_time: float = 0
         self.batch_start_time = None
         self.audio_durations = {}
         self.output_bytes_per_second = 0

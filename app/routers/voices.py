@@ -1202,7 +1202,7 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
             _apply_book_voice_update(update)
 
     if request.resume:
-        await asyncio.to_thread(_refuse_split_persona_run, GeneratePersonasRequest(speaker=request.speaker))
+        await asyncio.to_thread(_refuse_split_persona_run, GeneratePersonasRequest(speaker=request.speaker), is_resume=True)
     claim_id = reserve_background_task("persona") if request.resume else None
     try:
         await asyncio.to_thread(_save)

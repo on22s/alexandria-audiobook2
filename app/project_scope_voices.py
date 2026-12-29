@@ -7,11 +7,12 @@ orphaned uid removed), so retained rows keep the voice they already had.
 import copy
 import json
 
-MAX_SCOPE_VOICE_MAPPING_BYTES = 8 * 1024**2
 from tts import get_chunk_voice_inputs
 from timeline_anchors import (TIMELINE_KEYS, build_uid_index, resolve_timeline_anchors,
                               resolve_timeline_index)
 from delivery_clips import get_delivery_line_index, get_validated_delivery_lines
+
+MAX_SCOPE_VOICE_MAPPING_BYTES = 8 * 1024**2
 
 
 def _get_rebased_delivery_lines(lines, uid_index, chunk_start):

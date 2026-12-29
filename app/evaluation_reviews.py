@@ -427,8 +427,8 @@ def _clean_rating(rating):
         raise ReviewError("Rating must be an integer 1-5 or omitted")
     try:
         value = int(rating)
-    except (TypeError, ValueError):
-        raise ReviewError("Rating must be an integer 1-5 or omitted")
+    except (TypeError, ValueError) as error:
+        raise ReviewError("Rating must be an integer 1-5 or omitted") from error
     if not MIN_RATING <= value <= MAX_RATING:
         raise ReviewError("Rating must be between 1 and 5")
     return value

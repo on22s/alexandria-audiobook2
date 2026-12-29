@@ -161,6 +161,26 @@ class ReviewMergePositiveTests(ReviewKeepsAudioCase):
             {"speaker": "Alice", "text": "The train arrived on time."},
         ]
 
+    def test_a_loop_of_the_joined_speaker_does_not_keep_audio_in_the_default_voice(self):
+        # Nobody chose a voice for Alice. Ally speaks as Serena, until a change links her to Dora, who is linked to Ally (#4438).
+        before = [{"speaker": name, "text": f"The train number {line} came."} for line, name in enumerate(("Ally", "Bob", "Alice", "Bob", "Alice"))]
+        after = [{**row, "speaker": "Alice" if row["speaker"] == "Ally" else row["speaker"]} for row in before]
+        default = {"type": "custom", "voice": "Aiden", "seed": "-1", "voice_status": "unassigned"}
+        for label, base, first in (("the default voice is below her voice", default, 0), ("an earlier voice is below her voice", PRESET, 1)):
+            with self.subTest(label):
+                book = self.seed_book(before, {"Alice": default, "Bob": PRESET, "Dora": {"alias_of": "Ally"}, "Ally": {
+                    **base, "versions": {"new": SERENA, "loop": {"alias_of": "Dora"}},
+                    "version_timeline": [{"from_index": first, "version_id": "new"}, {"from_index": 2, "version_id": "loop"}]}})
+                rows = self.publish_review(book, after, {"Ally": "Alice"})
+                voices = json.loads(book.voices_path.read_bytes())
+                heard = [get_chunk_render_voice_selection(voices, "Alice", {}, line)[1]["Alice"]["voice"] for line in range(5)]
+                self.assertEqual([*[base["voice"]] * first, *["Serena"] * (5 - first)], heard)
+                for line, (old, new) in enumerate(zip(book.rows, rows, strict=True)):
+                    if before[line]["speaker"] == "Alice":
+                        self.assert_reset(new, book.rows)
+                    else:
+                        self.assert_kept(book, new, old, after[line]["speaker"])
+
     @example("ALICE", "Al", CLONE, SERENA)
     @example("Alice", "AL", None, SERENA)
     @example("Alice", "Al", None, None)

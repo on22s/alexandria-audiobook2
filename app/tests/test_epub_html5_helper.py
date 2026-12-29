@@ -3,7 +3,7 @@
 The bad pages are real: each of them stopped the app, or took minutes or gigabytes,
 when the parser ran inside the app. No test compares a time. A test waits until
 something happened, and a limit only ends a test that failed. Synthetic text only.
-Windows and macOS run this file too (qwen-readalong.yml).
+Windows and macOS run this file too (xplat-native.yml).
 """
 from concurrent.futures import ThreadPoolExecutor
 import contextlib

@@ -19,6 +19,7 @@ import cast_list
 import paul_cast_parsing
 import casting_catalog
 import chunk_status_journal
+from collection_overview import get_saved_book_overview
 import config_settings
 import core
 import generation_checkpoint_deltas
@@ -33,6 +34,7 @@ from routers import (casting, dataset_builder, editor, preparer, pronunciation_p
                      voice_library, voices)
 from tests.refactor_patch_helpers import patch_family
 from tests.voice_route_family import VOICE_ROUTE_MODULES
+import script_recovery_facts as recovery
 from script_selection_binding import MalformedSelectionState, _output_proof_values, _read_selection_state
 import sound_design_context
 from voice_config_store import InvalidVoiceConfigError, read_voice_config
@@ -47,6 +49,10 @@ def _nested(depth):
 
 def _state(depth):
     return ('{"active_book_id":"prior","extra":' + _nested(depth - 1) + '}').encode()
+
+
+def _script_rows(depth):
+    return [{"speaker": "Ann", "text": "Hello.", "extra": json.loads(_nested(depth - 2))}]
 
 
 @contextmanager
@@ -278,6 +284,134 @@ class SavedDepthTests(unittest.TestCase):
         with patch.object(json.JSONDecoder, "raw_decode", side_effect=AssertionError("decoder ran")):
             with self.assertRaises(JSONDepthError):
                 cast_list.parse_cast_list(raw.decode())
+
+    def test_listable_voices_decode_through_depth_250_and_filter_rows_separately(self):
+        path = self.root / "manifest.json"
+        # The deep row exceeds the per-row limit. Its shallow sibling proves the file decoded.
+        for depth in (250, 251):
+            raw = ('[{"id":"keep"},{"id":"deep","notes":' + _nested(depth - 2) + '}]').encode()
+            path.write_bytes(raw)
+            if depth == 250:
+                self.assertEqual([{"id": "keep"}], core._get_listable_voice_rows(str(path)))
+            else:
+                with _forbid_decode(raw):
+                    self.assertEqual([], core._get_listable_voice_rows(str(path)))
+
+    def test_voice_manifest_update_refuses_depth_101_before_decode(self):
+        path = self.root / "manifest.json"
+        rows = [{"id": "keep", "notes": json.loads(_nested(98))}]
+        path.write_text(json.dumps(rows), encoding="utf-8")
+        self.assertEqual(rows, core._load_manifest(str(path), for_update=True))
+        raw = ('[{"id":"keep","notes":' + _nested(99) + '}]').encode()
+        path.write_bytes(raw)
+        with _forbid_decode(raw), self.assertRaises(core.ManifestStorageError) as refused:
+            core._load_manifest(str(path), for_update=True)
+        self.assertIsInstance(refused.exception.__cause__, JSONDepthError)
+        self.assertEqual(raw, path.read_bytes())
+
+    def test_compact_checkpoint_proves_source_and_completion_for_deep_scripts(self):
+        output = str(self.root / "book.json")
+        path = Path(recovery.three_pass_checkpoint_path(output))
+        Path(recovery.three_pass_manifest_path(output)).write_text('{"status":"complete"}', encoding="utf-8")
+        writer = generation_checkpoint_deltas.GenerationCheckpointDeltas(path)
+        source, other = "a" * 64, "b" * 64
+        for depth in range(61, 65):
+            rows = _script_rows(depth)
+            Path(output).write_text(json.dumps(rows), encoding="utf-8")
+            # A compact annotated list adds one level. Synthetic chunk metadata adds four.
+            data = {"stage": "done", "fingerprint": {"source_sha256": source}, "annotated": rows}
+            for levels, extra in ((1, {}), (4, {"metadata": {"chunks": [{"entries": rows}]}})):
+                writer.save_checkpoint({**data, **extra}, compact=True)
+                raw = path.read_bytes()
+                check_json_depth(raw, depth + levels)
+                with self.assertRaises(JSONDepthError):
+                    check_json_depth(raw, depth + levels - 1)
+                with self.subTest(depth=depth, levels=levels, reader="source"):
+                    self.assertTrue(recovery.is_checkpoint_from_different_source(output, other))
+                    self.assertFalse(recovery.is_checkpoint_from_different_source(output, source))
+                with self.subTest(depth=depth, levels=levels, reader="candidate"):
+                    self.assertFalse(recovery.has_selected_source_checkpoint(self.root, output, other))
+                    self.assertTrue(recovery.has_selected_source_checkpoint(self.root, output, source))
+                with self.subTest(depth=depth, levels=levels, reader="overview"):
+                    book = get_saved_book_overview(str(self.root), "book", voices.get_voice_rows)
+                    self.assertEqual("available", book["script"]["status"])
+                self.assertEqual(raw, path.read_bytes())
+
+    def test_checkpoint_readers_keep_the_depth_72_boundary(self):
+        self.assertEqual(72, CHECKPOINT_MAX_JSON_DEPTH)
+        output = str(self.root / "book.json")
+        path = Path(recovery.three_pass_checkpoint_path(output))
+        Path(output).write_text(json.dumps(_script_rows(64)), encoding="utf-8")
+        Path(recovery.three_pass_manifest_path(output)).write_text('{"status":"complete"}', encoding="utf-8")
+        for depth in (72, 73):
+            data = {"stage": "done", "fingerprint": {"source_sha256": "a" * 64},
+                    "extra": json.loads(_nested(depth - 1))}
+            raw = json.dumps(data).encode()
+            path.write_bytes(raw)
+            with self.subTest(depth=depth):
+                self.assertEqual(depth == 72, recovery.is_checkpoint_from_different_source(output, "b" * 64))
+                self.assertEqual(depth == 73, recovery.has_selected_source_checkpoint(self.root, output, "b" * 64))
+                book = get_saved_book_overview(str(self.root), "book", voices.get_voice_rows)
+                self.assertEqual("available" if depth == 72 else "incomplete", book["script"]["status"])
+                for read in (generation_checkpoint_deltas.load_generation_checkpoint_document,
+                             generation_checkpoint_shards.load_generation_shard_checkpoint):
+                    if depth == 72:
+                        self.assertEqual(data, read(path))
+                    else:
+                        with _forbid_decode(raw), self.assertRaises(JSONDepthError):
+                            read(path)
+
+    def test_plain_and_indexed_checkpoints_round_trip_deep_scripts(self):
+        for depth in range(61, 65):
+            rows = _script_rows(depth)
+            check_json_depth(json.dumps(rows), 64)
+            path = self.root / f"delta{depth}.json"
+            writer = generation_checkpoint_deltas.GenerationCheckpointDeltas(path)
+            writer.save_checkpoint({"annotated": []})
+            data = {"annotated": rows}
+            writer.save_checkpoint(data)
+            with self.subTest(depth=depth, storage="delta"):
+                self.assertEqual(data, generation_checkpoint_deltas.load_generation_delta_checkpoint(path))
+                self.assertEqual(data, generation_checkpoint_deltas.get_generation_checkpoint_snapshot(path)[0])
+            writer.save_checkpoint(data, compact=True)
+            with self.subTest(depth=depth, storage="plain"):
+                self.assertEqual(data, generation_checkpoint_deltas.load_generation_checkpoint_document(path))
+                self.assertEqual(data, generation_checkpoint_shards.load_generation_shard_checkpoint(path))
+
+    def test_chunk_shards_round_trip_deep_scripts(self):
+        for depth in range(61, 65):
+            path = self.root / f"shards{depth}.json"
+            chunks = [{"entries": _script_rows(depth)}]
+            writer = generation_checkpoint_shards.GenerationCheckpointShards(path, {"source_sha256": "a" * 64})
+            writer.save_chunks(chunks)
+            with self.subTest(depth=depth):
+                saved = generation_checkpoint_shards.load_generation_shard_checkpoint(path)
+                self.assertEqual(chunks, saved["accepted_chunks"])
+
+    def test_delta_and_shard_parts_keep_the_depth_72_boundary(self):
+        for depth in (72, 73):
+            # The delta wraps a new value in record, changes, fields and change.
+            delta = generation_checkpoint_deltas.GenerationCheckpointDeltas(self.root / f"delta{depth}.json")
+            delta.save_checkpoint({"annotated": []})
+            data = {"annotated": _script_rows(64), "extra": json.loads(_nested(depth - 4))}
+            delta.save_checkpoint(data)
+            # The shard wraps its metadata in the record and chunk.
+            shard = generation_checkpoint_shards.GenerationCheckpointShards(self.root / f"shard{depth}.json", {})
+            chunks = [{"entries": _script_rows(64), "extra": json.loads(_nested(depth - 2))}]
+            shard.save_chunks(chunks)
+            for writer, read in ((delta, generation_checkpoint_deltas.load_generation_delta_checkpoint),
+                                 (shard, generation_checkpoint_shards.load_generation_shard_checkpoint)):
+                with self.subTest(depth=depth, reader=read.__name__):
+                    raw = (writer.directory / "00000000.json").read_bytes()
+                    if depth == 72:
+                        saved = read(writer.path)
+                        if writer is delta:
+                            self.assertEqual(data, saved)
+                        else:
+                            self.assertEqual(chunks, saved["accepted_chunks"])
+                    else:
+                        with _forbid_decode(raw), self.assertRaises(JSONDepthError):
+                            read(writer.path)
 
     def test_switch_refuses_deep_active_state_and_saved_script_without_writes(self):
         saved = self.root / "scripts"

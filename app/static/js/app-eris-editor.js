@@ -352,7 +352,7 @@
             }
         }
 
-        function ensureChunkRefresh(forceFullRedraw = false, {timeoutMs = 10000} = {}) {
+        function ensureChunkRefresh(forceFullRedraw = false, {timeoutMs = 10000, batchPoll = null} = {}) {
             chunkRefreshForced = chunkRefreshForced || forceFullRedraw;
             if (chunkRefreshPromise) {
                 chunkRefreshAgain = true;
@@ -360,12 +360,16 @@
             }
             chunkRefreshPromise = (async () => {
                 try {
-                    let chunks;
+                    const previous = cachedChunks;
+                    let chunks, repeated;
                     do {
+                        repeated = chunkRefreshAgain;
                         chunkRefreshAgain = false;
                         const forced = chunkRefreshForced;
                         chunkRefreshForced = false;
-                        chunks = await refreshChunkSnapshot(forced, {timeoutMs});
+                        // A second caller can need a full refresh even on a quiet batch tick.
+                        chunks = await refreshChunkSnapshot(forced, {timeoutMs,
+                            unchangedBatch: batchPoll?.unchanged && !repeated});
                         if (chunks !== cachedChunks) {
                             // A confirmed write overtook this read. All waiting callers
                             // share the next request, even when the Editor is idle.
@@ -375,7 +379,11 @@
                     } while (chunkRefreshAgain);
                     // Batch rendering and speech rechecks also install snapshots
                     // directly, without going through loadChunks.
-                    if (chunkSnapshotBook === currentBookFilename) { void window.refreshEditorIntegrity?.(); }
+                    if (chunkSnapshotBook === currentBookFilename) {
+                        const unchangedBatch = batchPoll?.unchanged && chunks === previous && !repeated;
+                        const batch = batchPoll || (repeated && window._editorBatchStart);
+                        void window.refreshEditorIntegrity?.({unchangedBatch, force: !!batch && !unchangedBatch});
+                    }
                     return chunks;
                 } finally { chunkRefreshPromise = null; }
             })();
@@ -569,7 +577,7 @@
                 ...(revision ? [] : [chunk.text, chunk.instruct, chunk.speaker])]);
         }
 
-        async function refreshChunkSnapshot(forceFullRedraw = false, {timeoutMs = null} = {}) {
+        async function refreshChunkSnapshot(forceFullRedraw = false, {timeoutMs = null, unchangedBatch = false} = {}) {
             const refreshBook = currentBookFilename;
             const selectionEpoch = window._bookSelectionEpoch;
             const tokenAtRead = chunkSnapshotBookToken;
@@ -612,6 +620,15 @@
                 chunkSnapshotRevision = null;
                 throw new Error(t('core.editor.snapshot-unavailable', 'Editor snapshot is unavailable.'));
             }
+            const sameBook = chunkSnapshotBook === refreshBook && tokenAtRead === snapshot.book_token;
+            // Batch polling owns the next tick. An empty delta needs no row maps,
+            // progress paint or quality inbox rebuild. Keep the same array as evidence.
+            if (unchangedBatch && isRenderingAll && !window._editorBatchStart?.followRows
+                    && sameBook && tokenAtRead && query && !snapshot.full && snapshot.revision === chunkSnapshotRevision
+                    && !snapshot.chunks.length && !snapshot.changed_ids.length && snapshot.total === cachedChunks.length
+                    && table.rows.length === snapshot.total + 1) {
+                return cachedChunks;
+            }
             if (chunkSnapshotBookToken !== snapshot.book_token) { window.resetExportQualityView?.(); window.resetAbsPreview?.(); }
             chunkSnapshotBookToken = snapshot.book_token;
             let chunks;
@@ -631,7 +648,6 @@
                 chunkSnapshotRevision = null;
                 throw new Error(t('core.editor.snapshot-incomplete', 'Editor snapshot is incomplete.'));
             }
-            const sameBook = chunkSnapshotBook === refreshBook && tokenAtRead === snapshot.book_token;
             // The source badge compares text. Render and speech status change
             // the row revision used by the audio review.
             if (tokenAtRead && (!sameBook || snapshot.revision !== chunkSnapshotRevision)) {
@@ -1455,7 +1471,7 @@
 
             // Coerce pause_after: empty string means clear the override
             if ('pause_after' in data) {
-                data.pause_after = data.pause_after === '' ? null : parseInt(data.pause_after);
+                data.pause_after = data.pause_after === '' ? null : parseInt(data.pause_after, 10);
             }
 
             if (changedOnly && !pendingChunkEdits.has(editKey) && !failedChunkEdits.has(editKey)) {
@@ -1475,17 +1491,28 @@
             }
         }
 
+        const pendingChunkGenerations = new Set();
         window.generateChunk = async (id) => {
+            let requestKey, button, wasDisabled, restoreButton;
             try {
                 const book = currentBookFilename;
                 const selectionEpoch = window._bookSelectionEpoch;
                 const context = captureChunkMutation(id);
+                // The query identifies the book and row UID even if the row moves.
+                if (pendingChunkGenerations.has(context.query)) { return; }
+                requestKey = context.query;
+                pendingChunkGenerations.add(requestKey);
+                const generateSelector = '.chunk-actions button:not([data-src])';
+                const rowSelector = `tr[data-id="${id}"]`;
+                button = document.querySelector(rowSelector)?.querySelector(generateSelector);
+                wasDisabled = button?.disabled;
+                if (button) { button.disabled = true; }
                 // First, save any pending edits in this row
                 await saveRowEdits(id);
                 if (!context.isCurrent()) { throw new Error(t('safety.core.editor.restart-render', 'Active book changed; restart rendering for the current book.')); }
 
                 // Skip empty lines
-                const tr = document.querySelector(`tr[data-id="${id}"]`);
+                const tr = document.querySelector(rowSelector);
                 if (tr) {
                     const textArea = tr.querySelector('.chunk-text');
                     if (textArea && !textArea.value.trim()) {
@@ -1504,26 +1531,31 @@
                     }
 
                     // Replace button with progress bar
-                    const container = tr.querySelector('.d-flex');
-                    const btn = container.querySelector('button');
+                    const btn = tr.querySelector(generateSelector);
                     if (btn) {
                         // Same indeterminate per-line bar as updateChunkRow's.
                          const progressBar = document.createElement('div');
                          progressBar.className = 'tp tp-dither tp-sm tp-indeterminate';
                          progressBar.style.width = '100px';
                          progressBar.innerHTML = `<span class="tp-label" role="status" aria-label="${escapeHtml(t('core.editor.generating-aria', 'Generating audio'))}">${escapeHtml(t('core.editor.generating', 'Generating…'))}</span>`;
-                         container.replaceChild(progressBar, btn);
+                         btn.replaceWith(progressBar);
+                         restoreButton = () => progressBar.replaceWith(btn);
                     }
                 }
 
                 await API.post(`/api/chunks/${id}/generate?${context.query}`, {});
+                restoreButton = null;
                 window._pendingSingleChunkDeliveryRefresh = {book, token: context.bookToken};
 
                 // Start polling with incremental updates (no full redraw)
                 scheduleGenerationChunkPoll(book, selectionEpoch, 1000);
             } catch (e) {
+                restoreButton?.();
                 showActionError(t('core.editor.generate-failed', 'Failed to start generation'), e, t('core.editor.generate-recovery', 'Check the audio task status and the line audio before starting again. If refused, review the selected voice and TTS configuration.'), "error");
                 loadChunks(true); // Revert UI with full redraw
+            } finally {
+                if (requestKey !== undefined) { pendingChunkGenerations.delete(requestKey); }
+                if (button) { button.disabled = wasDisabled; }
             }
         };
 
@@ -1704,8 +1736,14 @@
                             return {audio, finished, refreshOnly: true};
                         }
                         start.followRows = false;
-                        const chunks = await ensureChunkRefresh(false, {timeoutMs: 10000});
+                        // Elapsed time and ETA change even when no line has finished.
+                        const progress = JSON.stringify([audio.last_batch_token, audio.running, audio.status,
+                            audio.batch_status, audio.ownership_unconfirmed, audio.cancel, audio.paused,
+                            audio.eta?.progress, audio.eta?.fraction]);
+                        const batchPoll = {unchanged: audio.running && !finished && progress === start.progress};
+                        const chunks = await ensureChunkRefresh(false, {timeoutMs: 10000, batchPoll});
                         if (!ownsPoll()) { return; }
+                        start.progress = progress;
                         // Each finished row would flash the review stale, then saved.
                         if (finished) { window.refreshEditorReview?.({background: true}); }
                         return { audio, chunks, finished };

@@ -1,3 +1,4 @@
+import os
 import unittest
 
 from three_pass_generate import prepare_source_text
@@ -56,6 +57,7 @@ class ReadSourceTextTest(unittest.TestCase):
         import tempfile
         from three_pass_generate import read_source_text
         with tempfile.NamedTemporaryFile("wb", suffix=".txt", delete=False) as fh:
+            self.addCleanup(os.unlink, fh.name)
             fh.write("clean ’ text".encode("utf-8"))
         text, encoding = read_source_text(fh.name)
         self.assertEqual(encoding, "utf-8")
@@ -66,6 +68,7 @@ class ReadSourceTextTest(unittest.TestCase):
         from three_pass_generate import read_source_text
         # 0x92 is a cp1252 right single quote and invalid UTF-8.
         with tempfile.NamedTemporaryFile("wb", suffix=".txt", delete=False) as fh:
+            self.addCleanup(os.unlink, fh.name)
             fh.write(b"author\x92s imagination")
         text, encoding = read_source_text(fh.name)
         self.assertEqual(encoding, "cp1252")
@@ -78,6 +81,7 @@ class ReadSourceTextTest(unittest.TestCase):
         # setcx18's shape: valid UTF-8 containing real U+FFFD. Must NOT be
         # silently reinterpreted as cp1252.
         with tempfile.NamedTemporaryFile("wb", suffix=".txt", delete=False) as fh:
+            self.addCleanup(os.unlink, fh.name)
             fh.write("don�t stop".encode("utf-8"))
         text, encoding = read_source_text(fh.name)
         self.assertEqual(encoding, "utf-8")

@@ -354,25 +354,8 @@ _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES = (
     "EPUB archive entry has an unsupported compression method: ",
 )
 
-# routers.script.extract_epub_text and the helpers it reaches:
-# app.epub_package.get_epub_package (package structure), and its own bounded
-# refusals. The four per-resource parser messages are deliberately absent: the
-# extractor wraps them in a "Malformed EPUB resource ..." ValueError, and that
-# wrapper is accepted only when its ``__cause__`` is one of them (below).
-_EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
-    "EPUB exceeds source upload limit",
-    "Invalid EPUB package member",
-    "Unsafe EPUB package member",
-    # An unsafe spine member or unresolved navigation alternative stops
-    # extraction. An unused unsafe name only blocks publication.
-    "Unsafe EPUB archive member: ",
-    "Invalid EPUB: no rootfile found in container.xml",
-    "Invalid EPUB: duplicate manifest id ",
-    # app.epub_package.get_epub_package's documented refusals (#2375): an XML
-    # encoding declaration Expat cannot process is reported as a malformed
-    # package, from the container and from the OPF.
-    "Invalid EPUB: container.xml declares an unknown encoding",
-    "Invalid EPUB: package document declares an unknown encoding",
+# parse_epub_xml and the shared markup decoder can both raise these refusals.
+_MARKUP_VALUE_ERROR_PREFIXES = (
     # Both an unreadable declaration with invalid UTF-8 and a legacy
     # declaration contradicted by strict UTF-8 start with this prefix.
     "EPUB resource declares ",
@@ -384,9 +367,7 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     # (container/OPF) as well as inside the per-resource wrapper below.
     "EPUB resource is UTF-32 encoded",
     "EPUB resource is not well-formed: it starts with U+0000",
-    "EPUB resource is not well-formed: it contains U+0000",
-    # A BOM-less UTF-16 member whose real text contains another C0 control is
-    # named for that control (review 7 NIT-D).
+    # Covers embedded U+0000 and other C0 controls named by code point.
     "EPUB resource is not well-formed: it contains U+",
     "EPUB resource is malformed UTF-16",
     "EPUB resource looks mostly UTF-8 but declares ",
@@ -395,11 +376,13 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     # of being narrated as U+FFFD (#2449).
     "EPUB resource is not well-formed: it contains an unpaired UTF-16 surrogate",
     "EPUB resource is not valid ",
-    # app.epub_package.EpubResourceResolver and extract_epub_text spine
-    # admission refusals (#2324, #2325): missing spine manifest items or
-    # archive members, and ambiguous case-insensitive resource matches.
+)
+
+_EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + _MARKUP_VALUE_ERROR_PREFIXES + (
+    "EPUB exceeds source upload limit",
+    "Invalid EPUB: duplicate manifest id ",
+    # Missing spine manifest items or archive members (#2324, #2325).
     "Missing EPUB spine resource at spine index ",
-    "Ambiguous EPUB resource",
     # EpubNamespaceGuard stops a container or OPF with huge namespace names (#4192).
     "EPUB resource has XML namespace names beyond the safe size",
 )
@@ -431,13 +414,32 @@ _EXTRACT_RESOURCE_VALUE_ERROR_PREFIXES = (
     "EPUB resource is not valid ",
 )
 
-# Exact ValueError refusals passed by app.epub_package.get_epub_package to
-# _read_bounded_zip_member. Kept exact so an unrelated error that merely shares
-# the prefix still crashes the harness.
-_EXTRACT_VALUE_ERROR_EXACT = (
-    "EPUB package XML exceeds the review limit",
-    "EPUB package XML exceeds the review limit or changed",
-)
+# Only the throwing function can issue its own package refusals. In particular,
+# a parser error that looks like a ZIP entry refusal must still reach Atheris.
+_COMPRESSION_ERROR = "Invalid EPUB package member: unsupported or unavailable compression method"
+_XML_ENCODING_ERRORS = frozenset({
+    "XML declaration is not at the start of the document",
+    "XML declaration does not end within the read limit",
+    "multi-byte encodings are not supported",
+})
+_UNUSABLE_XML_ENCODING_PREFIX = "XML declaration names an unusable encoding: "
+_PACKAGE_REFUSALS = {
+    "get_epub_package": {
+        "Invalid EPUB: no rootfile found in container.xml",
+        "Invalid EPUB: container.xml declares an unknown encoding",
+        "Invalid EPUB: package document declares an unknown encoding",
+        "Invalid EPUB: container.xml: XML declaration is not at the start of the document",
+        "Invalid EPUB: package document: XML declaration is not at the start of the document",
+    },
+    "read_member": {"Invalid EPUB package member", "Unsafe EPUB package member"},
+    "_validate_zip_member_entry": {_COMPRESSION_ERROR},
+    "_read_bounded_zip_member": {
+        _COMPRESSION_ERROR,
+        "Invalid EPUB package member: invalid size",
+        "EPUB package XML exceeds the review limit",
+        "EPUB package XML exceeds the review limit or changed",
+    },
+}
 
 # alexandria_alignment.load_epub: archive admission, manifest ID validation,
 # then spine and markup refusals. This reader has its own call path.
@@ -447,6 +449,8 @@ _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     "Invalid EPUB: duplicate manifest id ",
     "Invalid EPUB: package document is missing ",
     "Invalid EPUB: META-INF/container.xml has no root element",
+    # The checks of the container and the package before EbookLib reads them (#4430).
+    "EPUB resource has XML namespace names beyond the safe size",
     "EPUB resource declares ",
     # alexandria_alignment.get_epub_markup_refusal (#2448, review 6 NIT-2).
     "EPUB resource is UTF-32 encoded",
@@ -482,29 +486,68 @@ _RESOURCE_SITES = {
 }
 _EXTRACT_SITES = {
     _EPUB_TEXT_IMPORT: {"extract_epub_text"},
-    _PACKAGE: {"get_epub_package", "read_member", "_read_bounded_zip_member",
-               "_validate_zip_member_entry", "parse_epub_xml", "resolve",
-               "get_epub_navigation_omissions", "validate_retained_member_name"},
     _TEXT_DECODE: _TEXT_DECODE_SITES | {"_refuse"},
     _MARKUP_CLEANUP: _MARKUP_CLEANUP_SITES,
     _ALIGNMENT: {"validate_epub_archive", "validate_epub_manifest_ids"},
 }
-_BOUNDED_MEMBER_SITES = {_PACKAGE: {"_read_bounded_zip_member"}}
 _LOAD_SITES = {
-    _TEXT_DECODE: _TEXT_DECODE_SITES,
+    _TEXT_DECODE: _TEXT_DECODE_SITES | {
+        "_refuse", "check_epub_element_namespaces", "check_epub_metadata_names"},
     _MARKUP_CLEANUP: _MARKUP_CLEANUP_SITES,
     _ALIGNMENT: {"validate_epub_archive", "validate_epub_manifest_ids",
                  "_load_container", "_require_package_element", "_load_epub"},
 }
 
 
-def _is_epub_refusal_site(exc, sites):
+def _get_epub_refusal_site(exc):
     """Match the throwing function, never a caller that happens to wrap it."""
     frames = _traceback_frames(exc)
     if not frames:
-        return False
+        return None, None
     code = frames[-1].tb_frame.f_code
-    return code.co_name in sites.get(_resolved_path(code.co_filename), ())
+    return _resolved_path(code.co_filename), code.co_name
+
+
+def _is_epub_refusal_site(exc, sites):
+    path, function = _get_epub_refusal_site(exc)
+    return function in sites.get(path, ())
+
+
+def _is_expected_package_refusal(function, exc):
+    # Import only after Atheris has instrumented the target modules.
+    import epub_package
+
+    message = str(exc)
+    if message in _PACKAGE_REFUSALS.get(function, ()):
+        return True
+    if function == "_validate_zip_member_entry":
+        # Container and OPF errors omit the name. Navigation errors include it.
+        subject, _, reason = message.rpartition(": ")
+        if reason not in {"encrypted", "symlink", "directory", "not a regular file"}:
+            return False
+        prefix = "Unsafe EPUB archive member: "
+        return subject == "Unsafe EPUB package member" or (subject.startswith(prefix) and subject != prefix)
+    if function == "_read_bounded_zip_member":
+        # The default navigation reader names the byte limit.
+        limit = f"Invalid EPUB package member: exceeds {epub_package.MAX_EPUB_XML_MEMBER_BYTES}-byte limit"
+        return message in (limit, limit + " or changed")
+    if function in {"get_epub_navigation_omissions", "validate_retained_member_name"}:
+        return (isinstance(exc, epub_package.UnsafeEpubMember)
+                and message == f"Unsafe EPUB archive member: {exc.member}")
+    if function == "resolve":
+        return (isinstance(exc, epub_package.EpubAmbiguousResourceError)
+                and message.startswith("Ambiguous EPUB resource"))
+    if function == "parse_epub_xml":
+        # The second parse after the Sigil repair bypasses get_epub_package's wrapper.
+        if isinstance(exc, epub_package.EpubXmlEncodingError):
+            return (
+                message in _XML_ENCODING_ERRORS
+                or (message.startswith(_UNUSABLE_XML_ENCODING_PREFIX)
+                    and message != _UNUSABLE_XML_ENCODING_PREFIX)
+            )
+        return (isinstance(exc, epub_package.EpubMarkupRefusal)
+                and message.startswith(_MARKUP_VALUE_ERROR_PREFIXES))
+    return False
 
 
 def is_expected_epub_extract_value_error(exc: BaseException) -> bool:
@@ -522,29 +565,37 @@ def is_expected_epub_extract_value_error(exc: BaseException) -> bool:
     """
     if not isinstance(exc, ValueError):
         return False
+    path, function = _get_epub_refusal_site(exc)
+    if path == _PACKAGE:
+        return _is_expected_package_refusal(function, exc)
     message = str(exc)
     if message.startswith(_MALFORMED_RESOURCE_VALUE_ERROR_PREFIX):
         cause = exc.__cause__
         return (
-            _is_epub_refusal_site(exc, {_EPUB_TEXT_IMPORT: {"extract_epub_text"}})
+            path == _EPUB_TEXT_IMPORT and function == "extract_epub_text"
             and isinstance(cause, ValueError)
             and str(cause).startswith(_EXTRACT_RESOURCE_VALUE_ERROR_PREFIXES)
             and _is_epub_refusal_site(cause, _RESOURCE_SITES)
         )
-    return (
-        (message.startswith(_EXTRACT_VALUE_ERROR_PREFIXES)
-         and _is_epub_refusal_site(exc, _EXTRACT_SITES))
-        or (message in _EXTRACT_VALUE_ERROR_EXACT
-            and _is_epub_refusal_site(exc, _BOUNDED_MEMBER_SITES))
-        or is_expected_zip_value_error(exc)
-    )
+    return ((message.startswith(_EXTRACT_VALUE_ERROR_PREFIXES)
+             and function in _EXTRACT_SITES.get(path, ()))
+            or is_expected_zip_value_error(exc))
 
 
 def is_expected_load_epub_value_error(exc: BaseException) -> bool:
     """Return whether a ValueError is a documented load_epub refusal."""
     if not isinstance(exc, ValueError):
         return False
-    return ((str(exc).startswith(_LOAD_EPUB_VALUE_ERROR_PREFIXES)
+    message = str(exc)
+    if message in ('EPUB package XML exceeds the size limit',
+                   'EPUB package XML exceeds the size limit or changed'):
+        return _is_epub_refusal_site(exc, {_PACKAGE: {'_read_bounded_zip_member'}})
+    if message in ('Unsafe EPUB archive member: directory',
+                   'Unsafe EPUB archive member: not a regular file'):
+        return _is_epub_refusal_site(exc, {_PACKAGE: {'_validate_zip_member_entry'}})
+    if message.startswith('EPUB package has too many attributes or namespace names: '):
+        return _is_epub_refusal_site(exc, {_ALIGNMENT: {'_check_opf_attribute_budget'}})
+    return ((message.startswith(_LOAD_EPUB_VALUE_ERROR_PREFIXES)
              and _is_epub_refusal_site(exc, _LOAD_SITES))
             or is_expected_zip_value_error(exc))
 

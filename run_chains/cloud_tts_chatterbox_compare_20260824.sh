@@ -76,7 +76,7 @@ result = {
     "rtf": (finished - loaded) / duration,
     "gpu": subprocess.check_output(
         ["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
     ).strip(),
     "python": platform.python_version(),
     "torch": torch.__version__,

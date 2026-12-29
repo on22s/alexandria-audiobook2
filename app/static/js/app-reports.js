@@ -119,7 +119,10 @@
             contentEl.innerHTML = `<p class="text-muted">${escapeHtml(t('reports.view.loading', 'Loading…'))}</p>`;
             try {
                 const res = await fetch(`/api/reports/${encodeURIComponent(filename)}`);
-                if (!res.ok) { throw new Error(`HTTP ${res.status}`); }
+                if (!res.ok) {
+                    const api = /** @type {typeof API & {_handleError(res: Response): Promise<void>}} */ (API);
+                    await api._handleError(res);
+                }
                 const markdown = await res.text();
                 if (viewRequest !== reportViewRequest || currentReportFilename !== filename) { return; }
                 const html = marked.parse(markdown);

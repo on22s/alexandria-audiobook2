@@ -32,7 +32,7 @@ def get_local_gpu_info():
             result = subprocess.run(
                 ["nvidia-smi", "--query-gpu=name,memory.total,memory.used",
                  "--format=csv,noheader,nounits"],
-                capture_output=True, text=True, timeout=5)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
             lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
             if result.returncode != 0 or len(lines) != 1:
                 return None

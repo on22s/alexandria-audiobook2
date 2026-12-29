@@ -195,6 +195,17 @@ def get_example(cards, scope=None):
             {"Al": "Alice"}, {"Alice": dict(RYAN), "Al": dict(RYAN), "Carol": dict(SERENA), "Bob": dict(SERENA), **cards}, scope)
 
 
+def get_change(state):
+    """The fields of a card that speaks as `state` from the second line on."""
+    return {"versions": {"old": state}, "version_timeline": [{"from_index": 1, "from_uid": "@1", "version_id": "old"}]}
+
+
+def get_looping_example(cards, mapping=None):
+    """Nobody chose a voice for Alice or Al. Ally, who joins them, speaks on the first line only."""
+    lines = [(name, f"The train number {i} came.", "", "keep") for i, name in enumerate(("Ally", "Alice", "Al", "Ally"))]
+    return lines, mapping or {"Al": "Alice", "Ally": "Alice"}, {"Alice": dict(UNSET), "Al": dict(UNSET), "Carol": dict(SERENA), **cards}, None
+
+
 @st.composite
 def get_timed_book(draw):
     """Alice's voice changes on two or three lines. Some lines were deleted in the Editor, and the review edits others."""
@@ -393,6 +404,13 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
         "Al": {**RYAN, "versions": {"old": {"alias_of": "Alice"}},
                "version_timeline": [{"from_index": 1, "from_uid": "@1", "version_id": "old"}]},
     }, None))
+    # #4438: Ally's voice works on the first line. Then a change of the card that she is linked to leads back to her.
+    @example(get_looping_example({"Ally": {**RYAN, "alias_of": "Dora"}, "Dora": {**RYAN, **get_change({"alias_of": "Ally"})}}))
+    @example(get_looping_example({"Ally": {**SERENA, "alias_of": "Bob"}, "Bob": {"alias": "Dora"},
+                                  "Dora": {**CLONE, **get_change({"alias_of": "Bob"})}}))
+    @example(get_looping_example({"Ally": {**RYAN, **get_change({"alias_of": "Dora"})}, "Dora": {"alias_of": "Ally"}}))
+    @example(get_looping_example({"Ally": {**RYAN, "alias_of": "Dora"}, "Dora": {**RYAN, **get_change({"alias_of": "Ally"})}},
+                                 {"Ally": "Al", "Al": "Alice"}))
     @given(get_book())
     def test_a_join_keeps_chosen_voices_and_the_audio_of_every_line_that_sounds_the_same(self, book):
         lines, mapping, cards, scope = copy.deepcopy(book)

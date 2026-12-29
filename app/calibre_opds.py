@@ -25,11 +25,13 @@ import socket
 import tempfile
 import time
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import requests
+
+from xml_namespace_limits import check_xml_names
 
 EPUB_MIME = "application/epub+zip"
 _ACQ_RELS = {"http://opds-spec.org/acquisition", "acquisition"}
@@ -690,11 +692,13 @@ class _FeedTreeBuilder(ET.TreeBuilder):
 def parse_feed(data, feed_url):
     if not isinstance(data, (bytes, bytearray)):
         raise OpdsError("feed payload must be bytes")
-    if b"<!DOCTYPE" in bytes(data).upper():
+    raw = bytes(data)
+    if b"<!DOCTYPE" in raw.upper():
         raise OpdsError("DOCTYPE is not allowed in OPDS feeds (entity-expansion defence)")
     try:
-        # feed cap + DOCTYPE rejected.
-        root = ET.fromstring(bytes(data), parser=ET.XMLParser(target=_FeedTreeBuilder()))  # nosec B314
+        check_xml_names(raw)
+        # The feed reader caps bytes. Both passes reject DTDs.
+        root = ET.fromstring(raw, parser=ET.XMLParser(target=_FeedTreeBuilder()))  # nosec B314
     except (ET.ParseError, ValueError) as exc:
         raise OpdsError(f"invalid OPDS XML: {exc}") from exc
     if _local(root.tag) != "feed":
@@ -774,7 +778,7 @@ def _parse_entry(elem, feed_url):
         # An EPUB is accepted even if other (non-EPUB) links were refused,
         # unless a DRM marker was present -- DRM wins and refuses the entry.
         if rejected and "protected" in rejected:
-            acquisition, rejected = None, rejected
+            acquisition = None
         else:
             rejected = rejected if not acquisition else ""
     return OpdsEntry(
@@ -840,7 +844,6 @@ def collect_pages(start_url, *, root_url=None, policy=None, auth=None,
     seen_ids = set()
     url = start_url
     feed_url = ""
-    title = ""
     for _ in range(limit.max_pages):
         _check_cancel(should_cancel)
         rem = _deadline_remaining(deadline)
@@ -854,7 +857,7 @@ def collect_pages(start_url, *, root_url=None, policy=None, auth=None,
                           transport=transport, limit=limit,
                           should_cancel=should_cancel, deadline=deadline)
         if not feed_url:
-            feed_url, title = feed.feed_url, feed.title
+            feed_url = feed.feed_url
         for entry in feed.entries:
             if entry.stable_id not in seen_ids:
                 seen_ids.add(entry.stable_id)

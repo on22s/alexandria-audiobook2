@@ -48,7 +48,9 @@ class IsNameTests(unittest.TestCase):
 
 class ParseTests(unittest.TestCase):
     def _write(self, ann=ANN, txt=TXT):
-        d = tempfile.mkdtemp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        d = directory.name
         for name, body in (("t.ann", ann), ("t.txt", txt)):
             with open(os.path.join(d, name), "w", encoding="utf-8") as fh:
                 fh.write(body)
@@ -82,7 +84,9 @@ class ParseTests(unittest.TestCase):
 
 class BuildTests(unittest.TestCase):
     def _build(self, ann=ANN, txt=TXT, window=10):
-        d = tempfile.mkdtemp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        d = directory.name
         for name, body in (("t.ann", ann), ("t.txt", txt)):
             with open(os.path.join(d, name), "w", encoding="utf-8") as fh:
                 fh.write(body)

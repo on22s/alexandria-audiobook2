@@ -712,6 +712,7 @@ __all__ = (
     "defaultdict",
     "find_adjacent_duplicate_blocks",
     "get_admitted_segment_cut",
+    "get_aligned_preceding_entries",
     "get_alignment_counts",
     "get_attribution_identity_digest",
     "get_attribution_shift_feedback_report",
@@ -735,6 +736,7 @@ __all__ = (
     "get_marks_reading",
     "get_name_attestation_verdict",
     "get_output_length_findings",
+    "get_preceding_entries",
     "get_range_reach",
     "get_risky_destination_cut",
     "get_scene_break_text",
@@ -1142,12 +1144,41 @@ class _AttributionTags(dict):
         self.unresolved_titles = unresolved_titles or {}
 
 
+def get_preceding_entries(entries, indices):
+    """The row just before each indexed row of `entries`, or None for the first."""
+    preceding = []
+    for index in indices:
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise TypeError(f"a row index must be an int, not {type(index).__name__}")
+        if not 0 <= index < len(entries):
+            raise IndexError(f"row index {index} is out of range for {len(entries)} rows")
+        preceding.append(entries[index - 1] if index else None)
+    return preceding
+
+
+def get_aligned_preceding_entries(entries, preceding_entries=None):
+    """`preceding_entries` as a list with one row for each of `entries`.
+
+    A list, because Pass 2 slices the rows for each half and rereads them for
+    each vote. Without rows, `entries` must be consecutive script rows.
+    """
+    if preceding_entries is None:
+        return get_preceding_entries(entries, range(len(entries)))
+    preceding = list(preceding_entries)
+    if len(preceding) != len(entries):
+        raise ValueError(f"{len(preceding)} preceding rows for {len(entries)} entries")
+    return preceding
+
+
 def get_attribution_tag_proofs(entries, source_text, established_names=(),
-                               speaker_aliases=None):
+                               speaker_aliases=None, preceding_entries=None):
     """Map batch indexes to uniquely resolved tags on the quotations they follow.
 
     A unique final fragment can carry a direct tag if the preceding spoken
-    row supplies the rest of the quote.
+    row supplies the rest of the quote. `preceding_entries` holds, for each
+    entry, the row before it in the script. A batch can start inside a quote
+    or skip rows, so its own previous entry is not always that row (#3225).
+    Without it, `entries` must be consecutive script rows.
     Repeated text stays uncheckable.
     Source matching is one shared traversal per batch, outside the retry loop.
 
@@ -1158,6 +1189,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
     reporting-tag/name offsets. Callers that need them pass both maps to
     get_attribution_tag_evidence_projection.
     """
+    preceding_entries = get_aligned_preceding_entries(entries, preceding_entries)
     if not source_text:
         return {}, {}
     from dialogue_spans import get_source_match_positions
@@ -1429,7 +1461,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
 
     evidence = _AttributionTags()
     continuation_evidence = {}
-    for index, entry in enumerate(entries):
+    for index, (entry, previous) in enumerate(zip(entries, preceding_entries, strict=True)):
         if entry.get("type") != "SPOKEN":
             continue
         text = entry.get("text", "").strip()
@@ -1448,9 +1480,10 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
             # Whole-book validation sees both sides of a split. A suffix
             # alone does not prove the split, even if its words are unique.
             if (start < content_start or not source_text[start - 1].isspace()
-                    or not index or entries[index - 1].get("type") != "SPOKEN"
+                    or not isinstance(previous, dict) or previous.get("type") != "SPOKEN"
+                    or not isinstance(previous.get("text"), str)
                     or remove_silent_word_characters(source_text[content_start:start].rstrip())
-                    != remove_silent_word_characters(entries[index - 1].get("text", "").strip())):
+                    != remove_silent_word_characters(previous["text"].strip())):
                 continue
         after = source_text[close:close + 160]
         if not after or (source_text[opener], after[0]) not in _TAG_QUOTE_PAIRS:
@@ -1616,10 +1649,10 @@ def get_attribution_tag_evidence_projection(proofs, continuation_evidence=None):
 
 
 def get_attribution_tag_evidence(entries, source_text, established_names=(),
-                                 speaker_aliases=None):
+                                 speaker_aliases=None, preceding_entries=None):
     """Legacy name evidence, projected from the shared source proof."""
     proofs, continuations = get_attribution_tag_proofs(
-        entries, source_text, established_names, speaker_aliases)
+        entries, source_text, established_names, speaker_aliases, preceding_entries)
     return get_attribution_tag_evidence_projection(proofs, continuations)
 
 
@@ -1761,12 +1794,14 @@ def _has_conflicting_tag_title(subject, speaker, established_names):
 
 def validate_attribution(frozen_entries, response_entries, source_text=None,
                          known_names=None, tag_evidence=None, speaker_aliases=None,
-                         established_names=None):
+                         established_names=None, preceding_entries=None):
     """Pass 2 gate. Verifies the index+head alignment, then requires every SPOKEN
     span to have a non-empty speaker other than NARRATOR, and every NARRATOR span
     to stay NARRATOR. `known_names` (a supplied cast, upper-case) skips only the
     speaker_not_in_source check: a cast list may name a character the text never
-    capitalises ("THE STRANGER") or names once ("SILAS DURGAN")."""
+    capitalises ("THE STRANGER") or names once ("SILAS DURGAN").
+    `preceding_entries` is only read when `tag_evidence` is not supplied; see
+    get_attribution_tag_proofs."""
     known_names = known_names or frozenset()
     ok, reason, ordered = index_head_check(frozen_entries, response_entries)
     if not ok:
@@ -1776,7 +1811,7 @@ def validate_attribution(frozen_entries, response_entries, source_text=None,
     established_names = set(established_names or ()) | set(known_names)
     if tag_evidence is None:
         tag_evidence = get_attribution_tag_evidence(
-            frozen_entries, source_text, established_names, speaker_aliases)
+            frozen_entries, source_text, established_names, speaker_aliases, preceding_entries)
     aliases = speaker_aliases or {}
     alias_index = None
     established_pool = None

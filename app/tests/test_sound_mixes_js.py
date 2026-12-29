@@ -1,7 +1,12 @@
 """Mixed-audio UI binds exact candidate identities and explicit user decisions."""
+import json
 from pathlib import Path
 import subprocess
 import unittest
+
+from hypothesis import example, given, strategies as st
+
+from tests import hypothesis_profile
 from tests.test_ui_help_js import DOM_FIXTURE
 VALIDATION_SOURCE = Path(__file__).resolve().parents[1]/'static/js/app-publication-validation.js'
 VALIDATION_LOADER = "vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),context);vm.runInContext(fs.readFileSync(process.argv[3],'utf8'),context);\n"
@@ -17,17 +22,18 @@ Element.prototype.pause=function(){};Element.prototype.load=function(){};Element
 for(const id of ['sound-mixes-content','sound-mixes-status','sound-mixes-refresh'])body.appendChild(new Element('div',{id}));
 const profiles=()=>Object.fromEntries(['mp3','wav','m4b'].map(name=>[name,{available:true,revision:'d'.repeat(64),summary:name+' approved profile'}]));
 const requests=[];context.fetch=(url,options={})=>new Promise((resolve,reject)=>{
- const request={url,options,reject,cancelled:false};
+ const request={url,options,reject,respond:resolve,cancelled:false};
  request.resolve=(value,status=200,wire={})=>{
   const bytes=wire.bytes||new TextEncoder().encode(JSON.stringify(value));
   const chunks=wire.chunks||[bytes];let index=0;
-  resolve({status,json:async()=>value,headers:{get:()=>wire.length===undefined?String(bytes.length):wire.length},
+  resolve({status,ok:status>=200&&status<300,json:async()=>value,
+   headers:{get:name=>name==='Content-Length'?(wire.length===undefined?String(bytes.length):wire.length):null},
    body:{cancel:async()=>{request.cancelled=true;},getReader:()=>({
     read:async()=>index<chunks.length?{done:false,value:chunks[index++]}:{done:true},
     cancel:async()=>{request.cancelled=true;},releaseLock:()=>{}})}});
  };requests.push(request);
 });
-context.API={_handleError:async()=>{}};
+const failure=require(process.argv[4])(context,fs.readFileSync(process.argv[5],'utf8'));
 const row=()=>({stage:'render-fixture',bytes:96000,recovery_revision:'a'.repeat(64),status:'metadata_ready',approval_status:'absent',media_verified:false,candidate_revision:'b'.repeat(64),context_revision:'c'.repeat(64),book_id:'<img onerror=bad()>',frames:4800,frame_rate:24000});
 const sourcePage=(text,offset=0,total=Array.from(text).length)=>({schema:1,status:'differences',snapshot:'f'.repeat(64),candidate_revision:'b'.repeat(64),approval_revision:'e'.repeat(64),page:text,offset,total,page_size:8192,next_offset:offset+Array.from(text).length<total?offset+Array.from(text).length:null});
 const tick=()=>new Promise(resolve=>setImmediate(resolve));load();
@@ -35,10 +41,45 @@ const api=vm.runInContext('SoundMixes',context),box=document.getElementById('sou
 const click=label=>{const node=box.querySelectorAll('button').find(n=>n.textContent===label);assert(node,label);return node.onclick();};
 async function ready(rows=[row()]){const p=api.refresh();requests.at(-1).resolve({context_revision:'c'.repeat(64)});await tick();requests.at(-1).resolve({delivery_profiles:profiles(),candidates:rows});await p;}
 '''
+
+SOURCE_FAILURES = r'''
+const approved={...row(),approval_status:'recorded',approval_revision:'e'.repeat(64),delivery:{format:'mp3'}};
+const status=document.getElementById('sound-mixes-status');
+async function deliver(value, code=409) {
+    vm.runInContext("uiLocale='en'", context);
+    await ready([approved]);
+    const pending=click('Deliver saved MP3 approval');
+    if (value?.message_key) { failure.useSpanish(); }
+    const response=new Response(typeof value==='string' ? value : JSON.stringify(value), {status:code});
+    requests.at(-1).respond(response);
+    await tick(); requests.at(-1).resolve({context_revision:'c'.repeat(64)});
+    await tick(); requests.at(-1).resolve({delivery_profiles:profiles(),candidates:[approved]});
+    await pending;
+    assert(response.bodyUsed);
+}
+async function openReview() {
+    await deliver({detail:sourcePage('a'.repeat(8192),0,8193)});
+    assert.equal(box.querySelectorAll('pre').length,1);
+}
+function checkError(code, payload) {
+    const error=failure.errors.at(-1);
+    assert.equal(error.name, 'Error');
+    assert.strictEqual(error.status, code);
+    if (payload) {
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(error.detail)), payload.detail);
+        assert.strictEqual(error.messageKey, payload.message_key);
+        assert.strictEqual(error.messageValues.task, payload.message_values.task);
+        assert.strictEqual(error.data.run, payload.data.run);
+    }
+}
+'''
+
+
 class SoundMixesJsTests(unittest.TestCase):
     def run_js(self, body):
         script=DOM_FIXTURE+VALIDATION_LOADER+SETUP+'\nlet done=false;process.on("beforeExit",()=>assert(done));(async()=>{'+body+'\ndone=true;})().catch(e=>{console.error(e);process.exitCode=1;});'
-        result=subprocess.run(['node','-e',script,str(SOURCE),str(VALIDATION_SOURCE),str(SOURCE.parent/'app-sound-mix-cover.js')],capture_output=True,text=True,timeout=15)
+        result=subprocess.run(['node','-e',script,str(SOURCE),str(VALIDATION_SOURCE),str(SOURCE.parent/'app-sound-mix-cover.js'),
+                               str(Path(__file__).with_name('fetch_errors.cjs')),str(SOURCE.parent/'app-core.js')],capture_output=True,text=True,timeout=15)
         self.assertEqual(0,result.returncode,result.stderr)
 
     def test_invalidation_drops_pending_inventory_and_approval_without_restoring_controls(self):
@@ -185,6 +226,93 @@ const link=box.querySelectorAll('a').find(n=>n.textContent.includes('Download WA
 assert.strictEqual(link.href,'/api/sound_design/delivery/wav/download?sha256='+'f'.repeat(64));
 assert.strictEqual(link.download,'mixed_audiobook.wav');
 """)
+
+    def test_delivery_409_distinguishes_app_errors_from_source_review(self):
+        self.run_js(SOURCE_FAILURES + r'''
+await deliver(failure.payload);
+assert(status.textContent.includes(failure.translated), status.textContent);
+assert.equal(box.querySelectorAll('pre').length, 0);
+checkError(409, failure.payload);
+const keyed={...failure.payload,detail:sourcePage('Review')};
+await deliver(keyed);
+assert(status.textContent.includes(failure.translated), status.textContent);
+assert.equal(box.querySelectorAll('pre').length, 0);
+checkError(409, keyed);
+''')
+
+    def test_only_a_valid_409_page_can_request_delivery_consent(self):
+        self.run_js(SOURCE_FAILURES + r'''
+await deliver({detail:'Busy'});
+assert(status.textContent.includes('Busy'), status.textContent);
+checkError(409);
+await deliver({detail:sourcePage('Review')}, 422);
+checkError(422);
+assert.equal(box.querySelectorAll('pre').length, 0);
+await deliver({detail:{...sourcePage('Review'),approval_revision:'0'.repeat(64)}});
+assert(status.textContent.includes('could not be verified'), status.textContent);
+assert.equal(box.querySelectorAll('pre').length, 0);
+''')
+
+    def test_non_json_delivery_conflict_uses_status(self):
+        self.run_js(SOURCE_FAILURES + r'''
+await deliver('<html>Conflict</html>');
+assert(status.textContent.includes('HTTP 409'), status.textContent);
+assert.equal(box.querySelectorAll('pre').length, 0);
+checkError(409);
+''')
+
+    @hypothesis_profile.ACTIVE_SETTINGS
+    @given(st.integers(min_value=400, max_value=599), st.text(max_size=80))
+    @example(502, 'Bad gateway')
+    def test_non_json_source_page_refusal_discards_consent_and_keeps_status(self, code, text):
+        html = json.dumps(f'<html>{text}</html>')
+        self.run_js(SOURCE_FAILURES + f'const code={code}, html={html};' + r'''
+await openReview();
+const consent=box.querySelectorAll('input').at(-1);
+consent.checked=true;
+const next=click('Next source page');
+requests.at(-1).respond(new Response(html, {status:code}));
+await next;
+assert(status.textContent.includes('HTTP '+code), status.textContent);
+assert.strictEqual(consent.checked, false);
+assert.equal(box.querySelectorAll('pre').length, 0);
+checkError(code);
+''')
+
+    def test_source_page_localizes_app_error_and_rejects_partial_success(self):
+        self.run_js(SOURCE_FAILURES + r'''
+await openReview();
+let next=click('Next source page');
+failure.useSpanish();
+requests.at(-1).respond(new Response(JSON.stringify(failure.payload), {status:403}));
+await next;
+assert(status.textContent.includes(failure.translated), status.textContent);
+checkError(403, failure.payload);
+await openReview();
+next=click('Next source page');
+requests.at(-1).resolve(sourcePage('b',8192,8193), 206);
+await next;
+assert.equal(box.querySelectorAll('pre').length, 0);
+assert(status.textContent.includes('stale'),status.textContent);
+''')
+
+    def test_source_page_errors_keep_status_text_and_cancel_oversize_bodies(self):
+        self.run_js(SOURCE_FAILURES + r'''
+await openReview();
+let next=click('Next source page');
+requests.at(-1).respond(new Response('<html>Bad gateway</html>', {status:502,statusText:'Bad Gateway'}));
+await next;
+assert(status.textContent.includes('Bad Gateway'),status.textContent);
+checkError(502);
+await openReview();
+next=click('Next source page');
+const request=requests.at(-1);
+request.resolve(failure.payload, 409, {length:null,bytes:new Uint8Array(65537)});
+await next;
+assert(request.cancelled);
+assert.equal(box.querySelectorAll('pre').length, 0);
+checkError(409);
+''')
 
     def test_source_review_requires_new_explicit_confirmation_and_exact_snapshot(self):
         self.run_js(r"""

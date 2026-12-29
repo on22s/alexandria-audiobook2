@@ -25,6 +25,7 @@ from roxy_quote_vocabulary import (
     _SELF_PAIRED,
     _SIGN_BEHIND_CLOSER,
     _SILENT_RANGE_SIGNS,
+    _SINGLE_QUOTE_OPEN_CLOSE,
     _SYSTEM_WORDS,
 )
 from roxy_quote_marks import _contains_paired_quote
@@ -170,7 +171,7 @@ def _get_copy_speeches(text, continuations):
 
 def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
                             label_hints=(), straight_roles=True, content_marks=(), soft_marks=True, speeches=(),
-                            open_ranges=(), adopted=(), is_copy=False):
+                            open_ranges=(), adopted=(), is_copy=False, before_asked_her=False):
     """-> the analysis keys that carry Auto quote roles for `text` (#2735).
 
     The strict pairing is the one every build before #2735 used. The
@@ -223,7 +224,8 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
                                       abstention_sink=abstention_sink, default_sink=defaults,
                                       label_hints=label_hints, continuations=continuations,
                                       soft_hint_sink=soft_hints, keeps_defaults=is_copy, is_copy=is_copy,
-                                      earlier_reading=not soft_marks, **single_options)
+                                      earlier_reading=not soft_marks, before_asked_her=before_asked_her,
+                                      **single_options)
         if spans is None:
             return {"auto_quote_unverified": True}
         if not spans or soft_hints:
@@ -245,7 +247,7 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
     spans = None if strict is None else _get_auto_quote_spans(
         text, strict, single_spans, auto_quote_roles, before, after, abstention_sink=abstention_sink,
         default_sink=defaults, label_hints=label_hints, continuations=reopened_marks,
-        earlier_reading=not soft_marks, **single_options)
+        earlier_reading=not soft_marks, before_asked_her=before_asked_her, **single_options)
     return {"auto_quote_unverified": True, **({"auto_quote_spans": spans} if spans else {}),
             **({"auto_quote_continuations": tuple(reopened_marks)} if spans and reopened_marks else {}),
             **({"auto_quote_defaults": tuple(defaults)} if spans and defaults else {})}
@@ -478,9 +480,27 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
 
         if current is None:
             return stopped(start)
-        if current[1] == "NARRATOR" and not current_is_system():
+        if current_is_system():
+            row = current[2]
+            if visible_row == row or _fold_segment_text(current[0]) == _fold_segment_text(source[start]):
+                return consume_rest(start)
+            # A missing opener needs a matching closer around the entire SYSTEM row (#4383).
+            # Read earlier candidates as copied apostrophes without rescanning each prefix.
+            pos = start + 1
+            for end in speech.ends:
+                if not consume(pos, end, "SPOKEN"):
+                    return stopped(failed_at)
+                pos = end + 1
+                if current is not None and current[2] == row and consume(end, pos, "SPOKEN"):
+                    continue
+                if source[end] == _SINGLE_QUOTE_OPEN_CLOSE.get(source[start]) and _is_outer_system_quote(
+                        source, start, end, tokens(entries[row]["text"]), at_row_start=True):
+                    return consume_rest(pos)
+                return stopped(end)
+            return stopped(start)
+        if current[1] == "NARRATOR":
             return consume_rest(start) if speech.may_narrate else stopped(start)
-        pos = start if current_is_system() and current[0] == source[start] else start + 1
+        pos = start + 1
         if speech.is_lost:
             openers = {span[0] for span in speech.inner}
             for match in words.finditer(source, pos, stop):

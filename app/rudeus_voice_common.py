@@ -38,6 +38,7 @@ from speaker_traits import (
 )
 from json_metadata import safe_load_json
 from generate_personas import get_run_targets, get_selected_speakers
+from elinalise_failed_previews import get_run_voices
 from elinalise_persona_parts import PersonaSteps, get_targets_without_input
 from persona_validation import get_selectable_design_texts
 from voice_collisions import get_timed_voices, require_one_voice_per_person
@@ -328,7 +329,7 @@ def require_chosen_design_line(request):
         raise HTTPException(status_code=409, detail="Generate a persona for this character first; a chosen line reuses its description")
 
 
-def _refuse_split_persona_run(request):
+def _refuse_split_persona_run(request, *, is_resume=False):
     """Refuse a persona run over a person with two voices before it takes the GPU (#3413).
 
     The run asks the same question first, so a book that cannot be read here still
@@ -340,15 +341,16 @@ def _refuse_split_persona_run(request):
             snapshot = get_book_snapshot(data_dir)
         script = loads_bounded(snapshot["script_bytes"], max_depth=SCRIPT_MAX_JSON_DEPTH)
         state_targets = get_persona_state_targets(script) if request.advanced or request.state_version else {}
-        selected = get_selected_speakers(script, snapshot["voices"], request, state_targets)
-        voices = get_timed_voices(snapshot["voices"], data_dir)
+        saved = snapshot["voices"] if is_resume else get_run_voices(snapshot["voices"], data_dir, snapshot["book_id"], request)
+        selected = get_selected_speakers(script, saved, request, state_targets)
+        voices = get_timed_voices(saved, data_dir)
     except (AttributeError, LookupError, OSError, RecursionError, TypeError, ValueError):
         return
     require_one_voice_per_person(voices, map(get_entry_speaker, script), selected)
     if request.stage in ("descriptions", "voices"):
         # The run names each character that lacks something. Only the clear case is refused here,
         # because the run can also link two of the selected spellings to one voice.
-        targets = get_run_targets(script, selected, snapshot["voices"], request, state_targets)
+        targets = get_run_targets(script, selected, saved, request, state_targets)
         with translate_voice_storage_errors(book=True):
             missing = get_targets_without_input(_get_persona_steps(data_dir, snapshot), request.stage, targets)
         if targets and len(missing) == len(targets):

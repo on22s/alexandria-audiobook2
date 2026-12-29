@@ -411,8 +411,9 @@ async def create_chunk_word_timing(index: int, request: WordTimingRequest):
                                  else 'Timing ready. ASR spans do not certify pronunciation.')
             return result
         except (ValueError, OSError, KeyError, TypeError) as error:
-            state['logs'].append('Timing failed: ' + get_safe_error(error))
-            raise HTTPException(status_code=409, detail=str(error)) from error
+            reason = get_task_failure_text(error)
+            state['logs'].append('Timing failed: ' + reason)
+            raise HTTPException(status_code=409, detail=reason) from error
     # Both the bounded ffmpeg decode and whisper.cpp --no-gpu provider are CPU
     # work. Keep the per-task lease and cancellation ownership through cleanup.
     return await run_claimed_task_worker('word_timing', run, cpu_only=True)
@@ -430,7 +431,7 @@ def get_word_timing_audio(index: int,
             expected_uid, expected_audio_revision, sha256, check_chunk_identity)
     except (ValueError, OSError) as error:
         raise_book_fault(error)
-        raise HTTPException(status_code=409, detail=str(error)) from error
+        raise HTTPException(status_code=409, detail=get_task_failure_text(error)) from error
     return WordTimingAudioResponse(stream, size, suffix)
 
 
@@ -497,8 +498,9 @@ async def restore_take_snapshot(index: int, request: TakeRestoreRequest, backgro
             state.update(start_time=time.time(), logs=[f'Checking saved take for line {index}...'],
                          status='running', error=None)
             try:
-                with ensure_audio_generation_book_work(project_manager.root_dir):
-                    expire_stale_undos()
+                if _has_live_undo_receipts(project_manager.root_dir):
+                    with ensure_audio_generation_book_work(project_manager.root_dir):
+                        expire_stale_undos()
                 restore_editor_take(project_manager, index, request, expected)
                 state['status'] = 'done'
                 state['logs'].append('Restore complete. Original saved bytes selected; displaced take retained.')
@@ -596,8 +598,9 @@ async def recheck_chunk_speech(index: int, request: SpeechVerificationRequest):
             state['logs'].append('Speech check: '+result['receipt']['status']+'. Listening review is still needed.')
             return result
         except (ValueError,OSError,KeyError,TypeError,RuntimeError) as error:
-            state['logs'].append('Speech check failed: '+get_safe_error(error))
-            raise HTTPException(status_code=409,detail=str(error)) from error
+            reason = get_task_failure_text(error)
+            state['logs'].append('Speech check failed: '+reason)
+            raise HTTPException(status_code=409,detail=reason) from error
     return await run_claimed_task_worker('speech_verification',run,cpu_only=True)
 
 
@@ -913,6 +916,18 @@ def _get_undo_take_rows():
             if receipt['book'] == book and now - receipt['created'] <= _DELETED_CHUNK_UNDO_TTL_SECONDS]
 
 
+def _has_live_undo_receipts(root_dir=None):
+    with _deleted_chunk_receipts_lock:
+        books = [receipt['book'] for receipt in _deleted_chunk_receipts.values() if receipt.get('revision')]
+    if not books:
+        return False
+    if root_dir is not None:
+        if not isinstance(root_dir, (str, os.PathLike)):
+            return False
+        return get_editor_book_identity(root_dir) in books
+    return True
+
+
 def expire_stale_undos():
     """Caller holds the book lock, before an edit. An undo that missed a change never works again.
 
@@ -1119,8 +1134,9 @@ async def drift_check_endpoint(request: DriftCheckRequest, background_tasks: Bac
             flagged = voice_drift.apply_drift_results(
                 project_manager, report["results"], threshold, expected_chunks=chunks)
             scored = sum(1 for r in report["results"] if r["score"] is not None)
+            errors = sum(1 for r in report["results"] if r.get("error"))
             state["logs"].append(
-                f"Checked {scored} chunk(s) at threshold {threshold}: {flagged} flagged.")
+                f"Checked {scored} chunk(s) at threshold {threshold}: {flagged} flagged. {errors} with errors.")
             for r in report["results"]:
                 if r["flagged"]:
                     state["logs"].append(f"  Chunk {r['index']} drifted: {r['score']} vs {get_safe_file_name(r['reference'])}")

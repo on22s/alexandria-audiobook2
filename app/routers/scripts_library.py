@@ -46,7 +46,7 @@ from project_scope_exports import (PUBLICATIONS_FILE,
                                    get_scope_export_inventory, get_waiting_export_fault, read_book_state_bounded,
                                    read_publication_receipts, write_publication_ledger)
 from translated_edition import PROPOSALS_DIR as TRANSLATION_PROPOSALS_DIR
-from review_script import _checkpoint_path, clear_checkpoint
+from review_script import _checkpoint_path
 from link_check import is_link_or_junction
 from completed_review_receipt import get_review_receipt_path
 from generate_script import get_generation_checkpoint_path, get_generation_quality_path
@@ -58,13 +58,11 @@ from script_selection_binding import (BINDING_NAME, MAX_BINDING_BYTES,
     make_script_selection_binding, saved_binding_matches, updated_saved_binding,
     _read_selection_state, saved_script_is_active_source, is_script_selection_pending,
     carry_scope_cut_evidence)
-from editor_poll_snapshot import get_snapshot_digest
 from completed_review_receipt import get_review_entries_fingerprint
 from speaker_repair import apply_speaker_selections, build_speaker_review
 from content_repair import apply_content_selections, build_content_review
 from json_metadata import safe_load_json
-from utils import (atomic_json_write, backup_file_with_timestamp, file_lock,
-                   get_timestamped_backup_path, is_generic_speaker,
+from utils import (file_lock, get_timestamped_backup_path, is_generic_speaker,
                    secure_filename)
 from sound_design_registry import (ACTIVE_CUES, get_saved_sound_design_path,
                                    MAX_REGISTRY_BYTES)
@@ -73,7 +71,9 @@ from project_scope_files import capture_scope_file, MAX_SCOPE_METADATA_BYTES, MA
 from collection_overview import MAX_OVERVIEW_BOOKS
 from voice_storage import raise_book_fault, raise_book_record_fault, translate_voice_storage_errors
 from speech_numbers import STATE_KEY as DATE_ORDER_KEY, DATE_ORDER_CHOICES
-from bracket_roles import BRACKET_ROLES_KEY, MODEL_SYSTEM_KEY, get_book_bracket_roles, is_model_system_allowed
+from bracket_roles import (BRACKET_ROLES_KEY, MODEL_SYSTEM_KEY, SCRIPT_BRACKET_CHOICE_KEY,
+                           get_book_bracket_roles, get_bracket_choice_fields,
+                           get_script_bracket_choice, is_model_system_allowed)
 from sound_design_renditions import (ACTIVE_RENDITIONS, get_saved_sound_renditions_path,
                                      capture_sound_design_companions, MAX_RENDITION_BYTES)
 
@@ -598,8 +598,7 @@ def _save_script_sync(request):
         active_entries = validate_book_json_bytes(script_bytes, list, 422, "Active script")
         try:
             active_state = _read_selection_state(DATA_DIR, required=False)
-            bracket_roles = get_book_bracket_roles(active_state)
-            model_system = is_model_system_allowed(active_state)
+            bracket_roles, model_system = get_script_bracket_choice(active_state)
         except (OSError, ValueError, TypeError, RecursionError) as error:
             raise HTTPException(status_code=409, detail=(
                 'Book state requires inspection; existing files were preserved.')) from error
@@ -636,7 +635,8 @@ def _save_script_sync(request):
         meta = {"book_id": book_id}
         if isinstance(active_state, dict) and active_state.get(DATE_ORDER_KEY) in DATE_ORDER_CHOICES:
             meta[DATE_ORDER_KEY] = active_state[DATE_ORDER_KEY]
-        # The book's bracket choice travels with it (#2808); absent means narration.
+        # The script's own bracket choice travels with it (#2808), not a later
+        # change in Setup (#3403); absent means narration.
         if bracket_roles:
             meta[BRACKET_ROLES_KEY] = bracket_roles
         if model_system:
@@ -915,6 +915,7 @@ def _load_script_sync(request: ScriptLoadRequest):
         state.pop(MODEL_SYSTEM_KEY, None)
         if model_system:
             state[MODEL_SYSTEM_KEY] = True
+        state[SCRIPT_BRACKET_CHOICE_KEY] = get_bracket_choice_fields(bracket_roles, model_system)
         if is_json_depth_exceeded(state):
             _refuse_inspection("Active book state requires inspection; existing files were preserved.")
         replacements = {os.path.relpath(SCRIPT_PATH, DATA_DIR): script_bytes,

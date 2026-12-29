@@ -39,7 +39,9 @@ class MembershipRecheckTest(unittest.TestCase):
     def _fixtures(self, aliases):
         import json
         import tempfile
-        directory = tempfile.mkdtemp()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = temporary.name
         with open(os.path.join(directory, "attribution_gold_bk.json"), "w",
                   encoding="utf-8") as handle:
             json.dump({"entries": [], "aliases": aliases}, handle)
@@ -86,7 +88,8 @@ class MembershipRecheckTest(unittest.TestCase):
         doc = self._doc([{"id": "bk:1", "expected": "TERN", "correct": False,
                           "in_candidates": False, "candidates": ["FALI TERN"]}])
         import tempfile
-        self.assertIsNone(AUDIT.recheck_membership(doc, tempfile.mkdtemp()))
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertIsNone(AUDIT.recheck_membership(doc, directory))
 
     def test_rows_without_a_candidate_list_are_not_checkable(self):
         doc = self._doc([{"id": "bk:1", "expected": "TERN", "correct": False,

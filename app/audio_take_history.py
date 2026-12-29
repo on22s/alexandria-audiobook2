@@ -170,7 +170,7 @@ def _ensure_plain_path(path, root):
     # Admitted administrator aliases (#1659) resolve away; compare canonical forms.
     path = Path(os.path.realpath(path))
     try:
-        parts = path.relative_to(os.path.realpath(root)).parts
+        path.relative_to(os.path.realpath(root))
     except ValueError as error:
         raise ValueError('Take audio must stay inside the project.') from error
     return path
@@ -1145,9 +1145,8 @@ class AudioTakeHistory:
         for _bundle_dir, bundle_doc in reversed(self._load_retired_bundles()):
             if book_token is not None and bundle_doc['book_token'] != book_token:
                 continue
-            for r in reversed(bundle_doc['records']):
-                if uid is None or r['uid'] == uid:
-                    retired.append(self._retired_summary(r, bundle_doc))
+            retired.extend(self._retired_summary(r, bundle_doc) for r in reversed(bundle_doc['records'])
+                           if uid is None or r['uid'] == uid)
         if retired:
             combined = sorted(selected + retired, key=lambda item: item.get('created', 0), reverse=True)
         else:

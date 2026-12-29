@@ -28,17 +28,12 @@
                     showToast(t('core.download.unreachable', 'Download failed: Alexandria did not respond. Check that it is still running, then try again.'), 'error');
                     return;
                 }
-                if (!response.ok) {
-                    let detail = '';
-                    try {
-                        const body = await response.json();
-                        detail = typeof body?.detail === 'string' ? body.detail : '';
-                    } catch (_error) {
-                        detail = '';
-                    }
-                    showToast(detail
-                        ? t('core.download.refused', 'Download refused: {detail}', {detail})
-                        : t('core.download.refused-status', 'Download refused by the server (status {status}).', {status: String(response.status)}), 'error');
+                try {
+                    await API._handleError(response);
+                } catch (error) {
+                    showToast(error.statusOnly
+                        ? t('core.download.refused-status', 'Download refused by the server (status {status}).', {status: String(error.status)})
+                        : t('core.download.refused', 'Download refused: {detail}', {detail: describeApiError(error)}), 'error');
                     return;
                 }
                 const length = Number(response.headers?.get?.('content-length'));
@@ -146,9 +141,16 @@
             const english = error?.message || String(error);
             const detail = describeApiError(error);
             const unreachable = !error?.status && /failed to fetch|networkerror|network request failed|load failed/i.test(english);
+            // A caller may have no recovery text. The error still needs its pop-up (#4008).
+            const hint = typeof recovery === 'string' && recovery.trim() ? recovery : '';
             const guidance = unreachable
-                ? t('core.action.unreachable', 'Could not reach Alexandria. Check that the app is running and the connection is available. Review the current status before retrying; a request may have completed even if its reply was lost. {recovery}', {recovery})
-                : recovery;
+                ? t('core.action.unreachable', 'Could not reach Alexandria. Check that the app is running and the connection is available. Review the current status before retrying; a request may have completed even if its reply was lost. {recovery}', {recovery: hint}).trimEnd()
+                : hint;
+            if (!guidance) {
+                // Cut the empty slot out of the translated text before the values go in, so no value is touched.
+                const text = t('core.action.details', '{action}. {guidance} Details: {detail}', {action: '{action}', guidance: '{guidance}', detail: '{detail}'});
+                return text.replace(/\{guidance\} ?/, '').replace(/\{(action|detail)\}/g, (slot, name) => name === 'action' ? action : detail);
+            }
             return t('core.action.details', '{action}. {guidance} Details: {detail}', {action, guidance, detail});
         }
 
@@ -1309,6 +1311,7 @@
                 const ingestState = res.headers?.get?.('x-alexandria-ingest-state');
                 if (ingestState) { err.ingestState = ingestState; }
                 if (body && typeof body.message_key === 'string') { err.messageKey = body.message_key; }
+                if (!body?.detail && !err.messageKey) { err.statusOnly = true; }
                 if (body && body.message_values && typeof body.message_values === 'object') {
                     err.messageValues = body.message_values;
                 }

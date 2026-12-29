@@ -496,7 +496,9 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                 if any(char in text for char in (*QUOTE_MARKS, '”')):
                     # A source-attested displayed object belongs to this exact
                     # narrator row (merged or split at a legitimate boundary).
-                    if keeps_narrator_marks or is_displayed_object_narrator_row(chunk, text):
+                    # Where Auto could not verify the marks, a split would only guess who speaks (#4250).
+                    if (keeps_narrator_marks or is_displayed_object_narrator_row(chunk, text)
+                            or policy and reading.get("auto_quote_unverified")):
                         quote_split.append(entry)
                         continue
                     parts, current, quoted, opener = [], [], False, None

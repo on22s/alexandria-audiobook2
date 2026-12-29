@@ -38,9 +38,11 @@ _CYRILLIC_RE = re.compile(r"[\u0400-\u04ff]")
 
 
 def get_unsupported_cyrillic_characters(source_text, output_text):
-    """Return introduced Cyrillic letters, allowing source letter case changes."""
-    source_folded = {char.casefold() for char in _CYRILLIC_RE.findall(source_text)}
-    return sorted(char for char in set(_CYRILLIC_RE.findall(output_text))
+    """Return introduced Cyrillic letters, allowing source letter case changes.
+
+    `й` can be one character, or `и` and a combining mark, so compare the composed text (#3246)."""
+    source_folded = {char.casefold() for char in _CYRILLIC_RE.findall(unicodedata.normalize("NFC", source_text))}
+    return sorted(char for char in set(_CYRILLIC_RE.findall(unicodedata.normalize("NFC", output_text)))
                   if char.casefold() not in source_folded)
 
 

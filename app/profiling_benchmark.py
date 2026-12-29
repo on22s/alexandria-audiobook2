@@ -4,7 +4,6 @@
 from benchmark_worker_protocol import (add_benchmark_worker_payload_arguments,
                                        load_benchmark_worker_payload, emit_benchmark_worker_result)
 import argparse
-import json
 import os
 import sys
 import time

@@ -174,7 +174,7 @@ The external TTS tests also need `python -m pip install --no-deps -r app/require
 With the app environment active, run this command from the repository root.
 
 ```bash
-uvx --isolated ty@1.0.0 check --config-file tools/typecheck/ty-pilot.toml --python "$(command -v python)"
+uvx --isolated ty@1.5.0 check --config-file tools/typecheck/ty-pilot.toml --python "$(command -v python)"
 ```
 
 To check a candidate file on its own, append its repository-relative path to the command.

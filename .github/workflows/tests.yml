@@ -27,6 +27,9 @@ on:
       python_version:
         type: string
         default: "3.14"
+      unit_max_parallel:
+        type: number
+        default: 8
   pull_request:
   merge_group:
   push:
@@ -38,14 +41,81 @@ on:
 permissions:
   contents: read
 
+# The caller's workflow name keeps sibling PR checks independent. GitHub
+# replaces pending runs even with cancellation off, so isolate non-PR runs.
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  same-tree:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+      parent: ${{ steps.check.outputs.parent }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: .github/workflows
+      - name: Check the PR head and its latest results
+        id: check
+        shell: python -I {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import json
+          import os
+          import subprocess
+
+          def checked_parent():
+              prefix = {"tests": "", "oldest Python tests": "oldest-python / "}.get(os.environ["GITHUB_WORKFLOW"])
+              commits = subprocess.check_output(["git", "rev-list", "--parents", "-n", "1", "HEAD"], text=True).split()
+              if prefix is None or len(commits) != 3:
+                  return
+              parent = commits[2]
+              trees = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}", "HEAD^2^{tree}"], text=True).split()
+              if len(trees) != 2 or trees[0] != trees[1]:
+                  return
+
+              url = f"repos/{os.environ['GITHUB_REPOSITORY']}/commits/{parent}/check-runs?per_page=100&filter=all"
+              pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp", url]))
+              runs = [run for page in pages for run in page["check_runs"]]
+              if not runs or any(page["total_count"] != len(runs) for page in pages):
+                  return
+              if len({run["id"] for run in runs}) != len(runs):
+                  return
+              for name in ("test", "windows-owner"):
+                  matches = [run for run in runs if run["name"] == prefix + name
+                             and run["app"]["slug"] == "github-actions" and run["head_sha"] == parent]
+                  if not matches or any(type(run["id"]) is not int or run["id"] <= 0 for run in matches):
+                      return
+                  latest = max(matches, key=lambda run: run["id"])
+                  if latest["status"] != "completed" or latest["conclusion"] != "success":
+                      return
+              return parent
+
+          try:
+              parent = checked_parent()
+          except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
+              print("::warning::Could not verify the PR head. Running the full suite.")
+          else:
+              if parent:
+                  with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                      print(f"parent={parent}\nskip=true", file=output)
+
   unit:
     name: unit (${{ matrix.shard }})
-    if: ${{ !(github.event_name == 'schedule' && github.workflow == 'tests') }}
+    needs: [same-tree]
+    if: ${{ !cancelled() && needs.same-tree.outputs.skip != 'true' && !(github.event_name == 'schedule' && github.workflow == 'tests') }}
     runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}
     timeout-minutes: 50
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.unit_max_parallel || 8 }}
       matrix:
         shard: ["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"]
     defaults:
@@ -56,12 +126,14 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - &linux-python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         id: setup-python
         with:
           python-version: ${{ inputs.python_version || '3.14' }}
 
-      - name: Record runner and timeout identity
+      - &linux-runner
+        name: Record runner and timeout identity
         id: runner
         shell: bash
         run: |
@@ -82,6 +154,11 @@ jobs:
             sha256sum "$executable"
             "$executable" --version
           } | tee runner-identity.txt
+
+      - name: Record runner CPU topology
+        if: matrix.shard == '1/6'
+        shell: bash
+        run: lscpu | tee -a runner-identity.txt
 
       - name: Observe default timeout contracts
         run: python ci_timeout_probe.py --observe-only --output timeout-default.jsonl
@@ -127,14 +204,16 @@ jobs:
       # libsndfile1 is deliberately not installed: the soundfile wheel bundles
       # its own libsndfile_x86_64.so, so the apt package was redundant. ffmpeg
       # is a real dependency for pydub's non-wav handling.
-      - name: Cache ffmpeg package
+      - &linux-apt-cache
+        name: Cache ffmpeg package
         id: apt-cache
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/apt-archives
           key: apt-ffmpeg-${{ steps.runner.outputs.image }}-v1
 
-      - name: Install system libraries (pydub)
+      - &linux-apt-install
+        name: Install system libraries (pydub)
         run: |
           set -euo pipefail
           echo "apt cache hit: ${{ steps.apt-cache.outputs.cache-hit }}"
@@ -167,30 +246,30 @@ jobs:
       # The key holds the manifests and the inline pins in this file, the
       # runner image, the exact Python, and the ISO week, so the unpinned
       # requirements are still re-resolved by a fresh install at least weekly.
-      - name: Key the installed-package cache
+      - &linux-env-key
+        name: Key the installed-package cache
         id: env-key
         shell: bash
         run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache installed Python packages
+      - &linux-env-cache
+        name: Cache installed Python packages
         id: env-cache
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ env.pythonLocation }}
           key: py-env-v2-${{ steps.runner.outputs.image }}-py${{ steps.setup-python.outputs.python-version }}-${{ steps.env-key.outputs.week }}-${{ hashFiles('app/requirements.txt', 'app/constraints-fastapi.txt', 'app/requirements-test.txt', 'app/requirements-test-gradio.txt', '.github/workflows/tests.yml') }}
 
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - &linux-uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: steps.env-cache.outputs.cache-hit != 'true'
         with:
           version: latest-known
           require-checksums: true
-          enable-cache: true
-          cache-dependency-glob: |
-            app/requirements.txt
-            app/constraints-fastapi.txt
-            app/requirements-test*.txt
+          enable-cache: false
 
-      - name: Install Python dependencies
+      - &linux-install
+        name: Install Python dependencies
         id: dependencies
         # Structural adapter validation parses real PEFT configs and safetensors.
         # Install CPU Torch first so PEFT cannot pull a CUDA runtime into CI.
@@ -213,7 +292,7 @@ jobs:
       - name: Check Python types with ty
         if: matrix.shard == '1/6'
         working-directory: .
-        run: uvx --isolated ty@1.0.0 check --config-file tools/typecheck/ty-pilot.toml --python "$(command -v python)"
+        run: uvx --isolated ty@1.5.0 check --config-file tools/typecheck/ty-pilot.toml --python "$(command -v python)"
 
       - name: Snapshot maintenance hints
         if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && matrix.shard == '1/6'
@@ -258,7 +337,8 @@ jobs:
   # run here without the dependency install and report a stale index first.
   # The test job requires this job for every caller of the shared workflow.
   derived-files:
-    if: ${{ !(github.event_name == 'schedule' && github.workflow == 'tests') }}
+    needs: [same-tree]
+    if: ${{ !cancelled() && needs.same-tree.outputs.skip != 'true' && !(github.event_name == 'schedule' && github.workflow == 'tests') }}
     runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
@@ -295,7 +375,7 @@ jobs:
 
   # Stable job name: this is the one check that means "the whole suite passed".
   test:
-    needs: [unit, derived-files, windows-portability]
+    needs: [same-tree, unit, derived-files, windows-portability]
     if: always() && !(github.event_name == 'schedule' && github.workflow == 'tests')
     runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}
     timeout-minutes: 10
@@ -303,38 +383,57 @@ jobs:
       run:
         working-directory: app
     steps:
+      - name: Fail on workflow cancellation
+        if: cancelled()
+        working-directory: .
+        run: exit 1
+
+      - name: Report the verified PR head
+        if: ${{ !cancelled() && needs.same-tree.outputs.skip == 'true' }}
+        working-directory: .
+        run: |
+          test -n "${{ needs.same-tree.outputs.parent }}"
+          test "${{ needs.unit.result }}" = skipped
+          test "${{ needs.derived-files.result }}" = skipped
+          test "${{ needs.windows-portability.result }}" = skipped
+          echo "::notice::Reusing successful checks for identical tree at ${{ needs.same-tree.outputs.parent }}."
+
       - name: Fail if any shard did not pass
-        if: needs.unit.result != 'success'
+        if: always() && needs.same-tree.outputs.skip != 'true' && needs.unit.result != 'success'
         working-directory: .  # before checkout, app/ does not exist yet
         run: |
           echo "::error::The unit shards finished as '${{ needs.unit.result }}'; see the unit jobs."
           exit 1
 
       - name: Fail if the derived-file checks did not pass
-        if: needs.derived-files.result != 'success'
+        if: always() && needs.same-tree.outputs.skip != 'true' && needs.derived-files.result != 'success'
         working-directory: .
         run: |
           echo "::error::The derived-file checks finished as '${{ needs.derived-files.result }}'; see the derived-files job."
           exit 1
 
       - name: Fail if native Windows portability did not pass
-        if: ${{ !inputs.linux_only && needs.windows-portability.result != 'success' }}
+        if: always() && needs.same-tree.outputs.skip != 'true' && !inputs.linux_only && needs.windows-portability.result != 'success'
         working-directory: .
         run: |
           echo "::error::Native Windows portability finished as '${{ needs.windows-portability.result }}'; see windows-portability."
           exit 1
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: needs.same-tree.outputs.skip != 'true'
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        if: needs.same-tree.outputs.skip != 'true'
         with:
           python-version: ${{ inputs.python_version || '3.14' }}
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.same-tree.outputs.skip != 'true'
         with:
           pattern: release-verification-report-run-${{ github.run_id }}-sha-${{ github.sha }}-attempt-*-shard-*
           path: shard-reports
 
       - name: Verify the shards together ran every test exactly once
+        if: needs.same-tree.outputs.skip != 'true'
         # Failed-job retries may retain successful shards from earlier attempts of
         # this exact run/checkout SHA. The checker selects each shard's highest
         # attempt, including failures; it never falls back to an older pass.
@@ -405,7 +504,8 @@ jobs:
           tests.test_script_preflight -v
 
   windows-owner:
-    if: ${{ !inputs.linux_only && !(github.event_name == 'schedule' && github.workflow == 'tests') }}
+    needs: [same-tree]
+    if: ${{ !cancelled() && needs.same-tree.outputs.skip != 'true' && !inputs.linux_only && !(github.event_name == 'schedule' && github.workflow == 'tests') }}
     runs-on: windows-latest
     timeout-minutes: 20
     defaults:
@@ -527,7 +627,8 @@ jobs:
         run: python -m unittest tests.test_windows_owner_close_deadline -v
 
   windows-portability:
-    if: ${{ !inputs.linux_only && !(github.event_name == 'schedule' && github.workflow == 'tests') }}
+    needs: [same-tree]
+    if: ${{ !cancelled() && needs.same-tree.outputs.skip != 'true' && !inputs.linux_only && !(github.event_name == 'schedule' && github.workflow == 'tests') }}
     runs-on: windows-latest
     timeout-minutes: 20
     defaults:
@@ -537,10 +638,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - &windows-python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ inputs.python_version || '3.14' }}
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - &windows-uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: latest-known
           require-checksums: true
@@ -548,7 +651,7 @@ jobs:
           cache-dependency-glob: app/requirements.txt
       - name: Install CPU-only portability test dependencies
         shell: pwsh
-        run: |
+        run: &windows-install |
           uv pip install --system 'torch==2.14.1+cpu' 'torchaudio==2.11.0+cpu' --index-url https://download.pytorch.org/whl/cpu
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           @'
@@ -616,3 +719,46 @@ jobs:
             app/native_windows_readiness_result.json
             app/native_windows_symlink_result.json
           if-no-files-found: error
+
+  # Reuse the cache-producing steps verbatim. Only portability caches wheels
+  # on Windows. The owner job intentionally installs into a minimal environment.
+  seed-linux-cache:
+    needs: [same-tree]
+    if: ${{ !cancelled() && needs.same-tree.outputs.skip == 'true' }}
+    runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            app
+            .github/workflows
+      - *linux-python
+      - *linux-runner
+      - *linux-apt-cache
+      - *linux-apt-install
+      - *linux-env-key
+      - *linux-env-cache
+      - *linux-uv
+      - *linux-install
+
+  seed-windows-cache:
+    needs: [same-tree]
+    if: ${{ !cancelled() && needs.same-tree.outputs.skip == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: app
+      - *windows-python
+      - *windows-uv
+      - name: Install CPU-only portability test dependencies
+        shell: pwsh
+        run: *windows-install

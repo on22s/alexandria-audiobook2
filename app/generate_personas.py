@@ -90,6 +90,7 @@ from elinalise_voice_config import (
     get_voice_source,
     save_generated_voice_config,
 )
+from elinalise_failed_previews import get_run_voices, is_failed_text_hidden
 from elinalise_advanced_personas import (
     _fallback_compiled_persona,
     _save_generated_preview,
@@ -163,7 +164,7 @@ __all__ = (
 
 def main():
     parser = argparse.ArgumentParser(description="Generate personas for speakers in annotated script")
-    parser.add_argument("--new-only", action="store_true", help="Only speakers without a voice yet (tts.voice_is_set)")
+    parser.add_argument("--new-only", action="store_true", help="Only speakers without a voice yet (tts.voice_is_set), and those whose last preview failed")
     parser.add_argument("--alias-check", action="store_true", help="Use LLM + heuristics to decide alias_of vs truly new character")
     parser.add_argument("--advanced", action="store_true", help="Batch the full script into per-character reference files before compiling voice personas")
     parser.add_argument("--batch-size", type=int, default=40, help="Script entries per advanced discovery batch")
@@ -239,7 +240,7 @@ def main():
         narrator_context[speaker] = _collect_narrator_context(script, speaker, window)
 
     # Load existing voice_config (preserve other fields)
-    voice_config = copy.deepcopy(book_snapshot["voices"])
+    voice_config = copy.deepcopy(get_run_voices(book_snapshot["voices"], data_dir, book_snapshot["book_id"], args))
     original_aliases = get_validated_voice_alias_map(voice_config)
     for name in [name for name, card in voice_config.items() if card is None]:  # null stands for a name without a card
         del voice_config[name]
@@ -557,16 +558,18 @@ def main():
                     key: value for key, value in voice_config[representative].items()
                     if key not in (*kept, "narrator_strategy", "alias", "alias_of")}})
         # Never write an alias from a voiceless spelling to a failed voiceless representative (#3728 / Finding 8a).
+        # An unset preset is no voice either: a link to it would keep the next run from making one (#3751).
+        def has_voice(name):
+            end = get_speaking_name(name, initial)
+            return end is not None and _is_card_voice_set(initial[end])
         effective_alias_proposals = {
             speaker: canonical for speaker, canonical in final_alias_proposals.items()
-            if not (canonical in failed_speakers
-                    and not get_speaking_name(canonical, initial)
-                    and not get_speaking_name(speaker, initial))
+            if canonical not in failed_speakers or has_voice(canonical) or has_voice(speaker)
         }
         try:
             save_generated_voice_config(voice_config_path, voice_config, initial,
                                         samples.keys(), effective_alias_proposals, book_snapshot=book_snapshot,
-                                        failed=failures, added=added)
+                                        failed=failures, added=added, failed_text_hidden=is_failed_text_hidden(args))
             print(f"Updated voice_config saved to {get_safe_file_name(voice_config_path)}")
         except Exception as error:
             print(f"Failed to save voice_config.json: {get_safe_error(error)}")
@@ -580,7 +583,7 @@ def main():
             print(f"No new voice was made for {asked}, because it uses the voice of {shared}. To change the voice of both, regenerate {shared}.")
 
     if args.advanced:
-        publisher = StatePublisher(voice_config_path, initial_voice_config, book_snapshot, samples)
+        publisher = StatePublisher(voice_config_path, initial_voice_config, book_snapshot, samples, is_failed_text_hidden(args))
 
         # An unset state card would adopt its first preview as a second base voice. A saved link to
         # an exact name can also prevent that name from taking a link itself. Both need the base.

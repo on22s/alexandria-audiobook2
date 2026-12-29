@@ -728,7 +728,7 @@ class CalibreCatalogService:
         except CrossOriginReviewRequired as exc:
             with self._lock:
                 if self._config["revision"] != rec["revision"]:
-                    raise CatalogError("The catalog configuration changed. Browse the catalog again.", 410)
+                    raise CatalogError("The catalog configuration changed. Browse the catalog again.", 410) from exc
                 if token in self._nav_tokens:
                     self._nav_tokens[token]["consumed"] = False  # retry after approval
                 # The exact pending destination is the exception's validated
@@ -737,7 +737,7 @@ class CalibreCatalogService:
                                                   exc.destination_url or target,
                                                   exc.destination_origin, self._clock())
                 if review is None:
-                    raise CatalogError("Cross-origin review could not be recorded; try again.", 503)
+                    raise CatalogError("Cross-origin review could not be recorded; try again.", 503) from exc
                 return self._review_dict(review)
         except OpdsError as exc:
             raise CatalogError(str(exc), 502) from None

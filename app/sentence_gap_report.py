@@ -213,8 +213,7 @@ class GapCoordinateMap:
 
     def map_derived_to_original(self, t):
         self._check(t, self.derived_duration)
-        cursor, orig = 0.0, 0.0
-        # Walk segments: [orig, at] maps to [cursor, cursor + (at-orig)].
+        # Walk segments: [pos_orig, at] maps to [pos_der, pos_der + (at - pos_orig)].
         remaining = float(t)
         pos_orig, pos_der = 0.0, 0.0
         for at, length in self.insertions:
@@ -1025,4 +1024,4 @@ if __name__ == '__main__':
         raise SystemExit(main())
     except ValueError as error:
         print(f'error: {error}', file=sys.stderr)
-        raise SystemExit(2)
+        raise SystemExit(2) from error

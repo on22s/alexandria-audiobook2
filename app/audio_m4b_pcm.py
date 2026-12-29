@@ -13,7 +13,7 @@ from m4b_worker_request import MAX_REQUEST_BYTES, MAX_PCM_BYTES, M4BInputShape, 
 from m4b_mux_profile import get_m4b_mux_profile
 from pcm_worker_contract import get_pcm_encode_timeout
 from audio_export import ensure_export_quality_output
-from audio_mastering import get_loudness_measurements, get_mastering_filter, get_mastering_report
+from audio_mastering import get_loudness_measurements, get_mastering_report
 from export_quality import get_export_quality_plan_from_record
 from m4b_metadata import get_m4b_metadata_text, escape_m4b_metadata
 from m4b_cover import ensure_m4b_output_cover, MAX_COVER_BYTES

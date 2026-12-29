@@ -16,6 +16,31 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {
 '''
 
 class ReportExplanationJsTests(unittest.TestCase):
+    def test_markdown_refusals_keep_http_status_and_localized_detail(self):
+        self.run_js(r'''
+const core=fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-core.js'),'utf8');
+const failure=require(process.argv[2])(ctx,core);
+failure.useSpanish();
+const payload={...failure.payload,detail:{message:'Failed to fetch',field:'report'}};
+let response=new Response(JSON.stringify(payload),{status:403});
+ctx.fetch=async()=>response;
+let parsed=0;
+ctx.marked.parse=()=>{parsed++;};
+await ctx.viewReport('first.md');
+const content=el('report-view-content');
+assert(content.innerHTML.includes(failure.translated),content.innerHTML);
+const [error]=failure.errors;
+assert.strictEqual(error.status,403);
+assert.deepStrictEqual(error.detail,payload.detail);
+assert.deepStrictEqual(error.messageValues,payload.message_values);
+assert.deepStrictEqual(error.data,payload.data);
+response=new Response('<html>Bad gateway</html>',{status:502,statusText:'Bad Gateway'});
+await ctx.viewReport('second.md');
+assert(content.innerHTML.includes('Bad Gateway'),content.innerHTML);
+assert.strictEqual(failure.errors.at(-1).status,502);
+assert.strictEqual(parsed,0);
+''')
+
     def test_report_list_rejects_stale_results_and_errors_and_updates_eligibility(self):
         self.run_js(r'''
 const pending=[];ctx.API.get=()=>new Promise((resolve,reject)=>pending.push({resolve,reject}));
@@ -44,7 +69,7 @@ const failed=ctx[fn]();pending[4].reject(Error('current failure'));await failed;
 ''')
 
     def run_js(self,code):
-        result=subprocess.run(['node','-e',SETUP+'\n(async()=>{'+code+'\n})().catch(e=>{console.error(e);process.exitCode=1;});',str(SOURCE)],capture_output=True,text=True,timeout=10)
+        result=subprocess.run(['node','-e',SETUP+'\n(async()=>{'+code+'\n})().catch(e=>{console.error(e);process.exitCode=1;});',str(SOURCE),str(Path(__file__).with_name('fetch_errors.cjs'))],capture_output=True,text=True,timeout=10)
         self.assertEqual(0,result.returncode,result.stderr)
 
     def test_action_only_dispatches_after_explicit_choice_and_binds_cancel_and_poll(self):

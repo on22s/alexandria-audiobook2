@@ -61,15 +61,19 @@
             document.getElementById('cast-list-panel').innerHTML = '';
         }
 
+        function hasUnsavedCastListEdits() {
+            return castListEditorSnapshot !== null && document.getElementById('cast-list-panel').style.display !== 'none'
+                && getCastListEditorSnapshot() !== castListEditorSnapshot;
+        }
+
         async function ensureCastListEditsDiscardable() {
             if (typeof globalThis.ensureCharacterRosterEditsDiscardable === 'function' && !await globalThis.ensureCharacterRosterEditsDiscardable()) { return false; }
             if (castListMutationPending) {
                 showToast(t('script.cast_list.pending-switch', 'Wait for the cast-list request to finish before switching books.'), 'warning');
                 return false;
             }
-            if (castListEditorSnapshot === null || document.getElementById('cast-list-panel').style.display === 'none') { return true; }
+            if (!hasUnsavedCastListEdits()) { return true; }
             const snapshot = getCastListEditorSnapshot();
-            if (snapshot === castListEditorSnapshot) { return true; }
             const book = currentBookFilename;
             if (!await showConfirm(formatUiSafetyText('safety.script.cast_list.discard', 'Discard unsaved cast-list changes?'), {title: t('safety.script.cast_list.discard.title', 'Discard cast edits?'), actionLabel: t('safety.script.cast_list.discard.action', 'Discard edits'), danger: true})) { return false; }
             if (book !== currentBookFilename || snapshot !== getCastListEditorSnapshot()) {
@@ -111,6 +115,39 @@
             },
         });
 
+        let castListRebuildPending = false;
+
+        // Only a click on the notice starts this (#3778). The server keeps the saved list until the new one is complete.
+        async function rebuildCastList() {
+            if (castListRebuildPending) { return; }
+            const source = getLoadedScriptSourceFilename();
+            if (!source) { showToast(t('script.cast_list.no-book', 'Select or upload a book before building its cast list.'), 'warning'); return; }
+            const isBlocked = () => {
+                if (document.querySelector('#btn-build-cast-list').disabled) {
+                    showToast(t('script.cast_list.rebuild-running', 'A cast list is already being built. Wait until it is done, or press Cancel.'), 'warning');
+                    return true;
+                }
+                if (castListMutationPending || hasUnsavedCastListEdits()) {
+                    showToast(t('safety.script.cast_list.edits-kept', 'Your cast-list edits are still here. Save them before refreshing the editor.'), 'warning');
+                    return true;
+                }
+                return false;
+            };
+            if (isBlocked()) { return; }
+            castListRebuildPending = true;      // Two quick clicks would ask twice and build twice.
+            try {
+                if (!await showConfirm(formatUiSafetyText('safety.script.cast_list.rebuild', 'Rebuild this book’s cast list? The new list replaces the saved one, with all changes you made by hand. When you next generate the script, speaker names can change and finished lines can become pending. If the rebuild stops or fails, you keep the saved list.'), {title: t('safety.script.cast_list.rebuild.title', 'Rebuild cast list?'), actionLabel: t('safety.script.cast_list.rebuild.action', 'Rebuild'), danger: true})) { return; }
+                if (source !== getLoadedScriptSourceFilename()) {
+                    showToast(t('safety.script.cast_list.book_changed_build', 'The loaded book changed. Review it before building its cast list.'), 'warning');
+                    return;
+                }
+                if (isBlocked()) { return; }
+                await buildCastList();
+            } finally {
+                castListRebuildPending = false;
+            }
+        }
+
         function renderCastListStatus(result) {
             const status = document.getElementById('cast-list-status');
             const warnings = getCastIdentityCollisionWarnings(result && result.identity_collisions)
@@ -120,7 +157,9 @@
                 const message = result.edited
                     ? t('script.cast_list.status-edited', "Generate will use this book's cast list ({count} people, edited).", {count: result.count})
                     : t('script.cast_list.status', "Generate will use this book's cast list ({count} people).", {count: result.count});
-                status.innerHTML = `<span class="text-success"><i class="fas fa-check me-1"></i>${escapeHtml(message)}</span>${warnings}`;
+                status.innerHTML = `<span class="text-success"><i class="fas fa-check me-1"></i>${escapeHtml(message)}</span>
+                    <div class="alert alert-info py-1 px-2 small mt-1 mb-0" id="cast-list-older-version"${result.built_by_older_version ? '' : ' hidden'}>${escapeHtml(t('script.cast_list.older-version', 'An older version of the app built this cast list. Newer versions fix mistakes, such as two characters in one row. You can keep this list or rebuild it.'))}
+                        <button class="btn btn-sm btn-primary ms-1" type="button" onclick="rebuildCastList()"><i class="fas fa-redo me-1"></i>${escapeHtml(t('script.cast_list.rebuild', 'Rebuild cast list'))}</button></div>${warnings}`;
             } else {
                 status.textContent = t('script.cast_list.status-none', 'No cast list for this book. Generation finds speakers on its own; people the book never names come out as UNKNOWN.');
             }
@@ -247,7 +286,7 @@
                 if (book !== currentBookFilename) { return; }
                 castListEditorSnapshot = savedSnapshot;
                 renderCastListStatus({ cast, count: res.count, edited: true,
-                    identity_collisions: res.identity_collisions });
+                    identity_collisions: res.identity_collisions, built_by_older_version: res.built_by_older_version });
                 showToast(t('script.cast_list.saved', 'Saved {count} people. Generate will use them.', {count: res.count}), 'success');
             } catch (e) {
                 showActionError(t('script.cast_list.save-unconfirmed', 'Cast-list save was not confirmed'), e, t('script.cast_list.save-recovery', 'Keep your edited rows and check the saved cast list before saving again.'));
@@ -325,7 +364,7 @@
                     </div>
                     <div class="d-flex gap-2 mt-1">
                         <button class="btn btn-sm btn-outline-secondary" type="button" onclick="addAliasRow()"><i class="fas fa-plus me-1"></i>${t('script.aliases.add', 'Add')}</button>
-                        <button class="btn btn-sm btn-success" type="button" onclick="saveCharacterAliases()"><i class="fas fa-save me-1"></i>${t('script.aliases.save', 'Save aliases')}</button>
+                        <button id="btn-save-character-aliases" class="btn btn-sm btn-success" type="button" onclick="saveCharacterAliases()"><i class="fas fa-save me-1"></i>${t('script.aliases.save', 'Save aliases')}</button>
                     </div>
                 </div>`;
         }
@@ -353,7 +392,9 @@
             rows.insertAdjacentHTML('beforeend', getAliasRowHtml('', ''));
         };
 
+        let characterAliasSavePending = false;
         async function saveCharacterAliases() {
+            if (characterAliasSavePending) { return; }
             if (!characterAliasesLoaded) {
                 showToast(t('script.aliases.reload-first', 'Reload character aliases before saving.'), 'error');
                 return;
@@ -368,13 +409,20 @@
                 }
                 if (a && c) { map[a] = c; }
             }
+            const button = document.getElementById('btn-save-character-aliases');
+            const wasDisabled = button?.disabled;
+            characterAliasSavePending = true;
             try {
+                if (button) { button.disabled = true; }
                 const res = await API.post('/api/character_aliases', map);
                 showToast(res.count === 1
                     ? t('script.aliases.saved.one', 'Saved {count} alias. Run Review to apply.', {count: res.count})
                     : t('script.aliases.saved.many', 'Saved {count} aliases. Run Review to apply.', {count: res.count}), 'success');
             } catch (e) {
                 showActionError(t('script.aliases.save-unconfirmed', 'Alias save was not confirmed'), e, t('script.aliases.save-recovery', 'Keep your edited rows and check the saved aliases before saving again.'));
+            } finally {
+                characterAliasSavePending = false;
+                if (button) { button.disabled = wasDisabled; }
             }
         }
 

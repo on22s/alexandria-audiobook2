@@ -60,6 +60,7 @@ from roxy_single_quote_spans import (
 from roxy_quote_regions import analyze_outer_quote_regions, split_outer_quote_regions
 from roxy_system_quotes import (
     UNCLOSED_REGIONS_KEY,
+    _get_analysis_before,
     _get_carried_paragraph_reading,
     _get_earlier_analyses,
     _get_expected_resolutions,
@@ -994,7 +995,12 @@ def _get_checkpoint_regions(chunk, analysis, segmentation):
     if segmentation == "quotes" and analysis.get(UNCLOSED_REGIONS_KEY):
         analysis = {**analysis, "regions": analysis[UNCLOSED_REGIONS_KEY]}
     if segmentation == "lexical":
+        earlier = classify_lexical_quote_regions(chunk, analysis, earlier_reading=True)["regions"]
         analysis = classify_lexical_quote_regions(chunk, analysis)
+        # A book saved before #4305 can have the narrator read what somebody told her.
+        analysis["regions"] = [
+            region if region["type"] == old["type"] else dict(region, type=(region["type"], old["type"]))
+            for region, old in zip(analysis["regions"], earlier, strict=True)]
     regions = analysis["regions"] or analysis.get("tagged_single_regions") or [
         {"type": "SPOKEN" if analysis.get("initial_depth") else "NARRATOR", "text": chunk}]
     if analysis.get("final_depth") and len(regions) == 1 and chunk[:1] in _PAIR_OPENERS:
@@ -1013,7 +1019,7 @@ def _get_checkpoint_regions(chunk, analysis, segmentation):
 
 
 def _row_matches_slice_role(row, slice_roles, words=None, *, by_word=False, has_spoken_pause=False):
-    """A row cannot join words with different required roles.
+    """A row cannot join words with different required roles. A role that is a tuple allows each role in it.
 
     A comma or period beside a closer gives the words no role. For a row
     made entirely of punctuation, keep the legacy pause checks unless the
@@ -1026,9 +1032,7 @@ def _row_matches_slice_role(row, slice_roles, words=None, *, by_word=False, has_
     required = set(slice_roles) - {None}
     if has_spoken_pause:
         required.add("SPOKEN")
-    if len(required) != 1:
-        return not required
-    return row.get("type") == next(iter(required))
+    return all(row.get("type") in (role if isinstance(role, tuple) else (role,)) for role in required)
 
 
 def _get_range_checkpoint_regions(chunks, analyses):
@@ -1681,12 +1685,14 @@ def _get_control_value(controls, key, default):
 
 
 def get_segment_chunk_quality(source_text, entries, quote_analysis, controls, *, source_cut=None,
-                              check_added_runs=True):
+                              check_added_runs=True, earlier_reading=False):
     """One chunk's Step 1 gate from explicit run controls (Rule 15).
 
     Recovery and manual recovery both call this, reaching the same
     `validate_segment_for_controls` gate the Step 1 worker applies. Lexical
     mode classifies the quote analysis first; literal mode audits source words.
+    `earlier_reading` is the lexical reading of `classify_lexical_quote_regions`
+    from before #4305, for saved rows.
     """
     segmentation = _get_control_value(controls, "segmentation", "auto")
     auto_quote_roles = _get_control_value(controls, "auto_quote_roles", False)
@@ -1694,7 +1700,7 @@ def get_segment_chunk_quality(source_text, entries, quote_analysis, controls, *,
         if _has_quote_controls(controls) and (asked := get_lexical_question(source_text, quote_analysis)):
             quote_analysis, auto_quote_roles = asked[0], True
         else:
-            quote_analysis = classify_lexical_quote_regions(source_text, quote_analysis)
+            quote_analysis = classify_lexical_quote_regions(source_text, quote_analysis, earlier_reading=earlier_reading)
     return validate_segment_for_controls(
         source_text, entries, quote_analysis=quote_analysis,
         auto_quote_roles=auto_quote_roles,
@@ -1868,6 +1874,11 @@ def _matches_accepted_segment_chunk(chunk_rows, chunk, analysis, *, quote_settle
     if not is_segment_quality_accepted(get_segment_chunk_quality(
             chunk, rows, gate_analysis, controls, check_added_runs=False),
             allow_near_miss=allow_near_miss):
+        # The model can have narrated what somebody told her before #4305.
+        if segmentation == "lexical" and is_segment_quality_accepted(get_segment_chunk_quality(
+                chunk, rows, gate_analysis, controls, check_added_runs=False, earlier_reading=True),
+                allow_near_miss=allow_near_miss):
+            return True
         # Before #2928 a reply could omit punctuation beside a quote if it
         # kept the marks' split. Check that split with the ordinary region
         # gate only for a model reply whose marks still agree.
@@ -2007,10 +2018,14 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
                else _get_unasked_analyses(admitted_chunks, analyses, segment_controls))
     earlier = [_get_earlier_checkpoint_analysis(chunk, old, now)
                for chunk, old, now in zip(admitted_chunks, earlier, analyses, strict=False)]
+    # The model decides more quotes since #4305 and #4289, so the older reading can have accepted such a chunk.
+    before_her = [_get_analysis_before("before_asked_her", chunk, analysis, True)
+                  if auto_quote_roles is True and segmentation == "auto" and value is None else None
+                  for chunk, analysis, value in zip(admitted_chunks, analyses, expected, strict=False)]
 
-    pre_expected, earlier_expected = (
+    pre_expected, earlier_expected, her_expected = (
         _get_prior_resolutions(admitted_chunks, prior, segment_controls, auto_quote_roles=auto_quote_roles, model_system=model_system)
-        for prior in (pre_carry, earlier))
+        for prior in (pre_carry, earlier, before_her))
     # The readings that can have accepted each chunk. The label says how: with a quote-mark label its rows must be the
     # marks' rows exactly, and with any other label they must pass the gate.
     settled = [resolution in STEP1_QUOTE_MARK_RESOLUTIONS for resolution in resolutions]
@@ -2028,10 +2043,11 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     settled = [value and not again for value, again in zip(settled, reopened, strict=True)]
     readings = [[*([now] if again or older or _is_resolution_consistent(resolution, value) else []),
                  *([before] if before and _is_resolution_consistent(resolution, before_value) else []),
-                 *([old] if old and _is_resolution_consistent(resolution, old_value) else [])]
-                for resolution, value, now, before, before_value, old, old_value, again, older in zip(
+                 *([old] if old and _is_resolution_consistent(resolution, old_value) else []),
+                 *([her] if her and _is_resolution_consistent(resolution, her_value) else [])]
+                for resolution, value, now, before, before_value, old, old_value, her, her_value, again, older in zip(
                     resolutions, expected, analyses, pre_carry, pre_expected, earlier, earlier_expected,
-                    reopened, older_dash_reading, strict=True)]
+                    before_her, her_expected, reopened, older_dash_reading, strict=True)]
     # A chunk that the marks settled in an earlier version can be the model's now. Its rows must then be the marks'
     # split exactly. A reading of this version cannot vouch for any other role under that label (#4327). A chunk that
     # `pre_carry` reads has its own label check (#3787).
@@ -2231,7 +2247,9 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
     # A bracketed paragraph voiced by the book's choice (#2808) is narration
     # to the quote marks this walk compares against.
     from bracket_roles import BRACKET_ROLE_FIELD, get_source_typed_rows
-    if any(not isinstance(row, dict) or not isinstance(row.get("text"), str) or (
+    # The words of a verbatim chunk of the model do not check its types. Auto has its own rule for a SYSTEM row (#3214).
+    types = ("SPOKEN", "NARRATOR", *((SYSTEM_SPEAKER,) if model_system or auto_quote_roles else ()))
+    if any(not isinstance(row, dict) or not isinstance(row.get("text"), str) or row.get("type") not in types or (
             (row.get(BRACKET_ROLE_FIELD) == "speech" and row.get("type") != "SPOKEN")
             or (is_bracket_system_row(row) and row.get("type") != "NARRATOR")) for row in segmented):
         return False

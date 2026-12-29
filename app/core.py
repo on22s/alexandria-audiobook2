@@ -555,23 +555,35 @@ def _validate_voicelab_path(path: str, what: str) -> None:
                        f"uploaded/generated content, not trusted pipeline code.")
 
 
-def _load_voicelab_config() -> dict:
+def _load_voicelab_config(*, for_update=False) -> dict:
+    """Allow read-only defaults, but only start a new file on first use."""
     cfg = {**VOICELAB_DEFAULTS, "epub_dirs": list(VOICELAB_DEFAULTS["epub_dirs"])}
-    if os.path.exists(VOICELAB_CONFIG_PATH):
-        try:
-            with open(VOICELAB_CONFIG_PATH, "r", encoding="utf-8") as f:
-                data = load_bounded(f, max_depth=CONFIG_MAX_JSON_DEPTH)
-            if isinstance(data, dict):
-                cfg["rocm_python"] = get_voicelab_python(data, cfg["rocm_python"])
-                for key in ("profiler_model", "zips_dir"):
-                    if isinstance(data.get(key), str):
-                        cfg[key] = data[key]
-                epub_dirs = data.get("epub_dirs")
-                if isinstance(epub_dirs, list) and all(
-                        isinstance(path, str) for path in epub_dirs):
-                    cfg["epub_dirs"] = list(epub_dirs)
-        except (json.JSONDecodeError, ValueError, OSError) as e:
-            _warn_corrupted_json("voicelab config", VOICELAB_CONFIG_PATH, "using defaults", e)
+    try:
+        with open(VOICELAB_CONFIG_PATH, "r", encoding="utf-8") as f:
+            data = load_bounded(f, max_depth=CONFIG_MAX_JSON_DEPTH)
+        if not isinstance(data, dict):
+            raise ValueError("Voice Lab settings must be a JSON object")
+        if for_update and _has_invalid_manifest_json(data, max_depth=CONFIG_MAX_JSON_DEPTH):
+            raise ValueError("Invalid JSON value in Voice Lab settings")
+    except (OSError, ValueError, RecursionError) as error:
+        # Opening a dangling symlink also raises FileNotFoundError.
+        if isinstance(error, FileNotFoundError) and not os.path.lexists(VOICELAB_CONFIG_PATH):
+            return cfg
+        if for_update:
+            _warn_corrupted_json("voicelab config", VOICELAB_CONFIG_PATH, "leaving unchanged", error)
+            name = os.path.basename(VOICELAB_CONFIG_PATH)
+            raise AppError(409, f"The settings file {name} could not be read. Check its permissions, then try again.",
+                           key="error.settings.unreadable", values={"name": name}) from error
+        _warn_corrupted_json("voicelab config", VOICELAB_CONFIG_PATH, "using defaults", error)
+        return cfg
+
+    cfg["rocm_python"] = get_voicelab_python(data, cfg["rocm_python"])
+    for key in ("profiler_model", "zips_dir"):
+        if isinstance(data.get(key), str):
+            cfg[key] = data[key]
+    epub_dirs = data.get("epub_dirs")
+    if isinstance(epub_dirs, list) and all(isinstance(path, str) for path in epub_dirs):
+        cfg["epub_dirs"] = list(epub_dirs)
     return cfg
 
 
@@ -1615,8 +1627,8 @@ def _cancel_task(state_key: str, not_running_msg: str, exited_msg: str):
     try:
         # Signal the whole group (grandchildren too); proc when we have it, else pid.
         _send_signal_tree(proc if proc is not None else pid, signal.SIGTERM)
-    except ProcessLookupError:
-        raise HTTPException(status_code=400, detail=exited_msg)
+    except ProcessLookupError as error:
+        raise HTTPException(status_code=400, detail=exited_msg) from error
     except OSError as error:
         if (sys.platform == 'win32'
                 and getattr(proc, '_alexandria_windows_owner', None) is not None):
@@ -1628,7 +1640,7 @@ def _cancel_task(state_key: str, not_running_msg: str, exited_msg: str):
                     logs.append(message)
                 log_subprocess_stop_fallback(error, message)
                 return {"status": "cancel requested", "pid": pid}
-        raise HTTPException(status_code=400, detail=exited_msg)
+        raise HTTPException(status_code=400, detail=exited_msg) from error
     return {"status": "cancel signal sent", "pid": pid}
 
 
@@ -2408,7 +2420,7 @@ AUTO_PAUSE_MARKER = "[AUTO-PAUSE]"
 def llm_timeout_seconds():
     """-> seconds any single LLM request may take before it is an error."""
     try:
-        timeout = float(os.environ.get("ALEXANDRIA_LLM_TIMEOUT", 600))
+        timeout = float(os.environ.get("ALEXANDRIA_LLM_TIMEOUT", "600"))
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("timeout must be positive and finite")
         return timeout
@@ -2618,10 +2630,10 @@ def _posix_signal(proc, signame):
     try:
         sig = getattr(signal, signame)
         _send_signal_tree(proc, sig)
-    except AttributeError:
-        raise HTTPException(status_code=400, detail=f"Invalid signal name: {signame}")
+    except AttributeError as error:
+        raise HTTPException(status_code=400, detail=f"Invalid signal name: {signame}") from error
     except (ProcessLookupError, OSError) as e:
-        raise HTTPException(status_code=400, detail=f"Signal failed: {e}")
+        raise HTTPException(status_code=400, detail=f"Signal failed: {e}") from e
 
 
 def _pause_task(state_key: str, not_running_msg: str, starting_up_msg: str, log_label: str):

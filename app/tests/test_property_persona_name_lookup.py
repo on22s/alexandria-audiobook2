@@ -172,6 +172,37 @@ class PersonaNameLookupPropertyTests(unittest.TestCase):
             after_recover = json.loads((root / "voice_config.json").read_text(encoding="utf-8"))
             self.assertEqual(expected_sound, tts.get_voice_sound(after_recover, speaker, 0))
 
+    def check_first_publication(self, source, kept):
+        name, other = "Amelie", "AMELIE\u0301"
+        new = {"persona_state": {"speaker": other, "version_id": "new"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "voice_config.json")
+            path.write_text(json.dumps({name: source}))
+            publisher = gp.StatePublisher(str(path), {name: source}, book_snapshot=None)
+            publisher.publish({other: {"versions": {"new": new}}}, other, "new")
+            saved = json.loads(path.read_text())
+        self.assertEqual({name: source, other: {**source, "versions": {**kept, "new": new}}}, saved)
+
+    @example(active=None, timeline=[])
+    @example(active="a", timeline=[("b", True), ("c", False)])
+    @given(active=st.sampled_from([None, "a", "b", "c"]),
+           timeline=st.lists(st.tuples(st.sampled_from("abc"), st.booleans()), max_size=6))
+    def test_first_publication_inherits_only_manual_and_referenced_versions(self, active, timeline):
+        states = {key: {"persona_state": {"speaker": "Amelie", "version_id": key}} for key in "abc"}
+        versions = {"manual": VOICES[1], **states}
+        source = {**VOICES[2], "versions": versions, "active_version": active,
+                  "version_timeline": [{"from_index": i, "version_id": "delivery:whisper:" + key if clip else key}
+                                       for i, (key, clip) in enumerate(timeline)]}
+        kept = {"manual", active, *(key for key, _ in timeline)}
+        self.check_first_publication(source, {key: value for key, value in versions.items() if key in kept})
+
+    def test_first_publication_tolerates_damaged_versions_and_timeline_points(self):
+        self.check_first_publication({**VOICES[2], "versions": 7}, {})
+        versions = {"old": {"persona_state": {"speaker": "Amelie"}}, "manual": None, "new": VOICES[1]}
+        for timeline in (7, [None, {}, {"version_id": ["bad"]}]):
+            with self.subTest(timeline=timeline):
+                self.check_first_publication({**VOICES[2], "versions": versions, "version_timeline": timeline}, {"manual": None})
+
     @example(data=({"JOSÉ": {"alias": "José"}}, "José"))
     @example(data=({"TOM": VOICES[0], "PIP": {"alias": "TOM"}}, "PIP"))
     @example(data=({"Jose": {"alias_of": "JOSE"}, "JOSE": {"alias_of": "Jose"}}, "Jose"))
@@ -265,7 +296,7 @@ class PersonaNameLookupPropertyTests(unittest.TestCase):
 
     def test_the_shared_profile_is_in_force(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(3, len(configured))
+        self.assertEqual(4, len(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 

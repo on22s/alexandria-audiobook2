@@ -54,16 +54,16 @@ def iter_json_array_items(text: str, key: str):
         yield obj
 
 
-def _repo_rel(module: str) -> str:
+def _repo_rel(module: str, repo_relative: bool = False) -> str:
     rel = Path(module).as_posix()
-    if rel.startswith(("app/", "tools/")):
+    if repo_relative or rel.startswith(("app/", "tools/")):
         return rel
     return f"app/{rel}"
 
 
-def read_fermut(path: Path, repo: Path, modules: list[str]) -> dict:
+def read_fermut(path: Path, repo: Path, modules: list[str], *, repo_relative: bool = False) -> dict:
     text = path.read_text(encoding="utf-8")
-    wanted = {_repo_rel(m) for m in modules}
+    wanted = {_repo_rel(m, repo_relative) for m in modules}
     counts: dict[str, int] = defaultdict(int)
     skipped_on_modules: dict[str, int] = defaultdict(int)
     survivors = []
@@ -170,7 +170,7 @@ def first_failure(output: str) -> str:
     return f"no unittest failure in the output; last line: {tail[-1][:200]}" if tail else "no output"
 
 
-def read_cosmic_ray(path: Path, first_kills: Path | None = None) -> dict:
+def read_cosmic_ray(path: Path, first_kills: Path | None = None, *, repo_relative: bool = False) -> dict:
     # Not read-only: a run stopped at the cap can leave a hot journal, which
     # only a writable connection rolls back ("attempt to write a readonly
     # database" otherwise). The session is the wrapper's own copy.
@@ -190,7 +190,7 @@ def read_cosmic_ray(path: Path, first_kills: Path | None = None) -> dict:
         # The session stores the enum NAMES (NORMAL, SKIPPED, KILLED, ...).
         worker = worker.lower() if worker else None
         test = test.lower() if test else None
-        file = _repo_rel(module_path)
+        file = _repo_rel(module_path, repo_relative)
         final[job] = (file, int(line), f"{op} #{occ}", "pending" if worker is None else test or worker)
         if worker is None:
             counts["pending"] += 1
@@ -357,7 +357,7 @@ def build_report(args, fermut: dict | None, cr: dict | None, found: list[str]) -
         f"base ref:   {args.base_ref}",
         f"merge base: {args.merge_base}",
         f"head:       {args.head} (working tree)",
-        f"modules:    {' '.join(_repo_rel(m) for m in args.modules)}",
+        f"modules:    {' '.join(_repo_rel(m, args.repo_relative) for m in args.modules)}",
         f"tests:      {args.tests}",
         f"tools:      fermut {args.fermut_version}, cosmic-ray {args.cosmic_ray_version}",
         f"times:      {args.times}",
@@ -408,14 +408,16 @@ def main(argv=None) -> int:
     p.add_argument("--times", required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--json-out", type=Path, required=True)
+    p.add_argument("--repo-relative", action="store_true",
+                   help="resolve module arguments and Cosmic Ray paths from the repo root, including bare .py files")
     p.add_argument("modules", nargs="+", help="module paths under app/ or tools/ (bare paths are relative to app/)")
     args = p.parse_args(argv)
     fermut = cr = None
     if _counted(args.fermut_status) and args.fermut_json.is_file():
-        fermut = read_fermut(args.fermut_json, args.repo, args.modules)
+        fermut = read_fermut(args.fermut_json, args.repo, args.modules, repo_relative=args.repo_relative)
     if _counted(args.cosmic_ray_status) and args.cosmic_ray_db.is_file():
         try:
-            cr = read_cosmic_ray(args.cosmic_ray_db, args.cosmic_ray_first_kills)
+            cr = read_cosmic_ray(args.cosmic_ray_db, args.cosmic_ray_first_kills, repo_relative=args.repo_relative)
         except sqlite3.Error as exc:  # a session cut short before init finished
             args.warn.append(f"Cosmic Ray session unreadable ({exc})")
     statuses = {"fermut": args.fermut_status, "Cosmic Ray": args.cosmic_ray_status}

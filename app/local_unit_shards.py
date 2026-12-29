@@ -2,6 +2,7 @@
 import contextlib
 import hashlib
 from importlib import metadata
+import importlib.util
 import json
 import math
 import os
@@ -19,6 +20,7 @@ import uuid
 
 from check_shard_reports import get_report_seconds, get_shard_report_errors
 from diagnostics import get_redacted_credentials
+from experiments.language_packages import OPENJTALK
 from skip_registry import get_shard_verdict
 from subprocess_ownership import (get_owned_exit_result, run_owned_capture,
                                  start_owned_subprocess, stop_owned_subprocess)
@@ -38,8 +40,32 @@ def get_default_workers():
     return 2
 
 
-# Each file with the options that pip needs for it. gradio would replace Pillow.
+# Each file with the options that the install needs for it. gradio would replace Pillow.
 UNIT_TEST_REQUIREMENTS = (('requirements-test.txt', ''), ('requirements-test-gradio.txt', '--no-deps '))
+
+
+def get_installed_version(name):
+    try:
+        return metadata.version(name)
+    except metadata.PackageNotFoundError:
+        return None
+
+
+def get_unit_test_install_commands():
+    """-> the commands that put the test packages into this Python, in order.
+
+    An environment from `uv venv` has no pip, and one with pip may have no uv.
+    """
+    if importlib.util.find_spec('pip'):
+        installer, uninstall, target = f'"{sys.executable}" -m pip', 'uninstall -y', ''
+    else:
+        installer, uninstall, target = 'uv pip', 'uninstall', f' --python "{sys.executable}"'
+    commands = [f'{installer} install {options}-r "{Path(__file__).with_name(name)}"{target}'
+                for name, options in UNIT_TEST_REQUIREMENTS]
+    if get_installed_version(OPENJTALK[0]):
+        # Both at once: removing only the old one deletes files that the new one needs.
+        commands.insert(0, f'{installer} {uninstall} {" ".join(OPENJTALK)}{target}')
+    return commands
 
 
 def get_unit_test_dependency_errors():
@@ -58,12 +84,12 @@ def get_unit_test_dependency_errors():
         name, separator, expected = requirement.partition('==')
         if not separator or not name or not expected:
             raise ValueError(f'Unit test dependency must be version-pinned: {requirement}')
-        try:
-            installed = metadata.version(name)
-        except metadata.PackageNotFoundError:
-            installed = 'missing'
+        installed = get_installed_version(name) or 'missing'
         if installed != expected:
             errors.append(f'{requirement} (installed: {installed})')
+        old, new = OPENJTALK
+        if name == new and (installed := get_installed_version(old)):
+            errors.append(f'{old} (installed: {installed}) shares a folder with {new}')
     return errors
 
 
@@ -763,6 +789,31 @@ def publish_worker_report(job):
     return report
 
 
+def prepare_numba_cache(temporary):
+    """Give each worker a writable copy of the test image's read-only cache."""
+    cache = Path(temporary) / 'numba'
+    template = os.environ.get('AA2_NUMBA_CACHE_TEMPLATE')
+    if template and Path(template).is_dir():
+        failure = None
+        try:
+            shutil.copytree(template, cache, copy_function=shutil.copyfile)
+        except FileExistsError:
+            raise  # The caller reused a folder, and its cache is not this call's to remove.
+        except OSError as error:
+            failure = error
+        # copyfile gives files fresh permissions. copytree still copies directory
+        # modes, so restore owner access for Numba's temporary files and renames.
+        for directory, _, _ in os.walk(cache):
+            os.chmod(directory, 0o700)
+        if failure is not None:
+            # The template only saves time. A partial copy can hold an index
+            # without its code, so this worker compiles from an empty folder.
+            shutil.rmtree(cache, ignore_errors=True)
+            print(f'Numba cache template {template} was not copied ({type(failure).__name__}). '
+                  'This worker compiles librosa again.', file=sys.stderr, flush=True)
+    return str(cache)
+
+
 def prepare_worker_environment(app, directory, protected_common, temporary):
     """Keep child processes and tests that write outside the checkout isolated too."""
     data = directory / 'data'
@@ -774,7 +825,7 @@ def prepare_worker_environment(app, directory, protected_common, temporary):
             'AA2_LOCAL_UNIT_COMMON_DIR': protected_common, **CPU_DEVICE_MASK,
             'TMPDIR': str(temporary), 'TEMP': str(temporary), 'TMP': str(temporary),
             # Concurrent cold librosa imports can race on numba's on-disk index.
-            'NUMBA_CACHE_DIR': str(Path(temporary) / 'numba'),
+            'NUMBA_CACHE_DIR': prepare_numba_cache(temporary),
             'ALEXANDRIA_DATA_DIR': str(data), 'GPU_LOCK': str(gpu_lock_dir / 'gpu.lock'),
             'AA2_TEST_GPU_LOCK_SET': '1'}
 
@@ -792,9 +843,7 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
     dependency_errors = get_unit_test_dependency_errors()
     if dependency_errors:
         raise RuntimeError('Unit test dependencies unavailable: ' + ', '.join(dependency_errors)
-                           + '. Install with: ' + ' and '.join(
-                               f'"{sys.executable}" -m pip install {options}-r "{Path(__file__).with_name(name)}"'
-                               for name, options in UNIT_TEST_REQUIREMENTS))
+                           + '. Install with:\n    ' + '\n    '.join(get_unit_test_install_commands()))
     artifacts = Path(os.path.abspath(report_dir)) if report_dir else get_artifact_root() / uuid.uuid4().hex
     validate_artifact_directory(repo, artifacts)
     if artifacts.exists() and any(artifacts.iterdir()):

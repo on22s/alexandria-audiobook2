@@ -330,13 +330,65 @@ async function run_probe(folder, probe, args, ondata, run, kernel) {
 
 // Stop cannot end a method of this file. Pinokio drops this object at Stop, and
 // the next run of install.js gets another one. So a method sees that its run is over.
+// On a page with a session, a run also has an id, such as "~/api/x/install.js&session=1".
+// Stop can then drop only the object of the id, so a run needs both.
 const installer = path.join(__dirname, "install.js")
-function ensure_run(kernel) {
+const sessions = new WeakMap()
+const has_object = (kernel, key, object) => kernel.memory?.local?.[key] === object
+const is_over = (run, kernel) => Boolean(kernel) && !(has_object(kernel, installer, run) &&
+  (!sessions.has(run) || has_object(kernel, ...sessions.get(run))))
+function ensure_object(kernel, key) {
   const { local } = kernel.memory
-  local[installer] = local[installer] || {}
-  return local[installer]
+  local[key] = local[key] || {}
+  return local[key]
 }
-const is_over = (run, kernel) => Boolean(kernel) && kernel.memory?.local?.[installer] !== run
+function ensure_run(kernel, id) {
+  if (is_over(kernel.memory.local[installer], kernel)) {
+    // Left by a run with an id.
+    delete kernel.memory.local[installer]
+  }
+  const run = ensure_object(kernel, installer)
+  if (id) {
+    sessions.set(run, [id, ensure_object(kernel, id)])
+  }
+  return run
+}
+
+const has_newer_object = (run, kernel) => Boolean(kernel.memory?.local?.[installer]) && !has_object(kernel, installer, run)
+
+// The file that a key of Pinokio stands for, and the rest of the key, such as "&session=1".
+function get_script(key, kernel) {
+  const windows = kernel.platform === "win32"
+  const { resolve } = windows ? path.win32 : path
+  const [name] = key.split(/\?|&session=/)
+  let file
+  try {
+    file = resolve(kernel.api.filePath(name, __dirname))
+  } catch (_) {
+    // An address that Pinokio does not know. It still equals itself.
+    file = resolve(__dirname, name)
+  }
+  // For Windows, "C:\Pinokio" and "c:\pinokio" are one folder.
+  return { file: windows ? file.toLowerCase() : file, session: key.slice(name.length) }
+}
+const get_running_keys = kernel => Object.entries(kernel.api?.running || {}).filter(([, running]) => running).map(([key]) => key)
+// Pinokio counts a script as running at once, but install.js has no object until its
+// first select(), and "uv cache clean" comes before. "except" is a key that does not count.
+const is_running = (kernel, script, except) => {
+  const { file } = get_script(script, kernel)
+  return get_running_keys(kernel).some(key => key !== except && get_script(key, kernel).file === file)
+}
+// The key of the script that started this run of install.js, if that script still runs.
+// Pinokio adds a key at the start of a run and deletes it at Stop. So that script comes
+// before install.js. If it comes after, it was stopped, and this is its next run (#3893).
+function get_caller_key({ path: own, caller }, kernel) {
+  const keys = get_running_keys(kernel)
+  const { file, session } = get_script(caller, kernel)
+  return keys.slice(0, keys.indexOf(own) + 1).find(key => {
+    const script = get_script(key, kernel)
+    return script.file === file && script.session === session
+  })
+}
 
 const get_state = async ({ folder, renewed }, environment, run, kernel) => {
   const state = await run_probe(environment, environmentProbe, [folder, environment, ...renewed], null, run, kernel)
@@ -400,9 +452,9 @@ async function rename_folder(from, to, run, kernel) {
 
 // A Stop between the two renames of a swap leaves no environment, and then the app
 // does not start. If there is a newer run, its select() puts the old one back.
-async function put_back(live, previous, kernel) {
+async function put_back(live, previous, run, kernel) {
   for (let attempt = 1; attempt <= 10; attempt++) {
-    if (kernel.memory?.local?.[installer] || fs.existsSync(live) || !fs.existsSync(previous)) {
+    if (has_newer_object(run, kernel) || fs.existsSync(live) || !fs.existsSync(previous)) {
       return
     }
     try {
@@ -718,18 +770,39 @@ class PythonEnvironment {
       }
     }
     if (is_over(run, kernel)) {
-      await put_back(live, previous, kernel)
+      await put_back(live, previous, run, kernel)
     }
   }
 }
 
-// Pinokio goes on with the answer of a stopped run if another run has started
-// meanwhile. The two would then write to the same folders, so there is no answer.
+// After Stop, a method answers without a plan, as a stopped shell does: update.js waits
+// for that answer, and until then the menu shows only "Updating" (#3894). But Pinokio
+// goes on with a stopped run if another run of the same script has started meanwhile.
+// Two runs of install.js would then write to the same folders, and the old run of
+// update.js (the caller) would end the new one. So in both cases there is no answer.
 for (const name of ["select", "confirm", "activate"]) {
   const method = PythonEnvironment.prototype[name]
-  PythonEnvironment.prototype[name] = function (req, ondata, kernel) {
-    const run = ensure_run(kernel)
-    return method.call(this, req, ondata, kernel).finally(() => is_over(run, kernel) && new Promise(() => {}))
+  PythonEnvironment.prototype[name] = async function (req, ondata, kernel) {
+    const { id, caller } = req.parent || {}
+    const run = ensure_run(kernel, id)
+    // Stop also drops the object of this key. So a run that starts later has another one.
+    const callerKey = caller && get_caller_key(req.parent, kernel)
+    const callerObject = callerKey && ensure_object(kernel, callerKey)
+    try {
+      const plan = await method.call(this, req, ondata, kernel)
+      if (!is_over(run, kernel)) {
+        return plan
+      }
+    } catch (error) {
+      if (!is_over(run, kernel)) {
+        throw error
+      }
+    }
+    const callerRuns = callerKey && has_object(kernel, callerKey, callerObject)
+    if (has_newer_object(run, kernel) || is_running(kernel, installer) ||
+        (caller && is_running(kernel, caller, callerRuns ? callerKey : null))) {
+      return new Promise(() => {})
+    }
   }
 }
 

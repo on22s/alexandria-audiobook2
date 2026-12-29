@@ -11,6 +11,7 @@ import weakref
 
 from hypothesis import example, given, strategies as st
 
+import core
 import lora_evidence
 from routers import lora as lora_router
 from routers import voicelab as voicelab_router
@@ -20,7 +21,8 @@ import train_lora
 import voicelab_language as vl
 from voicelab_settings import get_deduped_zip_name
 from tests import hypothesis_profile  # noqa: F401  # registers repo Hypothesis profile
-from tests.test_support import write_test_serving_adapter
+from tests.refactor_patch_helpers import patch_family
+from tests.test_support import use_private_cpu_fixture_lock, write_test_serving_adapter
 from tests.voicelab_language_support import (CAN_RESUME, ENGLISH, GERMAN, JAPANESE, POLISH, UNCLEAR, LanguageLab,
                                              get_rows, write_dataset_zip)
 
@@ -233,7 +235,7 @@ class ChoiceTests(unittest.TestCase):
         report = lab.get_preflight(**body)
         saved = []
         with patch.object(voicelab_router, "check_global_gpu_lock"), \
-             patch.object(voicelab_router, "claim_gpu_task", return_value="claim"), \
+             patch_family((core, voicelab_router), "claim_gpu_task") as claim, \
              patch.object(voicelab_router, "schedule_claimed_background_task",
                           lambda tasks, _name, _run, _task, work, **_options: tasks.add_task(work)), \
              patch.object(voicelab_router, "_revalidate_voicelab_runtime", return_value=None), \
@@ -242,6 +244,7 @@ class ChoiceTests(unittest.TestCase):
              patch.object(voicelab_router, "_persist_voicelab_run", side_effect=lambda _run, update: saved.append(json.dumps(update))):
             started = lab.client.post("/api/voicelab/start", json={**body, "preflight_id": report["preflight_id"]})
         self.assertEqual(200, started.status_code, started.text)
+        claim.assert_not_called()
         self.assertIn('"languages": {"german": 1}', "".join(saved))
         self.assertNotIn("Secret", "".join(saved))
 
@@ -431,6 +434,7 @@ class EvaluationTests(unittest.TestCase):
             lab.evaluate()
         self.assertEqual([0, 0, 0], still_loaded)
 
+    @use_private_cpu_fixture_lock()
     def test_a_better_checkpoint_is_tested_in_the_voices_language_and_can_be_promoted(self):
         for language, setup in (("japanese", "English"), ("japanese", "Auto"), ("english", "Japanese")):
             with self.subTest(language=language, setup=setup):
@@ -453,9 +457,12 @@ class EvaluationTests(unittest.TestCase):
                 self.assertEqual("mode_matched", summary["evidence_state"], summary)
                 compared = lab.client.get(f"/api/lora/models/{adapter_id}/comparison")
                 self.assertEqual(200, compared.status_code, compared.text)
-                promoted = lab.client.post(f"/api/lora/models/{adapter_id}/promote",
-                                           json={"expected_candidate_id": "epoch_002"})
+                with patch_family((core, lora_router, pursena_lora_serving), "claim_gpu_task",
+                                  wraps=core.claim_gpu_task) as claim:
+                    promoted = lab.client.post(f"/api/lora/models/{adapter_id}/promote",
+                                               json={"expected_candidate_id": "epoch_002"})
                 self.assertEqual(200, promoted.status_code, promoted.text)
+                claim.assert_called_once_with("lora_training")
 
     def test_earlier_english_results_stay_and_other_changes_are_explained(self):
         lab = LanguageLab(self, setup_language="Auto")

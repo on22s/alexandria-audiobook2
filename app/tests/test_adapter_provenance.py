@@ -110,7 +110,9 @@ class CodeLineageTest(unittest.TestCase):
 class BackfillTest(unittest.TestCase):
     def setUp(self):
         self.backfill = _load_backfill()
-        self.root = pathlib.Path(tempfile.mkdtemp())
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = pathlib.Path(directory.name)
 
     def _adapter(self, name, body, meta):
         d = self.root / name

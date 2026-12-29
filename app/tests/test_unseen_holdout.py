@@ -74,7 +74,9 @@ def _rows(start_id, start_t, n):
 
 class UnseenHoldout(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.tmp = directory.name
         self.src = os.path.join(self.tmp, "book")
         os.makedirs(self.src)
         # vol02 is the slice that became the training set, renumbered.
@@ -157,7 +159,9 @@ class SameVoiceGuard(unittest.TestCase):
     """
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.tmp = directory.name
         self.src = os.path.join(self.tmp, "book")
         os.makedirs(self.src)
         self.trained = os.path.join(self.tmp, "trained.zip")

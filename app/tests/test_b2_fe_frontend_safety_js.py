@@ -604,7 +604,7 @@ const callerChecks = [
     ['app-core.js', "_startPolling('delivery_retry', () => API.get('/api/annotated_script/delivery_review/status/' + encodeURIComponent(claim), {timeoutMs: 10000})"],
     ['app-core.js', "const statusUrl = admitted ? '/api/status/audio' : `/api/status/audio?batch_token=${start.token}`;"],
     ['app-core.js', "const audio = await API.get(statusUrl, {timeoutMs: 10000});"],
-    ['app-core.js', "const chunks = await ensureChunkRefresh(false, {timeoutMs: 10000});"],
+    ['app-core.js', "const chunks = await ensureChunkRefresh(false, {timeoutMs: 10000, batchPoll});"],
     ['app-core.js', "_startPolling(taskName, () => API.get(`/api/status/${taskName}`, {timeoutMs: 10000})"],
     ['app-editor-review.js', "_startPolling('logs:outlier_check', () => API.get('/api/status/outlier_check', {timeoutMs: 10000})"],
     ['app-reports.js', "_startPolling('report_explanation', () => API.get('/api/status/report_explanation', {timeoutMs: 10000})"],
@@ -1199,6 +1199,102 @@ assert.strictEqual(el('m4b-cover-status').textContent, 'Bad Gateway', `m4b-cover
 ctx.fetch = async () => jsonRefusal(409);
 await ctx.removeM4bCover();
 assert.strictEqual(el('m4b-cover-status').textContent, expectedEs, `removeM4bCover dropped translation: ${el('m4b-cover-status').textContent}`);
+''')
+
+    def test_six_raw_fetch_actions_report_real_error_responses(self):
+        # #4055: real Response bodies, so a site that parses before checking the status throws a real SyntaxError.
+        self.run_js(r'''
+const read = name => fs.readFileSync(path.join(JS_DIR, name), 'utf8');
+const core = read('app-core.js');
+const scripts = read('app-scripts.js');
+const fields = {};
+const toasts = [];
+const el = id => (fields[id] ||= {
+    value: '', textContent: '', className: '', listeners: {},
+    addEventListener(type, fn) { this.listeners[type] = fn; },
+    pause() {}, load() {}, removeAttribute() {},
+});
+const ctx = {
+    Map, WeakMap, Set, Symbol, Intl, FormData, File, AbortController,
+    console: { error() {}, debug() {} },
+    document: { documentElement: { setAttribute() {} }, getElementById: el, querySelectorAll: () => [] },
+    bootstrap: { Modal: { getOrCreateInstance: () => ({ show() {}, hide() {} }) } },
+    addEventListener() {},
+    showConfirm: async () => true,
+    showToast: (...args) => toasts.push(args),
+    createAudioChannelPicker: () => ({ getSelection: () => ({ channel: 'mix', token: 'a'.repeat(32) }), dispose() {} }),
+    chunkSnapshotBook: 'A', currentBookFilename: 'A', chunkSnapshotBookToken: 'b'.repeat(64),
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+vm.runInContext(read('app-i18n.js'), ctx);
+const es = loadLocaleInto(ctx, 'es-419');
+ctx.applyUiLocale('es-419');
+for (const [source, start, end] of [
+    [core, 'function showActionError(', 'function showConfirm('],
+    [core, 'const API = {', 'function getTaskLogUpdate('],
+    [core, '// Handle M4B cover image upload', 'window.cancelM4B ='],
+    [scripts, 'const pendingLibraryVoiceRemovals =', 'window.openDesignedVoiceForEdit ='],
+    [scripts, 'function _cloneImportFields()', 'window.playCloneVoice ='],
+    [scripts, 'window.deleteCloneVoice =', '// --- LoRA Training ---'],
+]) { vm.runInContext(sliceBetween(source, start, end), ctx); }
+vm.runInContext(read('app-pronunciation.js'), ctx);
+vm.runInContext("pronunciationBook = chunkSnapshotBookToken; pronunciationLines = [{id: 0, uid: 'u0'}];", ctx);
+el('pronunciation-line').value = '0';
+el('pronunciation-audition-original').value = 'Rom';
+ctx._openCloneImportModal(new File(['wav'], 'sample.wav', { type: 'audio/wav' }));
+el('clone-import-ref-text').value = 'Synthetic words';
+el('clone-import-rights-confirmed').checked = true;
+
+// Every site shows its failure through describeApiError, so its argument is the error the user is told about.
+let reported;
+const describe = ctx.describeApiError;
+ctx.describeApiError = error => { reported = error; return describe(error); };
+
+const cloneButton = { closest: () => ({ querySelector: () => ({ value: 'clone:c1' }) }) };
+const lastToast = () => toasts.at(-1)?.[0];
+const sites = {
+    deleteDesignedVoice: async () => { await ctx.deleteDesignedVoice('v1', {}); return lastToast(); },
+    deleteCloneVoice: async () => { await ctx.deleteCloneVoice(cloneButton); return lastToast(); },
+    submitCloneImport: async () => { await el('clone-import-submit').onclick(); return lastToast(); },
+    cleanupPrepare: async () => { await el('clone-cleanup-prepare').onclick(); return lastToast(); },
+    auditionPronunciation: async () => { await ctx.auditionPronunciation('original'); return lastToast(); },
+    coverUpload: async () => {
+        await el('m4b-cover-input').listeners.change({ target: { files: [new File(['img'], 'cover.png')] } });
+        return el('m4b-cover-status').textContent;
+    },
+};
+const html = '<html>Bad Gateway</html>';
+const keyed = {
+    detail: 'Audio is already running.', message_key: 'error.task.already_running',
+    message_values: { task: 'Audio' }, data: { task: 'audio' },
+};
+const translated = es[keyed.message_key].replace('{task}', 'Audio');
+assert.notStrictEqual(translated, keyed.detail);
+const cases = [
+    ['html 502', html, 502, 'Bad Gateway', 'Bad Gateway'],
+    ['html 502 without a reason phrase', html, 502, '', 'HTTP 502'],
+    ['plain 500', 'Internal Server Error', 500, 'Internal Server Error', 'Internal Server Error'],
+    ['empty 503', null, 503, 'Service Unavailable', 'Service Unavailable'],
+    ['json 400', JSON.stringify({ detail: 'Synthetic refusal.' }), 400, 'Bad Request', 'Synthetic refusal.'],
+    ['keyed json 409', JSON.stringify(keyed), 409, 'Conflict', translated],
+];
+const problems = [];
+for (const [site, act] of Object.entries(sites)) {
+    for (const [label, body, status, statusText, expected] of cases) {
+        toasts.length = 0;
+        reported = undefined;
+        ctx.fetch = async () => new Response(body, { status, statusText });
+        const shown = String(await act());
+        if (!shown.endsWith(expected)) { problems.push(`${site}, ${label}: shows ${shown}`); }
+        if (reported?.status !== status) { problems.push(`${site}, ${label}: status ${reported?.status}`); }
+        if (label.startsWith('keyed')) {
+            const kept = { message_key: reported?.messageKey, message_values: reported?.messageValues, data: reported?.data, detail: reported?.message };
+            try { assert.deepEqual(kept, keyed); } catch { problems.push(`${site}, ${label}: kept ${JSON.stringify(kept)}`); }
+        }
+    }
+}
+assert.deepStrictEqual(problems, []);
 ''')
 
     def test_sound_mixes_context_and_all_nine_modules_translate_api_errors(self):

@@ -11,7 +11,7 @@ from pathlib import Path
 COMPLETION_DEPENDENCY_MODULES = (
     'generation_completion.py', 'json_depth.py', 'source_encoding.py',
     'script_selection_binding.py', 'docx_publication.py',
-    'project_scope_files.py', 'docx_preview.py',
+    'project_scope_files.py', 'docx_preview.py', 'xml_namespace_limits.py',
     'source_upload_publication.py', 'source_upload_stage.py',
     'publication_source.py', 'adapter_publication.py',
     'audio_take_history.py', 'audio_source_io.py',

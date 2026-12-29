@@ -1,13 +1,17 @@
 """Matching model entries against analyzed source quote regions."""
 
 import bisect
+import operator
 import re
+import unicodedata
 from collections import defaultdict, deque
 from functools import lru_cache
 from typing import NamedTuple
 from lazy_regex import lazy_compile
 from cliff_review_source_order import normalize_text
+from literal_fidelity import _normalized_with_offsets
 from silent_word_characters import remove_silent_word_characters
+from source_normalization import iter_source_paragraph_ranges
 from zenith_text_normalization import _APOSTROPHE_FOLD
 from bracket_roles import is_model_system_row
 from dialogue_spans import (
@@ -23,11 +27,13 @@ from dialogue_spans import (
 
 from roxy_quote_vocabulary import (
     QUOTE_MARKS,
+    _LEADING_PAUSE_HALF,
     _PAIR_OPENERS,
     _QUOTE_CHARS,
     _ROW_PLACEMENT_WORDS,
     _SENTENCE_END,
     _SINGLE_QUOTE_OPEN_CLOSE,
+    _TRAILING_PAUSE_HALF,
 )
 from roxy_single_quote_spans import (
     _get_outer_quote_intervals,
@@ -42,7 +48,7 @@ from roxy_single_quote_spans import (
     matches_auto_quote_roles,
 )
 from roxy_quote_regions import _iter_single_quote_regions, analyze_outer_quote_regions
-from roxy_system_quotes import _get_carried_paragraph_reading
+from roxy_system_quotes import _get_carried_paragraph_reading, iter_chunk_quote_analyses
 
 
 
@@ -715,6 +721,92 @@ def _find_earliest_run_place(run, text, min_pos, *, contains=None):
     return None
 
 
+def _make_row_speller(source_text):
+    """-> a function that takes row texts in reply order and returns each with its letters encoded as in `source_text` (#3246).
+
+    `á` can be one character, or `a` and a combining mark. They are the same letter, but the checks of this module compare
+    raw characters and raw offsets. A book can hold either form, or both, and a model mostly replies with the first.
+    Each row is placed by its word characters, at or after the row before it. A letter that is not canonically equal to
+    the one at its place, apart from its case, stays as it is, so a wrong accent is still wrong.
+    """
+    composed_source, source_spans = _normalized_with_offsets(source_text)
+    chars, offsets = _get_word_chars(composed_source)
+    # A row starts and ends at one of these. `ß` folds to two characters, and a row cannot start at the second.
+    edges = [at for at, (before, offset) in enumerate(zip([-1, *offsets], offsets, strict=False))
+             if before < offset and not (offset and _ROW_WORD_CHAR.match(composed_source[offset - 1]))] + [len(chars)]
+    known_edges, missed, cursor = set(edges), set(), 0
+
+    def spell(text):
+        nonlocal cursor
+        composed, spans = _normalized_with_offsets(text)
+        needle, row_offsets = _get_word_chars(composed)
+        if needle in missed:
+            return text
+        at = chars.find(needle, cursor)
+        while at >= 0 and not (at in known_edges and at + len(needle) in known_edges):
+            # Go on at the next word, not at the next letter. A long word would take quadratic time.
+            at = chars.find(needle, edges[bisect.bisect_right(edges, at)])
+        if at < 0:
+            missed.add(needle)
+            return text
+        cursor = at + len(needle)
+        parts, copied = [], 0
+        for row_at, source_at in zip(row_offsets, offsets[at:cursor], strict=True):
+            (begin, end), (low, high) = spans[row_at], source_spans[source_at]
+            letter, source_letter = text[begin:end], source_text[low:high]
+            if begin < copied or letter == source_letter:
+                continue
+            own = _get_composed_letter(letter)
+            if own.lower() != _get_composed_letter(source_letter).lower():
+                continue
+            # The gate accepts `É` for `é`, so a letter in another case keeps its case. Only U+1FBE has no such spelling.
+            cased = (source_letter, source_letter.lower(), source_letter[:1].title() + source_letter[1:], letter)
+            parts += text[copied:begin], next((part for part in cased if part.lower() == source_letter.lower()
+                                               and _get_composed_letter(part) == own), source_letter)
+            copied = end
+        return "".join(parts) + text[copied:]
+
+    return spell
+
+
+def _get_composed_letter(letter):
+    return unicodedata.normalize("NFC", remove_silent_word_characters(letter))
+
+
+def _spell_rows(entries, get_speller):
+    """-> `entries` with the text of each row spelled by `get_speller(row)`, or `entries` itself if no text changes."""
+    rows = []
+    for entry in entries:
+        text = entry.get("text") if isinstance(entry, dict) else None
+        spell = get_speller(entry) if isinstance(text, str) else None
+        spelled = spell(text) if spell else text
+        rows.append(entry if spelled == text else {**entry, "text": spelled})
+    return entries if all(map(operator.is_, rows, entries)) else rows
+
+
+def _get_source_spelled_rows(source_text, entries):
+    """-> `entries` with each letter encoded as the source encodes it, or `entries` itself if no letter differs (#3246)."""
+    texts = [row["text"] for row in entries if isinstance(row, dict) and isinstance(row.get("text"), str)]
+    if all(unicodedata.is_normalized("NFC", text) for text in (source_text, *texts)):
+        return entries
+    speller = _make_row_speller(source_text)
+    return _spell_rows(entries, lambda row: speller)
+
+
+def _get_role_spelled_rows(source_text, entries, quote_analysis):
+    """-> `entries` with each SPOKEN or NARRATOR row encoded as the regions of its own role encode it (#3246).
+
+    Only a source that holds both encodings needs this. If a row before `“Olé!”` is missing or edited, the speech can take
+    the encoding of an `Olé` in the narration.
+    """
+    if any(unicodedata.is_normalized(form, source_text) for form in ("NFC", "NFD")):
+        return entries
+    regions = (quote_analysis or _split_quote_regions(source_text)[0]).get("regions") or ()
+    spellers = [(role, _make_row_speller(" ".join(region["text"] for region in regions if region["type"] == role)))
+                for role in ("SPOKEN", "NARRATOR")]
+    return _spell_rows(entries, lambda row: next((spell for role, spell in spellers if row.get("type") == role), None))
+
+
 def _find_earliest_match_in_runs(runs, item, min_pos, contains):
     """-> earliest-ending `(start_pos, end_pos)` across disjoint ordered `runs` at `>= min_pos`."""
     for run in runs:
@@ -916,6 +1008,31 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
     return role_findings
 
 
+def _iter_term_paragraphs(source_text, analysis):
+    """-> the ranges of the paragraphs whose quotations are all words that the narrator may say (#4250).
+
+    Marks elsewhere in the chunk that Auto cannot verify say nothing about such a paragraph. The paragraphs are read in
+    order, as the chunks of a book are, because a term in a speech that is still open belongs to the speaker.
+    """
+    if _LEADING_PAUSE_HALF.match(source_text.strip()) or _TRAILING_PAUSE_HALF.search(source_text.strip()):
+        return  # Beside a pause that a chunk edge cuts, every row keeps its check (#3305, #3358).
+    ranges = list(iter_source_paragraph_ranges(source_text))
+    # Without the break behind it, a paragraph hides a single-quoted speech that has no closer.
+    readings = iter_chunk_quote_analyses(
+        [source_text[start:end].rstrip() + "\n\n" for start, end in ranges], style="",
+        initial_depth=analysis.get("initial_depth", 0), initial_outer_opener=analysis.get("initial_outer_opener"))
+    for (start, end), reading in zip(ranges, readings, strict=True):
+        spans = [(source_text[start + first:start + last], role) for first, last, role in reading.get("auto_quote_spans") or ()]
+        if spans and not reading.get("auto_quote_unverified") and all(_is_narrated_term(*span) for span in spans):
+            yield start, end
+
+
+def _is_narrated_term(quote, role):
+    """An undecided quotation can be speech if it is a sentence (`The “Go home!” was loud.`) or in single quotes."""
+    return quote[0] not in _SINGLE_QUOTE_OPEN_CLOSE and (
+        role == "NARRATOR" or role is None and "," not in quote and _SENTENCE_END.isdisjoint(quote))
+
+
 def _is_local_dash_paste_candidate(source_text):
     """True when a paste without saved analysis may hold #3067/#3069 dash or guillemet turns."""
     return (("—" in source_text or "–" in source_text)
@@ -924,9 +1041,8 @@ def _is_local_dash_paste_candidate(source_text):
                       or any(mark in source_text for mark in _SINGLE_QUOTE_OPEN_CLOSE))))
 
 
-def _quote_region_findings(source_text, entries, quote_analysis=None,
-                           quoted_must_be_spoken=True,
-                           unquoted_must_be_narrator=True, *, model_system=False):
+def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, quoted_must_be_spoken,
+                                     unquoted_must_be_narrator, model_system):
     """Return (findings, quote_gate) with telemetry local to this validation.
 
     NOT A FINDING - TELEMETRY. A narration-only chunk legitimately contains no
@@ -1132,6 +1248,14 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
                                                          speech_starts=speech_starts, narrated_ranges=quote_ranges,
                                                          spoken_ranges=[span[:2] for span in reply_ranges])
                           if unverified_ranges or quote_ranges or reply_ranges else set())
+    if range_analysis and range_analysis.get("auto_quote_unverified") and not range_analysis.get("auto_quote_spans"):
+        terms = _get_unverified_entry_numbers(source_text, entries, (), speech_starts=speech_starts,
+                                              narrated_ranges=_iter_term_paragraphs(source_text, range_analysis))
+        # A row without words has no place in a paragraph.
+        for number in terms:
+            entry = entries[number - 1]
+            if isinstance(entry, dict) and _ROW_PLACEMENT_WORDS.search(str(entry.get("text") or "")):
+                unverified_numbers.add(number)
     german_inches = {_number_mark_token(source_text, at)
                      for at in source_analysis.get("carried_german_inches", _classify_german_high_marks(source_text)[2])}
     content_ranges = [(start, end) for _, start, end, _ in adopted_spans]
@@ -1212,6 +1336,25 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         if finding is not None:
             findings.append(finding)
     return findings, "ran"
+
+
+def _quote_region_findings(source_text, entries, quote_analysis=None,
+                           quoted_must_be_spoken=True,
+                           unquoted_must_be_narrator=True, *, model_system=False):
+    """Judge the rows in the character encoding of the source, and if they fail as they are typed (#3246)."""
+    def judge(rows):
+        return _get_typed_quote_region_findings(
+            source_text, rows, quote_analysis, quoted_must_be_spoken=quoted_must_be_spoken,
+            unquoted_must_be_narrator=unquoted_must_be_narrator, model_system=model_system)
+
+    spelled = _get_source_spelled_rows(source_text, entries)
+    findings, quote_gate = judge(spelled)
+    if findings:
+        # Where a source holds a word in both encodings, a row can take the one of another copy.
+        for rows in (_get_role_spelled_rows(source_text, spelled, quote_analysis), entries):
+            if rows is not spelled and not (other := judge(rows))[0]:
+                return other
+    return findings, quote_gate
 
 
 def _place_row(source_text, text, start=0):

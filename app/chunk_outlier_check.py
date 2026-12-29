@@ -53,8 +53,8 @@ def get_outlier_voice_config(root):
 def check_chunk_outliers(snapshot, check_active, progress=None, *, decode=None):
     from chunk_outliers import decode_take_acoustics, get_outlier_scores
     from speaker_traits import get_entry_speaker
-    from tts import get_resolved_speaker
-    from voice_drift import get_drift_voice_groups
+    from tts import VoiceAliasResolutionError, get_resolved_speaker
+    from voice_drift import _get_line_voice_groups
     decode = decode or decode_take_acoustics
     chunks, voices = snapshot['chunks'], snapshot['book']['voices']
     targets = [index for index, chunk in enumerate(chunks)
@@ -74,11 +74,23 @@ def check_chunk_outliers(snapshot, check_active, progress=None, *, decode=None):
                                     'split the book into smaller books. No results saved.')
 
     ensure_active()
-    _groups, voice_keys = get_drift_voice_groups(chunks, voices)
+    _groups, voice_keys, voice_errors = _get_line_voice_groups(chunks, voices)
+    group_keys = {}
+    for index in targets:
+        if index in voice_errors:
+            continue
+        try:
+            character = get_resolved_speaker(get_entry_speaker(chunks[index]), voices)
+        except VoiceAliasResolutionError:
+            # A legacy speaker label can follow a different alias chain.
+            continue
+        group_keys[index] = (character, voice_keys[index])
     groups, measurements = {}, {}
     root = os.path.realpath(snapshot['root'])
     def measure(index):
         ensure_active()
+        if index not in group_keys:
+            return {'error': 'Cannot resolve the voice for this line.'}
         chunk = chunks[index]
         relative = chunk['audio_path']
         unavailable = {'error': 'Audio is missing or outside the selected book.'}
@@ -130,8 +142,7 @@ def check_chunk_outliers(snapshot, check_active, progress=None, *, decode=None):
                 future.cancel()
     stopped.clear()
     for index in targets:
-        character = get_resolved_speaker(get_entry_speaker(chunks[index]), voices)
-        groups.setdefault((character, voice_keys[index]), []).append(index)
+        groups.setdefault(group_keys.get(index), []).append(index)
     results = {}
     for members in groups.values():
         ensure_active()

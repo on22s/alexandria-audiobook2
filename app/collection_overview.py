@@ -33,7 +33,7 @@ listening; that limit is disclosed in the evidence. Absent/stale/corrupt
 evidence stays ``needs_review``/``unknown`` — render knowledge is never
 invented from an inactive book or a partial/scoped/chapter artifact.
 """
-from json_depth import SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH, loads_bounded
+from json_depth import CHECKPOINT_MAX_JSON_DEPTH, SCRIPT_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH, loads_bounded
 import hashlib
 import json
 import os
@@ -387,7 +387,7 @@ def _has_finished_threepass_checkpoint(snapshot, name):
         if entry.get('raw') is None or entry.get('sha') == 'unavailable':
             return False
         try:
-            checkpoint = _parse_json_bytes(entry['raw'], max_depth=SCRIPT_MAX_JSON_DEPTH)
+            checkpoint = _parse_json_bytes(entry['raw'], max_depth=CHECKPOINT_MAX_JSON_DEPTH)
         except (OSError, ValueError, TypeError, RecursionError):
             return False
         if (not isinstance(checkpoint, dict) or 'storage' in checkpoint
@@ -836,7 +836,6 @@ def get_saved_book_overview(scripts_dir, name, get_voice_rows, *, active_workspa
     voice_entry = snapshot.get(f'{name}.voice_config.json')
     voices = _voices_stage_from_entry(voice_entry, entries, get_voice_rows)
     voice_sha = (voice_entry or {}).get('sha') if voice_entry else None
-    receipt_sha = (receipt_entry or {}).get('sha') if receipt_entry else None
     # --- Active fencing: name match + exact DATA_DIR bytes ---
     # The router supplies active byte hashes (None = active file missing)
     # whenever active_saved_name is set. Same book_id under two names

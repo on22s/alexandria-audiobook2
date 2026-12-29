@@ -23,8 +23,8 @@ from tests.refactor_patch_helpers import patch_target
 @unittest.skipUnless(is_synthesis_workspace_supported(), 'Registered restore staging requires durable directory storage')
 class EditorTakeRestorationTests(unittest.TestCase):
     @contextmanager
-    def fixture(self,journal=False):
-        with restore_cases.TakeRestorationTests().prepared(journal) as args,ExitStack() as stack:
+    def fixture(self,journal=False,first_take=False):
+        with restore_cases.TakeRestorationTests().prepared(journal,first_take=first_take) as args,ExitStack() as stack:
             root,manager,_,request,*_=args
             state=copy.deepcopy(core.process_state)
             for entry in state.values():entry['running']=False
@@ -53,6 +53,40 @@ class EditorTakeRestorationTests(unittest.TestCase):
                 selected=manager.get_saved_chunks()[0]
                 self.assertEqual(selected['audio_revision'],origin['audio_revision'])
                 self.assertEqual((root/selected['audio_path']).read_bytes(),original)
+
+    def test_first_take_restores_through_the_editor_again_after_a_new_take(self):
+        """#3924: New take, Check & restore, New take, Check & restore, as the Editor sends them."""
+        for journal in (False, True):
+            with self.subTest(journal=journal), self.fixture(journal, first_take=True) as (args, client, state):
+                root, manager, _, request, origin, original, current, displaced, _ = args
+                self.assertNotIn('take', origin)
+                body = vars(request)
+                book = {'expected_book_token': body['expected_book_token'], 'expected_uid': current['uid']}
+                for number in range(2):
+                    listed = client.get('/api/take_snapshots', params={
+                        'expected_book_token': body['expected_book_token'], 'uid': current['uid']}).json()['records']
+                    first = [row for row in listed if row['audio_revision'] == origin['audio_revision']]
+                    self.assertTrue(first and all(row['has_restore_evidence'] for row in first), listed)
+                    response = client.post('/api/chunks/0/take_restore', json={
+                        **body, 'version': first[0]['version'], 'expected_audio_path': current['audio_path'],
+                        'expected_take': current['take'], 'expected_audio_revision': current['audio_revision']})
+                    self.assertEqual(200, response.status_code, response.text)
+                    self.assertEqual('done', state['audio']['status'], state['audio'])
+                    self.assertEqual({}, core._task_claims)
+                    selected = manager.get_saved_chunks()[0]
+                    self.assertNotIn('take', selected)
+                    self.assertEqual(origin['take_publication'], selected['take_publication'])
+                    self.assertEqual(original, (root / selected['audio_path']).read_bytes())
+                    if number:
+                        break
+                    # The Editor's New take button sends the missing counter plus one.
+                    edited = client.post('/api/chunks/0', params=book, json={'take': selected.get('take', 0) + 1})
+                    self.assertEqual(200, edited.status_code, edited.text)
+                    source = root / 'again.wav'
+                    source.write_bytes(displaced)
+                    manager._publish_generated_chunk_audio(manager.load_chunks()[0], str(source), 'NARRATOR')
+                    current = manager.load_chunks()[0]
+                    self.assertEqual(1, current['take'])
 
     def test_a_take_that_is_made_again_and_restored_does_not_revive_an_old_undo(self):
         for journal in (False, True):

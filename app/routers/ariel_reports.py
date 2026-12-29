@@ -90,7 +90,7 @@ async def explain_report(filename: str, background_tasks: BackgroundTasks):
     try:
         info = await asyncio.to_thread(get_review_report_info, filepath)
     except (OSError, ValueError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if info["incomplete"]:
         raise HTTPException(status_code=409, detail="Incomplete reviews retain their deterministic summary")
 

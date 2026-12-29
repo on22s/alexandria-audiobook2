@@ -547,6 +547,7 @@ class ReadalongR2JsTests(unittest.TestCase):
                   " console.error('FAIL scenario: ' + (e && e.stack || e)); process.exit(1); });\n")
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False,
                                          encoding="utf-8") as tmp:
+            self.addCleanup(os.unlink, tmp.name)
             tmp.write(runner)
             tmp.flush()
             res = subprocess.run(["node", tmp.name], capture_output=True,

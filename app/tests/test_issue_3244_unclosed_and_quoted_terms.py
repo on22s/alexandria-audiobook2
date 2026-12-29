@@ -505,6 +505,49 @@ class QuotedTermTests(unittest.TestCase):
                 self.assertIsNotNone(pq.get_lexical_question(text, get_analyses([text], "lexical")[0]))
                 self.assertEqual([None], get_rows([text], "lexical"))
 
+    def test_lexical_asks_nothing_about_what_somebody_told_her(self):
+        # Auto leaves these words to the model (#4305). The lexical rules know them as speech.
+        for text, words in (("He asked her “Where are you going?” She only laughed.", "Where are you going?"),
+                            ("He told her “no, only the old one,” and left.", "no, only the old one,")):
+            for style in ("“”", '""'):
+                chunk = text.replace("“", style[0]).replace("”", style[1])
+                with self.subTest(chunk=chunk):
+                    self.assertEqual([None], get_rows([chunk], "auto"))
+                    self.assertEqual([(N, S, N)], [tuple(kind for kind, _ in rows) for rows in get_rows([chunk], "lexical")])
+                    # Another quotation can still be a question. The model then decides hers too, as in Auto.
+                    asked = chunk + " Nobody liked the “new way” of doing things."
+                    self.assertEqual([None], get_rows([asked], "lexical"))
+                    for role in (S, N):
+                        lead, tail = chunk.split(style[0] + words + style[1])
+                        rows = make_rows((N, lead.strip()), (role, words), (N, tail.strip()), (N, "Nobody liked the new way of doing things."))
+                        self.assertEqual((True, True), (is_accepted(asked, rows, "auto"), is_accepted(asked, rows, "lexical")))
+        # Without a verb of speech these rules still narrate her quotation.
+        self.assertEqual([[(N, "He turned to her"), (N, "You should go."), (N, "She nodded.")]],
+                         get_rows(["He turned to her “You should go.” She nodded."], "lexical"))
+
+    def test_lexical_asks_about_the_words_on_a_sign_as_auto_does(self):
+        # Auto leaves a described sign to the model (#4289). Lexical voiced it.
+        text = "There was a rusty “Keep out!” sign on the gate."
+        reasons = [get_decisions([text], mode)[0] for mode in ("auto", "lexical")]
+        self.assertEqual((None, None, "auto_quote_role_undecided"), reasons[0])
+        self.assertEqual(reasons[0], reasons[1])
+        for role in (S, N):
+            rows = make_rows((N, "There was a rusty"), (role, "Keep out!"), (N, "sign on the gate."))
+            self.assertTrue(is_accepted(text, rows, "lexical"))
+
+    def test_a_compact_reply_never_hides_a_tagged_speech(self):
+        # Beside a quotation that lexical settles, and beside one that it asks about (#4419).
+        for text in ("He asked her “Ready?” ", "The matter of “honour” came up again. "):
+            for system in (False, True):
+                params = replace(get_params("lexical"), pass1_format="compact", model_system=system)
+                chunk, attempts = text + "‘Keep going,’ Inez said.", []
+                reply = [{"n": n, "type": N} for n in range(1, len(compact_pass1.split_units(chunk)) + 1)]
+                with self.subTest(chunk=chunk, system=system), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual([], compact_pass1.segment_chunk_compact(
+                        get_client(reply), "stub", chunk, params, attempt_sink=attempts))
+                    self.assertEqual(1, len(attempts))
+                    self.assertTrue(attempts[0]["failure_codes"])
+
     def test_lexical_still_finishes_a_book_with_dash_dialogue(self):
         # Auto's gate refuses the right reply for a term beside a dash turn, so a question there would stop the book.
         for text in ("El llamado «experto» se fue.\n\n—Vámonos —dijo Luis.", "The “hero” had left.\n\n—Let’s go, Tom said."):
@@ -978,6 +1021,22 @@ class ResumeTests(unittest.TestCase):
                 self.assertFalse(pq.is_completed_prefix_matching(
                     make_rows(*rows), chunks, 2, auto_quote_roles=False, segment_controls=get_params("lexical"),
                     quote_resolutions=[None, None], resolutions=labels, segment_chunk_counts=[5, 5]))
+
+    def test_lexical_resumes_a_book_from_before_both_changes(self):
+        # Before #4305 the marks gave her words to the narrator, and before #3244 they voiced the term beside them.
+        chunks = ["He asked her “Where are you going?” Nobody liked the “new way” of doing things.", "The road was empty."]
+        self.assertEqual([None], get_rows(chunks, "lexical")[:1])
+        for hers, term in ((N, S), (S, S)):
+            rows = [(N, "He asked her"), (hers, "Where are you going?"), (N, "Nobody liked the"), (term, "new way"),
+                    (N, "of doing things."), (N, "The road was empty.")]
+            for labels in (["quote_presegmented", "clean"], None):
+                for counts in ([5, 1], None):
+                    with self.subTest(hers=hers, labels=labels, counts=counts):
+                        self.assertTrue(is_resumed(chunks, "lexical", rows, labels, counts))
+                        for index, kind in ((0, S), (1, "SYSTEM"), (2, S), (3, N), (4, "SYSTEM")):
+                            wrong = [*rows]
+                            wrong[index] = (kind, rows[index][1])
+                            self.assertFalse(is_resumed(chunks, "lexical", wrong, labels, counts), wrong[index])
 
     def test_lexical_refuses_changed_roles(self):
         old, new = (["quote_presegmented", "clean"], [5, 1]), (["clean", "clean"], [3, 1])

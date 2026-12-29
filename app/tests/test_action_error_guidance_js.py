@@ -1,7 +1,13 @@
 """Action guidance preserves validation details and distinguishes HTTP from transport."""
+import json
 from pathlib import Path
 import subprocess
+import sys
 import unittest
+
+from hypothesis import example, given, strategies as st
+
+from tests import hypothesis_profile
 from tests.frontend_source import build_frontend_js_dir
 
 class ActionErrorGuidanceJsTests(unittest.TestCase):
@@ -249,3 +255,66 @@ process.on('beforeExit',()=>{assert(done,'async approval checks must complete');
         code=r'''const fs=require('fs'),vm=require('vm'),assert=require('assert');const s=fs.readFileSync(process.argv[1],'utf8');let messages=[];const c={showToast:(...args)=>messages.push(args)};vm.createContext(c);Object.assign(c,{t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),formatUiSafetyText:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),tSafety:(k,e,v={})=>({primary:'',secondary:null}),renderUiSafety:(target,k,e,v={})=>{target.textContent=String(e);},getIntlUiLocale:()=> 'en'});vm.runInContext(s.slice(s.indexOf('function showActionError('),s.indexOf('function showConfirm(')),c);for(const detail of ['Failed to fetch','NetworkError when attempting to fetch resource.','Load failed']){c.showActionError('Save failed',new Error(detail),'Check required fields.');const [text,type]=messages.at(-1);assert(text.includes('Could not reach Alexandria'));assert(text.includes('Review the current status before retrying'));assert(text.includes(detail));assert(text.includes('Check required fields.'));assert.strictEqual(type,'error');}for(const detail of ['Field X must be positive.','NetworkError is not an allowed model name']){const error=new Error(detail);error.status=422;c.showActionError('Save refused',error,'Check required fields.');const text=messages.at(-1)[0];assert(text.includes('Check required fields.'));assert(text.includes(detail));assert(!text.includes('Could not reach Alexandria'));}c.showActionError('Action failed',new Error('missing module'),'Repair installation.');assert(messages.at(-1)[0].includes('Repair installation.'));assert(messages.at(-1)[0].includes('missing module'));'''
         result=subprocess.run(['node','-e',code,str(source)],capture_output=True,text=True,timeout=15)
         self.assertEqual(result.returncode,0,result.stderr)
+
+
+# The real pop-up code with the real translations. An error message without a status is a lost connection
+# if it says so. `recovery` holds the arguments after the error: none, or one.
+POPUPS = r'''const fs=require('fs'),vm=require('vm'),path=require('path');
+const [js,i18n]=process.argv.slice(1),core=fs.readFileSync(path.join(js,'app-core.js'),'utf8'),shown=[];
+const c={showToast:(...a)=>shown.push(a),localStorage:{getItem:()=>null}};vm.createContext(c);
+vm.runInContext(fs.readFileSync(path.join(js,'app-i18n.js'),'utf8'),c);
+for(const locale of ['en','es-419','ja','zh-CN']){
+c.loaded={meta:{},messages:JSON.parse(fs.readFileSync(path.join(i18n,`ui.${locale}.json`),'utf8'))};
+vm.runInContext(`uiCatalogs.set('${locale}',loaded)`,c);}
+vm.runInContext(core.slice(core.indexOf('function showActionError('),core.indexOf('function showConfirm(')),c);
+for(const {locale,action,reason,recovery} of JSON.parse(fs.readFileSync(0,'utf8'))){
+vm.runInContext(`uiLocale='${locale}'`,c);c.showActionError(action,new Error(reason),...recovery);}
+process.stdout.write(JSON.stringify(shown));'''
+WITHOUT_RECOVERY = {"en": "{}. Details: {}", "es-419": "{}. Detalles: {}", "ja": "{}。詳細: {}", "zh-CN": "{}。详情：{}"}
+BLANK = ([], [None], [""], [" \n\t"])
+
+
+def get_popups(cases):
+    """What each `(locale, action, reason, recovery)` shows, with its type, time and whether it stays."""
+    script = build_frontend_js_dir()
+    page = subprocess.run(["node", "-e", POPUPS, str(script), str(Path(__file__).resolve().parent.parent / "static/i18n")],
+                          input=json.dumps([dict(zip(("locale", "action", "reason", "recovery"), case, strict=True)) for case in cases]),
+                          capture_output=True, text=True, encoding="utf-8", timeout=60)
+    if page.returncode:
+        raise AssertionError(page.stderr)
+    return json.loads(page.stdout)
+
+
+class MissingRecoveryTests(unittest.TestCase):
+    """An error without a recovery text still gives a pop-up (#4008)."""
+
+    def test_the_popup_shows_the_action_and_the_reason(self):
+        cases = [(locale, "Add voice", "The cast is full.", recovery) for locale in WITHOUT_RECOVERY for recovery in BLANK]
+        self.assertEqual([[WITHOUT_RECOVERY[locale].format(action, reason), "error", 10000, True]
+                          for locale, action, reason, _recovery in cases], get_popups(cases))
+
+    def test_a_lost_connection_keeps_its_own_guidance(self):
+        advice = "Reload the page."
+        for locale in WITHOUT_RECOVERY:
+            with self.subTest(locale=locale):
+                full, *blank = [shown[0] for shown in get_popups(
+                    [(locale, "Add voice", "Failed to fetch", recovery) for recovery in ([advice], *BLANK)])]
+                self.assertIn("Alexandria", full)
+                before, after = full.split(advice)
+                self.assertEqual([before.rstrip() + after] * len(BLANK), blank)
+
+    def test_a_recovery_text_is_shown_as_it_is(self):
+        self.assertEqual(["Add voice. Free a slot.  Then retry. Details: The cast is full.", "Add voice。Free a slot.  Then retry. 詳細: The cast is full."],
+                         [shown[0] for shown in get_popups(
+                             [(locale, "Add voice", "The cast is full.", ["Free a slot.  Then retry."]) for locale in ("en", "ja")])])
+
+    @given(st.lists(st.tuples(st.sampled_from(sorted(WITHOUT_RECOVERY)), st.text(min_size=1), st.text(min_size=1),
+                              st.sampled_from(BLANK)), min_size=1, max_size=8))
+    @example([("en", "Add {guidance}", "No {recovery}  or {guidance} $& here", [])])
+    def test_any_action_and_reason_come_through_unchanged(self, cases):
+        self.assertEqual([WITHOUT_RECOVERY[locale].format(action, reason) for locale, action, reason, _recovery in cases],
+                         [shown[0] for shown in get_popups(cases)])
+
+    def test_the_rule_runs_under_the_shared_profile(self):
+        found = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertEqual({"MissingRecoveryTests.test_any_action_and_reason_come_through_unchanged": hypothesis_profile.ACTIVE_SETTINGS}, found)

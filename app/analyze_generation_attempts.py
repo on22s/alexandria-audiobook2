@@ -169,14 +169,12 @@ def extract_chunk_records(manifest: dict) -> List[dict]:
     phase == "split", since the failed path never stores that flag itself.
     """
     validate_analysis_manifest(manifest)
-    records = []
-    for item in manifest.get("chunks", []):
-        records.append({
-            "chunk_number": item.get("chunk_number"),
-            "accepted": True,
-            "adaptively_split": bool(item.get("adaptively_split", False)),
-            "attempts": item.get("attempts", []) or [],
-        })
+    records = [{
+        "chunk_number": item.get("chunk_number"),
+        "accepted": True,
+        "adaptively_split": bool(item.get("adaptively_split", False)),
+        "attempts": item.get("attempts", []) or [],
+    } for item in manifest.get("chunks", [])]
     failed_attempts = [] if is_failed_attempt_telemetry_missing(manifest) else manifest.get("failed_chunk_attempts")
     if manifest.get("status") == "failed" and isinstance(failed_attempts, list):
         records.append({
@@ -269,8 +267,7 @@ def format_report(records: List[dict], warnings: List[str]) -> str:
     if warnings:
         lines.append("")
         lines.append("Warnings:")
-        for w in warnings:
-            lines.append(f"  - {w}")
+        lines.extend(f"  - {w}" for w in warnings)
 
     lines.append("")
     lines.append("=== 1. Recall histogram (quality-rejected attempts) ===")
@@ -292,8 +289,7 @@ def format_report(records: List[dict], warnings: List[str]) -> str:
     dist = attempt_count_distribution(records)
     for key in ("accepted", "failed"):
         lines.append(f"  {key}:")
-        for n in sorted(dist[key]):
-            lines.append(f"    {n} attempt(s): {dist[key][n]} chunk(s)")
+        lines.extend(f"    {n} attempt(s): {dist[key][n]} chunk(s)" for n in sorted(dist[key]))
 
     lines.append("")
     lines.append("=== 4. Split outcomes (adaptively_split chunks) ===")
@@ -304,8 +300,7 @@ def format_report(records: List[dict], warnings: List[str]) -> str:
     lines.append("")
     lines.append("=== Reading ===")
     lines.append("Numbers only, no auto-recommendations. Known limitation(s):")
-    for note in KNOWN_LIMITATIONS:
-        lines.append(f"  - {note}")
+    lines.extend(f"  - {note}" for note in KNOWN_LIMITATIONS)
 
     return "\n".join(lines)
 

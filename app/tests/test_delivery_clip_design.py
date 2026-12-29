@@ -28,6 +28,7 @@ from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from hypothesis import example, given, strategies as st
 
 import audio_validation
 import core
@@ -36,10 +37,12 @@ from core import AppError, handle_app_error
 from delivery_clip_design import (get_delivery_design_description, get_design_availability, get_designed_row,
                                   get_validated_delivery_phrase, is_child_voice, is_delivery_clip_filename)
 from delivery_clips import get_delivery_clip_problems
+from json_depth import CONFIG_MAX_JSON_DEPTH, STATE_MAX_JSON_DEPTH
 from routers import lora as lora_routes
 from routers import voice_design
 from routers import voices as voice_routes
 import pursena_lora_catalog
+from tests import hypothesis_profile  # noqa: F401 - use the shared CI profile
 from tests.refactor_patch_helpers import patch_family
 from tests.voice_route_family import VOICE_ROUTE_MODULES
 from speaker_traits import CHILD_AGE_GROUPS, UNANCHORED_AGES
@@ -462,6 +465,72 @@ class PreviewAdmissionTests(unittest.TestCase):
 
 
 class VoiceStorageTests(unittest.TestCase):
+    def assert_manifest_conflict(self, response):
+        self.assertEqual(409, response.status_code, response.text)
+        self.assertEqual({"detail": "Voice manifest is unreadable or corrupt; repair it before making changes."},
+                         response.json())
+
+    def test_an_invalid_sibling_row_allows_preview_but_blocks_freeze(self):
+        with design_book(rows=[designed_row(), {"duration_s": math.nan}]) as book:
+            before = book.manifest.read_bytes(), book.config.read_bytes()
+            self.assert_manifest_conflict(book.freeze(book.preview_file()))
+            self.assertEqual(before, (book.manifest.read_bytes(), book.config.read_bytes()))
+
+    def test_freeze_refuses_a_manifest_that_changed_after_staging(self):
+        cases = {"nonfinite": json.dumps([designed_row(duration_s=math.nan)]).encode(),
+                 "deep": b'[{"extra":' + b"[" * 200 + b"0" + b"]" * 200 + b"}]"}
+        if can_symlink():
+            cases["symlink"] = json.dumps([designed_row()]).encode()
+        for fault, raw in cases.items():
+            with self.subTest(fault=fault), design_book() as book:
+                self.assert_conflict_after_staging(book, raw, symlink=fault == "symlink")
+
+    def assert_conflict_after_staging(self, book, raw, *, symlink):
+        preview = book.preview_file()
+        before = book.config.read_bytes(), listing(book.root)
+        target = book.root / "outside.json" if symlink else book.manifest
+        validate = audio_validation.validate_generated_audio
+
+        def change_manifest(*args, **kwargs):
+            result = validate(*args, **kwargs)
+            target.write_bytes(raw)
+            if symlink:
+                book.manifest.unlink()
+                book.manifest.symlink_to(target)
+            return result
+
+        with patch.object(audio_validation, "validate_generated_audio", side_effect=change_manifest):
+            response = book.freeze(preview)
+        self.assert_manifest_conflict(response)
+        self.assertEqual(raw, target.read_bytes())
+        if symlink:
+            self.assertEqual(target, book.manifest.readlink())
+        self.assertEqual(before, (book.config.read_bytes(), listing(book.root)))
+
+    @given(depth=st.integers(min_value=STATE_MAX_JSON_DEPTH, max_value=1500))
+    @example(depth=STATE_MAX_JSON_DEPTH)
+    @example(depth=STATE_MAX_JSON_DEPTH + 1)
+    @example(depth=200)
+    @example(depth=CONFIG_MAX_JSON_DEPTH + 1)
+    def test_freeze_checks_manifest_depth_before_staging(self, depth):
+        with design_book() as book:
+            preview = book.preview_file()
+            # The outer list and the second row account for two levels.
+            nested = "[" * (depth - 2) + "0" + "]" * (depth - 2)
+            raw = ('[' + json.dumps(designed_row()) + ',{"extra":' + nested + '}]').encode()
+            book.manifest.write_bytes(raw)
+            before = book.config.read_bytes(), listing(book.root)
+            if depth == STATE_MAX_JSON_DEPTH:
+                response = book.freeze(preview)
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertIn("whisper", book.rows()[0]["delivery_clips"])
+            else:
+                with patch_family(VOICE_ROUTE_MODULES, "_stage_delivery_clip") as stage:
+                    self.assert_manifest_conflict(book.freeze(preview))
+                stage.assert_not_called()
+                self.assertEqual(raw, book.manifest.read_bytes())
+                self.assertEqual(before, (book.config.read_bytes(), listing(book.root)))
+
     def test_delete_preserves_the_design_when_manifest_publication_fails(self):
         with design_book() as book:
             wav = book.root / NEUTRAL

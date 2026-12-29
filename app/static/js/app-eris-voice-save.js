@@ -8,6 +8,7 @@
             const skippedDamaged = new Set();
             const editedCards = new Set();
             const modelsById = getLoraModelsById();
+            const isLoRA = t => t === 'lora' || t === 'builtin_lora';
 
             cards.forEach(card => {
                 const name = getVoiceCardKey(card);
@@ -111,19 +112,22 @@
                 // metadata P must not be sent on a true replacement
                 // either, hence the delete (not a null assignment).
                 // Same type+id keeps the preserved pin byte-identically.
-                { const oldType = (metadata.type === undefined || metadata.type === null || metadata.type === '') ? 'custom' : metadata.type;
-                  const newType = config[name].type || '';
-                  const isLoRA = t => t === 'lora' || t === 'builtin_lora';
-                  if ((isLoRA(oldType) || isLoRA(newType)) && (oldType !== newType || (metadata.adapter_id || '') !== (config[name].adapter_id || ''))) {
-                      delete config[name].adapter_generation_sha256;
-                  } }
+                const oldType = (metadata.type === undefined || metadata.type === null || metadata.type === '') ? 'custom' : metadata.type;
+                const newType = config[name].type || '';
+                if ((isLoRA(oldType) || isLoRA(newType)) && (oldType !== newType || (metadata.adapter_id || '') !== (config[name].adapter_id || ''))) {
+                    delete config[name].adapter_generation_sha256;
+                }
                 // A voice that nobody edited stays as it is saved. The page writes some values in another
                 // form (seed 7 as "7", no style as ""), and that alone would reset the finished audio
                 // (#3674). After an edit the page's values count until the next redraw, because an edit
                 // that was saved and then undone has to be saved again.
                 // The server refuses every save of a character with damaged saved data, so there
                 // an undone edit was never saved.
-                const refused = isVoiceSaveRefused(window._voicesByName?.[card.dataset.voice]?.config);
+                const base = window._voicesByName?.[card.dataset.voice]?.config;
+                const refused = isVoiceSaveRefused(base);
+                const old = metadata.default_style;
+                const hasOldStyle = old || base?.default_style;
+                const hiddenStyle = type === 'lora' && !refused && !config[name].character_style.trim();
                 // A card with an unknown type shows no voice, only the seed of a state version.
                 const shown = type ? config[name] : card.querySelector('.voice-seed') ? {seed: config[name].seed} : {};
                 const voiceUnedited = (refused || !card.dataset.voiceEdited) && isSavedVoiceShown(metadata, shown);
@@ -135,6 +139,22 @@
                     }
                 } else {
                     card.dataset.voiceEdited = '1';
+                    // An older book has a preset's style in default_style, and the renderer uses that while
+                    // character_style is empty. The server keeps a field that the page doesn't send, so an
+                    // emptied style empties the old one too (#3948). A state also gets its character's.
+                    if (type === 'custom') {
+                        if (!config[name].character_style.trim()) {
+                            if (hasOldStyle) { config[name].default_style = ''; }
+                        } else if (typeof old === 'string' && (!card.dataset.version || oldType === 'custom')) {
+                            // A retyped preset keeps its own fallback, even in a whole state replacement (#4484).
+                            config[name].default_style = old;
+                        }
+                    }
+                }
+                // A LoRA edit uses only the visible style. Also repair a trained voice saved with a
+                // hidden fallback, without rewriting its seed or other untouched fields (#4460).
+                if (hasOldStyle && (hiddenStyle || (!voiceUnedited && isLoRA(type)))) {
+                    config[name].default_style = '';
                 }
                 const detailsUnedited = (refused || !card.dataset.detailsEdited)
                     && isCardNonVoiceUnchanged(card, metadata, alias, presentation, readyBox);

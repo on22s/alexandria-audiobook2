@@ -11,6 +11,7 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -96,7 +97,9 @@ def get_signatures(root, findings):
                         for line in range(node.lineno, last + 1):
                             handlers[path][line] = (node.lineno, node.end_lineno)
             row, end = handlers[path][row]
-        message = finding["message"]
+        # F811 names the line of the first definition. Drop it, or an edit above
+        # both definitions would change the signature.
+        message = re.sub(r"\bfrom line \d+", "from line N", finding["message"])
         content = "\n".join([message, *source[row - 1:end]])
         signature = hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
         yield path, code, signature, finding

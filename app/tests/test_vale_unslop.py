@@ -29,6 +29,10 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from hypothesis import example, given, strategies as st
+
+from tests.hypothesis_profile import ACTIVE_SETTINGS
+
 REPO = Path(__file__).resolve().parents[2]
 CANARY = REPO / "tools" / "vale" / "canary"
 STYLE = REPO / "tools" / "vale" / "styles" / "Unslop"
@@ -1060,6 +1064,31 @@ class BlockQuoteMaskTests(unittest.TestCase):
         self.assertEqual(tool.mask_block_quotes(text).splitlines(),
                          ["> [!NOTE]", "> First — part.", ">", "> Second — part.", "", "", ">", "After - it."])
 
+    def test_conflict_markers_in_a_footnotes_later_paragraph_are_left_alone(self):
+        for indent in ("    ", "\t"):
+            text = "[^1]: First line.\n\n" + "".join(indent + line + "\n" for line in (
+                "<<<<<<< HEAD", "> Ours", "=======", "> Theirs", ">>>>>>> topic", "After it.", "> log - x", "lazy - line"))
+            expected = text.splitlines()
+            for quoted in (3, 5, 8, 9):
+                expected[quoted] = ""
+            self.assertEqual(tool.mask_block_quotes(text).splitlines(), expected)
+        # Outside a footnote the same indent makes a code block, not a quote.
+        code = "Body.\n\n    > log - x\n    >>>>>>> example\n"
+        self.assertEqual(tool.mask_block_quotes(code), code)
+
+    @ACTIVE_SETTINGS
+    @given(st.lists(st.one_of(
+        st.sampled_from(["", "<<<<<<< HEAD", "=======", ">>>>>>> topic", "> log - x", "> [!NOTE]", "```", "- item", "Text."]),
+        st.text("<>=-#` \ta", max_size=12)), max_size=8))
+    @example([">>>>>>> topic", "After it."])
+    @example(["> log - x", "=======", "After it."])
+    def test_a_footnotes_later_text_is_masked_like_the_same_text_outside_one(self, lines):
+        def indent(rows):
+            return ["    " + row if row else row for row in rows]
+        outside = tool.mask_block_quotes("\n".join(["First line.", "", *lines])).split("\n")
+        inside = tool.mask_block_quotes("\n".join(["[^1]: First line.", "", *indent(lines)])).split("\n")
+        self.assertEqual(inside[2:], indent(outside[2:]))
+
 
 @unittest.skipUnless(MARKDOWN_IT, "pinned markdown-it-py is not installed (tools/vale/install.sh)")
 class StubbedValeTests(unittest.TestCase):
@@ -1775,6 +1804,8 @@ class ValeCanaryTests(unittest.TestCase):
                        "built-in in mode, stand-in in tests and mixed-case case all pass."),
             [],
         )
+        for hyphen in "\u2010\u2011":
+            self.assertEqual(self._lint(f"The report remains opt{hyphen}in in the response."), [], ascii(hyphen))
 
     def test_alexandria_spelling_compares_paragraphs_in_each_file(self):
         pairs = [("Gray", "grey"), ("e-book", "ebook"), ("canceled", "cancelled"), ("voice-over", "voiceover")]
@@ -1810,6 +1841,8 @@ class ValeCanaryTests(unittest.TestCase):
                 "<!-- api-reference-end -->\n\nGray.\n\nReadalong.\n")
         self.assertEqual([a[1:4] for a in self._lint(text)],
                          [(7, 1, "Unslop.AIWords"), (13, 1, "Alexandria.Terms")])
+        # A bare host can be followed by a query or a fragment with no slash between them.
+        self.assertEqual(self._lint("See www.example.test?format=epub or www.example.test#epub now."), [])
         for sample in ("<!-- api-reference-start -->\n\nReadalong.\n",
                        "```\n<!-- api-reference-start -->\n```\n\nReadalong.\n\n<!-- api-reference-end -->\n"):
             self.assertEqual([a[3] for a in self._lint(sample)], ["Alexandria.Terms"])
@@ -1836,6 +1869,8 @@ class ValeCanaryTests(unittest.TestCase):
         self.assertEqual([a[1:4] for a in self._lint(fn_conflict)],
                          [(5, 5, rule), (7, 5, rule), (9, 5, rule)])
         self.assertEqual([a[1:4] for a in self._lint(fn_conflict, {7})], [(7, 5, rule)])
+        self.assertEqual([a[1:4] for a in tool.check_text(fn_conflict, "body")],
+                         [(5, 5, rule), (7, 5, rule), (9, 5, rule)])
         quoted = "<<<<<<< HEAD\n> Left\n=======\n> Right\n>>>>>>> topic\nUse file(s)."
         self.assertEqual([a[1:4] for a in tool.check_text(quoted, "body")],
                          [(1, 1, rule), (3, 1, rule), (5, 1, rule), (6, 5, "Alexandria.OptionalPlurals")])
@@ -1853,6 +1888,10 @@ class ValeCanaryTests(unittest.TestCase):
                  "~~~\n<<<<<<< HEAD\n~~~\n\nReal title\n=======\n\n~~~\n>>>>>>> topic\n~~~")
         self.assertEqual(self._lint(clean), [])
         self.assertEqual(tool.check_text(clean, "body"), [])
+        title = ("Body.[^1]\n\n[^1]: First line.\n\n"
+                 "    [example](demo \"first line\n    <<<<<<< HEAD\n    last line\")\n")
+        self.assertEqual(self._lint(title), [])
+        self.assertEqual(tool.check_text(title, "body"), [])
         # Ignoring a raw marker must not suppress prose on the same line or in a title.
         text = "`x` e.g. here.\n\n[example](demo \"Try i.e. here.\")"
         self.assertEqual([a[1:4] for a in self._lint(text)],

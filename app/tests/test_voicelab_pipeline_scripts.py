@@ -19,6 +19,7 @@ from fastapi import BackgroundTasks
 import core
 import archive_utils
 from tests import test_lora_batch_preflight as training_fixtures
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import HANG_SECONDS, use_private_cpu_fixture_lock, write_python_cli_fixture
 from routers import voicelab
 from voicelab_settings import get_deduped_zip_name, get_profiler_paths, get_voice_lab_script_path
@@ -38,8 +39,19 @@ batch_train = load_script("batch_train_lora")
 voice_profiler = load_script("voice_profiler")
 
 
+def use_private_temp_folder(test):
+    """Archive preflight leaves "<scratch>.extract.lock" beside its scratch folder. Remove both after the test."""
+    directory = tempfile.TemporaryDirectory()
+    test.addCleanup(directory.cleanup)
+    for patcher in (patch.object(tempfile, "tempdir", directory.name),
+                    patch.dict(os.environ, dict.fromkeys(("TMPDIR", "TEMP", "TMP"), directory.name))):
+        patcher.start()
+        test.addCleanup(patcher.stop)
+
+
 class VoiceLabPipelineScriptTests(unittest.TestCase):
     def setUp(self):
+        use_private_temp_folder(self)
         from tests.test_support import assume_ample_free_disk
         assume_ample_free_disk(self)
         training_fixtures.apply_test_training_dependency_fixture(self)
@@ -623,7 +635,7 @@ class VoiceLabPipelineScriptTests(unittest.TestCase):
                 request = voicelab.VoiceLabRequest(stages=[stage], preflight_id="test-ready")
                 with patch.object(core, "DATA_DIR", tmp), \
                      patch.object(voicelab, "check_global_gpu_lock"), \
-                     patch.object(voicelab, "claim_gpu_task"), \
+                     patch_family((core, voicelab), "claim_gpu_task", wraps=core.claim_gpu_task) as claim, \
                      patch.object(voicelab, "_load_voicelab_config", return_value=cfg), \
                      patch.object(voicelab, "_validate_voicelab_path"), \
                      patch.object(voicelab, "_build_voicelab_preflight",
@@ -641,6 +653,7 @@ class VoiceLabPipelineScriptTests(unittest.TestCase):
                     task = background.tasks[0]
                     task.func(*task.args, **task.kwargs)
 
+                claim.assert_called_once_with("voicelab")
                 self.assertEqual(1, len(streamed))
                 persisted_stage_states = [
                     update["stages"][0]["status"]
@@ -854,6 +867,7 @@ class LegacyProfilerIdTests(unittest.TestCase):
 
 class BatchMetadataFailureTests(unittest.TestCase):
     def setUp(self):
+        use_private_temp_folder(self)
         training_fixtures.apply_test_training_dependency_fixture(self)
 
     def test_actual_cli_bad_encoding_refuses_all_training_and_preserves_outputs(self):
@@ -908,6 +922,7 @@ class BatchMetadataFailureTests(unittest.TestCase):
 
 class BatchTrainingEtaTests(unittest.TestCase):
     def setUp(self):
+        use_private_temp_folder(self)
         from tests.test_support import assume_ample_free_disk
         assume_ample_free_disk(self)
         training_fixtures.apply_test_training_dependency_fixture(self)

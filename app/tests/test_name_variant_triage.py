@@ -73,7 +73,9 @@ class RosterTest(unittest.TestCase):
 
     def test_keys_and_alias_values_both_count(self):
         import json, os, tempfile
-        path = os.path.join(tempfile.mkdtemp(), "aliases.json")
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = os.path.join(directory.name, "aliases.json")
         with open(path, "w", encoding="utf-8") as handle:
             json.dump({"BEATRICE": ["Betty"], "VUNARO": []}, handle)
         self.assertEqual({"beatrice", "betty", "vunaro"}, load_roster([path]))

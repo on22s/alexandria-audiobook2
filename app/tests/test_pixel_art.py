@@ -564,6 +564,9 @@ try {
         const exercise = (name, tab, cancel = null) => {
             tab.style.display = '';
             if (cancel) { cancel.style.display = ''; }
+            // The settings search asked for styles inside closed <details>. Chromium 156 then reports
+            // [0, 0, 0, 0] for the first box there, once (#4440). This read takes that wrong answer.
+            snapshot(tab, cancel);
             const start = snapshot(tab, cancel);
             label.click();
             const changed = snapshot(tab, cancel);

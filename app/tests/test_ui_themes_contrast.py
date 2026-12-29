@@ -11,6 +11,9 @@ Covers:
   voice.seed_apply alert button).
 - #3524: PC-98 Light #voices-tab header disclosure buttons paint with standard
   button faces rather than navy selection colours.
+- #4023, #4022, #4006: warning, info and primary badges, the batch-review totals
+  box and every .btn-outline-dark link meet WCAG AA across all 8 themes.
+- #4459: casting tag labels and remove buttons reach 4.5:1 in all 8 themes.
 """
 import html
 import json
@@ -20,7 +23,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tests.test_dropdown_layers import find_browser
+from tests.test_dropdown_layers import EXPECTED_THEMES, find_browser
 from tests.test_table_themes import extract_function
 from tests.frontend_source import build_frontend_js_dir
 
@@ -54,6 +57,7 @@ def _load_rendered_fixture():
     if not theme_list:
         raise RuntimeError("Could not extract THEMES from app-core.js")
     i18n = (STATIC / "js/app-i18n.js").read_text(encoding="utf-8")
+    casting = (STATIC / "js/app-casting-research.js").read_text(encoding="utf-8")
     theme_js = theme_list.group(0) + "\n" + "\n".join(
         extract_function(core, name)
         for name in ("applyTheme", "getThemeLabel", "renderThemeControl")
@@ -634,13 +638,148 @@ def _load_rendered_fixture():
     out.voices3524.pc98Face = resolveVar('--pc98-face');
     out.voices3524.pc98Accent = resolveVar('--accent-strong');
 
+    // #4023, #4022, #4006: badges, the batch-review totals box and .btn-outline-dark.
+    const textRatio = (el) => {
+        const bg = effectiveBg(el);
+        return contrast(composite(parseRgba(getComputedStyle(el).color), bg), bg);
+    };
+    // An outline or label against its background. A disabled button also fades by its opacity.
+    const fadedRatio = (color, bg, opacity = 1) => {
+        const [r, g, b, a] = parseRgba(color);
+        return contrast(composite([r, g, b, a * opacity], bg), bg);
+    };
+    const badgeClasses = [
+        'bg-warning', 'bg-info', 'bg-primary',
+        'bg-warning text-dark', 'bg-info text-dark', 'bg-primary text-white',
+    ];
+    const badges = [];
+    for (const host of ['.card-header', '.card-body']) {
+        for (const cls of badgeClasses) {
+            const badge = document.createElement('span');
+            badge.className = 'badge ' + cls;
+            badge.textContent = 'Status';
+            document.querySelector('#audio-tab ' + host).appendChild(badge);
+            badges.push([`${host} ${cls}`, badge]);
+        }
+    }
+    // A translucent tint keeps the light ink, so the solid badge rules must skip it.
+    const tintedBadges = ['bg-warning', 'bg-info', 'bg-primary'].map((cls) => {
+        const badge = document.createElement('span');
+        badge.className = `badge ${cls} bg-opacity-10`;
+        badge.innerHTML = 'Status <span class="text-white">detail</span>';
+        document.querySelector('#audio-tab .card-body').appendChild(badge);
+        return [cls, badge];
+    });
+    const totals = document.getElementById('review-batch-totals');
+    totals.innerHTML = '<div>Totals <span class="text-muted">(book)</span></div>';
+    const surfaces = {
+        tertiary: totals,
+        secondary: document.createElement('div'),
+    };
+    surfaces.secondary.className = 'bg-body-secondary';
+    surfaces.secondary.textContent = 'Secondary';
+    totals.after(surfaces.secondary);
+    const outlineDark = Array.from(document.querySelectorAll('.btn-outline-dark'));
+    // Focus needs a rendered target: show each link, its tab and any closed section around it.
+    document.querySelectorAll('.tab-content').forEach((tab) => {
+        tab.style.display = tab.id === 'audio-tab' ? 'block' : 'none';
+    });
+    for (const btn of outlineDark) {
+        for (let node = btn; node && node.id !== 'audio-tab'; node = node.parentElement) {
+            if (node.style.display === 'none') {
+                node.style.display = '';
+            }
+            if (node.tagName === 'DETAILS') {
+                node.open = true;
+            }
+            if (node.classList.contains('collapse')) {
+                node.classList.add('show');
+            }
+        }
+    }
+    // A focused or pressed button fades to its new colours. Without this the probe reads the resting ones.
+    const settled = document.createElement('style');
+    settled.textContent = '*, *::before, *::after { transition: none !important; }';
+    document.head.appendChild(settled);
+    out.contrast4006 = {};
+    for (const theme of allThemes) {
+        applyTheme(theme, false);
+        const row = { badges: {}, tinted: {}, surfaces: {}, buttons: {} };
+        for (const [name, badge] of badges) {
+            row.badges[name] = textRatio(badge);
+        }
+        for (const [name, badge] of tintedBadges) {
+            row.tinted[name] = Math.min(textRatio(badge), textRatio(badge.firstElementChild));
+        }
+        row.totalsMuted = textRatio(totals.querySelector('.text-muted'));
+        for (const [name, el] of Object.entries(surfaces)) {
+            row.surfaces[name] = {
+                ratio: textRatio(el),
+                bg: getComputedStyle(el).backgroundColor,
+                token: resolveVar(`--bs-${name}-bg`),
+            };
+        }
+        outlineDark.forEach((btn, i) => {
+            const outside = effectiveBg(btn.parentElement);
+            const restCs = getComputedStyle(btn);
+            const states = { rest: textRatio(btn), border: fadedRatio(restCs.borderTopColor, outside) };
+            // PC-98 draws the edge as a bevel inside its frame. The first shadow is the lit edge.
+            states.bevel = theme.startsWith('pc98') ? fadedRatio(restCs.boxShadow, outside) : 0;
+            const hover = matchingHoverDecl(btn);
+            const hoverBg = composite(parseRgba(resolveColorOn(btn, hover.bgRaw)), effectiveBg(btn.parentElement));
+            states.hover = contrast(composite(parseRgba(resolveColorOn(btn, hover.colorRaw)), hoverBg), hoverBg);
+            btn.focus();
+            states.focus = btn.matches(':focus-visible') ? textRatio(btn) : 0;
+            btn.blur();
+            btn.classList.add('active');
+            states.active = textRatio(btn);
+            btn.classList.remove('active');
+            btn.classList.add('disabled');
+            const offCs = getComputedStyle(btn);
+            states.disabled = fadedRatio(offCs.color, effectiveBg(btn), Number(offCs.opacity));
+            states.disabledBorder = fadedRatio(offCs.borderTopColor, outside, Number(offCs.opacity));
+            btn.classList.remove('disabled');
+            row.buttons[btn.id || btn.dataset.i18n || String(i)] = states;
+        });
+        out.contrast4006[theme] = row;
+    }
+
+    // #4459: let the tag editor choose the badge and button classes, including the uncoloured case.
+    const mark = {
+        tags: ['neutral', ...CastingResearch.COLORS],
+        tag_colors: Object.fromEntries(CastingResearch.COLORS.map(color => [color, color])),
+    };
+    const research = CastingResearch.create({getMark: () => mark});
+    const controls = research.cardMarkControls({id: 'probe', name: 'Voice'}, document.createElement('textarea'));
+    const castingTab = document.getElementById('casting-tab');
+    castingTab.style.display = 'block';
+    castingTab.appendChild(controls);
+    controls.querySelector('details').open = true;
+    out.castingTags = {};
+    for (const theme of allThemes) {
+        applyTheme(theme, false);
+        const row = {};
+        for (const editor of controls.querySelectorAll('.casting-tag-editor')) {
+            const color = editor.querySelector('select').value || 'neutral';
+            const badge = editor.querySelector('.casting-custom-tag');
+            const remove = badge.querySelector('button');
+            const icon = remove.querySelector('i');
+            row[color] = {label: textRatio(badge.querySelector('span')), remove: textRatio(remove), icon: textRatio(icon)};
+            remove.focus();
+            row[color].focus = remove.matches(':focus-visible') ? textRatio(icon) : 0;
+            remove.blur();
+        }
+        out.castingTags[theme] = row;
+    }
+    settled.remove();
+
     const pre = document.createElement('pre');
     pre.id = 'ui-themes-results';
     pre.textContent = JSON.stringify(out);
     document.body.appendChild(pre);
 })();
 """
-    source = source.replace("</body>", f"<script>{i18n}\n{theme_js}\n{probe}</script></body>")
+    source = source.replace("</body>", f"<script>{i18n}\n{theme_js}\n{casting}\n{probe}</script></body>")
     with tempfile.TemporaryDirectory(prefix="aa2-ui-themes-") as directory:
         fixture = Path(directory) / "fixture.html"
         fixture.write_text(source, encoding="utf-8")
@@ -836,6 +975,65 @@ class UiThemesContrastTests(unittest.TestCase):
             with self.subTest(id=btn["id"]):
                 self.assertEqual(row["pc98Face"], btn["bg"])
                 self.assertEqual(row["pc98Accent"], btn["color"])
+
+    def test_warning_info_and_primary_badges_meet_aa_in_every_theme(self):
+        """#4023: a badge is readable from its colour class alone, with or without a text class."""
+        self.assertEqual(8, len(self.data["contrast4006"]))
+        for theme, row in self.data["contrast4006"].items():
+            self.assertEqual(12, len(row["badges"]))
+            for name, ratio in row["badges"].items():
+                with self.subTest(theme=theme, badge=name):
+                    self.assertGreaterEqual(ratio, 4.5)
+        for theme in ("night", "super-night", "cyberpunk", "leek"):
+            self.assertEqual(3, len(self.data["contrast4006"][theme]["tinted"]))
+            for name, ratio in self.data["contrast4006"][theme]["tinted"].items():
+                with self.subTest(theme=theme, badge=name, tint="bg-opacity-10"):
+                    self.assertGreaterEqual(ratio, 4.5)
+
+    def test_casting_tag_remove_buttons_meet_aa_in_every_theme(self):
+        """#4459: the remove icon and label must contrast with the tag behind them."""
+        self.assertEqual(set(EXPECTED_THEMES), set(self.data["castingTags"]))
+        for theme, tags in self.data["castingTags"].items():
+            self.assertEqual({"neutral", "red", "amber", "green", "blue", "purple"}, set(tags))
+            for color, ratios in tags.items():
+                for part in ("label", "remove", "icon", "focus"):
+                    with self.subTest(theme=theme, color=color, part=part):
+                        self.assertGreaterEqual(ratios[part], 4.5)
+
+    def test_batch_review_totals_box_meets_aa_in_every_theme(self):
+        """#4022: the totals box paints the theme surface, so its text and muted text pass."""
+        self.assertEqual(8, len(self.data["contrast4006"]))
+        for theme, row in self.data["contrast4006"].items():
+            with self.subTest(theme=theme, text="muted"):
+                self.assertGreaterEqual(row["totalsMuted"], 4.5)
+            for name, surface in row["surfaces"].items():
+                with self.subTest(theme=theme, surface=name):
+                    self.assertGreaterEqual(surface["ratio"], 4.5, surface)
+        # Bootstrap reads an RGB copy of each surface token. The copies must not drift from the tokens.
+        for theme in ("night", "super-night", "cyberpunk", "leek", "pc98-dark"):
+            for name, surface in self.data["contrast4006"][theme]["surfaces"].items():
+                with self.subTest(theme=theme, surface=name, check="matches-token"):
+                    self.assertEqual(surface["token"], surface["bg"])
+
+    def test_outline_dark_buttons_meet_aa_in_every_theme_and_state(self):
+        """#4006: Download MP3 and the other three .btn-outline-dark links pass at rest, hover, focus and press."""
+        self.assertEqual(8, len(self.data["contrast4006"]))
+        for theme, row in self.data["contrast4006"].items():
+            self.assertIn("download-link", row["buttons"])
+            self.assertEqual(4, len(row["buttons"]))
+            for button, states in row["buttons"].items():
+                for state in ("rest", "hover", "focus", "active"):
+                    with self.subTest(theme=theme, button=button, state=state):
+                        self.assertGreaterEqual(states[state], 4.5)
+                # PC-98 Dark frames every button in black, so its lit bevel is the edge you can see.
+                edge, minimum = ("bevel", 3.0) if theme == "pc98-dark" else ("border", 4.5)
+                with self.subTest(theme=theme, button=button, state=f"resting {edge}"):
+                    self.assertGreaterEqual(states[edge], minimum)
+                # PC-98 has its own disabled ink. Everywhere else a disabled link is muted, not invisible.
+                if not theme.startswith("pc98"):
+                    for part in ("disabled", "disabledBorder"):
+                        with self.subTest(theme=theme, button=button, state=part):
+                            self.assertGreaterEqual(states[part], 3.0)
 
 
 if __name__ == "__main__":

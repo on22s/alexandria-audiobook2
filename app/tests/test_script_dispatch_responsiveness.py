@@ -113,12 +113,12 @@ class ScriptDispatchResponsivenessTests(unittest.TestCase):
             (root/'second.txt').write_text('A different source story.')
             request=script.BatchScriptRequest(tasks=[script.BatchScriptTask(filename='book.txt'),
                                                      script.BatchScriptTask(filename='second.txt')])
-            before=request.dict();read=script._capture_and_validate_batch_script_source
+            before=request.model_dump();read=script._capture_and_validate_batch_script_source
             with patch_family(SCRIPT_ROUTER_FAMILY,'_capture_and_validate_batch_script_source',wraps=read) as observed:
                 self.assertEqual([None,None],script.get_validated_batch_script_narrators(request))
             self.assertEqual([str(root/'book.txt'),str(root/'second.txt')],
                              [call.args[0]['input_path'] for call in observed.call_args_list])
-            self.assertEqual(before,request.dict())
+            self.assertEqual(before,request.model_dump())
 
     def test_cancelled_request_cannot_reserve_a_late_preflight_worker(self):
         for route in ('/api/generate_script','/api/generate_script/batch/start'):

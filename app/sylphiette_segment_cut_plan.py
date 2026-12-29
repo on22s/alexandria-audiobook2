@@ -33,7 +33,7 @@ from pass_quality import (
 from quotation_style import get_book_style, is_book_style, QUOTATION_STYLE_KEY
 from lmstudio_settings import TokenBudgetError
 from utils import get_runtime_data_dir
-from review_startup import get_safe_file_name
+from review_startup import get_path_free_text, get_safe_file_name
 
 from sylphiette_three_pass_settings import (
     BATCH_SIZE,
@@ -384,6 +384,14 @@ def _is_sha256(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
+def get_checkpoint_display_name(path):
+    """A partial name can point to another file. Show it only if both log filters keep it intact."""
+    name = get_safe_file_name(path)
+    if name != os.path.basename(path) or get_path_free_text(name) != name:
+        return None
+    return name
+
+
 def get_start_over_advice(output_path):
     """-> what a refusal says after its reason: the work is safe, and how to begin again on purpose.
 
@@ -393,8 +401,14 @@ def get_start_over_advice(output_path):
     data_dir = get_runtime_data_dir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     app = "use Start over in the app. From the command line, " if is_active_script_output(
         data_dir, str(output_path)) else ""
-    return (f"It was preserved. To begin again, {app}move or delete "
-            f"{get_safe_file_name(three_pass_checkpoint_path(output_path))}, next to the output file, and run again.")
+    path = three_pass_checkpoint_path(output_path)
+    name = get_checkpoint_display_name(path)
+    action = f"It was preserved. To begin again, {app}move or delete "
+    if name is None:
+        suffix = path.removeprefix(output_path)
+        return (f"{action}the checkpoint next to the output file, and run again. "
+                f"Look for the full output file name with {suffix} added at the end.")
+    return f"{action}{name}, next to the output file, and run again."
 
 
 def validate_checkpoint_fingerprint(identity, output_path):

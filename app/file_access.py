@@ -10,6 +10,7 @@ from contextlib import contextmanager
 import ctypes
 from dataclasses import dataclass, field
 import errno
+import ntpath
 import os
 import sys
 import time
@@ -69,7 +70,24 @@ class FileProblem:
     @property
     def name(self):
         """The file name, for a message. Never the folders."""
-        return os.path.basename(os.path.normpath(self.path)) if self.path else None
+        if not self.path:
+            return None
+        if os.name != 'nt':
+            return os.path.basename(os.path.normpath(self.path))
+        path = self.path.replace('/', '\\')
+        # Normalize extended/device prefixes before normpath (Python 3.10 skips \\?\ and \\.\;
+        # Python 3.14 still splits \\.\UNC as a drive) so roots never leak a host or share name.
+        if path.upper().startswith(('\\\\?\\UNC\\', '\\\\.\\UNC\\')):
+            path = '\\\\' + path[len('\\\\?\\UNC\\'):].lstrip('\\')
+        elif path.startswith(('\\\\?\\', '\\\\.\\')):
+            _, sep, tail = path[len('\\\\?\\'):].lstrip('\\').partition('\\')
+            path = '\\' + tail.lstrip('\\') if sep else '\\'
+        if path.startswith('\\\\'):
+            _, sep, rest = path.lstrip('\\').partition('\\')
+            _, sep2, tail = rest.lstrip('\\').partition('\\') if sep else ('', '', '')
+            path = '\\' + tail.lstrip('\\') if sep2 else '\\'
+        name = ntpath.basename(ntpath.normpath(path))
+        return 'this folder' if name in ('', '.', '..') else name
 
 
 @dataclass(frozen=True)
@@ -256,9 +274,10 @@ def get_file_refusal(error, *paths):
         if problem.limit is None:
             return _get_refusal('error.file.path_too_long_unnamed')
         return _get_refusal('error.file.path_too_long', length=problem.length, limit=problem.limit)
-    if problem.name is None:
+    name = problem.name
+    if name is None:
         return _get_refusal('error.file.in_use_unnamed') if problem.kind == IN_USE else None
-    return _get_refusal(f'error.file.{problem.kind}', name=problem.name)
+    return _get_refusal(f'error.file.{problem.kind}', name=name)
 
 
 @contextmanager

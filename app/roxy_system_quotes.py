@@ -80,6 +80,7 @@ from roxy_single_quote_spans import (
     _scan_single_quoted_speech_spans,
     find_speech_closer,
     get_auto_quote_reply_spans,
+    get_copy_apostrophes,
     get_range_reach,
     get_single_quoted_speech_spans,
     matches_auto_quote_roles,
@@ -229,6 +230,8 @@ def _read_single_marks(text, is_cut, next_head):
             is_open = copy[at] == "‘"
         elif copy[at] == "'" and _TYPED_APOSTROPHE.match(text, max(at - 2, 0)):
             copy[at] = "’"  # Inside a word it opens nothing.
+    for at in get_copy_apostrophes("".join(copy)):
+        copy[at] = "’"
     return BookMarks(text, "".join(copy), tuple(doubts), text)
 
 
@@ -626,12 +629,15 @@ def get_lexical_question(chunk, analysis):
 
 
 def _is_narrated_by_lexical_rules(chunk, analysis, reading, spans):
-    """Do the lexical rules narrate each quotation that Auto narrates or asks about, and keep every speech?"""
+    """Do the lexical rules narrate each quotation that Auto narrates or asks about, and keep every speech?
+
+    They narrated `asked her “Ready?”` before #4305 and voice it now. Both are an answer of these rules, so nothing is left to ask.
+    """
     if not spans or reading.get("source_label_hints") or reading.get("dash_title_hint"):
         return False
     roles = [(start, end, role or "NARRATOR") for start, end, role in spans]
     return (all(role in ("SPOKEN", "NARRATOR") for _, _, role in roles)
-            and matches_auto_quote_roles(chunk, classify_lexical_quote_regions(chunk, analysis)["regions"], roles,
+            and matches_auto_quote_roles(chunk, classify_lexical_quote_regions(chunk, analysis, earlier_reading=True)["regions"], roles,
                                          reading.get("auto_quote_continuations", ())))
 
 
@@ -651,9 +657,12 @@ def _get_paired_text(chunk, analysis):
 
 def _get_pre_carry_analysis(chunk, analysis, auto_quote_roles):
     """-> the reading of one chunk from before #3787 and #3215, or None where this chunk still has it."""
-    if not analysis.get("reads_post_carry"):
-        return None
-    before = _analyze_chunk_quotes(chunk, {**analysis["chunk_quote_context"], "before_post_carry": True}, auto_quote_roles,
+    return _get_analysis_before("before_post_carry", chunk, analysis, auto_quote_roles) if analysis.get("reads_post_carry") else None
+
+
+def _get_analysis_before(change, chunk, analysis, auto_quote_roles):
+    """-> the reading of one chunk with the option `change` of `analyze_outer_quote_regions`, in its current context."""
+    before = _analyze_chunk_quotes(chunk, {**analysis["chunk_quote_context"], change: True}, auto_quote_roles,
                                    analysis.get("html_lines"), analysis.get("html_roles"))
     if "marks" in analysis:
         before["marks"] = analysis["marks"]

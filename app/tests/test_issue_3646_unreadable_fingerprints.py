@@ -15,9 +15,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from hypothesis import example, given, strategies as st
+
 import core
 import three_pass_generate as tp
+from review_startup import get_path_free_text
 from routers import script
+from sylphiette_segment_cut_plan import get_start_over_advice
+from tests import hypothesis_profile  # noqa: F401
 from tests.test_issue_3645_3646_checkpoint_markers import (GATES, HARBOR, NATIVE, SavedRunTestCase, _get_marked,
                                                            _get_model, _get_params, _Stop)
 from tests.test_recovery_validation_matrix import _config, _Harness
@@ -160,6 +165,53 @@ class UnreadableFingerprintTests(SavedRunTestCase):
         run = self.run_command_line(argv, output=output)
         self.assert_untouched(run)
         self.assertRegex(str(run.error), "To begin again, move or delete annotated_script")
+
+    def test_command_line_describes_the_checkpoint_when_a_filter_hides_its_name(self):
+        book = self.write_book(GATES, "llm")
+        for name in ("user@host.json", "Connection to Mars.json", "sk-fixtureSECRETfixtureSECRET0123.json"):
+            with self.subTest(name=name):
+                output = self.root / name
+                self.save({"fingerprint": {}}, output)
+                run = self.run_command_line([book, "--output", str(output)], output=output)
+                self.assert_untouched(run)
+                self.assertFalse(output.exists())
+                self.assertIsInstance(run.error, SystemExit)
+                message = str(run.error)
+                self.assertIn("invalid fingerprint. It was preserved.", message)
+                self.assertIn("move or delete the checkpoint next to the output file", message)
+                self.assertIn("full output file name with .threepass_checkpoint.json added", message)
+                for private in ("user@host", "Mars", "fixtureSECRET", str(self.root)):
+                    self.assertNotIn(private, message)
+
+    def test_loader_does_not_name_a_different_file_before_the_advice(self):
+        names = ["user@host.json", "Connection to Mars.json"]
+        if Path(r"a\b.json").name == r"a\b.json":  # A backslash is part of the name on Linux.
+            names.append(r"a\b.json")
+        for name in names:
+            with self.subTest(name=name):
+                output = self.root / name
+                self.save({"fingerprint": {}}, output)
+                before = self.get_bytes(output)
+                with self.assertRaises(RuntimeError) as caught:
+                    tp._load_three_pass_checkpoint(str(output), {"source_sha256": HASH})
+                self.assertEqual(before, self.get_bytes(output))
+                message = str(caught.exception)
+                self.assertTrue(message.startswith("Invalid three-pass checkpoint <redacted>: "), message)
+                self.assertIn("move or delete the checkpoint next to the output file", message)
+                self.assertIn("full output file name with .threepass_checkpoint.json added", message)
+
+    @given(st.text(alphabet="abcé 文.@\\", min_size=1, max_size=32))
+    @example("user@host.json")
+    @example("Connection to Mars.json")
+    @example(r"a\b.json")
+    def test_start_over_never_directs_deletion_of_a_partial_name(self, name):
+        output = str(self.root / name)
+        checkpoint = Path(tp.three_pass_checkpoint_path(output)).name
+        advice = get_start_over_advice(output)
+        self.assertEqual(advice, get_path_free_text(advice))
+        if f"move or delete {checkpoint}, next to the output file" not in advice:
+            self.assertIn("move or delete the checkpoint next to the output file", advice)
+            self.assertIn("full output file name with .threepass_checkpoint.json added", advice)
 
     def test_another_job_still_starts_over(self):
         for route, params in (("Model only", _get_params()), ("Auto", _get_params(segmentation="auto"))):
