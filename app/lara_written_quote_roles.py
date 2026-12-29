@@ -249,6 +249,15 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
 
     `earlier_reading` gives the reading from before #4305, which saved rows can have.
     """
+    singles = quote_analysis.get("lexical_dash_singles")
+    if singles:
+        if (quote_analysis.get("lexical_title_context") is title_context
+                and bool(quote_analysis.get("lexical_earlier_reading")) is bool(earlier_reading)):
+            return quote_analysis
+        from roxy_system_quotes import _analyze_chunk_quotes
+        quote_analysis = _analyze_chunk_quotes(
+            source_text, dict(quote_analysis["chunk_quote_context"], lexical_dash_singles=singles), False,
+            quote_analysis.get("html_lines"), quote_analysis.get("html_roles"))
     regions = []
     # An opener without a closer is read once, to the end of its line. Each opener after it on that line has none either (#3926).
     quoted = [match for match in re.finditer(r'["“「『]([^"”」』\n]+)(["”」』])?', source_text) if match[2]]
@@ -258,7 +267,8 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
     quote_cursor = 0
     for region in quote_analysis.get("regions", []):
         updated = dict(region)
-        if region.get("type") == "SPOKEN":
+        # Its dash tag already fixes this occurrence. A later title can have the same words.
+        if region.get("type") == "SPOKEN" and not updated.pop("dash_single", False):
             target = normalize_text(region.get("text") or "")
             places = waiting.get(target, [])
             while places and places[-1].start() < quote_cursor:
@@ -274,7 +284,16 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
                     updated["quote_role"] = quote_role
                 quote_cursor = match.end()
         regions.append(updated)
-    return {**quote_analysis, "regions": regions, "lexical_title_context": title_context}
+    result = {**quote_analysis, "regions": regions, "lexical_title_context": title_context}
+    if singles:
+        result["lexical_dash_singles"] = singles
+        if earlier_reading:
+            result["lexical_earlier_reading"] = True
+    if older := quote_analysis.get("older_tagged_single_regions"):
+        # Only Lexical treats a title as narration in the saved split.
+        result["older_quote_first_dash_regions"] = classify_lexical_quote_regions(
+            source_text, {"regions": older}, title_context=title_context, earlier_reading=earlier_reading)["regions"]
+    return result
 _AUTO_LABEL_RELATION = lazy_compile(r"\b(?:marked|labelled|labeled|(?:the|a|an) (?:label|inscription|motto))\s+$", re.I)
 _AUTO_WRITTEN_SUFFIX = lazy_compile(
     r"^\s+(?:was|is|had been)\s+(?:printed|painted|engraved|inscribed|written)\b", re.I)
