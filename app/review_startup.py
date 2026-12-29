@@ -27,7 +27,6 @@ from atofe_redaction_patterns import (
     _LOG_TOKEN,
     _READABLE_COUNT_NOUNS,
     _TRACEBACK_FILE,
-    _WORD_APOSTROPHE,
     _get_host_repeats,
     _get_user_repeats,
 )
@@ -417,37 +416,6 @@ def _redact_lock_paths(line):
     return ''.join(pieces)
 
 
-# Restore OS wording only after the scanner has chosen the private spans.
-# Ignoring the first slash earlier can expose a folder between separators.
-_IO_ERROR_HEAD = re.compile(r'(\(?(?:Input/output|I/O)) error(?=\)?[.,;:!?]?(?:\s|$))')
-_IO_ERROR_TAIL_COUNT = re.compile(r'\)?[.,;:!?]?\s+(?:retrying |\((?:attempt )?)?[0-9]+/[0-9]+\)?[.,;:!?]*')
-_IO_SINGLE_QUOTED_PATH = (
-    rf"'(?:[^'\\/\r\n]|{_WORD_APOSTROPHE})*[\\/](?:[^'\r\n]|{_WORD_APOSTROPHE})*'(?![^\W\d_]|\d{{2}}s\b)"
-)
-_IO_DOUBLE_QUOTED_PATH = r'"[^"\\/\r\n]*[\\/][^"\r\n]*"(?!\d{2}s\b)'
-_IO_QUOTED_PATH = rf'(?:{_IO_SINGLE_QUOTED_PATH}|{_IO_DOUBLE_QUOTED_PATH})'
-_IO_ERROR_BARE_PATH = re.compile(rf"""(:?\s+(?:(?:in|for)\s+)?)(?:[^\s\\/'"]|{_WORD_APOSTROPHE})*[\\/]""")
-_IO_ERROR_TWO_FILES = re.compile(rf'(:\s+){_IO_QUOTED_PATH}\s+->\s+({_IO_QUOTED_PATH})')
-
-
-def _get_io_error_label(path, text, safe_name):
-    """Keep the reason and the same safe filename the log would otherwise show."""
-    head = _IO_ERROR_HEAD.match(text)
-    if head is None:
-        return safe_name
-    # A separate quoted path leaves only "Input/output" or "I/O" in this cut.
-    if path == head[1] or _IO_ERROR_TAIL_COUNT.fullmatch(path, head.end()):
-        return path
-    bare = _IO_ERROR_BARE_PATH.match(path, head.end())
-    if bare:
-        return head[0] + bare[1] + safe_name
-    pair = _IO_ERROR_TWO_FILES.match(text, head.end())
-    if pair and pair.end() == len(path) + 1:
-        # The cut ends just before the second filename's closing quote.
-        return head[0] + pair[1] + pair[2][0] + safe_name
-    return safe_name
-
-
 def get_path_free_text(text, *, syntax_source=False, frame_source=False):
     """Free text with paths cut to file names and endpoints removed."""
     hosts = set()
@@ -640,10 +608,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                     safe = get_safe_file_name(extended_path) + (':' if extended_path.endswith(marker + ':') else '')
                     pieces[prev_end:stop] = [kept_prefix + safe]
                 else:
-                    safe = get_safe_file_name(path) + (':' if path.endswith(marker + ':') else '')
-                    if not prefix or prefix[-1].isspace():
-                        safe = _get_io_error_label(path, ''.join(pieces[start:]), safe)
-                    pieces[start:stop] = [safe]
+                    pieces[start:stop] = [get_safe_file_name(path) + (':' if path.endswith(marker + ':') else '')]
         return ''.join(pieces)
 
     def clean_frame_line(line):

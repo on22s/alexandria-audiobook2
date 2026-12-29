@@ -15878,9 +15878,11 @@
     , "tests.test_lora_batch_preflight.BatchPreflightTests.test_damaged_last_zip_refuses_entire_dry_and_full_batch"
     , "tests.test_lora_batch_preflight.BatchPreflightTests.test_native_training_split_reference_and_nonfinite_audio"
     , "tests.test_lora_batch_preflight.BatchPreflightTests.test_output_access_and_disk_fail_without_creating_paths"
-    , "tests.test_lora_batch_preflight.BatchPreflightTests.test_preflight_removes_extraction_locks_for_valid_and_damaged_archives"
     , "tests.test_lora_batch_preflight.BatchPreflightTests.test_training_audio_escape_is_rejected_with_valid_reference_and_audio"
     , "tests.test_lora_batch_preflight.BatchPreflightTests.test_valid_cpu_dry_run_preserves_data_allowing_only_native_archive_leases"
+  ]
+  , "test_lora_batch_preflight_properties": [
+    "tests.test_lora_batch_preflight_properties.BatchPreflightPropertyTests.test_preflight_removes_extraction_locks_for_valid_and_damaged_archives"
   ]
   , "test_lora_candidate_promotion": [
     "tests.test_lora_candidate_promotion.AlteredComparisonSpecTests.test_comparison_refuses_altered_probe_with_intact_audio_and_declared_hash"
@@ -32259,11 +32261,6 @@
     , "tests.test_voicelab_diagnostics.BundleTests.test_bundle_redacts_secrets_in_sections"
     , "tests.test_voicelab_diagnostics.BundleTests.test_malformed_none_section_is_bounded_not_fatal"
     , "tests.test_voicelab_diagnostics.BundleTests.test_oversized_bundle_is_dropped_to_stay_within_budget"
-    , "tests.test_voicelab_diagnostics.IOErrorRedactionTests.test_diagnostics_distinguish_file_errors_from_other_slashes"
-    , "tests.test_voicelab_diagnostics.IOErrorRedactionTests.test_error_reasons_survive_log_and_traceback_redaction"
-    , "tests.test_voicelab_diagnostics.IOErrorRedactionTests.test_io_words_in_real_paths_still_hide_directories"
-    , "tests.test_voicelab_diagnostics.IOErrorRedactionTests.test_only_a_complete_error_phrase_is_prose"
-    , "tests.test_voicelab_diagnostics.IOErrorRedactionTests.test_oserror_keeps_the_reason_and_only_the_filename"
     , "tests.test_voicelab_diagnostics.RedactionTests.test_bare_secret_tokens_are_scrubbed_by_shape"
     , "tests.test_voicelab_diagnostics.RedactionTests.test_bearer_token_is_scrubbed_without_leaking_the_tail"
     , "tests.test_voicelab_diagnostics.RedactionTests.test_home_paths_are_collapsed"
