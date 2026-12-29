@@ -86,6 +86,47 @@ class AssignmentTests(unittest.TestCase):
                     # Longest-processing-time-first never exceeds the average by more than the largest item.
                     self.assertLessEqual(max(totals), average + max(weight(n) for n in MODULES) + 1e-9)
 
+    def get_ci_shard_seconds(self, assignment_weights):
+        """Recorded seconds per CI shard, head start included, when assigned by other weights."""
+        shards = sharding.get_test_shards(MODULES, assignment_weights, 6)
+        return [sharding.SHARD_HEAD_START_SECONDS.get(number, 0.0)
+                + sum(self.durations.get(name, sharding.DEFAULT_WEIGHT_SECONDS) for name in modules)
+                for number, modules in shards.items()]
+
+    def test_recorded_times_keep_the_six_ci_shards_even_and_losing_slow_ones_does_not(self):
+        recorded = self.get_ci_shard_seconds(self.durations)
+        self.assertLess(max(recorded) - min(recorded), 5)
+        # Issue 4043: a slow module without a recorded time counts as one second,
+        # so the shard that gets it runs over by the rest.
+        slowest = sorted(self.durations, key=lambda name: (-self.durations[name], name))[:24]
+        partial = {name: seconds for name, seconds in self.durations.items() if name not in slowest}
+        unrecorded = self.get_ci_shard_seconds(partial)
+        self.assertGreater(max(unrecorded) - min(unrecorded), 60)
+
+    def test_the_two_workers_of_every_ci_shard_are_even(self):
+        weight = lambda name: self.durations.get(name, sharding.DEFAULT_WEIGHT_SECONDS)
+        for number in range(1, 7):
+            with self.subTest(shard=number):
+                workers = sharding.get_worker_shards(MODULES, self.durations, (number, 6), 2)
+                totals = [sum(weight(name) for name in modules) for modules in workers.values()]
+                self.assertLess(max(totals) - min(totals), 5)
+
+    def test_known_slow_modules_have_a_recorded_time(self):
+        # The first four are named in issue 4043. The rest took over 5 s in CI with no weight.
+        # A renamed or deleted module drops out, so this never blocks an unrelated change.
+        slow = {"test_librosa_cache_preparation", "test_issue_3454_3455_step1_plan_pins",
+                "test_issue_3645_recovery_routes", "test_take_code_identity",
+                "test_api_fuzz_changed_files", "test_damaged_voice_cards", "test_startup_lazy_imports"}
+        for name in sorted(slow & set(MODULES)):
+            with self.subTest(module=name):
+                self.assertGreater(self.durations.get(name, 0), sharding.DEFAULT_WEIGHT_SECONDS)
+
+    def test_checked_in_weights_name_test_modules_and_keep_the_floor(self):
+        for name, seconds in self.durations.items():
+            with self.subTest(module=name):
+                self.assertRegex(name, r"\Atest_\w+\Z")
+                self.assertGreaterEqual(seconds, 0.1)
+
     def test_shard_one_gets_less_unit_work_because_it_also_runs_the_other_gates(self):
         weight = lambda name: self.durations.get(name, sharding.DEFAULT_WEIGHT_SECONDS)
         units = lambda shards: [sum(weight(n) for n in modules) for modules in shards.values()]

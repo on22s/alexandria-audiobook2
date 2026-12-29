@@ -27,7 +27,7 @@ def _run_crash(operation, point, fixture):
     replace = os.replace
     def crash_after_replace(source, target):
         result = replace(source, target)
-        src, dst = Path(source), Path(target)
+        dst = Path(target)
         reached = ((point == "original" and dst.parent.name == "originals" and dst.name == "a")
                    or (point == "first" and dst == Path(promotion.MODELS, "a"))
                    or (point == "second" and dst == Path(promotion.MODELS, "b"))

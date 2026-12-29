@@ -1,6 +1,6 @@
 // Frontend lint enforcing CLAUDE.md Rule 18 (curly braces on all
-// if/for/while/do/else bodies). Run from the repository root;
-// app/eslint_gate.py invokes this config.
+// if/for/while/do/else bodies) plus the correctness rules below. Run from the
+// repository root; app/eslint_gate.py invokes this config.
 import * as acorn from "acorn";
 import { DecodingMode, HtmlEntityDecoder } from "entities/decode";
 import fs from "node:fs";
@@ -578,6 +578,15 @@ function buildGlobalsMap(classicIndex, ownRelPath) {
   return globals;
 }
 
+// Rules shared by classic scripts and inline modules.
+const COMMON_RULES = {
+  curly: ["error", "all"],
+  // "== null" is the established test for null or undefined.
+  eqeqeq: ["error", "always", { null: "ignore" }],
+  "no-unsafe-finally": "error",
+  radix: "error",
+};
+
 const repoRoot = process.cwd();
 const classicIndex = buildClassicScriptIndex(repoRoot);
 const htmlScripts = createHtmlScriptProcessor();
@@ -614,7 +623,7 @@ export default [
       globals: baseBrowserGlobals,
     },
     rules: {
-      curly: ["error", "all"],
+      ...COMMON_RULES,
       "no-undef": ["error", { typeof: true }],
       "no-global-assign": "error",
       "no-redeclare": ["error", { builtinGlobals: false }],
@@ -634,8 +643,6 @@ export default [
       ecmaVersion: "latest",
       sourceType: "module",
     },
-    rules: {
-      curly: ["error", "all"],
-    },
+    rules: COMMON_RULES,
   },
 ];

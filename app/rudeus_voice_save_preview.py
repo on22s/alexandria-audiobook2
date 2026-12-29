@@ -357,10 +357,10 @@ def _direct_source_asset(source_speaker, source_config):
         adapter_id = _text("adapter_id").strip()
         try:
             validate_adapter_name(adapter_id)
-        except ValueError:
+        except ValueError as error:
             raise HTTPException(status_code=422, detail=(
                 f"Speaker '{source_speaker}' has an unsafe adapter identity. "
-                "Choose a complete direct base asset, then use its voice for the book."))
+                "Choose a complete direct base asset, then use its voice for the book.")) from error
         # Present adapter_path must be a nonblank string: whitespace-only
         # or non-string present values are corruption (422), never
         # silently replaced by the canonical fallback. Legacy absent /

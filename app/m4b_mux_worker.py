@@ -164,4 +164,4 @@ if __name__ == '__main__':
         run_m4b_mux_worker(sys.argv[1])
     except Exception as error:
         print('Bounded M4B worker failed: '+str(error)[:500]+' ['+get_pcm_worker_error_context(error)+']', file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(1) from error

@@ -32,7 +32,6 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from config_settings import load_app_config, get_review_labels_only, get_llm_retry_delay_settings
 from llm_provider import (
-    make_llm_client,
     make_run_client,
     get_run_model_binding,
     get_run_fingerprint_identity,
@@ -72,7 +71,6 @@ from lmstudio_settings import (
     ensure_ideal_settings,
     get_active_llm_config,
     get_current_status,
-    get_effective_max_tokens,
 )
 from generation_checkpoint_deltas import (
     GenerationCheckpointDeltas,
@@ -86,7 +84,6 @@ from utils import (
     get_app_config_path,
 )
 from speaker_identity import (
-    get_validated_alias_map,
     is_speaker_merge_allowed,
     get_resolved_speaker_merge_map,
 )
@@ -660,8 +657,7 @@ def review_batch(client, model_name, batch_entries, batch_num, total_batches, pa
 
     if previous_tail:
         context_parts.append("\nPrevious batch ended with:")
-        for entry in previous_tail:
-            context_parts.append(json.dumps(get_review_prompt_entry(entry), ensure_ascii=False))
+        context_parts.extend(json.dumps(get_review_prompt_entry(entry), ensure_ascii=False) for entry in previous_tail)
 
     # Optional extra context (e.g. source snippet or surrounding entries)
     if source_context:
@@ -1791,7 +1787,7 @@ def main():
                     else:
                         print()
                 else:
-                    print(f"  No changes")
+                    print("  No changes")
 
                 all_corrected.extend(corrected)
                 previous_tail = corrected[-2:] if len(corrected) >= 2 else corrected

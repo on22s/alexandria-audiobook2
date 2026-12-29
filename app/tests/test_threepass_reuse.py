@@ -39,7 +39,9 @@ def quality(status="complete", total=82, accepted=82, model=MODEL):
 
 class ReuseTest(unittest.TestCase):
     def setUp(self):
-        self.root = tempfile.mkdtemp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = directory.name
 
     def _arm(self, sibling_suffix=None, record=None, write_output=True):
         out = os.path.join(self.root, "book__arm.json")

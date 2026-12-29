@@ -47,8 +47,8 @@ def capture_docx_group(path, *, byte_limit=MAX_ARCHIVE + MAX_TEXT + 65536, cance
     if owning_root is not None:
         try:
             parent_relative = parent_abs.relative_to(capture_root)
-        except ValueError:
-            raise ValueError('DOCX group is outside the owning root.')
+        except ValueError as error:
+            raise ValueError('DOCX group is outside the owning root.') from error
         # No dot-part check here: both operands are abspath-normalized, so a
         # successful relative_to() can never yield '.'/'..'/'' parts (#1724 C081).
     proofs, payloads = {}, {}

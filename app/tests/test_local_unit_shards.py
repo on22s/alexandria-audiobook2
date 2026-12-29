@@ -83,6 +83,63 @@ class LocalAggregationTests(unittest.TestCase):
                 self.local.run_local_unit_tests(APP.parent, workers=2)
         start.assert_not_called()
 
+    def patch_installed(self, versions):
+        def get_version(name):
+            if name not in versions:
+                raise self.local.metadata.PackageNotFoundError(name)
+            return versions[name]
+        return patch.object(self.local.metadata, 'version', side_effect=get_version)
+
+    def get_refusal(self, installed, has_pip):
+        """-> the message of a run on a Python with these packages, with or without pip."""
+        with self.patch_installed(installed), \
+             patch('importlib.util.find_spec', side_effect=lambda name: name == 'pip' and has_pip or None), \
+             patch.object(self.local, 'start_owned_subprocess') as start, \
+             self.assertRaises(RuntimeError) as caught:
+            self.local.run_local_unit_tests(APP.parent, workers=2)
+        start.assert_not_called()
+        return str(caught.exception)
+
+    def test_the_install_commands_fit_an_environment_with_and_without_pip(self):
+        # #3750: `uv venv` leaves pip out, and `python -m pip` then fails.
+        python = sys.executable
+        tests, gradio = (Path(self.local.__file__).with_name(name)
+                         for name in ('requirements-test.txt', 'requirements-test-gradio.txt'))
+        for has_pip, expected in (
+                (True, [f'"{python}" -m pip install -r "{tests}"',
+                        f'"{python}" -m pip install --no-deps -r "{gradio}"']),
+                (False, [f'uv pip install -r "{tests}" --python "{python}"',
+                         f'uv pip install --no-deps -r "{gradio}" --python "{python}"'])):
+            with self.subTest(has_pip=has_pip):
+                message, *commands = self.get_refusal({}, has_pip).splitlines()
+                self.assertRegex(message, '^Unit test dependencies unavailable: EbookLib==.*Install with:$')
+                self.assertEqual(expected, [command.strip() for command in commands])
+
+    def test_the_old_openjtalk_is_refused_and_removed_first(self):
+        # #3750: both packages write to one folder. Removing only the old one later deletes
+        # files of the new one, and its version still looks right.
+        old, new = {'pyopenjtalk': '0.4.1'}, {'pyopenjtalk-plus': '0.4.1.post11'}
+        conflict = 'pyopenjtalk (installed: 0.4.1) shares a folder with pyopenjtalk-plus'
+        for has_pip, remove in (
+                (True, f'"{sys.executable}" -m pip uninstall -y pyopenjtalk pyopenjtalk-plus'),
+                (False, f'uv pip uninstall pyopenjtalk pyopenjtalk-plus --python "{sys.executable}"')):
+            for installed in ({**old, **new}, old):
+                with self.subTest(has_pip=has_pip, installed=installed):
+                    message, *commands = self.get_refusal(installed, has_pip).splitlines()
+                    self.assertIn(conflict, message)
+                    self.assertEqual(remove, commands[0].strip())
+                    self.assertEqual(['requirements-test.txt', 'requirements-test-gradio.txt'],
+                                     [Path(command.split('-r "')[1].split('"')[0]).name for command in commands[1:]])
+        # Nothing is missing here, and the run must not start all the same. The conflict is
+        # named once, not once for each package that the files ask for.
+        others = {'aaa': '1', 'zzz': '1'}
+        for installed, expected in (({**old, **new}, [conflict]), (new, [])):
+            with self.subTest(installed=installed), \
+                 patch.object(Path, 'read_text',
+                              side_effect=['aaa==1\npyopenjtalk-plus==0.4.1.post11\nzzz==1\n', '']), \
+                 self.patch_installed({**installed, **others}):
+                self.assertEqual(expected, self.local.get_unit_test_dependency_errors())
+
     def test_a_test_dependency_for_another_python_is_not_missed(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, 'reqs.txt').write_text(

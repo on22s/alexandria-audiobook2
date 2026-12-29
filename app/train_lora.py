@@ -470,7 +470,7 @@ def load_dataset(data_dir, hf_model, processor, device, dtype, max_audio_seconds
         ).transpose(1, 2).to(device).to(dtype)
         spk_embedding = hf_model.speaker_encoder(ref_mels).detach().cpu()
 
-    print(f"[DATA] Speaker embedding extracted from reference audio", flush=True)
+    print("[DATA] Speaker embedding extracted from reference audio", flush=True)
 
     samples = []
     skipped_missing = 0
@@ -918,7 +918,7 @@ def train(args):
         passes_verdict = "high — watch for overfit"
     else:
         passes_verdict = "VERY HIGH — strong overfit risk"
-    print(f"[TRAIN] === Pre-training settings ===", flush=True)
+    print("[TRAIN] === Pre-training settings ===", flush=True)
     print(f"[TRAIN]   samples         : {len(samples)}", flush=True)
     print(f"[TRAIN]   epochs          : {args.epochs}  →  sample presentations: {sample_presentations} ({passes_verdict})", flush=True)
     print(f"[TRAIN]   forward batches : {forward_batches}", flush=True)
@@ -932,8 +932,8 @@ def train(args):
     if args.target_loss is not None:
         print(f"[TRAIN]   early stop at  : {args.target_loss}  (saves best checkpoint >= 4.1)", flush=True)
     else:
-        print(f"[TRAIN]   loss target     : 4.1–4.2  (stop ~4.15; below 4.1 = garble risk)", flush=True)
-    print(f"[TRAIN] ============================", flush=True)
+        print("[TRAIN]   loss target     : 4.1–4.2  (stop ~4.15; below 4.1 = garble risk)", flush=True)
+    print("[TRAIN] ============================", flush=True)
 
     # Set the seed before LoRA initialization and epoch shuffling.
     if args.seed is not None:

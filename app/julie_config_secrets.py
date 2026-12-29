@@ -281,7 +281,7 @@ def _normalize_and_validate_llm(profile: "LLMConfig") -> "LLMConfig":
     try:
         _validate_local_llm_base_url(url)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
     return profile.model_copy(update={"base_url": url}, deep=True)
 
 

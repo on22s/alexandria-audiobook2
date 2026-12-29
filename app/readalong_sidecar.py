@@ -4,16 +4,13 @@ Reads the published MP3s exported audio and recomputes the timeline with the
 existing ExportSourceSnapshot / PCMSourceStore / iter_timeline / write_combined_pcm
 frame clock (#1379). Word timings are reuse-only (no ASR run).
 """
-import hashlib
 from itertools import pairwise
 import json
 from json_depth import JSONDepthError, loads_bounded
 import math
 import re
 
-from audio_pcm_producer import get_audio_duration_ms, get_pcm_source_shape, get_promoted_pcm_shape
-from speech_text import get_speech_preparation
-from tts import ensure_audio_export_active, get_trim_bounds_ms
+from tts import ensure_audio_export_active
 
 SIDECAR_SCHEMA = "aa2-readalong-sidecar"
 SIDECAR_VERSION = 1
@@ -419,7 +416,6 @@ def get_validated_sidecar(raw, *, expected_audio_sha256=None):
                 not isinstance(bookmark["section"], str) or bookmark["section"] not in section_ids):
             raise ValueError("Sidecar bookmark references an unknown section.")
     prev_end = 0
-    text = None
     for entry in entries:
         if not isinstance(entry, dict):
             raise ValueError("Sidecar entry is malformed.")

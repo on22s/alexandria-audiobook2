@@ -40,9 +40,7 @@ def _get_guards(root, plan):
         if proof['path'] in paths and paths[proof['path']] != proof:
             raise ValueError('Source-scope artifacts changed between preview readers.')
         paths[proof['path']] = proof
-    guards = []
-    for name in sorted(paths):
-        guards.append({'external': False, 'proof': paths[name]})
+    guards = [{'external': False, 'proof': paths[name]} for name in sorted(paths)]
     source = plan['source_file']
     proof = {key: source[key] for key in ('path','exists','file_version','sha256','size')}
     guards.append({'external': True, 'absolute_path': source['absolute_path'], 'proof': proof})

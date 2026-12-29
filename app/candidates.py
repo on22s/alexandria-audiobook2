@@ -31,12 +31,8 @@ def _names_in(text, roster):
     is the same name the roster holds without it.
     """
     text = remove_silent_word_characters(text or "")
-    found = []
-    for name in roster:
-        if re.search(r"\b" + re.escape(remove_silent_word_characters(name)) + r"\b",
-                     text, re.I):
-            found.append(remove_silent_word_characters(name).upper())
-    return found
+    return [remove_silent_word_characters(name).upper() for name in roster
+            if re.search(r"\b" + re.escape(remove_silent_word_characters(name)) + r"\b", text, re.I)]
 
 
 def tag_candidates(segmented, index, roster, window=2):

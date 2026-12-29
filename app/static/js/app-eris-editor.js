@@ -1455,7 +1455,7 @@
 
             // Coerce pause_after: empty string means clear the override
             if ('pause_after' in data) {
-                data.pause_after = data.pause_after === '' ? null : parseInt(data.pause_after);
+                data.pause_after = data.pause_after === '' ? null : parseInt(data.pause_after, 10);
             }
 
             if (changedOnly && !pendingChunkEdits.has(editKey) && !failedChunkEdits.has(editKey)) {

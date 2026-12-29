@@ -113,8 +113,8 @@ def _run_profiler_preflight(command: list[str], env: dict) -> dict:
     try:
         result = subprocess.run(command + ["--check"], capture_output=True, text=True,
                                 env=env, timeout=30, check=False)
-    except subprocess.TimeoutExpired:
-        raise HTTPException(status_code=400, detail="Voice profiler preflight timed out after 30 seconds.")
+    except subprocess.TimeoutExpired as error:
+        raise HTTPException(status_code=400, detail="Voice profiler preflight timed out after 30 seconds.") from error
     except OSError as e:
         raise HTTPException(
             status_code=400,

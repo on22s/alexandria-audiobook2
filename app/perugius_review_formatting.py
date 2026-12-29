@@ -111,8 +111,7 @@ def _format_pass_summary(label: str, totals: dict, aliases: List[dict], show_ali
         if aliases:
             lines.append(f"  New alias(es) found ({len(aliases)}):")
             # No evidence here: it quotes the book, and this goes to the task log (#2868).
-            for a in aliases:
-                lines.append(f"    '{a['variant']}' -> '{a['canonical']}'  [{a['book']}]")
+            lines.extend(f"    '{a['variant']}' -> '{a['canonical']}'  [{a['book']}]" for a in aliases)
         else:
             lines.append("  New aliases found: none")
     return "\n".join(lines)

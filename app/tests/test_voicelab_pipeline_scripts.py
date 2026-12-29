@@ -39,8 +39,19 @@ batch_train = load_script("batch_train_lora")
 voice_profiler = load_script("voice_profiler")
 
 
+def use_private_temp_folder(test):
+    """Archive preflight leaves "<scratch>.extract.lock" beside its scratch folder. Remove both after the test."""
+    directory = tempfile.TemporaryDirectory()
+    test.addCleanup(directory.cleanup)
+    for patcher in (patch.object(tempfile, "tempdir", directory.name),
+                    patch.dict(os.environ, dict.fromkeys(("TMPDIR", "TEMP", "TMP"), directory.name))):
+        patcher.start()
+        test.addCleanup(patcher.stop)
+
+
 class VoiceLabPipelineScriptTests(unittest.TestCase):
     def setUp(self):
+        use_private_temp_folder(self)
         from tests.test_support import assume_ample_free_disk
         assume_ample_free_disk(self)
         training_fixtures.apply_test_training_dependency_fixture(self)
@@ -856,6 +867,7 @@ class LegacyProfilerIdTests(unittest.TestCase):
 
 class BatchMetadataFailureTests(unittest.TestCase):
     def setUp(self):
+        use_private_temp_folder(self)
         training_fixtures.apply_test_training_dependency_fixture(self)
 
     def test_actual_cli_bad_encoding_refuses_all_training_and_preserves_outputs(self):
@@ -910,6 +922,7 @@ class BatchMetadataFailureTests(unittest.TestCase):
 
 class BatchTrainingEtaTests(unittest.TestCase):
     def setUp(self):
+        use_private_temp_folder(self)
         from tests.test_support import assume_ample_free_disk
         assume_ample_free_disk(self)
         training_fixtures.apply_test_training_dependency_fixture(self)

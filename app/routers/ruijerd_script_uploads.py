@@ -117,12 +117,12 @@ def _get_single_narrator_source_preview(*, include_metrics=False, probe=False, e
         from script_selection_binding import _read_selection_state
         try:
             return _read_selection_state(DATA_DIR, required=False)
-        except ValueError:
+        except ValueError as error:
             raise HTTPException(status_code=409, detail=(
-                "Active book state is corrupt; restore it before previewing the source."))
-        except OSError:
+                "Active book state is corrupt; restore it before previewing the source.")) from error
+        except OSError as error:
             raise HTTPException(status_code=409, detail=(
-                "Active book state is unreadable; restore it before previewing the source."))
+                "Active book state is unreadable; restore it before previewing the source.")) from error
 
     with ensure_book_state(DATA_DIR):
         state = load_book_state()
@@ -140,8 +140,8 @@ def _get_single_narrator_source_preview(*, include_metrics=False, probe=False, e
         source_abs = Path(os.path.abspath(source_path))
         try:
             relative = source_abs.relative_to(root_abs)
-        except ValueError:
-            raise HTTPException(status_code=403, detail="Active source is outside the book data directory.")
+        except ValueError as error:
+            raise HTTPException(status_code=403, detail="Active source is outside the book data directory.") from error
         if not relative.parts:
             raise HTTPException(status_code=403, detail="Active source is outside the book data directory.")
         # No dot-part check: both operands are abspath-normalized, so a
@@ -151,14 +151,14 @@ def _get_single_narrator_source_preview(*, include_metrics=False, probe=False, e
             raise HTTPException(status_code=403, detail="Active source is outside the book data directory.")
         try:
             group = capture_docx_group(source_abs, owning_root=DATA_DIR)
-        except ValueError:
+        except ValueError as error:
             raise HTTPException(status_code=409, detail=(
-                "Active source could not be verified; inspect it in Script instead."))
-        except OSError:
+                "Active source could not be verified; inspect it in Script instead.")) from error
+        except OSError as error:
             # A member deleted/made unreadable mid-capture is a clear refusal,
             # never an unhandled 500 (#1724 C028).
             raise HTTPException(status_code=409, detail=(
-                "Active source could not be verified; inspect it in Script instead."))
+                "Active source could not be verified; inspect it in Script instead.")) from error
         imported_source_name = None
         if group is not None:
             raw = group["text_bytes"]
@@ -208,17 +208,17 @@ def _get_single_narrator_source_preview(*, include_metrics=False, probe=False, e
             try:
                 proof, raw = capture_scope_file(DATA_DIR, relative.as_posix(),
                     limit=MAX_SCRIPT_UPLOAD_BYTES + 1, include_bytes=True)
-            except ValueError:
+            except ValueError as error:
                 # The shared capture helper conflates size/hardlink/type in
                 # untyped messages: use a conservative integrity refusal
                 # instead of fragile English-substring classification.
                 raise HTTPException(status_code=409, detail=(
-                    "Active source could not be verified; inspect it in Script instead."))
-            except FileNotFoundError:
-                raise HTTPException(status_code=404, detail="Active source file not found.")
-            except OSError:
+                    "Active source could not be verified; inspect it in Script instead.")) from error
+            except FileNotFoundError as error:
+                raise HTTPException(status_code=404, detail="Active source file not found.") from error
+            except OSError as error:
                 raise HTTPException(status_code=409, detail=(
-                    "Active source could not be verified; inspect it in Script instead."))
+                    "Active source could not be verified; inspect it in Script instead.")) from error
             if not proof.get('exists'):
                 raise HTTPException(status_code=404, detail="Active source file not found.")
             if not isinstance(raw, bytes):

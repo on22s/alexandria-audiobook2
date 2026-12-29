@@ -1615,8 +1615,8 @@ def _cancel_task(state_key: str, not_running_msg: str, exited_msg: str):
     try:
         # Signal the whole group (grandchildren too); proc when we have it, else pid.
         _send_signal_tree(proc if proc is not None else pid, signal.SIGTERM)
-    except ProcessLookupError:
-        raise HTTPException(status_code=400, detail=exited_msg)
+    except ProcessLookupError as error:
+        raise HTTPException(status_code=400, detail=exited_msg) from error
     except OSError as error:
         if (sys.platform == 'win32'
                 and getattr(proc, '_alexandria_windows_owner', None) is not None):
@@ -1628,7 +1628,7 @@ def _cancel_task(state_key: str, not_running_msg: str, exited_msg: str):
                     logs.append(message)
                 log_subprocess_stop_fallback(error, message)
                 return {"status": "cancel requested", "pid": pid}
-        raise HTTPException(status_code=400, detail=exited_msg)
+        raise HTTPException(status_code=400, detail=exited_msg) from error
     return {"status": "cancel signal sent", "pid": pid}
 
 
@@ -2408,7 +2408,7 @@ AUTO_PAUSE_MARKER = "[AUTO-PAUSE]"
 def llm_timeout_seconds():
     """-> seconds any single LLM request may take before it is an error."""
     try:
-        timeout = float(os.environ.get("ALEXANDRIA_LLM_TIMEOUT", 600))
+        timeout = float(os.environ.get("ALEXANDRIA_LLM_TIMEOUT", "600"))
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("timeout must be positive and finite")
         return timeout
@@ -2618,10 +2618,10 @@ def _posix_signal(proc, signame):
     try:
         sig = getattr(signal, signame)
         _send_signal_tree(proc, sig)
-    except AttributeError:
-        raise HTTPException(status_code=400, detail=f"Invalid signal name: {signame}")
+    except AttributeError as error:
+        raise HTTPException(status_code=400, detail=f"Invalid signal name: {signame}") from error
     except (ProcessLookupError, OSError) as e:
-        raise HTTPException(status_code=400, detail=f"Signal failed: {e}")
+        raise HTTPException(status_code=400, detail=f"Signal failed: {e}") from e
 
 
 def _pause_task(state_key: str, not_running_msg: str, starting_up_msg: str, log_label: str):

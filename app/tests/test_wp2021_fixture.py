@@ -19,6 +19,7 @@ CHARACTERS = "1 孙少平 少平\n0 田晓霞 晓霞 霞\n1 田福军 福军\n"
 
 def write(text, suffix=".txt"):
     handle, path = tempfile.mkstemp(suffix=suffix)
+    unittest.addModuleCleanup(os.unlink, path)
     with os.fdopen(handle, "w", encoding="utf-8") as fh:
         fh.write(text)
     return path

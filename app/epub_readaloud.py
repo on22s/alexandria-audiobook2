@@ -39,7 +39,6 @@ share one highlight only when a single target covers the group.
 import datetime
 import hashlib
 import io
-import json
 import logging
 import posixpath
 import re

@@ -57,9 +57,9 @@ def get_validated_speech_input(record, path, cancel_check=lambda: False):
         if any(actual[key] != record['audio'][key] for key in ('sha256','size')):
             return None
         return copy.deepcopy(record)
-    except (OSError, ValueError):
+    except (OSError, ValueError) as error:
         if cancel_check():
-            raise ValueError('Speech verification cancelled.')
+            raise ValueError('Speech verification cancelled.') from error
         return None
 
 

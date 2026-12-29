@@ -21,6 +21,7 @@ import os
 import stat
 import tempfile
 import time
+from typing import Any
 
 from experiments.library_voice_fidelity import ecapa_pairs
 from review_startup import get_safe_error
@@ -434,7 +435,7 @@ def _check_voice_drift_batch(chunks, voice_config, root_dir, python_bin, thresho
     if voice_groups is None or voice_keys is None:
         voice_groups, voice_keys, voice_errors = _get_line_voice_groups(chunks, voice_config, resolve_alias)
     voice_errors = voice_errors or {}
-    results = [{"index": index, "uid": chunk.get("uid"), "score": None,
+    results: list[dict[str, Any]] = [{"index": index, "uid": chunk.get("uid"), "score": None,
                 "flagged": False, "reference": "none",
                 "error": f"voice settings unreadable: {get_safe_error(voice_errors[index])[:160]}"}
                for index, chunk in targets if index in voice_errors]

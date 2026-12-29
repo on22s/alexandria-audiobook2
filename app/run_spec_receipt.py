@@ -56,8 +56,8 @@ def _load_bytes(raw):
         receipt = loads_bounded(raw.decode('utf-8'), max_depth=SCRIPT_MAX_JSON_DEPTH, object_pairs_hook=_unique_pairs,
                              parse_float=_finite_float,
                              parse_constant=lambda _: (_ for _ in ()).throw(ValueError('invalid constant')))
-    except (UnicodeDecodeError, ValueError, RecursionError):
-        raise ValueError('Run-spec receipt is invalid')
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
+        raise ValueError('Run-spec receipt is invalid') from error
     if not isinstance(receipt, dict) or receipt.get('schema') != SCHEMA:
         raise ValueError('Run-spec receipt has an unsupported shape')
     expected = hashlib.sha256(json.dumps(

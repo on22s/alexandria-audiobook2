@@ -638,8 +638,7 @@ def compile_persona_text(client, model_name, ref_dir, speaker,
         for field, value in selected.items():
             if field == "name":
                 continue
-            for item in value:
-                evidence.append((field, json.dumps(item, ensure_ascii=False)))
+            evidence.extend((field, json.dumps(item, ensure_ascii=False)) for item in value)
 
         shared_context = {"voice_clues": [], "personality": []}
         include_cue_context = True
@@ -829,7 +828,7 @@ def run_persona_discovery(script, selected_speakers, client, model_name, root, a
     batch_size = max(1, int(args.batch_size or 40))
     batch_count = (len(script) + batch_size - 1) // batch_size
     batches = _batch_entries(script, batch_size)
-    print(f"Advanced persona generation enabled.")
+    print("Advanced persona generation enabled.")
     print(f"Writing per-character reference files to: {get_safe_file_name(ref_dir)}")
     print(f"Processing {len(script)} script entries in {batch_count} batches of up to {max(1, int(args.batch_size or 40))}")
 

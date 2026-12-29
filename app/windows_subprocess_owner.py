@@ -297,9 +297,9 @@ def start_windows_owned_subprocess(command, *, exit_notice_path=None, terminatio
             try:
                 message = read_windows_owner_message(admission)
                 break
-            except FileNotFoundError:
+            except FileNotFoundError as error:
                 if owner_exit_observed:
-                    raise OSError('Windows subprocess owner exited before worker admission')
+                    raise OSError('Windows subprocess owner exited before worker admission') from error
                 if process.poll() is not None:
                     # Publication can race the first missing-file observation.
                     # Make a final read after observing process exit.

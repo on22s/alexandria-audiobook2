@@ -5,5 +5,27 @@ target-version = "py312"
 [lint]
 # Keep F821 alongside Pyflakes. On Python 3.14 deferred annotations (PEP 649)
 # can hide forward references from Pyflakes that fail at import on 3.10-3.13.
-# Ruff checks them against py312. Pyflakes owns the other F findings.
-select = ["B", "BLE001", "F821", "S110", "S112"]
+# Ruff checks them against py312. Pyflakes checks app/*.py and app/routers only;
+# the other F rules here cover tests, experiments and tools too.
+# "B" includes B904. PERF203 reports nothing while target-version is py311 or newer.
+select = [
+    "ASYNC230", "B", "BLE001", "E402", "F401", "F541", "F811", "F821", "F841",
+    "LOG014", "PERF102", "PERF203", "PERF401", "PIE810", "PLW0127", "PLW1508",
+    "RUF024", "S110", "S112",
+]
+
+[lint.pyflakes]
+# A test module imports tests.hypothesis_profile only to load the bounded profile.
+# The gate ignores noqa comments, so without this each such module needs a baseline row.
+allowed-unused-imports = ["tests.hypothesis_profile"]
+
+[lint.per-file-ignores]
+# These scripts and tests compute the repository root and extend sys.path before
+# importing app modules, so E402 reports the intended order. E402 stays on for app
+# code. app/ruff_gate.py runs from the root, which anchors these patterns.
+"ab_test_runtime/**" = ["E402"]
+"app/experiments/**" = ["E402"]
+"app/tests/**" = ["E402"]
+"fork-adoption-evidence/**" = ["E402"]
+"run_chains/**" = ["E402"]
+"tools/**" = ["E402"]
