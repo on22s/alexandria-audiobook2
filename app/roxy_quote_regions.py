@@ -67,7 +67,6 @@ from roxy_auto_quote_roles import (
     _AUTO_REPORTING_CLAUSES,
     _get_grounded_auto_quote_role,
     _is_auto_reporting_subject,
-    classify_lexical_quote_regions,
 )
 from roxy_single_quote_spans import (
     DashSpeech,
@@ -409,7 +408,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             cjk_quote_first_turns.pop(dash_at, None)
     dash_readings = {}
     tagged = {}
-    dash_speeches_by_opener = {span[0]: span for span in (lexical_dash_singles or {}).values()}
+    dash_speeches_by_opener = {span[0]: span for span in (lexical_dash_singles or {}).values() if span}
     dash_turns = len(dash_lines) + len(paused)
     if dash_lines and (has_marks or has_single):
         # A dash inside an enclosing quote cannot establish the convention
@@ -463,11 +462,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 kept[at] = end
             dash_lines = kept
         if dash_lines and (has_marks or single_spans):
-            singles = (get_unambiguous_single_quoted_speech_spans(text)
-                       if single_spans and auto_quote_roles is False and not lexical_dash_singles else ())
+            check_singles = auto_quote_roles is False and not lexical_dash_singles
+            singles = get_unambiguous_single_quoted_speech_spans(text) if single_spans and check_singles else ()
             dash_readings, undecided, resumed, tagged = _get_dash_turns(
                 text, dash_lines, wrapped_ranges, allow_open_end=allow_open_end, single_spans=single_spans,
-                single_speeches=singles, lexical_singles=lexical_dash_singles or ())
+                single_speeches=singles, lexical_singles=lexical_dash_singles or (),
+                defer_unsettled_singles=check_singles)
             doubtful_turns.update(undecided)
             extra_doubtful_ranges.update(resumed)
             dash_lines = {at: end for at, end in dash_lines.items() if at in dash_readings}
@@ -835,6 +835,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         part = raw.strip()
         if part:
             entry = {"type": "SPOKEN" if depth else "NARRATOR", "text": part}
+            if depth and outer_open in dash_speeches_by_opener:
+                entry["dash_single"] = True
             if depth and pending_source_label:
                 opener, name, prefix, lead = pending_source_label
                 if _is_source_label(text, opener, index, name, lead, part, previous_tail, next_head):
@@ -1047,35 +1049,29 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             # next English “…” read as a nested German quote: its speech went
             # to NARRATOR, or the narration before it to SPOKEN.
             open_stack.clear()
-        if not depth and index in dash_speeches_by_opener:
+        if not depth and (index in single_openers or index in dash_speeches_by_opener):
+            # A dash tag can identify speech the single-quote walker already
+            # adopted. Keep its nested marks and evidence for the reply gate.
             flush()
-            _, start, end, closer = dash_speeches_by_opener[index]
-            regions.append({"type": "SPOKEN", "text": text[start:end].strip(), "dash_single": True})
-            outer_pairs.append((index, closer, ()))
-            outer_closers.append(closer)
-            saw_quote = True
-            skip_until = closer + 1
-            continue
-        if index in single_openers and depth == 0:
-            # The span is the book's speech here even though ‘ and ' are not
-            # in PAIRED. Its outer delimiters are omitted like any others.
-            flush()
-            if exact_siblings:
-                span = span_by_opener[index]
-                regions.append({"type": "SPOKEN", "text": text[span[1]:span[2]].strip()})
+            span = span_by_opener.get(index)
+            if span:
                 opened_single_spans.append(span)
+                nested_single = True
+            saw_quote = True
+            if not span or exact_siblings:
+                span = span or dash_speeches_by_opener[index]
+                entry = {"type": "SPOKEN", "text": text[span[1]:span[2]].strip()}
+                if index in dash_speeches_by_opener:
+                    entry["dash_single"] = True
+                regions.append(entry)
                 outer_pairs.append((span[0], span[3], ()))
                 outer_closers.append(span[3])
-                nested_single = saw_quote = True
                 skip_until = span[3] + 1
                 continue
             depth = 1
             outer_opener = char
             open_outer(index)
             open_single_close = single_openers[index]
-            opened_single_spans.append(span_by_opener[index])
-            nested_single = True
-            saw_quote = True
             continue
         if (open_single_close is not None and index == open_single_close
                 and depth == 1):
@@ -1665,7 +1661,9 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         elif reads_post_carry:
             result["reads_post_carry"] = True
     # In a book with single marks only, the tag cannot decide a different, untagged single turn.
-    if tagged and not has_marks and len(tagged) != len(single_outer):
+    # Inch marks (`6"`) set `has_marks` without opening any non-single quotation pair.
+    if (tagged and len(tagged) != len(single_outer) and not initial_depth
+            and not any(text[start] not in _SINGLE_QUOTE_OPEN_CLOSE for start, _, _ in outer_pairs)):
         tagged = {}
     if tagged and not before_post_carry:
         # Only Lexical takes this reading. Resume can still check the original split.
@@ -1677,7 +1675,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             reading = _get_tagged_single_reading(text, result, single_outer)
             if before_post_carry and reading.get("tagged_single_speech"):
                 # A save made after #3215 but before #4466 speaks the other tagged singles.
-                result["older_quote_first_dash_regions"] = classify_lexical_quote_regions(text, reading)["regions"]
+                result["older_tagged_single_regions"] = reading["regions"]
             elif not before_post_carry:
                 result.update(reading)
     if auto_quote_roles is True:

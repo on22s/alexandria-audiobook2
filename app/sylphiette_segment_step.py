@@ -854,6 +854,8 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
             return regions, QUOTE_FORCED, "single_quote_split_unvouched"
     if mode == "lexical":
         analysis = classify_lexical_quote_regions(chunk, analysis, title_context=title_context)
+        if analysis.get("nested_single_quoted_speech") or analysis.get("uncertain_single_quoted_speech"):
+            return None, None, "single_quoted_speech_uncertain"
     regions = analysis["regions"]
     html = analysis.get("html_lines")
     if (html and mode == "auto" and all(value == "markup" for value in html.values())

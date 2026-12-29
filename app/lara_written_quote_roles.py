@@ -184,7 +184,10 @@ def _get_quote_role(prefix, quoted_text, suffix, *, title_context=True, allow_am
 
 def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context=True):
     """Classify only strongly signalled quoted reference terms as narration."""
-    if singles := quote_analysis.get("lexical_dash_singles"):
+    singles = quote_analysis.get("lexical_dash_singles")
+    if singles:
+        if quote_analysis.get("lexical_title_context") is title_context:
+            return quote_analysis
         from roxy_system_quotes import _analyze_chunk_quotes
         quote_analysis = _analyze_chunk_quotes(
             source_text, dict(quote_analysis["chunk_quote_context"], lexical_dash_singles=singles), False,
@@ -214,7 +217,14 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
                     updated["quote_role"] = quote_role
                 quote_cursor = match.end()
         regions.append(updated)
-    return {**quote_analysis, "regions": regions, "lexical_title_context": title_context}
+    result = {**quote_analysis, "regions": regions, "lexical_title_context": title_context}
+    if singles:
+        result["lexical_dash_singles"] = singles
+    if older := quote_analysis.get("older_tagged_single_regions"):
+        # Only Lexical treats a title as narration in the saved split.
+        result["older_quote_first_dash_regions"] = classify_lexical_quote_regions(
+            source_text, {"regions": older}, title_context=title_context)["regions"]
+    return result
 _AUTO_LABEL_RELATION = lazy_compile(r"\b(?:marked|labelled|labeled|(?:the|a|an) (?:label|inscription|motto))\s+$", re.I)
 _AUTO_WRITTEN_SUFFIX = lazy_compile(
     r"^\s+(?:was|is|had been)\s+(?:printed|painted|engraved|inscribed|written)\b", re.I)

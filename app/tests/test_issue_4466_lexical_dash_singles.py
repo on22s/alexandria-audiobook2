@@ -1,9 +1,13 @@
 """Lexical reads a single-quoted turn with its own dash tag as speech (#4466)."""
 import unittest
 
+from fastapi import HTTPException
 from hypothesis import example, given, strategies as st
 
+import compact_pass1 as cp1
+import generate_script as gs
 import three_pass_generate as tp
+from routers import script
 from tests import hypothesis_profile  # noqa: F401
 from tests.test_issue_3938_monotonic_role_match import _stub_client
 from tests.test_issue_4311_plain_dash_beside_quotation import _get_decision, _get_params, _passes_gate, _resumes
@@ -17,6 +21,30 @@ LABEL = "quote_presegmented"
 
 
 class LexicalDashSinglesTests(unittest.TestCase):
+    def test_unlabelled_checkpoint_requires_the_whole_prior_split_or_a_valid_reply(self):
+        lead = "—I stay.\n" + STRAIGHT
+        nested = "—He left. 'She yelled \"Go!\"'—said Paul.\n‘Hello!’ Bob said.\nIt was named “Go!”"
+        records = [{"text": lead}, {"text": nested}]
+        params = _get_params("lexical")
+        spec = dict(chunk_digests=tp.get_segment_chunk_digests(records), params=vars(params),
+                    **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+        old = _rows(("S", "I stay."), ("S", "He left. 'Go!'"), ("N", "said Paul."))
+        current = _rows(("S", "I stay."), ("N", "—He left."), ("S", "Go!"), ("N", "—said Paul."))
+        tail = _rows(("S", "He left. 'She yelled \"Go!\"'"), ("N", "said Paul."), ("S", "Hello!"),
+                     ("N", "Bob said.\nIt was named"), ("S", "Go!"))
+        for counted in (True, False):
+            for first in (old, current):
+                checkpoint = dict(stage="segment", chunks_done=2, segmented=first + tail)
+                if counted:
+                    checkpoint["segment_chunk_counts"] = [len(first), len(tail)]
+                script._get_verified_checkpoint_cut(checkpoint, records, spec)
+                for index in (1 if first is old else 2, -1):
+                    rows = list(checkpoint["segmented"])
+                    rows[index] = dict(rows[index], type="NARRATOR")
+                    with self.assertRaises(HTTPException) as error:
+                        script._get_verified_checkpoint_cut(dict(checkpoint, segmented=rows), records, spec)
+                    self.assertEqual(409, error.exception.status_code)
+
     def test_step_one_separates_the_quote_and_keeps_the_old_checkpoint(self):
         for source, expected, saved in (
                 (CURLY + "\n" + DOUBLE,
@@ -133,6 +161,188 @@ class LexicalDashSinglesTests(unittest.TestCase):
                 (STRAIGHT, _rows(("S", "He left. 'Go!"), ("N", "said Paul.")))):
             self.assertEqual((None, None), _get_decision(source, "auto"))
             self.assertTrue(_resumes(source, saved, "auto", "clean"))
+
+    def test_nested_double_quotes_in_dash_single_keep_adopted_spans(self):
+        for source, reply_with_inner, reply_plain in (
+                ("—He left. ‘She yelled “Go!”’—said Paul.",
+                 _rows(("N", "—He left."), ("S", "She yelled “Go!”"), ("N", "—said Paul.")),
+                 _rows(("N", "—He left."), ("S", "She yelled Go!"), ("N", "—said Paul."))),
+                ("—He left. 'She yelled \"Go!\"'—said Paul.",
+                 _rows(("N", "—He left."), ("S", 'She yelled "Go!"'), ("N", "—said Paul.")),
+                 _rows(("N", "—He left."), ("S", "She yelled Go!"), ("N", "—said Paul."))),
+                ("—He left. ‘She yelled “Go!”’—said Paul.\n" + DOUBLE,
+                 _rows(("N", "—He left."), ("S", "She yelled “Go!”"), ("N", "—said Paul.\n—They ran."),
+                       ("S", "Stop!"), ("N", "—cried Ann.")),
+                 _rows(("N", "—He left."), ("S", "She yelled Go!"), ("N", "—said Paul.\n—They ran."),
+                       ("S", "Stop!"), ("N", "—cried Ann.")))):
+            with self.subTest(source=source):
+                self.assertEqual((None, None), _get_decision(source, "lexical"))
+                raw = tp.get_segment_analysis(source, _get_params("lexical"))
+                classified = tp.classify_lexical_quote_regions(source, raw)
+                self.assertTrue(classified["nested_single_quoted_speech"])
+                self.assertEqual([(10, 11, 27, 27)], classified["adopted_single_quote_spans"])
+                for reply in (reply_with_inner, reply_plain):
+                    self.assertTrue(_passes_gate(source, reply, "lexical"))
+                    labels = []
+                    out = tp.segment_chunk_adaptively(
+                        _stub_client([reply]), "stub", source, _get_params("lexical"), resolution_sink=labels)
+                    self.assertEqual((reply, ["clean"]), (out, labels))
+                    self.assertTrue(_resumes(source, reply, "lexical", "clean"))
+
+        source = "—He left. ‘She yelled “Go!”’—said Paul.\nIt was named “She yelled Go!”"
+        raw = tp.get_segment_analysis(source, _get_params("lexical"))
+        rows = tp.classify_lexical_quote_regions(source, raw)["regions"]
+        self.assertEqual({"type": "SPOKEN", "text": "She yelled Go!"}, rows[1])
+        self.assertEqual("LEXICAL_QUOTE", rows[-1].get("quote_role"))
+
+    def test_quotes_mode_resume_rejects_lexical_title_demotion(self):
+        source = CURLY + "\n‘Hello!’ Bob said.\nIt was named “Stop!”"
+        demoted = _rows(("N", CURLY), ("S", "Hello!"), ("N", "Bob said.\nIt was named"), ("N", "Stop!"))
+        spoken = _rows(("N", CURLY), ("S", "Hello!"), ("N", "Bob said.\nIt was named"), ("S", "Stop!"))
+        self.assertTrue(_resumes(source, spoken, "quotes", "quote_presegmented"))
+        self.assertFalse(_resumes(source, demoted, "quotes", "quote_presegmented"))
+        params = _get_params("quotes")
+        records = [{"text": source}]
+        spec = dict(chunk_digests=tp.get_segment_chunk_digests(records), params=vars(params),
+                    **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+        ckpt = dict(stage="segment", chunks_done=1, segmented=demoted, resolutions=["quote_presegmented"])
+        with self.assertRaises(HTTPException) as ctx:
+            script._get_verified_checkpoint_cut(ckpt, records, spec)
+        self.assertEqual(409, ctx.exception.status_code)
+        self.assertTrue(_resumes(source, demoted, "lexical", "quote_presegmented"))
+        self.assertFalse(_resumes(source, spoken, "lexical", LABEL))
+
+    def test_older_single_and_title_beside_a_turn_now_left_to_the_model(self):
+        line = "—He left. ‘Go!’—said Paul, smiling."
+        source = line + "\n‘Hello!’ Bob said.\nIt was named “Go!”"
+        saved = _rows(("N", line), ("S", "Hello!"), ("N", "Bob said.\nIt was named"), ("N", "Go!"))
+        changed = [*saved[:-1], dict(saved[-1], type="SPOKEN")]
+        self.assertTrue(_resumes(source, saved, "lexical", LABEL))
+        self.assertFalse(_resumes(source, changed, "lexical", LABEL))
+        self.assertFalse(_resumes(source, saved, "quotes", LABEL))
+        self.assertTrue(_resumes(source, changed, "quotes", LABEL))
+
+        source = "—He left. 'She yelled \"Go!\"'—said Paul.\n‘Hello!’ Bob said.\nIt was named “Go!”"
+        old = _rows(("S", "He left. 'She yelled \"Go!\"'"), ("N", "said Paul."), ("S", "Hello!"),
+                    ("N", "Bob said.\nIt was named"), ("S", "Go!"))
+        self.assertTrue(_resumes(source, old, "lexical", LABEL))
+        self.assertFalse(_resumes(source, [*old[:-1], dict(old[-1], type="NARRATOR")], "lexical", LABEL))
+
+    def test_plain_turn_beside_dash_single_rejects_tampered_resume_and_compact_narration(self):
+        for source in ("—I stay.\n" + STRAIGHT, "—I stay.\n" + CURLY):
+            with self.subTest(source=source):
+                all_n = [{"type": "NARRATOR", "text": line} for line in source.splitlines()]
+                if source.endswith(STRAIGHT):
+                    self.assertFalse(_resumes(source, all_n, "lexical", "clean"))
+                    rows = _rows(("N", "—I stay."), ("N", "—He left."), ("N", "'Go!'—said Paul."))
+                    self.assertFalse(_passes_gate(source, rows, "lexical"))
+                    self.assertFalse(_resumes(source, rows, "lexical", "clean"))
+                    params = _get_params("lexical")
+                    spec = dict(chunk_digests=tp.get_segment_chunk_digests([{"text": source}]), params=vars(params),
+                                **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+                    checkpoint = dict(stage="segment", chunks_done=1, segmented=rows, resolutions=["clean"])
+                    with self.assertRaises(HTTPException) as error:
+                        script._get_verified_checkpoint_cut(checkpoint, [{"text": source}], spec)
+                    self.assertEqual(409, error.exception.status_code)
+                    old_base = _rows(("S", "I stay."), ("S", "He left. 'Go!'"), ("N", "said Paul."))
+                    self.assertTrue(_resumes(source, old_base, "lexical", "quote_presegmented"))
+                for model_system in (False, True):
+                    params = gs.LLMGenParams(
+                        segmentation="lexical", pass1_format="compact", model_system=model_system,
+                        quoted_must_be_spoken=True, unquoted_must_be_narrator=True)
+                    analysis = tp.get_segment_analysis(source, params)
+                    units, _ = cp1.get_compact_units(source, analysis)
+                    for labels in (["NARRATOR"] * len(units), ["SPOKEN", "NARRATOR", "NARRATOR"]):
+                        payload = [{"n": i, "type": role} for i, role in enumerate(labels, 1)]
+                        attempts = []
+                        self.assertEqual([], cp1.segment_chunk_compact(
+                            _stub_client([payload]), "stub", source, params,
+                            attempt_sink=attempts, quote_analysis=analysis))
+                        self.assertTrue({"crosses_quote_boundary", "quote_region_misclassified"}.intersection(
+                            attempts[0]["failure_codes"]))
+                    correct = _rows(("S", "I stay."), ("N", "—He left."), ("S", "Go!"), ("N", "—said Paul."))
+                    bad = [dict(n=i, type="NARRATOR") for i in range(1, len(units) + 1)]
+                    labels = []
+                    result = tp.segment_chunk_adaptively(
+                        _stub_client([bad, correct]), "stub", source, params, resolution_sink=labels)
+                    self.assertEqual((correct, ["clean"]), (result, labels))
+
+    def test_inch_mark_does_not_certify_untagged_single_speech_as_narration(self):
+        for source in (STRAIGHT + '\n‘Is that all?’\nHe stood 6" tall.',
+                       CURLY + '\n‘Is that all?’\nHe stood 6" tall.'):
+            with self.subTest(source=source):
+                self.assertEqual((None, None), _get_decision(source, "lexical"))
+
+    def test_unclaimed_tagged_curly_dash_defers_and_double_dash_splits(self):
+        for line in ("—He left. ‘Go!’—said Paul. Then he waved.",
+                     "—He left. ‘Go!’—said Paul, smiling.",
+                     "—He left. ‘Go,’ Paul.",
+                     "—He left. ‘Go!’—dijo Pablo."):
+            source = line + "\n" + DOUBLE
+            with self.subTest(source=source):
+                self.assertEqual((None, None), _get_decision(source, "lexical"))
+                before, speech = line.split("‘")
+                speech, tag = speech.split("’")
+                faithful = _rows(("N", before.strip()), ("S", speech), ("N", tag.strip() + "\n—They ran."),
+                                 ("S", "Stop!"), ("N", "—cried Ann."))
+                self.assertTrue(_passes_gate(source, faithful, "lexical"))
+                self.assertTrue(_resumes(source, faithful, "lexical", "clean"))
+                saved = _rows(("N", line + "\n—They ran."), ("S", "Stop!"), ("N", "—cried Ann."))
+                self.assertTrue(_resumes(source, saved, "lexical", LABEL))
+                self.assertEqual((saved, LABEL), _get_decision(source, "quotes"))
+        for source, expected in (
+                ("——He left. 'Go!'—said Paul.",
+                 _rows(("N", "——He left."), ("S", "Go!"), ("N", "—said Paul."))),
+                ("——He left. ‘Go!’—said Paul.\n" + DOUBLE,
+                 _rows(("N", "——He left."), ("S", "Go!"), ("N", "—said Paul.\n—They ran."),
+                       ("S", "Stop!"), ("N", "—cried Ann.")))):
+            with self.subTest(source=source):
+                self.assertEqual((expected, LABEL), _get_decision(source, "lexical"))
+
+    def test_classify_lexical_quote_regions_is_idempotent(self):
+        source = STRAIGHT + "\nIt was named “Go!”"
+        analysis = tp.get_segment_analysis(source, _get_params("lexical"))
+        first = tp.classify_lexical_quote_regions(source, analysis)
+        second = tp.classify_lexical_quote_regions(source, first)
+        self.assertEqual(first["regions"], second["regions"])
+        self.assertEqual("SPOKEN", second["regions"][1]["type"])
+        self.assertEqual("LEXICAL_QUOTE", second["regions"][-1].get("quote_role"))
+
+        source = STRAIGHT + "\nIt was titled “Go!”"
+        raw = tp.get_segment_analysis(source, _get_params("lexical"))
+        first = tp.classify_lexical_quote_regions(source, raw)
+        self.assertEqual("LEXICAL_QUOTE", first["regions"][-1].get("quote_role"))
+        again = tp.classify_lexical_quote_regions(source, first, title_context=False)
+        self.assertEqual("SPOKEN", again["regions"][-1]["type"])
+
+    def test_en_dash_live_voice_carried_depth_and_metadata_invariants(self):
+        # En-dash tag and live-voice subject (`attached=True`).
+        en_source = "–He left. 'Go!'–said Paul."
+        self.assertEqual((_rows(("N", "–He left."), ("S", "Go!"), ("N", "–said Paul.")), LABEL),
+                         _get_decision(en_source, "lexical"))
+        voice_source = "—He left. 'Go!'—said a voice."
+        self.assertEqual((_rows(("N", "—He left."), ("S", "Go!"), ("N", "—said a voice.")), LABEL),
+                         _get_decision(voice_source, "lexical"))
+        # Non-dash comma before tag is not a dash-tagged single.
+        self.assertEqual((None, None), _get_decision("—He left. ‘Go!’, said Paul.", "lexical"))
+        # Auto mode never attaches lexical_dash_singles; Lexical records outer_quote_pairs/closers.
+        self.assertNotIn("lexical_dash_singles", tp.get_segment_analysis(STRAIGHT, _get_params("auto")))
+        lex_ana = tp.classify_lexical_quote_regions(STRAIGHT, tp.get_segment_analysis(STRAIGHT, _get_params("lexical")))
+        self.assertEqual([(10, 14, ())], lex_ana["outer_quote_pairs"])
+        self.assertEqual([14], lex_ana.get("outer_quote_closers"))
+        # Carried open speech (`initial_depth=1`) does not split an inner dash single.
+        carried = tp.analyze_outer_quote_regions(
+            STRAIGHT + "”", initial_depth=1, initial_outer_opener="“",
+            auto_quote_roles=False, earlier_reading=False)
+        lex_carried = tp.classify_lexical_quote_regions(STRAIGHT + "”", carried)
+        self.assertEqual([{"type": "SPOKEN", "text": STRAIGHT}], lex_carried["regions"])
+        # The quote can still be open at the end of the chunk.
+        carried = tp.analyze_outer_quote_regions(
+            STRAIGHT, initial_depth=1, initial_outer_opener="“", allow_open_end=True,
+            auto_quote_roles=False, earlier_reading=False)
+        lex_carried = tp.classify_lexical_quote_regions(STRAIGHT, carried)
+        self.assertEqual([{"type": "SPOKEN", "text": STRAIGHT}], lex_carried["regions"])
+        self.assertEqual([], lex_carried["outer_quote_pairs"])
 
 
 if __name__ == "__main__":

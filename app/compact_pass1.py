@@ -285,11 +285,18 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, 
         quality = TPG.validate_segment_for_params(chunk, entries, params, quote_analysis=gate_analysis)
         # Keep the compact check first. Some mixed-quote splits pass the
         # full-text gate but cannot resume as compact replies (#4419).
-        if quality["passed"] and gate_analysis is None and is_model_system_allowed(params):
-            check_analysis = (get_system_quote_analysis(chunk, entries, tagged_analysis, auto_quote_roles=False)
-                              if any(is_model_system_row(row, True) for row in entries) else tagged_analysis)
-            if any(view.get("tagged_single_regions") or view.get("tagged_single_speech")
-                   for view in get_system_mask_views(check_analysis)):
+        if quality["passed"] and gate_analysis is None:
+            allow_system = is_model_system_allowed(params)
+            check_analysis = (
+                get_system_quote_analysis(chunk, entries, tagged_analysis, auto_quote_roles=False)
+                if allow_system and any(is_model_system_row(row, True) for row in entries)
+                else tagged_analysis
+            )
+            if any(
+                (allow_system and (view.get("tagged_single_regions") or view.get("tagged_single_speech")))
+                or (params.segmentation == "lexical" and view.get("lexical_dash_singles"))
+                for view in get_system_mask_views(check_analysis)
+            ):
                 return TPG.validate_segment_for_params(chunk, entries, params, quote_analysis=check_analysis)
         return quality
 

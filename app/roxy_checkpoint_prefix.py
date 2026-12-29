@@ -1257,6 +1257,8 @@ def _get_exact_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=Fals
                          segmentation=None):
     if segmentation:
         analysis = _get_settled_analysis(analysis, chunk, rows, cursor)
+    if segmentation == "lexical" and analysis.get("older_tagged_single_regions"):
+        analysis = classify_lexical_quote_regions(chunk, analysis)
     if segmentation and (older_regions := analysis.get("older_quote_first_dash_regions")):
         end, matches = _get_region_checkpoint_match(rows, cursor, older_regions)
         if end is not None:  # The rows have that split, so their roles must agree too.
@@ -1474,7 +1476,8 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
         for chunk, resolution in zip(admitted_chunks[:chunks_done], expected, strict=True):
             saw_guillemet = saw_guillemet or "«" in chunk
             if resolution is None and (((saw_guillemet or "»" in chunk) and ("—" in chunk or "–" in chunk))
-                                       or (_NESTED_MARK_RE.search(chunk) and _has_strong_dash_line(chunk))):
+                                       or ((_NESTED_MARK_RE.search(chunk) or (segmentation == "lexical" and "'" in chunk))
+                                           and _has_strong_dash_line(chunk))):
                 changed_model_reading = True
                 break
     if (auto_quote_roles or model_system or expected is None or any(expected)
@@ -1488,6 +1491,7 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
             if check_llm_roles and (analysis.get("single_quote_roles")
                                     or (before_post_carry and _has_settled_single_quote_roles(analysis))):
                 return False
+            has_lexical_dash = segmentation == "lexical" and bool(analysis.get("lexical_dash_singles"))
             if before_post_carry:
                 analysis = _get_pre_carry_analysis(chunk, analysis, auto_quote_roles) or analysis
             start = cursor
@@ -1498,7 +1502,7 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
             # resolution is model-owned. Word equality cannot justify a joined row.
             mixed_llm_roles = check_llm_roles and len({region["type"] for region in analysis["regions"]}) > 1
             if expected is not None and not settled and (
-                    _has_model_owned_marks(analysis) or (model_system and mixed_llm_roles)):
+                    has_lexical_dash or _has_model_owned_marks(analysis) or (model_system and mixed_llm_roles)):
                 # For these model-owned spans, matching the words cannot
                 # establish which neighbouring rows still have a fixed role.
                 # Reuse the controlled Step 1 gate below.
@@ -1940,18 +1944,18 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     earlier = [_get_earlier_checkpoint_analysis(chunk, old, now)
                for chunk, old, now in zip(admitted_chunks, earlier, analyses, strict=False)]
 
+    def get_prior_decision(chunk, before):
+        from three_pass_generate import quote_regions_decision
+        return quote_regions_decision(
+            segmentation, chunk, before, quoted, unquoted,
+            auto_quote_roles=_get_control_value(segment_controls, "auto_quote_roles", auto_quote_roles),
+            model_system=model_system)
+
     def get_prior_resolutions(prior):
         if not any(prior):
             return [None] * chunks_done
-        from three_pass_generate import quote_regions_decision
-        control_policy = _get_control_value(segment_controls, "auto_quote_roles", auto_quote_roles)
-        return [
-            quote_regions_decision(
-                segmentation, chunk, before, quoted, unquoted,
-                auto_quote_roles=control_policy, model_system=model_system)[1]
-            if before is not None else None
-            for chunk, before in zip(admitted_chunks, prior, strict=False)
-        ]
+        return [get_prior_decision(chunk, before)[1] if before is not None else None
+                for chunk, before in zip(admitted_chunks, prior, strict=False)]
 
     pre_expected = get_prior_resolutions(pre_carry)
     earlier_expected = get_prior_resolutions(earlier)
@@ -1991,6 +1995,14 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
         splits = [_get_marks_splits(chunk, plain, now) if once else []
                   for chunk, plain, now, once in zip(
                       admitted_chunks, plain_analyses, analyses, once_settled, strict=False)]
+    if segmentation == "lexical":
+        # A save without resolution labels gets "resumed" where Lexical now asks
+        # the model. Also admit the exact split the marks settled before #4466.
+        for i, now in enumerate(analyses):
+            if resolutions[i] == "resumed" and now.get("lexical_dash_singles"):
+                rows, label = get_prior_decision(admitted_chunks[i], dict(now, lexical_dash_singles=None))
+                if label == QUOTE_PRESEGMENTED:
+                    splits[i] = [_get_plain_rows(rows)]
     if not all(reading or split for reading, split in zip(readings, splits, strict=True)):
         return False
     # The run's own format decides this. A label alone cannot ask for it.
