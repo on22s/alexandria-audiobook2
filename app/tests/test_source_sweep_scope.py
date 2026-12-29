@@ -35,7 +35,9 @@ def inventory_candidates(repo_root):
 
 class AppPythonFilesTest(unittest.TestCase):
     def _tree(self):
-        root = pathlib.Path(tempfile.mkdtemp())
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = pathlib.Path(directory.name)
         (root / "tts.py").write_text("ours\n", encoding="utf-8")
         venv = root / "env"
         (venv / "lib" / "python3.10" / "site-packages" / "requests").mkdir(
@@ -62,7 +64,9 @@ class AppPythonFilesTest(unittest.TestCase):
         self.assertIn("sitecustomize.py", names)
 
     def test_a_tree_with_no_venv_is_unaffected(self):
-        root = pathlib.Path(tempfile.mkdtemp())
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = pathlib.Path(directory.name)
         (root / "a.py").write_text("x\n", encoding="utf-8")
         (root / "sub").mkdir()
         (root / "sub" / "b.py").write_text("x\n", encoding="utf-8")
@@ -89,7 +93,9 @@ class SweepScopeInventoryTest(unittest.TestCase):
         shared.assert_called_once_with(APP_DIR)
 
     def test_inventory_includes_repo_root_scripts(self):
-        root = pathlib.Path(tempfile.mkdtemp())
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = pathlib.Path(directory.name)
         (root / "app").mkdir()
         (root / "app" / "module.py").write_text("x = 1\n", encoding="utf-8")
         (root / "script.py").write_text(

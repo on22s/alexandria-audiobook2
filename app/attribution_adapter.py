@@ -174,10 +174,10 @@ def check_adapter(config, base_url, require=None):
         configured_scale = get_finite_adapter_scale(spec['scale'])
         if configured_scale <= 0:
             raise ValueError('configured scale must be positive')
-    except ValueError:
+    except ValueError as error:
         msg = f"cannot verify attribution adapter {spec['path']}: configured scale must be finite and positive"
         if require:
-            raise AdapterError(msg)
+            raise AdapterError(msg) from error
         return False, msg
 
     served = served_adapters(base_url, api_key=spec['api_key'],
@@ -198,10 +198,10 @@ def check_adapter(config, base_url, require=None):
             continue
         try:
             scale = get_finite_adapter_scale(entry.get("scale", entry.get("weight", 0)))
-        except ValueError:
+        except ValueError as error:
             msg = f"cannot verify attribution adapter {want}: server reported an invalid scale"
             if require:
-                raise AdapterError(msg)
+                raise AdapterError(msg) from error
             return False, msg
         if scale <= 0:
             msg = (f"attribution adapter {want} is loaded but at scale "

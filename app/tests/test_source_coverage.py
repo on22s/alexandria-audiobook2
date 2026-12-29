@@ -176,8 +176,10 @@ class CoverageTests(unittest.TestCase):
 
 class PairingTests(unittest.TestCase):
     def setUp(self):
-        self.src = tempfile.mkdtemp()
-        self.dst = tempfile.mkdtemp()
+        source, script = tempfile.TemporaryDirectory(), tempfile.TemporaryDirectory()
+        self.addCleanup(source.cleanup)
+        self.addCleanup(script.cleanup)
+        self.src, self.dst = source.name, script.name
 
     def _source(self, name, body):
         with open(os.path.join(self.src, name), "w", encoding="utf-8") as fh:

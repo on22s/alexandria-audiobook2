@@ -25,8 +25,8 @@ def load_prompts_file(path, num_parts, missing_msg, malformed_msg, cache):
             return cache['prompts']
         payload, (file_version, content_hash, token, captured_at_ns) = utils.read_file_snapshot(
             path, opener=None if malformed_match or valid_match else open)
-    except FileNotFoundError:
-        raise RuntimeError(missing_msg)
+    except FileNotFoundError as error:
+        raise RuntimeError(missing_msg) from error
     except OSError as exc:
         raise RuntimeError(f"Error reading {path}: {exc}") from exc
 
@@ -44,7 +44,7 @@ def load_prompts_file(path, num_parts, missing_msg, malformed_msg, cache):
     try:
         raw = payload.decode('utf-8').replace('\r\n', '\n').replace('\r', '\n')
     except Exception as e:
-        raise RuntimeError(f"Error reading {path}: {e}")
+        raise RuntimeError(f"Error reading {path}: {e}") from e
 
     # No maxsplit: a file with one extra stray delimiter (e.g. a copy-paste
     # slip while editing) must still produce the wrong part count and raise

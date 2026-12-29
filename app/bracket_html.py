@@ -119,7 +119,7 @@ _OBSOLETE_ATTRIBUTES = {
     "div": {"align"},
     "dl": {"compact"},
     "embed": {"align", "hspace", "name", "vspace"},
-    **dict.fromkeys(("h1", "h2", "h3", "h4", "h5", "h6", "legend", "p"), {"align"}),
+    **{tag: {"align"} for tag in ("h1", "h2", "h3", "h4", "h5", "h6", "legend", "p")},
     "head": {"profile"},
     "hr": {"align", "color", "noshade", "size", "width"},
     "html": {"version"},
@@ -138,10 +138,10 @@ _OBSOLETE_ATTRIBUTES = {
     "script": {"charset", "event", "for", "language"},
     "table": {"align", "bgcolor", "border", "cellpadding", "cellspacing", "frame", "height", "rules",
               "summary", "width"},
-    **dict.fromkeys(("tbody", "tfoot", "thead"), {"align", "char", "charoff", "valign"}),
+    **{tag: {"align", "char", "charoff", "valign"} for tag in ("tbody", "tfoot", "thead")},
     "tr": {"align", "bgcolor", "char", "charoff", "height", "valign"},
-    **dict.fromkeys(("td", "th"), {"abbr", "align", "axis", "bgcolor", "char", "charoff", "height",
-                                   "scope", "valign", "width"}),
+    **{tag: {"abbr", "align", "axis", "bgcolor", "char", "charoff", "height",
+             "scope", "valign", "width"} for tag in ("td", "th")},
     "ul": {"compact", "type"},
 }
 _TAG_ATTRIBUTES.update((tag, frozenset(_TAG_ATTRIBUTES[tag]) | names)

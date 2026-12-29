@@ -107,10 +107,7 @@ Items:
 
 
 def find_runs(text):
-    runs = []
-    for match in re.finditer(FFFD + "+", text):
-        runs.append((match.start(), match.end() - match.start()))
-    return runs
+    return [(match.start(), match.end() - match.start()) for match in re.finditer(FFFD + "+", text)]
 
 
 def build_items(text, runs):

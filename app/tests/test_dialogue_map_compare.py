@@ -13,6 +13,7 @@ line as narration, and scoring an arm that predates the feature as though it
 had failed.
 """
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -54,6 +55,7 @@ class ProfileTest(unittest.TestCase):
     def _script(self, entries):
         fh = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False,
                                          encoding="utf-8")
+        self.addCleanup(os.unlink, fh.name)
         json.dump(entries, fh)
         fh.close()
         return fh.name
@@ -93,6 +95,7 @@ class ComparisonTest(unittest.TestCase):
     def _script(self, entries):
         fh = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False,
                                          encoding="utf-8")
+        self.addCleanup(os.unlink, fh.name)
         json.dump(entries, fh)
         fh.close()
         return fh.name

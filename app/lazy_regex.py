@@ -1,7 +1,7 @@
 """Module-level regexes that compile on first use."""
 
 from collections import deque
-from collections.abc import Mapping, MappingView
+from collections.abc import ItemsView, KeysView, Mapping, ValuesView
 import enum
 import re
 import threading
@@ -26,7 +26,7 @@ _METHODS = (
 )
 # Real containers only, never any Iterable. Since Python 3.11 an enum flag such as re.DEBUG
 # yields itself, and dict[str, int] yields a new alias that is iterable again (#4437).
-_CONTAINERS = (list, tuple, set, frozenset, deque, MappingView)
+_CONTAINERS = (list, tuple, set, frozenset, deque, KeysView, ValuesView, ItemsView)
 _SKIPPED_MODULE_NAMES = frozenset({"__annotations__", "__builtins__"})
 
 

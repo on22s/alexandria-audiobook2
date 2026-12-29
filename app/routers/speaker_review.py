@@ -29,7 +29,7 @@ from speaker_identity import (get_accent_fold_alias_review_rows, get_alias_ident
                               get_validated_alias_graph)
 from alias_registry_apply import alias_task_lease
 from speaker_review import (SCHEMA, SOURCE_REVISION, PROMPT, MODES, MAX_PAIRS, MAX_ATTEMPTS,
-    WARNING, digest, validate_entries, get_checkpoint_prefix, get_candidates,
+    WARNING, digest, get_checkpoint_prefix, get_candidates,
     get_profile_settings, get_native_entries, require_prompt_capacity, review_key, require_alias_pair,
     validate_verdict, make_reviewer)
 from utils import atomic_json_write, file_lock

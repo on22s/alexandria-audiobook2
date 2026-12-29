@@ -61,12 +61,12 @@ def ensure_quarantine_removal(authority, held_stream=None):
         return
     try:
         record = _read_receipt(authority)
-    except FileNotFoundError:
+    except FileNotFoundError as error:
         # Creation may fail before the receipt or any payload is published.
         with os.scandir(authority.fd) as entries:
             if any(entry.name not in (MARKER, OWNER_LOCK + '.lock', PENDING_RECEIPT)
                    for entry in entries):
-                raise StageDirectoryChanged('Unbound nested quarantine payload preserved')
+                raise StageDirectoryChanged('Unbound nested quarantine payload preserved') from error
         try:
             pending = os.stat(PENDING_RECEIPT, dir_fd=authority.fd, follow_symlinks=False)
         except FileNotFoundError:

@@ -504,7 +504,6 @@ def _promote_lora_candidate(adapter_id: str, models_dir: str,
             adapter_id, models_dir, manifest_path, promotion_observation=promotion_observation)
 
         promotion_id = f"{int(time.time())}-{recommended}"
-        backup_dir = os.path.join(adapter_dir, "promotion_backups", promotion_id)
         if _get_checkpoint_swap_journal(adapter_dir):
             raise HTTPException(status_code=409, detail="Checkpoint recovery is required first")
         if os.path.realpath(manifest_path) != os.path.realpath(os.path.join(models_dir, "manifest.json")):

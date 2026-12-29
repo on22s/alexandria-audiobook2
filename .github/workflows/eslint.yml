@@ -26,7 +26,8 @@ jobs:
         working-directory: tools/eslint
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Enforce CLAUDE.md Rule 18 (curly)
-        # curly (CLAUDE.md Rule 18) on app/static/js and inline scripts
+        # curly (CLAUDE.md Rule 18) and the other configured rules on
+        # app/static/js and inline scripts
         # in app/static/index.html, with zero baselined violations.
         run: python eslint_gate.py
       - name: Exercise the gate with the pinned ESLint

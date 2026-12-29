@@ -37,10 +37,8 @@ def get_inventory_differences(expected, actual):
     for module_name in sorted(set(expected) | set(actual)):
         expected_tests = set(expected.get(module_name, []))
         actual_tests = set(actual.get(module_name, []))
-        for test_id in sorted(actual_tests - expected_tests):
-            differences.append(f"Missing from inventory: {test_id}")
-        for test_id in sorted(expected_tests - actual_tests):
-            differences.append(f"No longer discovered: {test_id}")
+        differences.extend(f"Missing from inventory: {test_id}" for test_id in sorted(actual_tests - expected_tests))
+        differences.extend(f"No longer discovered: {test_id}" for test_id in sorted(expected_tests - actual_tests))
     return differences
 
 

@@ -34,6 +34,7 @@ from voice_config_store import _json_nesting_exceeds
 from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 from utils import file_lock, atomic_json_write
 from speaker_identity import get_case_folded, get_normalized_speaker_label
+from speaker_traits import GENDERS, AGE_GROUP_NAMES
 from review_startup import record_failure
 from bracket_roles import BRACKET_ROLE_FIELD, SYSTEM_SPEAKER, is_bracket_system_row
 from dialogue_spans import get_source_span_fragments, SourceSpanError
@@ -139,9 +140,6 @@ REVIEW_ATTRIBUTION_RULE = (
     'Input speaker/type labels and Boolean spoken flags are fallible hints, not '
     'attribution locks. Use NARRATOR for actual narration; do not relabel it without '
     'contextual evidence. Return the required labels and any documented optional annotation corrections.')
-
-
-from speaker_traits import GENDERS, AGE_GROUP_NAMES
 
 REVIEW_ANNOTATION_SCHEMA = {
     'type': {'type': ['string', 'null'], 'enum': ['NARRATOR', 'SPOKEN', None]},

@@ -681,6 +681,5 @@ def parse_cast_list(content, *, _mark_mapping_rows=False):
 
 
 def _is_private_dropped_alias_reason(reason):
-    return (reason.startswith("not attested")
-            or reason.startswith("canonical name not attested")
+    return (reason.startswith(("not attested", "canonical name not attested"))
             or reason == "its character's name is not attested")

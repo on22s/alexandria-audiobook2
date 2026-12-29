@@ -172,8 +172,7 @@ def _get_forbidden_local_python_dirs(root_dir=None):
 
     data_dir = get_runtime_data_dir(_APP_ROOT_DIR)
     dirs.append(get_app_storage_path(data_dir, _APP_ROOT_DIR, _APP_DIR, "uploads"))
-    for subdir in _FORBIDDEN_DATA_SUBDIRS:
-        dirs.append(os.path.join(data_dir, subdir))
+    dirs.extend(os.path.join(data_dir, subdir) for subdir in _FORBIDDEN_DATA_SUBDIRS)
     dirs.append(os.path.join(_APP_ROOT_DIR, "builtin_lora"))
 
     if isinstance(root_dir, (str, os.PathLike)):
@@ -181,8 +180,7 @@ def _get_forbidden_local_python_dirs(root_dir=None):
         if root_str and not _has_control_or_nul(root_str):
             root_abs = os.path.abspath(root_str)
             dirs.append(os.path.join(root_abs, "app", "uploads"))
-            for subdir in _FORBIDDEN_DATA_SUBDIRS:
-                dirs.append(os.path.join(root_abs, subdir))
+            dirs.extend(os.path.join(root_abs, subdir) for subdir in _FORBIDDEN_DATA_SUBDIRS)
 
     return dirs
 

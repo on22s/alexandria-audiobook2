@@ -456,7 +456,7 @@ def resolve_dataset_generation_inputs(name, *, requested, expected_count, expect
     if count == 0:
         state = {**state, **_effective_project_metadata(state, creation_metadata)}
     resolved = {}
-    for index, values in requested.items():
+    for index in requested:
         row = samples[index] if index < count and isinstance(samples[index], dict) else None
         placeholder = row is None or _is_uninitialized_dataset_row(row)
         if row is None:

@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -349,20 +350,31 @@ assert zlib.decompress(blob.read_bytes())==b'blob 32\\0'+b'x'*32
 class ChainTemporaryDirectoryTests(unittest.TestCase):
     @requires_linux_queue_tools
     def test_a_failed_cleanup_names_the_leftovers_and_the_live_process(self):
-        with patch('shutil.rmtree', side_effect=OSError(39, 'Directory not empty')) as remove:
-            with self.assertRaises(AssertionError) as caught:
-                with chain_temporary_directory() as tmp:
-                    Path(tmp, '.git', 'objects').mkdir(parents=True)
-                    Path(tmp, '.git', 'objects', 'ab').write_text('x')
-                    writer = subprocess.Popen(['sleep', '30'], cwd=tmp)
-                    self.addCleanup(writer.wait)  # cleanups run last-in first-out:
-                    self.addCleanup(writer.kill)  # kill, then reap
-            folder = remove.call_args_list[0][0][0]
+        with contextlib.ExitStack() as directory:
+            tmp = directory.enter_context(chain_temporary_directory())
+            self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+            Path(tmp, '.git', 'objects').mkdir(parents=True)
+            Path(tmp, '.git', 'objects', 'ab').write_text('x')
+            writer = subprocess.Popen(['sleep', '30'], cwd=tmp)
+            self.addCleanup(writer.wait)  # Cleanups run in reverse order.
+            self.addCleanup(writer.kill)
+
+            # The child can have a PID before /proc exposes its arguments.
+            cmdline = Path(f'/proc/{writer.pid}/cmdline')
+            deadline = time.monotonic() + 2.0
+            while not cmdline.read_bytes():
+                self.assertIsNone(writer.poll(), 'sleep exited before its command line was visible')
+                self.assertLess(time.monotonic(), deadline, f'{cmdline} stayed empty')
+                time.sleep(0.01)
+
+            with patch('shutil.rmtree', side_effect=OSError(39, 'Directory not empty')) as remove, \
+                 self.assertRaises(AssertionError) as caught:
+                directory.close()
+            remove.assert_called_once_with(tmp)
         report = str(caught.exception)
         self.assertIn('Directory not empty', report)
         self.assertIn(os.path.join('.git', 'objects', 'ab'), report)
         self.assertIn(f'{writer.pid}: sleep 30', report)
-        shutil.rmtree(folder, ignore_errors=True)
 
     def test_a_failing_body_keeps_its_own_error(self):
         with self.assertRaises(ValueError):

@@ -321,15 +321,15 @@ def main():
                             "ref_text": args.clone_ref_text}}
 
         with tempfile.TemporaryDirectory() as output_dir:
-            print(f"\n--- Baseline sweep (compile_codec=False) ---")
+            print("\n--- Baseline sweep (compile_codec=False) ---")
             pre_results = run_sweep(engine, voice_config, args.sizes, output_dir,
                                     args.chunks, args.voice_type)
 
             post_results = []
             if args.compile:
-                print(f"\n--- Compiling codec ---")
+                print("\n--- Compiling codec ---")
                 engine.enable_codec_compilation()
-                print(f"\n--- Post-compile sweep ---")
+                print("\n--- Post-compile sweep ---")
                 post_results = run_sweep(engine, voice_config, args.sizes, output_dir,
                                          args.chunks, args.voice_type)
 
