@@ -7451,6 +7451,7 @@
     , "tests.test_dialogue_spans.ScannerBoundaryAndMeasurementTests.test_shared_mark_scan_returns_the_whole_german_pair_without_looping"
     , "tests.test_dialogue_spans.ScannerBoundaryAndMeasurementTests.test_straight_pair_scan_skips_stray_openers_without_rescanning"
     , "tests.test_dialogue_spans.ScannerDeadlineTests.test_a_longer_scan_deadline_cannot_postpone_the_outer_alarm"
+    , "tests.test_dialogue_spans.ScannerDeadlineTests.test_only_a_hang_gives_the_tests_after_it_the_short_limit"
     , "tests.test_dialogue_spans.ScannerDeadlineTests.test_stalled_scan_fails_and_restores_the_enclosing_deadline"
     , "tests.test_dialogue_spans.ScannerDeadlineTests.test_the_whole_test_gets_no_less_time_than_a_scan_in_it"
     , "tests.test_dialogue_spans.SourceNarrationTest.test_narration_given_a_character_is_returned_to_the_narrator"
