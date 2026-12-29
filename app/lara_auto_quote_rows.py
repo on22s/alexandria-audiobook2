@@ -480,7 +480,9 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
             return stopped(start)
         if current[1] == "NARRATOR" and not current_is_system():
             return consume_rest(start) if speech.may_narrate else stopped(start)
-        pos = start if current_is_system() and current[0] == source[start] else start + 1
+        # After visible text in a SYSTEM row, the opener is part of the message (#4383).
+        keep_mark = current_is_system() and (visible_row == current[2] or current[0] == source[start])
+        pos = start if keep_mark else start + 1
         if speech.is_lost:
             openers = {span[0] for span in speech.inner}
             for match in words.finditer(source, pos, stop):

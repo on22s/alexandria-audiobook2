@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from hypothesis import assume, given, seed, strategies as st
+from hypothesis import assume, example, given, seed, strategies as st
 
 import book_state_transaction
 import bracket_roles
@@ -430,6 +430,8 @@ class ModelSystemTests(unittest.TestCase):
         self.assertTrue(any(call.kwargs.get("auto_quote_roles") is True for call in seen.call_args_list))
 
     @seed(3130)
+    @example(mark="'", pair="‘’", carried="", layout=["message", "turn", "other"], other="square",
+             fill="", in_paragraph=False, inner="", inner_pos="before")
     @given(mark=st.sampled_from(tuple('“”"«»‘’\'「」『„')),
            pair=st.sampled_from(("“”", '""', "‘’", "''", "«»", "»«", "「」", "『』", "„“")),
            carried=st.sampled_from(("", "«»", "„“", "「」", '""')),
@@ -506,6 +508,19 @@ class ModelSystemTests(unittest.TestCase):
                          message.replace("acquired", "lost")):
                 edited = [*rows[:index], dict(rows[index], text=text), *rows[index + 1:]]
                 self.assertFalse(tp.validate_segment_for_params(source, edited, params, raw)["passed"], (mode, edited))
+
+    def test_auto_keeps_a_single_opener_inside_a_system_row_on_resume(self):
+        params = support.get_params("auto", model_system=True)
+        for message, text, valid in (("New ability ‘Glide unlocked.", "New ability ‘Glide unlocked.", True),
+                                     ("New ability ‘Glide unlocked.", "New ability Glide unlocked.", False),
+                                     ("‘Level up.'", "Level up.", True)):
+            source = f"{message}\n\n'Hold on!' Lee said."
+            reply = get_rows(("SYSTEM", text), ("SPOKEN", "Hold on!"), ("NARRATOR", "Lee said."))
+            with self.subTest(message=message, text=text):
+                saved = bracket_roles.get_model_system_rows(reply)
+                self.assertEqual(valid, is_completed_prefix_matching(
+                    saved, [source], 1, auto_quote_roles=True, model_system=True))
+                self.assertEqual(valid, tp.validate_segment_for_params(source, reply, params)["passed"])
 
     def test_repeated_regions_restore_only_the_copied_mark(self):
         source = "Skill  Dash acquired.\n\n“Run!”\n\nSkill “Dash acquired."
