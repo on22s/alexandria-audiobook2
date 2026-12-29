@@ -5286,6 +5286,22 @@
     , "tests.test_chunk_text_normalisation.DeliveryRetryCompatibilityTest.test_a_real_editor_text_change_is_still_refused"
     , "tests.test_chunk_text_normalisation.DeliveryRetryCompatibilityTest.test_chunks_saved_before_the_change_still_match"
   ]
+  , "test_ci_cache_and_skip": [
+    "tests.test_ci_cache_and_skip.CacheCleanupTests.test_branch_caches_are_never_deleted"
+    , "tests.test_ci_cache_and_skip.CacheCleanupTests.test_closed_event_matches_only_the_exact_pr_and_defers_forks"
+    , "tests.test_ci_cache_and_skip.CacheCleanupTests.test_only_closed_prs_and_the_daily_reaper_can_delete_without_checkout"
+    , "tests.test_ci_cache_and_skip.CacheCleanupTests.test_reaper_checks_current_state_and_ignores_every_other_namespace"
+    , "tests.test_ci_cache_and_skip.SameTreeTests.test_callers_need_their_own_successes_across_pages"
+    , "tests.test_ci_cache_and_skip.SameTreeTests.test_latest_actions_run_wins_even_when_unfinished_or_out_of_order"
+    , "tests.test_ci_cache_and_skip.SameTreeTests.test_missing_or_unreadable_check_data_runs_the_suite"
+    , "tests.test_ci_cache_and_skip.SameTreeTests.test_only_two_parents_and_identical_trees_qualify"
+    , "tests.test_ci_cache_and_skip.WorkflowTests.test_aggregate_skips_no_failure_and_reads_reports_only_for_full_runs"
+    , "tests.test_ci_cache_and_skip.WorkflowTests.test_bound_only_the_advisory_matrices"
+    , "tests.test_ci_cache_and_skip.WorkflowTests.test_cancel_only_stale_runs_of_the_same_pr_and_caller"
+    , "tests.test_ci_cache_and_skip.WorkflowTests.test_disable_only_the_duplicate_wheel_cache_and_log_topology_once"
+    , "tests.test_ci_cache_and_skip.WorkflowTests.test_only_a_main_push_can_supply_a_positive_skip"
+    , "tests.test_ci_cache_and_skip.WorkflowTests.test_seed_steps_match_each_live_cache_and_install_in_order"
+  ]
   , "test_ci_ffmpeg_fallback": [
     "tests.test_ci_ffmpeg_fallback.WindowsFfmpegInstallTests.test_every_windows_install_step_uses_the_shared_script"
     , "tests.test_ci_ffmpeg_fallback.WindowsFfmpegInstallTests.test_installer_pins_url_and_sha256_and_verifies_before_extracting"
@@ -17542,8 +17558,11 @@
     , "tests.test_old_python_start.OldPythonStartTests.test_a_problem_makes_the_job_fail"
     , "tests.test_old_python_start.OldPythonStartTests.test_a_supported_python_is_an_error"
     , "tests.test_old_python_start.OldPythonStartTests.test_code_that_asks_for_the_version_first_can_use_a_newer_name"
+    , "tests.test_old_python_start.OldPythonStartTests.test_every_file_of_one_scan_stays_parsed_for_the_second_view"
+    , "tests.test_old_python_start.OldPythonStartTests.test_imports_parse_once_across_both_views_and_notice_rewrites"
     , "tests.test_old_python_start.OldPythonStartTests.test_it_finds_the_files_that_the_app_loads_and_starts"
     , "tests.test_old_python_start.OldPythonStartTests.test_only_a_known_package_may_be_missing"
+    , "tests.test_old_python_start.OldPythonStartTests.test_same_size_rewrite_and_parse_failure_do_not_reuse_the_previous_imports"
     , "tests.test_old_python_start.OldPythonStartTests.test_the_job_says_why_it_exists_and_runs_every_part"
     , "tests.test_old_python_start.OldPythonStartTests.test_the_list_of_missing_packages_names_only_what_a_file_can_use"
   ]
@@ -32955,5 +32974,24 @@
     , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_property_uses_shared_profile"
     , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_repeated_names_also_cost_characters"
     , "tests.test_xml_namespace_limits.XmlNamespaceTests.test_scope_and_exact_cost_match_elementtree"
+  ]
+  , "test_xplat_native": [
+    "tests.test_xplat_native.NativeWorkflowTests.test_a_command_that_stops_responding_still_shows_its_last_output"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_a_fresh_dispatcher_keeps_the_spelling_of_the_runners_temporary_folder"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_a_real_report_passes_only_the_skip_and_reason_that_the_registry_names"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_a_real_unittest_command_is_judged_from_what_it_prints"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_a_runtime_subtest_skip_needs_its_registered_reason"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_each_command_gets_only_what_is_left_of_its_suites_time"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_empty_skipped_and_failed_suites_cannot_pass_or_cancel_siblings"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_merge_groups_need_no_pr_and_emit_the_full_selection"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_native_command_groups_keep_platform_gates_and_install_order"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_node_uses_each_tools_own_lockfile"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_one_independent_job_per_os_keeps_both_macos_versions"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_only_a_registered_native_windows_skip_may_skip"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_parallel_workers_really_use_isolated_directories_and_interpreters"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_path_selection_uses_pr_history_even_when_base_moves_and_files_are_renamed"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_setup_and_run_use_the_selected_suites"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_setup_outputs_follow_the_selected_suites"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_workers_keep_the_runners_temporary_alias_but_a_canonical_data_folder"
   ]
 }
