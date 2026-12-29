@@ -19,7 +19,13 @@ from speaker_traits import (
     get_normalized_gender,
 )
 
-from rudeus_voice_common import _require_versions_dict, get_clone_reference_path, get_library_voice_config, logger
+from rudeus_voice_common import (
+    _has_matching_clone_reference,
+    _require_versions_dict,
+    get_clone_reference_path,
+    get_library_voice_config,
+    logger,
+)
 
 
 def _is_matching_row(row, id_field: str) -> bool:
@@ -81,8 +87,8 @@ def get_state_voice_sources(state, speaker, entry, candidates, users, limit=6):
     character's own matching versions, then UNUSED library voices, then ones
     other characters use; generating a version is offered only if none fit."""
     candidates = [c for c in _get_matching_candidates(candidates)
-                  if c.get("type") != "clone" or (isinstance(c.get("config"), dict)
-                                                  and isinstance(c["config"].get("ref_audio"), str))]
+                  if _get_matching_text(c.get("type"))
+                  and (c["type"] != "clone" or _has_matching_clone_reference(c.get("config")))]
     age = get_library_age_group(state["age_group"])
     gender = state["gender"]
     versions = []
@@ -92,11 +98,13 @@ def get_state_voice_sources(state, speaker, entry, candidates, users, limit=6):
     for version_id, version in sorted(_require_versions_dict(speaker, entry).items()):
         if not isinstance(version, dict):
             continue
-        if (version.get("type") == "clone" and "reference_age_group" not in version
-                and isinstance(version.get("ref_audio"), str)):
-            source_age = reference_ages.get(get_clone_reference_path(version["ref_audio"]))
-            if source_age is not None:
-                version = {**version, "reference_age_group": source_age}
+        if version.get("type") == "clone" and "ref_audio" in version:
+            if not _has_matching_clone_reference(version):
+                continue
+            if "reference_age_group" not in version:
+                source_age = reference_ages.get(get_clone_reference_path(version["ref_audio"]))
+                if source_age is not None:
+                    version = {**version, "reference_age_group": source_age}
         version_age = get_normalized_age_group(version.get("age_group"))
         version_gender = version.get("gender") or "unknown"
         if (get_state_candidate_age_distance(state["age_group"], {**version, "age_group": version_age}) <= 1 and version_age != "unknown"
@@ -113,7 +121,7 @@ def get_state_voice_sources(state, speaker, entry, candidates, users, limit=6):
                and (age == "unknown" or (by_id[i].get("age_group", "unknown") != "unknown"
                                          and get_state_candidate_age_distance(state["age_group"], by_id[i]) <= 1))]
     def describe(candidate):
-        return {"adapter_id": candidate["adapter_id"], "name": candidate["name"],
+        return {"adapter_id": candidate["adapter_id"], "name": candidate.get("name") or candidate["adapter_id"],
                 "gender": candidate.get("gender", "unknown"),
                 "age_group": candidate.get("age_group", "unknown"),
                 "used_by": [n for n in users.get(candidate["adapter_id"], []) if n != speaker],

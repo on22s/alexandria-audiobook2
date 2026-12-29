@@ -271,11 +271,16 @@ def get_clone_reference_path(value):
         os.path.dirname(DESIGNED_VOICES_DIR), value.replace("\\", "/"))))
 
 
+def _has_matching_clone_reference(config):
+    value = config.get("ref_audio") if isinstance(config, dict) else None
+    return isinstance(value, str) and bool(value) and "\x00" not in value
+
+
 def get_adapter_users(voice_config, candidates=()):
     """-> {adapter_id: [speakers]} for every LoRA voice the book already uses,
     as a main voice or as a version; optionally include Designer references."""
     clone_ids = {get_clone_reference_path(c["config"]["ref_audio"]): c["adapter_id"]
-                 for c in candidates if c.get("type") == "clone"}
+                 for c in candidates if c.get("type") == "clone" and _has_matching_clone_reference(c.get("config"))}
     users = {}
     for name, entry in (voice_config or {}).items():
         if not isinstance(entry, dict):
@@ -284,7 +289,7 @@ def get_adapter_users(voice_config, candidates=()):
         configs = [(None, entry), *((key, v) for key, v in versions.items() if isinstance(v, dict))]
         for version_id, config in configs:
             adapter_id = _get_lora_adapter_id(get_voice_config_for_version(entry, version_id), status_code=400)
-            if config.get("type") == "clone" and isinstance(config.get("ref_audio"), str):
+            if config.get("type") == "clone" and _has_matching_clone_reference(config):
                 adapter_id = clone_ids.get(get_clone_reference_path(config["ref_audio"]))
             if adapter_id:
                 users.setdefault(adapter_id, [])

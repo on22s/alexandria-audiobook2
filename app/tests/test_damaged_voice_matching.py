@@ -34,9 +34,10 @@ class DamagedRowTests(unittest.TestCase):
                             {"type": value, "text": "Robin calls Clara."},
                             {"speaker": "Ghost", "text": value}])
         with patch.object(find_nicknames, "call_llm_for_object", return_value={
-                "aliases": {"Clara": "Robin"}}) as model, redirect_stdout(io.StringIO()):
+                "aliases": {"Clara": "Robin"}}) as model, redirect_stdout(io.StringIO()) as out:
             result = find_nicknames.find_nicknames(object(), "fixture", entries)
         self.assertEqual(({"Clara": "Robin"}, {}), result)
+        self.assertIn(f"WARNING: {3 * len(DAMAGED)} script line(s)", out.getvalue())
         prompt = model.call_args.args[3]
         self.assertIn("Clara and Robin wave.", prompt)
         self.assertNotIn("Clara and Robin leave.", prompt)
@@ -60,16 +61,60 @@ class DamagedRowTests(unittest.TestCase):
                 "age_group": "adult", "gender": "female"}
         rows = [dict(good, adapter_id="bad", favorite=True, **{field: value})
                 for field in ("description", "gender", "age_group", "name")]
-        rows.extend([dict(good, adapter_id=value), value, good])
+        rows.extend([dict(good, adapter_id=value), dict(good, adapter_id=""), value, good])
         traits = {"gender": "female", "age_group": "adult", "gender_confidence": "high", "age_confidence": "high"}
         self.assertEqual(["ok"], voices._rank_heuristic_candidates("clear", [dict(good, description=value), good]))
         self.assertEqual(["ok"], voices._rank_heuristic_candidates("clear", rows, "female", "adult"))
         self.assertEqual(["ok"], voices._rank_heuristic_candidates(value, rows, value, value))
         result = voices.get_voice_allocation(value, rows, [value, "bad"], traits, value, {}, "minor")
         self.assertEqual(("ok", ["ok"], True, False, False), result)
-        rows.append(dict(good, adapter_id="broken", type="clone", config={"ref_audio": value}))
+        rows.extend([
+            dict(good, adapter_id="broken", type="clone", config={"ref_audio": value}),
+            dict(good, adapter_id="nul_clone", type="clone", config={"ref_audio": "a\x00b"}),
+            dict(good, adapter_id="bad_type", type=value),
+            dict(good, adapter_id="empty_type", type=""),
+            {"adapter_id": "no_type", "name": "NoType", "gender": "female", "age_group": "adult"},
+        ])
         sources = voices.get_state_voice_sources(traits, "Clara", {}, rows, {})
         self.assertEqual(["ok"], [item["adapter_id"] for item in sources["library_unused"]])
+        unnamed = {"adapter_id": "unnamed", "type": "lora", "gender": "female", "age_group": "adult"}
+        unnamed_sources = voices.get_state_voice_sources(traits, "Clara", {}, [unnamed], {})
+        self.assertEqual([("unnamed", "unnamed")],
+                         [(item["adapter_id"], item["name"]) for item in unnamed_sources["library_unused"]])
+
+    def test_state_sources_and_usage_ignore_broken_clone_paths_beside_valid_ones(self):
+        traits = json.loads('{"gender": "female", "age_group": "adult", "type": "clone"}')
+        valid = dict(traits, ref_audio="designed_voices/voice.wav")
+        for path in ("", "a\x00b", None):
+            with self.subTest(path=path):
+                broken = dict(traits, ref_audio=path)
+                candidates = [dict(traits, adapter_id="bad", config=broken),
+                              dict(traits, adapter_id="ok", name="Clear", config=valid)]
+                entry = dict(valid, versions={"bad": broken, "inherited": traits})
+                users = voices.get_adapter_users({"Robin": entry}, candidates)
+                self.assertEqual({"ok": ["Robin"]}, users)
+                sources = voices.get_state_voice_sources(traits, "Clara", entry, candidates, users)
+                self.assertEqual(["inherited"], [v["version_id"] for v in sources["versions"]])
+                self.assertEqual([], sources["library_unused"])
+                self.assertEqual([("Clear", valid)], [(v["name"], v["config"]) for v in sources["library_used"]])
+
+    def test_state_matching_uses_clone_paths_only_for_clones_and_keeps_saved_ages(self):
+        state = {"gender": "female", "age_group": "adult"}
+        clone = dict(state, type="clone", ref_audio="designed_voices/voice.wav")
+        candidates = [dict(clone, adapter_id="clip", age_group="child", config=clone)]
+        versions = {"fixed": dict(clone, reference_age_group="adult"),
+                    "distant": dict(clone, age_group="child", ref_audio="unlisted.wav")}
+        cards = {"Robin": clone}
+        for kind in ("lora", "builtin_lora"):
+            card = dict(clone, type=kind, adapter_id=kind)
+            cards[kind] = card
+            candidates.append(dict(card, config=card))
+            versions[kind] = dict(card, ref_audio="")
+        users = voices.get_adapter_users(cards, candidates)
+        self.assertEqual({"clip": ["Robin"], "lora": ["lora"], "builtin_lora": ["builtin_lora"]}, users)
+        sources = voices.get_state_voice_sources(state, "Clara", {"versions": versions}, candidates, {})
+        self.assertEqual(["builtin_lora", "fixed", "lora"], [v["version_id"] for v in sources["versions"]])
+        self.assertCountEqual(["lora", "builtin_lora"], [row["adapter_id"] for row in sources["library_unused"]])
 
     def test_inference_never_reads_container_contents_as_words(self):
         self.assertEqual("elderly", voices._infer_lora_age({"age": 67}))
@@ -170,3 +215,91 @@ class DamagedSuggestionTests(unittest.TestCase):
                 result = self.suggest([self.good], cards)
                 self.assertEqual("Calm", result["suggestions"]["Clara"]["character_style"])
                 self.assertEqual(["ok"], list(result["adapter_usage"]))
+                damaged_lora = {"Clara": {"type": "lora", "adapter_id": value}}
+                retry = self.suggest([self.good], damaged_lora)
+                self.assertEqual(["ok"], retry["suggestions"]["Clara"]["ranked_adapter_ids"])
+
+    def test_only_unset_preserves_assigned_voices_and_ignores_non_lora_ids(self):
+        for kind in ("lora", "builtin_lora", "clone"):
+            with self.subTest(kind=kind):
+                cards = {"Clara": {"type": kind, "adapter_id": "ok"}}
+                result = self.suggest([self.good], cards)
+                self.assertEqual(["Clara"] if kind == "clone" else [], list(result["suggestions"]))
+        cards = {"Robin": {"type": "lora", "adapter_id": "old"}, "Clara": {"type": "lora", "adapter_id": 19}}
+        result = self.suggest([self.good], cards)
+        self.assertEqual(1, result["suggestions"]["Clara"]["reuse_count_before"])
+        self.assertEqual(["Robin", "Clara"], result["adapter_usage"]["ok"]["characters"])
+
+    def test_suggest_refuses_non_list_script(self):
+        self.manifest.write_text(json.dumps([self.good]))
+        self.config.write_text("{}")
+        self.script.write_text(json.dumps({"speaker": "Clara", "text": "Listen."}))
+        before = [file.read_bytes() for file in (self.script, self.config, self.manifest)]
+        bad_script = self.client.post("/api/suggest_voices", json={})
+        self.assertEqual(400, bad_script.status_code, bad_script.text)
+        self.assertEqual(before, [file.read_bytes() for file in (self.script, self.config, self.manifest)])
+
+    def test_suggest_treats_non_object_voice_config_as_empty_without_rewriting_it(self):
+        result = self.suggest([self.good], [])
+        self.assertEqual("ok", result["suggestions"]["Clara"]["adapter_id"])
+
+    def test_suggest_refuses_malformed_state_versions(self):
+        self.manifest.write_text(json.dumps([self.good]))
+        self.config.write_text(json.dumps({"Clara": {"versions": 19}}))
+        before = self.config.read_bytes()
+        token = "0" * 64
+        with patch_family(VOICE_ROUTE_MODULES, "require_current_state_target",
+                          return_value={"version_id": "state_" + "a" * 24}):
+            bad_versions = self.client.post("/api/suggest_voices", json={
+                "characters": ["Clara"], "state_version": "state_" + "a" * 24, "book_token": token})
+        self.assertEqual(400, bad_versions.status_code, bad_versions.text)
+        self.assertIn("malformed voice versions", bad_versions.json()["detail"])
+        self.assertEqual(before, self.config.read_bytes())
+
+    def check_catalog_refusal(self):
+        suggestion = {"adapter_id": "ok", "book_id": "book", "character_style": "Calm"}
+        files = self.script, self.config, self.manifest
+        before = [file.read_bytes() for file in files]
+        for route, body in (("/api/suggest_voices", {}),
+                            ("/api/suggest_voices/apply", {"character": "Clara", "suggestion": suggestion}),
+                            ("/api/suggest_voices/apply_bulk", {"suggestions": {"Clara": suggestion}})):
+            with self.subTest(route=route):
+                response = self.client.post(route, json=body)
+                self.assertEqual(409, response.status_code, response.text)
+                self.assertIn("manifest", response.json()["detail"])
+                self.assertNotIn(str(self.manifest), response.json()["detail"])
+                self.assertEqual(before, [file.read_bytes() for file in files])
+        self.model.assert_not_called()
+
+    def test_suggest_and_apply_refuse_a_damaged_catalog_before_writing(self):
+        self.config.write_text("{}")
+        for raw in (b"{broken", b"\xff\xfe", b"{}", b'[null, {"id": "ok"}]', b'[{"id": []}]'):
+            with self.subTest(raw=raw):
+                self.manifest.write_bytes(raw)
+                self.check_catalog_refusal()
+
+    def test_suggest_and_apply_refuse_catalog_read_and_identity_errors(self):
+        self.config.write_text("{}")
+        self.manifest.write_text(json.dumps([self.good]))
+        for operation in ("_build_lora_candidates", "get_lora_candidate_id_map"):
+            for error in (PermissionError(str(self.manifest)), ValueError(str(self.manifest))):
+                with self.subTest(operation=operation, error=error), \
+                     patch_family(VOICE_ROUTE_MODULES, operation, side_effect=error):
+                    self.check_catalog_refusal()
+
+    def test_apply_keeps_only_text_in_the_persona_audit(self):
+        self.manifest.write_text(json.dumps([self.good]))
+        suggestion = {"adapter_id": "ok", "book_id": "book", "character_style": "Calm"}
+        for route, body in (("apply", {"character": "Clara", "suggestion": suggestion}),
+                            ("apply_bulk", {"suggestions": {"Clara": suggestion}})):
+            for value in (19, ["loud"], True, {"text": "x"}, "a" * 1000 + "b"):
+                with self.subTest(route=route, description=value):
+                    self.config.write_text(json.dumps({"Clara": {"type": "lora", "description": value}}))
+                    response = self.client.post("/api/suggest_voices/" + route, json=body)
+                    self.assertEqual(200, response.status_code, response.text)
+                    saved = json.loads(self.config.read_text())["Clara"]
+                    self.assertEqual("ok", saved["adapter_id"])
+                    self.assertEqual("ok", saved["persona_voice_audit"]["voice_adapter_id"])
+                    self.assertEqual(value, saved["description"])
+                    self.assertEqual("a" * 1000 if isinstance(value, str) else "",
+                                     saved["persona_voice_audit"]["persona_description"])
