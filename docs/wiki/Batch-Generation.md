@@ -12,9 +12,9 @@ If you are generating scripts for several books at once in the **Script** tab's 
 | **External Server** (`external`) | one call per line, sent in parallel across the server or server pool |
 | **Apple MLX (experimental, Apple Silicon)** (`mlx`) | local Apple Silicon MLX backend (`mlx_env`); supports custom, cloned, designed, and LoRA voices (ensembles need Local) |
 
-Batched rendering is the fast path: about 3–6× real time on a mid-range card. It uses one
-seed per native model call. With **Batch Seed** blank or `-1`, each call honors the effective
-saved/version-selected voice seed; a negative voice seed leaves that call unseeded. A
+Batched rendering is the fast path. On an RX 9070 XT, [our test](#tuning) ran at 2.2× real
+time with 4 lines per batch and 3.9× with 16. Each native model call uses one seed. With
+**Batch Seed** blank or `-1`, each call honors the effective saved/version-selected voice seed; a negative voice seed leaves that call unseeded. A
 nonnegative **Batch Seed** overrides all saved voice seeds and reseeds each existing
 sub-batch, as before. The per-line path also uses saved voice seeds and works with every
 voice type, but is slower.
@@ -94,7 +94,7 @@ without codec compilation, on September 28, 2026.
 | TTS Mode | `local` is needed for batched rendering |
 | Parallel Workers | Local batch size. Auto-Configure selects 1 to 4 according to GPU memory. |
 | Max Items/Batch | a cap on lines per batch |
-| Compile Codec | 3–4× faster decoding after a one-time 30–60 s warm-up |
+| Compile Codec | No effect with the installed TTS library. Leave it off. See [codec compilation](#codec-compilation). |
 | Sub-batching | Groups similar lengths to reduce padding. On by default. |
 
 Upstream Alexandria measured larger worker counts (20–60) on a 24 GB RX 7900 XTX. Those
@@ -103,16 +103,19 @@ if memory allows.
 
 ### Upstream benchmarks (RX 7900 XTX, 24 GB, ROCm 6.3)
 
+**Compile Codec** has [no effect in this version](#codec-compilation). The upstream
+results with codec compilation don't apply here.
+
 | configuration | speed |
 |---|---|
 | one line at a time | about 1× real time |
 | batched, no codec compile | about 2× real time |
-| batched with codec compile | **3–6× real time** |
+| batched with codec compile | 3–6× real time |
 | LoRA, one line at a time | about 0.5× real time |
 | LoRA, batched | **about 5.5× real time** |
 
-A 273-line audiobook (about 54 minutes of audio) rendered in about 16 minutes with batching and
-codec compilation.
+Upstream rendered a 273-line audiobook (about 54 minutes of audio) in about 16 minutes
+with batching and codec compilation.
 
 ## GPU memory
 
@@ -127,9 +130,9 @@ codec compilation.
 
 ## Codec compilation
 
-With **Compile Codec** on, `torch.compile` optimises the codec decoder the first time it is
-used. That adds 30–60 seconds once, then decoding is 3–4× faster for the rest of the session.
-The compiled decoder stays available until you restart the app.
+**Compile Codec** currently has no effect. The installed TTS library decodes outside the
+compiled code, so render speed stays the same (measured, [#1113](https://github.com/on22s/alexandria-audiobook2/issues/1113)).
+Leave it off.
 
 ## AMD (ROCm) notes
 

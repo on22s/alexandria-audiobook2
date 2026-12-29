@@ -255,7 +255,8 @@ porque la voz nunca aprende a pasar de una frase a la siguiente. Incluye un rang
 ## Otros idiomas
 
 Un adaptador entrenado con un idioma lleva el acento de ese idioma. Un adaptador entrenado en inglés
-lee texto alemán con pronunciación inglesa: a veces aceptable, a menudo no.
+lee texto alemán con pronunciación inglesa: a veces aceptable, a menudo no. Escucha una
+muestra para decidir si el acento encaja.
 
 **Entrena un adaptador separado por idioma para cada hablante**, y ajusta el **Idioma** de la pestaña **Entrenamiento**
 al idioma del conjunto de datos (inglés, chino, coreano, japonés, francés, alemán,

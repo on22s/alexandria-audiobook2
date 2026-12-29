@@ -13,7 +13,7 @@ y cómo; las páginas de guía de usuario dicen cómo usar la app.
 
 - **Usa la app:** [Instala](../../README_ES.md#instalación), conecta un LLM y luego sigue
   [Tu primer audiolibro](../../README_ES.md#tu-primer-audiolibro). Empieza con la
-  [muestra corta](../examples/first-book.txt) original, asigna presets de CustomVoice, renderiza, combina y
+  [muestra corta](../examples/first-book.txt) original (en inglés), asigna presets de CustomVoice, renderiza, combina y
   descarga un MP3 antes de intentar un libro completo.
 - **中文入门：**[安装与第一本有声书](../../README_CN.md#从这里开始)。本 Wiki 的详细页面也有[中文版](Home-CN.md)。
 - **Investiga o desarrolla:** las [páginas de investigación de abajo](#investigación),

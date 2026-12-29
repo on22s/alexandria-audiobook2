@@ -16,7 +16,7 @@ and how; the user-guide pages say how to use the app.
 - **中文入门：**[安装与第一本有声书](../../README_CN.md#从这里开始)。本 Wiki 的详细页面也有[中文版](Home-CN.md)。
 - **Research or develop:** the [research pages below](#research),
   [GOALS](../../GOALS.md), [RECIPES](../../RECIPES.md) and
-  [contributor instructions](../../README.md#contributing) preserve the measurements,
+  [contributor instructions](../../.github/CONTRIBUTING.md) preserve the measurements,
   reproduction steps and development workflow. None is a prerequisite for making a book.
 
 - **日本語：**[日本語 Wiki](Home-JA.md)と[インストール・最初のオーディオブック](../../README_JA.md#インストール)。
@@ -24,38 +24,38 @@ and how; the user-guide pages say how to use the app.
 
 ## Using the app
 
-- [Setup and serving](Setup-and-Serving.md) — connecting a language model, and serving
+- [Setup and serving](Setup-and-Serving.md): connecting a language model, and serving
   settings that were measured to work.
-- [Script generation](Script-Generation.md) — the three passes that turn text into a script,
+- [Script generation](Script-Generation.md): the three passes that turn text into a script,
   the review pass, and prompts.
-- [Voice types](Voice-Types.md) — CustomVoice, Clone, LoRA and Voice Design, and when to use
+- [Voice types](Voice-Types.md): CustomVoice, Clone, LoRA and Voice Design, and when to use
   each.
-- [Voice reference](Voice-Reference.md) — a vocabulary for voice descriptions and delivery
+- [Voice reference](Voice-Reference.md): a vocabulary for voice descriptions and delivery
   instructions, with test results.
-- [Batch generation](Batch-Generation.md) — how rendering is batched, and how to tune it.
-- [Editor & export](Editor-&-Export.md) — editing lines, render modes, merging and export.
-- [Troubleshooting](Troubleshooting.md) — common problems and fixes.
+- [Batch generation](Batch-Generation.md): how rendering is batched, and how to tune it.
+- [Editor & export](Editor-&-Export.md): editing lines, render modes, merging and export.
+- [Troubleshooting](Troubleshooting.md): common problems and fixes.
 
 ## Building voices
 
-- [Dataset builder](Dataset-Builder.md) — build a voice-training dataset with a preview of
+- [Dataset builder](Dataset-Builder.md): build a voice-training dataset with a preview of
   every sample.
-- [Training guide](Training-Guide.md) — train a LoRA voice, with settings that worked.
+- [Training guide](Training-Guide.md): train a LoRA voice, with settings that worked.
 
 ## Reference
 
-- [API reference](API-Reference.md) — HTTP examples in curl, Python and JavaScript.
+- [API reference](API-Reference.md): HTTP examples in curl, Python and JavaScript.
 
 ## Research
 
-- [Which model for your card](Which-Model-For-Your-Card.md) — the best language model for
+- [Which model for your card](Which-Model-For-Your-Card.md): the best language model for
   each amount of GPU memory, with speeds.
-- [Results](Results.md) — model, quant, prompt and adapter results in one place.
-- [Prompts and adapters](Prompts-and-Adapters.md) — the rules adapters must follow, and when
+- [Results](Results.md): model, quant, prompt and adapter results in one place.
+- [Prompts and adapters](Prompts-and-Adapters.md): the rules adapters must follow, and when
   an adapter helps.
-- [Evaluation recipes](Evaluation-Recipes.md) — how an adapter evaluation is run.
-- [Thunder operations](Thunder-Operations.md) — running jobs on remote GPUs.
-- [Hugging Face releases](Hugging-Face-Releases.md) — what a public release must include.
+- [Evaluation recipes](Evaluation-Recipes.md): how an adapter evaluation is run.
+- [Thunder operations](Thunder-Operations.md): running jobs on remote GPUs.
+- [Hugging Face releases](Hugging-Face-Releases.md): what a public release must include.
 
 ## The one rule for adapters
 
@@ -74,7 +74,7 @@ python run_isolated_api_tests.py --full   # also tests generation — needs a GP
 ```
 
 To test an app that is already running, use `python -m tests.test_api --url http://127.0.0.1:<port>`
-from the `app` folder — but note that it creates and deletes uploads, scripts and voice settings
+from the `app` folder. Note that it creates and deletes uploads, scripts and voice settings
 in that app's data. (Running `python tests/test_api.py` directly fails with
 `ModuleNotFoundError: utils`; it must be run with `-m` from `app`.)
 

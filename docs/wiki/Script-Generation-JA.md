@@ -47,7 +47,7 @@
 ]
 ```
 
-- `speaker` は地の文（`NARRATOR`）または登場人物の名前です。レビューでは `UNKNOWN` の行と別名を確認します。
+- **`speaker`**：地の文（`NARRATOR`）または登場人物の名前。レビューでは `UNKNOWN` の行と別名を確認します。
 - **`text`**：実際に読み上げる言葉。「she said」のような話者タグは地の文に回し、会話の引用符は取り除きます（会話であることは `speaker` フィールドが表します）。
 - **`instruct`**：感情、話し方、声質を伝える 1〜2 文（約 8〜15 語）の短い演技指示。
 
@@ -143,10 +143,10 @@
 
 各ファイルでは、システムメッセージとユーザーメッセージの間に `---SEPARATOR---` だけの行を置きます。編集するときは、処理ごとに次のプレースホルダーを残してください。
 
-- 本文の分割 ([app/default_prompts_segment.txt](../../app/default_prompts_segment.txt)) `{chunk}`
-- 話者の判定 ([app/default_prompts_attribute.txt](../../app/default_prompts_attribute.txt)) `{roster}`, `{batch}`
-- 演技指示の追加 ([app/default_prompts_instruct.txt](../../app/default_prompts_instruct.txt)) `{batch}`
-- 台本のレビュー ([review_prompts.txt](../../review_prompts.txt)) `{context}`, `{batch}`
+- 本文の分割（[app/default_prompts_segment.txt](../../app/default_prompts_segment.txt)）：`{chunk}`
+- 話者の判定（[app/default_prompts_attribute.txt](../../app/default_prompts_attribute.txt)）：`{roster}`、`{batch}`
+- 演技指示の追加（[app/default_prompts_instruct.txt](../../app/default_prompts_instruct.txt)）：`{batch}`
+- 台本のレビュー（[review_prompts.txt](../../review_prompts.txt)）：`{context}`、`{batch}`
 
 変更するには：
 
@@ -158,11 +158,11 @@
 
 ### 他の言語の本
 
-既定のプロンプトは英語向けです。日本語の本では、かぎ括弧「」や話者を示す表現に合わせて調整し、「TTS 言語」を「日本語」に設定します。英語の評価結果をそのまま当てはめず、会話を数行再生して、話者、読み方、感情の表し方を確認してください。フランス語の « » など、ほかの言語でも引用符の違いに注意してください。
+既定のプロンプトは英語向けです。日本語の本では、かぎ括弧 `「」` や話者を示す表現に合わせて調整し、「TTS 言語」を「日本語」に設定します。英語の評価結果をそのまま当てはめず、会話を数行再生して、話者、読み方、感情の表し方を確認してください。フランス語の `« »` など、ほかの言語でも引用符の違いに注意してください。
 
 ## どのモデルを使うか
 
-GPU メモリーの容量に合わせて[モデルを選び](Which-Model-For-Your-Card-JA.md)、[測定結果](Results-JA.md)を比較してください。
+GPU メモリーの容量に合わせて[モデルを選び](Which-Model-For-Your-Card-JA.md)、[測定結果](Results-JA.md)を比較してください。手短に言うと：
 
 - **Qwen3.8-27B**（UD-Q3_K_XL）は 16 GB カードに入るもっとも高精度なローカルモデルです。
 - **Qwen3.6-35B-A3B** は速度重視の選択肢で、8B モデル並みの速さのまま約 11 ポイント高精度です。

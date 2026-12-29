@@ -24,7 +24,7 @@ Alexandria Audiobook2 は、テキスト、Markdown、EPUB、対応する形式�
 
 - **言語モデル**　OpenAI 互換 API を備えたローカルサーバーか外部サービスを使います。言語モデルの重みはアプリに含まれません。外部サービスを使う場合は本文が送信され、リクエストに応じて料金がかかることがあります。
 - **音声合成**　手元のパソコンで Qwen3-TTS を使う場合、ビデオメモリー（VRAM）の目安は最低 8 GB、推奨 16 GB です。同じ GPU で言語モデルも動かす場合は、さらにメモリーが必要です。外部の音声合成サーバーも使えます。
-- **メモリーとディスク容量**　推奨メモリーは 16 GB です。アプリと音声モデル用に約 20 GB の空き容量を確保してください。言語モデル、本、音声ファイルの保存には別途空き容量が必要です。
+- **メモリーとディスク容量**　メモリー（RAM）は 16 GB を推奨します。アプリと音声モデル用に約 20 GB の空き容量を確保してください。言語モデル、本、音声ファイルの保存には別途空き容量が必要です。
 - **Python**　対応バージョンは 3.12 以降です。Pinokio を使うと Python も自動で入ります。既存の Python 3.10、3.11 環境でも 2027年2月28日までは起動できます。
 
 ### GPU と OS
@@ -90,7 +90,7 @@ Docker はモデルのキャッシュをボリュームに、作業ファイル�
 
 初期設定ではパスワードを求めません。[Colab の公開トンネル](#google-colab)のアドレスを知っている人は誰でもそのセッションを使えます。
 
-自分でサーバーを運用する場合は、外部にポートを公開したり、トンネルを開いたりする前に、サーバーの環境変数 `ALEXANDRIA_AUTH_PASSWORD` を設定してください。HTTP 基本認証のユーザー名は既定で `alexandria` です。`ALEXANDRIA_AUTH_USERNAME` で変更できます。
+自分でサーバーを運用する場合は、外部にポートを公開したり、トンネルを開いたりする前に、サーバーの環境変数 `ALEXANDRIA_AUTH_PASSWORD` を設定してください。HTTP Basic 認証のユーザー名は既定で `alexandria` です。`ALEXANDRIA_AUTH_USERNAME` で変更できます。
 
 リバースプロキシを使う場合や、別のサイトからアプリを呼び出す場合は、[認証の設定例](docs/wiki/API-Reference.md#authentication)と[許可するホストとオリジン](docs/wiki/API-Reference.md#requests-from-other-sites)（英語）を確認してください。
 
@@ -129,7 +129,7 @@ rmdir /s /q env
 ren .env-previous env
 ```
 
-以後は `git pull` のたびにアプリを停止し、`app` フォルダーで[パッケージを更新](README.md#windows-without-pinokio-move-to-python-314)します。先に依存パッケージをインストールします。`--no-deps` を付けると、`qwen-tts` が Gradio と古い Pillow をインストールするのを防げます。`qwen-tts` に Gradio が必要という警告は無視できます。
+以後は `git pull` のたびにアプリを停止し、`app` フォルダーでパッケージを更新します。先に依存パッケージをインストールします。`--no-deps` を付けると、`qwen-tts` が Gradio と古い Pillow をインストールするのを防げます。`qwen-tts` に Gradio が必要という警告は無視できます。
 
 ```bat
 env\Scripts\python -m pip uninstall -y gradio orjson
@@ -165,7 +165,7 @@ llama-server -m Qwen3-14B-Q4_K_M.gguf --host 127.0.0.1 --port 8090 \
 
 Docker で Alexandria を実行すると、`localhost` はコンテナ自身を指します。コンテナから接続できるサーバーのアドレスを指定してください。
 
-外部サービスを使う場合は「リモート」を選び、提供元の URL とキーを入力します。`env:DEEPSEEK_API_KEY` と入力すると環境変数からキーを読み込めます。モデルを別のマシンで動かす場合に限り、「プロバイダーリクエストオプション」の「このマシンの GPU で実行しますか？」を「いいえ」にします。
+外部サービスを使う場合は「リモート」を選び、提供元の URL とキーを入力します。`env:DEEPSEEK_API_KEY` と入力すると環境変数からキーを読み込めます。モデルがこのマシンの GPU を使わない場合に限り、「プロバイダーリクエストオプション」の「このマシンの GPU で実行しますか？」を「いいえ」にします。
 
 推論モデルの場合は、まず「推論の強さ」を `low` にします。「接続をテスト」をクリックし、応答を確認してから進みます。リクエストが長すぎるときは[コンテキスト長](docs/wiki/Setup-and-Serving-JA.md#コンテキスト長の選び方)を確認してください。
 
@@ -175,7 +175,7 @@ Docker で Alexandria を実行すると、`localhost` はコンテナ自身を�
 
 音声モデル 1 つにつき約 4.5 GB の空き容量を確保してください。Apple シリコン搭載の Mac では Pinokio がインストール時にダウンロードします。ほかの環境では、各モデルを初めて使うときに「エディター」のログでダウンロードの進み具合を確認できます。
 
-「コーデックをコンパイル」を有効にすると、最初のバッチに 30～60 秒ほど余分にかかることがあります。言語モデルと音声モデルが同じ GPU を使う場合は、先に台本を完成させてください。メモリーが足りない場合は、音声を生成する前に言語モデルをアンロードします。
+言語モデルと音声モデルが同じ GPU を使う場合は、先に台本を完成させてください。メモリーが足りない場合は、音声を生成する前に言語モデルをアンロードします。
 
 ## 最初のオーディオブック
 
@@ -198,23 +198,23 @@ Docker で Alexandria を実行すると、`localhost` はコンテナ自身を�
 
 Pinokio に **Open Web UI** が表示されない場合は、起動項目の横にある **Terminal** を開き、`logs/api/start.js/latest` の最初のエラーを確認します。関連する記録は `logs/sessions/` にあります。Pinokio の **Logs** ページで **Get Help** も使えます。原因を取り除いたら、同じ起動項目から再起動してください。
 
-タスクが失敗した場合は `logs/api/<task>-latest.log` を確認します。ナビゲーションバーのビルド番号にポインターを合わせると、バージョンとパッケージの情報が表示されます。[不具合を報告する](https://github.com/on22s/alexandria-audiobook2/issues/new/choose)際は、OS、GPU、操作手順、エラーの内容を添えてください。ログを共有する前に、非公開の本文、キー、ファイルパスを削除してください。
+タスクが失敗した場合は `logs/api/<task>-latest.log` を確認します。ナビゲーションバーのビルド番号にポインターを合わせると、バージョンとパッケージの情報が表示されます。[不具合を報告する](https://github.com/on22s/alexandria-audiobook2/issues/new/choose)際は、OS、GPU、操作手順、エラーの内容を添えてください。ログを共有する前に、公開したくない本文、キー、ファイルパスを削除してください。
 
 ## ガイドと参考資料
 
 | 目的 | 参照先 |
 |---|---|
-| 操作項目を探す | [画面の使い方](docs/guides/WEB_INTERFACE.md) · [日本語 Wiki](docs/wiki/Home-JA.md) · [ガイド一覧](docs/README.md) |
+| 操作項目を探す | [画面の使い方](docs/guides/WEB_INTERFACE.md)（英語） · [日本語 Wiki](docs/wiki/Home-JA.md) · [ガイド一覧](docs/README.md)（英語） |
 | 本を取り込んで台本を確認する | [台本の形式](docs/wiki/Script-Generation-JA.md#台本の形式) · [プロンプトの変更](docs/wiki/Script-Generation-JA.md#プロンプト) |
-| 声を再利用する、学習させる | [声の種類](docs/wiki/Voice-Types-JA.md) · [参照音声](docs/guides/VOICE_REFERENCE_JA.md) · [学習ガイド](docs/wiki/Training-Guide-JA.md) |
+| 声を再利用する、学習させる | [声の種類](docs/wiki/Voice-Types-JA.md) · [声のリファレンス](docs/guides/VOICE_REFERENCE_JA.md) · [学習ガイド](docs/wiki/Training-Guide-JA.md) |
 | 章、M4B、Audacity トラックを書き出す | [編集と書き出し](docs/wiki/Editor-&-Export-JA.md) · [テイク履歴](docs/guides/TAKE_HISTORY_JA.md) |
-| 保存先を探す | [出力ファイル](docs/guides/PROJECT_STRUCTURE.md#output-files) · [本の復旧](docs/guides/BOOK_SWITCH_RECOVERY_JA.md) |
-| エラーを解決する | [トラブルシューティング](docs/wiki/Troubleshooting-JA.md) · [サポートレポート](docs/support-report.md) |
-| 処理を自動化する | [API リファレンス](docs/wiki/API-Reference-JA.md) · [全ルート](docs/wiki/API-Reference.md#routes) |
+| 保存先を探す | [出力ファイル](docs/guides/PROJECT_STRUCTURE.md#output-files)（英語） · [本の復旧](docs/guides/BOOK_SWITCH_RECOVERY_JA.md) |
+| エラーを解決する | [トラブルシューティング](docs/wiki/Troubleshooting-JA.md) · [サポートレポート](docs/support-report.md)（英語） |
+| 処理を自動化する | [API ガイド](docs/wiki/API-Reference-JA.md) · [全ルート](docs/wiki/API-Reference.md#routes)（英語） |
 | モデルを比較する | [推奨モデル](docs/wiki/Which-Model-For-Your-Card-JA.md#推奨) · [測定結果](docs/wiki/Results-JA.md) · [バッチ処理の性能](docs/wiki/Batch-Generation-JA.md#調整) |
 | プロンプトやアダプターを試す | [プロンプトの比較](docs/wiki/Prompts-and-Adapters-JA.md) · [アダプターの導入](docs/guides/ATTRIBUTION_ADAPTER_SETUP_JA.md) |
-| 開発に参加する | [貢献の手引き](.github/CONTRIBUTING.md) · [プロジェクト構成](docs/guides/PROJECT_STRUCTURE.md) · [研究目標](GOALS.md) |
-| 利用条件を確認する | [MIT ライセンス](LICENSE) · [第三者の権利表記](THIRD_PARTY_NOTICES.md) · [謝辞](#謝辞) |
+| 開発に参加する | [貢献の手引き](.github/CONTRIBUTING.md)（英語） · [プロジェクト構成](docs/guides/PROJECT_STRUCTURE.md)（英語） · [研究目標](GOALS.md)（英語） |
+| 利用条件を確認する | [MIT ライセンス](LICENSE)（英語） · [第三者の権利表記](THIRD_PARTY_NOTICES.md)（英語） · [謝辞](#謝辞) |
 
 ## 謝辞
 
@@ -224,6 +224,6 @@ Alexandria Audiobook2 は、[Finrandojin の Alexandria](https://github.com/Finr
 - [Darkkingwill](https://github.com/Darkkingwill/alexandria-audiobook) が結合のキャンセル機能を追加し、「結果」画面の不具合を修正しました。
 - [cjdell](https://github.com/cjdell/alexandria-audiobook) が AMD の内蔵 GPU に関する不具合を修正しました。
 - [XinchaoGou](https://github.com/XinchaoGou/alexandria-audiobook) が推論モデルへのリクエスト形式、環境変数からのキーの読み込み、サーバープールの案を提供しました。
-- スプライトシートには goemon-labs の [Pixel Grove](https://github.com/goemon-labs/pixel-grove) の素材を使用しています（CC0 1.0）。
+- スプライトシートには goemon-labs による [Pixel Grove](https://github.com/goemon-labs/pixel-grove) の素材を使用しています（CC0 1.0）。
 
-[話者判定アダプター](HF_MODEL_GUIDE.md)のライセンスは Apache-2.0 です。モデルのライセンス、注釈付きテキスト、録音の出典は[研究に使用した資料](docs/guides/PROJECT_STRUCTURE.md#models-and-data)を参照してください。
+[話者判定アダプター](HF_MODEL_GUIDE.md)（英語）のライセンスは Apache-2.0 です。モデルのライセンス、注釈付きテキスト、録音の出典は[研究に使用した資料](docs/guides/PROJECT_STRUCTURE.md#models-and-data)（英語）を参照してください。

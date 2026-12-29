@@ -61,16 +61,16 @@
 - **Muse KL seed 1 在 IQ3_XXS** 上在 A6000 上得 −1.5（p=0.003），而上面的 seed 2 在 A100 上得 +1.5。一次在 A6000 上测试 seed 2、以区分 seed 与 GPU 的测试已排队。
 - 一些产物只存在于实验文件夹里、未提交；给出名称是为了能在 [RESULTS_INDEX.md](../../RESULTS_INDEX.md) 里找到它们。
 
-## 中文说话人识别测试
+## 中文说话人归属测试
 
-[中文测试程序](../../app/experiments/chinese_attribution.py)用编号代替人物姓名，默认模型为 `qwen/qwen3-14b`。在 2026 年 9 月 8 日的一组对照测试中，分别把适配器权重设为 0 和 1，结果如下。
+[中文测试程序](../../app/experiments/chinese_attribution.py)用编号代替人物姓名，默认模型为 `qwen/qwen3-14b`。在 2026年9月8日的一组对照测试中，分别关闭（scale 0）和开启（scale 1）适配器，结果如下。
 
 | 测试集 | 不用适配器 | 使用适配器 |
 |---|---:|---:|
 | [JY](../../ab_test_runtime/experiments/chinese_attribution__r16_seed20260904__jy_test__20260908.json) | 146/150 | 146/150 |
 | [WP](../../ab_test_runtime/experiments/chinese_attribution__r16_seed20260904__wp_test__20260908.json) | 84/150 | 79/150 |
 
-两组测试各有 150 条对话。任务和英文小说测试不同，分数不能直接比较。
+两个测试集各有 150 个样本。任务和英文小说测试不同，分数不能直接比较。
 
 ## 纯基座结果
 

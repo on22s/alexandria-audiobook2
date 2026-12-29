@@ -12,20 +12,20 @@
 
 [English](README.md) | 中文 | [日本語](README_JA.md) | [Español](README_ES.md) · [**试听音频示例（MP3）**](https://github.com/user-attachments/files/25276110/sample.mp3)
 
-Alexandria Audiobook2 能把纯文本、Markdown、EPUB 和符合要求的 DOCX 文件制作成有声书。语言模型会判断每句话是谁说的，并给出朗读建议。你可以为旁白和各个角色选择声音，逐句试听、修改和重新生成音频，最后导出 MP3 或带章节的 M4B 文件。
+Alexandria Audiobook2 能把纯文本、Markdown、EPUB 和受支持的 DOCX 文件制作成有声书。语言模型会判断每一行是谁说的，并给出朗读建议。你可以为旁白和各个角色选择声音，逐句试听、修改和重新生成音频，最后导出 MP3 或带章节的 M4B 文件。
 
 [安装 Alexandria](#安装) · [制作第一本有声书](#你的第一本有声书) · [查阅指南](#指南与参考资料) · [观看演示](https://github.com/user-attachments/assets/6869e3bf-a9fb-49a4-a1ff-18cfd069c492)
 
 | 为每个角色选择声音 | 逐句试听和修改 |
 |---|---|
-| ![“声音”页为旁白和两名角色分别设置了预设声音](docs/screenshots/voices.png) | ![编辑器中每行都有说话人、文本、朗读指示和播放控件](docs/screenshots/editor.png) |
+| ![“声音”页为旁白和两名角色分别设置了预设声音](docs/screenshots/voices.png) | ![编辑器中每行都有说话人、文本、演绎指令和播放控件](docs/screenshots/editor.png) |
 
 ## 系统要求
 
 - **语言模型**　使用兼容 OpenAI API 的本地服务器或托管服务。Alexandria 不包含语言模型权重。托管服务会收到你的文本，并可能按请求收费。
 - **语音合成**　在本机运行 Qwen3-TTS 至少需要 8 GB 显存，建议使用 16 GB。如果语言模型也在同一张显卡上运行，还要为它预留显存。你也可以连接外部语音服务器。
 - **内存和磁盘空间**　建议配备 16 GB 内存，并为应用和语音模型预留约 20 GB 磁盘空间。语言模型、书籍和音频还会占用额外空间。
-- **Python**　应用支持 Python 3.12 及更高版本。Pinokio 会自动安装 Python。使用 Python 3.10 或 3.11 的旧安装仍可启动，过渡期至 2027年2月28日。
+- **Python**　应用支持 Python 3.12 及更高版本。Pinokio 会自动安装 Python。使用 Python 3.10 或 3.11 的旧环境仍可启动，过渡期至 2027年2月28日。
 
 ### GPU 兼容性
 
@@ -38,7 +38,7 @@ Alexandria Audiobook2 能把纯文本、Markdown、EPUB 和符合要求的 DOCX 
 
 <a name="推荐的-llm-模型"></a>
 
-参照[按显存选择模型的指南](docs/wiki/Which-Model-For-Your-Card-CN.md)选择适合你显存容量的语言模型。如果没有合适的 GPU，可以试试 [Google Colab](#google-colab)。
+请参照[按显存选择模型的指南](docs/wiki/Which-Model-For-Your-Card-CN.md)，选择适合你显卡的语言模型。如果没有合适的 GPU，可以试试 [Google Colab](#google-colab)。
 
 <a name="从这里开始"></a>
 
@@ -69,7 +69,7 @@ Alexandria Audiobook2 能把纯文本、Markdown、EPUB 和符合要求的 DOCX 
 
 [Colab 指南](docs/guides/COLAB_CN.md)介绍了如何运行各个代码单元、查看日志，以及用完 Ollama 后如何释放显存。
 
-### 使用 NVIDIA 显卡运行 Docker
+### 使用 Docker（NVIDIA 显卡）
 
 安装 [Docker](https://docs.docker.com/get-docker/) 和 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)。
 
@@ -131,7 +131,7 @@ rmdir /s /q env
 ren .env-previous env
 ```
 
-以后每次执行 `git pull` 后，请先停止应用，再在 `app` 目录下[更新软件包](README.md#windows-without-pinokio-move-to-python-314)。先安装依赖项。`--no-deps` 可以防止 `qwen-tts` 安装 Gradio 和旧版 Pillow。可以忽略 `qwen-tts` 需要 Gradio 的警告。
+以后每次执行 `git pull` 后，请先停止应用，再在 `app` 目录下更新软件包。先安装依赖项。`--no-deps` 可以防止 `qwen-tts` 安装 Gradio 和旧版 Pillow。可以忽略 `qwen-tts` 需要 Gradio 的警告。
 
 ```bat
 env\Scripts\python -m pip uninstall -y gradio orjson
@@ -167,7 +167,7 @@ llama-server -m Qwen3-14B-Q4_K_M.gguf --host 127.0.0.1 --port 8090 \
 
 如果 Alexandria 在 Docker 中运行，`localhost` 指的是容器自身。请填写容器能访问的服务器地址。
 
-使用托管服务时，选择“远程”，填写服务商的 URL 和密钥。也可以用 `env:DEEPSEEK_API_KEY` 从环境变量读取密钥。只有当模型在其他设备上运行时，才在“提供方请求选项”中把“在此机器的 GPU 上运行？”设为“否”。
+使用托管服务时，选择“远程”，填写服务商的 URL 和密钥。也可以用 `env:DEEPSEEK_API_KEY` 从环境变量读取密钥。只有当模型不使用本机 GPU 时，才在“提供方请求选项”中把“在此机器的 GPU 上运行？”设为“否”。
 
 如果使用推理模型，建议先把“推理强度”设为 `low`。点击“测试连接”，检查回复后再继续。如果请求过长，请[检查上下文大小](docs/wiki/Setup-and-Serving-CN.md#选择上下文大小)。
 
@@ -177,7 +177,7 @@ llama-server -m Qwen3-14B-Q4_K_M.gguf --host 127.0.0.1 --port 8090 \
 
 每个语音模型约需 4.5 GB。对于搭载 Apple 芯片的 Mac，Pinokio 会在安装时下载模型。其他系统首次使用某个模型时才会下载，可以在“编辑器”的日志中查看进度。
 
-启用“编译编解码器”后，首批音频可能要多等 30 到 60 秒。如果两个模型共用一张显卡，请先生成完整脚本，再生成音频。显存不足时，请先从显存中移除语言模型。
+如果两个模型共用一张显卡，请先生成完整脚本，再生成音频。显存不足时，请先从显存中卸载语言模型。
 
 ## 你的第一本有声书
 
@@ -185,18 +185,20 @@ llama-server -m Qwen3-14B-Q4_K_M.gguf --host 127.0.0.1 --port 8090 \
 
 1. **准备脚本**
 
-   在“脚本”页上传示例。点击“用 LLM 测试这本书”，再点“生成标注脚本”。等待应用切分文本、识别说话人并添加朗读指示。
+   在“脚本”页上传示例。点击“用 LLM 测试这本书”，再点“生成标注脚本”。等待应用切分文本、识别说话人并添加演绎指令。
 2. **分配声音**
 
    在“声音”页选择“自定义声音”，给每位说话人分配不同的预设。逐个试听，再把每张卡片标为“就绪”。
 3. **试听和修改**
 
-   在“编辑器”里点击“渲染待处理项”，再点“播放序列”。确认是米拉问灯光够不够，西奥回答。如果某句听起来不对，请修改说话人、文本或朗读指示，重新生成这一句。
+   在“编辑器”里点击“渲染待处理项”，再点“播放序列”。确认是米拉问灯光够不够，西奥回答。如果某句听起来不对，请修改说话人、文本或演绎指令，重新生成这一句。
 4. **导出有声书**
 
    打开“批处理与工具”，选择“合并为 MP3”。核对脚本和原文的差异。在“结果”页下载 MP3，听听有没有漏读或角色声音混淆的地方。
 
-## 常见问题
+<a name="常见问题"></a>
+
+## 故障排查
 
 如果 Pinokio 没有显示 **Open Web UI**，请打开启动项旁的 **Terminal**，查看 `logs/api/start.js/latest` 中的第一条错误。可在 `logs/sessions/` 中查找相关记录，或在 Pinokio 的 **Logs** 页点击 **Get Help**。解决问题后，重新运行原来的启动项。
 
@@ -206,26 +208,26 @@ llama-server -m Qwen3-14B-Q4_K_M.gguf --host 127.0.0.1 --port 8090 \
 
 | 我想做什么 | 查阅资料 |
 |---|---|
-| 查找界面控件 | [界面说明](docs/guides/WEB_INTERFACE.md) · [中文指南](docs/wiki/Home-CN.md) · [全部指南](docs/README.md) |
+| 查找界面控件 | [界面说明](docs/guides/WEB_INTERFACE.md)（英文） · [中文指南](docs/wiki/Home-CN.md) · [全部指南](docs/README.md)（英文） |
 | 导入或审阅书籍 | [脚本格式](docs/wiki/Script-Generation-CN.md#脚本格式) · [自定义提示词](docs/wiki/Script-Generation-CN.md#提示词) |
-| 复用或训练声音 | [声音类型](docs/wiki/Voice-Types-CN.md) · [参考录音](docs/guides/VOICE_REFERENCE_CN.md) · [训练指南](docs/wiki/Training-Guide-CN.md) |
-| 导出章节、M4B 或 Audacity 音轨 | [编辑与导出](docs/wiki/Editor-&-Export-CN.md) · [历史录音](docs/guides/TAKE_HISTORY_CN.md) |
-| 查找保存的文件 | [输出文件](docs/guides/PROJECT_STRUCTURE.md#output-files) · [恢复书籍](docs/guides/BOOK_SWITCH_RECOVERY_CN.md) |
-| 排查错误 | [故障排查](docs/wiki/Troubleshooting-CN.md) · [支持报告](docs/support-report.md) |
-| 自动执行任务 | [API 参考](docs/wiki/API-Reference-CN.md) · [全部路由](docs/wiki/API-Reference.md#routes) |
+| 复用或训练声音 | [声音类型](docs/wiki/Voice-Types-CN.md) · [声音参考](docs/guides/VOICE_REFERENCE_CN.md) · [训练指南](docs/wiki/Training-Guide-CN.md) |
+| 导出章节、M4B 或 Audacity 音轨 | [编辑与导出](docs/wiki/Editor-&-Export-CN.md) · [录音历史](docs/guides/TAKE_HISTORY_CN.md) |
+| 查找保存的文件 | [输出文件](docs/guides/PROJECT_STRUCTURE.md#output-files)（英文） · [恢复书籍](docs/guides/BOOK_SWITCH_RECOVERY_CN.md) |
+| 排查错误 | [故障排查](docs/wiki/Troubleshooting-CN.md) · [支持报告](docs/support-report.md)（英文） |
+| 自动执行任务 | [API 参考](docs/wiki/API-Reference-CN.md) · [全部路由](docs/wiki/API-Reference.md#routes)（英文） |
 | 比较模型 | [推荐模型](docs/wiki/Which-Model-For-Your-Card-CN.md#推荐) · [测试结果](docs/wiki/Results-CN.md) · [批量生成性能](docs/wiki/Batch-Generation-CN.md#调优) |
 | 测试提示词或适配器 | [提示词对比](docs/wiki/Prompts-and-Adapters-CN.md) · [安装适配器](docs/guides/ATTRIBUTION_ADAPTER_SETUP_CN.md) |
-| 参与项目 | [贡献指南](.github/CONTRIBUTING.md) · [项目结构](docs/guides/PROJECT_STRUCTURE.md) · [研究目标](GOALS.md) |
-| 了解使用权限 | [MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md) · [致谢](#致谢) |
+| 参与项目 | [贡献指南](.github/CONTRIBUTING.md)（英文） · [项目结构](docs/guides/PROJECT_STRUCTURE.md)（英文） · [研究目标](GOALS.md)（英文） |
+| 了解使用权限 | [MIT 许可证](LICENSE)（英文） · [第三方声明](THIRD_PARTY_NOTICES.md)（英文） · [致谢](#致谢) |
 
 ## 致谢
 
 Alexandria Audiobook2 是基于 [Finrandojin 开发的 Alexandria](https://github.com/Finrandojin/alexandria-audiobook) 的研究分支。[Ayush Naphade](https://github.com/aayushnaphade) 为上游项目开发了角色设定生成、说话人别名和上下文审阅功能，并修复了界面问题。
 
-- [Xiao Zhang](https://github.com/buddies/alexandria-audiobook) 提供了朗读指示词库。
+- [Xiao Zhang](https://github.com/buddies/alexandria-audiobook) 提供了演绎指令词库。
 - [Darkkingwill](https://github.com/Darkkingwill/alexandria-audiobook) 增加了取消合并的功能，并修复了“结果”页的问题。
 - [cjdell](https://github.com/cjdell/alexandria-audiobook) 修复了 AMD 集成显卡的问题。
 - [XinchaoGou](https://github.com/XinchaoGou/alexandria-audiobook) 提供了推理模型的请求格式、从环境变量读取密钥的方法，以及服务器池的设计思路。
 - 页面上的精灵图使用了 goemon-labs 的 [Pixel Grove](https://github.com/goemon-labs/pixel-grove) 美术素材，按 CC0 1.0 授权。
 
-[说话人识别适配器](HF_MODEL_GUIDE.md)采用 Apache-2.0 许可证。模型许可、标注语料和录音来源见[研究资料与致谢](docs/guides/PROJECT_STRUCTURE.md#models-and-data)。
+[说话人归属适配器](HF_MODEL_GUIDE.md)（英文）采用 Apache-2.0 许可证。模型许可、标注语料和录音来源见[研究资料与致谢](docs/guides/PROJECT_STRUCTURE.md#models-and-data)（英文）。

@@ -233,8 +233,7 @@ Click **Auto-Configure**, then **Save Configuration**.
 
 Allow about 4.5 GB per speech model. Pinokio downloads the models during
 installation on Apple Silicon. On other systems, follow the first download
-in the Editor log when you use a new model. **Compile Codec** can
-add 30 to 60 seconds to the first batch. If the language model uses
+in the Editor log when you use a new model. If the language model uses
 the same card, finish script generation before you render audio.
 Unload the language model if you need the memory.
 

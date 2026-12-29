@@ -17,9 +17,9 @@ Empieza por los logs. Casi siempre nombran el problema:
 
 ## Inicio y actualización con Pinokio
 
-Si no aparece **Open Web UI**, [revisa el registro de inicio](../../README_ES.md#solución-de-problemas). Si Pinokio indica que la instalación de Whisper quedó incompleta, detén el instalador si sigue activo y elige **Repair bundled Whisper installation**. Si la verificación falla, guarda el archivo o la carpeta que indica el registro en otro lugar y vuelve a intentarlo. La reparación conserva el entorno y los libros.
+Si no aparece **Open Web UI**, [revisa el registro de inicio](../../README_ES.md#solución-de-problemas). Si Pinokio indica que la instalación de Whisper quedó incompleta, detén el instalador si sigue activo y elige **Repair bundled Whisper installation**. Si la verificación falla, mueve a otra ubicación, sin borrarlo, el archivo o la carpeta que indique el registro. Luego vuelve a intentarlo. La reparación conserva el entorno y los libros.
 
-Si falla la actualización, puedes seguir con el entorno anterior. Consulta las guías en inglés para [actualizar o volver a la versión anterior](Troubleshooting.md#pinokio-updates) e [informar de un error](Troubleshooting.md#report-a-failure).
+Si falla la actualización, puedes seguir con el entorno anterior o volver a intentar **Update**. Consulta las guías en inglés para [actualizar o volver a la versión anterior](Troubleshooting.md#pinokio-updates) e [informar de un error](Troubleshooting.md#report-a-failure).
 
 ## Libros y guardados
 
@@ -117,7 +117,7 @@ la respuesta.
 
 ### La descarga del modelo falla o es muy lenta
 
-- Reserva unos 4,5 GB por modelo de voz. En una Mac con chip de Apple, Pinokio descarga los modelos durante la instalación. En los demás sistemas se descargan al usarlos por primera vez. Si la descarga se queda en el 0 %, revisa el registro del **Editor de líneas**, la red y el proxy.
+- Reserva unos 4.5 GB por modelo de voz. En una Mac con chip de Apple, Pinokio descarga los modelos durante la instalación. En los demás sistemas se descargan al usarlos por primera vez. Si la descarga se queda en el 0%, revisa el registro del **Editor de líneas**, la red y el proxy.
 - **China o redes restringidas:** apunta las descargas a un espejo antes de lanzar:
 
   ```
@@ -175,10 +175,9 @@ y reentrena con una tasa de aprendizaje de 1e-6 (ver la [Guía de entrenamiento]
 ### El renderizado es lento
 
 1. Haz clic en **Configuración automática** en **1. Configuración**.
-2. Activa **Compilar el códec**: 3-4× más rápido tras un calentamiento único de 30-60 s.
-3. Activa **Subdivisión de lotes**: menos tiempo de GPU desperdiciado en relleno.
-4. Sube **Trabajadores en paralelo** si la memoria lo permite.
-5. Un modelo de lenguaje en la misma tarjeta reduce a la mitad lo que el TTS puede usar. Si el tuyo está alojado
+2. Activa **Subdivisión de lotes**: menos tiempo de GPU desperdiciado en relleno.
+3. Sube **Trabajadores en paralelo** si la memoria lo permite.
+4. Un modelo de lenguaje en la misma tarjeta reduce a la mitad lo que el TTS puede usar. Si el tuyo está alojado
    en otro sitio, abre **Opciones de solicitud del proveedor** y pon **¿Se ejecuta en la GPU de esta máquina?** en **No**.
 
 Ver [Generación por lotes](Batch-Generation-ES.md).

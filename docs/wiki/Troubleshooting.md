@@ -235,11 +235,9 @@ meanwhile, and retrain at a learning rate of 1e-6 (see the [Training guide](Trai
 ### Rendering is slow
 
 1. Click **Auto-Configure** in Setup.
-2. Turn on **Compile Codec** for long runs. After a 30 to 60 second warm-up,
-   decoding can run three to four times faster.
-3. Turn on **Sub-batching** to reduce padding.
-4. Raise **Parallel Workers** if memory allows.
-5. A language model on the same card uses some of that memory. If yours runs
+2. Turn on **Sub-batching** to reduce padding.
+3. Raise **Parallel Workers** if memory allows.
+4. A language model on the same card uses some of that memory. If yours runs
    elsewhere, open **Provider request options** and set **Runs on this machine's GPU?** to **No**.
 
 See [Batch generation](Batch-Generation.md).

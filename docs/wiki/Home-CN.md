@@ -8,7 +8,7 @@ Alexandria Audiobook2 把一本书变成有声书，每个角色用不同的声�
 
 ## 从这里开始
 
-- **使用应用：**先按[安装说明](../../README_CN.md#安装)连接语言模型，再试着[制作第一本有声书](../../README_CN.md#你的第一本有声书)。用[中文短篇《小灯》](../examples/first-book-zh.txt)练习分配声音、生成音频并下载 MP3。
+- **使用应用：**先按[安装说明](../../README_CN.md#安装)安装应用，再[连接语言模型](../../README_CN.md#连接语言模型)，然后试着[制作第一本有声书](../../README_CN.md#你的第一本有声书)。用[中文短篇《小灯》](../examples/first-book-zh.txt)练习分配声音、生成音频并下载 MP3。
 - **研究或开发：**下面的[研究页面](#研究)，以及 [GOALS](../../GOALS.md)、[RECIPES](../../RECIPES.md) 和[贡献说明](../../.github/CONTRIBUTING.md)保留了测量、复现步骤和开发流程。这些都不是做一本书的前提。
 
 - **日本語：**[日语 Wiki](Home-JA.md)与[安装与第一本有声书](../../README_JA.md#インストール)。

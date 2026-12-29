@@ -11,9 +11,9 @@
 
 ## Pinokio 启动和更新
 
-如果看不到 **Open Web UI**，请先[检查启动日志](../../README_CN.md#常见问题)。如果 Pinokio 提示 Whisper 安装不完整，先停止仍在运行的安装程序，再选择 **Repair bundled Whisper installation**。校验失败时，先备份并移走日志指出的文件或目录，再重试。应用会保留原有环境和书籍。
+如果看不到 **Open Web UI**，请先[检查启动日志](../../README_CN.md#故障排查)。如果 Pinokio 提示 Whisper 安装不完整，先停止仍在运行的安装程序，再选择 **Repair bundled Whisper installation**。校验失败时，先备份并移走日志指出的文件或目录，再重试。应用会保留原有环境和书籍。
 
-更新失败时，可继续用原来的环境。参阅[更新和回退步骤](Troubleshooting.md#pinokio-updates)以及[如何提交故障报告](Troubleshooting.md#report-a-failure)（英文）。
+更新失败时，可继续用原来的环境，或再次点击 **Update**。参阅[更新和回退步骤](Troubleshooting.md#pinokio-updates)以及[如何提交故障报告](Troubleshooting.md#report-a-failure)（英文）。
 
 ## 书与保存
 
@@ -99,7 +99,7 @@ python app/book_state_recovery.py quarantine --accept-current-files
 
 - 读 `logs/api/audio-latest.log` 里的第一个 traceback。
 - 确认显存足够（见 README 的 [GPU 兼容性](../../README_CN.md#gpu-兼容性)）。
-- 最后手段：把**设备**设为 `cpu`——会慢很多。
+- 最后手段：把“设备”设为 `cpu`——会慢很多。
 - 在 AMD APU 上应用会自动使用 fp32；如果你强制了 `bf16`，去掉它。
 
 ### 克隆声音不工作
@@ -133,11 +133,10 @@ python app/book_state_recovery.py quarantine --accept-current-files
 
 ### 渲染很慢
 
-1. 在 **1. 设置**里点击**自动配置**。
-2. 开启**编译编解码器**——一次性 30–60 秒预热后快 3–4 倍。
-3. 开启**子批处理**——减少在填充上浪费的 GPU 时间。
-4. 如果内存允许，提高**并行工作进程**。
-5. 同一张卡上的语言模型会让 TTS 可用的显存减半。如果你的 LLM 托管在别处，打开**提供方请求选项**，把**在此机器的 GPU 上运行？**设为**否**。
+1. 在“1. 设置”里点击“自动配置”。
+2. 开启“子批处理”——减少在填充上浪费的 GPU 时间。
+3. 如果内存允许，提高“并行工作进程”。
+4. 同一张卡上的语言模型会让 TTS 可用的显存减半。如果你的 LLM 托管在别处，打开“提供方请求选项”，把“在此机器的 GPU 上运行？”设为“否”。
 
 见[批量生成](Batch-Generation-CN.md)。
 

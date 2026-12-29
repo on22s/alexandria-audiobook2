@@ -81,7 +81,7 @@ El guion es un array JSON:
 ]
 ```
 
-- `speaker` identifica al narrador (`NARRATOR`) o a un personaje del reparto. Revisa las líneas con `UNKNOWN` y corrige los alias si hace falta.
+- **`speaker`** — el narrador (`NARRATOR`) o un personaje del reparto. Revisa las líneas con `UNKNOWN` y corrige los alias si hace falta.
 - **`text`** — exactamente lo que se dice. Las etiquetas de atribución ("she said") pertenecen a la narración,
   y las comillas se eliminan: el campo speaker registra que una línea es habla.
 - **`instruct`** — una dirección de voz breve de una o dos frases (unas 8-15 palabras)
@@ -203,10 +203,10 @@ Herramientas relacionadas: **Buscar apodos** descubre nombres alternativos para 
 
 Cada archivo contiene un mensaje del sistema, una línea con `---SEPARATOR---` y un mensaje del usuario. Al editarlo, conserva los marcadores de cada paso.
 
-- Dividir el texto ([app/default_prompts_segment.txt](../../app/default_prompts_segment.txt)) `{chunk}`
-- Identificar al hablante ([app/default_prompts_attribute.txt](../../app/default_prompts_attribute.txt)) `{roster}`, `{batch}`
-- Añadir instrucciones ([app/default_prompts_instruct.txt](../../app/default_prompts_instruct.txt)) `{batch}`
-- Revisar el guion ([review_prompts.txt](../../review_prompts.txt)) `{context}`, `{batch}`
+- Dividir el texto ([app/default_prompts_segment.txt](../../app/default_prompts_segment.txt)): `{chunk}`
+- Identificar al hablante ([app/default_prompts_attribute.txt](../../app/default_prompts_attribute.txt)): `{roster}`, `{batch}`
+- Añadir instrucciones ([app/default_prompts_instruct.txt](../../app/default_prompts_instruct.txt)): `{batch}`
+- Revisar el guion ([review_prompts.txt](../../review_prompts.txt)): `{context}`, `{batch}`
 
 Para cambiarlos:
 
@@ -224,11 +224,11 @@ Ver [Prompts y adaptadores](Prompts-and-Adapters-ES.md).
 
 ### Libros en otros idiomas
 
-Los prompts predeterminados están en inglés. Adáptalos a la puntuación y a las formas de indicar quién habla en el libro. Por ejemplo, ten en cuenta las rayas de diálogo en español, las comillas « » en francés y los signos 「」 en japonés. Elige el idioma del libro en **Idioma del TTS**.
+Los prompts predeterminados están en inglés. Adáptalos a la puntuación y a las formas de indicar quién habla en el libro. Por ejemplo, ten en cuenta las rayas de diálogo (`—`) en español, las comillas `« »` en francés y los signos `「」` en japonés. Elige el idioma del libro en **Idioma del TTS**.
 
 ## Qué modelo usar
 
-Consulta [qué modelo conviene para tu tarjeta](Which-Model-For-Your-Card-ES.md) y compara los [resultados de las pruebas](Results-ES.md).
+Consulta [qué modelo conviene para tu tarjeta](Which-Model-For-Your-Card-ES.md) y compara los [resultados de las pruebas](Results-ES.md). En resumen:
 
 - **Qwen3.8-27B** en UD-Q3_K_XL es el modelo local más preciso que cabe en una tarjeta de 16 GB.
 - **Qwen3.6-35B-A3B** es la opción rápida: aproximadamente tan rápido como un modelo 8B y unos 11 puntos más
