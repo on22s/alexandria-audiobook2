@@ -14120,6 +14120,17 @@
     , "tests.test_issue_4329_carried_straight_closer.CarriedStraightCloserTests.test_saved_padded_dialogue_resumes_with_and_without_chunk_counts"
     , "tests.test_issue_4329_carried_straight_closer.CarriedStraightCloserTests.test_the_next_opener_can_start_a_turn_that_ends_in_another_chunk"
   ]
+  , "test_issue_4466_lexical_dash_singles": [
+    "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_a_plain_turn_or_credit_beside_single_marks_still_needs_the_reply"
+    , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_a_quoted_word_in_a_dash_speech_stays_in_that_speech"
+    , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_a_second_tagged_single_keeps_its_own_role_in_older_saves"
+    , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_a_tag_does_not_settle_another_quotation_or_an_earlier_dash_clause"
+    , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_auto_still_asks_and_resumes_its_saved_reply"
+    , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_only_the_words_between_the_marks_are_spoken"
+    , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_repeated_words_keep_the_role_at_each_occurrence"
+    , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_step_one_separates_the_quote_and_keeps_the_old_checkpoint"
+    , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_two_single_quoted_turns_use_their_own_offsets"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"

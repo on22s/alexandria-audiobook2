@@ -184,6 +184,11 @@ def _get_quote_role(prefix, quoted_text, suffix, *, title_context=True, allow_am
 
 def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context=True):
     """Classify only strongly signalled quoted reference terms as narration."""
+    if singles := quote_analysis.get("lexical_dash_singles"):
+        from roxy_system_quotes import _analyze_chunk_quotes
+        quote_analysis = _analyze_chunk_quotes(
+            source_text, dict(quote_analysis["chunk_quote_context"], lexical_dash_singles=singles), False,
+            quote_analysis.get("html_lines"), quote_analysis.get("html_roles"))
     regions = []
     # An opener without a closer is read once, to the end of its line. Each opener after it on that line has none either (#3926).
     quoted = [match for match in re.finditer(r'["“「『]([^"”」』\n]+)(["”」』])?', source_text) if match[2]]
@@ -193,7 +198,8 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
     quote_cursor = 0
     for region in quote_analysis.get("regions", []):
         updated = dict(region)
-        if region.get("type") == "SPOKEN":
+        # Its dash tag already fixes this occurrence. A later title can have the same words.
+        if region.get("type") == "SPOKEN" and not updated.pop("dash_single", False):
             target = normalize_text(region.get("text") or "")
             places = waiting.get(target, [])
             while places and places[-1].start() < quote_cursor:
