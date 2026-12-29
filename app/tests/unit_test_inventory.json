@@ -5214,6 +5214,8 @@
     , "tests.test_ci_workflow_hygiene.CiWorkflowHygieneTests.test_external_tts_and_sound_assets_path_filters_match_tracked_files"
     , "tests.test_ci_workflow_hygiene.CiWorkflowHygieneTests.test_locale_sensitive_test_modules_pass_explicit_utf8_encoding"
     , "tests.test_ci_workflow_hygiene.CiWorkflowHygieneTests.test_modified_workflow_bash_run_blocks_pass_bash_syntax_check"
+    , "tests.test_ci_workflow_hygiene.TestEnvironmentImageTests.test_build_warms_one_portable_template_without_a_shared_runtime_cache"
+    , "tests.test_ci_workflow_hygiene.TestEnvironmentImageTests.test_recipe_hash_and_context_include_both_preparation_inputs"
   ]
   , "test_cjk_chunk_limit": [
     "tests.test_cjk_chunk_limit.GetChunkCharLimitTests.test_chinese_text_reduces_limit"
@@ -15313,6 +15315,9 @@
     , "tests.test_local_unit_shards.LocalWorktreeTests.test_worker_hook_installer_cannot_write_its_shared_config_but_fixture_install_still_works"
     , "tests.test_local_unit_shards.LocalWorktreeTests.test_worktree_commands_wait_for_the_common_kernel_lock"
     , "tests.test_local_unit_shards.LocalWorktreeTests.test_wrong_shard_identities_are_failed_in_the_persistent_shard_artifact"
+    , "tests.test_local_unit_shards.NumbaWorkerTests.test_direct_unittest_process_seeds_its_cache_and_respects_an_inherited_one"
+    , "tests.test_local_unit_shards.NumbaWorkerTests.test_without_a_template_workers_keep_their_private_cold_cache"
+    , "tests.test_local_unit_shards.NumbaWorkerTests.test_workers_can_update_private_copies_of_a_read_only_template"
     , "tests.test_local_unit_shards.RegisteredWindowsSkipTests.test_empty_or_missing_prefix_never_authorizes_a_skip"
     , "tests.test_local_unit_shards.RegisteredWindowsSkipTests.test_native_windows_fails_and_names_an_unregistered_skip"
     , "tests.test_local_unit_shards.RegisteredWindowsSkipTests.test_native_windows_failure_error_or_unexpected_success_still_fails"

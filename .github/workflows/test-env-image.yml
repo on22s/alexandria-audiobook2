@@ -25,7 +25,7 @@ jobs:
         shell: bash
     env:
       BASE_IMAGE: docker.io/nikolaik/python-nodejs@sha256:9897f5d851a6ddd22c3976a6941ab28d989b6700f01fec12ab984b13dd65a5e8
-      ENV_RECIPE: "5"
+      ENV_RECIPE: "6"
       IMAGE_REPO: ghcr.io/on22s/aa2-test-env
     steps:
       - name: Check out repository
@@ -42,10 +42,11 @@ jobs:
             [ -n "${extra}" ] && req_files+=("${extra}")
           done < <(git ls-tree --name-only HEAD app/ | grep -E '^app/(constraints[^/]*|requirements-test-gradio)\.txt$' || true)
 
+          cache_files=(tools/prepare_librosa_cache.py app/subprocess_ownership.py)
           env_key=$(
             {
               echo "image=${BASE_IMAGE} recipe=${ENV_RECIPE} torch=2.14.1+cpu"
-              for f in "${req_files[@]}"; do
+              for f in "${req_files[@]}" "${cache_files[@]}"; do
                 echo "== ${f}"
                 git show "HEAD:${f}"
               done
@@ -60,6 +61,9 @@ jobs:
           mkdir -p "${stage}/req"
           for f in "${req_files[@]}"; do
             cp "${f}" "${stage}/req/"
+          done
+          for f in "${cache_files[@]}"; do
+            git show "HEAD:${f}" > "${stage}/${f##*/}"
           done
 
           cat > "${stage}/Dockerfile" <<'EOF'
@@ -103,6 +107,19 @@ jobs:
             && /opt/aa2env/bin/python -c "import torch, torchaudio, peft; from safetensors import safe_open; assert torch.version.cuda is None and torch.version.hip is None; assert torchaudio.__version__.endswith('+cpu')" \
             && printf '%s\n' "${ENV_KEY}" > /opt/aa2env.envkey \
             && chmod 0644 /opt/aa2env.envkey
+
+          # The builder and workers can have different CPUs. Only this build step
+          # writes the template. Bind mounts keep both helpers out of the image.
+          ENV NUMBA_CPU_NAME=generic
+          ENV AA2_NUMBA_CACHE_TEMPLATE=/opt/aa2env/numba-cache
+          RUN --mount=type=bind,source=prepare_librosa_cache.py,target=/tmp/prepare_librosa_cache.py \
+              --mount=type=bind,source=subprocess_ownership.py,target=/tmp/subprocess_ownership.py \
+              mkdir "$AA2_NUMBA_CACHE_TEMPLATE" \
+            && NUMBA_CACHE_DIR="$AA2_NUMBA_CACHE_TEMPLATE" /opt/aa2env/bin/python /tmp/prepare_librosa_cache.py \
+               | tee /dev/stderr | grep -Fx 'librosa is ready.' \
+            && test -n "$(find "$AA2_NUMBA_CACHE_TEMPLATE" -name '*.nbi' -type f -print -quit)" \
+            && test -n "$(find "$AA2_NUMBA_CACHE_TEMPLATE" -name '*.nbc' -type f -print -quit)" \
+            && chmod -R a-w "$AA2_NUMBA_CACHE_TEMPLATE"
 
           LABEL org.opencontainers.image.source="https://github.com/on22s/alexandria-audiobook2" \
                 org.opencontainers.image.description="Prebaked CPU Python 3.10 + Node 22 + FFmpeg + Chromium test environment for Alexandria Audiobook2"

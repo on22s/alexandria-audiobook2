@@ -763,6 +763,19 @@ def publish_worker_report(job):
     return report
 
 
+def prepare_numba_cache(temporary):
+    """Give each worker a writable copy of the test image's read-only cache."""
+    cache = Path(temporary) / 'numba'
+    template = os.environ.get('AA2_NUMBA_CACHE_TEMPLATE')
+    if template and Path(template).is_dir():
+        # copyfile gives files fresh permissions. copytree still copies directory
+        # modes, so restore owner access for Numba's temporary files and renames.
+        shutil.copytree(template, cache, copy_function=shutil.copyfile)
+        for directory, _, _ in os.walk(cache):
+            os.chmod(directory, 0o700)
+    return str(cache)
+
+
 def prepare_worker_environment(app, directory, protected_common, temporary):
     """Keep child processes and tests that write outside the checkout isolated too."""
     data = directory / 'data'
@@ -774,7 +787,7 @@ def prepare_worker_environment(app, directory, protected_common, temporary):
             'AA2_LOCAL_UNIT_COMMON_DIR': protected_common, **CPU_DEVICE_MASK,
             'TMPDIR': str(temporary), 'TEMP': str(temporary), 'TMP': str(temporary),
             # Concurrent cold librosa imports can race on numba's on-disk index.
-            'NUMBA_CACHE_DIR': str(Path(temporary) / 'numba'),
+            'NUMBA_CACHE_DIR': prepare_numba_cache(temporary),
             'ALEXANDRIA_DATA_DIR': str(data), 'GPU_LOCK': str(gpu_lock_dir / 'gpu.lock'),
             'AA2_TEST_GPU_LOCK_SET': '1'}
 
