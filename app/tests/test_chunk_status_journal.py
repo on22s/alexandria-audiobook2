@@ -46,6 +46,39 @@ class ChunkStatusJournalTests(unittest.TestCase):
         manager.apply_update('two', {'audio_path': None})
         self.assertFalse(manager.is_audio_path_referenced('voicelines/one.wav'))
 
+    def test_a_null_counter_is_dropped_only_when_the_receipt_was_made_without_one(self):
+        """#3924: a null of any other origin stays, so an unrelated save keeps that line's evidence."""
+        from project import get_chunk_generation_inputs
+        from synthesis_recovery_identity import get_recovery_digest
+        line = {'uid': 'one', 'text': 'first', 'speaker': 'NARRATOR', 'instruct': '', 'status': 'done'}
+
+        def make_proof(**counter):
+            digest = get_recovery_digest(get_chunk_generation_inputs({**line, **counter}))
+            return {'dependencies': {'inputs_sha256': digest}}
+
+        without = {**line, 'take': None, 'take_publication': make_proof()}
+        before = copy.deepcopy(without)
+        saved = journal.ChunkStatusJournal.get_row_for_save(without)
+        self.assertEqual(saved, {**line, 'take_publication': make_proof()})
+        self.assertEqual(without, before)
+        with_prior = {**without, '_prior_done': {'audio_revision': 'a' * 32}}
+        self.assertEqual(journal.ChunkStatusJournal.get_row_for_save(with_prior), saved)
+        already_absent = {**line, 'take_publication': make_proof()}
+        self.assertIs(journal.ChunkStatusJournal.get_row_for_save(already_absent), already_absent)
+        for proof in (None, make_proof(take=None), make_proof(take=0), {},
+                      {'dependencies': None}, {'dependencies': 'damaged'}, 'damaged'):
+            row = {**line, 'take': None, 'take_publication': proof}
+            with self.subTest(proof=proof):
+                self.assertEqual(journal.ChunkStatusJournal.get_row_for_save(row), row)
+        for take in (0, 1, False):
+            row = {**line, 'take': take, 'take_publication': make_proof()}
+            with self.subTest(take=take):
+                self.assertIs(journal.ChunkStatusJournal.get_row_for_save(row), row)
+        manager = self.manager()
+        self.assertIsNone(manager.apply_update('one', {'take': None})['take'])
+        manager.save_compacted(self.manager().get_rows())
+        self.assertIn('take', json.loads(self.path.read_text())[0])
+
     def test_cached_audio_reference_updates_do_not_scan_the_book_or_accumulate_old_keys(self):
         rows = [dict(uid=str(i), audio_path=f'voicelines/{i}.wav') for i in range(2000)]
         self.path.write_text(json.dumps(rows))

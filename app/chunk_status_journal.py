@@ -199,10 +199,24 @@ class ChunkStatusJournal:
 
     @staticmethod
     def get_row_for_save(row):
-        """Expire recovery evidence when the render ends, including on a full edit."""
+        """Expire recovery evidence when the render ends, including on a full edit.
+
+        An update can set a field but not remove one. Restoring a take from
+        before its line had a counter therefore sets ``take`` to None, and the
+        key is dropped here if the row's own receipt was made without it.
+        """
         if "_prior_done" in row and row.get("status") != "generating":
             row = row.copy()
             del row["_prior_done"]
+        if row.get("take", 0) is None:
+            proof = row.get("take_publication")
+            dependencies = proof.get("dependencies") if isinstance(proof, dict) else None
+            if isinstance(dependencies, dict):
+                from project import get_chunk_generation_inputs
+                from synthesis_recovery_identity import get_recovery_digest
+                first = {key: value for key, value in row.items() if key != "take"}
+                if get_recovery_digest(get_chunk_generation_inputs(first)) == dependencies.get("inputs_sha256"):
+                    return first
         return row
 
     class RecoveryChanged(Exception):
