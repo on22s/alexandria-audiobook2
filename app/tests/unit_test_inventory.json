@@ -8214,6 +8214,8 @@
     "tests.test_drift_voice_states.DriftVoiceStateTests.test_alias_and_dynamic_narrator_use_same_effective_inputs_as_generation"
     , "tests.test_drift_voice_states.DriftVoiceStateTests.test_clone_and_lora_timeline_states_choose_their_own_configured_reference"
     , "tests.test_drift_voice_states.DriftVoiceStateTests.test_custom_design_and_ensemble_fallbacks_only_use_compatible_states"
+    , "tests.test_drift_voice_states.DriftVoiceStateTests.test_ensemble_member_alias_change_splits_drift_groups_and_references"
+    , "tests.test_drift_voice_states.DriftVoiceStateTests.test_ensemble_member_cards_honors_custom_resolve_alias"
     , "tests.test_drift_voice_states.DriftVoiceStateTests.test_fallback_cannot_borrow_an_identical_uid_from_another_voice"
     , "tests.test_drift_voice_states.DriftVoiceStateTests.test_first_readable_reference_belongs_to_the_same_timeline_state"
     , "tests.test_drift_voice_states.DriftVoiceStateTests.test_late_compatible_reference_change_still_refuses_publication"
@@ -11081,6 +11083,8 @@
     , "tests.test_failed_persona_previews.RetryTests.test_a_text_that_the_user_goes_back_to_after_the_voice_was_made_stays"
     , "tests.test_failed_persona_previews.RetryTests.test_a_voice_that_the_user_chose_after_the_failure_stays"
     , "tests.test_failed_persona_previews.RetryTests.test_approving_only_the_voice_keeps_it_on_retry"
+    , "tests.test_failed_persona_previews.RetryTests.test_pre_approved_bare_preset_keeps_user_changes_and_rejects_spoofed_record_flag"
+    , "tests.test_failed_persona_previews.RetryTests.test_pre_approved_bare_preset_stays_pending_and_retries_after_failed_preview"
     , "tests.test_failed_persona_previews.RetryTests.test_the_lines_are_compared_with_the_card_that_had_the_failed_text"
   ]
   , "test_failover_client_cleanup": [
@@ -18788,6 +18792,9 @@
     , "tests.test_persona_name_lookup.PersonKeyCollisionAndBatchGroupingTests.test_resumed_recovered_speaker_is_chosen_as_group_representative"
     , "tests.test_persona_name_lookup.PersonKeyCollisionAndBatchGroupingTests.test_space_split_configured_people_keep_separate_voices"
     , "tests.test_persona_name_lookup.PersonKeyCollisionAndBatchGroupingTests.test_suggest_voices_shares_adapter_for_one_person_and_splits_two_people"
+    , "tests.test_persona_name_lookup.PersonaRecoverySpellingTests.test_advanced_run_with_kept_voices_uses_shared_filter_and_tolerates_bad_timeline"
+    , "tests.test_persona_name_lookup.PersonaRecoverySpellingTests.test_recover_absent_spelling_still_refuses_malformed_versions_on_source"
+    , "tests.test_persona_name_lookup.PersonaRecoverySpellingTests.test_recover_absent_spelling_strips_idle_states_and_keeps_manual_and_playback_versions"
     , "tests.test_persona_name_lookup.PersonaRecoverySpellingTests.test_recover_base_without_resume_keeps_lora_voice"
     , "tests.test_persona_name_lookup.PersonaRecoverySpellingTests.test_recover_split_person_never_overwrites_saved_cards"
     , "tests.test_persona_name_lookup.PersonaRecoverySpellingTests.test_recover_state_follows_alias_on_alternate_spelling"
@@ -18816,6 +18823,7 @@
     , "tests.test_persona_parts.FailureTests.test_a_file_that_is_nested_too_deeply_is_never_replaced"
     , "tests.test_persona_parts.FailureTests.test_a_result_that_disappears_during_a_run_fails_only_its_character"
     , "tests.test_persona_parts.FailureTests.test_an_error_of_one_character_is_reported_and_does_not_end_the_part"
+    , "tests.test_persona_parts.FailureTests.test_deeply_nested_persona_steps_refuses_cleanly_without_recursion_error"
     , "tests.test_persona_parts.FailureTests.test_part_1_goes_on_when_only_some_batches_have_no_answer"
     , "tests.test_persona_parts.FailureTests.test_part_1_reports_a_disk_error_without_a_path"
     , "tests.test_persona_parts.FailureTests.test_part_1_without_an_llm_answer_fails_and_keeps_what_was_saved"
@@ -20358,6 +20366,7 @@
   ]
   , "test_project_scope_voices": [
     "tests.test_project_scope_voices.ScopeVoiceTests.test_aliases_ensembles_and_dynamic_narrator_preserve_native_dispatch"
+    , "tests.test_project_scope_voices.ScopeVoiceTests.test_ensemble_member_cards_are_preserved_and_mismatch_is_refused"
     , "tests.test_project_scope_voices.ScopeVoiceTests.test_equal_boundary_points_use_native_last_point_and_keep_future_changes"
     , "tests.test_project_scope_voices.ScopeVoiceTests.test_malformed_timelines_and_alias_cycles_are_refused_without_changes"
     , "tests.test_project_scope_voices.ScopeVoiceTests.test_repeated_effective_voice_metadata_refuses_expanded_preview_limit"
@@ -21139,6 +21148,12 @@
     "tests.test_property_voices_page_unedited_save.UneditedVoicesSavePropertyTests.test_loading_and_saving_without_edits_returns_exact_same_file"
     , "tests.test_property_voices_page_unedited_save.UneditedVoicesSavePropertyTests.test_the_file_holds_what_the_card_shows_after_any_saved_edits"
     , "tests.test_property_voices_page_unedited_save.UneditedVoicesSavePropertyTests.test_uses_shared_hypothesis_profile"
+  ]
+  , "test_property_w12f_voices_personas": [
+    "tests.test_property_w12f_voices_personas.W12FVoicesPersonasPropertyTests.test_ensemble_member_multiplicity_matches_manager_in_drift_and_scope"
+    , "tests.test_property_w12f_voices_personas.W12FVoicesPersonasPropertyTests.test_recover_persona_and_shared_helper_strip_only_idle_persona_states"
+    , "tests.test_property_w12f_voices_personas.W12FVoicesPersonasPropertyTests.test_suggest_apply_never_leaks_legacy_default_style_into_served_lora_instruct"
+    , "tests.test_property_w12f_voices_personas.W12FVoicesPersonasPropertyTests.test_the_shared_profile_is_in_force"
   ]
   , "test_prune_chain": [
     "tests.test_prune_chain.PruneChainTests.test_cached_report_without_metadata_fails_package_and_blocks_training"
@@ -33209,6 +33224,9 @@
     , "tests.test_voices_apply_and_personas.GeneratePersonasGpuClaimOrderTests.test_real_409_when_local_tts_engine_is_busy_leaves_cancel_and_engine_untouched"
     , "tests.test_voices_apply_and_personas.GeneratePersonasGpuClaimOrderTests.test_real_race_between_unlocked_check_and_claim_does_not_mutate_active_persona_cancel_or_engine"
     , "tests.test_voices_apply_and_personas.GeneratePersonasGpuClaimOrderTests.test_ref_text_clears_manual_flag_before_gc_and_restores_on_failure"
+    , "tests.test_voices_apply_and_personas.VoiceSuggestionLegacyDefaultStyleTests.test_apply_and_bulk_apply_clear_legacy_default_style_for_lora_and_builtin_lora"
+    , "tests.test_voices_apply_and_personas.VoiceSuggestionLegacyDefaultStyleTests.test_apply_clears_legacy_default_style_from_alternate_spelling_and_keeps_absent_absent"
+    , "tests.test_voices_apply_and_personas.VoiceSuggestionLegacyDefaultStyleTests.test_reapplying_same_lora_with_empty_default_style_keeps_finished_audio"
     , "tests.test_voices_apply_and_personas.VoiceSuggestionValidationTests.test_bulk_apply_rejects_second_malformed_entry_with_422_before_any_write"
     , "tests.test_voices_apply_and_personas.VoiceSuggestionValidationTests.test_non_bool_flag_fields_return_422_on_single_and_bulk_apply"
     , "tests.test_voices_apply_and_personas.VoiceSuggestionValidationTests.test_non_dict_suggestion_containers_return_422"
