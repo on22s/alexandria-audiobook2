@@ -71,8 +71,9 @@ _CURRENCY_SIGNS = ('$', '£', '€', '¥')
 _CURRENCY_CHARS = ''.join(_CURRENCY_SIGNS)
 _NEGATIVE_AMOUNT_SIGNS = '-−－﹣'
 _AMOUNT_SIGNS = _NEGATIVE_AMOUNT_SIGNS + '+＋﹢'
+# The comma in "-50,-20" separates two signed amounts. In "he left,-5 men" the mark is a dash.
 _SIGNED_PREFIX = re.compile(
-    rf"""(?:^|[\s([{{"'“‘])(?:[{_CURRENCY_CHARS}]{_AMOUNT_SPACE}*)?([{_AMOUNT_SIGNS}])"""
+    rf"""(?:^|[\s([{{"'“‘]|(?<=[\d%°{_CURRENCY_CHARS}]),)(?:[{_CURRENCY_CHARS}]{_AMOUNT_SPACE}*)?([{_AMOUNT_SIGNS}])"""
     rf'(?:{_AMOUNT_SPACE}*[{_CURRENCY_CHARS}])?{_AMOUNT_SPACE}*$')
 _INEXACT_AMOUNT_SIGNS = '±∓~≈≃≅≤≥<>'
 _DOTTED_DOLLAR_CODE = rf'(?:[a-zA-Z]\.{_AMOUNT_SPACE}*){{1,2}}[a-zA-Z]\.?'
@@ -1473,6 +1474,20 @@ def _get_chinese_mismatches(authored, heard, left, right, start, end):
         expected_tokens=[row[0] for row in authored.rows[left:right]], observed_tokens=[observed.strip()])]
 
 
+def _get_shared_code_tokens(authored, heard, wanted, observed, start, end):
+    """Find a known dollar code that both sides keep beside a number, as in "U.S.$50" and "U S 51"."""
+    amount = wanted[0].first
+    prefix, currency = authored.prefixes.get(amount, (amount, None))
+    for first, stop, name in ((prefix, amount, currency), authored.suffixes.get(amount, (amount, amount, None))):
+        code = ''.join(row[0] for row in authored.rows[first:stop]) if name else ''
+        for size in range(1, len(code) + 1):
+            for at in (observed[0].first - size, observed[-1].stop):
+                if (start <= at and at + size <= end
+                        and ''.join(row[0] for row in heard.rows[at:at + size]) == code):
+                    return range(first, stop), range(at, at + size)
+    return (), ()
+
+
 def _get_number_mismatches(authored, heard, left, right, start, end):
     """Return the changed numbers of an aligned region. [] means the same numbers, None means unproven."""
     if any(authored.notes[left:right]) or any(heard.notes[start:end]):
@@ -1503,6 +1518,10 @@ def _get_number_mismatches(authored, heard, left, right, start, end):
                                    observed_tokens=[observed_value]))
     covered = {i for group in written for n in group for i in range(n.first, n.stop)}
     heard_covered = {j for group in spoken for n in group for j in range(n.first, n.stop)}
+    for wanted, observed in zip(written, spoken, strict=True):
+        code, heard_code = _get_shared_code_tokens(authored, heard, wanted, observed, start, end)
+        covered.update(code)
+        heard_covered.update(heard_code)
     others = ({authored.rows[i][0] for i in range(left, right) if i not in covered}
               | {heard.rows[j][0] for j in range(start, end) if j not in heard_covered})
     # "$42" can come back as "fifty-two dollars". The unit does not hide the changed number.

@@ -8605,6 +8605,10 @@
     "tests.test_editor_validation_findings.EditorValidationFindingTests.test_empty_persisted_row_gets_uid_and_missing_identity_target_is_409"
     , "tests.test_editor_validation_findings.EditorValidationFindingTests.test_negative_pause_request_cannot_persist_negative_duration"
   ]
+  , "test_editor_windows_cleanup": [
+    "tests.test_editor_windows_cleanup.EditorWindowsCleanupTests.test_a_worker_that_did_not_stop_keeps_its_owner_and_claim"
+    , "tests.test_editor_windows_cleanup.EditorWindowsCleanupTests.test_an_ordinary_file_error_is_still_reported_without_its_folder"
+  ]
   , "test_editor_worker_io": [
     "tests.test_editor_worker_io.EditorWorkerIoTests.test_idle_reset_fences_real_audio_claim_until_chunk_write_finishes"
     , "tests.test_editor_worker_io.EditorWorkerIoTests.test_native_io_and_chunk_edits_leave_same_event_loop_ping_responsive"
@@ -27537,6 +27541,9 @@
     , "tests.test_speaker_sieve.SpeakerSieveTests.test_traits_and_judge_still_require_model_evidence"
     , "tests.test_speaker_sieve.SpeakerSieveTests.test_two_known_speakers_never_supply_untagged_turns"
   ]
+  , "test_speaker_sieve_comma": [
+    "tests.test_speaker_sieve_comma.SpeakerSieveCommaTests.test_a_comma_after_the_tag_needs_no_model_request"
+  ]
   , "test_speaker_similarity": [
     "tests.test_speaker_similarity.TestSpeakerSimilarity.test_embedding_decodes_and_resamples_without_torchaudio"
     , "tests.test_speaker_similarity.TestSpeakerSimilarity.test_empty_audio_fails_loudly"
@@ -27736,6 +27743,10 @@
   ]
   , "test_speech_verification": [
     "tests.test_speech_verification.FinishedSpeechVerificationTests.test_4433_confirm_only_the_same_missing_sign_or_changed_separator"
+    , "tests.test_speech_verification.FinishedSpeechVerificationTests.test_4455_a_file_error_gives_the_same_reason_for_every_folder"
+    , "tests.test_speech_verification.FinishedSpeechVerificationTests.test_4455_a_saved_receipt_names_no_folder"
+    , "tests.test_speech_verification.FinishedSpeechVerificationTests.test_4455_a_worker_that_did_not_stop_is_never_an_unavailable_result"
+    , "tests.test_speech_verification.FinishedSpeechVerificationTests.test_4455_the_fixed_reasons_stay_word_for_word"
     , "tests.test_speech_verification.FinishedSpeechVerificationTests.test_a_changed_number_needs_the_same_value_from_both_recognizers"
     , "tests.test_speech_verification.FinishedSpeechVerificationTests.test_busy_and_unsupported_language_are_explicit_without_provider_work"
     , "tests.test_speech_verification.FinishedSpeechVerificationTests.test_cancel_is_not_downgraded_to_unavailable"
@@ -27935,6 +27946,8 @@
     , "tests.test_speech_verification_compare.SpeechVerificationNumberAndSignTests.test_4433_score3_regressions_periodless_codes_initialisms_breaks_and_millions_swaps"
     , "tests.test_speech_verification_compare.SpeechVerificationNumberAndSignTests.test_4433_score4_kept_codes_signed_lists_and_spoken_signs_keep_the_currency"
     , "tests.test_speech_verification_compare.SpeechVerificationNumberAndSignTests.test_4433_spoken_quantities_need_the_same_sign_value_and_unit"
+    , "tests.test_speech_verification_compare.SpeechVerificationNumberAndSignTests.test_4578_a_wrong_amount_beside_a_dotted_dollar_code_is_proven"
+    , "tests.test_speech_verification_compare.SpeechVerificationNumberAndSignTests.test_4578_an_unspaced_signed_list_keeps_every_sign"
     , "tests.test_speech_verification_compare.SpeechVerificationNumberPropertyTests.test_4367_the_side_of_the_sign_never_changes_the_result"
     , "tests.test_speech_verification_compare.SpeechVerificationNumberPropertyTests.test_4393_a_changed_part_of_a_dotted_number_is_a_change"
     , "tests.test_speech_verification_compare.SpeechVerificationNumberPropertyTests.test_4393_a_chinese_estimate_never_matches_a_number"
@@ -27945,6 +27958,8 @@
     , "tests.test_speech_verification_compare.SpeechVerificationNumberPropertyTests.test_4433_a_spoken_unit_does_not_replace_the_sign"
     , "tests.test_speech_verification_compare.SpeechVerificationNumberPropertyTests.test_4433_matching_digits_do_not_hide_changed_notation"
     , "tests.test_speech_verification_compare.SpeechVerificationNumberPropertyTests.test_4433_retained_codes_cover_the_dollar_sign_only"
+    , "tests.test_speech_verification_compare.SpeechVerificationNumberPropertyTests.test_4578_a_dotted_code_never_hides_a_changed_amount"
+    , "tests.test_speech_verification_compare.SpeechVerificationNumberPropertyTests.test_4578_the_space_in_a_signed_list_changes_no_verdict"
     , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4297_sound_note_digits_do_not_add_numeric_ambiguity"
     , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4323_currency_rate_shorthand_swaps_and_signed_approximate_rates"
     , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4331_mixed_j500_repeat_is_corroborated"

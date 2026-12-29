@@ -2849,6 +2849,51 @@ class SpeechVerificationNumberAndSignTests(unittest.TestCase):
                                          'review' if result['differences'] else 'clean')
                         self.assertEqual(regions, get_corroborated_regions(result, result))
 
+    def test_4578_a_wrong_amount_beside_a_dotted_dollar_code_is_proven(self):
+        for source, heard, expected, observed in (
+                ('U.S.$50', 'U S 51', ['50'], ['51']), ('$50 U.S.', '51 U.S.', ['50'], ['51']),
+                ('U. S. $50', 'U.S. 51', ['50'], ['51']), ('U.S.$50', 'US 51', ['50'], ['51']),
+                ('U.S.$50', '51 U.S. dollars', ['50'], ['51']), ('$50 C.A.D.', 'C A D fifty-one', ['50'], ['51']),
+                ('H.K.$5 million', 'H K 6 million', ['5', 'million'], ['6000000']),
+                ('U.S.$50 and $20 U.S.', 'U S 51 and 30 U.S.', ['50'], ['51'])):
+            for line in self.LINES:
+                with self.subTest(source=source, heard=heard, line=line):
+                    result = get_speech_comparison(line.format(source), line.format(heard), language='en')
+                    regions = get_corroborated_regions(result, result)
+                    self.assertIn((expected, observed),
+                                  [(region['expected_tokens'], region['observed_tokens']) for region in regions])
+        # Other letters or extra words beside the amount still leave the difference unproven.
+        for source, heard in (('U.S.$50', 'A U 51'), ('U.S.$50', 'S U 51'), ('U.S.$50', 'X U S 51'),
+                              ('U.S.$50', 'U S B 51'), ('$50 U.S.', '51 U.S.B.'), ('U.S.$50', 'S 51'),
+                              ('R.X.$50', 'R X 51'), ('U S U.S.$50', 'U S 51'), ('U.S.$5 million', '6 million U S B')):
+            for line in self.LINES:
+                with self.subTest(unproven=source, heard=heard, line=line):
+                    result = get_speech_comparison(line.format(source), line.format(heard), language='en')
+                    self.assertEqual('review', result['status'])
+                    self.assertNotIn('replace', [region['kind'] for region in get_corroborated_regions(result, result)])
+
+    def test_4578_an_unspaced_signed_list_keeps_every_sign(self):
+        for source, heard, lost in (
+                ('-50,-20 dollars', 'minus 50, 20 dollars', '-20'), ('-50,-20 dollars', '-50, 20 dollars', '-20'),
+                ('-50,-20,-10 dollars', 'minus 50, minus 20, 10 dollars', '-10'), ('+5,+3', 'plus 5, 3', '+3'),
+                ('-$50,-$20', 'minus 50 dollars, 20 dollars', '-20'), ('-5%,-3%', '-5%, 3%', '-3'), ('-5°,-3°', '-5°, 3°', '-3'),
+                ('−50€,−20€', '−50€, 20€', '-€20'), ('(3,-5)', '3, 5', '-5')):
+            with self.subTest(source=source, heard=heard):
+                result = get_speech_comparison(self.LINES[0].format(source), self.LINES[0].format(heard), language='en')
+                region, = get_corroborated_regions(result, result)
+                self.assertEqual([lost], region['expected_tokens'])
+        for source, heard in (('-50,-20 dollars', 'minus 50, minus 20 dollars'), ('-50,-20 dollars', '-50, -20 dollars'),
+                              ('-50, -20 dollars', '-50,-20 dollars'), ('-50,-20', 'negative fifty and negative twenty'),
+                              ('-$50,-$20', 'minus 50 dollars, minus 20 dollars'), ('(3,-5)', '3, minus 5')):
+            with self.subTest(faithful=source, heard=heard):
+                result = get_speech_comparison(self.LINES[0].format(source), self.LINES[0].format(heard), language='en')
+                self.assertEqual([], get_material_regions(result))
+        # A dash after a word is not a sign, and grouped digits are one number.
+        for source, heard in (('He left,-5 men followed him down the long road.', 'He left, 5 men followed him down the long road.'),
+                              ('There were 1,500 men in the wide valley.', 'There were 1500 men in the wide valley.')):
+            with self.subTest(unsigned=source):
+                self.assertEqual([], get_speech_comparison(source, heard, language='en')['differences'])
+
     def test_4433_equal_digits_keep_their_signs_and_separators(self):
         for source, heard in (('$50', '50'), ('-$50', '$50'), ('-5', '5'), ('1/2', '1-2'), ('3.5', '3,5'),
                               ('€50', '50'), ('50£', '50'), ('¥50', '50'), ('−5', '5'), ('$-50', '$50'),
@@ -4025,6 +4070,38 @@ class SpeechVerificationNumberPropertyTests(unittest.TestCase):
             region, = regions
             self.assertEqual([f'{sign}{value:,}'], region['expected_tokens'])
             self.assertEqual([f'{value:,}'], region['observed_tokens'])
+
+    @given(value=st.integers(1, 999999), heard=st.integers(1, 999999),
+           code=st.sampled_from(('U.S.', 'U. S.', 'H.K.', 'C.A.D.')), suffix=st.booleans(), dots=st.booleans())
+    @example(value=50, heard=51, code='U.S.', suffix=False, dots=False)
+    @example(value=50, heard=51, code='U.S.', suffix=True, dots=True)
+    @example(value=50, heard=50, code='U.S.', suffix=False, dots=False)
+    def test_4578_a_dotted_code_never_hides_a_changed_amount(self, value, heard, code, suffix, dots):
+        spoken_code = code if dots else ' '.join(code.replace('.', ' ').split())
+        source = f'${value} {code}' if suffix else f'{code}${value}'
+        spoken = f'{heard} {spoken_code}' if suffix else f'{spoken_code} {heard}'
+        result = get_speech_comparison(self.LINE.format(source), self.LINE.format(spoken), language='en')
+        self.assertEqual([([str(value)], [str(heard)])] if value != heard else [],
+                         [(region['expected_tokens'], region['observed_tokens'])
+                          for region in get_corroborated_regions(result, result)])
+
+    @given(values=st.lists(st.tuples(st.sampled_from('+-−'), st.integers(1, 9999)), min_size=2, max_size=4),
+           kept=st.lists(st.booleans(), min_size=4, max_size=4), unit=st.sampled_from(('', ' dollars', '%', '€')),
+           spoken=st.booleans())
+    @example(values=[('-', 50), ('-', 20)], kept=[True, False, True, True], unit=' dollars', spoken=True)
+    @example(values=[('-', 50), ('-', 20)], kept=[True] * 4, unit=' dollars', spoken=True)
+    def test_4578_the_space_in_a_signed_list_changes_no_verdict(self, values, kept, unit, spoken):
+        words = {'+': 'plus ', '-': 'minus ', '−': 'minus '}
+        item = '' if unit == ' dollars' else unit
+        heard = ', '.join((words[sign] if spoken else sign) * keep + str(value) + item
+                          for (sign, value), keep in zip(values, kept, strict=False)) + unit * (not item)
+        verdicts = []
+        for separator in (',', ', '):
+            source = separator.join(sign + str(value) + item for sign, value in values) + unit * (not item)
+            result = get_speech_comparison(self.LINE.format(source), self.LINE.format(heard), language='en')
+            verdicts.append((result['differences'], get_material_regions(result)))
+        self.assertEqual(verdicts[1], verdicts[0])
+        self.assertEqual(not all(kept[:len(values)]), bool(verdicts[0][1]))
 
     @given(value=st.integers(2, 999999), symbol=st.sampled_from('$£€¥'), sign=st.sampled_from('+-'))
     @example(value=50, symbol='$', sign='-')
