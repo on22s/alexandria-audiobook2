@@ -135,6 +135,18 @@
                     }
                 } else {
                     card.dataset.voiceEdited = '1';
+                    // An older book has a preset's style in default_style, and the renderer uses that while
+                    // character_style is empty. The server keeps a field that the page doesn't send, so an
+                    // emptied style empties the old one too (#3948). A state also gets its character's.
+                    if (type === 'custom') {
+                        const old = metadata.default_style;
+                        if (!config[name].character_style.trim()) {
+                            if (old || window._voicesByName?.[card.dataset.voice]?.config?.default_style) { config[name].default_style = ''; }
+                        } else if (typeof old === 'string' && !card.dataset.version) {
+                            // Typed again after a save that emptied it: the same voice as before, for its takes.
+                            config[name].default_style = old;
+                        }
+                    }
                 }
                 const detailsUnedited = (refused || !card.dataset.detailsEdited)
                     && isCardNonVoiceUnchanged(card, metadata, alias, presentation, readyBox);
