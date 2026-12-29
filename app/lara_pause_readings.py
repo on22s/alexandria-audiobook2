@@ -20,13 +20,17 @@ from roxy_quote_vocabulary import (
     _AUTO_AUXILIARY,
     _AUTO_CONTEXT,
     _AUTO_DETERMINER,
+    _AUTO_FINITE_VERB,
     _AUTO_MODIFIER,
     _AUTO_PLACEMENT_PREP,
     _AUTO_SENTENCE_BREAK,
     _AUTO_SPEECH_VERB,
+    _AUTO_WRITTEN_MEDIA_WORDS,
     _AUTO_WRITTEN_VERB_WORDS,
     _BEFORE_OPENER,
     _CHUNK_EDGE,
+    _DISPLAYED_DETERMINERS,
+    _INANIMATE_WRITTEN_SOURCE_NOUNS,
     _LEADING_PAUSE_HALF,
     _LEXICAL_LABEL_CONTEXT,
     _LISTENER_NEGATION_RE,
@@ -34,10 +38,12 @@ from roxy_quote_vocabulary import (
     _PAIR_OPENERS,
     _PAUSE_HALF,
     _PAUSE_OPENER,
+    _PERSONAL_PRONOUN_SUBJECT,
     _QUOTED_CLAUSE_END,
     _SELF_PAIRED,
     _SINGLE_QUOTE_MAX_SPAN,
     _SINGLE_QUOTE_OPEN_CLOSE,
+    _SOURCE_PREP_STOPS,
 )
 from roxy_quote_marks import (
     _get_open_pairs_after_mark,
@@ -51,6 +57,7 @@ from roxy_auto_quote_roles import (
     _AUTO_AUDIBLE_PREDICATE,
     _AUTO_CLAUSE_INTRODUCER,
     _AUTO_NEGATION,
+    _AUTO_READING_HEAD,
     _AUTO_VOCAL_NOUNS,
     _get_legacy_auto_quote_choice,
     _mask_auto_abbreviation_dots,
@@ -322,7 +329,7 @@ def _get_pause_across_cut(left, right):
     return "", ""
 
 
-def _get_literal_pause_regions(regions, leading, trailing):
+def _get_literal_pause_regions(regions, leading, trailing, role="SPOKEN"):
     """Separate just the two pause halves, preserving the literal reading."""
     result = list(regions)
     for first, half in ((True, leading), (False, trailing)):
@@ -340,7 +347,7 @@ def _get_literal_pause_regions(regions, leading, trailing):
         if rest == body or row.get("source_label"):
             return None
         result.pop(index)
-        edge = {"type": "SPOKEN", "text": mark}
+        edge = {"type": role, "text": mark}
         remaining = [{**row, "text": rest.strip()}] if rest.strip() else []
         result = [edge, *remaining, *result] if first else [*result, *remaining, edge]
     return result
@@ -364,7 +371,8 @@ def _is_unsettled_pause_neighbor(text, start, end):
 def _get_writing_verb_pattern():
     """-> `write` and the regular verbs of `_AUTO_WRITTEN_VERB_WORDS` in every form (`copied`, `copy`, `copies`, `copying`).
 
-    `noted` can mean "noticed", so it says nothing about the words behind it. `past` is no form of `pasted`.
+    `noted` can mean "noticed", so it says nothing about the words behind it. `past` and `taps` are no forms of `pasted`
+    and `taped`.
     """
     forms = [r"(?:re)?w(?:rites?|rote|riting|ritten)"]
     for verb in _AUTO_WRITTEN_VERB_WORDS.split("|"):
@@ -375,29 +383,64 @@ def _get_writing_verb_pattern():
             forms.append(rf"{stem}(?:ed|ing|e?s?)")
             if stem[-1] == stem[-2]:
                 forms.append(rf"{stem[:-1]}s?")
-    return rf"(?!(?:{'|'.join(sorted(_AUTO_CLAUSE_INTRODUCER))})(?![\w’'-]))(?:{'|'.join(forms)})(?![\w’'-])"
+    return rf"(?!(?:{'|'.join(sorted(_AUTO_CLAUSE_INTRODUCER))}|taps?)(?![\w’'-]))(?:{'|'.join(forms)})(?![\w’'-])"
+
+
+def _get_uttering_verb_pattern():
+    """-> the verbs of `_AUTO_SPEECH_VERB` in every form (`cried`, `cry`, `cries`, `crying`), but only `said` of `say`."""
+    forms = ["said"]
+    for verb in dict.fromkeys(re.findall(r"[a-z]+ed", _AUTO_SPEECH_VERB)):
+        forms.append(rf"{verb[:-3]}(?:y|ies|ied|ying)" if verb.endswith("ied") else rf"{verb[:-2]}(?:ed|ing|s)?")
+    return rf"(?:{'|'.join(forms)})(?![\w’'-])"
 
 
 _WRITING_VERB = _get_writing_verb_pattern()
 _HEARING_VERB = r"(?:(?:over)?hear(?:s|d|ing)?|listen(?:s|ed|ing)?\s+(?:to|for))(?![\w’'-])"
-_UTTERING_VERB = rf"(?:{_AUTO_SPEECH_VERB}|{'|'.join(sorted(_AUTO_VOCAL_NOUNS))})(?![\w’'-])"
-_MEDIUM_VERB = rf"(?<![\w’'-])(?:(?P<spoken>{_HEARING_VERB}|{_UTTERING_VERB})|{_WRITING_VERB})"
-_OBJECT_WORD = (rf"(?!(?:{'|'.join(sorted(_AUTO_CLAUSE_INTRODUCER))}|{_AUTO_DETERMINER}|{_AUTO_AUXILIARY})(?![\w’'-]))"
-                r"\w+(?:[’'-]\w+)*")
+_UTTERING_VERB = _get_uttering_verb_pattern()
+_MEDIUM_VERB = rf"(?<![\w’'-])(?P<verb>(?P<spoken>{_HEARING_VERB}|(?P<uttered>{_UTTERING_VERB}))|{_WRITING_VERB})"
+# `she's` and `that's` hold a verb, so they are no possessive.
+_OBJECT_DETERMINER = (rf"(?:(?!(?:{_PERSONAL_PRONOUN_SUBJECT}|it|that|there|here|what)[’']s){_AUTO_DETERMINER}|these|those|its)")
+_OBJECT_WORD = (rf"(?!(?:{'|'.join(sorted(_AUTO_CLAUSE_INTRODUCER))}|about|{_PERSONAL_PRONOUN_SUBJECT}|{_OBJECT_DETERMINER}"
+                rf"|{_AUTO_AUXILIARY})(?![\w’'-]))\w+(?:[’'-]\w+)*")
 # The verb nearest to a quotation (`.*` is greedy), and its own object right before it: `copied down the notice on the wall`.
 _GOVERNING_VERB = lazy_compile(
     rf"^(?P<before>.*){_MEDIUM_VERB}(?:\s+(?:down|out|up|over))?(?:\s+{_AUTO_MODIFIER})?\s+"
-    rf"{_AUTO_DETERMINER}(?P<noun>(?:\s+{_OBJECT_WORD}){{0,3}})"
-    rf"(?P<place>(?:\s+{_AUTO_PLACEMENT_PREP}\s+{_AUTO_DETERMINER}(?:\s+{_OBJECT_WORD}){{1,3}}){{0,2}})\s*$", re.I | re.S)
+    rf"(?P<det>{_OBJECT_DETERMINER})(?P<noun>(?:\s+{_OBJECT_WORD}){{0,3}})"
+    rf"(?P<place>(?:\s+{_AUTO_PLACEMENT_PREP}\s+{_OBJECT_DETERMINER}(?:\s+{_OBJECT_WORD}){{1,3}}){{0,2}})\s*$", re.I | re.S)
 # Another verb with the same object: `heard and copied the notice`.
 _SHARED_OBJECT_VERB = lazy_compile(rf"{_MEDIUM_VERB}\s+(?:and|or|but)\s+(?:\w+(?:[’']\w+)?\s+){{0,3}}$", re.I)
 _BARE_WRITING_LEAD = lazy_compile(rf"(?<![\w’'-]){_WRITING_VERB}\s*:?\s*$", re.I)
 _CLAUSE_EDGE = lazy_compile(
     r"[,;:—–()]|\b(?:and|or|but|then|so|yet|while|when|as|after|before|because|until|that|which|who)\b", re.I)
+# Only a noun for a text can have the quotation as its words: `copied the notice “…”`, `wrote a story called “…”`, but not
+# `pinned the guard “…”`. A colon can also follow a finished act (`He copied the file: “Done!”`), so there the noun must
+# name the words themselves.
+_TEXT_OBJECT = lazy_compile(
+    rf"(?:^|\s)(?:{_AUTO_READING_HEAD}|{_AUTO_WRITTEN_MEDIA_WORDS}|{'|'.join(sorted(_INANIMATE_WRITTEN_SOURCE_NOUNS))})"
+    r"(?:\s+\w+ed)?$", re.I)
+_WORDS_OBJECT = lazy_compile(rf"(?:^|\s){_AUTO_READING_HEAD}$", re.I)
+# `heard the man read “…”`: the quotation belongs to the second verb. In `heard a muffled “…”` there is no second one.
+_VERB_END = lazy_compile(rf"\w(?<!ly)\s+(?:{_AUTO_FINITE_VERB}|{_WRITING_VERB}|reads?)$", re.I)
+# Forms that no noun shares. `post`, `letters` and `cry` can be nouns.
+_VERB_FORM = lazy_compile(r"(?:re)?wr|(?:over)?hear|listen|.*(?:ed|ing)$|said$", re.I)
+# `in pencil` and `in white letters` name what the words are written with.
+_VERB_LEAD = lazy_compile(rf"\b(?:{_PERSONAL_PRONOUN_SUBJECT}|to|{_AUTO_AUXILIARY}|in(?:\s+\w+)?)\s+$", re.I)
+_PREPOSITION_LEAD = lazy_compile(rf"\b(?:{'|'.join(sorted(_SOURCE_PREP_STOPS - {'to'}))})\b[^,;:—–()]*$", re.I)
+# `“…,” said the man`: a tag of the speech before it.
+_TAG_LEAD = lazy_compile(r"""(?:^|["”'’»」』])\s*$""")
 # A relative clause behind the quote can name the other medium: `heard the “…” that was printed on the sign`.
 _WRITTEN_RELATIVE = lazy_compile(
     rf"\s*,?\s*(?:which|that)\s+(?:(?:{_AUTO_AUXILIARY}|been|being)\s+)+(?:{_AUTO_MODIFIER}\s+)?{_WRITING_VERB}", re.I)
 _SPOKEN_RELATIVE = lazy_compile(rf"\s*,?\s*(?:which|that)\s+(?:\w+\s+){{0,4}}?(?:{_HEARING_VERB}|{_AUTO_SPEECH_VERB}\b)", re.I)
+
+
+def _is_noun_use(verb, before):
+    """True when `verb` is a noun behind `before`: `the post`, or a form that a noun shares in `near an old post`."""
+    is_verb_form = _VERB_FORM.match(verb) is not None
+    last = "".join(before.casefold().split()[-1:])
+    if last in _DISPLAYED_DETERMINERS or last == "its":
+        return not is_verb_form or last != "that"  # `the clerk that copied the notice`
+    return not is_verb_form and not _VERB_LEAD.search(before) and _PREPOSITION_LEAD.search(before) is not None
 
 
 def _get_governing_verb_role(text, start, end):
@@ -407,22 +450,27 @@ def _get_governing_verb_role(text, start, end):
     object: `I heard the bell and copied the notice “…”` copies, and `I copied the card, but I heard the “…”` hears.
     """
     # A comma closes the clause before a speech (`she said, pinning the notice, “Go!”`). A colon introduces the words.
-    prefix = re.sub(r"\s*:?\s*$", "", text[max(0, start - _AUTO_CONTEXT):start])
+    prefix, colon = re.subn(r"\s*:\s*$", "", text[max(0, start - _AUTO_CONTEXT):start])
     suffix = text[end + 1:end + 1 + _AUTO_CONTEXT]
     clause = _GOVERNING_VERB.search(_AUTO_SENTENCE_BREAK.split(_mask_auto_abbreviation_dots(prefix))[-1])
-    if not clause:
+    if not clause or _is_noun_use(clause["verb"], clause["before"]):
         return None
-    if not clause["noun"]:
-        # `heard the “Stop!” sign fall`: the quote belongs to the noun behind it.
-        follower = re.match(r"\s*([^\W\d_]+)", suffix)
-        if follower and follower[1].casefold() not in _AUTO_CLAUSE_INTRODUCER:
-            return None
-    before, is_heard = clause["before"], bool(clause["spoken"])
+    before, noun, is_heard = clause["before"], clause["noun"], bool(clause["spoken"])
+    follower = "".join(re.findall(r"^\s*([^\W\d_]+)", suffix)).casefold()
+    if not noun and follower and follower not in _AUTO_CLAUSE_INTRODUCER:
+        return None  # `heard the “Stop!” sign fall`: the quote belongs to the noun behind it.
+    if clause["det"].casefold() == "that" and not _WORDS_OBJECT.search(noun) and (
+            noun or not is_heard or follower not in ("that", "which")):
+        return None  # `heard that neither “…”` and `wrote that “…”`, but not `heard that “…” which rang out`
+    if clause["uttered"] and _TAG_LEAD.search(before):
+        return None  # `“Go,” said the old “Captain”` names the speaker.
+    if _VERB_END.search(noun) if is_heard else noun and not (_WORDS_OBJECT if colon else _TEXT_OBJECT).search(noun):
+        return None
     shared = _SHARED_OBJECT_VERB.search(before)
     if shared and bool(shared["spoken"]) != is_heard:
         return None
     own = _CLAUSE_EDGE.split(before[:shared.start()] if shared else before)[-1]
-    if _AUTO_NEGATION.search(own) or _LISTENER_NEGATION_RE.search(own):
+    if _AUTO_NEGATION.search(own) or _LISTENER_NEGATION_RE.search(own) or "without" in own.casefold().split():
         return None
     if is_heard:
         return None if clause["place"] or _WRITTEN_RELATIVE.match(suffix) else "SPOKEN"
@@ -517,27 +565,20 @@ def _is_open_worded_cut_tail(whole, open_start):
     return opener in _PAIR_OPENERS and bool(tokens(whole[open_start + 1:]))
 
 
-def _get_positional_spans(text, intervals, spans, governed, edges, *, by_rule=False):
-    """-> `spans` with a role for each other quote of `intervals`: its verb's, else the one its marks give it.
+def _get_positional_spans(text, intervals, spans, governed, edges):
+    """-> `spans` with a role for each other quote of `intervals`: its verb's, else the one of the ordinary Auto rules.
 
-    With `by_rule`, a `‘…’` gets the role of the ordinary rules, and the reply decides about a `“…”` that they do not voice.
+    `edges` are the halves of cut pauses. Their marks say nothing about the quotes between them.
     """
-    known = {span[:2] for span in spans}
-    joined = list(spans)
-    for a, b in intervals:
-        if (a, b) in known:
-            continue
-        single = text[a] in _SINGLE_QUOTE_OPEN_CLOSE
-        role = "NARRATOR" if single else "SPOKEN"
-        if (a, b) in governed:
-            role = governed[a, b]
-        elif _PAUSE_BODY.fullmatch(text, a + 1, b):
-            role = "SPOKEN"
-        elif by_rule:
-            rule, _ = _get_legacy_auto_quote_choice(
-                text[max(0, a - _AUTO_CONTEXT):a], text[a + 1:b], text[b + 1:b + 1 + _AUTO_CONTEXT], single, False)
-            role = rule if single or rule == "SPOKEN" else None
-        joined.append((a, b, role))
+    from lara_auto_quote_spans import _get_auto_quote_spans  # That module imports this one.
+    first = max((b + 1 for a, b, _ in edges if a < 0), default=0)
+    last = min((a for a, b, _ in edges if b >= len(text)), default=len(text))
+    known, joined = {span[:2] for span in spans}, list(spans)
+    for a, b, role in _get_auto_quote_spans(text[first:last], [(a - first, b - first) for a, b in intervals], [], True,
+                                            "", "", keeps_defaults=True):
+        a, b = a + first, b + first
+        if (a, b) not in known:
+            joined.append((a, b, "SPOKEN" if _PAUSE_BODY.fullmatch(text, a + 1, b) else governed.get((a, b), role)))
     return _join_pause_spans(text, sorted(joined, key=lambda span: span[:2]), edges)
 
 
@@ -600,15 +641,15 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, o
         if defaults := analysis.get("auto_quote_defaults"):
             # The verb decides, so the role is no longer a guess that a reply can override.
             reading["auto_quote_defaults"] = tuple(span for span in defaults if span[:2] not in governed)
-    if any(role == "NARRATOR" or text[a] in _SINGLE_QUOTE_OPEN_CLOSE for (a, _), role in governed.items()):
-        if trailing_open is not None:
-            edges.append((trailing_open - len(prefix), len(text), "SPOKEN"))
-        # The marks alone would voice a copied `“…”` and narrate a heard `‘…’`.
-        # Bind every quote of the chunk by position, so a live and a saved
-        # reply get one answer.
-        return {**reading, "auto_quote_spans": _get_positional_spans(text, intervals, spans, governed, edges, by_rule=True),
-                "auto_quote_pauses": None}
     if governed:
+        positional = _get_positional_spans(text, intervals, spans, governed, edges if trailing_open is None else [
+            *edges, (trailing_open - len(prefix), len(text), "SPOKEN")])
+        roles = {span[:2]: span[2] for span in positional}
+        if any(roles[a, b] != ("NARRATOR" if text[a] in _SINGLE_QUOTE_OPEN_CLOSE else "SPOKEN") for a, b in intervals):
+            # The marks alone would voice a copied `“…”` and narrate a heard
+            # `‘…’`. Bind every quote of the chunk by position, so a live and a
+            # saved reply get one answer.
+            return {**reading, "auto_quote_spans": positional, "auto_quote_pauses": None}
         # The words of a heard quote are speech on resume as well.
         reading["check_cut_word_roles"] = True
     if (prefix.startswith("‘") or trailing.startswith("‘")) and unsettled:
@@ -650,7 +691,7 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, o
                 and all(text[b] not in _SINGLE_QUOTE_OPEN_CLOSE.values() or _record_single_quote_closer(text, b)
                         for _, b in intervals)):
             reading["auto_quote_spans"] = reading["auto_quote_pauses"]
-        elif governed and trailing_open is None:
+        elif governed:
             # The words prove the heard quote, so its retained delimiters pass as well.
-            reading["auto_quote_spans"] = _get_positional_spans(text, intervals, spans, governed, edges)
+            reading["auto_quote_spans"] = positional
     return reading

@@ -8,7 +8,6 @@ from hypothesis import example, given, strategies as st
 
 import lara_pause_readings
 import pass_quality as pq
-import roxy_checkpoint_prefix
 import three_pass_generate as worker
 from generate_script import LLMGenParams
 from routers import script
@@ -155,13 +154,97 @@ class SplitPauseNeighbourTests(unittest.TestCase):
         for system in (False, True):
             self.assertEqual(ALL, get_verdicts(
                 chunks, [[*turn, spoken("'…")], [spoken("?'"), *narrated("Idris looked up.")]], system))
+            # Stripping `'` from the cut pause halves also passes every check.
+            self.assertEqual(ALL, get_verdicts(
+                chunks, [[*turn, spoken("…")], [spoken("?"), *narrated("Idris looked up.")]], system))
+        chunks = ["Idris looked up. '...", f"?' {line}"]
+        for system in (False, True):
+            self.assertEqual(ALL, get_verdicts(
+                chunks, [[*narrated("Idris looked up."), spoken("...")], [spoken("?"), *turn]], system))
+        chunks = ["Idris looked up. '", f"...' {line}"]
+        for system in (False, True):
+            self.assertEqual(ALL, get_verdicts(
+                chunks, [[*narrated("Idris looked up."), spoken("'")], [spoken("..."), *turn]], system))
+        chunks = [f"[SYSTEM: Ready] {line}\n\n'...", "?' [SYSTEM: Done] Idris looked up."]
+        self.assertEqual(ALL, get_verdicts(
+            chunks,
+            [[{"type": "SYSTEM", "text": "[SYSTEM: Ready]"}, *turn, spoken("...")],
+             [spoken("?"), {"type": "SYSTEM", "text": "[SYSTEM: Done]"}, *narrated("Idris looked up.")]],
+            True))
+        # Outside a cut pause (or outside auto mode), a stray apostrophe or straight mark is never free on resume.
+        for chunks_bad, bad_batches, mode in (
+                (["The mark '? sat alone."], [[*narrated("The mark"), spoken("'?"), *narrated("sat alone.")]], "quotes"),
+                (["Idris looked up. '...", "?' Mara left."],
+                 [[*narrated("Idris looked up."), spoken("'...")], [spoken("?'"), *narrated("Mara left.")]], "quotes"),
+                (["“Hi,” he said. The mark '? fell."],
+                 [[spoken("Hi,"), *narrated("he said. The mark"), spoken("'?"), *narrated("fell.")]], "auto"),
+                (["“Hi,” he said. The mark ’ fell."],
+                 [[spoken("Hi,"), *narrated("he said. The mark"), spoken("’"), *narrated("fell.")]], "auto")):
+            params = get_params(False)
+            params.segmentation = mode
+            aq = params.auto_quote_roles if mode == "auto" else False
+            decisions = [res for _, res, _ in worker.get_step1_quote_decisions(chunks_bad, params)]
+            resolutions = [d or "clean" for d in decisions]
+            saved_bad = sum(bad_batches, [])
+            counts_bad = [len(b) for b in bad_batches]
+            with self.subTest(chunks=chunks_bad, mode=mode):
+                self.assertFalse(pq.is_completed_prefix_matching(
+                    saved_bad, chunks_bad, len(chunks_bad), auto_quote_roles=aq, segment_controls=params,
+                    quote_resolutions=decisions, resolutions=resolutions, segment_chunk_counts=counts_bad))
 
-    def test_only_a_spoken_half_is_free(self):
-        for kind, role, text, passes in (("SPOKEN", "NARRATOR", "'", True), ("SPOKEN", "NARRATOR", "?'", True),
-                                         ("NARRATOR", "SPOKEN", "'", False), ("SYSTEM", "NARRATOR", "’", False),
-                                         ("SPOKEN", "NARRATOR", "' Mara", False), ("SPOKEN", "NARRATOR", None, False)):
-            with self.subTest(kind=kind, role=role, text=text):
-                self.assertIs(passes, roxy_checkpoint_prefix._row_matches_slice_role({"type": kind, "text": text}, [role]))
+    def test_a_cut_single_half_resumes_with_or_without_its_mark(self):
+        # The live gate takes each of these spellings, so every resume has to take them too.
+        talk, tag = spoken("Go home,"), narrated("he said.")
+        for cut, quoted in itertools.product((("'…", "?'"), ("'...", "'"), ("'", "...'"), ("‘...", "’"), ("'", "—'")),
+                                             ("first", "second", None)):
+            before, after = narrated("Idris looked up."), narrated("Mara left.")
+            chunks = [f"Idris looked up.{' “Go home,” he said.' if quoted == 'first' else ''} {cut[0]}",
+                      f"{cut[1]} Mara left.{' “Go home,” he said.' if quoted == 'second' else ''}"]
+            firsts, lasts = ([[spoken(half)], narrated(half), *([[spoken(bare)], narrated(bare)] if bare else [[]])]
+                             for half, bare in ((half, half.strip("'‘’")) for half in cut))
+            for first, last, system in itertools.product(firsts, lasts, (False, True)):
+                right, wrong = ([[*before, *(words if quoted == "first" else []), *first],
+                                 [*last, *after, *(words if quoted == "second" else [])]]
+                                for words in ([talk, *tag], narrated("Go home,", "he said.")))
+                with self.subTest(chunks=chunks, first=first, last=last, system=system):
+                    verdicts = get_verdicts(chunks, right, system)
+                    self.assertTrue(all(verdicts[1:]) or not verdicts[0], verdicts)
+                    # The words beside a free half are not free. With SYSTEM on, a resume of a half that keeps its mark
+                    # never read their roles.
+                    half = first if quoted == "first" else last
+                    if quoted and not (system and half and half[0]["text"] in cut):
+                        self.assertEqual(NONE, get_verdicts(chunks, wrong, system))
+
+    def test_a_lost_mark_stays_an_error_outside_a_cut_pause(self):
+        turn = [spoken("Go home,"), *narrated("he said.")]
+        for chunks, batches in (
+                # A pause without its closing mark, one with a word in it, a lone apostrophe, a whole pause with a wrong
+                # role behind it or before it, and a whole pause at either edge that keeps its marks as speech.
+                (["Idris looked up. '...", "? Mara left. “Go home,” he said."],
+                 [[*narrated("Idris looked up."), spoken("...")], [spoken("?"), *narrated("Mara left."), *turn]]),
+                (["Idris looked up. '... well", "' Mara left. “Go home,” he said."],
+                 [narrated("Idris looked up. '... well"), [*narrated("Mara left."), *turn]]),
+                (["Mara left.", "' Idris looked up. “Go home,” he said."],
+                 [narrated("Mara left."), [*narrated("Idris looked up."), *turn]]),
+                (["“Go home,” he said. '...' Mara left.", "Idris ran."],
+                 [[*turn, spoken("..."), spoken("Mara left.")], narrated("Idris ran.")]),
+                (["Mara left. '...' Idris ran. “Go home,” he said.", "Mara sat."],
+                 [[spoken("Mara left."), spoken("..."), *narrated("Idris ran."), *turn], narrated("Mara sat.")]),
+                (["'...' Mara left. “Go home,” he said.", "Mara sat."],
+                 [[spoken("'...'"), *narrated("Mara left."), *turn], narrated("Mara sat.")]),
+                (["Mara left. “Go home,” he said. '...'", "Mara sat."],
+                 [[*narrated("Mara left."), *turn, spoken("'...'")], narrated("Mara sat.")]),
+                (["“…", "” Mara left. ‘...’ Idris ran."],
+                 [[spoken("…")], [*narrated("Mara left."), spoken("..."), spoken("Idris ran.")]])):
+            # With SYSTEM on, resume compares only the words of these chunks.
+            with self.subTest(chunks=chunks):
+                self.assertFalse(any(get_verdicts(chunks, batches)[1:]))
+        # The apostrophe of a word beside the half is no mark of the pause.
+        chunks = ["Up the boys' hall. '...", "?' Mara left. “Go home,” he said."]
+        for words, passes in (("Up the boys' hall.", True), ("Up the boys hall.", False)):
+            rows = [*narrated(words), spoken("..."), spoken("?"), *narrated("Mara left."), *turn]
+            with self.subTest(words=words):
+                self.assertIs(passes, pq.is_completed_prefix_matching(rows, chunks, 2, auto_quote_roles=True))
 
     def test_ordinary_dialogue_beside_the_pause_resumes(self):
         for cut, pair, before, system in itertools.product(CUTS, PAIRS, (False, True), (False, True)):
@@ -173,6 +256,29 @@ class SplitPauseNeighbourTests(unittest.TestCase):
         # The marks still settle this chunk without the model.
         chunks, _ = get_split(CUTS[0], "Mara left the room.", "Go home!", "The door closed.", "SPOKEN")
         self.assertEqual("quote_presegmented", get_decisions(chunks)[1])
+
+    def test_dialogue_behind_a_written_noun_stays_speech(self):
+        for lead, words, tail in (
+                ("Behind the post a man turned:", "Go home!", "Then he left."),
+                ("Beside the letter her mother smiled:", "Come in!", "She opened the door."),
+                ("In earlier eras the priest prayed:", "Beware!", "All knelt."),
+                ("She taps the door", "Come in!", "The latch clicked."),
+                ("When she copied the file Mara froze:", "Stop!", "The door shut."),
+                ("She folded the letter her father smiled:", "Welcome home!", "He hugged her."),
+                ("From the painted post a voice:", "Halt!", "He stopped."),
+                ("As she typed a voice called", "Stop!", "and the lamp went out."),
+                ("He pinned the guard:", "Stay down!", "He held him."),
+                ("He copied the file:", "Done!", "He stood."),
+                ("At the hearing the judge rose:", "Order!", "They sat.")):
+            for before in (False, True):
+                self.assert_role("SPOKEN", CUTS[0], lead, words, tail, before=before)
+
+    def test_a_sign_beside_the_pause_is_left_to_the_reply(self):
+        for lead in ("On the bark a sign read:", "With a sigh the sign read:"):
+            for kind, system in itertools.product(("SPOKEN", "NARRATOR"), (False, True)):
+                chunks, batches = get_split(CUTS[0], lead, "Keep out!", "The paint peeled.", kind)
+                with self.subTest(lead=lead, kind=kind, system=system):
+                    self.assertEqual(ALL, get_verdicts(chunks, batches, system))
 
     def test_a_single_quoted_book_is_not_stuck_beside_the_pause(self):
         # Both roles were refused on every path, so no reply could pass.
@@ -203,16 +309,107 @@ class SplitPauseNeighbourTests(unittest.TestCase):
                     passed.append(roles)
             with self.subTest(chunks=chunks, system=system):
                 right = tuple(quote[3] for quote in quotes)
-                if notice in quotes or word not in quotes or cut[0][0] == "‘":
-                    # Without a copied quote, the marks still voice a term beside a double-quoted pause.
-                    self.assertIn(right, passed)
-                for index, quote in enumerate(quotes):
-                    if quote is word and notice in quotes and cut[0][0] != "‘":
-                        # The rules narrate this term and its marks voice it, so the reply decides.
-                        self.assertEqual({"SPOKEN", "NARRATOR"}, {roles[index] for roles in passed})
-                    if quote is not word:
-                        # A guess of the other quote's marks cannot free the role that a verb gives.
-                        self.assertEqual({quote[3]}, {roles[index] for roles in passed})
+                self.assertEqual([right], passed)
+        # Other quotes beside a heard or copied double quote also keep their own rules on double cuts.
+        for chunks, good, bad in (
+                (["“...", "?”\n\nShe heard the “Close the hatch!” that came from the bridge. ‘Go home,’ he said."],
+                 [spoken("?"), *narrated("She heard the"), spoken("Close the hatch!"),
+                  *narrated("that came from the bridge."), spoken("Go home,"), *narrated("he said.")],
+                 [spoken("?"), *narrated("She heard the"), spoken("Close the hatch!"),
+                  *narrated("that came from the bridge.", "Go home,", "he said.")]),
+                (["“...", "?”\n\nI copied the notice “Return by dawn!” twice. The sign read “Keep out!” on the door."],
+                 [spoken("?"), *narrated("I copied the notice", "Return by dawn!", "twice. The sign read",
+                                          "Keep out!", "on the door.")],
+                 [spoken("?"), *narrated("I copied the notice", "Return by dawn!", "twice. The sign read"),
+                  spoken("Keep out!"), *narrated("on the door.")]),
+                (["“...", "?”\n\nShe heard the “Close the hatch!” that came from the bridge. The sign read “Keep out!” on the door."],
+                 [spoken("?"), *narrated("She heard the"), spoken("Close the hatch!"),
+                  *narrated("that came from the bridge. The sign read", "Keep out!", "on the door.")],
+                 [spoken("?"), *narrated("She heard the"), spoken("Close the hatch!"),
+                  *narrated("that came from the bridge. The sign read"), spoken("Keep out!"), *narrated("on the door.")]),
+                (["“...", "?”\n\nI copied the notice “Return!” twice. ‘Sorry’ she said, “Go home.”"],
+                 [spoken("?"), *narrated("I copied the notice", "Return!", "twice.", "Sorry", "she said,"),
+                  spoken("Go home.")],
+                 [spoken("?"), *narrated("I copied the notice", "Return!", "twice."), spoken("Sorry"),
+                  *narrated("she said,"), spoken("Go home.")]),
+                (["“...", "?”\n\nI copied the notice “Return!” twice. ‘Sorry’ she said."],
+                 [spoken("?"), *narrated("I copied the notice", "Return!", "twice."), spoken("Sorry"),
+                  *narrated("she said.")],
+                 [spoken("?"), *narrated("I copied the notice", "Return!", "twice.", "Sorry", "she said.")]),
+                (["“...", "?”\n\nShe heard the “Close the hatch!” that came from the bridge. "
+                  "She noticed the “Go past the gate!” which echoed off the stairwell."],
+                 [spoken("?"), *narrated("She heard the"), spoken("Close the hatch!"),
+                  *narrated("that came from the bridge. She noticed the", "Go past the gate!",
+                            "which echoed off the stairwell.")],
+                 [spoken("?"), *narrated("She heard the"), spoken("Close the hatch!"),
+                  *narrated("that came from the bridge. She noticed the"), spoken("Go past the gate!"),
+                  *narrated("which echoed off the stairwell.")])):
+            for system in (False, True):
+                with self.subTest(chunks=chunks, system=system):
+                    self.assertEqual(ALL, get_verdicts(chunks, [[spoken("...")], good], system))
+                    self.assertEqual(NONE, get_verdicts(chunks, [[spoken("...")], bad], system))
+        # Adjacent quotes clip prefix and suffix in positional binding, matching standalone analysis.
+        for chunks, make_rows in (
+                (["“...", "?”\n\nI copied the notice “Return!” ‘Sorry’ The door closed."],
+                 lambda kind: [spoken("?"), *narrated("I copied the notice", "Return!"),
+                               {"type": kind, "text": "Sorry"}, *narrated("The door closed.")]),
+                (["“...", "?”\n\nI copied the notice “Return!” twice. ‘Sorry’ “Go!”"],
+                 lambda kind: [spoken("?"), *narrated("I copied the notice", "Return!", "twice."),
+                               {"type": kind, "text": "Sorry"}, spoken("Go!")]),
+                (["“...", "?”\n\nShe heard the “Close the hatch!” that came from the bridge. "
+                  "She noticed the “Stand clear!” on the wall."],
+                 lambda kind: [spoken("?"), *narrated("She heard the"), spoken("Close the hatch!"),
+                               *narrated("that came from the bridge. She noticed the"),
+                               {"type": kind, "text": "Stand clear!"}, *narrated("on the wall.")])):
+            for system, kind in itertools.product((False, True), ("SPOKEN", "NARRATOR")):
+                with self.subTest(chunks=chunks, system=system, kind=kind):
+                    self.assertEqual(ALL, get_verdicts(chunks, [[spoken("...")], make_rows(kind)], system))
+        # Reversed guillemets opposing a cut pause stay unattributed (#3355).
+        rev_guil = list(pq.iter_chunk_quote_analyses(
+            ["»…", "!«\n\nI copied the notice «Return by dawn!» twice."]))[1]
+        self.assertIsNone(rev_guil.get("auto_quote_spans"))
+        # The half of the next pause is no quote behind the tag.
+        chunks = ["I copied the notice “Return!” twice. ‘Sorry’ she said „…", "?“"]
+        for system, kind in itertools.product((False, True), ("SPOKEN", "NARRATOR")):
+            rows = [*narrated("I copied the notice", "Return!", "twice."), {"type": kind, "text": "Sorry"},
+                    *narrated("she said"), spoken("…")]
+            with self.subTest(chunks=chunks, system=system, kind=kind):
+                self.assertEqual(ALL if kind == "SPOKEN" else NONE, get_verdicts(chunks, [rows, [spoken("?")]], system))
+        # Leading non-ASCII cut marks do not leak into a following sign's prefix in positional binding.
+        for open_cut, close_cut, pause_body, close_body in (
+                ("„…", "?“", "…", "?"), ("「…", "？」", "…", "？")):
+            chunks = [open_cut, f"{close_cut} The sign read “Keep out!” on the door. "
+                      "She heard the “Close the hatch!” that came from the bridge."]
+            good = [spoken(close_body), *narrated("The sign read", "Keep out!", "on the door. She heard the"),
+                    spoken("Close the hatch!"), *narrated("that came from the bridge.")]
+            bad = [spoken(close_body), *narrated("The sign read"), spoken("Keep out!"),
+                   *narrated("on the door. She heard the"), spoken("Close the hatch!"),
+                   *narrated("that came from the bridge.")]
+            for system in (False, True):
+                with self.subTest(chunks=chunks, system=system):
+                    self.assertEqual(ALL, get_verdicts(chunks, [[spoken(pause_body)], good], system))
+                    self.assertEqual(NONE, get_verdicts(chunks, [[spoken(pause_body)], bad], system))
+        # A heard quote beside a noticed quote on a single-quoted cut binds positionally instead of deadlocking.
+        heard_noticed = ["‘…", "?’\n\nShe heard the “Close the hatch!” that came from the bridge. "
+                         "She noticed the “Go past the gate!” which echoed off the stairwell."]
+        hn_good = [spoken("?"), *narrated("She heard the"), spoken("Close the hatch!"),
+                   *narrated("that came from the bridge. She noticed the", "Go past the gate!",
+                             "which echoed off the stairwell.")]
+        hn_bad = [spoken("?"), *narrated("She heard the"), spoken("Close the hatch!"),
+                  *narrated("that came from the bridge. She noticed the"), spoken("Go past the gate!"),
+                  *narrated("which echoed off the stairwell.")]
+        for system in (False, True):
+            self.assertEqual(ALL, get_verdicts(heard_noticed, [[spoken("…")], hn_good], system))
+            self.assertEqual(NONE, get_verdicts(heard_noticed, [[spoken("…")], hn_bad], system))
+        # A literal cut beside an article-led non-governed quote keeps its pause edge enforced.
+        literal_chunks = ["‘…", "?’\n\nShe noticed the “Return by dawn!” on the wall."]
+        bad_pause_rows = [[spoken("…")], [*narrated("?’ She noticed the"), spoken("Return by dawn!"), *narrated("on the wall.")]]
+        self.assertEqual(NONE, get_verdicts(literal_chunks, bad_pause_rows, False))
+        # A trailing single-quoted cut beside a bare writing lead splits the trailing pause region cleanly.
+        trailing_cut = list(pq.iter_chunk_quote_analyses(["She wrote “Go home!” today.\n\n‘…", "?’"]))[0]
+        self.assertTrue(trailing_cut.get("auto_quote_literal_cut"))
+        self.assertIsNone(trailing_cut.get("auto_quote_unverified"))
+        self.assertEqual({"type": "SPOKEN", "text": "‘…"}, trailing_cut["regions"][-1])
 
     def test_a_single_quote_beside_a_copied_quote_follows_the_ordinary_rules(self):
         for cut, (lead, words, tail, roles) in itertools.product(CUTS[:2], (
@@ -258,6 +455,17 @@ class SplitPauseNeighbourTests(unittest.TestCase):
                         batches[1] = [*batches[1][:-1], *narrated(text)]
                         with self.subTest(chunks=chunks, kind=kind, system=system, narrated=text):
                             self.assertEqual(NONE, get_verdicts(chunks, batches, system))
+
+    def test_a_whole_pause_beside_a_heard_quote_and_a_cut_speech_resumes(self):
+        for cut, system, kind in itertools.product(CUTS[:2], (False, True), ("SPOKEN", "NARRATOR")):
+            chunks = [cut[0], f"{cut[1]} She heard the “Close the hatch!” that rang out. He turned. ‘...?’ The door closed. "
+                              "Mara cried, “Wait for", "me!” She ran."]
+            rows = [spoken(cut[1][:-1]), *narrated("She heard the"), {"type": kind, "text": "Close the hatch!"},
+                    *narrated("that rang out. He turned."), spoken("...?"), *narrated("The door closed. Mara cried,"),
+                    spoken("Wait for")]
+            with self.subTest(chunks=chunks, system=system, kind=kind):
+                self.assertEqual(ALL if kind == "SPOKEN" else NONE, get_verdicts(
+                    chunks, [[spoken(cut[0][1:])], rows, [spoken("me!"), *narrated("She ran.")]], system))
 
     @given(cut=st.sampled_from(CUTS), pair=st.sampled_from((*PAIRS, "‘’")), before=st.booleans(), keep=st.booleans(),
            system=st.booleans(), other=st.sampled_from(("", "I heard the latch click, but ", "I copied the card, then ",
@@ -309,7 +517,36 @@ class GoverningVerbTests(unittest.TestCase):
                 ("NARRATOR", "He writes the words", "on the slate."), ("NARRATOR", "She scans the label", "twice."),
                 ("NARRATOR", "He never heard the bell, so he copied the notice", "twice."),
                 ("NARRATOR", "He printed and pasted the notice", "twice."),
-                ("NARRATOR", "He copied but did not print the notice", "twice.")):
+                ("NARRATOR", "He copied but did not print the notice", "twice."),
+                ("NARRATOR", "She copied those words", "into her book."), ("NARRATOR", "She copied these words", "twice."),
+                ("NARRATOR", "She erases the notice", "twice."),
+                ("NARRATOR", "She embosses the label", "twice."),
+                ("NARRATOR", "Copied the notice", "twice."),
+                ("NARRATOR", "Mara turned\nand copied the notice", "twice."),
+                ("NARRATOR", "By copying the notice", "twice."),
+                ("NARRATOR", "She had written a story called", "twice."),
+                ("NARRATOR", "They post the notice", "on every door."),
+                ("NARRATOR", "At noon he had to post the order", "on every door."),
+                ("NARRATOR", "At dawn they post the notice", "on every door."),
+                ("NARRATOR", "He had to quickly post the notice", "on every door."),
+                ("NARRATOR", "She saw in print the words", "twice."),
+                ("NARRATOR", "She had painted in white letters the words", "on the door."),
+                ("NARRATOR", "She wrote an essay called", "in May."), ("NARRATOR", "She copied the leaflet", "twice."),
+                ("NARRATOR", "In pencil she had written the following words:", "Then she left."),
+                ("NARRATOR", "It was printed in white letters: he copied the words:", "Then he left."),
+                ("NARRATOR", "These letters\nspell the end. He typed its title", "twice."),
+                ("NARRATOR", "“First,” copied the", "which was late."),
+                ("NARRATOR", "She copied that notice", "twice."),
+                ("NARRATOR", "The clerk that copied the notice", "left early."),
+                ("SPOKEN", "He heard those commands", "from the tower."),
+                ("SPOKEN", "She heard the most urgent", "from the bridge."),
+                ("SPOKEN", "The guard that heard the order", "opened the gate."),
+                ("SPOKEN", "He heard its warning", "across the bay."),
+                ("SPOKEN", "She heard that", "which rang out."),
+                ("SPOKEN", "She heard that", "that rang out."), ("SPOKEN", "She heard that order", "and ran."),
+                ("SPOKEN", "She heard a muffled", "from the cellar."), ("SPOKEN", "He heard a loudly shouted", "from the cellar."),
+                ("SPOKEN", "SHE HEARD THE", "THAT RANG OUT."), ("SPOKEN", "They cried the word", "in the square."),
+                ("SPOKEN", "He said the words", "aloud.")):
             self.assert_verb_role(role, lead, tail)
 
     def test_an_unclear_verb_leaves_the_role_open(self):
@@ -317,8 +554,10 @@ class GoverningVerbTests(unittest.TestCase):
                 # Negated, or shared by a hearing and a copying verb.
                 ("I never heard the", "which occupied the card."), ("Nobody heard the", "that rang out."),
                 ("Nobody near Mr. Vane heard the", "that rang out."), ("She failed to copy the notice", "twice."),
-                ("She did not copy the notice", "twice."), ("She did not hear or overhear the", "that rang out."),
-                ("I heard and copied the warning", "twice."), ("I heard but did not copy the warning", "which I recalled."),
+                ("She did not copy the notice", "twice."), ("She left without copying the notice", "twice."),
+                ("She did not hear or overhear the", "that rang out."),
+                ("I heard and copied the warning", "twice."), ("I copied and heard the warning", "twice."),
+                ("I heard but did not copy the warning", "which I recalled."),
                 # The relative clause names the other medium.
                 ("She heard the", "that was printed on the sign."), ("She copied the order", "which he had shouted."),
                 ("She typed the words", "echoed through the hall."),
@@ -326,8 +565,49 @@ class GoverningVerbTests(unittest.TestCase):
                 ("On the glass she wrote", "which I could read."), ("I copied the notice.", "Mara cried."),
                 ("I copied the notice and opened the", "door slowly."), ("I heard the", "sign fall over."),
                 ("I heard the door below the notice", "twice."), ("I copied the name after the shout", "twice."),
+                ("I copied the notice beside the shout", "twice."),
                 ("I copied the name beside the shout", "twice."), ("Mara left the room.", "The door closed."),
                 ("“Well,” she said, pinning the notice,", "Then she left."), ("‘I copied the notice’", "she said."),
+                # Noun homographs, non-writing verbs, subordinate clauses, inverted tags, and complementizer `that`.
+                ("At that letter the old man signified", "Then he bowed."),
+                ("Near the post a lone guard:", "Then he ran."),
+                ("Behind the post a man turned:", "Then he left."),
+                ("Beside the letter her mother smiled:", "She opened the door."),
+                ("Under the picture the boy nodded:", "He ran outside."),
+                ("With a tap the host bowed:", "The latch clicked."),
+                ("In earlier eras the priest prayed:", "All knelt."),
+                ("She taps the door", "The latch clicked."), ("She taps the notice", "twice."),
+                ("One more car the notice", "left early."),  # `car` is no form of `carved`.
+                ("She heard the song he sang", "at noon."),
+                ("Mara prepared to mount the aforesaid", "in the yard."),
+                ("When she copied the file Mara froze:", "The door shut."),
+                ("As he typed the report Tom grinned:", "He stood up."),
+                ("As I copied the note I said:", "We left."),
+                ("When she copied the file Mara called:", "The door shut."),
+                ("She heard the guard called", "from the gate."),
+                ("On the bark a sign read:", "The paint peeled."),
+                ("With a sigh the sign read:", "We turned back."),
+                ("Without a cry his sister wrote:", "She left it."),
+                ("“Headline,” said the", "The crowd stirred."),
+                ("“Headline,” said the", "which ran it."),
+                ("“Headline,” shouted the", "The crowd stirred."),
+                ("Said the", "which ran it."),
+                ("They heard that neither", "was at home."),
+                ("They heard that", "and left."), ("They heard that neither", "that rang out."),
+                ("She heard that nobody left", "at dawn."),
+                ("Nela wrote that they", "went ahead."),
+                ("Nela wrote that", "which was late."),
+                ("He heard his aunt say about", "in the hall."),
+                # The object is no text, or the colon follows a finished act.
+                ("He pinned the guard", "to the wall."), ("She sketched the boy:", "He froze."),
+                ("He copied the file:", "He stood."), ("He pasted the poster:", "He stood."),
+                ("From the painted post a voice:", "He stopped."), ("As she typed a voice called", "and ran."),
+                ("At the hearing the judge rose:", "They sat."), ("At the next cry the guard", "ran off."),
+                ("At the hearing the judge", "stood."), ("In the writing the words", "were clear."),
+                ("The post the notice", "hung on fell over."), ("Its post the notice", "hung on fell over."),
+                # A contraction is no possessive, and `the man read` has the quote as its own object.
+                ("He copied what's", "on the slate."), ("She copied that's", "on the slate."),
+                ("She heard the man read", "from the page."), ("She heard the clerk copy", "from the page."),
                 # No verb of hearing or writing. `past` is no form of `pasted`.
                 ("She noticed the", "which echoed."), ("She noted the", "which rang out."), ("I caught the", "that came."),
                 ("She walked past the", "that hung there."), ("It was not the", "that I wanted."), ("She read the notice", "twice.")):
