@@ -1,6 +1,5 @@
 """Real adapter artifacts, child crashes and shared writer admission; no inference."""
 import contextlib
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -10,7 +9,6 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-import promote_adapters as promotion
 from adapter_publication import CLI_PUBLICATION_JOURNAL
 from fastapi import HTTPException
 from routers import lora
@@ -18,102 +16,16 @@ import pursena_lora_catalog
 import pursena_lora_promotion
 import pursena_lora_review
 import pursena_lora_serving
+from tests.promotion_crash_child import _run_crash, _run_observed_scores, _run_recovery_crash, promotion
 from tests.refactor_patch_helpers import patch_family
 from tests.test_support import (write_test_adapter, use_private_cpu_fixture_lock, start_adapter_fixture_process,
                                 ensure_adapter_fixture_context)
 from utils import file_lock
 from tests.test_support import HANG_SECONDS
 
-# An isolated saved source can reproduce the old defect without editing the tree.
-if os.environ.get("PROMOTION_BASELINE_FILE"):
-    spec = importlib.util.spec_from_file_location("promotion_baseline", os.environ["PROMOTION_BASELINE_FILE"])
-    promotion = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(promotion)
-
 
 def _files(path):
     return {str(p.relative_to(path)): p.read_bytes() for p in path.rglob("*") if p.is_file()}
-
-
-def _configure_child(fixture):
-    for name, path in zip(("MODELS", "SOURCE", "GATES", "BACKUPS"), fixture):
-        setattr(promotion, name, str(path))
-    promotion.GATE_PREFIX = "gate_promote__"
-
-
-def _run_crash(operation, point, fixture):
-    _configure_child(fixture)
-    replace = os.replace
-    def crash_after_replace(source, target):
-        result = replace(source, target)
-        src, dst = Path(source), Path(target)
-        reached = ((point == "original" and dst.parent.name == "originals" and dst.name == "a")
-                   or (point == "first" and dst == Path(promotion.MODELS, "a"))
-                   or (point == "second" and dst == Path(promotion.MODELS, "b"))
-                   or (point == "manifest" and dst == Path(promotion.MODELS, "manifest.json"))
-                   or (point == "receipt" and dst == Path(promotion.BACKUPS, "stamp.json")))
-        if point == "committed" and dst.name == CLI_PUBLICATION_JOURNAL:
-            reached = json.loads(dst.read_text())["status"] == "committed"
-        if reached:
-            os._exit(73)
-        return result
-    with patch.object(promotion.os, "replace", side_effect=crash_after_replace):
-        if operation == "promotion":
-            promotion.promote(["a", "b"], "stamp", False)
-        else:
-            promotion.rollback("stamp")
-
-
-def _run_observed_scores(fixture, ready, entered):
-    _configure_child(fixture)
-    scores = promotion.shipped_scores
-    lock = promotion.file_lock
-    @contextlib.contextmanager
-    def observed_lock(path, *args, **kwargs):
-        if not ready.is_set():
-            try:
-                with lock(path, timeout=0):
-                    raise AssertionError('parent manifest lock did not exclude child')
-            except TimeoutError:
-                ready.set()
-        with lock(path, *args, **kwargs):
-            yield
-    def observed_scores():
-        entered.set()
-        return scores()
-    with patch.object(promotion, "shipped_scores", side_effect=observed_scores), \
-         patch.object(promotion, "file_lock", side_effect=observed_lock):
-        os._exit(promotion.promote(["a", "b"], "stamp", False))
-
-
-def _run_recovery_crash(fixture, point):
-    _configure_child(fixture)
-    models, _source, _gates, backups = fixture
-    replace, remove, rmtree = os.replace, os.remove, promotion.shutil.rmtree
-    def replaced(source, target):
-        result = replace(source, target)
-        dst = Path(target)
-        reached = ((point == "adapter" and dst == models / "a")
-                   or (point == "manifest" and dst == models / "manifest.json"))
-        if point == "terminal" and dst.name == CLI_PUBLICATION_JOURNAL:
-            reached = json.loads(dst.read_text())["status"] == "recovered"
-        if reached:
-            os._exit(74)
-        return result
-    def removed(target, *args, **kwargs):
-        result = remove(target, *args, **kwargs)
-        if point == "receipt" and Path(target) == backups / "stamp.json":
-            os._exit(74)
-        return result
-    def cleaned(target, *args, **kwargs):
-        result = rmtree(target, *args, **kwargs)
-        if point == "cleanup" and Path(target).name.startswith(".promotion-"):
-            os._exit(74)
-        return result
-    with patch.object(promotion.os, "replace", side_effect=replaced), \
-         patch.object(promotion.os, "remove", side_effect=removed), \
-         patch.object(promotion.shutil, "rmtree", side_effect=cleaned):
-        promotion.recover_publication()
 
 
 class PromotionPublicationTransactionTests(unittest.TestCase):
@@ -215,7 +127,7 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
                 with self.configured(fixture):
                     self.assertEqual(0, promotion.promote(["a", "b"], "stamp", False))
                     promoted = _files(models); receipt = (backups / "stamp.json").read_bytes()
-                    child = start_adapter_fixture_process(_run_crash, "rollback", point, fixture)
+                    child = start_adapter_fixture_process(_run_crash, "rollback", point, fixture, preload_peft=False)
                     child.join(HANG_SECONDS)
                     if child.is_alive():
                         child.kill(); child.join(5); self.fail("Rollback crash fixture hung")
@@ -331,7 +243,7 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
                     if child.is_alive():
                         child.kill(); child.join(5); self.fail("First crash fixture hung")
                     self.assertEqual(73, child.exitcode)
-                    child = start_adapter_fixture_process(_run_recovery_crash, fixture, point)
+                    child = start_adapter_fixture_process(_run_recovery_crash, fixture, point, preload_peft=False)
                     child.join(HANG_SECONDS)
                     if child.is_alive():
                         child.kill(); child.join(5); self.fail("Recovery crash fixture hung")

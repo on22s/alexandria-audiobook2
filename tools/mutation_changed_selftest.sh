@@ -294,6 +294,122 @@ groups_gone() {
     return 0
 }
 
+# A spec-loaded tool needs its cached dependency inside fermut's private
+# HOME. A missing dependency skips the test and leaves a false survivor.
+R_PATHS=$T/repo_paths
+make_repo "$R_PATHS"
+mkdir -p "$R_PATHS/tools/vale" "$T/cache/aa2-vale"
+touch "$T/cache/aa2-vale/wheel"
+cat > "$R_PATHS/tools/vale/check.py" <<'EOF'
+import os
+from pathlib import Path
+
+def get_vale_home():
+    cache = os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")
+    return Path(os.environ.get("AA2_VALE_HOME", Path(cache) / "aa2-vale"))
+EOF
+cat > "$R_PATHS/app/tests/test_paths.py" <<'EOF'
+import importlib.util
+import unittest
+from pathlib import Path
+import root_target
+from pkg import other
+
+repo = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("vale_unslop_check", repo / "tools/vale/check.py")
+tool = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tool)
+
+class PathTests(unittest.TestCase):
+    def test_root_and_app(self):
+        self.assertIs(root_target.checked(), True)
+        self.assertIs(other.checked(), True)
+
+    @unittest.skipUnless((tool.get_vale_home() / "wheel").is_file(), "missing wheel")
+    def test_tool(self):
+        self.assertIs(tool.checked(), True)
+EOF
+targets=(root_target.py app/pkg/other.py tools/vale/check.py)
+for rel in "${targets[@]}"; do
+    printf '\ndef checked():\n    return False\n' >> "$R_PATHS/$rel"
+done
+g -C "$R_PATHS" add -A
+g -C "$R_PATHS" commit -qm "path fixtures"
+for rel in "${targets[@]}"; do
+    sed -i 's/return False/return True/' "$R_PATHS/$rel"
+done
+check_path_mutants() {
+    local rc=0
+    env -u AA2_VALE_HOME XDG_CACHE_HOME="$T/cache" AA2_MUTATION_TMP="$T/tmp_paths" \
+        AA2_MUTATION_REPORT_DIR="$T/rep_paths" "$R_PATHS/tools/mutation_changed.sh" HEAD "$@" test_paths \
+        > "$T/paths.out" 2> "$T/paths.err" || rc=$?
+    [ "$rc" = 0 ] || { cat "$T/paths.err" >&2; fail "path run $* exited $rc"; }
+    "$PY" - "$T/rep_paths/survivors.json" "$#" <<'EOF' || fail "missed mutants in $*"
+import json, sys
+report = json.load(open(sys.argv[1]))
+for tool, per_file in (("fermut", 2), ("cosmic_ray", 1)):
+    stats = report[tool]
+    assert stats["executed"] == stats["killed"] == per_file * int(sys.argv[2]), (tool, stats)
+EOF
+}
+check_path_mutants tools/vale/check.py
+check_path_mutants root_target.py
+check_path_mutants ./root_target.py pkg/other tools/vale/check.py
+note "root, spec-loaded Vale, and mixed targets: both tools killed the changed returns"
+
+# A root file and an app file can share a name. A bare name keeps the app
+# file, ./ selects the root file, and the report names each by its repo path.
+printf 'def root_only():\n    return False\n' > "$R_PATHS/twin.py"
+printf '\n\ndef app_only():\n    return False\n' > "$R_PATHS/app/twin.py"
+cat > "$R_PATHS/app/tests/test_twin.py" <<'EOF'
+import importlib.util
+import unittest
+from pathlib import Path
+
+import twin as app_twin
+
+spec = importlib.util.spec_from_file_location("root_twin", Path(__file__).resolve().parents[2] / "twin.py")
+root_twin = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(root_twin)
+
+
+class TwinTests(unittest.TestCase):
+    def test_runs_unchecked(self):
+        app_twin.app_only()
+        root_twin.root_only()
+EOF
+g -C "$R_PATHS" add -A
+g -C "$R_PATHS" commit -qm "twin fixtures"
+sed -i 's/return False/return True/' "$R_PATHS/twin.py" "$R_PATHS/app/twin.py"
+# check_twin <argument> <the one module the report must name>
+check_twin() {
+    local rc=0
+    AA2_MUTATION_TMP="$T/tmp_paths" AA2_MUTATION_REPORT_DIR="$T/rep_twin" \
+        "$R_PATHS/tools/mutation_changed.sh" HEAD "$1" test_twin > "$T/twin.out" 2> "$T/twin.err" || rc=$?
+    [ "$rc" = 0 ] || { cat "$T/twin.err" >&2; fail "twin run $1 exited $rc"; }
+    grep -qx "modules:    $2" "$T/rep_twin/report.txt" || fail "twin run $1: the report does not name $2"
+    "$PY" - "$T/rep_twin/survivors.json" "$2" <<'EOF' || fail "twin run $1: survivors are not all in $2"
+import json, sys
+report = json.load(open(sys.argv[1]))
+for tool in ("fermut", "cosmic_ray"):
+    files = {s["file"] for s in report[tool]["survivors"]}
+    assert files == {sys.argv[2]}, (tool, files)
+EOF
+}
+check_twin twin.py app/twin.py
+check_twin ./twin.py twin.py
+check_twin app/twin.py app/twin.py
+# Root files get the same refusals as app/ and tools/ files.
+ln -s root_target.py "$R_PATHS/root_link.py"
+echo 'x = 1' > "$R_PATHS/root_untracked.py"
+for bad in root_link.py ./root_link.py root_untracked.py ./root_untracked.py; do
+    rc=0
+    AA2_MUTATION_TMP="$T/tmp_paths" "$R_PATHS/tools/mutation_changed.sh" HEAD "$bad" test_paths > /dev/null 2>&1 || rc=$?
+    [ "$rc" = 2 ] || fail "refusal for root '$bad': exit $rc, want 2"
+done
+rm "$R_PATHS/root_link.py" "$R_PATHS/root_untracked.py"
+note "same-named root and app files: a bare name keeps app/, ./ selects the root, the report names each path; root symlinks and untracked root files are refused"
+
 # --- 1. Normal run: both tools, serial. ---
 R=$T/repo1
 make_repo "$R"
