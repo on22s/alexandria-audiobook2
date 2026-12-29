@@ -4,6 +4,7 @@ import copy
 import logging
 import os
 import re
+from typing import NoReturn
 from json_depth import (
     JSONDepthError,
     SCRIPT_MAX_JSON_DEPTH,
@@ -413,6 +414,10 @@ def _read_voice_json(path, *, max_depth=STATE_MAX_JSON_DEPTH):
             raise ValueError("Stored JSON is too deeply nested") from exc
 
 
+def _refuse_unverified_adapter_identity(exc: Exception) -> NoReturn:
+    raise AppError(409, 'Adapter identity could not be verified; restore the adapter manifest or reload voices before saving.', key='safety.voice.adapter_identity_unverified') from exc
+
+
 def _voice_adapter_identity_same(old_type, old_adapter_id, new_type, new_adapter_id):
     """Whether two LoRA identities name the same physical adapter (DS3031).
 
@@ -438,7 +443,7 @@ def _voice_adapter_identity_same(old_type, old_adapter_id, new_type, new_adapter
         resolved = get_resolved_adapter_id_mapping(
             LORA_MODELS_DIR, [str(old_adapter_id), str(new_adapter_id)])
     except (ValueError, OSError) as exc:
-        raise AppError(409, 'Adapter identity could not be verified; restore the adapter manifest or reload voices before saving.', key='safety.voice.adapter_identity_unverified') from exc
+        _refuse_unverified_adapter_identity(exc)
     return (os.path.normcase(str(resolved[str(old_adapter_id)]))
             == os.path.normcase(str(resolved[str(new_adapter_id)])))
 

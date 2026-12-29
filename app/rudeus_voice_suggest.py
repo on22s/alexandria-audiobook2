@@ -50,6 +50,8 @@ from rudeus_voice_common import (
     _get_voice_with_checked_archive,
     _has_damaged_candidates,
     _read_voice_json,
+    _refuse_unverified_adapter_identity,
+    _require_versions_dict,
     _voice_adapter_identity_same,
     get_script_speaker,
     logger,
@@ -94,12 +96,16 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
             script = _read_voice_json(SCRIPT_PATH, max_depth=SCRIPT_MAX_JSON_DEPTH)
         except (json.JSONDecodeError, ValueError):
             _refuse_invalid_suggestion_script()
+        if not isinstance(script, list):
+            _refuse_invalid_suggestion_script()
 
         # Existing config (for persona descriptions/styles + only_unset filtering)
         voice_config = {}
         if os.path.exists(VOICE_CONFIG_PATH):
             try:
                 voice_config = _read_voice_json(VOICE_CONFIG_PATH)
+                if not isinstance(voice_config, dict):
+                    raise ValueError("Voice config must be an object")
             except (json.JSONDecodeError, ValueError) as e:
                 _warn_corrupted_json("voice config", VOICE_CONFIG_PATH, "treating as empty", e)
                 voice_config = {}
@@ -115,7 +121,7 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
             target = require_current_state_target(speaker, request.state_version, request.book_token,
                                                   script=script, snapshot_token=book_token)
             _, speaker_entry = get_voice_card_entry(voice_config, speaker, same_person_only=True)
-            version = (speaker_entry if isinstance(speaker_entry, dict) else {}).get("versions", {}).get(request.state_version)
+            version = _require_versions_dict(speaker, speaker_entry).get(request.state_version)
             if not is_state_version_current(version, target):
                 raise HTTPException(status_code=409, detail="Generate the current state persona before suggesting voices")
             script = get_persona_state_entries(script, target)
@@ -142,13 +148,16 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
     if not samples:
         return {"method": "none", "suggestions": {}, "message": "No characters found in script."}
 
-    candidates = _build_lora_candidates()
+    try:
+        candidates = _build_lora_candidates()
+        identities = get_lora_candidate_id_map(candidates)
+    except ValueError as exc:
+        _refuse_unverified_adapter_identity(exc)
     if not candidates:
         raise HTTPException(status_code=400, detail="No downloaded LoRA voices available. Download a built-in voice or train an adapter first.")
 
     line_limit = max(1, min(int(request.max_lines or 8), 30))
     lib = _load_voice_library()
-    identities = get_lora_candidate_id_map(candidates)
     favorites = {identities.get(os.path.normcase(name), name)
                  for name in lib.get("favorites") or []}
     for c in candidates:
@@ -183,8 +192,8 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
             if voice_category(existing) == "lora" and existing.get("adapter_id"):
                 continue
         cfg = resolved_cfg if isinstance(resolved_cfg, dict) else {}
-        persona_bits = [cfg.get("description") or "", cfg.get("character_style") or "", cfg.get("default_style") or ""]
-        profile = " ".join(b for b in persona_bits if b)
+        persona_bits = (cfg.get(key) for key in ("description", "character_style", "default_style"))
+        profile = " ".join(bit for bit in persona_bits if isinstance(bit, str) and bit)
         traits = _infer_character_traits(speaker, profile, lines)
         count = line_counts.get(speaker, len(lines))
         try:
@@ -215,8 +224,8 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
     if request.only_unset:
         cast_members = cast_pools[0] if cast_name else {}
         for name, cfg in voice_config.items():
-            adapter_id = (cfg or {}).get("adapter_id")
-            if not adapter_id or voice_category(cfg) != "lora":
+            adapter_id = cfg.get("adapter_id") if isinstance(cfg, dict) else None
+            if not isinstance(adapter_id, str) or not adapter_id or voice_category(cfg) != "lora":
                 continue
             adapter_id = identities.get(os.path.normcase(adapter_id), adapter_id)
             try:

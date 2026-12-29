@@ -6194,6 +6194,16 @@
     , "tests.test_damaged_voice_cards.UnreadableCardsRefreshTests.test_one_voice_for_the_book_waits_for_the_edits"
     , "tests.test_damaged_voice_cards.UnreadableCardsRefreshTests.test_seeds_are_not_repaired_over_edits_that_cannot_be_read"
   ]
+  , "test_damaged_voice_matching": [
+    "tests.test_damaged_voice_matching.DamagedRowTests.test_inference_never_reads_container_contents_as_words"
+    , "tests.test_damaged_voice_matching.DamagedRowTests.test_nickname_prompt_omits_damaged_rows_even_when_they_mention_two_speakers"
+    , "tests.test_damaged_voice_matching.DamagedRowTests.test_non_text_fields_cannot_supply_nickname_evidence"
+    , "tests.test_damaged_voice_matching.DamagedRowTests.test_ranking_allocation_and_state_sources_drop_the_same_damaged_rows"
+    , "tests.test_damaged_voice_matching.DamagedSuggestionTests.test_invalid_identity_still_refuses_the_catalog_before_the_model"
+    , "tests.test_damaged_voice_matching.DamagedSuggestionTests.test_manifest_rows_are_checked_before_inference_and_ranking"
+    , "tests.test_damaged_voice_matching.DamagedSuggestionTests.test_model_sees_only_valid_metadata_and_cannot_restore_a_skipped_voice"
+    , "tests.test_damaged_voice_matching.DamagedSuggestionTests.test_only_unset_ignores_damaged_profile_fields_and_unusable_reuse_ids"
+  ]
   , "test_dataset_audit_cache_shapes": [
     "tests.test_dataset_audit_cache_shapes.DatasetAuditCacheShapeTests.test_cache_shapes_are_rejected_without_mutating_inputs"
     , "tests.test_dataset_audit_cache_shapes.DatasetAuditCacheShapeTests.test_cli_rebuilds_corrupt_cache_and_reuses_valid_warning_report"

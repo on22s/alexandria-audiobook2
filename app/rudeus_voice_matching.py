@@ -19,7 +19,22 @@ from speaker_traits import (
     get_normalized_gender,
 )
 
-from rudeus_voice_common import get_clone_reference_path, get_library_voice_config, logger
+from rudeus_voice_common import _require_versions_dict, get_clone_reference_path, get_library_voice_config, logger
+
+
+def _is_matching_row(row, id_field: str) -> bool:
+    """Keep damaged text out of both the model prompt and the fallback ranking."""
+    return (isinstance(row, dict) and isinstance(row.get(id_field), str) and bool(row[id_field])
+            and all(isinstance(row.get(field, ""), str)
+                    for field in ("name", "description", "voice_profile", "gender", "age_group")))
+
+
+def _get_matching_candidates(candidates):
+    return [c for c in candidates if _is_matching_row(c, "adapter_id")]
+
+
+def _get_matching_text(value: object) -> str:
+    return value if isinstance(value, str) else ""
 
 
 def get_state_voice_candidates():
@@ -65,13 +80,16 @@ def get_state_voice_sources(state, speaker, entry, candidates, users, limit=6):
     """Ranked voices for one settled state (owner order, 2026-10-03): the
     character's own matching versions, then UNUSED library voices, then ones
     other characters use; generating a version is offered only if none fit."""
+    candidates = [c for c in _get_matching_candidates(candidates)
+                  if c.get("type") != "clone" or (isinstance(c.get("config"), dict)
+                                                  and isinstance(c["config"].get("ref_audio"), str))]
     age = get_library_age_group(state["age_group"])
     gender = state["gender"]
     versions = []
     reference_ages = {get_clone_reference_path(c["config"]["ref_audio"]): c["age_group"]
                       for c in candidates if c.get("type") == "clone"
                       and c.get("age_group", "unknown") != "unknown"}
-    for version_id, version in sorted((entry.get("versions") or {}).items()):
+    for version_id, version in sorted(_require_versions_dict(speaker, entry).items()):
         if not isinstance(version, dict):
             continue
         if (version.get("type") == "clone" and "reference_age_group" not in version
@@ -110,15 +128,15 @@ def get_state_voice_sources(state, speaker, entry, candidates, users, limit=6):
 # --- Auto-suggest best LoRA voice per character -------------------------------
 def _infer_lora_gender(model):
     """Best-effort declared/profile gender; pitch is not identity evidence."""
-    g = (model.get("gender") or "").strip().lower()
+    g = get_normalized_gender(model.get("gender"))
     if g in ("male", "female"):
         return g
-    name_id = f"{model.get('name', '')} {model.get('id', '')}".lower()
+    name_id = " ".join(_get_matching_text(model.get(key)) for key in ("name", "id")).lower()
     if re.search(r"(?:^|[_\s-])f(?:$|[_\s-]|emale)", name_id):
         return "female"
     if re.search(r"(?:^|[_\s-])m(?:$|[_\s-]|ale)", name_id):
         return "male"
-    desc = (model.get("description") or model.get("voice_profile") or "").lower()
+    desc = (_get_matching_text(model.get("description")) or _get_matching_text(model.get("voice_profile"))).lower()
     if any(w in desc for w in ("alto", "soprano", "mezzo", "feminine", "woman", "girl")):
         return "female"
     if any(w in desc for w in ("baritone", "tenor", "bass", "masculine", "man", "boy")):
@@ -128,7 +146,7 @@ def _infer_lora_gender(model):
 
 def _infer_character_gender(text):
     """Rough gender guess for a character from persona/style/sample text via pronoun counts."""
-    t = (text or "").lower()
+    t = _get_matching_text(text).lower()
     male = len(re.findall(r"\b(he|him|his|himself|man|men|boy|male|sir|mr|lord|king|father)\b", t))
     female = len(re.findall(r"\b(she|her|hers|herself|woman|women|girl|female|lady|mrs|ms|miss|queen|mother)\b", t))
     if male > female and male > 0:
@@ -158,7 +176,7 @@ def _age_group_from_years(age):
 
 def _infer_age_group(text):
     """Best-effort normalized apparent age from names, profiles, or dialogue."""
-    value = (text or "").lower().replace("-", " ").replace("_", " ")
+    value = _get_matching_text(text).lower().replace("-", " ").replace("_", " ")
     numeric = re.search(r"\b(?:aged?\s+(\d{1,3})|(\d{1,3})\s+years?\s+old)\b", value)
     if not numeric and re.fullmatch(r"\s*\d{1,3}\s*", value):
         numeric = re.match(r"\s*(\d{1,3})", value)
@@ -181,10 +199,13 @@ def _infer_age_group(text):
 
 
 def _infer_lora_age(model):
-    explicit = str(model.get("age_group") or model.get("age") or "").strip().lower().replace("-", "_").replace(" ", "_")
+    age = model.get("age")
+    years = str(age) if type(age) in (int, float) and age else _get_matching_text(age)
+    explicit = (_get_matching_text(model.get("age_group")) or years).strip().lower().replace("-", "_").replace(" ", "_")
     if explicit in AGE_GROUPS:
         return explicit
-    evidence = " ".join(str(model.get(k) or "") for k in ("age", "name", "id", "description", "voice_profile"))
+    fields = ("name", "id", "description", "voice_profile")
+    evidence = " ".join([years, *(_get_matching_text(model.get(k)) for k in fields)])
     return _infer_age_group(evidence)
 
 
@@ -234,7 +255,7 @@ def _infer_character_traits(name, profile, lines):
 
 
 def _age_distance(character_age, voice_age):
-    if character_age == "unknown" or voice_age == "unknown":
+    if character_age not in AGE_GROUPS or voice_age not in AGE_GROUPS:
         return 2
     return abs(AGE_GROUPS.index(character_age) - AGE_GROUPS.index(voice_age))
 
@@ -254,7 +275,7 @@ def _build_lora_candidates(*, read_only=False):
     candidates = []
     builtins = _load_builtin_lora_manifest(refresh=False) if read_only else _load_builtin_lora_manifest()
     for m in builtins:
-        if not m.get("downloaded", False):
+        if not _is_matching_row(m, "id") or not m.get("downloaded", False):
             continue
         candidates.append({
             "adapter_id": m["id"],
@@ -267,6 +288,8 @@ def _build_lora_candidates(*, read_only=False):
     def read_manifest(path):
         return _load_manifest(path, record_diagnostics=False) if read_only else _load_manifest(path)
     for m in get_adapter_manifest_rows(LORA_MODELS_DIR, LORA_MODELS_MANIFEST, read_manifest, read_only=read_only):
+        if not _is_matching_row(m, "id"):
+            continue
         candidates.append({
             "adapter_id": m["id"],
             "name": m.get("name") or m["id"],
@@ -298,14 +321,17 @@ def _select_representative_lines(lines: List[str], limit: int) -> List[str]:
 
 def get_voice_matching_profile(profile, config):
     """Add only user-saved vocal guidance, without altering character traits."""
-    hint = config.get("voice_presentation")
+    profile = _get_matching_text(profile)
+    hint = config.get("voice_presentation") if isinstance(config, dict) else None
     if not isinstance(hint, str) or not hint.strip():
         return profile
     return f"User-confirmed voice presentation: {hint.strip()[:500]}. {profile}"
 
 
-def _rank_heuristic_candidates(profile: str, candidates: List[dict], preferred_gender=None,
+def _rank_heuristic_candidates(profile: object, candidates: List[dict], preferred_gender=None,
                                preferred_age="unknown", filter_gender=True) -> List[str]:
+    profile = _get_matching_text(profile)
+    candidates = _get_matching_candidates(candidates)
     gender = preferred_gender if preferred_gender in ("male", "female") else _infer_character_gender(profile)
     pool = candidates
     if filter_gender and gender != "unknown":
@@ -322,13 +348,17 @@ def _rank_heuristic_candidates(profile: str, candidates: List[dict], preferred_g
 def get_voice_allocation(profile, candidates, initial_ranked, traits,
                          existing_adapter, usage, priority):
     """Pure compatibility/reuse decision; the caller owns usage mutation."""
+    candidates = _get_matching_candidates(candidates)
+    if not candidates:
+        raise ValueError("No usable voices for allocation")
     cand_by_id = {c["adapter_id"]: c for c in candidates}
     hard_gender = (traits["gender"] != "unknown"
                    and _is_authoritative_confidence(traits["gender_confidence"]))
     hard_age = _is_authoritative_confidence(traits["age_confidence"])
     gender_matches = [c for c in candidates if c.get("gender") == traits["gender"]]
     gender_fallback = hard_gender and not gender_matches
-    ranked = [adapter_id for adapter_id in initial_ranked if adapter_id in cand_by_id]
+    ranked = [adapter_id for adapter_id in initial_ranked
+              if isinstance(adapter_id, str) and adapter_id in cand_by_id]
     for adapter_id in _rank_heuristic_candidates(
             profile, candidates, traits["gender"],
             traits["age_group"] if hard_age else "unknown",
@@ -360,6 +390,7 @@ def get_voice_allocation(profile, candidates, initial_ranked, traits,
         return hard_gender_tier, compatibility_and_reuse, adapter_id
 
     ranked.sort(key=allocation_score)
+    existing_adapter = _get_matching_text(existing_adapter)
     if existing_adapter in cand_by_id:
         chosen_id, is_new_identity = existing_adapter, False
     else:
