@@ -330,17 +330,50 @@ async function run_probe(folder, probe, args, ondata, run, kernel) {
 
 // Stop cannot end a method of this file. Pinokio drops this object at Stop, and
 // the next run of install.js gets another one. So a method sees that its run is over.
+// On a page with a session, a run also has an id, such as "~/api/x/install.js&session=1".
+// Stop can then drop only the object of the id, so a run needs both.
 const installer = path.join(__dirname, "install.js")
-function ensure_run(kernel, script = installer) {
+const sessions = new WeakMap()
+const has_object = (kernel, key, object) => kernel.memory?.local?.[key] === object
+const is_over = (run, kernel) => Boolean(kernel) && !(has_object(kernel, installer, run) &&
+  (!sessions.has(run) || has_object(kernel, ...sessions.get(run))))
+function ensure_object(kernel, key) {
   const { local } = kernel.memory
-  local[script] = local[script] || {}
-  return local[script]
+  local[key] = local[key] || {}
+  return local[key]
 }
-const is_over = (run, kernel, script = installer) => Boolean(kernel) && kernel.memory?.local?.[script] !== run
-// Another run of the script has started. Pinokio counts it as running at once, but
-// install.js has no object until its first select(), and "uv cache clean" comes before.
-const is_replaced = (run, kernel, script = installer) => is_over(run, kernel, script) &&
-  Boolean(kernel.memory?.local?.[script] || kernel.running(script))
+function ensure_run(kernel, id) {
+  if (is_over(kernel.memory.local[installer], kernel)) {
+    // Left by a run with an id.
+    delete kernel.memory.local[installer]
+  }
+  const run = ensure_object(kernel, installer)
+  if (id) {
+    sessions.set(run, [id, ensure_object(kernel, id)])
+  }
+  return run
+}
+
+const has_newer_object = (run, kernel) => Boolean(kernel.memory?.local?.[installer]) && !has_object(kernel, installer, run)
+
+// The file that a key of Pinokio stands for, and the rest of the key, such as "&session=1".
+function get_script(key, kernel) {
+  const { resolve } = kernel.platform === "win32" ? path.win32 : path
+  const [name] = key.split(/\?|&session=/)
+  const session = key.slice(name.length)
+  try {
+    return { file: resolve(kernel.api.filePath(name, __dirname)), session }
+  } catch (_) {
+    // An address that Pinokio does not know. It still equals itself.
+    return { file: resolve(__dirname, name), session }
+  }
+}
+// Pinokio counts a script as running at once, but install.js has no object until its
+// first select(), and "uv cache clean" comes before. "except" is a run that does not count.
+const is_running = (kernel, script, except) => Object.entries(kernel.api?.running || {}).some(([key, running]) => {
+  const { file, session } = get_script(key, kernel)
+  return running && file === script.file && session !== except?.session
+})
 
 const get_state = async ({ folder, renewed }, environment, run, kernel) => {
   const state = await run_probe(environment, environmentProbe, [folder, environment, ...renewed], null, run, kernel)
@@ -404,9 +437,9 @@ async function rename_folder(from, to, run, kernel) {
 
 // A Stop between the two renames of a swap leaves no environment, and then the app
 // does not start. If there is a newer run, its select() puts the old one back.
-async function put_back(live, previous, kernel) {
+async function put_back(live, previous, run, kernel) {
   for (let attempt = 1; attempt <= 10; attempt++) {
-    if (kernel.memory?.local?.[installer] || fs.existsSync(live) || !fs.existsSync(previous)) {
+    if (has_newer_object(run, kernel) || fs.existsSync(live) || !fs.existsSync(previous)) {
       return
     }
     try {
@@ -722,7 +755,7 @@ class PythonEnvironment {
       }
     }
     if (is_over(run, kernel)) {
-      await put_back(live, previous, kernel)
+      await put_back(live, previous, run, kernel)
     }
   }
 }
@@ -730,14 +763,17 @@ class PythonEnvironment {
 // After Stop, a method answers without a plan, as a stopped shell does: update.js waits
 // for that answer, and until then the menu shows only "Updating" (#3894). But Pinokio
 // goes on with a stopped run if another run of the same script has started meanwhile.
-// Two runs of install.js would then write to the same folders, and the stopped run of
+// Two runs of install.js would then write to the same folders, and the old run of
 // update.js (the caller) would end the new one. So in both cases there is no answer.
 for (const name of ["select", "confirm", "activate"]) {
   const method = PythonEnvironment.prototype[name]
   PythonEnvironment.prototype[name] = async function (req, ondata, kernel) {
-    const run = ensure_run(kernel)
-    const caller = req.parent?.caller
-    const callerRun = caller && ensure_run(kernel, caller)
+    const { id, caller } = req.parent || {}
+    const run = ensure_run(kernel, id)
+    const script = caller && get_script(caller, kernel)
+    // Stop drops the object of the path. With a session, that can be another run of the caller.
+    const callerKeys = !script ? [] : script.session ? [caller] : [caller, script.file]
+    const callerObjects = callerKeys.map(key => [key, ensure_object(kernel, key)])
     try {
       const plan = await method.call(this, req, ondata, kernel)
       if (!is_over(run, kernel)) {
@@ -748,7 +784,9 @@ for (const name of ["select", "confirm", "activate"]) {
         throw error
       }
     }
-    if (is_replaced(run, kernel) || (caller && is_replaced(callerRun, kernel, caller))) {
+    const callerRuns = callerObjects.every(one => has_object(kernel, ...one))
+    if (has_newer_object(run, kernel) || is_running(kernel, get_script(installer, kernel)) ||
+        (script && is_running(kernel, script, callerRuns ? script : null))) {
       return new Promise(() => {})
     }
   }

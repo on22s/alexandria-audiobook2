@@ -191,12 +191,12 @@ class EnvironmentCase(unittest.TestCase):
 const Environment = require(process.argv[1] + '/python_environment.js');
 const fs = require('fs');
 let log = '', shown = '';
-const stopped = [], api = {stop: async ({params}) => { stopped.push(require('path').relative(process.argv[1], params.uri)) }};
-const local = {}, running = {}, installer = process.argv[1] + '/install.js';
+const running = {}, stopped = [], api = {running, stop: async ({params}) => { stopped.push(require('path').relative(process.argv[1], params.uri)) }};
+const local = {}, installer = process.argv[1] + '/install.js';
 %s
 new Environment()[process.argv[2]]({params: JSON.parse(process.argv[3])}, (part, type) => {
   if (type === 'notify') { shown += part.html } else { log += part.raw }
-}, {platform: 'linux', gpu: process.argv[4], arch: 'x64', api, memory: {local}, running: uri => running[uri]}).then(value => console.log(JSON.stringify({value, log, shown, stopped})),
+}, {platform: 'linux', gpu: process.argv[4], arch: 'x64', api, memory: {local}}).then(value => console.log(JSON.stringify({value, log, shown, stopped})),
         error => console.log(JSON.stringify({error: error.message, log, shown, stopped})));
 ''' % before
         params = {'environment': self.environment_name, **(params or {})}
@@ -249,9 +249,9 @@ const installer = path.join(root, 'install.js');
 const local = {{}}, running = {{}};
 let log = '', shown = '';
 const stopped = [], extra = {{}};
-const api = {{stop: async ({{params}}) => {{ stopped.push(path.relative(root, params.uri)); }}}};
+const api = {{running, stop: async ({{params}}) => {{ stopped.push(path.relative(root, params.uri)); }}}};
 const ondata = (part, type) => {{ if (type === 'notify') {{ shown += part.html; }} else {{ log += part.raw; }} }};
-const kernel = {{platform: 'linux', gpu: process.argv[4], arch: 'x64', api, memory: {{local}}, running: uri => running[uri]}};
+const kernel = {{platform: 'linux', gpu: process.argv[4], arch: 'x64', api, memory: {{local}}}};
 const origExecCustom = cp.execFile[util.promisify.custom];
 let onProbe = null;
 const wrappedExec = function(...args) {{ return origExecCustom(...args); }};
@@ -605,6 +605,132 @@ const runDirect = async () => {
                                       setup='setTimeout(() => { delete local[installer]; }, 100);')
                 self.assert_stopped(done, 'Stop')
                 self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
+
+    # What Pinokio 8.4.1 does with a name of a script, and with a Stop on a page.
+    PINOKIO = """
+const home = path.dirname(root), app = path.basename(root), {resolve, isAbsolute} = PLATFORM;
+api.filePath = (uri, cwd) => {
+  if (uri.startsWith('http')) { return uri.includes('/known.git/') ? path.join(root, path.basename(uri)) : resolve(undefined); }
+  return uri.startsWith('~/') ? resolve(home, uri.slice(2)) : isAbsolute(uri) ? uri : resolve(cwd, uri);
+};
+const start = key => { running[key] = true; };
+const stop = key => {
+  for (const name of [key, api.filePath(key.split('?')[0], root)]) { delete running[name]; delete local[name]; }
+};
+"""
+
+    def pinokio(self, windows=False):
+        return self.PINOKIO.replace('PLATFORM', 'path.win32' if windows else 'path') + (
+            "kernel.platform = 'win32';" if windows else '')
+
+    def test_stop_finds_the_caller_under_each_of_its_names(self):
+        """A name that is not found lets the stopped update.js go on, and it then ends the new one (#3893)."""
+        update = "path.join(root, 'update.js')"
+        names = (
+            # caller, the key that Pinokio uses
+            ('its path', update, update),
+            ('a session of terminal.ejs', "`~/${app}/update.js&session=abc`", None),
+            ('a session of d.ejs', "`~/${app}/update.js?session=abc`", None),
+            ('a path with a session', update + " + '?session=abc'", None),
+            ('a path with a folder and a session', update + " + '?cwd=/home/abc&session=abc'", None),
+            ('a folder of the user', "`~/${app}/update.js`", update),
+            ('a web address', "'https://example.org/known.git/update.js'", update),
+            ('an unknown web address', "'https://example.org/other.git/update.js'", None),
+            ('a relative name', "'update.js'", update),
+            ('a path of Windows', "'C:/pinokio/api/aa2/update.js'", "'C:\\\\pinokio\\\\api\\\\aa2\\\\update.js'"),
+            ('a path of Windows that Pinokio keeps so', "'C:/pinokio/api/aa2/update.js'", None),
+        )
+        stories = (
+            ('only the installer stops', '', 'Stop'),
+            ('both stop', 'delete running[key]; delete local[key];', 'Stop'),
+            # status() of Pinokio reads this entry as a script that does not run.
+            ('both stop, and an entry stays', 'running[key] = false; delete local[key];', 'Stop'),
+            ('both stop, then Update again', 'delete running[key]; delete local[key]; start(key);', 'a new run'),
+            ('Update again beside it', "start(key.split(/[?&]/)[0] + '&session=other');", 'a new run'),
+        )
+        for name, caller, key in names:
+            for why, story, expected in stories:
+                with self.subTest(name=name, why=why):
+                    self._reset_app_envs()
+                    setup = self.pinokio('Windows' in name) + f"""
+const caller = {caller}, key = {key or 'caller'};
+start(installer); start(key);
+api.stop = async () => {{ stop(installer); {story} }};
+const runDirect = target => target.select({{params: {{environment: 'app'}}, parent: {{path: installer, caller}}}}, ondata, kernel);
+"""
+                    self.assert_stopped(self.call_race('select', setup=setup, direct=True), expected)
+
+    def test_stop_on_a_page_with_a_session_ends_the_run(self):
+        """Pinokio keeps the run under an id then, and Stop may not drop the object of install.js."""
+        for name in ('&session=abc', '?session=abc'):
+            for why, story in (('Stop', 'stop(id);'), ('Stop, then the same page again', 'stop(id); start(id);'),
+                               ('Stop, then Install', 'stop(id); start(installer);'),
+                               # Pinokio still counts the run of the page, and would go on with it.
+                               ('Stop of install.js without the session', 'stop(installer);')):
+                for method in ('select', 'confirm', 'activate'):
+                    with self.subTest(name=name, why=why, method=method):
+                        self._reset_app_envs()
+                        self.environment('env', '3.10')
+                        self.environment('.env-next', '3.14')
+                        for folder in ('env', '.env-next'):
+                            (self.app / folder / 'bin' / 'python').write_text('#!/bin/sh\nexec sleep 60\n')
+                        setup = self.pinokio() + f"""
+const id = `~/${{app}}/install.js{name}`;
+start(id);
+setTimeout(() => {{ {story} }}, 100);
+const runDirect = target => target[process.argv[2]](
+  {{params: JSON.parse(process.argv[3]), parent: {{id, path: installer}}}}, ondata, kernel);
+"""
+                        done = self.call_race(method, {'venv': '.env-next', 'python': '3.14', 'fallback': True},
+                                              setup=setup, direct=True)
+                        self.assert_stopped(done, why)
+                        self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
+
+    def test_stop_of_a_session_between_the_two_renames_brings_the_old_environment_back(self):
+        self.environment('env', '3.10')
+        self.environment('.env-next', '3.14')
+        setup = self.pinokio() + """
+const id = `~/${app}/install.js&session=abc`, rename = fs.promises.rename;
+start(id);
+fs.promises.rename = async (from, to) => {
+  if (from.endsWith('/env')) { stop(id); }
+  return rename(from, to);
+};
+const runDirect = target => target.activate(
+  {params: JSON.parse(process.argv[3]), parent: {id, path: installer}}, ondata, kernel);
+"""
+        done = self.call_race('activate', {'venv': '.env-next', 'python': '3.14', 'fallback': True}, setup=setup, direct=True)
+        self.assert_stopped(done, 'Stop')
+        self.assertEqual({'env': '3.10', '.env-next': '3.14'}, self.versions())
+
+    def test_install_after_a_stopped_session_gets_its_plan(self):
+        """The object that the Stop left must not stop the next run."""
+        self.environment('env', '3.10')
+        setup = self.pinokio() + """
+const id = `~/${app}/install.js&session=abc`;
+const runDirect = async target => {
+  const select = parent => target.select({params: {environment: 'app'}, parent}, ondata, kernel);
+  start(id);
+  extra.first = await select({id, path: installer});
+  stop(id);
+  extra.left = Boolean(local[installer]);
+  start(installer);
+  return select({path: installer});
+};
+"""
+        done = self.call_race('select', setup=setup, direct=True)
+        self.assertTrue(done['extra']['left'])
+        self.assertEqual([self.plan('.env-next', fallback=True)] * 2, [done['extra']['first'], done.get('value')])
+
+    def test_update_that_ends_beside_a_session_does_not_hold_it(self):
+        """The object of the path then belongs to the other run."""
+        setup = self.pinokio() + """
+const caller = `~/${app}/update.js&session=abc`, update = path.join(root, 'update.js');
+start(installer); start(caller); start(update); local[update] = {};
+api.stop = async () => { stop(installer); stop(update); };
+const runDirect = target => target.select({params: {environment: 'app'}, parent: {path: installer, caller}}, ondata, kernel);
+"""
+        self.assert_stopped(self.call_race('select', setup=setup, direct=True), 'Stop')
 
     def _reset_app_envs(self):
         for entry in list(self.app.iterdir()):
@@ -1280,7 +1406,7 @@ const [root, started, ended] = process.argv.slice(1), fs = require('fs'), local 
 Object.defineProperty(process, 'platform', {value: 'win32'});
 const kill = require('child_process').ChildProcess.prototype.kill, killed = [];
 require('child_process').ChildProcess.prototype.kill = function (signal) { killed.push(signal); return kill.call(this, 'SIGKILL'); };
-const kernel = {platform: 'win32', gpu: 'none', arch: 'x64', api: {stop: async () => {}}, memory: {local}, running: () => false};
+const kernel = {platform: 'win32', gpu: 'none', arch: 'x64', api: {stop: async () => {}}, memory: {local}};
 new (require(root + '/python_environment.js'))().activate(
   {params: {environment: 'app', venv: '.env-next', python: '3.14', fallback: true}}, () => {}, kernel);
 const end = Date.now() + 10000;
