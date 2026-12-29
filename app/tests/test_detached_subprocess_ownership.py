@@ -1,4 +1,5 @@
 """Native ownership invariants for descendants that escape the worker group."""
+from concurrent.futures import ThreadPoolExecutor, wait
 import os
 from pathlib import Path
 import queue
@@ -9,15 +10,176 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from hypothesis import example, given, strategies as st
 
 import core
+from tests import hypothesis_profile  # noqa: F401 - use the shared CI profile
 from tests.test_subprocess_finally import is_live
+
+
+class BatchOwnerTests(unittest.TestCase):
+    @given(exit_code=st.integers(0, 2**32 - 1), members=st.integers(0, 30))
+    @example(exit_code=1, members=1)
+    @example(exit_code=0, members=0)
+    def test_after_windows_supervisor_exit_only_an_active_job_gets_cancel(self, exit_code, members):
+        owner = Mock()
+        owner.job.get_active_process_count.return_value = members
+        exited = SimpleNamespace(pid=123, poll=lambda: exit_code)
+        owned = SimpleNamespace(pid=124, poll=lambda: exit_code,
+                                _alexandria_control=owner, _alexandria_windows_owner=owner)
+        state = dict(running=True, processes=[exited, owned], cancel=False)
+        with patch.dict(core.process_state, batch_review=state), \
+             patch.object(sys, 'platform', 'win32'), patch.object(subprocess, 'run') as taskkill, \
+             patch.object(os, 'killpg', create=True) as killpg:
+            core._batch_cancel_helper('batch_review')
+        self.assertTrue(state['cancel'])
+        if members:
+            owner.sendall.assert_called_once_with(f'{int(signal.SIGTERM)}\n'.encode())
+        else:
+            owner.sendall.assert_not_called()
+        taskkill.assert_not_called()
+        killpg.assert_not_called()
+
+    def test_windows_review_stops_job_without_closing_a_pipe_under_its_reader(self):
+        # An extra writer holds the pipe even after the job becomes empty.
+        read_fd, write_fd = os.pipe()
+        stream = os.fdopen(read_fd, 'r')
+        owner = Mock()
+        owner.job.get_active_process_count.return_value = 1
+        proc = Mock(pid=123, returncode=1, stdout=stream,
+                    _alexandria_control=owner, _alexandria_windows_owner=owner)
+        proc.poll.return_value = 1
+        state = dict(running=True, process=None, logs=[], cancel=False)
+
+        def terminate():
+            self.assertTrue(Path(proc._alexandria_cancel_path).is_file())
+            owner.job.get_active_process_count.return_value = 0
+
+        owner.terminate.side_effect = terminate
+        with patch.dict(core.process_state, batch_review=state), \
+             patch.object(sys, 'platform', 'win32'), patch.object(subprocess, 'run') as taskkill, \
+             patch.object(core, 'start_owned_subprocess', return_value=proc), \
+             patch.object(core, 'CANCEL_TERMINATE_GRACE_SECONDS', .05), \
+             ThreadPoolExecutor(max_workers=1) as executor:
+            result = executor.submit(core._stream_subprocess_to_logs, ['worker'], '.', state)
+            try:
+                wait([result], timeout=5)
+                self.assertTrue(result.done(), 'blocked on the extra writer')
+                self.assertEqual((1, []), result.result())
+                owner.terminate.assert_called_once_with()
+                owner.close.assert_called_once_with()
+                taskkill.assert_not_called()
+                self.assertFalse(stream.closed)
+            finally:
+                os.close(write_fd)
+                deadline = time.monotonic() + 3
+                while not stream.closed and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertTrue(stream.closed)
 
 
 @unittest.skipUnless(sys.platform == "linux", "Native Linux descendant ownership")
 class DetachedOwnershipTests(unittest.TestCase):
+    def test_dead_owner_with_silent_inherited_stdout_drains_last_line_and_stops_worker(self):
+        state: dict = dict(logs=[], process=None, pid=None, processes=[], cancel=False, paused=False)
+        code = """import signal,sys,time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+sys.stdout.write('ready\\ntail')
+sys.stdout.flush()
+time.sleep(20)
+"""
+        owner = None
+        with patch.object(core, 'CANCEL_TERMINATE_GRACE_SECONDS', .2), \
+             ThreadPoolExecutor(max_workers=1) as executor:
+            result = executor.submit(core._stream_subprocess_to_logs,
+                                     [sys.executable, '-c', code], os.getcwd(), state)
+            try:
+                deadline = time.monotonic() + 5
+                while not state['logs'] and not result.done() and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertEqual(['ready'], state['logs'])
+                owner = state['process']
+                pid, _ = owner._alexandria_worker_group
+                self.assertEqual(pid, os.getpgid(pid))
+                owner.kill()
+                self.assertEqual(-signal.SIGKILL, owner.wait(timeout=3))
+                wait([result], timeout=4)
+                self.assertTrue(result.done(), 'silent pipe still holds the task open')
+                self.assertFalse(is_live(pid))
+                self.assertEqual((-signal.SIGKILL, ['ready', 'tail']), result.result())
+                self.assertEqual(['ready', 'tail'], state['logs'])
+                self.assertFalse(state['cancel'])
+                self.assertIsNone(state['process'])
+                self.assertIsNone(state['pid'])
+                self.assertEqual([], state['processes'])
+                self.assertTrue(owner.stdout.closed)
+                self.assertEqual(-1, owner._alexandria_control.fileno())
+            finally:
+                owner = owner or state['process']
+                if owner is not None:
+                    pid, _ = owner._alexandria_worker_group
+                    try:
+                        os.killpg(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    owner.wait(timeout=3)
+
+    def test_batch_cancel_signals_workers_after_owner_or_group_leader_exit(self):
+        worker = """import os,pathlib,signal,sys,time
+def stop(*args):
+    pathlib.Path('term').touch()
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+print(os.getpid(), flush=True)
+time.sleep(20)
+"""
+        for supervised in (True, False):
+            with self.subTest(supervised=supervised), tempfile.TemporaryDirectory() as tmp:
+                command = [sys.executable, '-c', worker]
+                if supervised:
+                    proc = core.start_owned_subprocess(
+                        command, cwd=tmp, start_new_session=True, stdout=subprocess.PIPE)
+                    pgid, _ = proc._alexandria_worker_group
+                    control = proc._alexandria_control
+                else:
+                    launcher = 'import subprocess,sys; subprocess.Popen(sys.argv[1:])'
+                    proc = subprocess.Popen([sys.executable, '-c', launcher, *command],
+                                            cwd=tmp, start_new_session=True, stdout=subprocess.PIPE)
+                    pgid = proc.pid
+                    control = None
+                try:
+                    assert proc.stdout is not None
+                    pid = int(proc.stdout.readline())
+                    self.assertEqual(pgid, os.getpgid(pid))
+                    if supervised:
+                        proc.kill()
+                    self.assertEqual(-signal.SIGKILL if supervised else 0, proc.wait(timeout=3))
+                    self.assertTrue(is_live(pid))
+                    state = dict(running=True, processes=[proc], cancel=False)
+                    with patch.dict(core.process_state, batch_review=state), \
+                         patch.object(proc, '_alexandria_pgid', proc.pid, create=True):
+                        core._batch_cancel_helper('batch_review')
+                    deadline = time.monotonic() + 2
+                    while is_live(pid) and time.monotonic() < deadline:
+                        time.sleep(.01)
+                    self.assertTrue(state['cancel'])
+                    self.assertTrue((Path(tmp) / 'term').exists(), 'worker missed SIGTERM')
+                    self.assertFalse(is_live(pid))
+                finally:
+                    try:
+                        os.killpg(pgid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    proc.wait(timeout=3)
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+                    if control is not None:
+                        control.close()
+
     def check_descendant(self, retain_pipe):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
