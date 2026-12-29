@@ -540,6 +540,78 @@ class LexicalDashSinglesTests(unittest.TestCase):
             analysis = tp.get_segment_analysis(CURLY + "\n‘Is that all?’\n" + suffix, params)
             self.assertFalse(analysis.get("lexical_dash_singles"))
 
+    def test_unlabelled_prior_checkpoint_preserves_bracket_role_splits_and_rejects_tampers(self):
+        from bracket_roles import get_bracket_paragraphs, get_bracket_role_rows
+
+        nested = """—He left. 'She yelled "Go!"'—said Paul."""
+        narration = ("Today is a bright clear morning across the quiet northern valley where the old wooden "
+                     "bridge crosses the narrow stone river beside the harbor wall.")
+        for bracket_role, bracket_text in (("speech", "[Whispered voice]"), ("system", "[Level Up]"),
+                                           ("skip", "[SFX: thunder]")):
+            params = _get_params("lexical")
+            params.bracket_roles = {"square": bracket_role}
+            for chunks, done in (
+                    ([f"{nested}\n\n{bracket_text}\n\nHe walked away.\n‘Hello!’ Bob said.\nIt was named “Stop!”"], 1),
+                    ([f"{nested}\n\n{bracket_text}\n\nHe walked away.\n“Wait for me."], 1),
+                    ([f"{nested}\n\n{bracket_text}\n\nHe walked away.\n“Wait for", "me now.”"], 1),
+                    (["“Hello there,",
+                      f"“The day is gone.”\n{nested}\n\n{bracket_text}\n\nHe walked away.\n‘Hello!’ Bob said."], 2),
+                    ([f"{nested}\n\n{bracket_text}\n\nHe walked away.\n“Wait for me.”", "“Yes,” she said."], 2)):
+                analyses = list(tp.iter_chunk_quote_analyses(
+                    chunks, auto_quote_roles=False, bracket_roles=params.bracket_roles, style=""))
+                saved_rows, labels, counts = [], [], []
+                for chunk, ana in zip(chunks[:done], analyses[:done], strict=True):
+                    prior_ana = dict(ana, lexical_dash_singles=None) if ana.get("lexical_dash_singles") else ana
+                    dec_rows, dec_label = tp.quote_regions_decision(
+                        "lexical", chunk, prior_ana, True, True, auto_quote_roles=False, model_system=False)
+                    bp = get_bracket_paragraphs(chunk, prior_ana, params.bracket_roles, auto_quote_roles=False)
+                    br_rows, _ = get_bracket_role_rows(chunk, dec_rows, bp, origin="marks")
+                    saved_rows.extend(br_rows)
+                    labels.append(dec_label)
+                    counts.append(len(br_rows))
+                records = [{"text": chunk} for chunk in chunks]
+                spec = dict(chunk_digests=tp.get_segment_chunk_digests(records), params=vars(params),
+                            **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+                for labelled in (True, False):
+                    for counted in (True, False):
+                        ckpt = dict(stage="segment", chunks_done=done, segmented=saved_rows)
+                        if labelled:
+                            ckpt["resolutions"] = labels
+                        if counted:
+                            ckpt["segment_chunk_counts"] = counts
+                        self.assertIsNone(script._get_verified_checkpoint_cut(ckpt, records, spec))
+                        # Demoting a spoken row or dropping a spoken word must still fail with 409.
+                        for ri, row in enumerate(saved_rows):
+                            if row["type"] == "SPOKEN" and not row.get("bracket_role"):
+                                demoted = list(saved_rows)
+                                demoted[ri] = dict(row, type="NARRATOR")
+                                with self.assertRaises(HTTPException) as err:
+                                    script._get_verified_checkpoint_cut(dict(ckpt, segmented=demoted), records, spec)
+                                self.assertEqual(409, err.exception.status_code)
+                                break
+        # Pre-#3367 unlabelled printed speaker labels without `source_label` metadata still resume,
+        # while a spoofed `source_label` or dropped word fails with 409.
+        params = _get_params("lexical")
+        source_sl = f"{nested}\n\nALICE: “Wait for me,” she said.\n{narration}"
+        ana_sl = list(tp.iter_chunk_quote_analyses([source_sl], auto_quote_roles=False, style=""))[0]
+        sl_rows, _ = tp.quote_regions_decision(
+            "lexical", source_sl, dict(ana_sl, lexical_dash_singles=None), True, True, auto_quote_roles=False)
+        stripped = [{k: v for k, v in row.items() if k != "source_label"} for row in sl_rows]
+        records_sl = [{"text": source_sl}]
+        spec_sl = dict(chunk_digests=tp.get_segment_chunk_digests(records_sl), params=vars(params),
+                       **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+        for counted in (True, False):
+            ckpt = dict(stage="segment", chunks_done=1, segmented=stripped)
+            if counted:
+                ckpt["segment_chunk_counts"] = [len(stripped)]
+            self.assertIsNone(script._get_verified_checkpoint_cut(ckpt, records_sl, spec_sl))
+            spoofed = [dict(row, source_label="FAKE") if row["text"].startswith("He left") else row for row in sl_rows]
+            dropped = [dict(row, text="Wait for") if row["text"].startswith("Wait for") else row for row in sl_rows]
+            for bad in (spoofed, dropped):
+                with self.assertRaises(HTTPException) as err:
+                    script._get_verified_checkpoint_cut(dict(ckpt, segmented=bad), records_sl, spec_sl)
+                self.assertEqual(409, err.exception.status_code)
+
 
 if __name__ == "__main__":
     unittest.main()

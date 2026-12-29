@@ -1972,7 +1972,7 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     # Before #4466 either Lexical reading could settle the chunk. A known
     # marks decision rules out reopening even when the saved label is wrong.
     # Only a save without a label can use either split or a current reply.
-    splits = [()] * chunks_done
+    prior_settled = [()] * chunks_done
     if segmentation == "lexical":
         for i, now in enumerate(analyses):
             resolution = resolutions[i]
@@ -1982,14 +1982,12 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
             for before in (dict(now, lexical_dash_singles=None), pre_carry[i]):
                 if before is None:
                     continue
-                rows, label = get_prior_decision(admitted_chunks[i], before)
+                _, label = get_prior_decision(admitted_chunks[i], before)
                 if label not in STEP1_QUOTE_MARK_RESOLUTIONS:
                     continue
                 reopened[i] = False
                 if resolution == "resumed" or resolution == label:
-                    plain = _get_plain_rows(rows)
-                    if plain not in splits[i]:
-                        splits[i] = [*splits[i], plain]
+                    prior_settled[i] = (*prior_settled[i], before)
     # The model decided some dash turns that the quote marks settle since then (`— «Иди», — сказал он.`). Such a save
     # has a model label, so its rows are a reply that must pass the gate.
     older_dash_reading = [value is not None and resolution not in STEP1_QUOTE_MARK_RESOLUTIONS
@@ -2007,6 +2005,7 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     # `pre_carry` reads has its own label check (#3787).
     # Never replace a known earlier decision, e.g. narration of a named word,
     # with a different split that calls every quotation speech.
+    splits = [()] * chunks_done
     once_settled = [value is None and before is None and old_value is None and resolution == QUOTE_PRESEGMENTED
                     for resolution, value, before, old_value in zip(
                         resolutions, expected, pre_carry, earlier_expected, strict=True)]
@@ -2016,16 +2015,22 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
         splits = [_get_marks_splits(chunk, plain, now) if once else []
                   for chunk, plain, now, once in zip(
                       admitted_chunks, plain_analyses, analyses, once_settled, strict=False)]
-    if not all(reading or split for reading, split in zip(readings, splits, strict=True)):
+    if not all(reading or split or prior for reading, split, prior in zip(readings, splits, prior_settled, strict=True)):
         return False
     # The run's own format decides this. A label alone cannot ask for it.
     compact_run = _get_control_value(segment_controls, "pass1_format", "ordinary") == "compact"
 
     def check_chunk(index, chunk_rows):
-        if splits[index]:
-            if _get_plain_rows(chunk_rows) in splits[index]:
+        if splits[index] and _get_plain_rows(chunk_rows) in splits[index]:
+            return True
+        if prior_settled[index]:
+            if any(_get_exact_chunk_end(
+                    chunk_rows, 0, admitted_chunks[index], analysis,
+                    auto_quote_roles=auto_quote_roles, model_system=model_system,
+                    segmentation=segmentation) == len(chunk_rows)
+                   for analysis in prior_settled[index]):
                 return True
-            if segmentation == "lexical" and resolutions[index] == "resumed":
+            if resolutions[index] == "resumed":
                 # The reply can split the words differently. The model gate's
                 # recall tolerance must not excuse a damaged unlabelled save.
                 source = _get_label_rewritten_source(chunk_rows, analyses[index]["regions"])
@@ -2090,7 +2095,8 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
         """Yield each missing suffix, then resume once its result is in seen."""
         if index == chunks_done - 1:
             # The gate reads every row again for each row it refuses, so ask it only about a length it can accept.
-            return ((settled[index] or len(segmented) in get_model_chunk_ends(index, cursor, len(segmented)))
+            return ((settled[index] or bool(prior_settled[index])
+                     or len(segmented) in get_model_chunk_ends(index, cursor, len(segmented)))
                     and check_chunk(index, segmented[cursor:]))
         max_end = len(segmented) - (chunks_done - index - 1)
         for split in splits[index]:
@@ -2101,11 +2107,11 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
                     yield child
                 if seen[child]:
                     return True
-        if settled[index]:
+        if settled[index] or prior_settled[index]:
             ends = {_get_exact_chunk_end(
                 segmented, cursor, admitted_chunks[index], analysis,
                 auto_quote_roles=auto_quote_roles, model_system=model_system, segmentation=segmentation)
-                for analysis in readings[index]}
+                for analysis in (*(readings[index] if settled[index] else ()), *prior_settled[index])}
             for end in ends:
                 if end is not None and cursor < end <= max_end:
                     child = (index + 1, end)
@@ -2113,7 +2119,7 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
                         yield child
                     if seen[child]:
                         return True
-            if not analyses[index].get("dash_quote_marks"):
+            if settled[index] and not analyses[index].get("dash_quote_marks"):
                 return False
         for end in get_model_chunk_ends(index, cursor, max_end):
             child = (index + 1, end)

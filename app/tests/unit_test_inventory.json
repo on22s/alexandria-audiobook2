@@ -14146,6 +14146,7 @@
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_unclaimed_tagged_curly_dash_defers_and_double_dash_splits"
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_unlabelled_checkpoint_requires_the_whole_prior_split_or_a_valid_reply"
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_unlabelled_checkpoint_resumes_repaired_continuation_and_pre3215_splits"
+    , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_unlabelled_prior_checkpoint_preserves_bracket_role_splits_and_rejects_tampers"
   ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
