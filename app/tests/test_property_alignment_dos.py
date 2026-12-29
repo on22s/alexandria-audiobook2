@@ -17,6 +17,7 @@ import nanahoshi_epub_html_flow
 import nanahoshi_epub_markup_cleanup
 import nanahoshi_epub_navigation_text
 import nanahoshi_epub_text_decode
+import norn_epub_xml_safety
 from tests import hypothesis_profile
 
 _REF_UNSPOKEN_RE = re.compile(
@@ -217,7 +218,80 @@ def _make_package_epub(attributes, metadata):
     return output.getvalue()
 
 
+_DTD_VALUES = st.one_of(
+    st.builds('v'.__mul__, st.sampled_from((0, 1, 5, 40, 900, 2100))),
+    st.sampled_from(('&#160;', '&#38;amp;', 'S &amp; S', '<b/>', "<b t='1'>x</b>", '&e0;', '&#38;e1;')))
+
+
+@st.composite
+def dtd_pages(draw):
+    """An ASCII page with entities and attribute defaults on both sides of the limits."""
+    names = draw(st.lists(st.sampled_from(('e0', 'e1', 'lt')), max_size=3))
+    declarations = [f'<!ENTITY {name} "{draw(_DTD_VALUES)}">' for name in names]
+    for name in draw(st.lists(st.sampled_from(('t', 'u', 'n' * 40)), max_size=3)):
+        default = draw(st.sampled_from(('#IMPLIED', '""', '"&lt;"', '"&e0;"', f'"{"d" * 300}"')))
+        declarations.append(f'<!ATTLIST p {name} CDATA {default}>')
+    uses = [f'&{name};' for name in names] or ['x']
+    body = ''.join(
+        draw(st.sampled_from(('{}', '<p/>', '<p>{}</p>', '<q t="{}"/>'))).format(draw(st.sampled_from(uses)) * count)
+        * draw(st.sampled_from((1, 90)))
+        for count in draw(st.lists(st.sampled_from((0, 1, 12)), max_size=3)))
+    return f'<!DOCTYPE r [{"".join(declarations)}]><r>{body}{"x" * draw(st.sampled_from((0, 30000)))}</r>'
+
+
 class AlignmentDosPropertyTests(unittest.TestCase):
+    @given(page=dtd_pages())
+    @example(page='<!DOCTYPE r [<!ENTITY e0 "' + 'v' * 1000 + '">]><r>' + '&e0;' * 99 + '</r>')
+    @example(page='<!DOCTYPE r [<!ENTITY e0 "v"><!ATTLIST p t CDATA "&e0;">]><r><p/></r>')
+    @example(page='<!DOCTYPE r [<!ENTITY e0 "' + 'v' * 1003 + '">]><r>' + '&e0;' * 65 + 'x' * 30000 + '</r>')
+    def test_dtd_growth_is_bounded_and_matches_read_aloud(self, page):
+        raw = page.encode()
+        try:
+            # Newer Expat builds add a check of their own to read-aloud. Compare the shared limits.
+            with patch.object(norn_epub_xml_safety, '_tighten_expat_amplification'):
+                norn_epub_xml_safety._validate_raw_xml_entities(raw)
+        except norn_epub_xml_safety.UnsafeXmlEntityError:
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'DTD'):
+                alignment.parse_epub_tree(raw)
+            return
+        try:
+            root = alignment.parse_epub_tree(raw)
+        except ET.ParseError:
+            return  # An undefined or misplaced reference is malformed XML.
+        self.assertEqual(ET.tostring(ET.fromstring(page)), ET.tostring(root))
+        size = sum(len(text) for node in root.iter()
+                   for text in (node.tag, node.text or '', node.tail or '', *node.attrib.values()))
+        self.assertLessEqual(size, 3 * len(raw) + 64 * 1024)
+
+    @given(codec=st.sampled_from(('utf-16-le', 'utf-16-be')), lead=st.sampled_from(('', ' ', '\r\n\t', '\ufeff')),
+           tail=st.binary(max_size=12))
+    @example(codec='utf-16-le', lead=' ', tail=b'\x0b\0')
+    @example(codec='utf-16-be', lead=' ', tail=b'\xd8\0\0')
+    def test_no_tail_hides_a_utf16_dtd(self, codec, lead, tail):
+        page = '<!DOCTYPE r [<!ENTITY a "A"><!ENTITY b "&a;&a;">]><r>&b;</r>'
+        raw = (lead + page).encode(codec) + tail
+        with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'DTD'):
+            alignment.parse_epub_tree(raw)
+        self.assertEqual((None, []), alignment.get_epub_navigation_import_bytes(raw, 'nav.xhtml'))
+        for retained_only in (False, True):
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'DTD'):
+                alignment.get_epub_navigation_export_bytes(raw, 'nav.xhtml', retained_only=retained_only)
+
+    @given(codepoint=st.integers(1, 0x110000), pad=st.integers(0, 128), hex_ref=st.booleans())
+    @example(codepoint=65, pad=4500, hex_ref=False)
+    @example(codepoint=0x110000, pad=4500, hex_ref=True)
+    def test_navigation_numeric_padding_preserves_value_and_source(self, codepoint, pad, hex_ref):
+        prefix, digits = ('x', format(codepoint, 'x')) if hex_ref else ('', str(codepoint))
+        ref = f'&#{prefix}{"0" * pad}{digits};'
+        valid = codepoint <= 0x10FFFF and not 0xD800 <= codepoint <= 0xDFFF
+        visible, spans = nanahoshi_epub_text_decode._decode_xml_visible_chars(ref, {})
+        self.assertEqual(chr(codepoint) if valid else ref, visible)
+        self.assertEqual(ref, ''.join(ref[left:right] for left, right in spans))
+        page = (b'<?xml version="1.0" encoding="windows-1251"?><html><p><![CDATA['
+                + f'А {ref}'.encode() + b']]></p><p>\xcf\xf0</p></html>')
+        self.assertEqual((page, []), alignment.get_epub_navigation_import_bytes(page, 'nav.xhtml'))
+        self.assertEqual(page, alignment.get_epub_navigation_export_bytes(page, 'nav.xhtml'))
+
     def test_uses_the_shared_profile(self):
         for item in hypothesis_profile.given_test_settings(sys.modules[__name__]).values():
             self.assertEqual(hypothesis_profile.ACTIVE_SETTINGS, item)
