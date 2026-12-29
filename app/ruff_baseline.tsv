@@ -645,7 +645,6 @@ app/roxy_quote_region_match.py	BLE001	957e53ef20d178ca	_quote_region_findings - 
 app/roxy_quote_regions.py	B905	3af0365bdbf5549c	Preserve zip truncation until input lengths are checked.
 app/roxy_segment_quality.py	PERF401	763b40e1cc8dea63 763b40e1cc8dea63	The loop reads more clearly than a comprehension of this size.
 app/rudeus_voice_delivery.py	BLE001	5f28a8d4cd6d4a01	_is_catalogued_clip_file - Boundary reports failure or records an unavailable result.
-app/rudeus_voice_matching.py	PERF401	1fed396e2fe80e82	The loop reads more clearly than a comprehension of this size.
 app/rudeus_voice_mutations.py	B905	701ced25509c75e0	Preserve zip truncation until input lengths are checked.
 app/rudeus_voice_suggest.py	BLE001	8672322cca245c99	_suggest_voices_impl - Boundary reports failure or records an unavailable result.
 app/rudeus_voice_timeline.py	B905	64a0d593c539e82d 7afb094d3acb4e69 38f77189f90dd7cf	Preserve zip truncation until input lengths are checked.
