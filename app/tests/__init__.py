@@ -80,3 +80,13 @@ if not os.environ.get('ALEXANDRIA_DATA_DIR', '').strip():
 from tests import lock_watch
 
 lock_watch.install()
+
+# The HF runner starts unittest directly. Local shards and their children
+# already have a private cache. Seed direct workers before tests import librosa.
+# This import comes after the lock watch, which replaces the functions that the
+# shard runner imports by name.
+if os.environ.get('AA2_NUMBA_CACHE_TEMPLATE') and not os.environ.get('NUMBA_CACHE_DIR'):
+    from local_unit_shards import prepare_numba_cache
+    _numba_dir = tempfile.TemporaryDirectory(prefix='aa2-test-numba-')
+    atexit.register(_numba_dir.cleanup)
+    os.environ['NUMBA_CACHE_DIR'] = prepare_numba_cache(_numba_dir.name)

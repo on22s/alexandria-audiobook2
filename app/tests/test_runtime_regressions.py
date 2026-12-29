@@ -83,7 +83,7 @@ class RuntimeTests(unittest.TestCase):
              patch.object(voicelab_module, "check_global_gpu_lock"), \
              patch.object(voicelab_module, "list_adapters_needing_recovery",
                           return_value=[{"adapter_id": "voice", "operation": "swap"}]), \
-             patch.object(voicelab_module, "claim_gpu_task") as claim:
+             patch_family((core_module, voicelab_module), "claim_gpu_task") as claim:
             with self.assertRaises(HTTPException) as raised:
                 asyncio.run(voicelab_module.voicelab_start(request, object()))
         self.assertEqual(409, raised.exception.status_code)
@@ -1310,7 +1310,7 @@ class RuntimeTests(unittest.TestCase):
         report = {"preflight_id": "new", "blockers": [], "_zips_dir": "/zips",
                   "_profiler_model": ""}
         with patch.object(voicelab_module, "_build_voicelab_preflight", return_value=report), \
-             patch.object(voicelab_module, "claim_gpu_task") as claim:
+             patch_family((core_module, voicelab_module), "claim_gpu_task") as claim:
             with self.assertRaises(HTTPException) as raised:
                 asyncio.run(voicelab_module.voicelab_start(request, None))
         self.assertEqual(409, raised.exception.status_code)

@@ -8,7 +8,9 @@ from unittest.mock import patch
 from fastapi import HTTPException
 
 import benchmark_environment
+import core
 from routers import benchmark
+from tests.refactor_patch_helpers import patch_family
 
 
 def _tts_request(target, settings=None):
@@ -172,7 +174,7 @@ class BenchmarkApiTests(unittest.TestCase):
                      "preflight_id": "fresh", "benchmark_state": "ready"}
         with patch.object(benchmark, "_build_benchmark_preflight",
                           return_value=preflight), \
-             patch.object(benchmark, "claim_gpu_task") as claim:
+             patch_family((core, benchmark), "claim_gpu_task") as claim:
             with self.assertRaises(HTTPException) as raised:
                 asyncio.run(benchmark.benchmark_start(
                     benchmark.BackgroundTasks(), request))

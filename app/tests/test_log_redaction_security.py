@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -29,6 +30,7 @@ from review_startup import (
 )
 from tests.refactor_patch_helpers import patch_family
 from tests.review_startup_family import REVIEW_STARTUP_FAMILY
+from tests.test_support import assert_linear_time, get_cpu_seconds
 
 
 class LogRedactionSecurityTests(unittest.TestCase):
@@ -2025,32 +2027,31 @@ class LogRedactionSecurityTests(unittest.TestCase):
         self.assertEqual('<redacted>', get_path_free_text('prefix.https://example.invalid/b'))
 
     def test_3257_periodic_dotted_hosts_stay_linear(self):
-        path_cases = [
-            ('periodic_2k_absent', 'host=' + '1.' * 2000 + 'b ' + '1.' * 10000),
-            ('periodic_3k_absent', 'host=' + '1.' * 3000 + 'b ' + '1.' * 15000),
-            ('periodic_2k_present', 'host=' + '1.' * 2000 + '1 ' + '1.' * 10000),
-        ]
-        for name, line in path_cases:
+        def check_path(prefix, *, present):
+            host = prefix + ('1' if present else 'b')
+            text = prefix * 5
+            expected = '<redacted>.' if present else text
+            self.assertEqual('<redacted> ' + expected, get_path_free_text('host=' + host + ' ' + text))
+
+        def check_token(prefix, *, present):
+            token = prefix + ('a' if present else 'b')
+            text = prefix * 5
+            expected = '<redacted>.' if present else text
+            self.assertEqual(expected, redact_known_tokens(text, [token]))
+
+        # Count CPU work, excluding scheduler delays and unrelated garbage collection.
+        # Grow both the token and the text so rescanning each dotted suffix costs O(n²).
+        for name, check, unit in (
+            ('periodic_2k_absent', partial(check_path, present=False), '1.'),
+            ('periodic_2k_present', partial(check_path, present=True), '1.'),
+            ('tok_absent', partial(check_token, present=False), 'a.'),
+            ('tok_present', partial(check_token, present=True), 'a.'),
+        ):
             with self.subTest(case=name):
-                started = time.perf_counter()
-                out = get_path_free_text(line)
-                elapsed = time.perf_counter() - started
-                self.assertLess(elapsed, 0.25, f'{name} took {elapsed:.3f}s')
-                self.assertTrue(out.startswith('<redacted> '))
-        token_cases = [
-            ('tok_absent', 'a.' * 10000, ['a.' * 2000 + 'b'], 'a.' * 10000),
-            ('tok_present', 'a.' * 10000, ['a.' * 2000 + 'a'], None),
-        ]
-        for name, text, tokens, expected in token_cases:
-            with self.subTest(case=name):
-                started = time.perf_counter()
-                out = redact_known_tokens(text, tokens)
-                elapsed = time.perf_counter() - started
-                self.assertLess(elapsed, 0.25, f'{name} took {elapsed:.3f}s')
-                if expected is not None:
-                    self.assertEqual(expected, out)
-                else:
-                    self.assertEqual('<redacted>.', out)
+                self.assertLess(get_cpu_seconds(partial(check, unit * 2000)), 0.25)
+                assert_linear_time(self, check, unit.__mul__, 2000)
+        with self.subTest(case='periodic_3k_absent'):
+            self.assertLess(get_cpu_seconds(partial(check_path, '1.' * 3000, present=False)), 0.25)
 
     def test_3262_traceback_redacts_folder_containing_newline(self):
         code = compile('raise RuntimeError("boom")', '/srv/Zq7Private\nHiddenFolder/Zq7Secret.py', 'exec')

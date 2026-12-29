@@ -170,7 +170,9 @@ class ProfilerPreflightIdentityTests(unittest.TestCase):
         from unittest.mock import patch
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
+        import core
         from routers import voicelab
+        from tests.refactor_patch_helpers import patch_family
         api = FastAPI()
         api.include_router(voicelab.router)
         probe = {'torch': 'fixture', 'hip': None, 'gpu': None,
@@ -195,7 +197,7 @@ class ProfilerPreflightIdentityTests(unittest.TestCase):
                  patch.object(voicelab, '_run_profiler_preflight'), \
                  patch.object(voicelab.shutil, 'disk_usage', return_value=SimpleNamespace(free=30 * 1024 ** 3)), \
                  patch.object(voicelab, 'check_global_gpu_lock', side_effect=AssertionError('stale preflight reached GPU guard')) as gpu, \
-                 patch.object(voicelab, 'claim_gpu_task') as claim, \
+                 patch_family((core, voicelab), 'claim_gpu_task') as claim, \
                  patch.object(voicelab, 'schedule_claimed_background_task') as schedule:
                 for stage in ('quality', 'dedup', 'train', 'evaluate', 'profile', 'name'):
                     with self.subTest(stage=stage):

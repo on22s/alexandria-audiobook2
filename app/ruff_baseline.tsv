@@ -1436,9 +1436,8 @@ app/tests/test_project_status_journal.py	B023	0897fd11add90237 074e2d2ee86b7859 
 app/tests/test_project_status_journal.py	BLE001	28b4f40317348030	run - Fixture captures exceptions for observation or cleanup.
 app/tests/test_promote_adapters.py	B023	5a3c1dca39486ee6 4784a2593e06b5f4 06d97e4d526c907f	Keep loop closure binding pending a lifetime review.
 app/tests/test_promote_adapters.py	F811	06e098decb133320	Existing repeated definition outside app modules. Confirm which one runs before removal.
-app/tests/test_promotion_publication_transaction.py	B905	edd8168dd76c4d0b	Preserve zip truncation until input lengths are checked.
 app/tests/test_promotion_publication_transaction.py	F401	bea200c180e99a4c	Existing unused import outside app modules. Check patch targets and side effects before removal.
-app/tests/test_promotion_publication_transaction.py	F841	809892d329b8c05e ef7be24d5d2549a5	Existing unused result outside app modules. Check whether the call matters before removal.
+app/tests/test_promotion_publication_transaction.py	F841	ef7be24d5d2549a5	Existing unused result outside app modules. Check whether the call matters before removal.
 app/tests/test_prompt_defaults_recovery_js.py	F401	fe0b74d4cc1553b6	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_prompt_negative_cache.py	B007	98365956278e3cfa	Retain the existing loop unpacking.
 app/tests/test_prompt_reset_defaults_js.py	F401	2b9374e0a19c0565 c0ebd261bad3ed9b	Existing unused import outside app modules. Check patch targets and side effects before removal.
@@ -1748,7 +1747,7 @@ app/tests/test_subprocess_log_batches.py	BLE001	5d9f9db53bab5884	run - Fixture c
 app/tests/test_suggestion_candidate_queue_js.py	F401	946640a9dc2a0d21	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_suite_imports_are_ci_installable.py	PERF401	7e4b598019a20f1f	Existing code outside app modules. Fix it when editing this code.
 app/tests/test_support.py	BLE001	0f966840676bceb1	read - Fixture captures exceptions for observation or cleanup.
-app/tests/test_support.py	F401	b06e42bed6e58064 73da7c7b933b7b2f 2b516edbd9a9a142 d3d5bfcb5f519a14	Existing unused import outside app modules. Check patch targets and side effects before removal.
+app/tests/test_support.py	F401	b06e42bed6e58064 73da7c7b933b7b2f	Existing unused import outside app modules. Check patch targets and side effects before removal.
 app/tests/test_synthesis_audio.py	B023	7bab5e5738e0a581 5e55a1d2603c1019 11ba5efae936f23e	Keep loop closure binding pending a lifetime review.
 app/tests/test_synthesis_audio.py	BLE001	3e3718155d3ab801	attachment - Fixture captures exceptions for observation or cleanup.
 app/tests/test_synthesis_audio.py	F841	038c867191efa18e	Existing unused result outside app modules. Check whether the call matters before removal.

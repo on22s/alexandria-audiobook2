@@ -87,7 +87,9 @@ class AdapterCheckpointTransactionTests(unittest.TestCase):
         return adapter
 
     def child(self,target,*args):
-        process=start_adapter_fixture_process(target,*args);process.join(HANG_SECONDS)
+        preload_peft = target not in (_crash_recover, _crash_manifest_recover)
+        process = start_adapter_fixture_process(target, *args, preload_peft=preload_peft)
+        process.join(HANG_SECONDS)
         if process.is_alive():process.terminate();process.join(5);self.fail('owned child did not finish')
         return process.exitcode
 

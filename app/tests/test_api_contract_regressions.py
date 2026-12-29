@@ -230,7 +230,7 @@ class ApiContractTests(unittest.TestCase):
                  patch.object(preparer_router, "_resolve_preparer_interpreter", return_value="python"), \
                  patch.object(preparer_router, "check_global_gpu_lock"), \
                  patch.object(preparer_router, "check_disk_space", return_value=(True, 10)), \
-                 patch.object(preparer_router, "claim_gpu_task") as claim, \
+                 patch_family((core, preparer_router), "claim_gpu_task") as claim, \
                  patch.object(preparer_router, "_save_upload_limited", new_callable=AsyncMock,
                               wraps=preparer_router._save_upload_limited) as save:
                 with self.assertRaises(HTTPException) as raised:
