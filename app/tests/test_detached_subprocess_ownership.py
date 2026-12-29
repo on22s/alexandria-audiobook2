@@ -1,5 +1,6 @@
 """Native ownership invariants for descendants that escape the worker group."""
 from concurrent.futures import ThreadPoolExecutor, wait
+import io
 import os
 from pathlib import Path
 import queue
@@ -81,6 +82,151 @@ class BatchOwnerTests(unittest.TestCase):
                     time.sleep(.01)
                 self.assertTrue(stream.closed)
 
+    def test_windows_noisy_surviving_worker_is_stopped_after_supervisor_exit(self):
+        read_fd, write_fd = os.pipe()
+        stream = os.fdopen(read_fd, 'r')
+        stop_writer = threading.Event()
+
+        def noisy_writer():
+            try:
+                for i in range(200):
+                    os.write(write_fd, f'tick-{i}\n'.encode())
+                    if stop_writer.wait(.05):
+                        break
+            finally:
+                os.close(write_fd)
+
+        writer = threading.Thread(target=noisy_writer, daemon=True)
+        writer.start()
+        owner = Mock()
+        owner.job.get_active_process_count.return_value = 1
+
+        def terminate():
+            owner.job.get_active_process_count.return_value = 0
+            stop_writer.set()
+
+        owner.terminate.side_effect = terminate
+        proc = Mock(pid=123, returncode=1, stdout=stream,
+                    _alexandria_control=owner, _alexandria_windows_owner=owner)
+        proc.poll.return_value = 1
+        proc.wait.return_value = 1
+        state = dict(running=True, process=None, logs=[], cancel=False)
+        with patch.dict(core.process_state, batch_review=state), \
+             patch.object(sys, 'platform', 'win32'), patch.object(subprocess, 'run') as taskkill, \
+             patch.object(core, 'start_owned_subprocess', return_value=proc), \
+             patch.object(core, 'CANCEL_TERMINATE_GRACE_SECONDS', .05), \
+             ThreadPoolExecutor(max_workers=1) as executor:
+            result = executor.submit(core._stream_subprocess_to_logs, ['worker'], '.', state)
+            try:
+                rc, lines = result.result(timeout=5)
+                self.assertEqual(1, rc)
+                self.assertEqual('tick-0', lines[0])
+                self.assertEqual(lines, state['logs'])
+                owner.terminate.assert_called_once_with()
+                owner.close.assert_called_once_with()
+                taskkill.assert_not_called()
+                self.assertTrue(stream.closed)
+            finally:
+                stop_writer.set()
+                writer.join(timeout=3)
+
+    @given(pid=st.integers(1, 2**31 - 1))
+    @example(pid=1)
+    def test_only_a_recorded_private_posix_group_allows_a_probe_after_exit(self, pid):
+        cases = (
+            SimpleNamespace(pid=pid, poll=lambda: 0),
+            SimpleNamespace(pid=pid, poll=lambda: 0, _alexandria_pgid=pid + 1),
+            SimpleNamespace(pid=0, poll=lambda: 0, _alexandria_pgid=0),
+            SimpleNamespace(pid=-pid, poll=lambda: 0, _alexandria_pgid=-pid),
+            SimpleNamespace(pid=pid, poll=lambda: 0, _alexandria_pgid=float(pid)),
+            SimpleNamespace(pid=1, poll=lambda: 0, _alexandria_pgid=True),
+        )
+        private = SimpleNamespace(pid=pid, poll=lambda: 0, _alexandria_pgid=pid)
+        state = dict(running=True, processes=[*cases, private], cancel=False)
+        with patch.object(sys, 'platform', 'linux'), \
+             patch.dict(core.process_state, batch_review=state), \
+             patch('subprocess_ownership.is_subprocess_tree_running', return_value=True) as probe, \
+             patch.object(core, '_send_signal_tree') as send_sig:
+            core._batch_cancel_helper('batch_review')
+            # The same group metadata cannot substitute for a Windows job.
+            with patch.object(sys, 'platform', 'win32'):
+                self.assertFalse(core._has_surviving_workers(private))
+        probe.assert_called_once_with(private)
+        send_sig.assert_called_once_with(private, signal.SIGTERM)
+
+    def test_stream_resumes_private_posix_group_before_stopping_and_drains_tail(self):
+        # More than two full bursts. A busy queue must not delay the first poll.
+        lines = [str(i) for i in range(300)]
+        proc = SimpleNamespace(pid=42, poll=lambda: 0, returncode=0, wait=lambda timeout: 0,
+                               stdout=io.StringIO('\n'.join(lines)))
+        state = dict(logs=[], paused=True, cancel=False)
+        sigcont = getattr(signal, 'SIGCONT', 18)
+        events = []
+
+        def stop(process, *, timeout, force_after_grace=False):
+            events.append(('stop', process.pid, state['paused']))
+            self.assertLessEqual(len(state['logs']), 128)
+            self.assertEqual(core.CANCEL_TERMINATE_GRACE_SECONDS, timeout)
+            self.assertTrue(force_after_grace)
+
+        with patch.object(sys, 'platform', 'linux'), \
+             patch.object(signal, 'SIGCONT', sigcont, create=True), \
+             patch.object(core, 'start_owned_subprocess', return_value=proc), \
+             patch('subprocess_ownership.is_subprocess_tree_running', return_value=True), \
+             patch.object(core, '_send_signal_tree', side_effect=lambda p, s: events.append((s, p.pid))), \
+             patch.object(core, 'stop_owned_subprocess', side_effect=stop):
+            self.assertEqual((0, lines), core._stream_subprocess_to_logs(['worker'], '.', state))
+        self.assertEqual([(sigcont, 42), ('stop', 42, False)], events)
+        self.assertEqual(lines, state['logs'])
+
+    def test_batch_cancel_skips_exited_process_before_resuming_paused_worker(self):
+        exited = SimpleNamespace(pid=11, poll=lambda: 0)
+        live = SimpleNamespace(pid=22, poll=lambda: None)
+        sent = []
+        state = dict(running=True, processes=[exited, live], paused=True, cancel=False)
+        sigcont = getattr(signal, 'SIGCONT', 18)
+        with patch.object(sys, 'platform', 'linux'), \
+             patch.object(signal, 'SIGCONT', sigcont, create=True), \
+             patch.dict(core.process_state, batch_review=state), \
+             patch.object(core, '_send_signal_tree', side_effect=lambda p, s: sent.append((p.pid, s))):
+            core._batch_cancel_helper('batch_review')
+        self.assertEqual([(22, sigcont), (22, signal.SIGTERM)], sent)
+        self.assertFalse(state['paused'])
+
+    def _check_remaining_grace_after_owner_exit(self, already_killed, expected_grace):
+        owner = Mock()
+        owner.job.get_active_process_count.return_value = 1
+        proc = Mock(pid=123, returncode=1, stdout=io.StringIO('a\nb\n' if already_killed else 'a\n'),
+                    _alexandria_control=owner, _alexandria_windows_owner=owner)
+        proc.poll.side_effect = lambda: 1 if not already_killed or owner.terminate.called else None
+        proc.wait.return_value = 1
+        state = dict(running=True, process=None, logs=[], cancel=True)
+
+        def fake_monotonic():
+            if not Path(proc._alexandria_cancel_path).exists():
+                return 10.0
+            # Draining the tail after cleanup must not trigger another kill.
+            if already_killed or stop.called:
+                return 22.0 if owner.terminate.called else 21.0
+            return 17.0
+
+        with patch.dict(core.process_state, batch_review=state), \
+             patch.object(sys, 'platform', 'win32'), \
+             patch.object(core, 'start_owned_subprocess', return_value=proc), \
+             patch.object(core, 'CANCEL_TERMINATE_GRACE_SECONDS', 10.0), \
+             patch.object(core, 'time', wraps=time) as clock, \
+             patch.object(core, 'stop_owned_subprocess') as stop:
+            clock.monotonic.side_effect = fake_monotonic
+            rc, _ = core._stream_subprocess_to_logs(['worker'], '.', state)
+        self.assertEqual(1, rc)
+        self.assertEqual(already_killed, owner.terminate.called)
+        stop.assert_called_once_with(proc, timeout=expected_grace, force_after_grace=already_killed)
+
+    def test_already_cancelled_task_preserves_remaining_grace_after_owner_exit(self):
+        for already_killed, expected_grace in ((False, 3.0), (True, 0.0)):
+            with self.subTest(already_killed=already_killed):
+                self._check_remaining_grace_after_owner_exit(already_killed, expected_grace)
+
 
 @unittest.skipUnless(sys.platform == "linux", "Native Linux descendant ownership")
 class DetachedOwnershipTests(unittest.TestCase):
@@ -116,6 +262,48 @@ time.sleep(20)
                 self.assertIsNone(state['process'])
                 self.assertIsNone(state['pid'])
                 self.assertEqual([], state['processes'])
+                self.assertTrue(owner.stdout.closed)
+                self.assertEqual(-1, owner._alexandria_control.fileno())
+            finally:
+                owner = owner or state['process']
+                if owner is not None:
+                    pid, _ = owner._alexandria_worker_group
+                    try:
+                        os.killpg(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    owner.wait(timeout=3)
+
+    def test_dead_owner_with_continuous_stdout_stops_surviving_worker(self):
+        state: dict = dict(logs=[], process=None, pid=None, processes=[], cancel=False, paused=False)
+        code = """import signal,time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+for i in range(400):
+    print(f'tick-{i}', flush=True)
+    time.sleep(.05)
+"""
+        owner = None
+        with patch.object(core, 'CANCEL_TERMINATE_GRACE_SECONDS', .2), \
+             ThreadPoolExecutor(max_workers=1) as executor:
+            result = executor.submit(core._stream_subprocess_to_logs,
+                                     [sys.executable, '-c', code], os.getcwd(), state)
+            try:
+                deadline = time.monotonic() + 5
+                while not state['logs'] and not result.done() and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertTrue(state['logs'])
+                self.assertEqual('tick-0', state['logs'][0])
+                owner = state['process']
+                self.assertIsNotNone(owner)
+                pid, _ = owner._alexandria_worker_group
+                owner.kill()
+                self.assertEqual(-signal.SIGKILL, owner.wait(timeout=3))
+                wait([result], timeout=4)
+                self.assertTrue(result.done(), 'continuous stdout prevented stopping surviving worker')
+                self.assertFalse(is_live(pid))
+                rc, lines = result.result()
+                self.assertEqual(-signal.SIGKILL, rc)
+                self.assertEqual(state['logs'], lines)
                 self.assertTrue(owner.stdout.closed)
                 self.assertEqual(-1, owner._alexandria_control.fileno())
             finally:

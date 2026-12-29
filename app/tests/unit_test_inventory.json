@@ -7018,9 +7018,15 @@
   ]
   , "test_detached_subprocess_ownership": [
     "tests.test_detached_subprocess_ownership.BatchOwnerTests.test_after_windows_supervisor_exit_only_an_active_job_gets_cancel"
+    , "tests.test_detached_subprocess_ownership.BatchOwnerTests.test_already_cancelled_task_preserves_remaining_grace_after_owner_exit"
+    , "tests.test_detached_subprocess_ownership.BatchOwnerTests.test_batch_cancel_skips_exited_process_before_resuming_paused_worker"
+    , "tests.test_detached_subprocess_ownership.BatchOwnerTests.test_only_a_recorded_private_posix_group_allows_a_probe_after_exit"
+    , "tests.test_detached_subprocess_ownership.BatchOwnerTests.test_stream_resumes_private_posix_group_before_stopping_and_drains_tail"
+    , "tests.test_detached_subprocess_ownership.BatchOwnerTests.test_windows_noisy_surviving_worker_is_stopped_after_supervisor_exit"
     , "tests.test_detached_subprocess_ownership.BatchOwnerTests.test_windows_review_stops_job_without_closing_a_pipe_under_its_reader"
     , "tests.test_detached_subprocess_ownership.DetachedOwnershipTests.test_batch_cancel_signals_workers_after_owner_or_group_leader_exit"
     , "tests.test_detached_subprocess_ownership.DetachedOwnershipTests.test_closed_pipe_does_not_release_a_live_descendant"
+    , "tests.test_detached_subprocess_ownership.DetachedOwnershipTests.test_dead_owner_with_continuous_stdout_stops_surviving_worker"
     , "tests.test_detached_subprocess_ownership.DetachedOwnershipTests.test_dead_owner_with_silent_inherited_stdout_drains_last_line_and_stops_worker"
     , "tests.test_detached_subprocess_ownership.DetachedOwnershipTests.test_inherited_pipe_timeout_keeps_descendant_owned"
     , "tests.test_detached_subprocess_ownership.DetachedOwnershipTests.test_internal_owner_failure_reaps_work_before_returning_error"

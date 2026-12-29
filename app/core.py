@@ -1640,7 +1640,7 @@ def _has_surviving_workers(process):
             return False  # Never run taskkill on a reaped PID.
     elif getattr(process, '_alexandria_control', None) is None:
         pgid = getattr(process, '_alexandria_pgid', None)
-        if not pgid or pgid != process.pid:
+        if type(pgid) is not int or pgid <= 0 or pgid != process.pid:
             return False
     return is_subprocess_tree_running(process)
 
@@ -1957,6 +1957,23 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
         own_lines: List[str] = []
         terminate_requested_at = None
         kill_sent = False
+        workers_stopped = False
+
+        def _stop_surviving_workers():
+            nonlocal workers_stopped
+            if workers_stopped or not _has_surviving_workers(process):
+                return
+            _resume_if_paused(state, process)
+            # Owner exit must not restart a cancellation already in progress.
+            grace = CANCEL_TERMINATE_GRACE_SECONDS
+            if kill_sent:
+                grace = 0.0
+            elif terminate_requested_at is not None:
+                grace = max(0.0, grace - (time.monotonic() - terminate_requested_at))
+            stop_owned_subprocess(
+                process, timeout=grace,
+                force_after_grace=(grace == 0.0 or sys.platform != 'win32'))
+            workers_stopped = True
 
         def publish_logs(log_entries):
             # Preserve the shared list and publish the exact bounded tail once
@@ -1976,7 +1993,7 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
             # Graceful group termination first; force-kill the same group if a child
             # or grandchild ignores SIGTERM and keeps the output pipe open.
             nonlocal terminate_requested_at, kill_sent
-            if state.get("cancel"):
+            if state.get("cancel") and not workers_stopped:
                 was_killed = kill_sent
                 terminate_requested_at, kill_sent = apply_cancel_escalation(
                     process, terminate_requested_at, kill_sent)
@@ -2013,8 +2030,7 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
                 if process.poll() is not None:
                     # A surviving worker can hold the writer open indefinitely.
                     # Stop it before waiting for EOF, then drain any final lines.
-                    if _has_surviving_workers(process):
-                        stop_owned_subprocess(process, timeout=CANCEL_TERMINATE_GRACE_SECONDS)
+                    _stop_surviving_workers()
                     reader.join(timeout=1)
                     if log_queue.empty():
                         logger.warning("Subprocess exited without a final stdout marker")
@@ -2073,6 +2089,9 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
 
             if log_entries:
                 publish_logs(log_entries)
+            # A surviving writer can keep the queue busy indefinitely.
+            if process.poll() is not None:
+                _stop_surviving_workers()
             if pending_lines[-1] is None:
                 break
 
