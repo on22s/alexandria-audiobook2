@@ -197,7 +197,7 @@ with patch.object(GenerationCheckpointDeltas,'save_checkpoint',save),patch_famil
         class Interrupted(BaseException):
             pass
 
-        def check(first, labels, split):
+        def check(first, labels, split, expected_saved=None):
             requests = []
 
             def create(**kwargs):
@@ -221,7 +221,7 @@ with patch.object(GenerationCheckpointDeltas,'save_checkpoint',save),patch_famil
                     self.assertEqual(expected, requests)
                     saved = tp.load_generation_delta_checkpoint(Path(tp.three_pass_checkpoint_path(output)))
                     self.assertEqual(['clean'], saved['resolutions'])
-                    self.assertEqual(split, saved['segmented'])
+                    self.assertEqual(split if expected_saved is None else expected_saved, saved['segmented'])
 
         check("‘Keep going,’ Inez said.", ['NARRATOR'],
               [dict(type='SPOKEN', text='Keep going,'), dict(type='NARRATOR', text='Inez said.')])
@@ -231,6 +231,11 @@ with patch.object(GenerationCheckpointDeltas,'save_checkpoint',save),patch_famil
                 check("‘Stop!’ Inez said. “Ready?” Ada asked.", [label, 'NARRATOR', 'SPOKEN', 'NARRATOR'],
                       [dict(type='SPOKEN', text='Stop!'), dict(type='NARRATOR', text='Inez said.'),
                        dict(type='SPOKEN', text='Ready?'), dict(type='NARRATOR', text='Ada asked.')])
+        check("[Notice: ‘Active.]\n‘Keep going,’ Inez said.", ['SYSTEM', 'NARRATOR'],
+              [dict(type='SYSTEM', text='[Notice: ‘Active.]'),
+               dict(type='SPOKEN', text='Keep going,'), dict(type='NARRATOR', text='Inez said.')],
+              [dict(type='NARRATOR', text='[Notice: ‘Active.]', bracket_role='system'),
+               dict(type='SPOKEN', text='Keep going,'), dict(type='NARRATOR', text='Inez said.')])
 
     def test_native_tag_check_keeps_a_saved_near_miss_in_another_chunk(self):
         from chunk_quality import is_segment_near_miss

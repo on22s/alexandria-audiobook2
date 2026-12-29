@@ -5526,6 +5526,8 @@
     , "tests.test_compact_pass1.SegmentChunkCompactTest.test_compact_keeps_a_spoken_unit_and_its_tag_separate_with_system_allowed"
     , "tests.test_compact_pass1.SegmentChunkCompactTest.test_compact_keeps_narrated_single_marks_with_system_allowed"
     , "tests.test_compact_pass1.SegmentChunkCompactTest.test_compact_narration_cannot_swallow_tagged_speech"
+    , "tests.test_compact_pass1.SegmentChunkCompactTest.test_compact_narration_rejects_tagged_single_speech_across_non_auto_modes"
+    , "tests.test_compact_pass1.SegmentChunkCompactTest.test_compact_narration_rejects_tagged_single_speech_after_system_line_single_mark"
     , "tests.test_compact_pass1.SegmentChunkCompactTest.test_gate_rejection_returns_empty_for_fallback"
     , "tests.test_compact_pass1.SegmentChunkCompactTest.test_unusable_reply_returns_empty_for_fallback"
     , "tests.test_compact_pass1.SettingsTest.test_cli_flag_overrides_config"
