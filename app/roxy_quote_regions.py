@@ -5,6 +5,7 @@ import re
 from lazy_regex import lazy_compile
 from recall_core import tokens
 from qwen_align import split_sentences
+from aisha_dash_dialogue import get_dash_comma_tails
 from dialogue_spans import (
     BLANK_LINE as _BLANK_LINE,
     HORIZONTAL_SPACE as _HORIZONTAL_SPACE,
@@ -909,6 +910,11 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             line_end = dash_lines[index]
             parts, ambiguous, _, tails, nested = (
                 dash_readings.get(index) or _get_dash_line_reading(text, index + 1, line_end))
+            # A narrator row can join the tag and its action. Only the
+            # continuation can be spoken. Keep both limits for saved rows.
+            for tag_start, tail_start, tail_end in get_dash_comma_tails(text, parts):
+                unverified_quote_ranges.append((tag_start, tail_end))
+                reply_ranges.append((tail_start, tail_end, False))
             if nested is None:
                 tail, end = tails[0]
                 word = _ROW_PLACEMENT_WORDS.search(text, index + 1, end)

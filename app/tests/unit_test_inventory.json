@@ -6327,6 +6327,15 @@
     , "tests.test_damaged_voice_cards.UnreadableCardsRefreshTests.test_one_voice_for_the_book_waits_for_the_edits"
     , "tests.test_damaged_voice_cards.UnreadableCardsRefreshTests.test_seeds_are_not_repaired_over_edits_that_cannot_be_read"
   ]
+  , "test_dash_tag_tails": [
+    "tests.test_dash_tag_tails.DashTagTailTests.test_dashes_and_an_explicitly_quoted_opening_settle_the_tag"
+    , "tests.test_dash_tag_tails.DashTagTailTests.test_human_readers_and_separate_commands_keep_their_speech"
+    , "tests.test_dash_tag_tails.DashTagTailTests.test_mask_distinguishes_the_first_quote_from_an_embedded_one"
+    , "tests.test_dash_tag_tails.DashTagTailTests.test_masking_many_inner_quotes_scans_a_linear_amount_of_text"
+    , "tests.test_dash_tag_tails.DashTagTailTests.test_next_tag_and_next_line_still_have_to_match"
+    , "tests.test_dash_tag_tails.DashTagTailTests.test_only_the_comma_tail_can_take_either_role"
+    , "tests.test_dash_tag_tails.DashTagTailTests.test_written_words_stay_in_the_tag_between_real_speeches"
+  ]
   , "test_dataset_audit_cache_shapes": [
     "tests.test_dataset_audit_cache_shapes.DatasetAuditCacheShapeTests.test_cache_shapes_are_rejected_without_mutating_inputs"
     , "tests.test_dataset_audit_cache_shapes.DatasetAuditCacheShapeTests.test_cli_rebuilds_corrupt_cache_and_reuses_valid_warning_report"
@@ -17113,6 +17122,7 @@
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_an_unlisted_russian_verb_before_an_alias_stays_spoken"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_an_unstopped_french_quotation_can_be_the_subject_of_a_perfect"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_ascii_ellipsis_and_ordinals_end_stopped_leads"
+    , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_comma_tail_accepts_narration_and_resumes_an_earlier_marks_split"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_deferral_does_not_leave_an_explicit_reporting_clause_spoken"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_each_later_quotation_with_a_comma_clause_is_speech"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_each_later_quotation_with_its_own_stop_is_speech"
@@ -17124,6 +17134,7 @@
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_nominal_russian_credits_stay_narrated_with_determiners_and_passives"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_period_stopped_and_subject_first_multi_quote_turns"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_russian_alias_credits_do_not_narrate_a_dialogue_clause"
+    , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_sign_after_a_spoken_quote_survives_the_worker_and_resume"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_spaced_single_dash_french_guillemets_keep_auto_certification"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_speech_resumes_behind_a_clause_that_holds_a_title"
     , "tests.test_nested_dash_dialogue.ContextualDashResumeTests.test_the_clause_behind_a_quotation_that_opens_the_turn_is_never_speech"

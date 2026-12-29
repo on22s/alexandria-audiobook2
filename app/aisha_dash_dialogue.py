@@ -1839,8 +1839,11 @@ def _get_masked_line_reading(line, masked, spans):
             quote_stops.add(b - 1)
     masked = "".join(chars)
     gaps = {}
+    # Every quote starts with a non-space in the mask. Only the first
+    # non-space on the line can therefore introduce the opening quotation.
+    opening = len(masked) - len(masked.lstrip(HORIZONTAL_SPACE))
     for a, b in spans:
-        place = _INNER_QUOTE if masked[:a].strip(HORIZONTAL_SPACE) else _FIRST_QUOTE
+        place = _FIRST_QUOTE if a == opening else _INNER_QUOTE
         stopped = is_stopped_reporting_quote(line, a, b)
         at = b - 1
         while at == b - 1 or at < len(line) and line[at] in HORIZONTAL_SPACE + ",;:.!?…":
@@ -1877,6 +1880,24 @@ _DASH_QUOTED_SUBJECT_OR_SPEECH = lazy_compile(
     rf"|(?:the|its|his|her|their|my|your|our|le|son|les)[{HORIZONTAL_SPACE}]+(?:[^\W\d_][^\s,;:.!?…]*[{HORIZONTAL_SPACE}]+){{0,2}}"
     rf"(?:sign|words[{HORIZONTAL_SPACE}]+(?:on|of)|mots[{HORIZONTAL_SPACE}]+(?:du|de|sur)))"
     rf"|(?:hung|became|appeared|stood)[{HORIZONTAL_SPACE}]+(?:above|over|on|beside|across|by|at|the|a|an|its|his|her|their))\b")
+
+
+def _is_written_reading(clause):
+    """'Read the sign' can be a command. Only a lower-case reading verb
+    with a written subject ('read the sign', 'the sign read') settles it.
+    """
+    if "read" not in clause:
+        return False
+    # The shared vocabulary imports dialogue_spans. Use its noun head,
+    # not the last word of a location ('read the guard by the sign').
+    from roxy_quote_vocabulary import (
+        _AUTO_DETERMINER, _AUTO_NP_WORD, _AUTO_PLACEMENT_PREP, _INANIMATE_WRITTEN_SOURCE_NOUNS,
+    )
+
+    subject = (rf"{_AUTO_DETERMINER}\s+(?:{_AUTO_NP_WORD}\s+){{0,3}}({_AUTO_NP_WORD})"
+               rf"(?:\s+{_AUTO_PLACEMENT_PREP}\s+the(?:\s+{_AUTO_NP_WORD}){{1,3}})?")
+    match = re.match(rf"(?:reads?\s+{subject}|{subject}\s+reads?)(?=[.!?;…]|$)", clause)
+    return bool(match and (match[1] or match[2]).casefold() in _INANIMATE_WRITTEN_SOURCE_NOUNS)
 
 
 def _is_clause_behind_speech(line, start, end, clause):
@@ -2009,7 +2030,7 @@ def get_dash_line_reading(text, start, end):
                     span_idx += 1
                     rest_end = spans[span_idx][0] if span_idx < len(spans) else tag_end
                     rest = line[qb:rest_end].strip(HORIZONTAL_SPACE)
-                    if _DASH_QUOTED_SUBJECT_PREDICATE.match(rest):
+                    if _DASH_QUOTED_SUBJECT_PREDICATE.match(rest) or _is_written_reading(rest):
                         # The quotation is the subject (`“Keep out!” was painted there.`).
                         # A later dash leaves the rest open without changing the inscription.
                         if dash := _DASH_MARK_RE.search(line, qb, rest_end):
@@ -2098,6 +2119,20 @@ def split_dash_line(text, start, end):
     """
     parts, ambiguous, _break, _ranges, _quotes = get_dash_line_reading(text, start, end)
     return parts, ambiguous
+
+
+def get_dash_comma_tails(text, parts):
+    """Yield (tag start, tail start, tail end) for undashed comma incises.
+
+    The source map keeps the resumed speech. Step 1 also allows narration
+    after the tag (`Yes, he said, smiling.`), up to the next reporting tag.
+    A dialogue dash on either side of the tag settles the boundary instead.
+    """
+    for (_, _, speech_end), (role, start, end), (_, tail, stop) in zip(parts, parts[1:], parts[2:], strict=False):
+        if (role == "NARRATOR" and text[speech_end - 1] == "," and text[end - 1] == ","
+                and not text[speech_end:start].strip(HORIZONTAL_SPACE)
+                and not text[end:tail].strip(HORIZONTAL_SPACE) and not get_dash_mark_length(text, tail)):
+            yield start, tail, stop
 
 
 def dash_line_unverified_prefixes(text, convention=None, weak_dash=None):
