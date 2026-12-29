@@ -3129,6 +3129,7 @@
   ]
   , "test_book_state_snapshot_safety": [
     "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_deep_nested_json_raises_value_error_not_recursion_error"
+    , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_punctuated_active_book_id_and_fallback_match_secure_filename_normalization"
     , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_read_book_placeholder_and_inspect_recovery_reject_malformed_identity"
     , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_and_operation_identity_reject_boolean_and_non_string_active_book_id"
     , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_snapshot_and_operation_identity_reject_non_finite_json_tokens"
@@ -3139,6 +3140,7 @@
     , "tests.test_book_state_snapshot_safety.BookSnapshotSafetyTests.test_valid_snapshot_and_operation_identity_parity"
     , "tests.test_book_state_snapshot_safety.SnapshotSafetyPropertyTests.test_malformed_placeholder_identity_never_raises_type_error"
     , "tests.test_book_state_snapshot_safety.SnapshotSafetyPropertyTests.test_non_string_active_book_id_is_always_refused"
+    , "tests.test_book_state_snapshot_safety.SnapshotSafetyPropertyTests.test_snapshot_book_id_always_matches_active_book_id_normalization"
     , "tests.test_book_state_snapshot_safety.SnapshotSafetyPropertyTests.test_valid_snapshot_inputs_round_trip_and_produce_tokens"
   ]
   , "test_book_state_streaming": [
@@ -25068,6 +25070,19 @@
     "tests.test_safe_cut_sweep.SafeCutSweepTests.test_cuts_match_exhaustive_span_predicate_across_dialogue_conventions"
     , "tests.test_safe_cut_sweep.SafeCutSweepTests.test_span_endpoints_are_safe_and_interior_newlines_are_not"
   ]
+  , "test_safety_routes_and_ort_optout": [
+    "tests.test_safety_routes_and_ort_optout.OnnxRuntimeTelemetryOptOutTests.test_release_script_main_reapplies_default_if_unset_after_import"
+    , "tests.test_safety_routes_and_ort_optout.OnnxRuntimeTelemetryOptOutTests.test_startup_and_release_scripts_opt_out_before_onnxruntime_import"
+    , "tests.test_safety_routes_and_ort_optout.SingleBookScriptErrorSanitizationTests.test_dead_is_active_step1_format_error_removed"
+    , "tests.test_safety_routes_and_ort_optout.SingleBookScriptErrorSanitizationTests.test_recovery_narrator_source_oserror_sanitizes_host_path"
+    , "tests.test_safety_routes_and_ort_optout.SingleBookScriptErrorSanitizationTests.test_single_book_generate_script_sanitizes_config_and_sizing_oserror_paths"
+    , "tests.test_safety_routes_and_ort_optout.SingleBookScriptErrorSanitizationTests.test_single_book_preflight_sanitizes_oserror_paths"
+    , "tests.test_safety_routes_and_ort_optout.SingleBookScriptErrorSanitizationTests.test_start_script_generation_never_leaks_host_directory_segments"
+    , "tests.test_safety_routes_and_ort_optout.SingleBookScriptErrorSanitizationTests.test_step1_format_error_still_translates_to_localized_brace_error"
+    , "tests.test_safety_routes_and_ort_optout.VoiceLibrarySaveValidationTests.test_non_object_versions_always_return_http_400_and_leave_library_unchanged"
+    , "tests.test_safety_routes_and_ort_optout.VoiceLibrarySaveValidationTests.test_save_accepts_absent_null_and_dict_versions"
+    , "tests.test_safety_routes_and_ort_optout.VoiceLibrarySaveValidationTests.test_save_refuses_scalar_and_list_versions_with_http_400_without_partial_writes"
+  ]
   , "test_saved_book_alias_refresh_js": [
     "tests.test_saved_book_alias_refresh_js.SavedBookAliasRefreshJsTests.test_cancel_refusal_and_transport_failure_keep_existing_editor"
     , "tests.test_saved_book_alias_refresh_js.SavedBookAliasRefreshJsTests.test_failed_refresh_after_switch_stays_disarmed_even_after_stale_success"
@@ -27107,15 +27122,19 @@
   ]
   , "test_source_encoding": [
     "tests.test_source_encoding.SourceEncodingTests.test_a_chapter_detector_miss_requires_prose_and_a_complete_clean_decode"
+    , "tests.test_source_encoding.SourceEncodingTests.test_accidental_pairs_stay_rejected_in_number_or_in_variety"
     , "tests.test_source_encoding.SourceEncodingTests.test_book_encodings_preserve_whole_sentences"
     , "tests.test_source_encoding.SourceEncodingTests.test_both_readers_pass_one_whole_document_before_splitting_and_keep_the_raw_hash"
     , "tests.test_source_encoding.SourceEncodingTests.test_broken_signed_sources_never_fall_through_to_a_legacy_codec"
     , "tests.test_source_encoding.SourceEncodingTests.test_chapter_sampling_keeps_dense_dialogue_and_the_surrounding_prose"
     , "tests.test_source_encoding.SourceEncodingTests.test_clean_unicode_prose_survives_every_signed_encoding"
+    , "tests.test_source_encoding.SourceEncodingTests.test_implausible_mojibake_rewrites_leave_clean_utf8_unchanged"
     , "tests.test_source_encoding.SourceEncodingTests.test_installed_repair_restores_quotes_and_spans_or_preserves_input_without_ftfy"
     , "tests.test_source_encoding.SourceEncodingTests.test_legacy_paragraphs_keep_all_text_and_separators"
     , "tests.test_source_encoding.SourceEncodingTests.test_missing_libraries_keep_the_old_fallback_and_damage_visible"
     , "tests.test_source_encoding.SourceEncodingTests.test_no_match_and_ambiguous_bytes_keep_the_previous_policy"
+    , "tests.test_source_encoding.SourceEncodingTests.test_no_single_character_vetoes_the_repair_of_a_damaged_book"
+    , "tests.test_source_encoding.SourceEncodingTests.test_rare_marks_and_scripts_do_not_veto_the_repair_of_a_damaged_book"
     , "tests.test_source_encoding.SourceEncodingTests.test_repair_keeps_controls_and_replacement_evidence_for_preflight"
     , "tests.test_source_encoding.SourceEncodingTests.test_unicode_bypasses_the_detector_and_consumes_one_signature"
   ]
