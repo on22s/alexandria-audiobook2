@@ -350,8 +350,10 @@ def get_batch_archive_preflight(zip_paths):
     for zip_path in zip_paths:
         try:
             with tempfile.TemporaryDirectory(prefix="alexandria-lora-preflight-") as scratch:
-                extract_zip(zip_path, scratch)
-                report = get_training_dataset_preflight(scratch)
+                # Keep the sibling .extract.lock inside the temporary directory too.
+                dataset = os.path.join(scratch, "dataset")
+                extract_zip(zip_path, dataset)
+                report = get_training_dataset_preflight(dataset)
                 reports.append({"archive": os.path.basename(zip_path), **report})
         except Exception as error:
             errors.append({"archive": os.path.basename(zip_path), "error": str(error)})

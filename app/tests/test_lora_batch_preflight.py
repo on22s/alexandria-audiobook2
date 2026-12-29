@@ -13,6 +13,10 @@ from unittest.mock import patch
 import wave
 import zipfile
 
+from hypothesis import example, given, strategies as st
+
+from tests import hypothesis_profile  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('batch_preflight_test', ROOT / 'tools/voice_lab/batch_train_lora.py')
 batch = importlib.util.module_from_spec(spec)
@@ -90,6 +94,21 @@ class BatchPreflightTests(unittest.TestCase):
                 self.assertFalse((root / 'manifest.json').exists())
                 self.assert_files_preserved_with_archive_leases(
                     root, before, [zips / 'a_good.zip', zips / 'z_bad.zip'])
+
+    @given(valid=st.lists(st.booleans(), min_size=1, max_size=4))
+    @example(valid=[True, False])
+    def test_preflight_removes_extraction_locks_for_valid_and_damaged_archives(self, valid):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as scratch:
+            good, bad = Path(tmp) / 'good.zip', Path(tmp) / 'bad.zip'
+            save_valid_training_zip(good)
+            bad.write_bytes(b'not a zip')
+            paths = [str(good if ok else bad) for ok in valid]
+            with patch.object(tempfile, 'tempdir', scratch):
+                report = batch.get_batch_archive_preflight(paths)
+            self.assertEqual([('good.zip', 'clip.wav')] * valid.count(True),
+                             [(row['archive'], row['reference']) for row in report['datasets']])
+            self.assertEqual(['bad.zip'] * valid.count(False), [row['archive'] for row in report['errors']])
+            self.assertEqual([], list(Path(scratch).iterdir()))
 
     def test_all_bad_archives_are_reported_and_temp_inputs_retained(self):
         with tempfile.TemporaryDirectory() as tmp:
