@@ -25,6 +25,7 @@ from roxy_quote_vocabulary import (
     _SELF_PAIRED,
     _SIGN_BEHIND_CLOSER,
     _SILENT_RANGE_SIGNS,
+    _SINGLE_QUOTE_OPEN_CLOSE,
     _SYSTEM_WORDS,
 )
 from roxy_quote_marks import _contains_paired_quote
@@ -479,9 +480,27 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
 
         if current is None:
             return stopped(start)
-        if current[1] == "NARRATOR" and not current_is_system():
+        if current_is_system():
+            row = current[2]
+            if visible_row == row or _fold_segment_text(current[0]) == _fold_segment_text(source[start]):
+                return consume_rest(start)
+            # A missing opener needs a matching closer around the entire SYSTEM row (#4383).
+            # Read earlier candidates as copied apostrophes without rescanning each prefix.
+            pos = start + 1
+            for end in speech.ends:
+                if not consume(pos, end, "SPOKEN"):
+                    return stopped(failed_at)
+                pos = end + 1
+                if current is not None and current[2] == row and consume(end, pos, "SPOKEN"):
+                    continue
+                if source[end] == _SINGLE_QUOTE_OPEN_CLOSE.get(source[start]) and _is_outer_system_quote(
+                        source, start, end, tokens(entries[row]["text"]), at_row_start=True):
+                    return consume_rest(pos)
+                return stopped(end)
+            return stopped(start)
+        if current[1] == "NARRATOR":
             return consume_rest(start) if speech.may_narrate else stopped(start)
-        pos = start if current_is_system() and current[0] == source[start] else start + 1
+        pos = start + 1
         if speech.is_lost:
             openers = {span[0] for span in speech.inner}
             for match in words.finditer(source, pos, stop):
