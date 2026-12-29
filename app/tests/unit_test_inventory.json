@@ -30216,11 +30216,14 @@
     , "tests.test_ui_review_fixes.FrontendGuards.test_every_localstorage_access_is_wrapped"
   ]
   , "test_ui_themes_contrast": [
-    "tests.test_ui_themes_contrast.UiThemesContrastTests.test_editor_rows_allow_offscreen_layout_skipping_and_bound_the_review_queue"
+    "tests.test_ui_themes_contrast.UiThemesContrastTests.test_batch_review_totals_box_meets_aa_in_every_theme"
+    , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_editor_rows_allow_offscreen_layout_skipping_and_bound_the_review_queue"
     , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_editor_speaker_select_fits_medium_names_at_1280px"
     , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_leek_switch_updates_closed_details_llm_fields_immediately"
+    , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_outline_dark_buttons_meet_aa_in_every_theme_and_state"
     , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_pc98_light_voices_header_uses_standard_face"
     , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_voices_keep_in_library_stays_square_at_390px"
+    , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_warning_info_and_primary_badges_meet_aa_in_every_theme"
     , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_wcag_contrast_fixes_across_existing_themes"
   ]
   , "test_unanswered_records_its_cause": [
