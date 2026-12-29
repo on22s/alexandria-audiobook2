@@ -439,9 +439,18 @@ def _check_opf_tree_attributes(root, path):
     # Recovery can resume inside markup that the lexical scan skipped. Count
     # declarations at their own start tag, without copying inherited nsmap
     # entries for every descendant or constructing expanded attribute names.
-    for event, element in etree.iterwalk(root, events=('start-ns', 'start')):
+    walker = etree.iterwalk(root, events=('start-ns', 'start'))
+    for event, element in walker:
         if event == 'start-ns':
             declarations += 1
+            # Stop at the limit. The walker queues every declaration of a tag
+            # and moves the rest of the queue for each one.
+            _check_opf_attribute_budget(declarations, total + declarations, path)
+            continue
+        if isinstance(element, etree._Entity):
+            # Unlike iter(), the walker follows an unresolved reference into the
+            # DTD, and would read all of its nodes again for each reference.
+            walker.skip_subtree()
             continue
         count = declarations + len(element.attrib)
         declarations = 0

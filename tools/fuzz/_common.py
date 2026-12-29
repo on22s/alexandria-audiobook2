@@ -587,8 +587,8 @@ def is_expected_load_epub_value_error(exc: BaseException) -> bool:
     if not isinstance(exc, ValueError):
         return False
     message = str(exc)
-    prefix = 'Unsafe EPUB package member: '
-    if message.startswith(prefix) and message != prefix:
+    # The name is empty for a rootfile with full-path="".
+    if message.startswith('Unsafe EPUB package member: '):
         return _is_epub_refusal_site(exc, {_ALIGNMENT: {'_get_epub_package_path'}})
     if message in ('EPUB package XML exceeds the size limit',
                    'EPUB package XML exceeds the size limit or changed'):

@@ -9572,7 +9572,10 @@
   ]
   , "test_epub_recovered_package": [
     "tests.test_epub_recovered_package.RecoveredPackageTests.test_container_limit_precedes_both_readers_and_accepts_exact_size"
+    , "tests.test_epub_recovered_package.RecoveredPackageTests.test_declaration_count_stops_at_the_limit"
     , "tests.test_epub_recovered_package.RecoveredPackageTests.test_directory_rootfile_is_classified_only_at_the_package_path_check"
+    , "tests.test_epub_recovered_package.RecoveredPackageTests.test_empty_rootfile_path_is_an_expected_refusal"
+    , "tests.test_epub_recovered_package.RecoveredPackageTests.test_entity_references_do_not_read_the_dtd_again"
     , "tests.test_epub_recovered_package.RecoveredPackageTests.test_metadata_naming_skips_page_list_construction_with_and_without_a_toc"
     , "tests.test_epub_recovered_package.RecoveredPackageTests.test_namespace_counts_include_redeclarations_but_not_inherited_bindings"
     , "tests.test_epub_recovered_package.RecoveredPackageTests.test_recovered_namespace_declarations_share_the_per_element_budget"

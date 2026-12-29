@@ -2,6 +2,7 @@
 import io
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
@@ -57,6 +58,17 @@ class RecoveredPackageTests(unittest.TestCase):
                 self.assertEqual('META-INF/container.xml', chunk.call_args.args[1].filename)
                 self.assertEqual(size + 1, chunk.call_args.args[2])
 
+    def test_empty_rootfile_path_is_an_expected_refusal(self):
+        with zipfile.ZipFile(io.BytesIO(self.books.make_epub())) as archive:
+            container = archive.read('META-INF/container.xml').replace(b'book.opf', b'')
+        try:  # assertRaises would drop the traceback that names the refusing function.
+            alignment.load_epub(io.BytesIO(self.books.make_epub(container=container)))
+        except ValueError as error:
+            self.assertEqual('Unsafe EPUB package member: ', str(error))
+            self.assertTrue(_common.is_expected_load_epub_value_error(error))
+        else:
+            self.fail('empty path accepted as an OPF')
+
     def test_directory_rootfile_is_classified_only_at_the_package_path_check(self):
         raw = io.BytesIO()
         with zipfile.ZipFile(io.BytesIO(self.books.make_epub())) as source, zipfile.ZipFile(raw, 'w') as target:
@@ -69,9 +81,8 @@ class RecoveredPackageTests(unittest.TestCase):
         except ValueError as error:
             self.assertEqual(message, str(error))
             self.assertTrue(_common.is_expected_load_epub_value_error(error))
-            for other in ('Unsafe EPUB package member: ', 'Unsafe EPUB archive member: dir/'):
-                self.assertFalse(_common.is_expected_load_epub_value_error(
-                    ValueError(other).with_traceback(error.__traceback__)))
+            self.assertFalse(_common.is_expected_load_epub_value_error(
+                ValueError('Unsafe EPUB archive member: dir/').with_traceback(error.__traceback__)))
         else:
             self.fail('directory accepted as an OPF')
         try:
@@ -141,6 +152,28 @@ class RecoveredPackageTests(unittest.TestCase):
             with patch.object(alignment, '_MAX_OPF_ATTRIBUTES', 7), \
                     self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'too many attributes'):
                 alignment._check_opf_tree_attributes(root, 'book.opf')
+
+    def test_entity_references_do_not_read_the_dtd_again(self):
+        # Each reference led the walker through every later node of the DTD.
+        count = 40_000
+        for node in ('<!---->', '<?p?>'):
+            root = alignment.parse_string((f'<!DOCTYPE a [<!ENTITY x "y">{node * count}]>'
+                                           f'<a>{"&x;" * count}<b c="1"/></a>').encode()).getroot()
+            self.assertEqual(count + 1, len(root))
+            with self.subTest(node=node), patch.object(alignment, '_MAX_OPF_ATTRIBUTES', 0):
+                start = time.process_time()
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'too many attributes'):
+                    alignment._check_opf_tree_attributes(root, 'book.opf')  # It still reaches <b>.
+                self.assertLess(time.process_time() - start, 1.0)
+
+    def test_declaration_count_stops_at_the_limit(self):
+        names = ''.join(f' xmlns:p{i}="urn:x"' for i in range(5000))
+        root = alignment.parse_string(f'<a><b{names}/></a>'.encode()).getroot()
+        with patch.object(alignment, '_check_opf_attribute_budget',
+                          wraps=alignment._check_opf_attribute_budget) as check, \
+                self.assertRaises(alignment.EpubMarkupRefusal):
+            alignment._check_opf_tree_attributes(root, 'book.opf')
+        self.assertEqual(alignment._MAX_OPF_ATTRIBUTES_PER_ELEMENT + 1, check.call_args.args[0])
 
     def test_utf16_recovery_keeps_the_correct_start_tag_offsets(self):
         def utf16(xml):
