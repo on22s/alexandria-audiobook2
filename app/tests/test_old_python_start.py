@@ -1,4 +1,5 @@
 """The parts of old_python_start.py that decide what the job on Python 3.10 looks at. The job itself runs the rest."""
+import ast
 from contextlib import redirect_stdout
 import io
 from pathlib import Path
@@ -11,6 +12,10 @@ from unittest.mock import patch
 
 import yaml
 
+import tests.hypothesis_profile  # noqa: F401
+from hypothesis import example, given
+from hypothesis import strategies as st
+
 import python_support
 from tests import old_python_start
 
@@ -18,6 +23,50 @@ ROOT = old_python_start.ROOT
 
 
 class OldPythonStartTests(unittest.TestCase):
+    @given(st.lists(st.sampled_from([
+        'import os as path, sys', 'from lib import entry as other', 'from . import local',
+        'def load():\n    import nested', 'if sys.version_info > (3, 10):\n    import later\nelse:\n    import older',
+    ]), min_size=1, max_size=10))
+    @example(['import os as path, sys', 'if sys.version_info > (3, 10):\n    import later\nelse:\n    import older'])
+    def test_imports_parse_once_across_both_views_and_notice_rewrites(self, lines):
+        source = '\n'.join(lines)
+        tree = ast.parse(source)
+        nodes = [node for node in ast.walk(tree) if isinstance(node, ast.Import)
+                 or (isinstance(node, ast.ImportFrom) and not node.level)]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'imports.py')
+            # Each example starts cold even when Hypothesis repeats an input.
+            path.write_text(source + f'\n# {path.name} {Path(folder).name}', encoding='utf-8')
+            with patch.object(ast, 'parse', wraps=ast.parse) as parse:
+                for guarded in (False, True, False, True):
+                    found = old_python_start.get_imports(path, guarded)
+                    expected = [node for node in nodes if guarded or ast.unparse(node) not in ('import later', 'import older')]
+                    self.assertEqual([ast.dump(node, include_attributes=True) for node in expected],
+                                     [ast.dump(node, include_attributes=True) for node, _ in found])
+                    for statement, names in found:
+                        self.assertEqual(['lib', 'lib.entry'] if isinstance(statement, ast.ImportFrom)
+                                         else [alias.name for alias in statement.names], names)
+                        names.clear()
+                        statement.names.clear()
+                    found.clear()
+                self.assertEqual(1, parse.call_count)
+                path.write_text(f'import new  # {Path(folder).name}', encoding='utf-8')
+                self.assertEqual(['new'], old_python_start.get_imports(path)[0][1])
+                self.assertEqual(2, parse.call_count)
+
+    def test_same_size_rewrite_and_parse_failure_do_not_reuse_the_previous_imports(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder, 'app.py')
+            for name in ('one', 'two'):
+                file.write_text('import ' + name, encoding='utf-8')
+                self.assertEqual([name], old_python_start.get_imports(file)[0][1])
+            file.write_text('import ', encoding='utf-8')
+            with self.assertRaises(SyntaxError):
+                old_python_start.get_imports(file)
+            file.unlink()
+            with self.assertRaises(FileNotFoundError):
+                old_python_start.get_imports(file)
+
     def test_it_finds_the_files_that_the_app_loads_and_starts(self):
         files = {path.relative_to(ROOT).as_posix() for path in old_python_start.get_app_files()}
         self.assertLessEqual({'app/app.py', 'app/core.py', 'app/python_support.py', 'app/routers/voicelab.py',
@@ -102,6 +151,11 @@ class OldPythonStartTests(unittest.TestCase):
             self.assertIn(fact, old_python_start.OLD_PYTHON_PROMISE)
         path = ROOT / '.github/workflows/old-python-start.yml'
         job, = yaml.safe_load(path.read_text(encoding='utf-8'))['jobs'].values()
+        for step in job['steps']:
+            self.assertFalse(step.get('uses', '').startswith('actions/cache@'))
+            self.assertNotIn('cache', step.get('with', {}))
+            if step.get('uses', '').startswith('astral-sh/setup-uv@'):
+                self.assertIs(False, step['with']['enable-cache'])
         steps = [step for step in job['steps'] if 'run' in step]
         self.assertEqual(['modules', 'app', 'names'], re.findall(r'-m tests\.old_python_start (\w+)', '\n'.join(step['run'] for step in steps)))
         self.assertEqual('failure()', steps[-1]['if'], 'the last step says why the job exists')

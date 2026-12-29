@@ -22,9 +22,9 @@ from packaging.requirements import Requirement
 
 from external_tts_client import ExternalTTSClient
 import tts
+from tests.xplat_native import SUITES
 
 APP = Path(__file__).parent.parent
-REPO = APP.parent
 RATE = 24000
 
 
@@ -80,8 +80,8 @@ class GradioPinPairTests(unittest.TestCase):
 
     def test_workflow_client_pins_match_requirements(self):
         expected = get_exact_pins((APP / "requirements.txt").read_text(encoding="utf-8"), python="3.14")["gradio-client"]
-        for name in ("external-tts-lifetime.yml", "qwen-readalong.yml"):
-            text = (REPO / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        for name in ("external-tts-lifetime", "qwen-readalong"):
+            text = "\n".join(step["run"] for step in SUITES[name]["steps"])
             with self.subTest(workflow=name):
                 self.assertEqual([expected], re.findall(r"gradio_client==([^\s'\"]+)", text))
 

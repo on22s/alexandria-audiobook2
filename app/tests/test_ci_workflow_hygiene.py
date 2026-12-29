@@ -18,6 +18,7 @@ from tests.test_qwen_readalong_workflow import (
     _matches_single_pattern,
 )
 from tests.test_workflow_permissions import load_workflow_yaml
+from tests.xplat_native import SUITES
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS_DIR = ROOT / ".github" / "workflows"
@@ -75,8 +76,7 @@ def _strip_gha_expr_wrapper(expr: str) -> str:
 
 APT_RETRY_WORKFLOWS = (
     ("tests.yml", "unit", "Install system libraries (pydub)"),
-    ("sound-assets.yml", "native", "Install FFmpeg on Linux"),
-    ("external-tts-lifetime.yml", "native", "Install FFmpeg on Linux"),
+    ("xplat-native.yml", "native", "Install FFmpeg on Linux"),
 )
 LOCALE_SENSITIVE_TESTS = (
     ROOT / "app" / "tests" / "test_batch_script_output_admission.py",
@@ -200,10 +200,13 @@ class CiWorkflowHygieneTests(unittest.TestCase):
         self.assertNotIn("app/gpu_stats.py", tracked_files)
         self.assertNotIn(".github/workflows/audio-pcm-decode.yml", tracked_files)
 
-        for workflow_name in ("external-tts-lifetime.yml", "sound-assets.yml"):
-            workflow = _load_workflow(workflow_name)
-            paths = _get_workflow_pull_request_paths(workflow)
-            for pattern in paths:
+        trigger = _get_workflow_pull_request_paths(_load_workflow("xplat-native.yml"))
+        for workflow_name, suite in SUITES.items():
+            for pattern in suite["paths"]:
+                self.assertIn(pattern, trigger)
+                if pattern == f".github/workflows/{workflow_name}.yml":
+                    self.assertNotIn(pattern, tracked_files)
+                    continue
                 with self.subTest(workflow=workflow_name, pattern=pattern):
                     target = pattern[1:] if pattern.startswith("!") else pattern
                     matches = [rel for rel in tracked_files if _matches_single_pattern(rel, target)]
@@ -212,11 +215,11 @@ class CiWorkflowHygieneTests(unittest.TestCase):
                         f"Pattern {pattern!r} in {workflow_name} matches zero tracked files.",
                     )
 
-        ext_paths = _get_workflow_pull_request_paths(_load_workflow("external-tts-lifetime.yml"))
+        ext_paths = SUITES["external-tts-lifetime"]["paths"]
         self.assertNotIn("app/gpu_stats.py", ext_paths)
         self.assertTrue(_matches_gha_paths("gpu_stats.py", ext_paths))
 
-        sound_paths = _get_workflow_pull_request_paths(_load_workflow("sound-assets.yml"))
+        sound_paths = SUITES["sound-assets"]["paths"]
         self.assertNotIn(".github/workflows/audio-pcm-decode.yml", sound_paths)
 
     def test_deptry_monthly_declares_timeouts_and_renders_unindented_issue_body(self):
@@ -384,8 +387,7 @@ class CiWorkflowHygieneTests(unittest.TestCase):
         checked = 0
         for workflow_name in (
             "deptry-monthly.yml",
-            "external-tts-lifetime.yml",
-            "sound-assets.yml",
+            "xplat-native.yml",
             "tests.yml",
         ):
             workflow = _load_workflow(workflow_name)

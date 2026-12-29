@@ -1,0 +1,235 @@
+name: Native cross-platform checks
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/xplat-native.yml'
+      # Keep the original triggers, including removal or restoration of the five workflows.
+      - 'app/**'
+      - 'alexandria_alignment.py'
+      - 'nanahoshi_alignment_text_match.py'
+      - 'nanahoshi_epub_html_flow.py'
+      - 'nanahoshi_epub_text_decode.py'
+      - 'nanahoshi_epub_markup_cleanup.py'
+      - 'nanahoshi_epub_navigation_text.py'
+      - 'epub_html5*.py'
+      - '.github/workflows/qwen-readalong.yml'
+      - 'tools/ci/install_ffmpeg_windows.ps1'
+      - 'app/sound_design_*.py'
+      - 'app/constraints-fastapi.txt'
+      - 'app/source_upload_stage.py'
+      - 'app/tests/test_source_upload_stage.py'
+      - 'app/tests/test_sound_design_stage_ownership.py'
+      - 'app/tests/test_sound_design_upload_ownership.py'
+      - 'app/tests/test_sound_design_asset_routes.py'
+      - 'app/tests/native_windows_sound_temp_root_checks.py'
+      - 'app/tests/test_windows_native_ci.py'
+      - 'app/tests/NATIVE_CHECKS.md'
+      - 'app/tests/windows_only_skip_baseline.txt'
+      - 'app/routers/sound_design.py'
+      - 'app/upload_operation.py'
+      - 'app/export_quality.py'
+      - 'app/m4b_cover.py'
+      - 'app/m4b_publication.py'
+      - 'app/project.py'
+      - 'app/orsted_*.py'
+      - 'app/tests/test_m4b_source_publication.py'
+      - 'app/tests/test_m4b_cover_pixel_budget.py'
+      - 'app/tests/test_m4b_cover_admission.py'
+      - 'tools/verify_m4b_cover_output.py'
+      - 'app/subprocess_ownership.py'
+      - 'app/*subprocess_owner.py'
+      - 'app/audio_take_history.py'
+      - 'app/utils.py'
+      - 'app/audio_pcm_producer.py'
+      - 'app/audio_source_io.py'
+      - 'app/source_evidence.py'
+      - 'app/json_metadata.py'
+      - 'app/adapter_publication.py'
+      - 'app/project_scope_files.py'
+      - 'app/audio_generation_owner.py'
+      - 'app/tests/test_sound_design_cues.py'
+      - 'app/tests/test_sound_design_assets.py'
+      - 'app/tests/test_sound_design_decode.py'
+      - 'app/tests/test_media_output_sink.py'
+      - 'app/tests/test_sound_design_mix.py'
+      - '.github/workflows/sound-assets.yml'
+      - 'app/audio_pcm_decode.py'
+      - 'app/audio_pcm_mux.py'
+      - 'app/audio_m4b_pcm.py'
+      - 'app/pcm_*.py'
+      - 'app/m4b_mux_*.py'
+      - 'app/m4b_worker_request.py'
+      - 'app/bounded_media_io.py'
+      - 'app/audio_encoder_identity.py'
+      - 'app/audio_mastering*.py'
+      - 'app/tests/test_pcm_mux_worker.py'
+      - 'app/tests/test_audio_pcm_mux.py'
+      - 'app/tests/test_audio_m4b_pcm.py'
+      - 'app/tests/test_m4b_worker_request.py'
+      - 'app/media_process.py'
+      - 'app/take_publication.py'
+      - 'app/train_lora.py'
+      - 'app/tests/test_audio_pcm_decode.py'
+      - 'app/tests/test_media_process.py'
+      - 'app/tests/test_export_quality.py'
+      - 'app/external_tts_*.py'
+      - 'app/tts.py'
+      - 'app/synthesis_recovery_context.py'
+      - 'app/synthesis_workspace.py'
+      - 'app/chunk_status_journal.py'
+      - 'gpu_stats.py'
+      - 'app/tests/test_external_tts_*.py'
+      - 'app/tests/test_external_single_cleanup.py'
+      - 'app/audio_validation.py'
+      - 'app/dataset_metadata.py'
+      - 'app/tests/test_external_finite_audio.py'
+      - 'app/tests/test_legacy_batch_cleanup.py'
+      - 'app/tests/test_chunk_generation_identity.py'
+      - '.github/workflows/external-tts-lifetime.yml'
+      - 'app/static/js/app-reports.js'
+      - 'app/static/js/app-script-recovery.js'
+      - 'app/static/js/app-export-quality.js'
+      - 'app/routers/script.py'
+      - 'app/routers/ruijerd_script_uploads.py'
+      - 'app/routers/ruijerd_script_calibre.py'
+      - 'app/routers/ruijerd_script_generation.py'
+      - 'app/routers/ruijerd_script_review.py'
+      - 'app/routers/ruijerd_script_batch.py'
+      - 'app/routers/ruijerd_script_status.py'
+      - 'app/ruijerd_script_requests.py'
+      - 'app/ruijerd_script_recovery_admission.py'
+      - 'app/script_recovery_guard.py'
+      - 'app/routers/editor.py'
+      - 'app/ariel_editor_views.py'
+      - 'app/ariel_export_helpers.py'
+      - 'app/ariel_render_errors.py'
+      - 'app/routers/ariel_abs.py'
+      - 'app/routers/ariel_batch_audio.py'
+      - 'app/routers/ariel_exports.py'
+      - 'app/routers/ariel_readalong.py'
+      - 'app/routers/ariel_reports.py'
+      - 'app/export_quality_session.py'
+      - 'app/static/js/app-*.js'
+      - 'app/static/index.html'
+      - 'app/tests/test_report_explanation_js.py'
+      - 'app/tests/test_benchmark_ui_js.py'
+      - 'app/tests/test_benchmark_shared_polling_js.py'
+      - 'app/tests/test_script_recovery_read_feedback_js.py'
+      - 'app/tests/test_ui_i18n_panels_calibre.py'
+      - 'tools/typecheck/**'
+      - '.github/workflows/reports-checkjs.yml'
+      - 'app/source_upload_publication.py'
+      - 'app/publication_source.py'
+      - 'app/ruijerd_upload_store.py'
+      - 'app/book_state_transaction.py'
+      - 'app/ghislaine_book_path_identity.py'
+      - 'app/ghislaine_book_journal.py'
+      - 'app/ghislaine_book_exchange.py'
+      - 'app/ghislaine_book_workspace_cleanup.py'
+      - 'app/ghislaine_book_transaction_recovery.py'
+      - 'app/tests/test_book_state_transaction.py'
+      - 'app/tests/test_book_state_transaction_1660_compensation_race.py'
+      - 'app/tests/test_book_state_streaming.py'
+      - 'app/tests/test_support.py'
+      - 'app/tests/test_source_upload_publication.py'
+      - 'app/tests/test_book_exchange_primitive.py'
+      - '.github/workflows/source-upload-publication.yml'
+  merge_group:
+permissions:
+  contents: read
+jobs:
+  native:
+    name: ${{ matrix.os == 'ubuntu-latest' && 'xplat-linux' || matrix.os == 'windows-latest' && 'xplat-windows' || 'xplat-macos' }}
+    runs-on: ${{ matrix.os }}
+    # Allow the serial fallback to finish. Each suite keeps its own timeout.
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        # Sound assets move from Ubuntu 24.04 to 26.04 with the other Linux suites.
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # Compare the event's base and head at their merge base, even on a fork.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.14'
+      - name: Select suites for the pull request or the entire merge group
+        id: select
+        run: python -m tests.xplat_native select
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        if: steps.select.outputs.node == 'true'
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: tools/typecheck/package-lock.json
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.select.outputs.audio == 'true'
+        with:
+          version: latest-known
+          require-checksums: true
+          enable-cache: false
+      - name: Detect Linux decoder dependencies
+        id: codec-deps
+        if: steps.select.outputs.audio == 'true' && runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          . /etc/os-release
+          printf 'image=%s-%s\n' "$ID" "$VERSION_ID" >> "$GITHUB_OUTPUT"
+          if command -v ffmpeg && command -v ffprobe; then
+            printf 'needed=false\n' >> "$GITHUB_OUTPUT"
+          else
+            printf 'needed=true\n' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Cache FFmpeg packages on Linux
+        if: steps.select.outputs.audio == 'true' && runner.os == 'Linux' && steps.codec-deps.outputs.needed == 'true'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/apt-archives
+          key: apt-ffmpeg-${{ steps.codec-deps.outputs.image }}-v1
+      - name: Install FFmpeg on Linux
+        if: steps.select.outputs.audio == 'true' && runner.os == 'Linux' && steps.codec-deps.outputs.needed == 'true'
+        run: |
+          set -euo pipefail
+          # Reuse the package cache and retry policy from tests.yml.
+          mkdir -p ~/apt-archives/partial
+          if ls ~/apt-archives/*.deb >/dev/null 2>&1; then
+            sudo dpkg -i ~/apt-archives/*.deb || sudo apt-get install -f -y
+          else
+            for attempt in 1 2 3; do
+              if sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+                  -o Dir::Cache::archives="$HOME/apt-archives" ffmpeg; then
+                break
+              fi
+              echo "FFmpeg package setup attempt $attempt failed"
+              if [ "$attempt" -lt 3 ]; then
+                echo "Retrying FFmpeg package setup"
+                sleep "$((attempt * 10))"
+              fi
+            done
+            sudo chown -R "$USER" ~/apt-archives
+            rm -rf ~/apt-archives/partial ~/apt-archives/lock
+          fi
+          command -v ffmpeg
+          command -v ffprobe
+      - name: Install FFmpeg on macOS
+        if: steps.select.outputs.audio == 'true' && runner.os == 'macOS'
+        run: command -v ffmpeg && command -v ffprobe || brew install ffmpeg
+      - name: Install FFmpeg on Windows
+        if: steps.select.outputs.audio == 'true' && runner.os == 'Windows'
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File "${{ github.workspace }}/tools/ci/install_ffmpeg_windows.ps1"
+      - name: Verify audio decoder executables
+        if: steps.select.outputs.audio == 'true'
+        run: python -c "import shutil, subprocess; paths = [shutil.which(name) for name in ('ffmpeg', 'ffprobe')]; assert all(paths), paths; [subprocess.run([path, '-version'], check=True) for path in paths]"
+      - name: Run the selected native suites
+        env:
+          # The runner relays the Qwen worker's UTF-8 output, including on Windows.
+          PYTHONIOENCODING: 'utf-8'
+          XPLAT_SUITES: ${{ steps.select.outputs.suites }}
+        run: python -m tests.xplat_native run --workers 3

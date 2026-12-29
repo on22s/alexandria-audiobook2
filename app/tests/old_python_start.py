@@ -8,7 +8,8 @@ This proves that the app starts, and nothing about the work it does then.
 """
 import ast
 from collections import defaultdict
-from functools import partial
+from copy import deepcopy
+from functools import lru_cache, partial
 import importlib
 import json
 import os
@@ -81,18 +82,23 @@ def get_imports(file, guarded=True):
 
     With guarded=False, leave out those in an if statement that asks for the version of Python.
     """
-    imports, tree = [], ast.parse(file.read_text(encoding="utf-8"))
-    left_out = set() if guarded else {
-        child for node in ast.walk(tree) if isinstance(node, ast.If) and "version_info" in ast.unparse(node.test)
-        for child in ast.walk(node)}
-    for node in ast.walk(tree):
-        if node in left_out:
-            continue
-        if isinstance(node, ast.Import):
+    # Callers compile these nodes. Keep the cached statements and their names private.
+    return [(deepcopy(node), list(names)) for node, names, conditional in _get_imports(file.read_text(encoding="utf-8"))
+            if guarded or not conditional]
+
+
+@lru_cache(maxsize=1024)
+def _get_imports(source):
+    """Parse a source revision once for discovery and the unguarded startup check."""
+    imports, conditional = [], set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.If) and "version_info" in ast.unparse(node.test):
+            conditional.update(ast.walk(node))
+        elif isinstance(node, ast.Import):
             imports.append((node, [alias.name for alias in node.names]))
         elif isinstance(node, ast.ImportFrom) and not node.level and node.module != "__future__":
             imports.append((node, [node.module, *(f"{node.module}.{alias.name}" for alias in node.names)]))
-    return imports
+    return [(node, names, node in conditional) for node, names in imports]
 
 
 def get_own_files(names, file, files, root):

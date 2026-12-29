@@ -1,6 +1,7 @@
-"""Keep .github/workflows/qwen-readalong.yml path filters valid and wired to tracked files."""
+"""Keep the native Qwen suite's path filters valid and wired to tracked files."""
 
 import ast
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
@@ -9,15 +10,18 @@ import unittest
 
 import yaml
 
+from tests.xplat_native import SHARED, SUITES
+
 
 ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW_PATH = ROOT / ".github/workflows/qwen-readalong.yml"
+WORKFLOW_PATH = ROOT / ".github/workflows/xplat-native.yml"
 EXCLUDED_DIRS = frozenset({
     "env", "venv", ".analysis_env", "preparer_env", "booknlp",
     "node_modules", ".git", "__pycache__", "site-packages",
 })
 
 
+@lru_cache(maxsize=256)
 def _compile_gha_path_pattern(pattern: str) -> re.Pattern[str]:
     """Compile a GitHub Actions path filter pattern into a whole-path regex.
 
@@ -121,7 +125,7 @@ def _get_workflow_pull_request_paths(workflow_data: dict) -> list[str]:
     return paths
 
 
-def _get_direct_root_python_imports(workflow_data: dict, tracked_files: list[str]) -> set[str]:
+def _get_direct_root_python_imports(steps: list, tracked_files: list[str]) -> set[str]:
     """Return repo-root ``*.py`` files directly imported by tests listed in the workflow."""
     root_modules = {
         path[:-3]: path
@@ -129,12 +133,8 @@ def _get_direct_root_python_imports(workflow_data: dict, tracked_files: list[str
         if "/" not in path and path.endswith(".py")
     }
     test_modules: set[str] = set()
-    for job in (workflow_data.get("jobs") or {}).values():
-        if not isinstance(job, dict):
-            continue
-        for step in job.get("steps") or []:
-            if isinstance(step, dict) and isinstance(step.get("run"), str):
-                test_modules.update(re.findall(r"\btests\.([a-zA-Z0-9_]+)\b", step["run"]))
+    for step in steps:
+        test_modules.update(re.findall(r"\btests\.([a-zA-Z0-9_]+)\b", step["run"]))
 
     imported_root_files: set[str] = set()
     for module_name in sorted(test_modules):
@@ -185,12 +185,19 @@ class QwenReadalongWorkflowTests(unittest.TestCase):
         self.assertIsInstance(workflow.get("jobs"), dict)
         self.assertTrue(workflow["jobs"])
 
-        paths = _get_workflow_pull_request_paths(workflow)
+        trigger = _get_workflow_pull_request_paths(workflow)
+        suite = SUITES["qwen-readalong"]
+        paths = [*SHARED, *suite["paths"]]
         tracked_files = _get_tracked_files()
         self.assertTrue(tracked_files)
 
         for pattern in paths:
+            if pattern == ".github/workflows/qwen-readalong.yml":
+                self.assertIn(pattern, trigger)
+                self.assertNotIn(pattern, tracked_files)
+                continue
             with self.subTest(pattern=pattern):
+                self.assertTrue(pattern in trigger or _matches_gha_paths(pattern, trigger), pattern)
                 target = pattern[1:] if pattern.startswith("!") else pattern
                 matches = [rel for rel in tracked_files if _matches_single_pattern(rel, target)]
                 self.assertTrue(
@@ -208,7 +215,7 @@ class QwenReadalongWorkflowTests(unittest.TestCase):
             "epub_html5.py",
             "epub_html5_helper.py",
             "app/epub_readaloud.py",
-            ".github/workflows/qwen-readalong.yml",
+            ".github/workflows/xplat-native.yml",
             "tools/ci/install_ffmpeg_windows.ps1",
         ]
         for rel_path in required_files:
@@ -219,7 +226,7 @@ class QwenReadalongWorkflowTests(unittest.TestCase):
                     f"Required file {rel_path!r} does not trigger {WORKFLOW_PATH.name}.",
                 )
 
-        direct_root_imports = _get_direct_root_python_imports(workflow, tracked_files)
+        direct_root_imports = _get_direct_root_python_imports(suite["steps"], tracked_files)
         self.assertIn("alexandria_alignment.py", direct_root_imports)
         for rel_path in sorted(direct_root_imports):
             with self.subTest(direct_root_import=rel_path):
