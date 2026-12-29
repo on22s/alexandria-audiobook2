@@ -4,6 +4,7 @@ Synthetic text only (Rule 27). #3080: marks of a term inside a speech. #4221: a 
 narrated title in a chunk that ends inside a speech. #4471: a narrated term beside a dash turn. #3295: a narrated
 reporting clause inside a retold speech.
 """
+import unicodedata
 import unittest
 
 from fastapi import HTTPException
@@ -13,7 +14,7 @@ import generate_script as gs
 import pass_quality as pq
 import three_pass_generate as tp
 from routers import script
-from roxy_quote_region_match import _get_term_mark_positions
+from roxy_quote_region_match import _get_narrated_term_dash_index, _get_term_mark_positions
 from tests import hypothesis_profile  # noqa: F401
 from tests.test_issue_3938_monotonic_role_match import _auto_params, _llm_params, _stub_client
 from tests.test_nested_dash_dialogue import _rows
@@ -108,8 +109,11 @@ class InnerTermMarkTests(GateRowTests):
     def test_a_term_is_found_sign_by_sign(self):
         source = 'He said - "go" now.'
         marks = {at: 0 for at, char in enumerate(source) if char == '"'}
-        self.assertEqual({10, 13}, _get_term_mark_positions(source, source, 0, marks))
-        self.assertEqual(set(), _get_term_mark_positions(source.replace("-", "+"), source, 0, marks))
+        self.assertEqual({10, 13}, _get_term_mark_positions(source, source, 0, marks, {0: 2}))
+        self.assertEqual(set(), _get_term_mark_positions(source.replace("-", "+"), source, 0, marks, {0: 2}))
+        # The row can leave out the marks of other words.
+        self.assertEqual({10, 13}, _get_term_mark_positions(
+            source, source.replace("said", "«said»"), 0, {at + 2: term for at, term in marks.items()}, {0: 2}))
 
     def test_a_narrator_row_gets_no_right_to_the_marks(self):
         rows = _rows(("N", 'He said "go" now,'), *self.REST)
@@ -125,6 +129,42 @@ class InnerTermMarkTests(GateRowTests):
         rows = (("S", 'He said "go" now,'), *self.REST)
         self.check_run(self.SOURCE, rows, "auto")
         self.check_run(self.SOURCE, rows, "llm", wrong=(("N", 'He said "go" now,'), *self.REST))
+
+    def test_a_term_of_more_words_keeps_both_marks_or_none(self):
+        for term, wrong in (("Old Mill", ((("S", 'He said "Old'), ("S", "Mill now,")), (("S", "He said Old"), ("S", 'Mill" now,')),
+                                          (("S", 'He said "Old! Mill now,'),), (("S", 'He said Old! Mill" now,'),),
+                                          (("S", 'He said "Old'), ("S", 'Mill" now,')))),
+                            ("go,", ((("S", 'He said "go! now,'),), (("S", 'He said go!" now,'),)))):
+            self.check(self.SOURCE.replace("go", term), modes=self.MODES,
+                       right=[(("S", f'He said "{term}" now,'), *self.REST), (("S", f"He said {term} now,"), *self.REST),
+                              (("S", "He said"), ("S", f'"{term}" now,'), *self.REST)],
+                       wrong=[(*rows, *self.REST) for rows in wrong])
+
+    def test_an_apostrophe_can_have_another_form(self):
+        for shown, typed in (("’", "'"), ("'", "’"), ("’", "’")):
+            source = self.SOURCE.replace("He said", f"He didn{shown}t say")
+            rows = (("S", f'He didn{typed}t say "go" now,'), *self.REST)
+            self.check(source, modes=self.MODES, right=[rows], wrong=[
+                (("S", f'He didn{typed}t say "go now,'), *self.REST), (("N", rows[0][1]), *self.REST)])
+            self.check_run(source, rows, "auto")
+            self.check_run(source, rows, "llm", wrong=(("N", rows[0][1]), *self.REST))
+
+    @given(st.lists(st.sampled_from(("Old", "Mill", "don’t", "rain,")), min_size=1, max_size=3), st.integers(1, 3),
+           st.booleans(), st.sampled_from(("auto", "llm", "lexical")))
+    @example(["Old", "Mill"], 1, False, "auto")
+    @example(["Old", "Mill"], 1, False, "llm")
+    @example(["don’t"], 1, True, "llm")
+    def test_every_row_has_both_marks_of_a_term_or_none(self, words, cut, is_straight, mode):
+        def get_rows(*texts):
+            return (*(("S", text.replace("’", "'") if is_straight else text) for text in texts), *self.REST)
+
+        term, source = " ".join(words), self.SOURCE.replace("go", " ".join(words))
+        for text in (f'He said "{term}" now,', f"He said {term} now,"):
+            self.assertTrue(self.passes(source, get_rows(text), mode))
+        head, tail = " ".join(words[:cut]), " ".join(words[cut:])
+        for texts in ((f'He said "{term} now,',), (f'He said {term}" now,',), (f'He said "{head}', f'{tail} now,'.strip()),
+                      (f"He said {head}", f'{tail}" now,')):
+            self.assertFalse(self.passes(source, get_rows(*texts), mode), texts)
 
     def test_the_time_grows_with_the_text(self):
         def get_input(count):
@@ -174,6 +214,16 @@ class PrintedNameRowTests(GateRowTests):
             (("N", lead), ("N", "Mara?"), ("N", tail)), (("N", lead), ("N", "Mara?"), ("S", "Mara:"), ("N", tail))])
         self.check(f"{lead}\n\n“Stop!”\n\nMara: “Wait.”\n\n{tail}", wrong=[
             (("N", f"{lead}\n\nMara:"), ("S", "Wait."), ("N", tail))])
+        self.check(f"{lead}\n\nMara: “Mara—”\n\n{tail}", right=[(("N", lead), ("N", "Mara:"), ("S", "Mara—"), ("N", tail))],
+                   wrong=[(("N", lead), ("N", "Mara—"), ("N", tail)), (("N", f"{lead} Mara—"), ("N", tail))])
+
+    def test_a_printed_name_can_have_another_form(self):
+        for shown, typed in (("MARA:", "Mara:"), ("Mara:", "MARA"), ("Old  Ben:", "Old Ben:"), ("O’Brien:", "O'Brien:"),
+                             ("Jose\u0301:", "Jos\u00e9:"), ("Mara—", "Mara—"), ("Mara—", "MARA"), ("Old  Ben —", "Old Ben—")):
+            self.check(f"{shown} “Wait here.”\n\nThe rain fell.",
+                       right=[(("N", typed), ("S", "Wait here."), ("N", "The rain fell."))],
+                       wrong=[(("N", typed), ("N", "Wait here."), ("N", "The rain fell.")),
+                              (("S", typed), ("S", "Wait here."), ("N", "The rain fell."))])
 
     def test_the_run_and_the_resume_take_the_reply(self):
         source = "Mara: “Wait here.”\n\nThe rain fell."
@@ -370,12 +420,64 @@ class NarratedTermBesideDashTurnTests(GateRowTests):
         self.assertEqual(["clean"], labels)
         self.assertEqual((rows[:3], rows[-2:]), (saved[:3], saved[-2:]))
 
+    def test_the_term_keeps_both_marks_or_none(self):
+        for marks in ("“”", "«»", '""'):
+            quotes = str.maketrans("<>", marks)
+            for turn, said in (("—Come on, said Luke.", (("S", "Come on,"), ("N", "said Luke."))), ("— No!", (("S", "No!"),))):
+                for term, right, wrong in (
+                        ("The sign <Old Mill> hung there.",
+                         [["The sign Old Mill hung there."], ["The sign", "<Old Mill> hung there."]],
+                         [["The sign <Old", "Mill hung there."], ["The sign <Old", "Mill> hung there."],
+                          ["The sign <Old! Mill hung there."], ["The sign <Old Mill hung there."],
+                          ["The! sign Old Mill> hung there."], ["The <sign Old Mill hung there."]]),
+                        ("A <red> and a <blue> door.", [["A <red> and a blue door."]],
+                         [["A <red! and a <blue> door."], ["A <red> and a blue> door."]])):
+                    self.check(f"{term.translate(quotes)}\n\n{turn}", **{
+                        kind: [(*(("N", text.translate(quotes)) for text in rows), *said) for rows in replies]
+                        for kind, replies in (("right", [[term], *right]), ("wrong", wrong))})
+
+    def test_other_guillemets_in_the_narration_stay_pairs_too(self):
+        source = f"{self.TERM}\n\n— Partons, dit Luc en lisant « Va ! » sur le mur."
+        rows = (("N", self.TERM), ("S", "Partons,"))
+        self.check(source, right=[(*rows, ("N", "dit Luc en lisant « Va ! » sur le mur."))], wrong=[
+            (*rows, ("N", "dit Luc en lisant « Va ! sur le mur.")), (*rows, ("N", "dit Luc en lisant Va ! » sur le mur.")),
+            (*rows, ("N", "dit Luc en lisant « Va"), ("N", "! » sur le mur.")),
+            (*rows, ("N", "dit « Luc » en lisant Va ! sur le mur."))])
+
+    def test_the_row_can_spell_the_book_in_another_way(self):
+        turn = (("S", "Partons,"), ("N", "dit Luc."))
+        for shown, form in (("Il n’a pas lu le mot « fermé ».", "NFC"), ("Il n'a pas lu le mot « ferme\u0301 ».", "NFC"),
+                            ("Il n’a pas lu le mot « ferm\u00e9 ».", "NFD")):
+            typed = unicodedata.normalize(form, shown).translate({ord("’"): "'", ord("'"): "’"})
+            source, rows = f"{shown}\n\n{self.TURN}", (("N", typed), *turn)
+            self.check(source, right=[rows], wrong=[(rows[0], ("S", "Partons, dit Luc."))])
+            self.assertTrue(pq.is_displayed_object_narrator_row(source, typed))
+            self.check_run(source, rows, "llm", wrong=(rows[0], ("S", "Partons, dit Luc.")))
+
+    def test_the_repair_reads_a_chunk_once_for_all_its_rows(self):
+        def get_input(count):
+            rows = [f"Il lut le mot « fermé{number} » sur la porte." for number in range(count)]
+            return "\n\n".join((*rows, self.TURN)), rows
+
+        def read(found):
+            _get_narrated_term_dash_index.cache_clear()
+            source, rows = found
+            self.assertTrue(all(pq.is_displayed_object_narrator_row(source, row) for row in rows))
+            self.assertEqual(1, _get_narrated_term_dash_index.cache_info().misses)
+
+        assert_linear_time(self, read, get_input, 20)
+
     def test_the_repair_splits_every_other_narrator_row_with_quotation_marks(self):
         turn = f"\n\n{self.TURN}"
         for source, row, kept in (
                 (self.TERM + turn, self.TERM, True),
                 (f"{self.TERM}\n\n— C’est l’heure, dit Luc.", self.TERM, True),
                 (f"{self.TERM}\n\n—Il sortit. ‘Va !’ —dit Luc.", self.TERM, False),
+                (self.TERM + turn, self.TERM.replace("»", ""), False),
+                (self.TERM + turn, "Il lut le mot « fermé » sur le mur.", False),
+                # `llm` can narrate every dash line, with its dash or without it.
+                (f"Luc sortit.{turn}\n\n{self.TERM}", f"Luc sortit. Partons, dit Luc. {self.TERM}", True),
+                (f"{self.TURN}\n\nLuc sortit.\n\n— Non !\n\n{self.TERM}", f"Luc sortit. Non ! {self.TERM}", False),
                 (self.TERM, self.TERM, False),                                    # no dash turn
                 (self.TERM + turn, "", False),
                 (f"{self.TERM}\n\n— Leo Tolstoy", self.TERM, False),              # only a credit
@@ -451,6 +553,17 @@ class RetoldReportingClauseTests(GateRowTests):
 
     def test_the_marks_decide_in_a_speech_that_ends_in_its_paragraph(self):
         self.check("“Stop, I said!” He left.", wrong=[(("S", "Stop,"), ("N", "I said!"), ("N", "He left."))])
+
+    def test_the_rows_can_spell_the_book_in_another_way(self):
+        rows = (("S", "R\u00e9ady,"), ("N", "came the reply."), ("S", "I put down the lantern."), *self.END)
+        self.check(self.get_told("Re\u0301ady, came the reply."), modes=("auto",), before=[self.FIRST], right=[rows],
+                   wrong=[(("N", "R\u00e9ady,"), *rows[1:])])
+        # The other forms of the marks need the spelling of the book, and the clause a role of its own.
+        rows = (("S", "Ready—"), ("N", "came the reply."), ("S", "I put down the lantern."),
+                ("S", "Don't 'go' inside—come,"), ("N", "I said. It was “cold.”"))
+        source = "“Ready—came the reply. I put down the lantern.\n\n“Don’t ‘go’ inside—come,” I said. It was “cold.”"
+        self.check(source, modes=("auto",), before=[self.FIRST], right=[rows, (rows[0], ("S", rows[1][1]), *rows[2:])],
+                   wrong=[(("N", "Ready—"), *rows[1:]), (*rows[:3], ("N", rows[3][1]), rows[4])])
 
     def test_the_run_and_the_resume_take_the_reply(self):
         rows = (("S", "Ready,"), ("N", "came the reply."), ("S", "I put down the lantern."), *self.END)

@@ -4,7 +4,7 @@ import bisect
 import operator
 import re
 import unicodedata
-from collections import defaultdict, deque
+from collections import Counter, defaultdict
 from functools import lru_cache
 from typing import NamedTuple
 from lazy_regex import lazy_compile
@@ -128,31 +128,31 @@ def _get_allowed_nested_quote_positions(text, content_ranges, source_text, row_s
     return allowed
 
 
-def _get_term_mark_positions(text, source_text, begin, marks):
+def _get_term_mark_positions(text, source_text, begin, marks, counts):
     """-> the positions in `text` of the `marks` of terms, for a row whose first word stands at `begin` in the source (#3080).
 
-    `marks` maps the source offset of each mark to its term. The row must repeat the source sign by sign up to the term, so
-    an equal term elsewhere vouches for nothing. White space can differ, and the row can leave out quotation marks, but a
-    term that keeps one of its marks keeps them all.
+    `marks` maps the source offset of each mark to its term, and `counts` maps each term to the number of its marks. The
+    row must repeat the source sign by sign up to the term, so an equal term elsewhere vouches for nothing. White space and
+    the form of an apostrophe can differ, and the row can leave out quotation marks, but a term keeps all its marks or none.
     """
     first = next(_ROW_PLACEMENT_WORDS.finditer(text)).start()
-    kept, missing = {}, set()
+    text, kept = text.translate(_APOSTROPHE_FOLD), {}
     for step, at, place in ((1, first, begin), (-1, first - 1, begin - 1)):
-        while True:
-            while 0 <= at < len(text) and text[at].isspace():
+        while 0 <= at < len(text) and 0 <= place < len(source_text):
+            sign = source_text[place]
+            if text[at].isspace():
                 at += step
-            sign = text[at] if 0 <= at < len(text) else None
-            while 0 <= place < len(source_text) and source_text[place] != sign and (
-                    source_text[place].isspace() or source_text[place] in _PAIRED_QUOTE_CHARS or place in marks):
-                missing.add(marks.get(place))
+            elif sign.translate(_APOSTROPHE_FOLD) == text[at]:
+                if place in marks:
+                    kept[at] = marks[place]
+                at += step
                 place += step
-            if sign is None or not 0 <= place < len(source_text) or source_text[place] != sign:
+            elif sign.isspace() or sign in _PAIRED_QUOTE_CHARS or place in marks:
+                place += step
+            else:
                 break
-            if place in marks:
-                kept[at] = marks[place]
-            at += step
-            place += step
-    return {at for at, term in kept.items() if term not in missing}
+    found = Counter(kept.values())
+    return {at for at, term in kept.items() if found[term] == counts[term]}
 
 
 def _has_quote_delimiter(text, region_texts, allowed_positions=frozenset(), german_inches=()):
@@ -289,7 +289,20 @@ def _contiguous_spoken_groups(entries, model_system=False):
     return groups
 
 
-def _iter_entry_places(source_text, entries):
+def _index_placement_words(text):
+    """-> ((start, end, key, is it glued to the word before it) of each word, the indexes of the words with each key)."""
+    words, indexes, previous = [], defaultdict(list), None
+    for match in _ROW_PLACEMENT_WORDS.finditer(text):
+        glued = previous is not None and not any(
+            char.isspace() for char in text[previous:match.start()])
+        key = normalize_text(match.group().translate(_APOSTROPHE_FOLD))
+        indexes[key].append(len(words))
+        words.append((match.start(), match.end(), key, glued))
+        previous = match.end()
+    return words, indexes
+
+
+def _iter_entry_places(source_text, entries, source_index=None):
     """Yield (number, entry, (begin, end)) per entry with a place in the source, and None as the place of one with no words.
 
     Each entry's words are placed in the source in reply order, each search
@@ -305,32 +318,20 @@ def _iter_entry_places(source_text, entries):
     two words must match the source's: glued by punctuation alone
     (`она.Пойдём`), or holding whitespace, since `normalize_text` joins the
     first kind into one word.
-    """
-    def words(text):
-        found, previous = [], None
-        for match in _ROW_PLACEMENT_WORDS.finditer(text):
-            glued = previous is not None and not any(
-                char.isspace() for char in text[previous:match.start()])
-            found.append((match.start(), match.end(),
-                          normalize_text(match.group().translate(_APOSTROPHE_FOLD)), glued))
-            previous = match.end()
-        return found
 
-    source = words(source_text)
-    starts = defaultdict(deque)
-    for index, (_start, _end, word, _glued) in enumerate(source):
-        starts[word].append(index)
+    `source_index` is `_index_placement_words(source_text)`, if the caller has it.
+    """
+    source, starts = source_index or _index_placement_words(source_text)
     cursor = 0
     for number, entry in enumerate(entries, 1):
-        row = [(word, glued) for _start, _end, word, glued in words(
-            str(entry.get("text") or "") if isinstance(entry, dict) else "")]
+        row = [(word, glued) for _start, _end, word, glued in _index_placement_words(
+            str(entry.get("text") or "") if isinstance(entry, dict) else "")[0]]
         if not row:
             yield number, entry, None
             continue
-        candidates = starts[row[0][0]]
-        while candidates and candidates[0] < cursor:
-            candidates.popleft()
-        for index in candidates:
+        candidates = starts.get(row[0][0], ())
+        for at in range(bisect.bisect_left(candidates, cursor), len(candidates)):
+            index = candidates[at]
             # The gap before the row's first word lies outside the row. The
             # words are compared one at a time, so a row that does not fit
             # stops at its first unequal word (#2825).
@@ -870,7 +871,8 @@ def _make_run_matcher(runs, contains):
 
 
 # What can stand between a printed name and the mark that opens its speech (`Mara: “`, `Mara—“`).
-_LABEL_END = " :：—–-"
+_LABEL_COLONS, _LABEL_DASHES = " :：", ("—", "–", "-")
+_LABEL_END = _LABEL_COLONS + "".join(_LABEL_DASHES)
 
 
 class _RoleMatchItem(NamedTuple):
@@ -909,8 +911,18 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
     def build_run(indices):
         return _build_region_run(indices, raw_texts, index_text=index_text)
 
+    def fold_name(text):
+        return " ".join(remove_silent_word_characters(text).translate(_APOSTROPHE_FOLD).split()).casefold()
+
     # A printed name is narration at its own place (#4221), and a row can join it to the narration in front of it.
-    labels = tuple({region["text"].rstrip(_LABEL_END) for region in source_regions if region.get("type") == "LABEL"})
+    names = tuple({fold_name(region["text"]) for region in source_regions if region.get("type") == "LABEL"})
+    # Only a name that the book prints with a dash (`Mara—“`) has one. Beside `Mara:`, a row `Mara—` is a speech.
+    dashed_names = tuple(name.rstrip(_LABEL_END) for name in names if name.endswith(_LABEL_DASHES))
+
+    def ends_with_name(part):
+        part = fold_name(part)
+        return part.rstrip(_LABEL_COLONS).endswith(names) or part.rstrip(_LABEL_END).endswith(dashed_names)
+
     label_runs, lead = [], []
     for idx, region in enumerate(source_regions):
         if region.get("type") == "SPOKEN":
@@ -966,8 +978,7 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
             return found
         found = find_narrator(item, cur)
         # `Mara?` is a speech, not the printed `Mara:`, unless the narration has these words too.
-        if label_runs and (in_narration(item.part) or
-                           remove_silent_word_characters(item.part).rstrip(_LABEL_END).endswith(labels)):
+        if label_runs and (in_narration(item.part) or ends_with_name(item.part)):
             label = find_label(item, cur)
             if label is not None and (found is None or label[1] < found[1]):
                 return label
@@ -1129,6 +1140,60 @@ def _is_certain_dash_turn(text, start, body_start, end):
             and not _is_wrapped_narration_dash(text, start, end, any_case=True))
 
 
+# The region gate checks all paired marks but these.
+_GUILLEMETS = _PAIRED_QUOTE_CHARS - _QUOTE_CHARS
+
+
+class _DashTurnTerms(NamedTuple):
+    """The quoted words that the narrator may say in a chunk with a certain dash turn (#4471)."""
+    marks: dict        # the source offset of each quotation mark -> its term
+    dashes: dict       # the source offset of each dash that opens a line without quotation marks -> its line
+    first_words: list  # the first word of each dash line, or None. A line that begins with a quotation is left out.
+
+
+def _get_dash_turn_terms(source_text, analysis):
+    """-> the `_DashTurnTerms` of a chunk, or None without such words or such a turn."""
+    # Where each line has its dash, its first word and its end.
+    dash_lines = [(match.end() - len(match.group().lstrip(_HORIZONTAL_SPACE)), match.start(1), match.end(1))
+                  for match in _iter_dash_lines(source_text)]
+    marks = {at: first for _, _, terms in _iter_term_stretches(source_text, analysis)
+             for first, last in terms for at in (first, last)}
+    if not marks or not any(_is_certain_dash_turn(source_text, *line) for line in dash_lines):
+        return None
+    # The marks of a quotation decide about a dash line that begins with one, and about the dash of a line that holds one.
+    return _DashTurnTerms(
+        marks,
+        {at: start for start, body, end in dash_lines if _PAIRED_QUOTE_CHARS.isdisjoint(source_text[start:end])
+         for at in range(start, body) if source_text[at] in "—–"},
+        [_ROW_PLACEMENT_WORDS.search(source_text, body, end) for _, body, end in dash_lines
+         if source_text[body] not in _PAIRED_QUOTE_CHARS])
+
+
+def _is_no_dash_turn_voiced(terms, narrated):
+    """Do the narrator rows, at the places `narrated`, hold the first word of every dash line?"""
+    def is_narrated(word):
+        row = bisect.bisect_left(narrated, (word.start() + 1,)) - 1
+        return row >= 0 and word.end() <= narrated[row][1]
+
+    return bool(terms.dashes) and all(word is not None and is_narrated(word) for word in terms.first_words)
+
+
+def _read_without_term_marks(source_text, analysis, terms, none_voiced, auto_quote_roles):
+    """-> (the marks that are left out, the source without them, its analysis), or None if the gate cannot read that text."""
+    marks = {**terms.marks, **terms.dashes} if none_voiced else terms.marks
+    masked = _blank_positions(source_text, marks)
+    reading = _analyze_chunk_quotes(masked, analysis.get("chunk_quote_context", {}), auto_quote_roles,
+                                    analysis.get("html_lines"), analysis.get("html_roles"))
+    if none_voiced and _PAIRED_QUOTE_CHARS.isdisjoint(masked):
+        reading["regions"] = [{"type": "NARRATOR", "text": masked}]
+    # Without regions the gate checks no role, and this reading would let every reply pass.
+    return (marks, masked, reading) if reading.get("regions") else None
+
+
+def _blank_positions(text, positions):
+    return "".join(" " if at in positions else char for at, char in enumerate(text))
+
+
 def get_narrated_term_reading(source_text, entries, analysis, auto_quote_roles):
     """-> (source, rows, analysis) without the marks of the terms that the narrator may say beside a dash turn, or None (#4471).
 
@@ -1141,48 +1206,70 @@ def get_narrated_term_reading(source_text, entries, analysis, auto_quote_roles):
         return None
     is_paste = analysis is None
     analysis = analysis or analyze_outer_quote_regions(source_text)
-    places = {number: place for number, _, place in _iter_entry_places(source_text, entries) if place}
-    narrated = [place for number, place in places.items() if entries[number - 1].get("type") == "NARRATOR"]
-    # Where each line has its dash, its first word and its end.
-    dash_lines = [(match.end() - len(match.group().lstrip(_HORIZONTAL_SPACE)), match.start(1), match.end(1))
-                  for match in _iter_dash_lines(source_text)]
-    marks = {at: first for _, _, terms in _iter_term_stretches(source_text, analysis)
-             for first, last in terms for at in (first, last)}
-    if not marks or not any(_is_certain_dash_turn(source_text, *line) for line in dash_lines):
+    terms = _get_dash_turn_terms(source_text, analysis)
+    if terms is None:
         return None
-
-    def is_narrated(body, end):
-        """Is the first word of this dash line in a narrator row?"""
-        word = _ROW_PLACEMENT_WORDS.search(source_text, body, end)
-        if word is None:
-            return False
-        row = bisect.bisect_right(narrated, (word.start(), len(source_text))) - 1
-        return row >= 0 and word.end() <= narrated[row][1]
-
-    # The marks of a quotation decide about a dash line that begins with one, and about the dash of a line that holds one.
-    plain = [line for line in dash_lines if _PAIRED_QUOTE_CHARS.isdisjoint(source_text[line[0]:line[2]])]
-    none_voiced = bool(plain) and all(source_text[body] in _PAIRED_QUOTE_CHARS or is_narrated(body, end) for _, body, end in dash_lines)
+    entries = _get_source_spelled_rows(source_text, entries)
+    places = {number: place for number, _, place in _iter_entry_places(source_text, entries)
+              if place and entries[number - 1].get("type") == "NARRATOR"}
+    none_voiced = _is_no_dash_turn_voiced(terms, list(places.values()))
     if none_voiced and (auto_quote_roles or is_paste):
         return None  # Auto lets the reply narrate the terms anyway, so its own check of the dash lines is final.
-    if none_voiced:
-        marks.update((at, start) for start, body, _ in plain for at in range(start, body) if source_text[at] in "—–")
-
-    def blank(text, positions):
-        return "".join(" " if at in positions else char for at, char in enumerate(text))
-
-    rows = []
+    found = _read_without_term_marks(source_text, analysis, terms, none_voiced, auto_quote_roles)
+    if found is None:
+        return None
+    marks, masked, reading = found
+    counts, rows = Counter(marks.values()), []
+    guillemets = {at: at for at, char in enumerate(masked) if char in _GUILLEMETS}
     for number, entry in enumerate(entries, 1):
-        if number in places and entry.get("type") == "NARRATOR":
-            text = str(entry["text"])
-            entry = {**entry, "text": blank(text, _get_term_mark_positions(text, source_text, places[number][0], marks))}
+        if isinstance(entry, dict) and entry.get("type") == "NARRATOR":
+            text, begin = str(entry.get("text") or ""), places.get(number, (None,))[0]
+            if begin is not None:
+                text = _blank_positions(text, _get_term_mark_positions(text, source_text, begin, marks, counts))
+                entry = {**entry, "text": text}
+            # The guillemets that are left must be pairs at their place in the source.
+            left = {at for at, char in enumerate(text) if char in _GUILLEMETS}
+            if left and (len(left) % 2 or begin is None or left != _get_term_mark_positions(
+                    text, masked, begin, guillemets, Counter(guillemets.values()))):
+                return None
         rows.append(entry)
-    masked = blank(source_text, marks)
-    reading = _analyze_chunk_quotes(masked, analysis.get("chunk_quote_context", {}), auto_quote_roles,
-                                    analysis.get("html_lines"), analysis.get("html_roles"))
-    if none_voiced and _PAIRED_QUOTE_CHARS.isdisjoint(masked):
-        reading["regions"] = [{"type": "NARRATOR", "text": masked}]
-    # Without regions the gate checks no role, and this reading would let every reply pass.
-    return (masked, rows, reading) if reading.get("regions") else None
+    return masked, rows, reading
+
+
+@lru_cache(maxsize=16)
+def _get_narrated_term_dash_index(source_text):
+    """-> what `is_narrated_term_beside_dash_row` needs to know about a chunk, or None if no row of it can pass."""
+    if not _has_strong_dash_line(source_text):
+        return None
+    # A row can encode `é` in another way than the book (#3246).
+    source_text = unicodedata.normalize("NFC", source_text)
+    analysis = analyze_outer_quote_regions(source_text)
+    # Single-quoted words can hide the dash turns from the gate, which then takes them only beside quoted speech.
+    if any(source_text[start] in _SINGLE_QUOTE_OPEN_CLOSE for start, _, _ in analysis.get("outer_quote_pairs", ())):
+        return None
+    terms = _get_dash_turn_terms(source_text, analysis)
+    if terms is None:
+        return None
+    marks = [found and (found[0], Counter(found[0].values())) for found in (
+        _read_without_term_marks(source_text, analysis, terms, none_voiced, False) for none_voiced in (False, True))]
+    return source_text, _index_placement_words(source_text), terms, marks
+
+
+def is_narrated_term_beside_dash_row(source_text, row_text):
+    """True if a narrator row has quotation marks only around words that the narrator may say beside a dash turn (#4471).
+
+    The `llm` repair asks this about each quoted narrator row, so the chunk is read once for all its rows.
+    """
+    index = _get_narrated_term_dash_index(source_text)
+    if index is None:
+        return False
+    source_text, words, terms, marks = index
+    row_text = unicodedata.normalize("NFC", row_text)
+    place = next((place for _, _, place in _iter_entry_places(source_text, [{"text": row_text}], words)), None)
+    if place is None or (found := marks[_is_no_dash_turn_voiced(terms, [place])]) is None:
+        return False
+    return _PAIRED_QUOTE_CHARS.isdisjoint(
+        _blank_positions(row_text, _get_term_mark_positions(row_text, source_text, place[0], *found)))
 
 
 def _is_local_dash_paste_candidate(source_text):
@@ -1426,6 +1513,7 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
     # place of a row vouches for its marks, never for its role (#3080).
     inner_marks = {at: term for term, (start, end) in enumerate(source_analysis.get("inner_quote_terms", ()))
                    for at in range(start, end) if source_text[at] in _PAIRED_QUOTE_CHARS}
+    inner_counts = Counter(inner_marks.values())
     row_places = {number: place for number, _, place in _iter_entry_places(source_text, entries) if place} if inner_marks else {}
     cursor = 0
     role_items = []
@@ -1464,7 +1552,7 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
         if dash_marks and placed and source_text.startswith(text, placed[0]):
             allowed.update(i for i, char in enumerate(text) if char in _QUOTE_CHARS and placed[0] + i in dash_marks)
         if is_spoken and number in row_places:
-            allowed.update(_get_term_mark_positions(text, source_text, row_places[number][0], inner_marks))
+            allowed.update(_get_term_mark_positions(text, source_text, row_places[number][0], inner_marks, inner_counts))
         if _has_quote_delimiter(text, expected + other, allowed, german_inches):
             pre_findings[number] = {
                 "code": "mixed_quote_region", "entry_number": number,

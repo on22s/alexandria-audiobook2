@@ -55,6 +55,7 @@ from roxy_system_quotes import (
     get_system_quote_analysis,
 )
 from roxy_quote_region_match import (
+    _get_source_spelled_rows,
     _is_local_dash_paste_candidate,
     _iter_entry_places,
     _place_row,
@@ -861,7 +862,8 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             return divider_report
     if get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles) is not True:
         return report
-    voiced = _get_voiced_retold_tags(source_text, reconciled, quote_analysis or analyze_outer_quote_regions(source_text))
+    tag_analysis = quote_analysis or analyze_outer_quote_regions(source_text)
+    voiced = _get_voiced_retold_tags(source_text, reconciled, tag_analysis)
     if voiced is not reconciled:
         voiced_report = _validate_typed_segment_quality(source_text, voiced, quote_analysis, **options)
         if voiced_report["passed"]:
@@ -871,7 +873,14 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
     if spelled is entries or spelled is cut_stripped or spelled is reconciled:
         return report
     spelled_report = _validate_typed_segment_quality(source_text, spelled, quote_analysis, **options)
-    return spelled_report if spelled_report["passed"] else report
+    if spelled_report["passed"]:
+        return spelled_report
+    voiced = _get_voiced_retold_tags(source_text, spelled, tag_analysis)
+    if voiced is not spelled:
+        voiced_report = _validate_typed_segment_quality(source_text, voiced, quote_analysis, **options)
+        if voiced_report["passed"]:
+            return voiced_report
+    return report
 
 
 def _is_reporting_clause(text):
@@ -893,7 +902,7 @@ def _get_voiced_retold_tags(source_text, entries, analysis):
     """
     closed = [(start, end) for start, end, continuations in analysis.get("outer_quote_pairs", ()) if not continuations]
     rows, speech_end = list(entries), None
-    for number, entry, place in _iter_entry_places(source_text, entries):
+    for number, entry, place in _iter_entry_places(source_text, _get_source_spelled_rows(source_text, entries)):
         if not place:
             continue
         if entry.get("type") == "NARRATOR" and speech_end is not None:
@@ -901,7 +910,7 @@ def _get_voiced_retold_tags(source_text, entries, analysis):
             pair = bisect.bisect_right(closed, place) - 1
             if (gap & set(",!?…—–") and not gap & (_PAIRED_QUOTE_CHARS | _SINGLE_QUOTE_MARKS)
                     and (pair < 0 or closed[pair][1] < place[0]) and _is_reporting_clause(str(entry["text"]).strip())):
-                rows[number - 1] = {**entry, "type": "SPOKEN"}
+                rows[number - 1] = {**entries[number - 1], "type": "SPOKEN"}
         speech_end = place[1] if entry.get("type") == "SPOKEN" else None
     return entries if all(map(operator.is_, rows, entries)) else rows
 
