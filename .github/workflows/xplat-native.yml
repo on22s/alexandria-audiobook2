@@ -137,6 +137,13 @@ on:
   merge_group:
 permissions:
   contents: read
+
+# Cancel stale PR runs for the same PR. Keep merge-queue runs isolated so
+# GitHub's single pending slot cannot drop a queued check.
+concurrency:
+  group: xplat-native-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   native:
     name: ${{ matrix.os == 'ubuntu-latest' && 'xplat-linux' || matrix.os == 'windows-latest' && 'xplat-windows' || 'xplat-macos' }}

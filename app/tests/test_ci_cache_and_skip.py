@@ -55,7 +55,7 @@ class WorkflowTests(unittest.TestCase):
             caller = _load_workflow(name)["jobs"][job]
             self.assertEqual("./.github/workflows/tests.yml", caller["uses"])
             self.assertEqual(options, caller["with"])
-            self.assertNotIn("needs", caller)
+            self.assertEqual({"uses", "with"}, set(caller))
 
     def test_only_a_main_push_can_supply_a_positive_skip(self):
         gate = self.jobs["same-tree"]
@@ -243,7 +243,8 @@ class CacheCleanupTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             payload = Path(temp) / "event.json"
-            payload.write_text(json.dumps({"pull_request": {"head": {"repo": {"fork": fork}}}}), encoding="utf-8")
+            repo = None if fork is None else {"fork": fork}
+            payload.write_text(json.dumps({"pull_request": {"head": {"repo": repo}}}), encoding="utf-8")
             env = {"GITHUB_EVENT_NAME": event, "GITHUB_EVENT_PATH": str(payload),
                    "GITHUB_REPOSITORY": "example/project", "PR_NUM": number, "GITHUB_ACTOR": actor}
             with patch.dict(os.environ, env, clear=True), patch.object(subprocess, "check_output", respond), \
@@ -251,7 +252,7 @@ class CacheCleanupTests(unittest.TestCase):
                 try:
                     exec(self.step["run"], {})
                 except SystemExit as exit_status:
-                    self.assertTrue(fork or actor == "dependabot[bot]")
+                    self.assertTrue(fork is None or fork or actor == "dependabot[bot]")
                     self.assertEqual(0, exit_status.code)
             for args, kwargs in delete.call_args_list:
                 self.assertEqual({"check": True}, kwargs)
@@ -263,6 +264,7 @@ class CacheCleanupTests(unittest.TestCase):
         self.assertEqual([f"{REPO}/actions/caches/2"],
                          self._clean("refs/heads/main", ref, "refs/pull/123/merge", ref + "/x"))
         self.assertEqual([], self._clean(ref, fork=True))
+        self.assertEqual([], self._clean(ref, fork=None))
         self.assertEqual([], self._clean(ref, actor="dependabot[bot]"))
         self.assertEqual([], self._clean(ref, state="open"))
         self.assertEqual([], self._clean(ref, reported_number=13))

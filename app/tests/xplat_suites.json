@@ -212,7 +212,7 @@
       },
       {
         "name": "Report, recovery, and export runtime tests",
-        "run": "python -m unittest tests.test_report_explanation_js tests.test_benchmark_ui_js tests.test_benchmark_shared_polling_js tests.test_script_recovery_read_feedback_js tests.test_ui_i18n_panels_calibre"
+        "run": "python -m unittest tests.test_report_explanation_js tests.test_benchmark_ui_js tests.test_benchmark_shared_polling_js tests.test_script_recovery_read_feedback_js tests.test_ui_i18n_panels_calibre -v"
       }
     ]
   },

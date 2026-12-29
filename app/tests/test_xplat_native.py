@@ -12,13 +12,22 @@ from unittest.mock import patch
 
 import yaml
 
+import tests.hypothesis_profile  # noqa: F401
+from hypothesis import example, given
+from hypothesis import strategies as st
+
 from local_unit_shards import get_git_environment
+import skip_registry
+from skip_registry import MATCH_EXACT, get_reason_key
 from tests import xplat_native as native
 
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / '.github/workflows'
 QWEN, SOUND, TTS, REPORTS, SOURCE = (
     'qwen-readalong', 'sound-assets', 'external-tts-lifetime', 'reports-checkjs', 'source-upload-publication')
+
+
+READABLE = st.text(max_size=30).filter(lambda text: ' ... skipped ' not in text)
 
 
 def get_workflow(name):
@@ -29,6 +38,10 @@ class NativeWorkflowTests(unittest.TestCase):
     def test_one_independent_job_per_os_keeps_both_macos_versions(self):
         workflow = get_workflow('xplat-native')
         self.assertEqual({'contents': 'read'}, workflow['permissions'])
+        self.assertEqual({
+            'group': "xplat-native-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
+            'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
+        }, workflow['concurrency'])
         self.assertEqual({'pull_request', 'merge_group'}, set(workflow[True]))
         self.assertEqual(['native'], list(workflow['jobs']))
         job = workflow['jobs']['native']
@@ -57,10 +70,12 @@ class NativeWorkflowTests(unittest.TestCase):
         self.assertEqual(['actions/checkout', 'actions/setup-python', 'actions/setup-node',
                           'astral-sh/setup-uv', 'actions/cache'], actions)
         self.assertEqual(0, steps[0]['with']['fetch-depth'])
+        self.assertIs(False, steps[0]['with']['persist-credentials'])
         self.assertEqual('3.14', steps[1]['with']['python-version'])
         self.assertEqual('select', steps[2]['id'])
         self.assertEqual('python -m tests.xplat_native select', steps[2]['run'])
         self.assertEqual("steps.select.outputs.node == 'true'", steps[3]['if'])
+        self.assertIs(False, steps[4]['with']['enable-cache'])
         for step in steps[4:-1]:
             self.assertTrue(step['if'].startswith("steps.select.outputs.audio == 'true'"), step)
         self.assertEqual("apt-ffmpeg-${{ steps.codec-deps.outputs.image }}-v1", steps[6]['with']['key'])
@@ -73,12 +88,21 @@ class NativeWorkflowTests(unittest.TestCase):
         self.assertRegex(steps[-1]['run'], r'^python -m tests\.xplat_native run --workers [1-9]$')
 
     def test_node_uses_each_tools_own_lockfile(self):
+        groups = []
         for workflow, tool in [('xplat-native', 'typecheck'), ('eslint', 'eslint')]:
-            job, = get_workflow(workflow)['jobs'].values()
+            parsed = get_workflow(workflow)
+            self.assertEqual({
+                'group': f"{workflow}-${{{{ github.event_name == 'pull_request' && github.ref || github.run_id }}}}",
+                'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
+            }, parsed['concurrency'])
+            groups.append(parsed['concurrency']['group'])
+            job, = parsed['jobs'].values()
             node, = [step for step in job['steps'] if step.get('uses', '').startswith('actions/setup-node@')]
             self.assertEqual({'node-version': '26', 'cache': 'npm',
                               'cache-dependency-path': f'tools/{tool}/package-lock.json'}, node['with'])
             self.assertTrue((native.ROOT / node['with']['cache-dependency-path']).is_file())
+        groups.extend(get_workflow(name)['concurrency']['group'] for name in ('tests', 'oldest-python'))
+        self.assertEqual(len(groups), len(set(groups)))
 
     def test_path_selection_uses_pr_history_even_when_base_moves_and_files_are_renamed(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -218,6 +242,14 @@ class NativeWorkflowTests(unittest.TestCase):
         self.assertEqual('npm ci --ignore-scripts --no-audit --no-fund', install)
         self.assertEqual('npm --prefix tools/typecheck run check', check)
         self.assertEqual(5, tests.count('tests.test_'))
+        self.assertTrue(tests.endswith(' -v'))
+        for suite_name, suite in native.SUITES.items():
+            for step in suite['steps']:
+                if 'unittest' in step['run']:
+                    self.assertTrue(
+                        ' -v' in step['run'] or 'verbosity=2' in step['run'],
+                        f"{suite_name} step {step['name']!r} must run unittest verbosely",
+                    )
 
     def test_parallel_workers_really_use_isolated_directories_and_interpreters(self):
         seen = {}
@@ -283,6 +315,22 @@ class NativeWorkflowTests(unittest.TestCase):
                 self.assertEqual(str(real / 'xp' / 'tmp'), os.path.realpath(env['TMPDIR']))
                 self.assertEqual(str(real / 'xp' / 'data'), env['ALEXANDRIA_DATA_DIR'])
 
+    def test_a_fresh_dispatcher_keeps_the_spelling_of_the_runners_temporary_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            real = Path(folder).resolve() / 'real'
+            real.mkdir()
+            alias = real
+            if os.name != 'nt':
+                # A link stands in for macOS /var. Windows resolves nothing, so both names stay equal there.
+                alias = real.with_name('alias')
+                alias.symlink_to(real, target_is_directory=True)
+            environment = {**get_git_environment(), 'TMPDIR': str(alias), 'TEMP': str(alias), 'TMP': str(alias)}
+            printed = subprocess.check_output(
+                [sys.executable, '-c', 'import tempfile, tests; print(tests.RUNNER_TEMP_DIR); print(tempfile.gettempdir())'],
+                cwd=native.APP, env=environment, text=True).splitlines()
+        # The tests resolve their own folder. The dispatcher must still hand the runner's spelling to its workers.
+        self.assertEqual([str(alias), str(real)], printed)
+
     def test_only_a_registered_native_windows_skip_may_skip(self):
         output = (
             'test_directory_anchored_move_refuses_overwrite_and_path_traversal (tests.test_source_upload_publication.'
@@ -317,6 +365,53 @@ class NativeWorkflowTests(unittest.TestCase):
         for platform in ('win32', 'linux', 'darwin'):
             self.assertEqual([], native.get_unittest_problems('Ran 3 tests in 0.1s\n\nOK\n', platform))
 
+    # A reason or a docstring that repeats the status text is refused. That errs on the safe side.
+    @given(reason=READABLE, other=st.text(max_size=30), docstring=st.none() | READABLE, key=st.none() | st.text(max_size=10))
+    @example(reason="Host cannot create symlink: [WinError 1314] 'C:\\Temp\\a' -> b", other="quoted ... skipped 'x'",
+             docstring='A docstring ... ok', key='symlink')
+    @example(reason='native name exchange', other='native name exchange', docstring=None, key=None)
+    def test_a_real_report_passes_only_the_skip_and_reason_that_the_registry_names(self, reason, other, docstring, key):
+        class Case(unittest.TestCase):
+            def __str__(self):
+                # Python 3.11 and later print the method here. The workflow runs Python 3.14.
+                return f'{self._testMethodName} (tests.test_generated.Case.{self._testMethodName})'
+
+            def test_registered(self):
+                if key is None:
+                    self.skipTest(reason)
+                with self.subTest(key=key):
+                    self.skipTest(reason)
+
+            def test_other(self):
+                self.skipTest(other)
+
+            def test_passes(self):
+                pass
+
+        Case.test_registered.__doc__ = docstring
+
+        def get_report(*names):
+            stream = io.StringIO()
+            with patch.dict(os.environ, PYTHON_COLORS='0'):
+                result = unittest.TextTestRunner(stream=stream, verbosity=2).run(unittest.TestSuite(map(Case, names)))
+            self.assertTrue(result.wasSuccessful())
+            return stream.getvalue()
+
+        site = ('test_generated.py', 'Case.test_registered', MATCH_EXACT)
+        registered = get_report('test_registered', 'test_passes')
+        unregistered = get_report('test_registered', 'test_other', 'test_passes')
+        with patch.object(skip_registry, 'get_registered_skip_sites', return_value=((*site, get_reason_key(reason)),)):
+            self.assertEqual([], native.get_unittest_problems(registered, 'win32'), registered)
+            self.assertEqual([], native.get_unittest_problems(registered.replace('\n', '\r\n'), 'win32'), registered)
+            for report in (registered, unregistered):
+                for platform in ('linux', 'darwin'):
+                    self.assertTrue(native.get_unittest_problems(report, platform), report)
+            # The same reason on another test is not registered.
+            self.assertTrue(native.get_unittest_problems(unregistered, 'win32'), unregistered)
+        # Another reason on the registered test is not registered either.
+        with patch.object(skip_registry, 'get_registered_skip_sites', return_value=((*site, get_reason_key(reason + '!')),)):
+            self.assertTrue(native.get_unittest_problems(registered, 'win32'), registered)
+
     def test_a_runtime_subtest_skip_needs_its_registered_reason(self):
         method = 'test_unsafe_inputs_refuse_before_loudness_or_worker'
         label = f'{method} (tests.test_audio_m4b_pcm.M4BPCMTests.{method})'
@@ -338,6 +433,11 @@ class NativeWorkflowTests(unittest.TestCase):
                 self.assertRaises(subprocess.TimeoutExpired):
             native.run_suite(SOURCE, 'common')
         self.assertIn('test_last_started ... ', printed.getvalue())
+        # A command that printed nothing still ends its suite with the time limit, not with a decode error.
+        silent = subprocess.TimeoutExpired(['python'], 1)
+        with patch.object(subprocess, 'run', side_effect=silent), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaises(subprocess.TimeoutExpired):
+            native.run_suite(SOURCE, 'common')
 
     def test_empty_skipped_and_failed_suites_cannot_pass_or_cancel_siblings(self):
         with self.assertRaises(ValueError):

@@ -32682,6 +32682,8 @@
   ]
   , "test_xplat_native": [
     "tests.test_xplat_native.NativeWorkflowTests.test_a_command_that_stops_responding_still_shows_its_last_output"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_a_fresh_dispatcher_keeps_the_spelling_of_the_runners_temporary_folder"
+    , "tests.test_xplat_native.NativeWorkflowTests.test_a_real_report_passes_only_the_skip_and_reason_that_the_registry_names"
     , "tests.test_xplat_native.NativeWorkflowTests.test_a_real_unittest_command_is_judged_from_what_it_prints"
     , "tests.test_xplat_native.NativeWorkflowTests.test_a_runtime_subtest_skip_needs_its_registered_reason"
     , "tests.test_xplat_native.NativeWorkflowTests.test_each_command_gets_only_what_is_left_of_its_suites_time"

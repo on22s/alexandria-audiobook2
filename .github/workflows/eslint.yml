@@ -6,6 +6,12 @@ on:
     branches: [main]
 permissions:
   contents: read
+
+# Cancel stale PR runs for the same PR. Keep main and merge-queue runs isolated.
+concurrency:
+  group: eslint-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   eslint:
     name: eslint
