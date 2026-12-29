@@ -482,8 +482,12 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
         """Is this line a sentence of its own without quotations, and not a credit, a heading or a wrapped line?"""
         end = dash_lines[at]
         body = text[at:end].strip(_HORIZONTAL_SPACE + "\r—–")
+        name = body.rstrip(".")
+        parts = [part for part in map(str.strip, re.split("[,;()]+", name)) if part]  # `—Alexander Pope, 1815.`
+        is_credit = _is_credit_part(name) or parts and all(
+            _is_credit_part(_CREDIT_AUTHOR_LEAD.sub("", part)) for part in parts)
         return (readings[at][4] == [] and body[-1:] in _SENTENCE_END and not body[0].islower()
-                and not _is_credit_part(body.rstrip(".")) and get_turn_end(at) == end
+                and not is_credit and get_turn_end(at) == end
                 and not _is_wrapped_narration_dash(text, at, end, any_case=True))
 
     wrapped_narr = {at for at, end in dash_lines.items()
@@ -525,11 +529,13 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
         undecided = ([] if all(is_quote_alone(at) for at in quoted)
                      else [at for at in dash_lines if not is_quote_alone(at)])
         settled = explicit_credits
-        if (owned and not undecided and any(mark in text for mark in QUOTE_MARKS)
+        if (owned and not undecided
                 and not has_marks_outside([*dash_lines.items(), *wrapped, *owned])):
             # Only the owned lines hold marks, and they are dash lines too. So nothing shows a book in quotation marks,
             # and a finished sentence beside them is speech (`—I stay.\n—He left. “Go!”—said Paul.`, #4311).
-            settled = {at for at in dash_lines if is_finished_speech(at)}
+            # Single marks alone settle no line, because Lexical would certify `‘Go!’` as narration. The reply decides.
+            settled = ({at for at in dash_lines if is_finished_speech(at)}
+                       if any(mark in text for mark in QUOTE_MARKS) else set())
             undecided = [at for at, end in dash_lines.items() if at not in settled and not is_quote_alone(at)
                          and not _is_wrapped_narration_dash(text, at, end)]
             dash_lines = {at: get_turn_end(at) for at in dash_lines}

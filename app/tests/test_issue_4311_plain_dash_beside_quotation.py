@@ -76,6 +76,12 @@ class PlainDashTurnTests(unittest.TestCase):
                              ("N", "She closed the door."), stay, *QUOTED_ROWS[:2], ("N", "—said Paul.\n\nNobody spoke."))
         self.check_certified(f"—I stay.\nShe smiled.\n{QUOTED}",
                              stay, ("N", "She smiled.\n—He left."), *QUOTED_ROWS[1:])
+        self.check_certified(f"—I stay. \nShe smiled.\n{QUOTED}",
+                             stay, ("N", "She smiled.\n—He left."), *QUOTED_ROWS[1:])
+        self.check_certified(f"—I stay.\r\n{QUOTED}", stay, *QUOTED_ROWS)
+        for speech in ("Come here, Paul.", "Paul, wait!", "Yes, sir.", "..."):  # Not credits, with or without a comma.
+            self.check_certified(f"—{speech}\n{QUOTED}", ("S", speech), *QUOTED_ROWS)
+        self.check_certified(f"—I stay.\r\n\r\n{QUOTED}", stay, *QUOTED_ROWS)
         self.check_certified(f"—I stay.\n{QUOTED}\n—They ran. “Stop!”—cried Ann.",
                              stay, *QUOTED_ROWS[:2], ("N", "—said Paul.\n—They ran."), ("S", "Stop!"), ("N", "—cried Ann."))
 
@@ -143,10 +149,13 @@ class DashLineThatCanBeNarrationTests(unittest.TestCase):
     check_reply_decides = PlainDashTurnTests.check_reply_decides
 
     def test_the_reply_decides_a_credit_a_heading_or_a_list_item(self):
-        for line in ("—Alexander Pope", "—Alexander Pope.", "—Pope’s Essay on Criticism", "—The Gate—", "—1815.",
+        for line in ("—Alexander Pope", "—Alexander Pope.", "–Alexander Pope.", "–she ran.",
+                     "—Alexander Pope, 1815.", "—William Shakespeare, Act III, Scene i.", "—Translated by John Smith.",
+                     "—Alexander Pope (1815).", "—The gate, part two.",
+                     "—Pope’s Essay on Criticism", "—The Gate—", "—1815.",
                      "—a lamp", "—and you?", "—I stay", "—No."):
             source = f"{line}\n{QUOTED}"
-            self.check_reply_decides(source, (("N", line), *QUOTED_ROWS), (("S", line.lstrip("—")), *QUOTED_ROWS))
+            self.check_reply_decides(source, (("N", line), *QUOTED_ROWS), (("S", line.lstrip("—–")), *QUOTED_ROWS))
             # Base certified this narration, so a save that has it can go on.
             saved = _rows(("N", f"{line}\n—He left."), *QUOTED_ROWS[1:])
             for mode in ("auto", "lexical"):
@@ -201,9 +210,42 @@ class DashLineThatCanBeNarrationTests(unittest.TestCase):
                                            for role, line in (("S", "I stay."), ("N", "—I stay."))))
 
     def test_single_marks_alone_leave_the_chunk_to_the_model(self):
-        for mode in ("auto", "lexical"):
-            with self.subTest(mode=mode):
-                self.assertEqual((None, None), _get_decision("—I stay.\n—He left. ‘Go!’—said Paul.", mode))
+        for source, speech, tag in (
+                ("—I stay.\n—He left. ‘Go!’—said Paul.", "Go!", "—said Paul."),
+                ("—I stay.\n—He left. ‘Go!’ said Paul.", "Go!", "said Paul."),
+                ("—I stay.\n—He left. ‘Go,’ Paul.", "Go,", "Paul.")):
+            spoken = (("S", "I stay."), ("N", "—He left."), ("S", speech), ("N", tag))
+            narrated = (("N", "—I stay.\n—He left."), ("S", speech), ("N", tag))
+            self.check_reply_decides(source, spoken, narrated)
+            labels = []
+            spoken_rows = _rows(*spoken)
+            self.assertEqual(spoken_rows, tp.segment_chunk_adaptively(
+                _stub_client([spoken_rows]), "stub", source, _get_params("auto"), resolution_sink=labels))
+            self.assertEqual(["clean"], labels)
+            for rows in (spoken_rows, _rows(*narrated)):
+                self.assertTrue(_resumes(source, rows, "auto", "clean"))
+        # Each plain line is free, above and below. The tagged line is not.
+        tagged = (("N", "—He left."), ("S", "Go!"))
+        self.check_reply_decides(
+            "—I stay.\n—Never!\n—He left. ‘Go!’ said Paul.\n—I go.",
+            (("S", "I stay."), ("S", "Never!"), *tagged, ("N", "said Paul."), ("S", "I go.")),
+            (("S", "I stay."), ("N", "—Never!\n—He left."), ("S", "Go!"), ("N", "said Paul."), ("S", "I go.")),
+            (("N", "—I stay.\n—Never!\n—He left."), ("S", "Go!"), ("N", "said Paul.\n—I go.")))
+        self.assertFalse(_passes_gate(
+            "—I stay.\n—He left. ‘Go!’—said Paul.",
+            _rows(("S", "I stay."), ("S", "He left."), ("N", "Go!"), ("S", "said Paul.")), "auto"))
+        # A single-quoted speech outside the dash lines still keeps the dashes narration (#3130),
+        # and a wrapped lowercase dash continuation stays narration in Auto too.
+        outside = "‘Wait,’ said Ann.\n—I stay.\n—He left. ‘Go!’—said Paul."
+        self.assertFalse(_passes_gate(
+            outside, _rows(("S", "Wait,"), ("N", "said Ann."), ("S", "I stay."), *QUOTED_ROWS), "auto"))
+        self.assertTrue(_passes_gate(
+            outside, _rows(("S", "Wait,"), ("N", "said Ann.\n—I stay.\n—He left."), *QUOTED_ROWS[1:]), "auto"))
+        wrapped = "She took her hat,\n—her mother’s hat.\n—He left. ‘Go!’—said Paul."
+        self.assertFalse(_passes_gate(
+            wrapped, _rows(("N", "She took her hat,"), ("S", "her mother’s hat."), *QUOTED_ROWS), "auto"))
+        self.assertTrue(_passes_gate(
+            wrapped, _rows(("N", "She took her hat,\n—her mother’s hat.\n—He left."), *QUOTED_ROWS[1:]), "auto"))
 
     def test_a_line_that_opens_with_single_marks_is_left_to_the_reply(self):
         """Lexical certified this split on base, but Auto refused it. Now the gate of each mode takes only this one."""
