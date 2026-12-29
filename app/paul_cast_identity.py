@@ -660,7 +660,7 @@ def _get_cast_for_merge(cast, named, rows, answers, labels, text, *, repeated_le
     return [item for item, _ in kept]
 
 
-def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, restated=None):
+def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, restated=None, is_finished=False):
     """(people, doubts, names) of a build in parts: whose label is each description and title (#3796, #3799, #3827, #3850)?
 
     ``cast`` has the people that names tell apart, as the merge left them. ``people`` has the same rows plus the other
@@ -670,7 +670,7 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, resta
     ``doubts`` has (label, labels of one person, labels of the other) for each question that is still open.
     ``names`` has the names of the people whom each description can be about.
     ``restated`` has the labels of the person for each (reply, description) from _get_restated_labels. That reply doesn't set
-    the description apart from them.
+    the description apart from them. ``is_finished`` is for the cast after the last reply.
     """
     # Keep both original leads for later questions and drop reports. Only this reply says they agree.
     repeated_leads, restated = repeated_leads or {}, restated or {}
@@ -771,11 +771,13 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, resta
         # elimination that the guard belongs to the other Hart.
         paired = {(key, home[row[0]]): reply for reply, row in rows if row[0] in home
                   for key in row[1:] if (reply, key) in heads and (reply, key) not in restated}
+        overruled = []
         for number, ((reply, row), found) in enumerate(zip(rows, about, strict=True)):
             # If an earlier reply set the guard apart from Clara, their repeated
             # pair cannot give her the guard's other descriptions either.
             if ((reply, row[0]) in agreed and (reply, row[0]) not in restated
                     and any(not fits(row[0], person) for person in found)):
+                overruled.append(row)
                 continue
             candidates = {home[other] for other in row if other in home}
             for key in owners.keys() & {*row}:
@@ -819,6 +821,13 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, resta
         result.append(sorted({*known, *mine}, key=lambda key: order.get(key, -1)))
     placed = {key for keys in result for key in keys}
     result += [[key] for key in owners if key in led and key not in placed]
+    # THE GUARD [CLARA HART, THE TALL MAN] gives Clara nothing once the guard is apart from her, but the guard is still the tall man.
+    # Only the finished cast says so, and only if no other row has the label: a later TOBY [THE TALL MAN] can tell whose it is.
+    for lead, *more in overruled if is_finished else ():
+        its = next(keys for keys in result if lead in keys)
+        if home.keys().isdisjoint(its):
+            its += [key for key in more if key in owners and not owners[key] | others[key] and key not in its
+                    and all(row[0] == lead for _, row in rows if key in row)]
     spelled = {**labels, **{get_speaker_identity_key(label): label for item in cast for label in (item["name"], *item["aliases"])}}
     names = {get_speaker_identity_key(item["name"]) for item in cast}
     since = {key: number for number, key in enumerate(led)}     # The first label of a person that led a row is the name.

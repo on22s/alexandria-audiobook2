@@ -1,5 +1,6 @@
 """Asymmetric name and description claims in Cast in Parts (#4467, #4522)."""
 
+import collections
 import itertools
 import unittest
 
@@ -31,6 +32,15 @@ class AliasPairTests(unittest.TestCase):
                 self.assertEqual([("completed", 1)] * 2, [(w["status"], w["attempts"]) for w in report])
                 self.assertEqual(set(map(frozenset, groups)), get_groups(cast))
                 self.assertEqual(([], []), (drops, model.questions))
+
+    def check_windows(self, windows, *groups, text=ONE_HART, questions=0):
+        """The same people for each order of the rows in the last reply."""
+        for last in itertools.permutations(windows[-1]):
+            with self.subTest(windows=windows[:-1], last=last):
+                cast, _, model, report = build_parts([*windows[:-1], last], text)
+                self.assertEqual([("completed", 1)] * len(windows), [(w["status"], w["attempts"]) for w in report])
+                self.assertEqual(set(map(frozenset, groups)), get_groups(cast))
+                self.assertEqual(questions, len(model.questions))
 
     def test_the_full_name_can_lead_the_pair(self):
         for names in ([CLARA], [CLARA, HART]):
@@ -220,3 +230,74 @@ class AliasPairTests(unittest.TestCase):
             cast, _, _, report = build_parts(windows, ONE_HART)
             self.assertEqual(["completed"] * len(windows), [w["status"] for w in report])
             self.assertEqual(set(map(frozenset, groups)), get_groups(cast), windows)
+
+    def test_a_row_must_name_the_guard_unless_an_alias_leads_it(self):
+        """CLARA HART [HART] says nothing about the guard. HART [THE TALL MAN] repeats what the cast knows about Clara."""
+        self.check_windows([[(CLARA, [HART])], [(CLARA, [HART]), (GUARD, [CLARA])]], {CLARA, HART}, {GUARD})
+        self.check_windows([[(CLARA, [HART])], [(HART, [TALL])], [(HART, [TALL]), (GUARD, [HART])]], {CLARA, HART, GUARD, TALL})
+
+    def test_only_a_row_that_names_the_guard_keeps_the_short_name(self):
+        """CLARA HART [THE GUARD] is a claim on the guard, so THE GUARD [HART, MILES] doesn't take HART from her. Without that claim,
+        THE GUARD [HART, TOBY HART] can use Toby's family name."""
+        first = [(CLARA, [HART, GUARD])]
+        self.check_windows([first, [(CLARA, [GUARD, TALL]), (GUARD, [HART, "MILES"])]], {CLARA, HART, TALL}, {"MILES"}, {GUARD})
+        for aliases in ([], [TALL]):
+            self.check_windows([first, [(CLARA, aliases), (GUARD, [HART, TOBY])]], {CLARA, *aliases}, {TOBY}, {GUARD}, text=ENGLISH)
+
+    def test_a_description_that_an_earlier_reply_gave_her_stays_after_a_split(self):
+        """The tall man is Clara's if the cast already had the guard with her, or if only the guard's row names her."""
+        self.check_windows([[(CLARA, [HART, GUARD])], [(CLARA, [GUARD]), (GUARD, [CLARA, TALL])], [(CLARA, []), (GUARD, [])]],
+                           {CLARA, HART, TALL}, {GUARD})
+        self.check_windows([[(CLARA, []), (GUARD, [])], [(GUARD, [CLARA, TALL])]], {CLARA, TALL}, {GUARD})
+
+    def test_a_second_name_on_the_guards_row_retracts_the_tall_man(self):
+        """THE GUARD [CLARA HART, MILES] leaves two people for the guard, so nobody gets what depends on him."""
+        self.check_windows([[(CLARA, [HART, GUARD]), ("MILES", [])], [(GUARD, [TALL])], [(GUARD, [CLARA, "MILES"])]],
+                           {CLARA, HART}, {"MILES"}, {GUARD}, {TALL}, questions=2)
+
+    def test_the_link_of_a_pair_is_the_guard_and_not_his_other_description(self):
+        """HART [CLARA HART] next to THE GUARD [HART, THE TALL MAN] proves that a later THE GUARD [CLARA HART, THE COOK] is about her."""
+        self.check_windows([[(CLARA, [HART])], [(HART, [CLARA]), (GUARD, [HART, TALL])], [(GUARD, [CLARA, "THE COOK"])]],
+                           {CLARA, HART, GUARD, TALL, "THE COOK"})
+
+    def test_a_pair_after_a_split_counts_for_each_place_in_the_row(self):
+        for aliases in ([GUARD, TALL], [TALL, GUARD]):
+            self.check_windows([[(HART, [CLARA, GUARD])], SPLIT, [(CLARA, aliases), (GUARD, [CLARA])]], {CLARA, GUARD, TALL}, {HART})
+
+    def test_an_alias_with_its_own_row_next_to_the_full_name_is_somebody_else(self):
+        """TOBY [THE CAPTAIN] next to TOBY HART [TOBY] is another Toby. A third row for the same person changes nothing."""
+        miss = write_text("Clara Hart, Miss Hart, Hart, the guard, the tall man")
+        for first, rows, text in (
+                ((TOBY, ["TOBY"]), [("TOBY", ["THE CAPTAIN"]), (TOBY, ["TOBY"])], ENGLISH),
+                ((CLARA, ["MISS HART", HART]), [(CLARA, ["MISS HART", HART]), ("MISS HART", [TALL])], miss),
+                ((CLARA, ["MISS HART", HART]), [(CLARA, ["MISS HART", HART]), ("MISS HART", [TALL]), (HART, [])], miss)):
+            self.check_windows([[first], rows], {first[0], *first[1]}, text=text)
+
+    @given(names=st.sampled_from([(CLARA, HART), (HART, CLARA), ("MILES",)]), lead=st.integers(0, 1), apart=st.integers(0, 1),
+           extra=st.lists(st.sampled_from([TALL, "THE COOK", "THE OLD MAN"]), min_size=1, max_size=3, unique=True),
+           order=st.sampled_from([(0, 1), (1, 0), (1, 0, 0)]), reverse=st.booleans())
+    @example(names=(HART, CLARA), lead=0, apart=1, extra=[TALL], order=(0, 1), reverse=False)
+    @example(names=(HART, CLARA), lead=0, apart=1, extra=[TALL], order=(1, 0, 0), reverse=False)
+    def test_a_split_does_not_drop_the_guards_other_descriptions(self, names, lead, apart, extra, order, reverse):
+        """A reply that sets the guard apart overrules his pair with her. His own descriptions stay with him."""
+        pair = [(names[lead % len(names)], [GUARD]), (GUARD, [names[lead % len(names)], *extra])]
+        split = [(names[apart % len(names)], []), (GUARD, [])]
+        later = [(pair, split)[number] for number in order]
+        windows = [[(names[0], [*names[1:]])], *(rows[::-1] if reverse else rows for rows in later)]
+        cast, drops, _, report = build_parts(windows, ONE_HART)
+        self.assertEqual(["completed"] * len(windows), [w["status"] for w in report])
+        self.assertEqual({frozenset(names), frozenset({GUARD, *extra})}, get_groups(cast), windows)
+        self.assertEqual([], [drop for drop in drops if drop[0] in extra])
+        self.assertEqual({1}, {*collections.Counter(label for row in cast for label in (row["name"], *row["aliases"])).values()})
+
+    def test_only_a_description_without_another_claim_goes_back_to_the_guard(self):
+        """After the split, a later row can say whose label THE TALL MAN is, or that this is not clear."""
+        split, pair, cook, lady = [(CLARA, []), (GUARD, [])], [(CLARA, [GUARD]), (GUARD, [CLARA, TALL])], "THE COOK", "THE LANDLADY"
+        for later, groups, questions in (
+                ([[(CLARA, [TALL]), (TALL, [CLARA])]], [{CLARA, TALL}, {GUARD}], 0),
+                ([[(GUARD, [CLARA, TALL])]], [{CLARA, TALL}, {GUARD}], 0),
+                ([[(GUARD, [CLARA, "MILES", TALL])]], [{CLARA}, {"MILES"}, {GUARD}], 1),
+                ([[("MILES", [GUARD])]], [{CLARA}, {"MILES", GUARD}], 0),
+                ([[("MILES", []), (cook, [])], [("MILES", [cook]), (cook, ["MILES", TALL])]], [{CLARA}, {GUARD}, {"MILES"}, {cook}], 0),
+                ([[("MILES", [cook]), ("TOBY", [lady])], [(cook, [TALL]), (lady, [TALL])]], [{CLARA}, {GUARD}, {"MILES", cook}, {"TOBY", lady}], 0)):
+            self.check_windows([split, pair, *later], *groups, questions=questions)
