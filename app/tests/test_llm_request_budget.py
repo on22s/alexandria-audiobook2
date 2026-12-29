@@ -157,7 +157,7 @@ class ProfileBudgetAdmissionTests(unittest.TestCase):
              patch_family(SCRIPT_ROUTER_FAMILY,'_get_validated_batch_source_capture',return_value=('Narration. "Hello."',0,('a'*64,))), \
              patch_family(SCRIPT_ROUTER_FAMILY,'load_app_config',return_value=config), \
              patch('lmstudio_settings.get_current_status',return_value={'context_length':None}), \
-             patch.object(script,'claim_gpu_task') as claim:
+             patch('core.claim_gpu_task') as claim:
             with self.assertRaises(HTTPException) as caught:
                 asyncio.run(script.generate_script_batch_start(request,BackgroundTasks()))
             self.assertEqual(400,caught.exception.status_code)
