@@ -13226,9 +13226,11 @@
     , "tests.test_issue_3225_pass2_quote_split.DividedQuoteRecoveryTests.test_a_saved_row_with_the_same_words_elsewhere_proves_nothing"
     , "tests.test_issue_3225_pass2_quote_split.DividedQuoteRecoveryTests.test_damaged_indices_are_refused_without_a_crash"
     , "tests.test_issue_3225_pass2_quote_split.DividedQuoteRecoveryTests.test_damaged_preceding_row_in_legacy_checkpoint_returns_409_not_500"
+    , "tests.test_issue_3225_pass2_quote_split.DividedQuoteRecoveryTests.test_recovery_checks_a_tag_after_four_spoken_rows"
     , "tests.test_issue_3225_pass2_quote_split.DividedQuoteRunTests.test_quote_divided_after_a_failed_request_refuses_the_wrong_speaker"
     , "tests.test_issue_3225_pass2_quote_split.DividedQuoteRunTests.test_quote_divided_between_windows_refuses_the_wrong_speaker"
     , "tests.test_issue_3225_pass2_quote_split.DividedQuoteRunTests.test_quote_divided_by_the_request_budget_refuses_the_wrong_speaker"
+    , "tests.test_issue_3225_pass2_quote_split.DividedQuoteRunTests.test_three_rows_across_windows_and_runtime_halves"
   ]
   , "test_issue_3244_unclosed_and_quoted_terms": [
     "tests.test_issue_3244_unclosed_and_quoted_terms.QuotedTermTests.test_a_book_with_the_first_auto_roles_still_asks_about_a_term"
@@ -14407,6 +14409,16 @@
     , "tests.test_issue_4329_carried_straight_closer.CarriedStraightCloserTests.test_saved_narration_after_the_closer_resumes_with_and_without_chunk_counts"
     , "tests.test_issue_4329_carried_straight_closer.CarriedStraightCloserTests.test_saved_padded_dialogue_resumes_with_and_without_chunk_counts"
     , "tests.test_issue_4329_carried_straight_closer.CarriedStraightCloserTests.test_the_next_opener_can_start_a_turn_that_ends_in_another_chunk"
+  ]
+  , "test_issue_4445_pass2_closing_tag": [
+    "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_a_shorter_batch_cannot_supply_the_missing_prefix"
+    , "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_a_speaker_change_cannot_supply_a_missing_opening_row"
+    , "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_an_adjacent_speech_can_have_its_own_speaker"
+    , "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_no_proof_across_a_gap_or_a_damaged_row"
+    , "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_only_the_last_row_has_the_direct_proof_at_every_batch_cut"
+    , "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_only_the_same_quote_and_a_direct_closing_tag_count"
+    , "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_speakers_are_checked_only_at_the_end_of_the_tagged_quote"
+    , "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_step_one_omits_the_opening_mark_at_each_new_paragraph"
   ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
