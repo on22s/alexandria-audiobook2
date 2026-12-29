@@ -289,7 +289,8 @@ class PostCarryQuoteTests(unittest.TestCase):
         chunk = "?”\n\nNela photocopied the “Keep these panes shut!” which occupied the center of the card."
         _, analysis = get_run(["“…", chunk])
         self.assertIsNone(analysis.get("post_carry_start"))
-        self.assertIsNone(analysis.get("auto_quote_spans"))
+        # Only the split pause binds the copied quote, as its verb says (#3358).
+        self.assertEqual([(-1, 1, "SPOKEN"), (25, 48, "NARRATOR")], analysis.get("auto_quote_spans"))
         self.assertTrue(analysis.get("auto_quote_unverified"))
 
     def test_legacy_kept_single_marks_resume_after_a_carry(self):
