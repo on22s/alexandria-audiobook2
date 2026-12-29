@@ -1661,10 +1661,16 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         elif reads_post_carry:
             result["reads_post_carry"] = True
     # In a book with single marks only, the tag cannot decide a different, untagged single turn.
-    # Inch marks (`6"`) set `has_marks` without opening any non-single quotation pair.
-    if (tagged and len(tagged) != len(single_outer) and not initial_depth
-            and not any(text[start] not in _SINGLE_QUOTE_OPEN_CLOSE for start, _, _ in outer_pairs)):
-        tagged = {}
+    # Inch marks (`6"`, `6”`) set `has_marks` without opening any non-single quotation.
+    if tagged and len(tagged) != len(single_outer):
+        has_non_single_quote = (
+            initial_depth
+            or (outer_open is not None and text[outer_open] not in _SINGLE_QUOTE_OPEN_CLOSE)
+            or any(repair["code"] == "inferred_missing_open_quote" for repair in repairs)
+            or any(text[start] not in _SINGLE_QUOTE_OPEN_CLOSE for start, _, _ in outer_pairs)
+        )
+        if not has_non_single_quote:
+            tagged = {}
     if tagged and not before_post_carry:
         # Only Lexical takes this reading. Resume can still check the original split.
         result.update(lexical_dash_singles=tagged, reads_post_carry=True)

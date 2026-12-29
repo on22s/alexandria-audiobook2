@@ -1,5 +1,6 @@
 """Lexical reads a single-quoted turn with its own dash tag as speech (#4466)."""
 import unittest
+from unittest.mock import patch
 
 from fastapi import HTTPException
 from hypothesis import example, given, strategies as st
@@ -411,6 +412,133 @@ class LexicalDashSinglesTests(unittest.TestCase):
                         with self.assertRaises(HTTPException) as err:
                             script._get_verified_checkpoint_cut(dict(ckpt, segmented=changed), records, spec)
                         self.assertEqual(409, err.exception.status_code)
+
+    def test_compact_llm_keeps_its_own_reading_after_a_carried_quote(self):
+        chunks = ["“Hello,", "friend.”\n—I stay.\n" + CURLY]
+        analysis = list(tp.iter_chunk_quote_analyses(chunks, auto_quote_roles=False, style=""))[1]
+        params = _get_params("llm")
+        params.pass1_format = "compact"
+        units, _ = cp1.get_compact_units(chunks[1], analysis)
+        payload = [dict(n=i, type="SPOKEN" if i == 1 else "NARRATOR") for i in range(1, len(units) + 1)]
+        self.assertEqual(_rows(("S", "friend."), ("N", "I stay. He left. ‘Go!’—said Paul.")),
+                         cp1.segment_chunk_compact(_stub_client([payload]), "stub", chunks[1], params,
+                                                   quote_analysis=analysis))
+
+    def test_a_missing_or_unsettled_prior_reading_cannot_supply_a_split(self):
+        nested = """—He left. 'She yelled "Go!"'—said Paul."""
+        saved = _rows(("S", """He left. 'She yelled "Go!"'"""), ("N", "said Paul."))
+        with patch("roxy_checkpoint_prefix._get_pre_carry_analysis", return_value=None):
+            self.assertTrue(_resumes(nested, saved, "lexical", "resumed"))
+        current = _rows(("N", "—He left."), ("S", 'She yelled "Go!"'), ("N", "—said Paul."))
+        self.assertTrue(_resumes(nested, current, "lexical", "resumed"))
+        self.assertFalse(_resumes(nested, current, "lexical", "quote_presegmented_repaired"))
+        # Neither earlier reading settled this chunk. It still needs a valid reply.
+        reply = _rows(("S", "I stay."), ("N", "—He left."), ("S", "Go!"), ("N", "—said Paul."))
+        self.assertTrue(_resumes("—I stay.\n" + CURLY, reply, "lexical", "resumed"))
+        source = CURLY + "\n‘Hello!’ Bob said.\nIt was named “Stop!”"
+        prior = _rows(("N", CURLY), ("S", "Hello!"), ("N", "Bob said.\nIt was named"), ("N", "Stop!"))
+        self.assertTrue(_resumes(source, prior, "lexical", "resumed"))
+        for label in ("clean", "compact", "llm"):
+            self.assertFalse(_resumes(source, prior, "lexical", label))
+
+    def test_quote_mark_saves_keep_tagged_speech_even_after_a_carried_quote(self):
+        params = _get_params("lexical")
+        turn = """—He left. 'She yelled "Go!"'—said Paul.\n‘Hello!’ Bob said."""
+        prior = _rows(("S", """He left. 'She yelled "Go!"'"""), ("N", "said Paul."), ("S", "Hello!"))
+        continuation = "quote_presegmented_continuation"
+        for chunks, rows, labels, counts in (
+                ([turn + "\nIt was named “Stop!”"], prior + _rows(("N", "Bob said.\nIt was named"), ("N", "Stop!")),
+                 [LABEL], [5]),
+                (["“Hello there,", "“The day is gone.”\n" + turn],
+                 _rows(("S", "Hello there,"), ("S", "The day is gone.")) + prior + _rows(("N", "Bob said.")),
+                 [continuation, continuation], [1, 5])):
+            records = [{"text": chunk} for chunk in chunks]
+            spec = dict(chunk_digests=tp.get_segment_chunk_digests(records), params=vars(params),
+                        **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+            demoted = [dict(row, type="NARRATOR") if row["text"] == "Hello!" else row for row in rows]
+            for counted in (True, False):
+                save = dict(stage="segment", chunks_done=len(chunks), segmented=rows, resolutions=labels)
+                if counted:
+                    save["segment_chunk_counts"] = counts
+                self.assertIsNone(script._get_verified_checkpoint_cut(save, records, spec))
+                wrong_labels = ("quote_presegmented_repaired", "clean", "compact", "llm")
+                spoofed = [dict(save, resolutions=labels[:-1] + [label]) for label in wrong_labels]
+                for changed in [dict(save, segmented=demoted), *spoofed]:
+                    with self.assertRaises(HTTPException) as error:
+                        script._get_verified_checkpoint_cut(changed, records, spec)
+                    self.assertEqual(409, error.exception.status_code)
+
+    @given(st.booleans(), st.booleans(), st.booleans(), st.sampled_from((",", ".", "")))
+    @example(True, True, True, ",")
+    @example(False, False, False, ".")
+    def test_resuming_a_prior_split_requires_every_spoken_word(self, nested, counted, labelled, ending):
+        params = _get_params("lexical")
+        narration = ("Today is a bright clear morning across the quiet northern valley where the old wooden "
+                     "bridge crosses the narrow stone river beside the harbor wall.")
+        if nested:
+            turn = """—He left. 'She yelled "Go!"'—said Paul."""
+            prior = _rows(("S", """He left. 'She yelled "Go!"'"""), ("N", "said Paul."))
+        else:
+            turn = "—He left. ‘Go!’—said Paul, smiling."
+            prior = _rows(("N", turn))
+        spoken = "Wait for me" + ending
+        if ending == ",":
+            chunks = [turn + "\n“Wait for me,” she said.\n" + narration]
+            saved = prior + _rows(("S", spoken), ("N", "she said.\n" + narration))
+            label = LABEL
+        else:
+            chunks = [turn + "\n" + narration + "\n“" + spoken]
+            if not ending:
+                chunks.append("right now.”")
+            prefix = prior + _rows(("N", narration)) if nested else _rows(("N", turn + "\n" + narration))
+            saved = prefix + _rows(("S", spoken))
+            label = "quote_presegmented_repaired" if ending else "quote_presegmented_continuation"
+        records = [{"text": chunk} for chunk in chunks]
+        spec = dict(chunk_digests=tp.get_segment_chunk_digests(records), params=vars(params),
+                    **tp.get_saved_plan_fields(tp.NATIVE_AUTO_QUOTE_PLAN, params=params))
+        save = dict(stage="segment", chunks_done=1, segmented=saved)
+        if labelled:
+            save["resolutions"] = [label]
+        if counted:
+            save["segment_chunk_counts"] = [len(saved)]
+        self.assertIsNone(script._get_verified_checkpoint_cut(save, records, spec))
+        edited = [dict(row, text="Wait for") if row["text"] == spoken else row for row in saved]
+        with self.assertRaises(HTTPException) as error:
+            script._get_verified_checkpoint_cut(dict(save, segmented=edited), records, spec)
+        self.assertEqual(409, error.exception.status_code)
+
+    def test_open_and_repaired_double_quotes_preserve_lexical_dash_singles_beside_other_singles(self):
+        params = _get_params("lexical")
+        for chunks, expected_label in (
+            ([CURLY + "\n‘Is that all?’\nShe murmured Of course…”, folding the map again."],
+             "quote_presegmented_repaired"),
+            ([CURLY + "\n‘Hello!’ Bob said.\n“Wait for me."], "quote_presegmented_repaired"),
+            ([CURLY + "\n‘Hello!’ Bob said.\n“Wait for", "me now.”"], "quote_presegmented_continuation"),
+            ([CURLY + "\n‘Is that all?’\n“Wait for", "me now.”"], "quote_presegmented_continuation"),
+        ):
+            ana = list(tp.iter_chunk_quote_analyses(chunks, auto_quote_roles=False, style=""))[0]
+            self.assertTrue(ana.get("lexical_dash_singles"))
+            rows, label = tp.quote_regions_decision(
+                "lexical", chunks[0], ana, True, True, auto_quote_roles=False, model_system=False)
+            self.assertEqual(expected_label, label)
+            self.assertIn({"type": "SPOKEN", "text": "Go!"}, rows)
+
+        # Nested single-quoted dash speech still defers beside an open or repaired double quote.
+        nested_turn = "—He left. 'She yelled \"Go!\"'—said Paul."
+        for chunks in (
+            [nested_turn + "\n‘Hello!’ Bob said.\n“Wait for me."],
+            [nested_turn + "\n‘Hello!’ Bob said.\n“Wait for", "me now.”"],
+        ):
+            ana = list(tp.iter_chunk_quote_analyses(chunks, auto_quote_roles=False, style=""))[0]
+            self.assertTrue(ana.get("lexical_dash_singles"))
+            self.assertEqual((None, None), tp.quote_regions_decision(
+                "lexical", chunks[0], ana, True, True, auto_quote_roles=False, model_system=False))
+
+        # Stray, nested and inch marks do not establish an outer double quotation.
+        for suffix in ('It was 6" by 8" wide.', "It was 6” wide.", "It was wide.”", "‘He ran.",
+                       "‘She yelled “Go!” and “Run!’"):
+            analysis = tp.get_segment_analysis(CURLY + "\n‘Is that all?’\n" + suffix, params)
+            self.assertFalse(analysis.get("lexical_dash_singles"))
 
 
 if __name__ == "__main__":

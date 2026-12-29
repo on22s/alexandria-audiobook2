@@ -62,6 +62,7 @@ from roxy_system_quotes import (
     _get_carried_paragraph_reading,
     _get_earlier_analyses,
     _get_expected_resolutions,
+    _get_label_rewritten_source,
     _get_model_system_mismatch,
     _get_pre_carry_analysis,
     _get_system_hidden_marks,
@@ -1968,6 +1969,27 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
                 and bool(_has_model_owned_marks(now) or now.get("released_dash_turns") or now.get("unverified_dash"))
                 and not _needs_earlier_quote_split(chunk, now, segmentation)
                 for resolution, value, now, chunk in zip(resolutions, expected, analyses, admitted_chunks, strict=False)]
+    # Before #4466 either Lexical reading could settle the chunk. A known
+    # marks decision rules out reopening even when the saved label is wrong.
+    # Only a save without a label can use either split or a current reply.
+    splits = [()] * chunks_done
+    if segmentation == "lexical":
+        for i, now in enumerate(analyses):
+            resolution = resolutions[i]
+            if not now.get("lexical_dash_singles") or not (
+                    resolution == "resumed" or (settled[i] and expected[i] is None)):
+                continue
+            for before in (dict(now, lexical_dash_singles=None), pre_carry[i]):
+                if before is None:
+                    continue
+                rows, label = get_prior_decision(admitted_chunks[i], before)
+                if label not in STEP1_QUOTE_MARK_RESOLUTIONS:
+                    continue
+                reopened[i] = False
+                if resolution == "resumed" or resolution == label:
+                    plain = _get_plain_rows(rows)
+                    if plain not in splits[i]:
+                        splits[i] = [*splits[i], plain]
     # The model decided some dash turns that the quote marks settle since then (`— «Иди», — сказал он.`). Such a save
     # has a model label, so its rows are a reply that must pass the gate.
     older_dash_reading = [value is not None and resolution not in STEP1_QUOTE_MARK_RESOLUTIONS
@@ -1985,7 +2007,6 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     # `pre_carry` reads has its own label check (#3787).
     # Never replace a known earlier decision, e.g. narration of a named word,
     # with a different split that calls every quotation speech.
-    splits = [()] * chunks_done
     once_settled = [value is None and before is None and old_value is None and resolution == QUOTE_PRESEGMENTED
                     for resolution, value, before, old_value in zip(
                         resolutions, expected, pre_carry, earlier_expected, strict=True)]
@@ -1995,27 +2016,21 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
         splits = [_get_marks_splits(chunk, plain, now) if once else []
                   for chunk, plain, now, once in zip(
                       admitted_chunks, plain_analyses, analyses, once_settled, strict=False)]
-    if segmentation == "lexical":
-        # A save without resolution labels gets "resumed" where Lexical now asks
-        # the model. Also admit the exact split the marks settled before #4466.
-        for i, now in enumerate(analyses):
-            if resolutions[i] == "resumed" and now.get("lexical_dash_singles"):
-                for before in (dict(now, lexical_dash_singles=None), pre_carry[i]):
-                    if before is None:
-                        continue
-                    rows, label = get_prior_decision(admitted_chunks[i], before)
-                    if label in STEP1_QUOTE_MARK_RESOLUTIONS:
-                        plain = _get_plain_rows(rows)
-                        if plain not in splits[i]:
-                            splits[i] = [*splits[i], plain]
     if not all(reading or split for reading, split in zip(readings, splits, strict=True)):
         return False
     # The run's own format decides this. A label alone cannot ask for it.
     compact_run = _get_control_value(segment_controls, "pass1_format", "ordinary") == "compact"
 
     def check_chunk(index, chunk_rows):
-        if splits[index] and _get_plain_rows(chunk_rows) in splits[index]:
-            return True
+        if splits[index]:
+            if _get_plain_rows(chunk_rows) in splits[index]:
+                return True
+            if segmentation == "lexical" and resolutions[index] == "resumed":
+                # The reply can split the words differently. The model gate's
+                # recall tolerance must not excuse a damaged unlabelled save.
+                source = _get_label_rewritten_source(chunk_rows, analyses[index]["regions"])
+                if tokens(source or admitted_chunks[index]) != tokens(" ".join(row["text"] for row in chunk_rows)):
+                    return False
         return any(_matches_accepted_segment_chunk(
             chunk_rows, admitted_chunks[index], analysis,
             quote_settled=settled[index], auto_quote_roles=auto_quote_roles,
