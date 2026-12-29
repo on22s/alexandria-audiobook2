@@ -6471,6 +6471,9 @@
     , "tests.test_dash_tag_tails.DashTagTailTests.test_masking_many_inner_quotes_scans_a_linear_amount_of_text"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_next_tag_and_next_line_still_have_to_match"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_only_the_comma_tail_can_take_either_role"
+    , "tests.test_dash_tag_tails.DashTagTailTests.test_postmodified_human_readers_keep_their_speech"
+    , "tests.test_dash_tag_tails.DashTagTailTests.test_terminal_pronoun_tags_cover_bare_modified_and_negative_controls"
+    , "tests.test_dash_tag_tails.DashTagTailTests.test_terminal_pronoun_tags_defer_the_comma_tail_spaced_or_unspaced"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_the_words_a_reader_holds_do_not_read_themselves"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_written_words_stay_in_the_tag_between_real_speeches"
   ]
