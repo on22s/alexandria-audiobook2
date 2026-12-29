@@ -3,6 +3,7 @@
 All fixtures are synthetic. This module intentionally does not import Hypothesis
 so bare Python CI runs it without optional property-testing dependencies.
 """
+import html
 import io
 import sys
 import time
@@ -13,6 +14,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 import alexandria_alignment as alignment
+import epub_package
 import nanahoshi_epub_html_flow
 import nanahoshi_epub_markup_cleanup
 import nanahoshi_epub_navigation_text
@@ -246,6 +248,148 @@ class EntityExpansionDosTests(unittest.TestCase):
         # Parameter entity referencing a damaged general entity counts as narrated.
         self.assertTrue(nanahoshi_epub_markup_cleanup._is_marked_damage_narrated(
             f'<!DOCTYPE html [<!ENTITY b "{mark}"><!ENTITY % p "&b;"> %p;]><p>ok</p>'))
+
+
+class NavigationXmlSafetyTests(unittest.TestCase):
+    """Protect both the navigation byte readers and the final chapter tree."""
+
+    def assert_dtd_refused(self, raw):
+        with patch.object(ET, 'fromstring', side_effect=AssertionError('unsafe tree build')):
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'DTD'):
+                epub_package.parse_epub_xhtml_chapter(raw, 'nav.xhtml', errors='strict')
+            self.assertEqual((None, []), alignment.get_epub_navigation_import_bytes(raw, 'nav.xhtml'))
+            with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'DTD'):
+                alignment.get_epub_navigation_export_bytes(raw, 'nav.xhtml')
+
+    def test_nested_nav_entities_stop_before_tree_creation(self):
+        subset, label = _make_exponential_entity_doc(9, leaf_value='lol', fanout=10).split('<p>')
+        page = _make_deep_nav_xhtml(0, inner_text='Start', encoding='utf-8')
+        page = page.replace('>Start</a>', '>' + label.removesuffix('</p>') + '</a>')
+        raw = page.replace('<html', subset + '<html').encode().ljust(1400)
+        self.assertEqual(1400, len(raw))
+        tracemalloc.start()
+        try:
+            self.assert_dtd_refused(raw)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 2 * 1024**2)
+
+    def test_unsafe_dtd_in_navigation_and_chapter_encodings(self):
+        for kind, dtd, body in (
+            ('nested', '[<!ENTITY a "A"><!ENTITY b "&#38;a;">]', '&b;'),
+            ('quadratic', '[<!ENTITY a "' + 'a' * 1024 + '">]', '&a;' * 128),
+            ('attribute', '[<!ENTITY a "' + 'a' * 1024 + '">]', '<p title="' + '&a;' * 128 + '"/>'),
+            ('default attribute', '[<!ATTLIST p title CDATA "' + 'x' * 1024 + '">]', '<p/>' * 128),
+            ('external DTD', 'SYSTEM "https://example.invalid/nav.dtd"', 'Text'),
+            ('external public DTD', 'PUBLIC "Example" "https://example.invalid/nav.dtd"', 'Text'),
+            ('external entity', '[<!ENTITY e SYSTEM "chapter.txt">]', '&e;'),
+            ('external parameter', '[<!ENTITY % p SYSTEM "local.dtd">%p;]', 'Text'),
+            ('internal parameter', """[<!ENTITY % p "<!ENTITY x 'value'>">%p;]""", 'Text'),
+        ):
+            for codec in ('utf-8', 'utf-16', 'utf_16', 'utf-16-be', 'windows-1251', 'shift_jis'):
+                with self.subTest(kind=kind, codec=codec):
+                    page = (f'<?xml version="1.0" encoding="{codec}"?><!DOCTYPE html {dtd}>'
+                            f'<html><body><nav>{body}</nav></body></html>')
+                    self.assert_dtd_refused(page.encode(codec))
+        # A non-ASCII XML name can be malformed in the byte-preserving Latin-1 view.
+        self.assert_dtd_refused('<!DOCTYPE html [<!ENTITY 章 SYSTEM "other">]><html/>'.encode())
+        legacy = ('<?xml version="1.0" encoding="windows-1251"?>'
+                  '<!DOCTYPE html [<!ENTITY Я SYSTEM "other">]><html/>').encode('cp1251')
+        with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'DTD'):
+            alignment.get_epub_navigation_export_bytes(legacy, 'toc.ncx', retained_only=True)
+
+    def test_simple_doctypes_and_character_entities_keep_text_and_bytes(self):
+        for codec in ('utf-8', 'utf-16', 'windows-1251'):
+            for doctype, label in (
+                ('<!DOCTYPE html>', '&#160;&#x2014;'),
+                ('<!DOCTYPE html SYSTEM "about:legacy-compat">', '&#160;&#x2014;'),
+                ('<!DOCTYPE html SYSTEM "urn:html">', '&#160;&#x2014;'),
+                ('<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" '
+                 '"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">', '&#160;&#x2014;'),
+                ('<!DOCTYPE html [<!ENTITY nbsp "&#160;"><!ENTITY mdash "&#x2014;">]>', '&nbsp;&mdash;'),
+            ):
+                with self.subTest(codec=codec, doctype=doctype):
+                    raw = (f'<?xml version="1.0" encoding="{codec}"?><!-- <!DOCTYPE x SYSTEM "x"> -->'
+                           f'{doctype}<html><body><p>Я{label}&amp;A</p>'
+                           '<![CDATA[<!ENTITY test "not a declaration">]]></body></html>').encode(codec)
+                    root = epub_package.parse_epub_xhtml_chapter(raw, 'chapter.xhtml')
+                    self.assertEqual('Я\xa0—&A', root.find('body/p').text)
+                    self.assertEqual((raw, []), alignment.get_epub_navigation_import_bytes(raw, 'nav.xhtml'))
+                    self.assertEqual(raw, alignment.get_epub_navigation_export_bytes(raw, 'nav.xhtml'))
+        chapter = '<!DOCTYPE html><html><body><p>North&nbsp;&mdash; South&#33;</p></body></html>'
+        flow = alignment.HtmlFlowParser.read_chapter(chapter, omit_hidden=True)
+        self.assertIn('North\xa0— South!', ''.join(flow.parts))
+        apostrophe = b'<!DOCTYPE html [<!ENTITY a "&apos;"><!ENTITY % flag "INCLUDE">]><html>&a;</html>'
+        self.assertEqual("'", epub_package.parse_epub_xhtml_chapter(apostrophe).text)
+        # DTD syntax in literal text alone must not trigger a refusal.
+        page = b'<html><![CDATA[<!DOCTYPE html SYSTEM "external.dtd">]]></html>'
+        self.assertEqual((page, []), alignment.get_epub_navigation_import_bytes(page, 'nav.xhtml'))
+        self.assertEqual(page, alignment.get_epub_navigation_export_bytes(page))
+
+    def test_literal_growth_budget_counts_references_in_attributes_and_text(self):
+        # A four-character replacement adds one character per three-character reference.
+        subset = '<!DOCTYPE html [<!ENTITY a "word"><!ENTITY b "next">]>'
+        body = '<html title="' + '&a;' * 2048 + '">' + '&b;' * 2048
+        for codec in ('utf-8', 'utf-16'):
+            raw = (subset + body + '</html>').encode(codec)
+            root = epub_package.parse_epub_xhtml_chapter(raw)
+            self.assertEqual(('word' * 2048, 'next' * 2048), (root.get('title'), root.text))
+            self.assert_dtd_refused((subset + body + '&a;</html>').encode(codec))
+        defaults = b'<!DOCTYPE html [<!ATTLIST html a CDATA "' + b'a' * 31 + b'" b CDATA "' + b'b' * 31
+        page = defaults + b'" c CDATA #IMPLIED>]><html/>'
+        self.assertEqual({'a': 'a' * 31, 'b': 'b' * 31}, epub_package.parse_epub_xhtml_chapter(page).attrib)
+        self.assert_dtd_refused(defaults + b'b">]><html/>')
+
+    def test_numeric_reference_conversion_and_visible_spans_are_bounded(self):
+        decode = nanahoshi_epub_text_decode
+        for prefix, digits, expected in (
+            ('', '9' * 4500, None), ('x', 'f' * 4500, None),
+            ('', '0' * 4500 + '65', 'A'), ('x', '0' * 4500 + '41', 'A'),
+            ('', '1114111', chr(0x10FFFF)), ('x', '10FFFF', chr(0x10FFFF)),
+            ('', '1114112', None), ('x', '110000', None), ('x', 'D800', None),
+            ('', '10000000', None), ('x', '1000000', None), ('', '0000', '\0'),
+        ):
+            ref = f'&#{prefix}{digits};'
+            with self.subTest(ref=ref[:20]), patch.object(decode, 'int', wraps=int, create=True) as convert:
+                text, spans = decode._decode_xml_visible_chars(ref + '&amp;', decode._XML_NAMED_ENTITIES)
+                self.assertEqual((expected if expected is not None else ref) + '&', text)
+                self.assertEqual((len(ref), len(ref) + 5), spans[-1])
+                self.assertEqual([(0, len(ref))] if expected is not None else
+                                 [(i, i + 1) for i in range(len(ref))], spans[:-1])
+                for call in convert.call_args_list:
+                    self.assertLessEqual(len(call.args[0]), 6 if prefix else 7)
+                # The byte-level declaration reader uses the same bounded captures.
+                numeric = decode._XML_NUMERIC_CHAR_REF_RE.fullmatch(ref.encode())
+                if len(digits.lstrip('0')) > (6 if prefix else 7):
+                    self.assertIsNone(numeric)
+                else:
+                    self.assertEqual((digits.lstrip('0') or '0').encode(), numeric[1] or numeric[2])
+
+    def test_mixed_windows_navigation_keeps_long_references(self):
+        for ref in (b'&#' + b'9' * 4500 + b';', b'&#x' + b'f' * 4500 + b';',
+                    b'&#' + b'0' * 4500 + b'65;', b'&#x' + b'0' * 4500 + b'41;'):
+            for site in ('cdata', 'comment', 'paragraph', 'declaration'):
+                if site in ('paragraph', 'declaration') and b'000' not in ref:
+                    continue  # Out-of-range references are not legal XML outside literal text.
+                with self.subTest(ref=ref[:6], site=site):
+                    text = 'А'.encode() + b' ' + ref
+                    subset = b''
+                    if site == 'cdata':
+                        text = b'<![CDATA[' + text + b']]>'
+                    elif site == 'comment':
+                        text = b'<!-- ' + text + b' -->'
+                    elif site == 'declaration':
+                        subset = b'<!DOCTYPE html [<!ENTITY az "' + ref + b'">]>'
+                        text = b'&az; ' + 'А'.encode()
+                    raw = (b'<?xml version="1.0" encoding="windows-1251"?>' + subset
+                           + b'<html><body><p>' + text + b'</p><p>\xcf\xf0</p></body></html>')
+                    # HTMLParser can convert the same reference during the encoding check.
+                    with patch.object(html, 'int', wraps=int, create=True) as convert:
+                        self.assertEqual((raw, []), alignment.get_epub_navigation_import_bytes(raw, 'nav.xhtml'))
+                        self.assertEqual(raw, alignment.get_epub_navigation_export_bytes(raw, 'nav.xhtml'))
+                    for call in convert.call_args_list:
+                        self.assertLess(len(call.args[0]), 640)
 
 
 class NamespaceStackDosTests(unittest.TestCase):

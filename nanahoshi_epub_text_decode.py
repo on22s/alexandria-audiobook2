@@ -563,13 +563,77 @@ def has_long_epub_element_name(tree):
     return any(element.tag.rfind('}') - 1 > EPUB_MAX_NAMESPACE_URI_CHARS for element in tree.iter('*'))
 
 
+# Bound the extra text a literal entity can add to one member. Character
+# entities such as nbsp are shorter than their references and cost nothing.
+_MAX_DTD_GROWTH = 4096
+# Expat copies default attributes onto every matching element, even when
+# the body contains no entity references. Allow short metadata defaults.
+_MAX_DTD_DEFAULT_CHARS = 64
+
+
+def _guard_epub_dtd(parser, markup, resource=None):
+    """Check declarations before Expat can substitute them in text or attributes.
+
+    Keep character entities used by older XHTML books. A replacement may
+    not refer to another declaration. For longer literals, bound growth
+    even if every ampersand in the source references the longest one.
+    """
+    where = f': {resource!r}' if resource else '.'
+    references = None
+    default_chars = 0
+
+    def check_doctype(_name, system_id, public_id, _subset):
+        # These legacy identifiers are inert. Neither parser loads a DTD.
+        if system_id not in (None, 'urn:html', 'about:legacy-compat') and not (
+                public_id and system_id.startswith(('http://www.w3.org/TR/', 'https://www.w3.org/TR/',
+                                                   'http://www.daisy.org/', 'https://www.daisy.org/'))):
+            raise EpubMarkupRefusal(f'EPUB external DTD is not supported{where}')
+
+    def check_entity(name, parameter, value, *_):
+        nonlocal references
+        if value is None:
+            raise EpubMarkupRefusal(f'EPUB external DTD entity is not supported{where}')
+        if parameter:
+            # Inert parameter declarations occur in MathML. Expat does not
+            # substitute them. Refuse declarations of further entities.
+            if '<!ENTITY' in value:
+                raise EpubMarkupRefusal(f'EPUB parameter DTD entity is not supported{where}')
+            return
+        if value in ('&amp;', '&lt;', '&gt;', '&quot;', '&apos;'):
+            return
+        if '&' in value:
+            raise EpubMarkupRefusal(f'EPUB nested DTD entity is not supported{where}')
+        growth = len(value) - len(name) - 2
+        if growth > 0:
+            if references is None:
+                references = markup.count('&' if isinstance(markup, str) else b'&')
+            if growth * references > _MAX_DTD_GROWTH:
+                raise EpubMarkupRefusal(f'EPUB DTD entity expansion exceeds the safe size{where}')
+
+    def check_default(_element, name, _type, default, _required):
+        nonlocal default_chars
+        if default is None:
+            return
+        if (name == 'xmlns' or name.startswith('xmlns:')) and len(default) > EPUB_MAX_NAMESPACE_URI_CHARS:
+            raise _get_namespace_refusal(resource)
+        default_chars += len(name) + len(default)
+        if default_chars > _MAX_DTD_DEFAULT_CHARS:
+            raise EpubMarkupRefusal(f'EPUB DTD attribute defaults exceed the safe size{where}')
+
+    parser.StartDoctypeDeclHandler = check_doctype
+    parser.EntityDeclHandler = check_entity
+    parser.AttlistDeclHandler = check_default
+
+
 def parse_epub_tree(markup, resource=None, *, encoding=None):
     """Build the tree of one EPUB member with bounded namespace names (#4192).
 
     Every EPUB reader that builds an ElementTree uses this function (Rule 15).
     The caller bounds the member and owns each parse error.
     """
-    EpubNamespaceGuard(resource, encoding).feed(markup, final=True)
+    guard = EpubNamespaceGuard(resource, encoding)
+    _guard_epub_dtd(guard.parser, markup, resource)
+    guard.feed(markup, final=True)
     # Bounded by EpubNamespaceGuard above and caller entity/size checks (#4192).
     return ET.fromstring(markup, parser=ET.XMLParser(encoding=encoding))  # nosec B314
 
@@ -985,8 +1049,10 @@ def _is_xml_character(character):
 _DECODE_DAMAGE_MARK_UTF8 = _DECODE_DAMAGE_MARK.encode('utf-8')
 # A character reference to the mark, which every reader turns into the mark.
 # Without its ``;`` it is not XML, and the Expat walk refuses the page anyway.
-_DECODE_DAMAGE_MARK_REFERENCE_RE = re.compile(r'&#(?:x0*fdd[01]|0*6497[67]);',
-                                              re.IGNORECASE)
+# HTMLParser also converts long references in the damage scan. Mask them
+# only in that scan at Python's smallest configurable digit limit (640).
+_DECODE_DAMAGE_MARK_REFERENCE_RE = re.compile(
+    r'&#(?:(?:x0*fdd[01]|0*6497[67]);|[0-9]{640,};?|x[0-9a-f]{640,};?)', re.IGNORECASE)
 
 
 def _get_epub_item_content(item):
@@ -1262,8 +1328,11 @@ _CP1251_AMBIGUOUS_NBSP_RE = re.compile(
 _CP1251_QUOTED_END_RE = re.compile(r'[\u0400-\u04ff][РС]’')
 # UTF-8 В (D0 92) and ђ (D1 92) coincide with Windows-1251 Р’ and С’.
 _CP1251_QUOTE_LOOKALIKE_RE = re.compile(r'[\u0412\u0452]')
-_XML_TEXT_ENTITY_RE = re.compile(r'&(?:#(?:x([0-9A-Fa-f]+)|([0-9]+))|([\w.:-]+));')
-_XML_NUMERIC_CHAR_REF_RE = re.compile(rb'&#(?:x([0-9A-Fa-f]+)|([0-9]+));')
+# Capture only significant digits up to U+10FFFF. The full match still
+# covers the padding so that a decoded character keeps its source span.
+_XML_CHAR_NUMBER = r'#(?:x0*([0-9A-Fa-f]{1,6})|0*([0-9]{1,7}))'
+_XML_TEXT_ENTITY_RE = re.compile(rf'&(?:{_XML_CHAR_NUMBER}|([\w.:-]+));')
+_XML_NUMERIC_CHAR_REF_RE = re.compile(rf'&{_XML_CHAR_NUMBER};'.encode('ascii'))
 _XML_QUOTED_LITERAL_RE = re.compile(rb'"([^"]*)"|\'([^\']*)\'')
 _XML_NAMED_ENTITIES = {'apos': "'", 'quot': '"', 'lt': '<', 'gt': '>', 'amp': '&'}
 _XML_INLINE_PHRASING_TAGS = frozenset({
@@ -1504,9 +1573,36 @@ def _get_encoding_contradiction(label, resource, *, mixed, legacy_run=False):
     return EpubMarkupRefusal(f'{message}.')
 
 
+class _EndOfProlog(Exception):
+    """Stop after checking a navigation DTD, before parsing the body."""
+
+
+def _finish_prolog(*_):
+    raise _EndOfProlog
+
+
+def _check_navigation_dtd(raw, *, legacy):
+    # UTF-8 and UTF-16 navigation can bypass the legacy tree check. The
+    # mixed-label reader also uses a byte-preserving Latin-1 view of the DTD.
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE, b'<\0', b'\0<')):
+        # Decode by the byte signature. Expat cannot stream every spelling
+        # of UTF-16 that the shared chapter decoder accepts.
+        raw = raw.decode(_decode_head_encoding(raw)[0], 'replace')
+    elif b'<!DOCTYPE' not in raw:
+        return
+    parser = expat.ParserCreate('iso-8859-1' if legacy else 'utf-8')
+    _guard_epub_dtd(parser, raw)
+    parser.EndDoctypeDeclHandler = parser.StartElementHandler = _finish_prolog
+    try:
+        parser.Parse(raw, True)
+    except (_EndOfProlog, expat.ExpatError):
+        pass  # The reader owns malformed XML.
+
+
 def _has_mixed_navigation_bytes(raw):
-    """Return whether a single-byte page also holds UTF-8, so a title may need repair."""
+    """Check the DTD before a byte-level scan and report possible mixed UTF-8."""
     name = _get_epub_legacy_encoding(raw)
+    _check_navigation_dtd(raw, legacy=name is not None)
     if (not name or _get_utf8_contradiction_threshold(name)
             != _UTF8_CONTRADICTION_MIN_SEQUENCES_SINGLE_BYTE):
         return False

@@ -218,6 +218,21 @@ def _make_package_epub(attributes, metadata):
 
 
 class AlignmentDosPropertyTests(unittest.TestCase):
+    @given(codepoint=st.integers(1, 0x110000), pad=st.integers(0, 128), hex_ref=st.booleans())
+    @example(codepoint=65, pad=4500, hex_ref=False)
+    @example(codepoint=0x110000, pad=4500, hex_ref=True)
+    def test_navigation_numeric_padding_preserves_value_and_source(self, codepoint, pad, hex_ref):
+        prefix, digits = ('x', format(codepoint, 'x')) if hex_ref else ('', str(codepoint))
+        ref = f'&#{prefix}{"0" * pad}{digits};'
+        valid = codepoint <= 0x10FFFF and not 0xD800 <= codepoint <= 0xDFFF
+        visible, spans = nanahoshi_epub_text_decode._decode_xml_visible_chars(ref, {})
+        self.assertEqual(chr(codepoint) if valid else ref, visible)
+        self.assertEqual(ref, ''.join(ref[left:right] for left, right in spans))
+        page = (b'<?xml version="1.0" encoding="windows-1251"?><html><p><![CDATA['
+                + f'А {ref}'.encode() + b']]></p><p>\xcf\xf0</p></html>')
+        self.assertEqual((page, []), alignment.get_epub_navigation_import_bytes(page, 'nav.xhtml'))
+        self.assertEqual(page, alignment.get_epub_navigation_export_bytes(page, 'nav.xhtml'))
+
     def test_uses_the_shared_profile(self):
         for item in hypothesis_profile.given_test_settings(sys.modules[__name__]).values():
             self.assertEqual(hypothesis_profile.ACTIVE_SETTINGS, item)
