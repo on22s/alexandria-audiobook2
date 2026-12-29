@@ -16,7 +16,7 @@ from dataclasses import replace
 from itertools import islice
 from qwen_align import is_scene_quote_policy
 from generate_script import split_into_chunk_records
-from roxy_system_quotes import AdmittedSpeechStart
+from roxy_system_quotes import AdmittedSpeechStart, get_book_marks, get_cut_marks
 from dialogue_spans import _PAIRED_MARK_RE
 from bracket_roles import (
     get_bracket_paragraphs,
@@ -512,7 +512,7 @@ def _get_speech_records(source, records):
     """Prove a run of forced cuts lies inside one closed speech on one source line (#3195)."""
     if not any(record.get("cut_inside_quote") for record in records):
         return records
-    result = records.copy()
+    result = records
     offset = opening = 0
     first = 0
     for index, record in enumerate(records):
@@ -532,6 +532,8 @@ def _get_speech_records(source, records):
         if index > first and _is_single_speech(source[opening:offset], records[first]["text"]):
             head = AdmittedSpeechStart(records[first]["text"])
             head.following = tuple(r["text"] for r in records[first + 1:index + 1])
+            if result is records:
+                result = records.copy()
             result[first] = dict(records[first], text=head)
         first = index + 1
     return records if source[offset:].strip() else result
@@ -553,18 +555,30 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
                             count_unspaced_scripts=True, context_windows=None):
     """Return (records, cached_forecast_or_None) for get_segment_chunk_records and planners.
 
-    Earlier plans keep the Auto reading from before #2928, #3784 and #3803.
-    A saved book must get the cuts it was saved with."""
+    The speech proof never moves a cut. It is added to the finished layout, and
+    the forecast is dropped because it counted the proven pieces as requests."""
     params = get_book_language_params(params, source_text)
-    relocate_source_cuts = get_context_cut_plan(relocate_source_cuts, chunk_size, params)
+    plan = get_context_cut_plan(relocate_source_cuts, chunk_size, params)
+    records, forecast = _get_segment_layout(
+        source_text, chunk_size, params, relocate_source_cuts=plan,
+        count_unspaced_scripts=count_unspaced_scripts, context_windows=context_windows)
+    if (get_saved_cut_plan(plan, params=params) not in SPEECH_CUT_PLANS
+            or get_segment_auto_quote_policy(params, plan) is not True or is_model_system_allowed(params)):
+        return records, forecast
+    proven = _get_speech_records(source_text, records)
+    return (records, forecast) if proven is records else (proven, None)
+
+
+def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts, count_unspaced_scripts, context_windows):
+    """Choose the cuts for a book in its own language.
+
+    Auto quotes are read here as they were before #2928, #3784 and #3803. A saved book is cut again when it resumes, and
+    those cuts must be the ones it was saved with."""
     binary_search = relocate_source_cuts in _BINARY_CUT_PLANS
     context_sized_plan = relocate_source_cuts in _CONTEXT_SIZED_PLANS
     small_target = chunk_size <= 30000
     saved_plan = get_saved_cut_plan(relocate_source_cuts, params=params)
-    speech_plan = saved_plan in SPEECH_CUT_PLANS
-    prove_speech = (speech_plan and get_segment_auto_quote_policy(params, relocate_source_cuts) is True
-                    and not is_model_system_allowed(params))
-    check_short = small_target and (speech_plan or saved_plan in (_INPUT_RANK_PLAN, CONTEXT_BINARY_RANK_CUT_PLAN))
+    check_short = small_target and saved_plan in (*SPEECH_CUT_PLANS, _INPUT_RANK_PLAN, CONTEXT_BINARY_RANK_CUT_PLAN)
     count_tail = check_short or binary_search or relocate_source_cuts in (TAIL_AUTO_CUT_PLAN, TAIL_RANK_CUT_PLAN)
     if relocate_source_cuts:
         params = replace(params, auto_quote_roles=get_auto_quote_policy(relocate_source_cuts))
@@ -580,10 +594,9 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
     if small_target and size_to_context:
         count_tail = True
     if not size_to_context and (not relocate or legacy):
-        records = split_into_chunk_records(source_text, max_size=chunk_size,
-                                           relocate_source_cuts=relocate, legacy_spelling=legacy,
-                                           allow_split=False, verify_relocated_seams=False)
-        return (_get_speech_records(source_text, records) if prove_speech else records), None
+        return split_into_chunk_records(source_text, max_size=chunk_size,
+                                        relocate_source_cuts=relocate, legacy_spelling=legacy,
+                                        allow_split=False, verify_relocated_seams=False), None
     size = chunk_size
     fresh = bool(relocate and not legacy and relocate_source_cuts != BOUNDED_CUT_PLAN)
     allow_split = bool(fresh and relocate_source_cuts != EXECUTION_CUT_PLAN)
@@ -616,14 +629,18 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
     mixed_siblings = is_scene_quote_policy(rank_policy)
 
     grounded = _is_grounded_quote_policy(get_segment_auto_quote_policy(params))
+    # Size a move with the book's marks. Only an open speech needs the previous ending.
+    copy_style = fresh and check_short and get_segment_auto_quote_policy(params) is True and (
+        get_book_style(source_text) if params.quotation_style is None else params.quotation_style)
 
     def read_quotes(group, *, proposal=False, **context):
-        # Earlier planners omitted bracket roles on proposed cuts and used
-        # the earlier reading throughout. Keep those choices for replay.
+        if copy_style and not proposal:
+            context["marks"] = get_book_marks(group, copy_style)
+        # Earlier planners omitted bracket roles on proposed cuts. Keep that for replay.
         return iter_chunk_quote_analyses(
             group, auto_quote_roles=get_segment_auto_quote_policy(params), mixed_siblings=mixed_siblings,
             bracket_roles=params.bracket_roles if check_short or not proposal else None,
-            earlier_reading=not check_short, style=params.quotation_style if check_short else None, **context)
+            earlier_reading=True, **context)
 
     def fits_pass_one(text, analysis, *, context_only=False):
         regions, _ = quote_regions_decision(params.segmentation, text, analysis,
@@ -633,24 +650,36 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
         return regions is not None or fits_context(text, analysis, context_only=context_only)
 
     def fits_pieces(pieces, index, prior_text, last):
-        nonlocal cursor, depth, prior_analysis
+        nonlocal cursor, depth, prior_analysis, prior_marks_open, prior_copy_tail
         if params.segmentation == 'quotes':
             return True
         if count_tail:
             # Only accepted pieces advance the quote state. A rejected
             # proposal must leave the next candidate the same previous tail.
-            def analyses(group, start, final):
+            def analyses(group, final, marks):
                 return read_quotes(
                     group, proposal=True, initial_depth=prior_analysis.get("final_depth", 0),
                     initial_outer_opener=prior_analysis.get("final_outer_opener"),
                     unverified_parent=prior_analysis.get("unverified_open_end", False),
-                    previous_tail=prior_text(start - 1) if start else "", allow_open_end=not final)
+                    previous_tail=prior_copy_tail, allow_open_end=not final, marks=marks)
 
             while cursor < index:
-                prior_analysis = next(analyses([prior_text(cursor)], cursor, False))
+                piece = prior_text(cursor)
+                marks = None
+                if copy_style:
+                    marks, prior_marks_open = get_cut_marks(
+                        [piece], copy_style, True, is_open=prior_marks_open,
+                        previous=prior_text(cursor - 1) if cursor else "",
+                        next_head=prior_text(cursor + 1))
+                prior_analysis = next(analyses([piece], False, marks))
+                prior_copy_tail = marks[0].copy if marks and marks[0] else piece
                 cursor += 1
+            marks = None
+            if copy_style:
+                marks, _ = get_cut_marks(pieces, copy_style, not last, is_open=prior_marks_open,
+                                         previous=prior_text(index - 1) if index else "")
             return all(fits_pass_one(piece, analysis)
-                       for piece, analysis in zip(pieces, analyses(pieces, index, last), strict=True))
+                       for piece, analysis in zip(pieces, analyses(pieces, last, marks), strict=True))
         if not grounded and all(fits_context(piece) for piece in pieces):
             return True
         if params.segmentation == 'llm':
@@ -692,15 +721,17 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
 
     cursor = depth = 0
     prior_analysis = {}
+    prior_marks_open, prior_copy_tail = False, ""
     planned = {}
 
     def plan_for(target):
-        nonlocal cursor, depth, prior_analysis
+        nonlocal cursor, depth, prior_analysis, prior_marks_open, prior_copy_tail
         cached = planned.get(target)
         if cached is not None:
             return cached
         cursor = depth = 0
         prior_analysis = {}
+        prior_marks_open, prior_copy_tail = False, ""
         result = split_into_chunk_records(
             source_text, max_size=target, relocate_source_cuts=relocate, legacy_spelling=legacy,
             fits_relocated_chunk=fits_context if relocate_source_cuts == BOUNDED_CUT_PLAN else None,
@@ -709,8 +740,6 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
             verify_relocated_seams=is_verified_split_plan(relocate_source_cuts),
             protect_abbreviated_ranks=relocate_source_cuts != VERIFIED_SPLIT_CUT_PLAN,
             rank_boundary_policy=rank_policy)
-        if prove_speech:
-            result = _get_speech_records(source_text, result)
         planned[target] = result
         return result
 
@@ -809,7 +838,7 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
             if metrics is None or not mixed_siblings:
                 return None
             analyses, forecast = metrics['analyses'], metrics.get('forecast')
-            if analyses and not check_short:
+            if analyses:
                 # The cuts come from the earlier reading, and the run uses the current one.
                 chunks = metrics['chunks']
                 current = list(iter_chunk_quote_analyses(

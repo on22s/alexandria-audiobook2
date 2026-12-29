@@ -89,18 +89,20 @@ class QuoteBoundaryTests(unittest.TestCase):
             return [{'type': 'SPOKEN', 'text': chunk.rstrip('”')}]
 
         marked = source.replace(' Synthetic', '\n\n“Synthetic')
-        for book in (source, marked):
-            with self.subTest(marked=book == marked), tempfile.TemporaryDirectory() as tmp, \
+        # A saved run still asks about every piece. A new one proves them from the source line (#3195).
+        saved_plan = 'context_parse_agreement_quote_roles_original_cuts'
+        for book, plan, calls in ((source, saved_plan, 11), (source, None, 0), (marked, None, 0)):
+            with self.subTest(marked=book == marked, plan=plan), tempfile.TemporaryDirectory() as tmp, \
                     patch_family(THREE_PASS_FAMILY, 'segment_chunk', side_effect=segment) as attempts, \
                     patch.object(tp, 'attribute_batch_voted', side_effect=attribute), \
                     patch_family(THREE_PASS_FAMILY, 'instruct_batch', side_effect=instruct):
                 mode = 'lexical' if book == marked else 'auto'
                 out = tp.run_three_pass(None, 'm', book, LLMGenParams(segmentation=mode), 150,
-                                        output_path=os.path.join(tmp, 'script.json'))
+                                        output_path=os.path.join(tmp, 'script.json'), relocate_source_cuts=plan)
                 self.assertTrue(out)
                 self.assertTrue(all(e['speaker'] == 'ALICE' for e in out))
                 self.assertTrue(audit_literal_words(book, out)['passed'])
-                self.assertEqual(0 if book == marked else 11, attempts.call_count)
+                self.assertEqual(calls, attempts.call_count)
 
 
 class AttributionCountRetryTests(unittest.TestCase):

@@ -313,9 +313,12 @@
     , "tests.test_admitted_speech_cuts.AdmittedSpeechTests.test_only_the_proven_run_in_a_book_inherits_speech"
     , "tests.test_admitted_speech_cuts.AdmittedSpeechTests.test_proof_requires_both_flags_and_exact_source_offsets"
     , "tests.test_admitted_speech_cuts.AdmittedSpeechTests.test_proven_speech_keeps_every_word_and_makes_no_requests"
+    , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_a_closed_turn_does_not_charge_the_next_move_for_an_ending"
+    , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_a_move_in_a_book_with_its_own_marks_leaves_room_for_the_ending"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_context_plan_keeps_the_limit_and_replays_older_layouts"
+    , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_copy_style_proposals_keep_book_marks_past_the_first_chunk"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_only_fresh_short_input_limited_plans_get_the_new_rank_marker"
-    , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_proposal_uses_the_runs_brackets_reading_and_ending"
+    , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_proposal_uses_the_runs_brackets_and_ending_with_the_fixed_reading"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_short_proposal_includes_the_ending_even_without_a_context_size"
   ]
   , "test_admitted_speech_recovery": [

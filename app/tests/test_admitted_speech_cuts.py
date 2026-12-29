@@ -12,6 +12,7 @@ import three_pass_generate as tp
 from generate_script import LLMGenParams, split_into_chunk_records
 from llm_request_budget import get_prompt_token_estimate
 from lmstudio_settings import TokenBudgetError
+from quotation_style import get_book_style
 from three_pass_run_spec import canonical_spec
 
 SPEECH = "“" + "The morning light moved across the floor slowly. " * 25 + "Now wait.”"
@@ -29,10 +30,11 @@ def get_chunks(text, size, params=AUTO, plan=True):
     return [r["text"] for r in tp.get_segment_chunk_records(text, size, params, relocate_source_cuts=plan)]
 
 
-def get_prompt_sizes(chunks, params):
+def get_prompt_sizes(chunks, params, roles=False):
     sizes = []
-    for chunk, analysis in zip(chunks, pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=False), strict=True):
-        if tp.quote_regions_decision(params.segmentation, chunk, analysis)[0] is None:
+    analyses = pq.iter_chunk_quote_analyses(chunks, auto_quote_roles=roles, style=params.quotation_style)
+    for chunk, analysis in zip(chunks, analyses, strict=True):
+        if tp.quote_regions_decision(params.segmentation, chunk, analysis, auto_quote_roles=roles)[0] is None:
             system, template = tp.get_segment_request_prompts(params, chunk=chunk, quote_analysis=analysis)
             user = tp.get_segment_user_prompt(template.format(chunk=chunk), analysis)
             sizes.append(get_prompt_token_estimate([{"content": system}, {"content": user}]))
@@ -69,13 +71,20 @@ class AdmittedSpeechTests(unittest.TestCase):
         decisions = tp.get_step1_quote_resolutions(chunks, AUTO)
         self.assertEqual(["quote_presegmented_continuation"] * 3, decisions[1:4])
         self.assertEqual([None, None], decisions[-2:])
+        # An earlier speech lost its closing mark, so the marks after it prove nothing.
+        unclosed = get_chunks("“" + "The gate stayed shut all day. " * 19 + "It rained.\n\n" + SPEECH, 600)
+        self.assertEqual(chunks[1:4], unclosed[1:])
+        self.assertEqual([None, None], tp.get_step1_quote_resolutions(unclosed, AUTO)[2:])
         straight = '"' + SPEECH[1:-1] + '"'
         pair = get_chunks(SPEECH + "\n\n" + straight, 600)
         self.assertEqual(["quote_presegmented_continuation"] * 6, tp.get_step1_quote_resolutions(pair, AUTO))
-        for text in ("The sign read " + SPEECH, "The title was " + SPEECH + ".", SPEECH + " she said.",
-                     SPEECH.replace("light", "“light”", 1)):
+        for text in ("The sign read " + SPEECH, "The title was " + SPEECH + ".", "The book was called " + SPEECH,
+                     SPEECH + " she said.", SPEECH.replace("light", "“light”", 1)):
             with self.subTest(opening=text[:30]):
                 self.assertIsNone(tp.get_step1_quote_resolutions(get_chunks(text, 600), AUTO)[1])
+        nested = ("“He muttered, ‘Go away now,’ and walked on. "
+                  + "The morning light moved across the floor slowly. " * 24 + "Now wait.”")
+        self.assertEqual([None, None, None], tp.get_step1_quote_resolutions(get_chunks(nested, 600), AUTO))
 
     def test_line_boundary_or_missing_closer_cannot_authorize_skip_or_fallback(self):
         left, tail = SPEECH[:600], SPEECH[601:]
@@ -152,14 +161,15 @@ class RelocationBudgetTests(unittest.TestCase):
             self.assertEqual(plan, tp.get_context_cut_plan(plan, 602, LEXICAL))
         self.assertIs(False, tp.get_context_cut_plan(False, 602, LEXICAL))
 
-    def test_proposal_uses_the_runs_brackets_reading_and_ending(self):
+    def test_proposal_uses_the_runs_brackets_and_ending_with_the_fixed_reading(self):
         params = replace(LEXICAL, bracket_roles={"angle": "system"}, max_input_tokens=400)
         with (patch.object(planner, "iter_chunk_quote_analyses", wraps=pq.iter_chunk_quote_analyses) as reads,
               patch.object(planner, "get_segment_request_prompts", wraps=tp.get_segment_request_prompts) as prompts):
             pieces = get_chunks(BOOK, 602, params)
         self.assertEqual([575, 564], list(map(len, pieces)))
         self.assertEqual(params.bracket_roles, reads.call_args.kwargs["bracket_roles"])
-        self.assertFalse(reads.call_args.kwargs["earlier_reading"])
+        # A later quote reading must not move the cuts of a saved book.
+        self.assertEqual({True}, {call.kwargs["earlier_reading"] for call in reads.call_args_list})
         analysis = prompts.call_args.kwargs["quote_analysis"]
         self.assertTrue(analysis["unmarked_start"])
         self.assertEqual(pieces[0][-240:], analysis["previous_quote_tail"])
@@ -186,6 +196,22 @@ class RelocationBudgetTests(unittest.TestCase):
                     self.assertEqual(expected, chunks)
                     self.assertLessEqual(max(get_prompt_sizes(chunks, params)), bound)
 
+    def test_a_move_in_a_book_with_its_own_marks_leaves_room_for_the_ending(self):
+        book = ("‘Good morning, all of you.’ She sat down.\n\n" * 12 + "‘" + LEFT[1:] + " Green. " + "go " * 150 + "home.’")
+        self.assertEqual("‘’", get_book_style(book))
+        params = replace(AUTO, segment_system_prompt="Segment the source.", segment_user_prompt_template="{chunk}")
+        original = [r["text"] for r in split_into_chunk_records(book, 602)]
+        moved = get_chunks(book, 602, params)
+        self.assertNotEqual(original, moved)
+        limit, needed = (max(get_prompt_sizes(chunks, params, True)) for chunks in (original, moved))
+        self.assertGreater(needed, limit)
+        for plan in (True, tp.NATIVE_AUTO_QUOTE_PLAN):
+            for style in (None, "‘’"):
+                for bound in range(limit, needed + 1):
+                    with self.subTest(plan=plan, style=style, bound=bound):
+                        chunks = get_chunks(book, 602, replace(params, max_input_tokens=bound, quotation_style=style), plan)
+                        self.assertLessEqual(max(get_prompt_sizes(chunks, params, True)), bound)
+
     def test_context_plan_keeps_the_limit_and_replays_older_layouts(self):
         params = replace(LEXICAL, context_length=4096)
         for plan in (OLD_RANK, True):
@@ -200,3 +226,59 @@ class RelocationBudgetTests(unittest.TestCase):
             replay = tp.get_segment_chunk_records(BOOK, 602, params, relocate_source_cuts=plan)
             self.assertEqual(receipt["chunk_records"], replay)
             self.assertEqual(receipt["spec"]["chunk_digests"], tp.get_segment_chunk_digests(replay))
+
+    def test_a_closed_turn_does_not_charge_the_next_move_for_an_ending(self):
+        intro = "\n\n".join(f"‘Short turn {n},’ said Alice." for n in range(8))
+        book = intro + "\n\n" + BOOK[1:]
+        self.assertEqual("‘’", get_book_style(book))
+        params = replace(AUTO, segment_system_prompt="Segment the source.", segment_user_prompt_template="{chunk}")
+        original = [r["text"] for r in split_into_chunk_records(book, 601)]
+        moved = [r["text"] for r in split_into_chunk_records(book, 601, relocate_source_cuts=True)]
+        limit = max(get_prompt_sizes(moved, params, True))
+        self.assertLess(limit, max(get_prompt_sizes(original, params, True)))
+        for context in (None, 4096):
+            for style in ("‘’", None):
+                with self.subTest(context=context, style=style):
+                    tight = replace(params, quotation_style=style, max_input_tokens=limit, context_length=context)
+                    self.assertEqual(moved, get_chunks(book, 601, tight))
+
+    def test_copy_style_proposals_keep_book_marks_past_the_first_chunk(self):
+        for style in ("‘’", "””", "''", "»»", "‚‘", "›‹"):
+            opener, closer = style
+            intro = "\n\n".join(f"{opener}Short turn {n},{closer} said Alice." for n in range(6))
+            left = f"{opener}Keep walking. " + "The clerks set the papers aside. " * 13 + "Nora hurried past the Rev."
+            tail = "Green. " + "go " * 130 + f"home.{closer}"
+            book = intro + "\n\n" + left + " " + tail
+            self.assertEqual(style, get_book_style(book))
+            base_params = LLMGenParams(
+                segmentation="auto",
+                quotation_style=style,
+                segment_system_prompt="Segment the source. " * 25,
+                segment_user_prompt_template="{chunk}",
+                instruct_system_prompt="Instruct.",
+                instruct_user_prompt_template="{batch}",
+            )
+            original = [r["text"] for r in split_into_chunk_records(book, len(left))]
+            moved = [r["text"] for r in split_into_chunk_records(book, len(left), relocate_source_cuts=True)]
+            self.assertNotEqual(original, moved)
+
+            orig_est = max(get_prompt_sizes(original, base_params, True))
+            moved_est = max(get_prompt_sizes(moved, base_params, True))
+            self.assertGreater(moved_est, orig_est)
+            for qstyle in (style, None):
+                for context in (None, 4096):
+                    for bound, expected in ((moved_est - 1, original), (moved_est, moved)):
+                        params = replace(base_params, quotation_style=qstyle,
+                                         max_input_tokens=bound, context_length=context)
+                        with self.subTest(style=style, qstyle=qstyle, context=context, bound=bound):
+                            chunks = get_chunks(book, len(left), params)
+                            self.assertEqual(expected, chunks)
+                            self.assertLessEqual(max(get_prompt_sizes(chunks, params, True)), bound)
+                            if bound == moved_est - 1 and context is None:
+                                settings = dict(
+                                    chunk_size=len(left),
+                                    segmentation="auto",
+                                    max_tokens=4096,
+                                    attribute_prompt_texts={"system": "Attribute.", "user": "{batch}", "example": ""},
+                                )
+                                tp.build_three_pass_request_preflight(book, settings, 0, 1, params=params)
