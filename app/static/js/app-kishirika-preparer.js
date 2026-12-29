@@ -237,15 +237,14 @@
                     // Hatch: the dataset-build texture, same as the builder's
                     // (#2042). The server already embeds the estimate.
                     const progress = state.eta || null;
-                    const bar = document.getElementById('preparer-progress-bar');
-                    const wrap = bar?.closest?.('.tp-wrap');
-                    if (wrap) { wrap.hidden = !state.running; }
-                    renderTexturedProgress(bar, {
+                    const bar = renderTexturedProgress(document.getElementById('preparer-progress-bar'), {
                         fraction: progress && Number.isFinite(progress.fraction) ? progress.fraction : null,
                         label: getTaskLabel(taskName),
                         task: getTaskLabel(taskName),
                         state: state.paused ? 'paused' : null,
                     });
+                    const wrap = bar?.closest?.('.tp-wrap');
+                    if (wrap) { wrap.hidden = !state.running; }
 
                     // Update batch queue status badges
                     if (taskName === 'batch_preparer' && state.tasks) {
