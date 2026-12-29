@@ -25,6 +25,10 @@ _XML_DECL_ENCODING_RE = re.compile(
 _EXPAT_UTF16_NAMES = frozenset({'utf-16', 'utf-16le', 'utf-16be'})
 
 
+class XmlAttributeLimitError(ValueError):
+    """The retained attributes exceed the caller's remaining budget."""
+
+
 @dataclass(frozen=True, slots=True)
 class XmlNameUsage:
     declarations: int
@@ -351,6 +355,7 @@ def check_xml_names(
     *,
     max_depth: int | None = None,
     max_nodes: int | None = None,
+    max_attributes: int | None = None,
     max_declarations: int | None = None,
     max_distinct_expanded_chars: int | None = None,
     max_name_chars: int | None = None,
@@ -375,7 +380,7 @@ def check_xml_names(
         'xml': ('http://www.w3.org/XML/1998/namespace', 1),
     }
     undo: list[tuple[int, str, tuple[str, int] | None]] = []
-    depth = nodes = declarations = plain_attrs = 0
+    depth = nodes = attributes = declarations = plain_attrs = 0
     distinct: set[tuple[str, str]] = set()
     distinct_chars = total = 0
 
@@ -406,7 +411,7 @@ def check_xml_names(
         return key == 'xmlns' or key.startswith('xmlns:')
 
     def start(name: str, attrs: dict[str, str]) -> None:
-        nonlocal depth, nodes, declarations, plain_attrs
+        nonlocal depth, nodes, attributes, declarations, plain_attrs
         depth += 1
         nodes += 1
         if ((max_depth is not None and depth > max_depth)
@@ -435,6 +440,9 @@ def check_xml_names(
         count_name(name)
         for key in attrs:
             if not is_declaration(key):
+                attributes += 1
+                if max_attributes is not None and attributes > max_attributes:
+                    raise XmlAttributeLimitError('XML exceeds attribute limit')
                 count_name(key, attribute=True)
 
     def end(_name: str) -> None:
