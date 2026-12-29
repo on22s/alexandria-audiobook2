@@ -78,6 +78,25 @@ process.on('beforeExit', () => assert(finished));
     for (const map of [page._lineCounts, page._voicesByName, page._voiceSuggestions, page._voiceStateSuggestions]) {
         assert.equal(map.valueOf, undefined);
     }
+    delete page._voiceStateSuggestions;
+    const unsetCard = {dataset: {voice: 'toString'}, querySelector: () => el('rows'),
+        querySelectorAll: () => assert.fail('Cannot apply voice rows before loading a timeline')};
+    const unsetButton = el('unset-open');
+    unsetButton.closest = () => unsetCard;
+    await page.applyVoiceStates(unsetButton);
+    await page.openVoiceStates(unsetButton);
+    assert.equal(Object.getPrototypeOf(page._voiceStateSuggestions), null);
+    assert.equal(page._voiceStateSuggestions.valueOf, undefined);
+    assert.equal(page._voiceStateSuggestions.toString.marker, '/api/voices/toString/state_timeline');
+    delete page._voiceStateSuggestions;
+    unsetCard.dataset.voice = '__proto__';
+    page.showToast = () => {};
+    api.get = async () => { throw Object.assign(Error('damaged'), {
+        messageKey: 'error.voice.timeline_malformed', data: {can_clear: true, timeline_revision: 'rev'}
+    }); };
+    await page.openVoiceStates(unsetButton);
+    assert.equal(Object.getPrototypeOf(page._voiceStateSuggestions), null);
+    assert.equal(page._voiceStateSuggestions.__proto__.timeline_revision, 'rev');
     assert.deepEqual(applied, names.map(name => [name, name]));
     page.clearVoiceSuggestions();
     for (const name of names) { await page.applyVoiceSuggestion(name); }

@@ -138,7 +138,7 @@
                     showToast(t('voice.states.edited-while-loading', 'Voice changes were edited while loading. Your current choices were kept; reopen the panel when ready to refresh.'), 'warning');
                     return;
                 }
-                window._voiceStateSuggestions = window._voiceStateSuggestions || {};
+                window._voiceStateSuggestions = window._voiceStateSuggestions || Object.create(null);
                 window._voiceStateSuggestions[speaker] = data;
                 target.innerHTML = renderVoiceStateRows(data, speaker);
             } catch (e) {
@@ -150,7 +150,7 @@
                     && typeof e?.data?.timeline_revision === 'string' && e.data.timeline_revision.length > 0;
                 let message;
                 if (canClear) {
-                    window._voiceStateSuggestions = window._voiceStateSuggestions || {};
+                    window._voiceStateSuggestions = window._voiceStateSuggestions || Object.create(null);
                     window._voiceStateSuggestions[speaker] = {
                         timeline_revision: e.data.timeline_revision,
                         damaged: true,
@@ -233,7 +233,7 @@
         async function applyVoiceStates(button) {
             const card = button.closest('.voice-card');
             const speaker = card?.dataset.voice;
-            const data = (window._voiceStateSuggestions || {})[speaker];
+            const data = window._voiceStateSuggestions?.[speaker];
             if (!speaker || !data) { return; }
             const candidates = new Map();
             for (const state of data.states || []) {

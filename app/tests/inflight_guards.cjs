@@ -308,6 +308,8 @@ async function singleReviews() {
                 const second = start();
                 const cross = other(true);
                 assert.equal(confirmations, 1);
+                page._disableReviewButtons(true);
+                checkButtons(true);
                 if (reject) { decision.reject(Error('confirmation failed')); }
                 else { decision.resolve(null); }
                 await Promise.all([first, second, cross]);
