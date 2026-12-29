@@ -1144,6 +1144,15 @@ class _AttributionTags(dict):
         self.unresolved_titles = unresolved_titles or {}
 
 
+class _PrecedingSpokenRow(dict):
+    """Keep the script position with the row through batch slices and votes."""
+
+    def __init__(self, script, index):
+        super().__init__(script[index])
+        self.script = script
+        self.index = index
+
+
 def get_preceding_entries(entries, indices):
     """The row just before each indexed row of `entries`, or None for the first."""
     preceding = []
@@ -1152,7 +1161,10 @@ def get_preceding_entries(entries, indices):
             raise TypeError(f"a row index must be an int, not {type(index).__name__}")
         if not 0 <= index < len(entries):
             raise IndexError(f"row index {index} is out of range for {len(entries)} rows")
-        preceding.append(entries[index - 1] if index else None)
+        row = entries[index - 1] if index else None
+        if isinstance(row, dict) and row.get("type") == "SPOKEN":
+            row = _PrecedingSpokenRow(entries, index - 1)
+        preceding.append(row)
     return preceding
 
 
@@ -1170,15 +1182,57 @@ def get_aligned_preceding_entries(entries, preceding_entries=None):
     return preceding
 
 
+def _iter_preceding_rows(previous):
+    yield previous
+    if isinstance(previous, _PrecedingSpokenRow):
+        for index in range(previous.index - 1, -1, -1):
+            yield previous.script[index]
+
+
+def _has_spoken_quote_prefix(source, spans, span_pos, content_start, start, previous):
+    """Match consecutive script rows back to this opener, never across a missing word."""
+    opener = spans[span_pos][0] - 1
+    prefix = remove_silent_word_characters(source[content_start:start])
+    end = len(prefix)
+    for row in _iter_preceding_rows(previous):
+        if (not isinstance(row, dict) or row.get("type") != "SPOKEN"
+                or not isinstance(row.get("text"), str)):
+            return False
+        # Step 1 omits the repeated opening mark of a continued paragraph.
+        boundary = end
+        while end and prefix[end - 1].isspace():
+            end -= 1
+        if end and prefix[end - 1] == source[opener] and _is_paragraph_continuation_opener(prefix, end - 1):
+            end -= 1
+            while end and prefix[end - 1].isspace():
+                end -= 1
+        part = remove_silent_word_characters(row["text"].strip())
+        if end == boundary or not part or not prefix.endswith(part, 0, end):
+            return False
+        end -= len(part)
+        if not end:
+            # An adjacent quote can supply the first words of a split prefix
+            # if Step 1 dropped their repetition in this speech (#3225).
+            if row is not previous and span_pos:
+                left, right = spans[span_pos - 1]
+                other = remove_silent_word_characters(source[left:right].strip())
+                if (not source[right + 1:opener].strip() and prefix.startswith(other)
+                        and prefix[len(other):len(other) + 1].isspace()):
+                    return False
+            return True
+    return False
+
+
 def get_attribution_tag_proofs(entries, source_text, established_names=(),
                                speaker_aliases=None, preceding_entries=None):
     """Map batch indexes to uniquely resolved tags on the quotations they follow.
 
-    A unique final fragment can carry a direct tag if the preceding spoken
-    row supplies the rest of the quote. `preceding_entries` holds, for each
+    A unique final fragment can carry a direct tag if consecutive spoken
+    rows supply the rest of the quote. `preceding_entries` holds, for each
     entry, the row before it in the script. A batch can start inside a quote
     or skip rows, so its own previous entry is not always that row (#3225).
-    Without it, `entries` must be consecutive script rows.
+    Use get_preceding_entries for splits across batches. Without it, `entries`
+    must be consecutive script rows.
     Repeated text stays uncheckable.
     Source matching is one shared traversal per batch, outside the retry loop.
 
@@ -1476,15 +1530,9 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         content_start, span_pos = span_index[end]
         raw_start, close = spans[span_pos]
         opener = raw_start - 1
-        if start != content_start:
-            # Whole-book validation sees both sides of a split. A suffix
-            # alone does not prove the split, even if its words are unique.
-            if (start < content_start or not source_text[start - 1].isspace()
-                    or not isinstance(previous, dict) or previous.get("type") != "SPOKEN"
-                    or not isinstance(previous.get("text"), str)
-                    or remove_silent_word_characters(source_text[content_start:start].rstrip())
-                    != remove_silent_word_characters(previous["text"].strip())):
-                continue
+        if start != content_start and not _has_spoken_quote_prefix(
+                source_text, spans, span_pos, content_start, start, previous):
+            continue
         after = source_text[close:close + 160]
         if not after or (source_text[opener], after[0]) not in _TAG_QUOTE_PAIRS:
             continue
