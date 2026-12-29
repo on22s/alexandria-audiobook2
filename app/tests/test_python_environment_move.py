@@ -638,6 +638,7 @@ const stop = key => {
             ('an unknown web address', "'https://example.org/other.git/update.js'", None),
             ('a relative name', "'update.js'", update),
             ('a path of Windows', "'C:/pinokio/api/aa2/update.js'", "'C:\\\\pinokio\\\\api\\\\aa2\\\\update.js'"),
+            ('a path of Windows in other letters', "'c:/Pinokio/API/aa2/Update.js'", "'C:\\\\pinokio\\\\api\\\\aa2\\\\update.js'"),
             ('a path of Windows that Pinokio keeps so', "'C:/pinokio/api/aa2/update.js'", None),
         )
         stories = (
@@ -654,7 +655,7 @@ const stop = key => {
                     self._reset_app_envs()
                     setup = self.pinokio('Windows' in name) + f"""
 const caller = {caller}, key = {key or 'caller'};
-start(installer); start(key);
+start(key); start(installer);
 api.stop = async () => {{ stop(installer); {story} }};
 const runDirect = target => target.select({{params: {{environment: 'app'}}, parent: {{path: installer, caller}}}}, ondata, kernel);
 """
@@ -726,11 +727,43 @@ const runDirect = async target => {
         """The object of the path then belongs to the other run."""
         setup = self.pinokio() + """
 const caller = `~/${app}/update.js&session=abc`, update = path.join(root, 'update.js');
-start(installer); start(caller); start(update); local[update] = {};
+start(update); local[update] = {}; start(caller); start(installer);
 api.stop = async () => { stop(installer); stop(update); };
 const runDirect = target => target.select({params: {environment: 'app'}, parent: {path: installer, caller}}, ondata, kernel);
 """
         self.assert_stopped(self.call_race('select', setup=setup, direct=True), 'Stop')
+
+    def test_update_that_stopped_before_a_method_is_not_the_caller_any_more(self):
+        """install.js can go on after a Stop of update.js. Its answer must not reach the next Update (#3893)."""
+        for name in ('', '&session=abc', '?session=abc'):
+            for method in ('select', 'activate'):
+                for why, before, during, expected in (
+                    ('Update still runs', '', '', 'Stop'),
+                    ('Update stops', 'stop(caller);', '', 'Stop'),
+                    ('Update stops, and starts again in the method', 'stop(caller);', 'start(caller);', 'a new run'),
+                    ('Update stops and starts again', 'stop(caller); start(caller);', '', 'a new run'),
+                    ('the same, and the Stop of install.js came between two steps',
+                     'stop(caller); stop(installer); start(caller); stop(other); start(other);', '', 'a new run'),
+                ):
+                    with self.subTest(name=name, method=method, why=why):
+                        self._reset_app_envs()
+                        self.environment('env', '3.10')
+                        self.environment('.env-next', '3.14')
+                        # As in Pinokio, install.js starts after the script that starts it. "other" is another app.
+                        setup = self.pinokio() + f"""
+const caller = {f"`~/${{app}}/update.js{name}`" if name else "path.join(root, 'update.js')"};
+const parent = {{path: installer, caller}}, other = path.join(root.toUpperCase(), 'update.js');
+start(other); start(caller); start(installer);
+const runDirect = async target => {{
+  if (process.argv[2] === 'activate') {{ await target.select({{params: {{environment: 'app'}}, parent}}, ondata, kernel); }}
+  {before}
+  api.stop = async () => {{ stop(installer); {during} }};
+  return target[process.argv[2]]({{params: JSON.parse(process.argv[3]), parent}}, ondata, kernel);
+}};
+"""
+                        done = self.call_race(method, {'venv': '.env-next', 'python': '3.14', 'fallback': True},
+                                              setup=setup, direct=True)
+                        self.assert_stopped(done, expected)
 
     def _reset_app_envs(self):
         for entry in list(self.app.iterdir()):

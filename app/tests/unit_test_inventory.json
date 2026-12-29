@@ -20351,6 +20351,7 @@
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_unfinished_environment_is_never_used_again"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_unsupported_python_gets_the_older_set_if_the_newer_one_cannot_use_the_card"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_update_that_ends_beside_a_session_does_not_hold_it"
+    , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_update_that_stopped_before_a_method_is_not_the_caller_any_more"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_wait_file_of_the_user_keeps_the_old_python"
     , "tests.test_python_environment_move.PythonEnvironmentMoveTests.test_what_the_old_environment_could_not_do_does_not_stop_the_move"
     , "tests.test_python_environment_move.StartupProbeTests.test_inherited_output_does_not_hold_the_check_or_leave_a_helper"

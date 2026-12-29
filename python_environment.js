@@ -358,22 +358,37 @@ const has_newer_object = (run, kernel) => Boolean(kernel.memory?.local?.[install
 
 // The file that a key of Pinokio stands for, and the rest of the key, such as "&session=1".
 function get_script(key, kernel) {
-  const { resolve } = kernel.platform === "win32" ? path.win32 : path
+  const windows = kernel.platform === "win32"
+  const { resolve } = windows ? path.win32 : path
   const [name] = key.split(/\?|&session=/)
-  const session = key.slice(name.length)
+  let file
   try {
-    return { file: resolve(kernel.api.filePath(name, __dirname)), session }
+    file = resolve(kernel.api.filePath(name, __dirname))
   } catch (_) {
     // An address that Pinokio does not know. It still equals itself.
-    return { file: resolve(__dirname, name), session }
+    file = resolve(__dirname, name)
   }
+  // For Windows, "C:\Pinokio" and "c:\pinokio" are one folder.
+  return { file: windows ? file.toLowerCase() : file, session: key.slice(name.length) }
 }
+const get_running_keys = kernel => Object.entries(kernel.api?.running || {}).filter(([, running]) => running).map(([key]) => key)
 // Pinokio counts a script as running at once, but install.js has no object until its
-// first select(), and "uv cache clean" comes before. "except" is a run that does not count.
-const is_running = (kernel, script, except) => Object.entries(kernel.api?.running || {}).some(([key, running]) => {
-  const { file, session } = get_script(key, kernel)
-  return running && file === script.file && session !== except?.session
-})
+// first select(), and "uv cache clean" comes before. "except" is a key that does not count.
+const is_running = (kernel, script, except) => {
+  const { file } = get_script(script, kernel)
+  return get_running_keys(kernel).some(key => key !== except && get_script(key, kernel).file === file)
+}
+// The key of the script that started this run of install.js, if that script still runs.
+// Pinokio adds a key at the start of a run and deletes it at Stop. So that script comes
+// before install.js. If it comes after, it was stopped, and this is its next run (#3893).
+function get_caller_key({ path: own, caller }, kernel) {
+  const keys = get_running_keys(kernel)
+  const { file, session } = get_script(caller, kernel)
+  return keys.slice(0, keys.indexOf(own) + 1).find(key => {
+    const script = get_script(key, kernel)
+    return script.file === file && script.session === session
+  })
+}
 
 const get_state = async ({ folder, renewed }, environment, run, kernel) => {
   const state = await run_probe(environment, environmentProbe, [folder, environment, ...renewed], null, run, kernel)
@@ -770,10 +785,9 @@ for (const name of ["select", "confirm", "activate"]) {
   PythonEnvironment.prototype[name] = async function (req, ondata, kernel) {
     const { id, caller } = req.parent || {}
     const run = ensure_run(kernel, id)
-    const script = caller && get_script(caller, kernel)
-    // Stop drops the object of the path. With a session, that can be another run of the caller.
-    const callerKeys = !script ? [] : script.session ? [caller] : [caller, script.file]
-    const callerObjects = callerKeys.map(key => [key, ensure_object(kernel, key)])
+    // Stop also drops the object of this key. So a run that starts later has another one.
+    const callerKey = caller && get_caller_key(req.parent, kernel)
+    const callerObject = callerKey && ensure_object(kernel, callerKey)
     try {
       const plan = await method.call(this, req, ondata, kernel)
       if (!is_over(run, kernel)) {
@@ -784,9 +798,9 @@ for (const name of ["select", "confirm", "activate"]) {
         throw error
       }
     }
-    const callerRuns = callerObjects.every(one => has_object(kernel, ...one))
-    if (has_newer_object(run, kernel) || is_running(kernel, get_script(installer, kernel)) ||
-        (script && is_running(kernel, script, callerRuns ? script : null))) {
+    const callerRuns = callerKey && has_object(kernel, callerKey, callerObject)
+    if (has_newer_object(run, kernel) || is_running(kernel, installer) ||
+        (caller && is_running(kernel, caller, callerRuns ? callerKey : null))) {
       return new Promise(() => {})
     }
   }
