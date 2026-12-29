@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Changed-lines mutation testing (fermut + Cosmic Ray) for app/ and tools/ modules.
+# Changed-lines mutation testing for Python modules in the repo root, app/ and tools/.
 #
 #   tools/mutation_changed.sh <base-ref> <module>... <test module>...
 #   tools/mutation_changed.sh origin/main app/cast_list.py test_cast_list test_incremental_cast
 #   tools/mutation_changed.sh 364600a77 app/routers/script.py tests.test_script_router
 #   tools/mutation_changed.sh origin/main tools/triage_label_audit.py tests.test_triage_label_audit
+#   tools/mutation_changed.sh origin/main nanahoshi_epub_text_decode.py test_epub_hidden_attribute
 #   tools/mutation_changed.sh --setup        # create the tool venv once
 #
 # Mutates ONLY the lines the named modules changed since the merge base of
@@ -25,8 +26,9 @@
 # Both tools' diff filters therefore see exactly the named modules' changes,
 # including uncommitted edits, and nothing else.
 #
-# Module arguments are paths under app/ (app/x.py, app/routers/x.py, x.py,
-# routers/x.py) or .py files under tools/ (tools/x.py, tools/sub/x.py). An
+# Module arguments are .py files at the root or under tools/, or paths under
+# app/ (app/x.py, app/routers/x.py, x, routers/x.py). A bare x.py still picks
+# app/x.py if both exist. Use ./x.py to select the root file in that case. An
 # argument whose file name starts with test_ is a test module
 # (test_x, test_x.py, app/tests/test_x.py, tests.test_x).
 #
@@ -139,7 +141,7 @@ say() { echo "mutation_changed: $*" >&2; }
 source "$HERE/mutation_copy_common.sh"
 
 usage() {
-    sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
     echo "See the header of tools/mutation_changed.sh for the environment variables." >&2
     exit 2
 }
@@ -204,11 +206,11 @@ BASE_REF=$1
 shift
 
 # --- Arguments: modules and test modules. ---
-modules=()
 module_repo_paths=()
 test_modules=()
 has_app=0
 has_tools=0
+has_root=0
 for a in "$@"; do
     b=${a##*/}
     b=${b%.py}
@@ -220,55 +222,29 @@ for a in "$@"; do
             ;;
         *)
             m=${a#./}
-            case "$m" in
-                /*|*..*|*\\*|*//*) die "module must be a tracked Python file under app/ or tools/, got '$a'" ;;
-            esac
-            case "/$m/" in
-                */./*) die "module must be a tracked Python file under app/ or tools/, got '$a'" ;;
-            esac
+            is_safe_repo_rel_path "$m" && [[ "$m" != *..* ]] || die "invalid module path: $a"
             if [[ "$m" == tools/* ]]; then
-                case "$m" in
-                    *.py) ;;
-                    *) die "module under tools/ must be a .py file, got '$a'" ;;
-                esac
-                [ ! -L "$ROOT/$m" ] || die "module must be a regular file, not a symlink: $m"
-                ! path_has_symlink_component "$ROOT" "$m" || \
-                    die "module path must not traverse a symlink: $m"
-                [ -f "$ROOT/$m" ] || die "no such module: $m"
-                git -C "$ROOT" ls-files --error-unmatch -- "$m" >/dev/null 2>&1 || \
-                    die "$m is not tracked; only tracked files are copied"
-                is_tracked_regular_file "$ROOT" "$m" || \
-                    die "module must be a tracked regular file, not a symlink: $m"
-                modules+=("$m")
-                module_repo_paths+=("$m")
+                [[ "$m" == *.py ]] || die "module under tools/ must be a .py file, got '$a'"
                 has_tools=1
+            elif [[ "$m" != */* && "$m" == *.py && ( -e "$ROOT/$m" || -L "$ROOT/$m" ) &&
+                    ( "$a" == ./* || ! -e "$ROOT/app/$m" ) ]]; then
+                has_root=1
             else
+                m=${m#app/}
+                [[ "$m" == *.py ]] || m=$m.py
                 case "$m" in
-                    app/*) m=${m#app/} ;;
+                    tests/*|tools/*) die "module must be a production file, got '$a'" ;;
                 esac
-                case "$m" in
-                    *.py) ;;
-                    *) m=$m.py ;;
-                esac
-                case "$m" in
-                    tests/*|tools/*) die "module must be a production file under app/ or tools/, got '$a'" ;;
-                esac
-                [ ! -L "$ROOT/app/$m" ] || die "module must be a regular file, not a symlink: app/$m"
-                ! path_has_symlink_component "$ROOT" "app/$m" || \
-                    die "module path must not traverse a symlink: app/$m"
-                [ -f "$ROOT/app/$m" ] || die "no such module: app/$m"
-                git -C "$ROOT" ls-files --error-unmatch -- "app/$m" >/dev/null 2>&1 || \
-                    die "app/$m is not tracked; only tracked files are copied"
-                is_tracked_regular_file "$ROOT" "app/$m" || \
-                    die "module must be a tracked regular file, not a symlink: app/$m"
-                modules+=("$m")
-                module_repo_paths+=("app/$m")
+                m=app/$m
                 has_app=1
             fi
+            is_tracked_regular_file "$ROOT" "$m" || \
+                die "module must be a tracked regular file, not a symlink: $m"
+            module_repo_paths+=("$m")
             ;;
     esac
 done
-[ ${#modules[@]} -ge 1 ] || die "name at least one app/ or tools/ module"
+[ ${#module_repo_paths[@]} -ge 1 ] || die "name at least one Python module"
 [ ${#test_modules[@]} -ge 1 ] || die "name at least one test module"
 
 # --- Which tools, and Cosmic Ray's limits. ---
@@ -334,7 +310,8 @@ inside_checkout() {
 tmp_parent=${AA2_MUTATION_TMP:-/var/tmp}
 tmp_parent_real=$(canonical_path "$tmp_parent") || die "cannot resolve AA2_MUTATION_TMP '$tmp_parent'"
 inside_checkout "$tmp_parent_real" && die "AA2_MUTATION_TMP must be outside the checkout ($ROOT); got $tmp_parent"
-first=${modules[0]%.py}
+first=${module_repo_paths[0]#app/}
+first=${first%.py}
 report_dir=${AA2_MUTATION_REPORT_DIR:-$tmp_parent/aa2-mutation-changed-reports/${first//\//_}}
 report_dir_real=$(canonical_path "$report_dir") || die "cannot resolve AA2_MUTATION_REPORT_DIR '$report_dir'"
 inside_checkout "$report_dir_real" && die "AA2_MUTATION_REPORT_DIR must be outside the checkout ($ROOT); got $report_dir"
@@ -519,24 +496,22 @@ restore_modules() {
     done
 }
 
-if [ "$has_tools" = 1 ] && [ "$has_app" = 1 ]; then
+fermut_excludes=()
+if [ "$has_root" = 1 ]; then
+    fermut_root=.
+    cov_args=(--cov="$REPO")
+    # Avoid generating every app and tool mutant for a root-only change.
+    [ "$has_app" = 1 ] || fermut_excludes+=(--exclude 'app/**')
+    [ "$has_tools" = 1 ] || fermut_excludes+=(--exclude 'tools/**')
+elif [ "$has_tools" = 1 ] && [ "$has_app" = 1 ]; then
     fermut_root=.
     cov_args=(--cov="$REPO/app" --cov="$REPO/tools")
-    cr_cwd=$REPO
-    cr_mod_paths=("${module_repo_paths[@]}")
-    cr_test_chdir='os.chdir("app")'
 elif [ "$has_tools" = 1 ]; then
     fermut_root=tools
     cov_args=(--cov="$REPO/tools" --cov="$REPO/app")
-    cr_cwd=$REPO
-    cr_mod_paths=("${module_repo_paths[@]}")
-    cr_test_chdir='os.chdir("app")'
 else
     fermut_root=app
     cov_args=(--cov="$REPO/app")
-    cr_cwd=$REPO/app
-    cr_mod_paths=("${modules[@]}")
-    cr_test_chdir=
 fi
 
 export PYTHONPATH="$REPO/app:$REPO"
@@ -550,12 +525,24 @@ export ALEXANDRIA_GPU_LOCK_HELD=0 CUDA_VISIBLE_DEVICES=-1 HIP_VISIBLE_DEVICES=-1
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
 
+# fermut gives each worker a private HOME and cache. Keep the same pinned
+# wheels and Vale binary as the baseline, or the Markdown tests silently skip.
+if [ "$run_fermut" = 1 ]; then
+    for rel in "${module_repo_paths[@]}"; do
+        if [ "$rel" = tools/vale/check.py ]; then
+            AA2_VALE_HOME=$(cd "$REPO" && "$TOOLS_PY" -c \
+                'from tools.vale.check import get_vale_home; print(get_vale_home().absolute())')
+            export AA2_VALE_HOME
+        fi
+    done
+fi
+
 test_files=()
 for t in "${test_modules[@]}"; do
     test_files+=("app/tests/${t#tests.}.py")
 done
 
-say "base $BASE_REF -> merge base $merge_base; $changed_lines changed lines in ${modules[*]}"
+say "base $BASE_REF -> merge base $merge_base; $changed_lines changed lines in ${module_repo_paths[*]}"
 say "scratch copy at $REPO (checkout is not modified)"
 start_all=$(date +%s)
 elapsed() { "$TOOLS_PY" -c "import sys; print(round(float(sys.argv[2]) - float(sys.argv[1]), 1))" "$1" "$(date +%s.%N)"; }
@@ -586,6 +573,7 @@ if [ "$run_fermut" = 1 ]; then
     t0=$(date +%s)
     fermut_rc=0
     run_group "$OUT/fermut.log" "$REPO" "$TOOLS_BIN/fermut" run "$fermut_root" \
+        "${fermut_excludes[@]}" \
         --tests app/tests --python "$TOOLS_PY" --runner pytest --no-schemata \
         --diff-only mutation-base --coverage "$REPO/.coverage" \
         --no-verify-baseline --baseline-secs "$pytest_secs" \
@@ -709,7 +697,7 @@ db.commit()
 PY
     say "Cosmic Ray: rerunning the $n first-pass kills ($recheck_scope) one at a time; baseline now ${cr_recheck_baseline}s, timeout ${cr_recheck_timeout}s"
     t1=$(date +%s)
-    run_group_capped "$left" "$OUT/cosmic_ray_recheck.log" "$cr_cwd" \
+    run_group_capped "$left" "$OUT/cosmic_ray_recheck.log" "$REPO" \
         "$TOOLS_BIN/cosmic-ray" exec "$OUT/cosmic-ray-recheck.toml" "$CRDB" || rc=$?
     cr_recheck_secs=$(( $(date +%s) - t1 ))
     if [ "$capped" = 1 ]; then
@@ -725,7 +713,9 @@ PY
 
 if [ "$run_cr" = 1 ]; then
     cr_timeout=$(cr_timeout_for "$unittest_secs")
-    mod_list=$(printf "'%s', " "${cr_mod_paths[@]}")
+    # cr-filter-git uses git diff --relative. Keep every session and worker
+    # at the repo root with the same paths as Git. Only unittest runs in app/.
+    mod_list=$(printf "'%s', " "${module_repo_paths[@]}")
     # The test command. Cosmic Ray keeps only stdout, so 2>&1 keeps the
     # failing test's name and error. Cosmic Ray starts each test in a new
     # session, outside the group the wrapper stops at the cap; the parent-death
@@ -741,7 +731,7 @@ except (AttributeError, OSError):
     pass
 if os.getppid() != int(sys.argv[1]):
     sys.exit(\"the Cosmic Ray process that started this test is gone\")
-${cr_test_chdir}
+os.chdir('app')
 os.execv(sys.argv[2], sys.argv[2:])
 " "$TEST_PY" "${test_modules[*]}"
     } > "$OUT/run_tests.sh"
@@ -792,9 +782,7 @@ PY
                 cp -p "$WORK/head/$rel" "$wdir/$rel"
             done
             mkdir -p "$wdir/tmp"
-            worker_cwd=$wdir/app
-            [ "$has_tools" = 1 ] && worker_cwd=$wdir
-            start_group "$OUT/cosmic_ray_worker$i.log" "$worker_cwd" \
+            start_group "$OUT/cosmic_ray_worker$i.log" "$wdir" \
                 env PYTHONPATH="$wdir/app:$wdir" TMPDIR="$wdir/tmp" "$TOOLS_PY" -c '
 import sys
 from aiohttp import web
@@ -856,10 +844,10 @@ worker-urls = [${worker_urls%, }]"
         distributor='name = "local"'
     fi
     write_cr_toml "$OUT/cosmic-ray.toml" "$cr_timeout" "$distributor"
-    if ! run_group "$OUT/cosmic_ray_init.log" "$cr_cwd" "$TOOLS_BIN/cosmic-ray" init "$OUT/cosmic-ray.toml" "$CRDB"; then
+    if ! run_group "$OUT/cosmic_ray_init.log" "$REPO" "$TOOLS_BIN/cosmic-ray" init "$OUT/cosmic-ray.toml" "$CRDB"; then
         tail -n 30 "$OUT/cosmic_ray_init.log" >&2
         cr_status="failed: cosmic-ray init; see cosmic_ray_init.log"
-    elif ! run_group "$OUT/cosmic_ray_filter.log" "$cr_cwd" "$TOOLS_BIN/cr-filter-git" --config "$OUT/cosmic-ray.toml" "$CRDB"; then
+    elif ! run_group "$OUT/cosmic_ray_filter.log" "$REPO" "$TOOLS_BIN/cr-filter-git" --config "$OUT/cosmic-ray.toml" "$CRDB"; then
         tail -n 30 "$OUT/cosmic_ray_filter.log" >&2
         cr_status="failed: cr-filter-git; see cosmic_ray_filter.log"
     else
@@ -881,7 +869,7 @@ PY
             say "WARNING: the estimate is over the cap; Cosmic Ray will stop at ${cr_cap}s with partial counts. Set AA2_MUTATION_CR_WORKERS on a many-core box, raise AA2_MUTATION_CR_MAX_SECS, or use AA2_MUTATION_TOOLS=fermut"
         fi
         exec_rc=0
-        run_group_capped "$cr_cap" "$OUT/cosmic_ray_exec.log" "$cr_cwd" \
+        run_group_capped "$cr_cap" "$OUT/cosmic_ray_exec.log" "$REPO" \
             "$TOOLS_BIN/cosmic-ray" exec "$OUT/cosmic-ray.toml" "$CRDB" || exec_rc=$?
         stop_workers
         if [ "$capped" = 1 ]; then
@@ -918,7 +906,7 @@ report_rc=0
     --tests "${test_modules[*]}" --fermut-version "$fermut_v" --cosmic-ray-version "$cr_v" \
     --times "unittest_baseline=${unittest_secs}s pytest_coverage_baseline=${pytest_secs}s fermut=${fermut_secs}s cosmic_ray=${cr_secs}s total=$(( $(date +%s) - start_all ))s cosmic_ray_timeout=${cr_timeout}s fermut_jobs=$jobs cosmic_ray_workers=$cr_workers cosmic_ray_estimate=${cr_estimate}s cosmic_ray_cap=${cr_cap}s cosmic_ray_recheck_scope=${recheck_scope:-n/a} cosmic_ray_kills_rechecked=$cr_rechecked cosmic_ray_recheck_baseline=${cr_recheck_baseline}s cosmic_ray_recheck_timeout=${cr_recheck_timeout}s cosmic_ray_recheck=${cr_recheck_secs}s" \
     --out "$OUT/report.txt" --json-out "$OUT/survivors.json" \
-    "${modules[@]}" || report_rc=$?
+    --repo-relative "${module_repo_paths[@]}" || report_rc=$?
 case "$report_rc" in
     0|3) ;;
     *) keep_evidence; fatal "report generation failed (exit $report_rc); logs kept in $report_dir" ;;
