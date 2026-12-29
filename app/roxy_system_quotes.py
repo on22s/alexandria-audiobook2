@@ -6,6 +6,8 @@ import unicodedata
 from lazy_regex import lazy_compile
 from recall_core import tokens
 from quotation_style import (
+    _CJK,
+    _MARKS,
     BookMarks,
     Doubt,
     get_book_style,
@@ -291,7 +293,9 @@ def get_book_marks(chunks, style, is_cut=False):
     return result
 
 
-_LOOSE_MARK = lazy_compile(r"(?!(?<=\w)['’]\w)[\"＂“”„‘’‚'«»‹›「」『』]")  # Any quotation mark but the apostrophe inside a word.
+# Any mark of a quotation style but the apostrophe inside a word. Chinese or Japanese text needs no space beside a mark.
+# The planned cuts depend on these marks, so another list can move the cuts of a saved book.
+_LOOSE_MARK = lazy_compile(rf"(?!(?<=\w)(?<!{_CJK.pattern})['’](?!{_CJK.pattern})\w)[{''.join(sorted(_MARKS))}]")
 
 
 class AdmittedSpeechStart(str):

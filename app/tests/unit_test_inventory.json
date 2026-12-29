@@ -317,8 +317,12 @@
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_a_later_reading_of_the_books_own_marks_does_not_move_its_cuts"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_a_mark_before_the_proposed_pieces_counts_across_an_unmarked_chunk"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_a_move_in_a_book_with_its_own_marks_leaves_room_for_the_ending"
+    , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_an_unmarked_paragraph_keeps_an_earlier_paired_quote_ending"
+    , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_another_target_size_does_not_keep_the_marks_of_the_last_one"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_context_plan_keeps_the_limit_and_replays_older_layouts"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_copy_style_proposals_keep_book_marks_past_the_first_chunk"
+    , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_loose_mark_covers_every_book_style_and_cjk_single_quotes"
+    , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_only_an_earlier_mark_in_the_same_paragraph_adds_an_ending_to_a_move"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_only_fresh_short_input_limited_plans_get_the_new_rank_marker"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_proposal_uses_the_runs_brackets_and_ending_with_the_fixed_reading"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_short_proposal_includes_the_ending_even_without_a_context_size"
@@ -20189,7 +20193,8 @@
     , "tests.test_property_4329_carried_straight_closer.CarriedStraightCloserProperties.test_punctuation_alone_cannot_turn_the_word_before_it_into_a_name"
   ]
   , "test_property_admitted_speech_cuts": [
-    "tests.test_property_admitted_speech_cuts.SpeechCutProperties.test_only_one_physical_line_carries_speech"
+    "tests.test_property_admitted_speech_cuts.SpeechCutProperties.test_a_move_and_the_cuts_do_not_depend_on_what_was_read_before"
+    , "tests.test_property_admitted_speech_cuts.SpeechCutProperties.test_only_one_physical_line_carries_speech"
     , "tests.test_property_admitted_speech_cuts.SpeechCutProperties.test_relocation_stops_exactly_at_the_full_request_limit"
   ]
   , "test_property_alignment_dos": [

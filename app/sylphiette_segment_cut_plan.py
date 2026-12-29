@@ -497,11 +497,12 @@ def _iter_with_endings(analyses, chunks, continues, previous="", is_marked=False
 
     This sizes a book with its own marks. The reader of those marks can change, and a saved book must keep its cuts, so
     this asks only for a mark earlier in the paragraph. `is_marked` says that the paragraph has one before the first chunk.
+    Without such a mark the chunk keeps its fixed reading, which can hold a speech from an earlier paragraph.
     """
     for analysis, chunk, is_inside in zip(analyses, chunks, continues, strict=True):
         is_marked = is_inside and is_marked
-        yield {**analysis, "previous_quote_tail": previous[-240:] if is_marked else "",
-               "unmarked_start": is_marked} if is_inside else analysis
+        yield ({**analysis, "previous_quote_tail": previous[-240:], "unmarked_start": True}
+               if is_marked else analysis)
         is_marked = is_marked or _LOOSE_MARK.search(chunk) is not None
         previous = chunk
 

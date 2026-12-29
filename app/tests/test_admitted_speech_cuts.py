@@ -13,7 +13,7 @@ import three_pass_generate as tp
 from generate_script import LLMGenParams, split_into_chunk_records
 from llm_request_budget import get_prompt_token_estimate
 from lmstudio_settings import TokenBudgetError
-from quotation_style import get_book_style
+from quotation_style import KNOWN_STYLES, STYLE_CLOSERS, get_book_style
 from three_pass_run_spec import canonical_spec
 
 SPEECH = "“" + "The morning light moved across the floor slowly. " * 25 + "Now wait.”"
@@ -299,6 +299,66 @@ class RelocationBudgetTests(unittest.TestCase):
                 with self.assertRaisesRegex(TokenBudgetError, "Pass-1"):
                     get_chunks(book, 470, replace(params, max_input_tokens=limit - 1, context_length=4096))
 
+    def test_only_an_earlier_mark_in_the_same_paragraph_adds_an_ending_to_a_move(self):
+        fall, clerks = "The paper fell. ", "The clerks set the papers aside. "
+        # Each piece fills a chunk. The last move is the only one that `limit` can stop.
+        plain = fall * 28 + "The door was locked. "
+        move = "We walked on. " + clerks * 13 + "Nora hurried past the Rev. Green. " + "go " * 130 + "home."
+        first = "We walked on. " + clerks * 13 + "Nora hurried past the Rev. Hale. " + "run " * 90 + "home."
+        params = replace(AUTO, segment_system_prompt="Segment the source.", segment_user_prompt_template="{chunk}")
+        for style in ("‘’", "””", "''", "»»", "‚‘", "›‹", "“”"):
+            opener, closer = style
+            intro = "\n\n".join(f"{opener}Short turn {n},{closer} said Alice." for n in range(6))
+            opening = opener + plain
+            closed = f"{opener}The paper fell.{closer} " + fall * 27 + "The door was shut. "
+            closing = f"The door was shut.{closer} " + fall * 28
+            is_own = style != "“”"
+            # The fixed reading pairs `»` with `«`, so in this style a turn leaves a speech open in all later chunks.
+            is_open = style == "»»"
+            for name, book, has_ending in (
+                    ("a mark in the second piece", [intro, plain + closed + move], is_own),
+                    ("a mark in the first and the third piece", [intro, closed + plain + closed + move], is_own),
+                    ("a closing mark only", [intro, opening.strip(), closing + move], is_own),
+                    ("no mark", [intro, plain + move], is_open),
+                    ("no mark in the first paragraph", [plain + move, intro], False),
+                    ("a mark before a move in an earlier paragraph", [intro, closed + first, plain + move], is_open)):
+                book = "\n\n".join(book)
+                original, moved = ([r["text"] for r in split_into_chunk_records(book, 470, relocate_source_cuts=relocate)]
+                                   for relocate in (False, True))
+                at, = (at for at, chunk in enumerate(moved) if chunk.startswith("Nora hurried past the Rev. Green."))
+                self.assertNotIn(moved[at], original)
+                sizes = []
+                for before, chunk in ((moved[at - 2], moved[at - 1]), (moved[at - 1], moved[at])):
+                    ending = {"previous_quote_tail": before[-240:] if has_ending else "", "unmarked_start": True}
+                    system, _ = tp.get_segment_request_prompts(params, chunk=chunk, quote_analysis=ending)
+                    sizes.append(get_prompt_token_estimate(
+                        [{"content": system}, {"content": tp.get_segment_user_prompt(chunk, ending)}]))
+                limit = max(sizes)
+                for bound, is_moved in ((limit, True), (limit - 1, False)):
+                    with self.subTest(style=style, case=name, bound=bound - limit):
+                        chunks = get_chunks(book, 470, replace(params, quotation_style=style if is_own else "",
+                                                               max_input_tokens=bound))
+                        self.assertEqual(is_moved, moved[at] in chunks)
+
+    def test_another_target_size_does_not_keep_the_marks_of_the_last_one(self):
+        fall, clerks = "The paper fell. ", "The clerks set the papers aside. "
+        intro = "\n\n".join(f"‘Short turn {n},’ said Alice." for n in range(6))
+        # 1,200 characters are too many for one request. At 600 the planner moves a cut behind the mark of the last
+        # paragraph. At 1,000 it moves one in the paragraph before, which has no mark.
+        plain = "We walked on. " + clerks * 29 + "Nora hurried past the Rev. Green. " + fall * 38
+        marked = ("‘" + fall * 35 + "The door was locked. It rained. He left. " + clerks * 17
+                  + "Nora hurried past the Rev. Green. " + fall * 5 + "We went home.’")
+        book = intro + "\n\n" + plain.strip() + "\n\n" + marked
+        moved = [r["text"] for r in split_into_chunk_records(book, 1000, relocate_source_cuts=True)]
+        self.assertEqual([172, 970, 641, 997, 293], list(map(len, moved)))
+        # The long prompt keeps the limit above the size of a Step 2 request. A wide window leaves no room for a rescue.
+        params = replace(AUTO, segment_system_prompt="Segment the source. " * 1000, segment_user_prompt_template="{chunk}",
+                         quotation_style="‘’", context_length=32768)
+        limit = max(get_prompt_sizes(moved, params, True)) + 12
+        records = tp.get_segment_chunk_records(book, 1200, replace(params, max_input_tokens=limit),
+                                               relocate_source_cuts=True, context_windows=[10000])
+        self.assertEqual(moved, [record["text"] for record in records])
+
     def test_copy_style_proposals_keep_book_marks_past_the_first_chunk(self):
         for style in ("‘’", "””", "''", "»»", "‚‘", "›‹"):
             opener, closer = style
@@ -339,3 +399,88 @@ class RelocationBudgetTests(unittest.TestCase):
                                     attribute_prompt_texts={"system": "Attribute.", "user": "{batch}", "example": ""},
                                 )
                                 tp.build_three_pass_request_preflight(book, settings, 0, 1, params=params)
+
+    def test_an_unmarked_paragraph_keeps_an_earlier_paired_quote_ending(self):
+        intro = "\n\n".join(f"‘Short turn {n},’ said Alice." for n in range(12))
+        open_dq = "“Listen to what the letter said before the rain fell."
+        left = "Keep walking. " + "The clerks set the papers aside. " * 10 + "Nora hurried past the Rev."
+        tail = "Green. " + "go " * 105 + "home."
+        book = intro + "\n\n" + open_dq + "\n\n" + left + " " + tail
+        base_params = replace(
+            AUTO, quotation_style="‘’",
+            segment_system_prompt="Segment the source. " * 25,
+            segment_user_prompt_template="{chunk}",
+            instruct_system_prompt="Instruct.",
+            instruct_user_prompt_template="{batch}",
+        )
+        moved = [r["text"] for r in split_into_chunk_records(book, len(left), relocate_source_cuts=True)]
+        moved_est = max(get_prompt_sizes(moved, base_params, True))
+        bound = moved_est - 1
+        for context in (None, 4096):
+            with self.subTest(case="continuation", context=context):
+                params = replace(base_params, max_input_tokens=bound, context_length=context)
+                chunks = get_chunks(book, len(left), params)
+                self.assertLessEqual(max(get_prompt_sizes(chunks, params, True)), bound)
+                settings = dict(
+                    chunk_size=len(left),
+                    segmentation="auto",
+                    max_tokens=4096,
+                    attribute_prompt_texts={"system": "Attribute.", "user": "{batch}", "example": ""},
+                )
+                tp.build_three_pass_request_preflight(book, settings, 0, 1, params=params)
+
+        long_open_dq = "“" + "The old letter ran on and on across the page without a closing mark. " * 6
+        left2 = "One sentence here. " * 22 + "Nora hurried past the Rev."
+        right2 = "Green. Short end."
+        book2 = intro + "\n\n" + long_open_dq + "\n\n" + left2 + " " + right2
+        moved2 = [r["text"] for r in split_into_chunk_records(book2, len(left2), relocate_source_cuts=True)]
+        bound2 = max(get_prompt_sizes(moved2, base_params, True)) - 1
+        for context in (None, 4096):
+            with self.subTest(case="paragraph_start", context=context):
+                params = replace(base_params, max_input_tokens=bound2, context_length=context)
+                chunks = get_chunks(book2, len(left2), params)
+                self.assertLessEqual(max(get_prompt_sizes(chunks, params, True)), bound2)
+
+        plain_chunks = ["Narration part one.", "Narration part two."]
+        raw = list(pq.iter_chunk_quote_analyses(plain_chunks, auto_quote_roles=True, earlier_reading=True))
+        wrapped = list(planner._iter_with_endings(raw, plain_chunks, [False, True]))
+        self.assertEqual(raw, wrapped)
+
+    def test_loose_mark_covers_every_book_style_and_cjk_single_quotes(self):
+        for opener, closers in STYLE_CLOSERS.items():
+            for closer in closers:
+                if opener + closer not in KNOWN_STYLES:
+                    self.assertIsNotNone(quotes._LOOSE_MARK.search(opener + "Hello"), opener + closer)
+        for sample in ("他说'你好'", "彼は’こんにちは’と言った"):
+            self.assertIsNotNone(quotes._LOOSE_MARK.search(sample), sample)
+        for word in ("don't", "Don’t", "l'homme", "o'clock"):
+            self.assertIsNone(quotes._LOOSE_MARK.search(f"Plain {word} narration."), word)
+        # A new mark can move the cuts of a saved book, so this list is written out.
+        marks = "\"＂″“”„‟'‘’‚«»‹›「」『』｢｣〝〞〟﹁﹂﹃﹄"
+        self.assertEqual(set(marks), set("".join(STYLE_CLOSERS) + "".join(STYLE_CLOSERS.values())))
+        for mark in marks:
+            self.assertIsNotNone(quotes._LOOSE_MARK.search(f"The door was shut.{mark} "), mark)
+        for sample in ("人々'你好", "Tom’说", "说’Tom"):  # A name in Latin letters beside a quotation.
+            self.assertIsNotNone(quotes._LOOSE_MARK.search(sample), sample)
+
+        base_params = replace(
+            AUTO,
+            segment_system_prompt="Segment the source. " * 25,
+            segment_user_prompt_template="{chunk}",
+            instruct_system_prompt="Instruct.",
+            instruct_user_prompt_template="{batch}",
+        )
+        for style in ("‟”", "｢｣", "〝〟", "﹁﹂", "﹃﹄", "″″"):
+            opener, closer = style
+            intro = "\n\n".join(f"{opener}Short turn {n},{closer} said Alice." for n in range(12))
+            left = f"{opener}Keep walking. " + "The clerks set the papers aside. " * 13 + "Nora hurried past the Rev."
+            tail = "Green. " + "go " * 130 + f"home.{closer}"
+            book = intro + "\n\n" + left + " " + tail
+            params = replace(base_params, quotation_style=style)
+            moved = [r["text"] for r in split_into_chunk_records(book, len(left), relocate_source_cuts=True)]
+            bound = max(get_prompt_sizes(moved, params, True)) - 1
+            for context in (None, 4096):
+                with self.subTest(style=style, context=context):
+                    tight = replace(params, max_input_tokens=bound, context_length=context)
+                    chunks = get_chunks(book, len(left), tight)
+                    self.assertLessEqual(max(get_prompt_sizes(chunks, tight, True)), bound)
