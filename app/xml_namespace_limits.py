@@ -16,13 +16,6 @@ MAX_DISTINCT_EXPANDED_CHARS = 4 * 1024**2
 MAX_NAME_CHARS = 64 * 1024**2
 
 _SCAN_CHUNK_BYTES = 65_536
-_ASCII_COMPAT_ENCODINGS = frozenset({
-    'utf-8', 'utf8', 'ascii', 'us-ascii',
-    'iso-8859-1', 'iso8859-1', 'latin-1', 'latin1',
-})
-_XML_DECL_ENC_RE = re.compile(
-    rb'^<\?xml[ \t\r\n]+[^?]*?encoding[ \t\r\n]*=[ \t\r\n]*(?:"([^"]+)"|\'([^\']+)\')'
-)
 _XML_WS_RE = re.compile(r'[ \t\r\n]+')
 _TAG_NAME_END_RE = re.compile(r'[ \t\r\n/><]')
 _ATTR_NAME_END_RE = re.compile(r'[ \t\r\n=/><"\']')
@@ -52,7 +45,7 @@ def _make_parse_error(exc: expat.ExpatError) -> ET.ParseError:
     return error
 
 
-def _iter_xml_chunks(data: str | bytes):
+def _iter_xml_chunks(data: str | bytes, *, errors: str):
     if isinstance(data, str):
         yield data, True
         return
@@ -76,19 +69,11 @@ def _iter_xml_chunks(data: str | bytes):
         encoding = 'utf-16-be'
     elif len(data) >= 2 and data[1] == 0 and data[0] in b'<\t\n\r ':
         encoding = 'utf-16-le'
-    else:
-        if data.startswith(b'\xef\xbb\xbf'):
-            offset = 3
-        match = _XML_DECL_ENC_RE.match(data[offset:offset + 256])
-        if match:
-            raw_enc = match.group(1) or match.group(2)
-            try:
-                declared = raw_enc.decode('ascii').strip().lower().replace('_', '-')
-            except UnicodeDecodeError:
-                return
-            if declared not in _ASCII_COMPAT_ENCODINGS:
-                encoding = declared
+    elif data.startswith(b'\xef\xbb\xbf'):
+        offset = 3
 
+    # Expat takes another declared encoding only if its markup bytes are ASCII,
+    # so Latin-1 finds the same tags. Never run a codec that the document names.
     length = len(data)
     if encoding == 'latin-1':
         for pos in range(offset, length, _SCAN_CHUNK_BYTES):
@@ -96,17 +81,11 @@ def _iter_xml_chunks(data: str | bytes):
             yield data[pos:end].decode('latin-1'), end == length
         return
 
-    try:
-        decoder = codecs.getincrementaldecoder(encoding)('strict')
-    except LookupError:
-        return
+    decoder = codecs.getincrementaldecoder(encoding)(errors=errors)
     for pos in range(offset, length, _SCAN_CHUNK_BYTES):
         end = min(pos + _SCAN_CHUNK_BYTES, length)
         final = end == length
-        try:
-            text = decoder.decode(data[pos:end], final=final)
-        except UnicodeError:
-            return
+        text = decoder.decode(data[pos:end], final=final)
         if text or final:
             yield text, final
 
@@ -117,6 +96,34 @@ def _check_plain_attrs_before_expat(
     max_total: int | None,
 ) -> None:
     """Reject oversized plain-attribute tags before Expat allocates tag tables."""
+    # Each attribute needs an '=' even in UTF-16 and UTF-32. Other occurrences
+    # can only overestimate the count, so skip the scanner when both caps hold.
+    limits = [cap for cap in (max_per_tag, max_total) if cap is not None]
+    if not limits:
+        return
+    equals = data.count('=') if isinstance(data, str) else data.count(b'=')
+    if equals <= min(limits):
+        return
+
+    # Keep scanning after a lone surrogate or a malformed final byte. Older
+    # Expat can consume a delimiter after a lone surrogate, so check the
+    # original bytes before handing them off. A literal U+FFFD is valid.
+    saw_replacement = False
+
+    def iter_pieces():
+        nonlocal saw_replacement
+        for text, final in _iter_xml_chunks(data, errors='replace'):
+            if '\ufffd' in text:
+                saw_replacement = True
+            yield text, final
+
+    _scan_plain_attrs(iter_pieces(), max_per_tag, max_total)
+    if saw_replacement:
+        for _ in _iter_xml_chunks(data, errors='strict'):
+            pass
+
+
+def _scan_plain_attrs(chunks, max_per_tag: int | None, max_total: int | None) -> None:
     # States: 0=TEXT, 1=TAG_START, 2=COMMENT, 3=CDATA, 4=PI, 5=END_TAG,
     # 6=TAG_NAME, 7=SELF_CLOSE, 8=ATTR_WS, 9=ATTR_NAME, 10=BEFORE_EQ,
     # 11=AFTER_EQ, 12=ATTR_VAL, 13=ATTR_AFTER_VAL
@@ -128,7 +135,7 @@ def _check_plain_attrs_before_expat(
     tag_plain = 0
     total_plain = 0
 
-    for piece, final in _iter_xml_chunks(data):
+    for piece, final in chunks:
         chunk = carry + piece if carry else piece
         carry = ''
         i = 0

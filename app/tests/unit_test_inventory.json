@@ -17607,6 +17607,17 @@
     , "tests.test_one_serving_harness.OneServingHarnessTest.test_prompt_variants_import_resolves_in_this_tree"
     , "tests.test_one_serving_harness.OneServingHarnessTest.test_the_670_guards_survived_the_merge"
   ]
+  , "test_opds_attribute_scan": [
+    "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_declared_codec_cannot_hide_a_wide_tag"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_delimiters_split_at_64_kib"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_equals_count_skips_only_feeds_within_both_limits"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_invalid_bytes_do_not_discard_a_wide_tag"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_plain_attribute_limit_matches_elementtree"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_property_uses_shared_profile"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_scan_never_runs_a_codec_named_by_the_feed"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_utf16_comment_terminator_after_a_lone_surrogate"
+    , "tests.test_opds_attribute_scan.OpdsAttributeScanTests.test_whitespace_around_equals"
+  ]
   , "test_open_quote_recovery": [
     "tests.test_open_quote_recovery.OpenQuoteTests.test_adaptive_split_keeps_the_parent_and_cut_in_doubt"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_bare_names_and_japanese_second_opener_keep_their_roles"
