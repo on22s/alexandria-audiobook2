@@ -371,7 +371,7 @@ def _is_shared_short_name(alias, ours, listed, labels, text):
 
 
 def _get_repeated_alias_leads(rows, prior, text, contested, retry_disputes):
-    """Map a description's key to the established alias that leads both rows (#4364).
+    """Map a description's key to the established name or alias that leads both rows (#4364, #4467).
 
     For MABEL [CLARA HART], the attested rows CLARA HART [THE GUARD] and THE GUARD [CLARA HART]
     give the guard one owner. Counting the second row as a rival claim would reject the whole reply.
@@ -397,7 +397,7 @@ def _get_repeated_alias_leads(rows, prior, text, contested, retry_disputes):
         if alias not in prior or not row["aliases"] or len(mentions[alias]) != 2:
             continue
         owner, aliases, spellings = prior[alias]
-        if alias == owner or _get_label_kind(row["name"], text) != "name":
+        if _get_label_kind(row["name"], text) != "name":
             continue
         other, = mentions[alias] - {number}
         description = rows[other]["name"]
@@ -412,14 +412,21 @@ def _get_repeated_alias_leads(rows, prior, text, contested, retry_disputes):
         if any(_is_closed_cast_label(label) or is_group_mention(label)
                for label in ([spellings] if isinstance(spellings, str) else spellings)):
             continue
-        if any(k in contested or k in retry_disputes or mentions[k] - {number, other} for k in pair):
+        # A canonical name may be a former alias that now stands alone. Its old
+        # dispute doesn't invalidate a direct, reciprocal claim on a new description.
+        if alias == owner and key not in map(get_speaker_identity_key, row["aliases"]):
             continue
-        if any(get_speaker_identity_key(label) not in ours or _get_label_kind(label, text) != "name"
-               for label in rows[other]["aliases"]):
+        if any(k in retry_disputes or k in contested and not k == alias == owner or mentions[k] - {number, other} for k in pair):
             continue
-        if any(get_speaker_identity_key(label) not in pair for label in row["aliases"]):
+        # Fresh descriptions can accompany either side of the pair. A new
+        # name, another claimant or a group still needs the ordinary checks.
+        extra = {get_speaker_identity_key(label) for item in (row, rows[other]) for label in item["aliases"]} - pair
+        if any(k in prior or k in contested or k in retry_disputes or mentions[k] - {number, other}
+               or _get_label_kind(labels[k], text) != "words" or is_group_mention(labels[k]) for k in extra):
             continue
-        if _is_shared_short_name(alias, ours, map(get_speaker_identity_key, rows[other]["aliases"]), labels, text):
+        if any(_get_label_kind(label, text) != "name" for label in rows[other]["aliases"] if get_speaker_identity_key(label) not in extra):
+            continue
+        if alias != owner and _is_shared_short_name(alias, ours, map(get_speaker_identity_key, rows[other]["aliases"]), labels, text):
             continue
         result[key] = row["name"]
     return result
@@ -436,23 +443,37 @@ def _get_restated_labels(rows, prior, text, contested, retry_disputes):
     keys = [[*dict.fromkeys(map(get_speaker_identity_key, (row["name"], *row["aliases"])))] for row in rows]
     labels = {get_speaker_identity_key(label): label for row in rows for label in (row["name"], *row["aliases"])}
     kind = {key: "closed" if is_group_mention(label) else _get_label_kind(label, text) for key, label in labels.items()}
+    # A claim on another canonical name is dropped by the merge. It cannot
+    # transfer either person's descriptions or invalidate their other links.
+    canonical = {key for key in labels if key in prior and prior[key][0] == key and kind[key] == "name"}
+    claims = [[own[0], *(key for key in own[1:] if key not in canonical)] if own[0] in canonical else own for own in keys]
     heads = {own[0]: None for own in keys}
     result, tied = {}, {}
     for key in heads:
         owner, aliases, spellings = prior.get(key, (None, (), ()))
         if not aliases or kind[key] == "name":
             continue
-        if any(_is_closed_cast_label(label) or is_group_mention(label) for label in ([spellings] if isinstance(spellings, str) else spellings)):
+        spellings = [spellings] if isinstance(spellings, str) else spellings
+        if any(_is_closed_cast_label(label) or is_group_mention(label) for label in spellings):
             continue
         ours, mine = aliases | {owner}, [own for own in keys if own[0] == key]
         said = set().union(*mine)
-        # THE GUARD [HART, THE COOK] can add a description that nobody has, but THE GUARD [THE COOK] can be a second guard.
+        # One established description can introduce fresh descriptions. Another
+        # row for any of these labels could instead be about a second guard.
+        if (kind[key] == "words" and len(mine) == 1 and len(said) > 1 and (said - {key}).isdisjoint(prior)
+                and all(kind[other] == "words" for other in said) and (ours | said).isdisjoint({*contested, *retry_disputes})
+                and all(own is mine[0] or (ours | said).isdisjoint(own) for own in keys)):
+            name = next((label for label in spellings if get_speaker_identity_key(label) == owner), None)
+            if name and _get_label_kind(name, text) == "name":
+                result[key], tied[key] = (name, ours), said
+                continue
+        # THE GUARD [HART, THE COOK] can add a description that nobody has.
         # A new name is for _get_reply_rows to judge.
         if any(ours.isdisjoint(own[1:]) for own in mine) or any(kind[other] != "words" for other in said - ours):
             continue
         # TOBY [THE GUARD] and HART [TOBY] are claims of their own, and HART can be in dispute.
         ties = said | {own[0] for own in keys if key in own}
-        if any(not ties.isdisjoint(own) and (own[0] not in ours or not prior.keys().isdisjoint({*own} - ours)) for own in keys):
+        if any(not ties.isdisjoint(own) and (own[0] not in ours or not prior.keys().isdisjoint({*own} - ours)) for own in claims):
             continue
         leads = [own[0] for own in keys if len(own) > 1 and own[0] in ties - {key}]
         if leads and (ties - {key}).isdisjoint({*contested, *retry_disputes}):
@@ -475,13 +496,39 @@ def _get_reply_rows(reply, cast, people, near_names, text, restated=()):
     people whom each description can be about, from _get_people. ``restated`` has the descriptions from _get_restated_labels.
     """
     named, described, dropped = [], [], []
-    names = {get_speaker_identity_key(item["name"]) for item in cast}
+    names = {get_speaker_identity_key(item["name"]): item["name"] for item in cast}
     known = {get_speaker_identity_key(label): item for item in people for label in (item["name"], *item["aliases"])}
     row_keys = [[*map(get_speaker_identity_key, (row["name"], *row["aliases"]))] for row in reply]
+    mentions = collections.Counter(key for keys in row_keys for key in keys)
 
     def get_cast_name(person):
         """The key of the person's name in ``cast``. The first label in ``people`` can be a description."""
         return next((key for key in map(get_speaker_identity_key, (person["name"], *person["aliases"])) if key in names), None)
+
+    def get_full_name(short, own):
+        """HART [CLARA HART] points to a known full name. Two bare rows need the earlier link too."""
+        if short in names or mentions[short] != 1:
+            return None
+        if short in known and len(own) == 1:
+            full = get_cast_name(known[short])
+            if [full] not in row_keys:
+                return None
+        elif short not in known and len(own) == 2:
+            _, full = own
+        else:
+            return None
+        if full not in names or mentions[full] != 1 or not _is_full_name(names[full]) or not _is_part_of(own[short], names[full]):
+            return None
+        person = known[full]
+        if any(_is_closed_cast_label(label) or is_group_mention(label) for label in (person["name"], *person["aliases"])):
+            return None
+        # Promoting a new lead to a known name would also settle a dispute
+        # over a shared description in this reply.
+        if any(full in near_names.get(key, ()) and any(known.get(other) is not person for other in near_names[key])
+               for keys in row_keys for key in keys):
+            return None
+        labels = {get_speaker_identity_key(label): label for item in (*people, *reply) for label in (item["name"], *item["aliases"])}
+        return None if _is_shared_short_name(short, {full, short}, (), labels, text) else names[full]
 
     from three_pass_generate import is_cast_alias_allowed
     for row_number, row in enumerate(reply):
@@ -503,6 +550,9 @@ def _get_reply_rows(reply, cast, people, near_names, text, restated=()):
             continue
         if kind[first] in ("name", "closed"):
             its = [key for key in own if kind[key] in ("name", "closed", "held")]
+            if kind[first] == "name" and (full := get_full_name(first, own)):
+                named.append({**row, "name": full, "aliases": [own[first]]})
+                continue
             # ORTEGA [PABLO ORTEGA] after or next to ORTEGA [LUCÍA ORTEGA]: the family name leads the row, but Pablo is not Lucía.
             same = [known.get(first), *(other for number, other in enumerate(reply) if number != row_number and row_keys[number][0] == first)]
             here = [own[key] for key in leads if key != first]
@@ -519,6 +569,12 @@ def _get_reply_rows(reply, cast, people, near_names, text, restated=()):
         near = near_names.get(first, set())
         # A person with another row in this reply is not the guard: MABEL [] or THE PORTER [MABEL]. The merge sees two claims then.
         others = row_keys[:row_number] + row_keys[row_number + 1:]
+        # HART [THE GUARD] next to THE GUARD [HART, MILES] gives Miles
+        # a claim on the guard, not on Clara's established name HART.
+        if first in known and len(leads) > 1:
+            separate = [key for key in leads if known.get(key) is not known[first]]
+            if separate:
+                leads = [key for key in leads if key in separate or not any(keys[0] == key and first in keys for keys in others)]
         apart = [known[key] for keys in others for key in keys if key in known and (key == keys[0] or key in names)
                  and (get_cast_name(known[key]) not in own or get_cast_name(known[key]) in keys)]
         # A name says more than the part that a family can share: LUCÍA ORTEGA, not ORTEGA. The same for a name in two rows.
@@ -643,7 +699,8 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, resta
             elif not said and any((reply, key) in heads for key in hers):
                 nameless.add((reply, row[0]))
         elif alias in home:
-            is_shared = _is_shared_short_name(alias, people[home[alias]], row[1:], labels, text)
+            is_shared = alias != get_speaker_identity_key(cast[home[alias]]["name"]) and _is_shared_short_name(
+                alias, people[home[alias]], row[1:], labels, text)
             (unclear if is_shared else agreed)[reply, row[0]] = alias
         elif alias:
             unclear[reply, row[0]] = alias
@@ -691,10 +748,18 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, resta
     named = list(about)
     others = {key: set() for key in owners}         # the people whom a row can be about too, if that is not clear
     independent = {key: set() for _, key in repeated_leads}
+    # A split makes the old joint row ambiguous. If a later reply gives one
+    # name and its description a row each, judge that pair on its own. Even
+    # disagreeing rows (HART [THE GUARD], THE GUARD []) don't prove by
+    # elimination that the guard belongs to the other Hart.
+    paired = {(key, home[row[0]]): reply for reply, row in rows if row[0] in home
+              for key in row[1:] if (reply, key) in heads and (reply, key) not in restated}
     for number, ((reply, row), found) in enumerate(zip(rows, about, strict=True)):
+        candidates = {home[other] for other in row if other in home}
         for key in owners.keys() & {*row}:
-            others[key] |= {home[other] for other in row if other in home and fits(key, home[other])
-                            and number >= strangers.get((key, home[other]), 0)} - found
+            if row[0] in home and len(candidates) > 1 and any(paired.get((key, person), reply) > reply for person in candidates):
+                continue
+            others[key] |= {person for person in candidates if fits(key, person) and number >= strangers.get((key, person), 0)} - found
             matches = {number for number in found if fits(key, number)}
             owners[key] |= matches
             if key in independent and (reply, key) not in repeated_leads:

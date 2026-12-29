@@ -3820,6 +3820,19 @@
     "tests.test_cascade_input_identity.CascadeInputIdentityTests.test_expensive_phase_refuses_changed_inputs_before_inference_or_publication"
     , "tests.test_cascade_input_identity.CascadeInputIdentityTests.test_matching_width_and_batch_phases_publish_the_bound_gold_rows"
   ]
+  , "test_cast_alias_pairs": [
+    "tests.test_cast_alias_pairs.AliasPairTests.test_a_lone_description_can_add_another_description"
+    , "tests.test_cast_alias_pairs.AliasPairTests.test_a_new_short_name_can_point_back_to_the_full_name"
+    , "tests.test_cast_alias_pairs.AliasPairTests.test_a_rival_claim_on_a_canonical_name_cannot_break_the_pair"
+    , "tests.test_cast_alias_pairs.AliasPairTests.test_a_separate_row_cannot_assign_the_guard_by_elimination"
+    , "tests.test_cast_alias_pairs.AliasPairTests.test_after_a_split_only_the_named_hart_can_get_the_guard"
+    , "tests.test_cast_alias_pairs.AliasPairTests.test_an_extra_name_cannot_take_the_established_alias"
+    , "tests.test_cast_alias_pairs.AliasPairTests.test_an_independent_claim_still_counts_after_the_pair"
+    , "tests.test_cast_alias_pairs.AliasPairTests.test_bare_forms_of_one_established_name_keep_the_descriptions"
+    , "tests.test_cast_alias_pairs.AliasPairTests.test_distinct_names_and_relatives_stay_apart"
+    , "tests.test_cast_alias_pairs.AliasPairTests.test_the_full_name_can_lead_the_pair"
+    , "tests.test_cast_alias_pairs.AliasPairTests.test_two_harts_and_a_new_description"
+  ]
   , "test_cast_apply_context_js": [
     "tests.test_cast_apply_context_js.CastApplyContextJsTests.test_both_dialogs_say_that_saved_voices_stay"
     , "tests.test_cast_apply_context_js.CastApplyContextJsTests.test_stale_matches_and_old_panel_submission_are_refused"
