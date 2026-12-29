@@ -394,6 +394,33 @@ class ChapterLimitTests(unittest.TestCase):
                     HTMLParser, 'goahead', autospec=True, side_effect=HTMLParser.goahead) as goahead:
                 html_flow._parse_html_soup(f'<p>{unit * 500}</p><p>Two.</p>')
                 self.assertLessEqual(goahead.call_count, 3)
+        # The tokenizer also reads each character a bounded number of times when
+        # <textarea>, a literal '<' or a quoted end tag holds the references.
+        for before, unit, after in (
+            ('<textarea>', 'word &#1a; ', '</textarea>'),
+            ('<p>', '<&#1a;', '</p>'),
+            ('<script></script x="', '</script >&#1a;', '"></script>'),
+        ):
+            sample = f'{before}{unit * 500}{after}<p>Two.</p>'
+            scanned = []
+
+            def goahead(parser, end, _scanned=scanned, _goahead=HTMLParser.goahead):
+                _scanned.append(len(parser.rawdata))
+                _goahead(parser, end)
+
+            with self.subTest(unit=unit), patch.object(HTMLParser, 'goahead', goahead):
+                self.assertIn('Two.', html_flow._parse_html_soup(sample).get_text())
+                self.assertLess(sum(scanned), 8 * len(sample))
+        # Text stays in order, and a comment without its end stays silent.
+        for sample, expected in (
+            ('<textarea>Seen &# one &#1a; two.</textarea><p>Two.</p>', 'Seen &# one \x01a; two.Two.'),
+            ('<textarea>One.</textarea title="&#1a; >"><p>Two &#1a;.</p>', 'One.Two \x01a;.'),
+            ('<p>One.</p><!-- secret &#1a; note <p>Two.</p>', 'One.'),
+            ('<p>One.</p><!-- secret &# note <p>Two.</p>', 'One.'),
+            ('<xmp>&amp&#x;</xmp><p>Two.</p>', '&amp&#x;Two.'),
+        ):
+            with self.subTest(sample=sample):
+                self.assertEqual(expected, html_flow._parse_html_soup(sample).get_text())
         # Comments, attributes, and raw-text elements (<xmp>, <script>) must
         # keep literal text untouched, while preceding and chunk-split
         # references still decode normally.

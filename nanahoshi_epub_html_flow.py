@@ -445,17 +445,19 @@ class Html5CommentMixin:
         self.rawdata = ''
         cursor = 0
         n = len(pending)
-        in_open_tag = False
+        unfinished_at = -1
+        # Only the last call below reads the end of the chapter. Until then a
+        # comment without its end is unfinished, not complete.
+        at_end, self._html5_at_end = self._html5_at_end, False
         while match is not None:
             start = match.start()
-            if self.cdata_elem is not None and not getattr(self, '_escapable', False):
+            is_raw_text = self.cdata_elem is not None and not getattr(self, '_escapable', False)
+            if is_raw_text and not (self.rawdata and self.interesting.match(self.rawdata)):
                 end_match = self.interesting.search(pending, cursor)
                 if end_match is None or end_match.start() == n:
-                    self.rawdata += pending[cursor:]
-                    cursor = n
                     break
-                gt = pending.find('>', end_match.end())
-                next_pos = gt + 1 if gt >= 0 else n
+                # HTMLParser wants the character after the name, but not a '&'.
+                next_pos = end_match.end() + (pending[end_match.end() - 1] != '>')
                 self.rawdata += pending[cursor:next_pos]
                 cursor = next_pos
                 super().goahead(0)
@@ -464,65 +466,65 @@ class Html5CommentMixin:
 
             if start > cursor:
                 gap = pending[cursor:start]
+                cursor = start
                 if not self.rawdata and '<' not in gap and '&' not in gap:
                     self.handle_data(gap)
                     self._advance_pos(gap)
                 else:
                     self.rawdata += gap
                     super().goahead(0)
-                cursor = start
+                    if self.cdata_elem is not None and not getattr(self, '_escapable', False):
+                        continue
 
-            if self.rawdata:
-                if self.rawdata.startswith('<'):
-                    buf_start = cursor - len(self.rawdata)
-                    if self.rawdata.startswith('<!--'):
-                        close_m = _HTML5_COMMENT_END_RE.search(pending, cursor)
-                        if close_m is None:
-                            self.rawdata += pending[cursor:]
-                            cursor = n
-                            break
-                        next_pos = close_m.end()
+            if self.rawdata.startswith('&'):
+                ch = _HTML_CHARREF_BEFORE_AMP_RE.match(self.rawdata)
+                if ch is not None:
+                    digits = ch.group(1)
+                    if len(digits.lstrip('xX')) >= 640:
+                        self.handle_data(self.rawdata)
                     else:
-                        gt = pending.find('>', cursor)
-                        if gt < 0:
-                            self.rawdata += pending[cursor:]
-                            cursor = n
-                            break
-                        next_pos = (
-                            max(gt + 1, min(n, cursor + len(self.rawdata)))
-                            if in_open_tag else gt + 1
-                        )
-                    self.rawdata += pending[cursor:next_pos]
-                    cursor = next_pos
-                    super().goahead(0)
-                    new_start = cursor - len(self.rawdata)
-                    if new_start == buf_start:
-                        in_open_tag = True
+                        self.handle_charref(digits)
+                else:
+                    ent = _HTML_ENTITYREF_BEFORE_AMP_RE.match(self.rawdata)
+                    if ent is not None:
+                        self.handle_entityref(ent.group(1))
                     else:
-                        in_open_tag = False
-                        if self.rawdata:
-                            cursor = new_start
-                            self.rawdata = ''
-                    match = _STALLING_HTML_REFERENCE_RE.search(pending, cursor)
-                    continue
-                if self.rawdata.startswith('&'):
-                    ch = _HTML_CHARREF_BEFORE_AMP_RE.match(self.rawdata)
-                    if ch is not None:
-                        digits = ch.group(1)
-                        if len(digits.lstrip('xX')) >= 640:
-                            self.handle_data(self.rawdata)
-                        else:
-                            self.handle_charref(digits)
-                    else:
-                        ent = _HTML_ENTITYREF_BEFORE_AMP_RE.match(self.rawdata)
-                        if ent is not None:
-                            self.handle_entityref(ent.group(1))
-                        else:
-                            self.handle_data(self.rawdata)
-                    self._advance_pos(self.rawdata)
+                        self.handle_data(self.rawdata)
+                self._advance_pos(self.rawdata)
+                self.rawdata = ''
+            elif self.rawdata and (self.rawdata == '<' or self.cdata_elem is not None
+                                   and not self.interesting.match(self.rawdata)):
+                # '&' follows. So '<' starts no tag, and in <textarea> or
+                # <title> the text that HTMLParser holds back is complete.
+                self.handle_data(self.rawdata)
+                self._advance_pos(self.rawdata)
+                self.rawdata = ''
+            elif self.rawdata:
+                # An unfinished tag or comment holds the reference. Read on to
+                # a '>', twice as far each time, and go back to where it ends.
+                buf_start = cursor - len(self.rawdata)
+                if self.rawdata.startswith('<!--'):
+                    close_m = _HTML5_COMMENT_END_RE.search(pending, cursor)
+                    if close_m is None:
+                        break
+                    next_pos = close_m.end()
+                else:
+                    gt = pending.find('>', cursor)
+                    if gt < 0:
+                        break
+                    if unfinished_at == buf_start:
+                        gt = pending.find('>', min(n, cursor + len(self.rawdata)))
+                    next_pos = gt + 1 if gt >= 0 else n
+                self.rawdata += pending[cursor:next_pos]
+                cursor = next_pos
+                super().goahead(0)
+                new_start = cursor - len(self.rawdata)
+                if new_start == buf_start:
+                    unfinished_at = buf_start
+                else:
+                    cursor = new_start
                     self.rawdata = ''
-
-            if self.cdata_elem is not None and not getattr(self, '_escapable', False):
+                match = _STALLING_HTML_REFERENCE_RE.search(pending, cursor)
                 continue
 
             digits = match.group(1)
@@ -536,16 +538,14 @@ class Html5CommentMixin:
             else:
                 rem = n - start
                 if not end and (rem == 2 or (rem == 3 and pending[start + 2] in 'xX')):
-                    self.rawdata += pending[start:]
-                    cursor = n
                     break
                 self.handle_data('&#')
                 self._advance_pos('&#')
                 cursor = start + 2
             match = _STALLING_HTML_REFERENCE_RE.search(pending, cursor)
 
-        if cursor < n:
-            self.rawdata += pending[cursor:]
+        self._html5_at_end = at_end
+        self.rawdata += pending[cursor:]
         if self.rawdata or end:
             super().goahead(end)
 
