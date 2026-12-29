@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from utils import atomic_json_write
@@ -9,6 +10,9 @@ from utils import atomic_json_write
 from tests.test_inventory import (EXCLUDED_TEST_MODULES, INVENTORY_PATH,
                             InventoryUnavailable, _tracked_test_modules,
                             get_test_directory, get_unit_test_inventory)
+
+# Opt out of ONNX Runtime default telemetry before discovery imports modules (#4573).
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
 
 CANNOT_VERIFY = 2
 
@@ -93,6 +97,7 @@ def find_untracked_test_modules(test_directory=None):
 
 
 def main(argv=None):
+    os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true",
                         help="report drift without modifying the inventory")

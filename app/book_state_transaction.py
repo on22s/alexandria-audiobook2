@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from editor_poll_snapshot import get_snapshot_digest
 from pathlib import Path
-from utils import file_lock
+from utils import file_lock, secure_filename
 from adapter_publication import save_adapter_publication_bytes, sync_adapter_directory
 from file_access import FileAliasError, get_file_refusal
 from export_file_io import EXPORT_RETIREMENT_DIRECTORY, PUBLICATION_JOURNAL, PUBLICATION_SET_JOURNAL
@@ -1985,15 +1985,19 @@ def get_book_snapshot(data_dir, allow_missing_script=False, include_voices=True,
         raise ValueError("Book state and voices must be objects")
     _active_book_id, _ = _validate_book_identity_fields(state)
     identity = {key:state.get(key) for key in ("active_book_id", "input_file_path", "book_generation")}
-    # Narrow consumed-path validation only: the Path fallback below
-    # consumes input_file_path solely when no active_book_id is present.
-    # A malformed (non-string) spelling there is corrupt state data
-    # (clear ValueError), never an unmapped TypeError; str/None/missing
-    # fallbacks and all other state metadata are preserved untouched.
+    # Normalize active_book_id with the same secure_filename policy used by
+    # core.get_active_book_id and collection_overview.py (#4561). When no
+    # usable active_book_id is present, validate and normalize the
+    # input_file_path stem before falling back to "active_book".
+    _normalized_active_id = secure_filename(_active_book_id or "")
     _input_file_path = state.get("input_file_path")
-    if not _active_book_id and _input_file_path is not None and not isinstance(_input_file_path, str):
+    if not _normalized_active_id and _input_file_path is not None and not isinstance(_input_file_path, str):
         raise ValueError("Book state input_file_path must be a string")
-    book_id = _active_book_id or Path(_input_file_path or "").stem or "active_book"
+    _fallback_stem = (
+        os.path.splitext(os.path.basename(_input_file_path or ""))[0]
+        if not _normalized_active_id else ""
+    )
+    book_id = _normalized_active_id or secure_filename(_fallback_stem) or "active_book"
     return {"identity":identity, "book_id":book_id, "script_bytes":script_bytes,
             "script_sha256":hashlib.sha256(script_bytes).hexdigest() if script_bytes is not None else None, "voices":voices}
 

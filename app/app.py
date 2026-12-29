@@ -61,6 +61,9 @@ from task_ownership import ensure_startup_recovery
 from export_staging import reclaim_export_staging
 from voice_storage import raise_book_fault
 
+# Opt out of ONNX Runtime default telemetry before routers or workers import onnxruntime (#4573).
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
+
 # A journal that the next change of the active book cannot finish or undo.
 BOOK_JOURNAL_FAULTS = (BookTransactionError, BookJournalMigrationRequired,
                        BookJournalPublicationUncertain, BookExchangeDiverged)
@@ -702,6 +705,7 @@ app.openapi = _openapi_with_binary_upload_format
 
 
 if __name__ == "__main__":
+    os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
     import uvicorn
     host = os.environ.get("ALEXANDRIA_HOST", "127.0.0.1")
     port = int(os.environ.get("ALEXANDRIA_PORT", "4200"))

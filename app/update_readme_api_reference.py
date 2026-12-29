@@ -10,8 +10,12 @@ and a router with routes but no table is a drift the unit tests report.
 import argparse
 import ast
 import json
+import os
 from pathlib import Path
 import sys
+
+# Opt out of ONNX Runtime default telemetry in release-gate scripts (#4573).
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
 
 APP_DIR = Path(__file__).resolve().parent
 ROOT_DIR = APP_DIR.parent
@@ -144,6 +148,7 @@ def replace_reference(text, reference):
 
 
 def main(argv=None):
+    os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--check", action="store_true",
                         help="report drift without writing, as the unit tests do")

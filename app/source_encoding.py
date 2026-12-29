@@ -1,5 +1,6 @@
 """One source decoding policy for single-pass and three-pass generation."""
 import codecs
+from collections import Counter
 from pathlib import Path
 import re
 import unicodedata
@@ -116,6 +117,66 @@ def get_legacy_source_text(raw: bytes) -> tuple[str, str]:
     return raw.decode("utf-8", errors="replace"), "utf-8/replace"
 
 
+def _is_common_western_or_symbol(ch: str) -> bool:
+    codepoint = ord(ch)
+    return (
+        0x00A0 <= codepoint <= 0x017F
+        or 0x2000 <= codepoint <= 0x206F
+        or 0x20A0 <= codepoint <= 0x218F
+        or codepoint >= 0x1F000
+    )
+
+
+def _is_standard_nonlatin_prose(ch: str) -> bool:
+    codepoint = ord(ch)
+    return (
+        0x0370 <= codepoint <= 0x03CF
+        or 0x0400 <= codepoint <= 0x045F
+        or 0x05D0 <= codepoint <= 0x05EA
+        or 0x0621 <= codepoint <= 0x064A
+        or 0x3000 <= codepoint <= 0x30FF
+        or 0x4E00 <= codepoint <= 0x9FFF
+        or 0xAC00 <= codepoint <= 0xD7AF
+        or 0xFF01 <= codepoint <= 0xFF60
+    )
+
+
+def _is_plausible_mojibake_repair(text: str, fixed: str, explanation) -> bool:
+    """Reject speculative ftfy re-encodings that turn clean UTF-8 into stray scripts (#4535)."""
+    if fixed == text or fixed.count("\ufffd") != text.count("\ufffd"):
+        return False
+    nfc = unicodedata.normalize("NFC", text)
+    if fixed == nfc:
+        return False
+    before_counts = Counter(ch for ch in nfc if ord(ch) >= 0x80)
+    after_counts = Counter(ch for ch in fixed if ord(ch) >= 0x80)
+    added = after_counts - before_counts
+    if not added:
+        return True
+    for ch in added:
+        if unicodedata.category(ch) in ("Cn", "Co", "Cs", "Cc", "Cf"):
+            return False
+
+    common_total = sum(count for ch, count in added.items() if _is_common_western_or_symbol(ch))
+    prose_distinct = sum(1 for ch in added if _is_standard_nonlatin_prose(ch))
+    prose_total = sum(count for ch, count in added.items() if _is_standard_nonlatin_prose(ch))
+    obscure_total = sum(
+        count for ch, count in added.items()
+        if not _is_common_western_or_symbol(ch) and not _is_standard_nonlatin_prose(ch)
+    )
+    if common_total == 0 and prose_distinct < 3:
+        return False
+    if obscure_total:
+        steps = explanation if isinstance(explanation, (list, tuple)) else ()
+        uses_inconsistent = any(
+            isinstance(step, (list, tuple)) and len(step) >= 2 and step[1] == "decode_inconsistent_utf8"
+            for step in steps
+        )
+        if uses_inconsistent or obscure_total * 2 >= common_total + prose_total:
+            return False
+    return True
+
+
 def get_decoded_source_text(raw: bytes) -> tuple[str, str]:
     """Decode one complete document and repair mojibake before any text cuts."""
     text, encoding = _decode_source_bytes(raw)
@@ -135,16 +196,16 @@ def get_decoded_source_text(raw: bytes) -> tuple[str, str]:
 
     # fix_text splits at line breaks inside ftfy. A single segment lets
     # short headings and isolated symbols share the document's evidence.
-    fixed = fix_and_explain(
+    explained = fix_and_explain(
         text, uncurl_quotes=False, unescape_html=False, fix_character_width=False,
         fix_latin_ligatures=False, normalization="NFC", fix_line_breaks=False,
         remove_control_chars=False, remove_terminal_escapes=False,
-        explain=False,
-    ).text
+        explain=True,
+    )
+    fixed = explained.text
     # Preserve clean source offsets, including decomposed accents in DOCX.
     # Leave guesses about lost bytes to the existing source damage checks.
-    if (fixed == text or fixed == unicodedata.normalize("NFC", text)
-            or fixed.count("\ufffd") != text.count("\ufffd")):
+    if not _is_plausible_mojibake_repair(text, fixed, getattr(explained, "explanation", None)):
         return text, encoding
     return fixed, encoding
 

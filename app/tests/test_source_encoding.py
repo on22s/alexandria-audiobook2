@@ -5,6 +5,7 @@ import importlib.util
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -161,9 +162,91 @@ class SourceEncodingTests(unittest.TestCase):
         # The existing quote repair knows this spelling. ftfy can turn it into U+FFFD.
         self.assertEqual(("It is here.â€?", "utf-8"), get_decoded_source_text("It is here.â€?".encode()))
 
+    def test_implausible_mojibake_rewrites_leave_clean_utf8_unchanged(self):
+        # Issue #4535: ftfy 6.3.1 proposes macroman -> utf-8 for "\u201d\u00df" -> "ӧ"
+        # and similar punctuation + European-letter pairs. Verify both real ftfy (when
+        # installed) and a deterministic fake ftfy so minimal environments exercise the gate.
+        clean_samples = (
+            "\u201d\u00df",
+            "We saw \u201d\u00df in the note.",
+            "\u201d\u00e9\u201d\u00fc",
+            "\u00bb\u00fc",
+            "\u00df\u201dbX",
+            "\u201cCaf\u00e9\u201d\u201c",
+        )
+        for sample in clean_samples:
+            with self.subTest(live=sample):
+                self.assertEqual((sample, "utf-8"), get_decoded_source_text(sample.encode("utf-8")))
+                self.assertEqual(
+                    (sample, "utf-8-sig"),
+                    get_decoded_source_text(codecs.BOM_UTF8 + sample.encode("utf-8")),
+                )
+
+        spurious_proposals = (
+            ("\u201d\u00df", "\u04e7", [("encode", "macroman"), ("decode", "utf-8")]),
+            (
+                "We saw \u201d\u00df in the note.",
+                "We saw \u04e7 in the note.",
+                [("encode", "macroman"), ("decode", "utf-8")],
+            ),
+            ("\u201d\u00e9\u201d\u00fc", "\u04ce\u04df", [("encode", "macroman"), ("decode", "utf-8")]),
+            ("\u201d\u00df \u201d\u00e9 \u201d\u00fc", "\u04e7 \u04ce \u04df", [("encode", "macroman"), ("decode", "utf-8")]),
+            ("\u00bb\u00fc", "\u021f", [("encode", "macroman"), ("decode", "utf-8")]),
+            ("\u00df\u201dbX", "\u07d4bX", [("encode", "sloppy-windows-1252"), ("decode", "utf-8")]),
+            ("\u201cCaf\u00e9\u201d\u201c", "\u201cCaf\u9513", [("apply", "decode_inconsistent_utf8")]),
+            ("\u00ef\u201d\u00a9", "\uf529", [("encode", "sloppy-windows-1252"), ("decode", "utf-8")]),
+            (
+                "caf\u00c3\u00a9 caf\u00c3\u00a9 caf\u00c3\u00a9 \u00ef\u201d\u00a9",
+                "caf\u00e9 caf\u00e9 caf\u00e9 \uf529",
+                [("encode", "sloppy-windows-1252"), ("decode", "utf-8")],
+            ),
+            ("\u00f7\u00ea", "\u0590", [("encode", "macroman"), ("decode", "utf-8")]),
+            ("e\u0301 e\u0301 e\u0301 \u201d\u00df", "\u00e9 \u00e9 \u00e9 \u04e7", [("encode", "macroman"), ("decode", "utf-8")]),
+            ("\u00df\u201d\u00c5\u00ab", "\u07d4\u016b", [("encode", "sloppy-windows-1252"), ("decode", "utf-8")]),
+            (
+                "caf\u00c3\u00a9 caf\u00c3\u00a9 caf\u00c3\u00a9 \u00df\u201d",
+                "caf\u00e9 caf\u00e9 caf\u00e9 \u07d4",
+                [("apply", "decode_inconsistent_utf8")],
+            ),
+        )
+        for sample, mangled, explanation in spurious_proposals:
+            fake = SimpleNamespace(
+                fix_and_explain=Mock(return_value=SimpleNamespace(text=mangled, explanation=explanation))
+            )
+            with self.subTest(spurious=sample), patch.dict(sys.modules, ftfy=fake):
+                self.assertEqual((sample, "utf-8"), get_decoded_source_text(sample.encode("utf-8")))
+                self.assertEqual(
+                    (sample, "utf-8-sig"),
+                    get_decoded_source_text(codecs.BOM_UTF8 + sample.encode("utf-8")),
+                )
+
+        # Positive controls: genuine macroman, latin-1, cp1252, and multi-char non-Latin
+        # repairs still pass through the acceptance check.
+        genuine_proposals = (
+            ("caf\u221a\u00a9", "caf\u00e9", [("encode", "macroman"), ("decode", "utf-8")]),
+            ("\u201a\u00c4\u00faHello\u201a\u00c4\u00f9", "\u201cHello\u201d", [("encode", "macroman"), ("decode", "utf-8")]),
+            ("caf\u00c3\u00a9", "caf\u00e9", [("encode", "latin-1"), ("decode", "utf-8")]),
+            ("\u00d0\u0178\u00d1\u20ac\u00d0\u00b8\u00d0\u00b2\u00d0\u00b5\u00d1\u201a", "\u041f\u0440\u0438\u0432\u0435\u0442",
+             [("encode", "sloppy-windows-1252"), ("decode", "utf-8")]),
+            ("\u00e6\u2014\u00a5\u00e6\u0153\u00ac\u00e8\u00aa\u017e", "\u65e5\u672c\u8a9e",
+             [("encode", "sloppy-windows-1252"), ("decode", "utf-8")]),
+            ("\u00ac\u00a8", "\u00ac", [("encode", "macroman"), ("decode", "utf-8")]),
+        )
+        for damaged, repaired, explanation in genuine_proposals:
+            fake = SimpleNamespace(
+                fix_and_explain=Mock(return_value=SimpleNamespace(text=repaired, explanation=explanation))
+            )
+            with self.subTest(genuine=damaged), patch.dict(sys.modules, ftfy=fake):
+                self.assertEqual((repaired, "utf-8"), get_decoded_source_text(damaged.encode("utf-8")))
+
     @given(st.text(alphabet=" abcXYZéüß水💡\r\n\t“”’Ａ？ﬁﬂ&;", max_size=100))
     @example(_CLEAN)
     @example("Synthetic “book” with a café and a decomposed e\u0301.")
+    @example("\u201d\u00df")
+    @example("We saw \u201d\u00df in the note.")
+    @example("\u201d\u00e9\u201d\u00fc")
+    @example("\u00df\u201dbX")
+    @example("\u201cCaf\u00e9\u201d\u201c")
     def test_clean_unicode_prose_survives_every_signed_encoding(self, text):
         for bom, codec, label in _SIGNED:
             self.assertEqual((text, label), get_decoded_source_text(bom + text.encode(codec)))

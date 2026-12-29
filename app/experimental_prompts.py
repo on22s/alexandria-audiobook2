@@ -363,34 +363,6 @@ def validate_user_prompt_templates(prompts, *, prompt_presets=None, saved_config
         validate_prompt_template_evidence(check)
 
 
-def is_active_step1_format_error(config, exc) -> bool:
-    """True when exc matches what str.format() raises on the active saved Step 1 prompt."""
-    if not isinstance(exc, (KeyError, IndexError, ValueError)):
-        return False
-    for check in get_prompt_templates_to_check(config, mode="start", step1_uses_model=True):
-        if check.step != "Step 1":
-            continue
-        try:
-            parsed = list(Formatter().parse(check.text))
-        except ValueError as probe_error:
-            if isinstance(exc, ValueError) and str(probe_error) == str(exc):
-                return True
-            continue
-        if any(
-            spec and any(int(match.group(0)) > _MAX_FORMAT_WIDTH for match in _SPEC_NUMBER.finditer(spec))
-            for _, name, spec, _ in parsed if name is not None
-        ):
-            continue
-        try:
-            check.text.format(**{field: "SAMPLE" for field in check.allowed_fields})
-        except (KeyError, IndexError, ValueError, AttributeError, TypeError) as probe_error:
-            if isinstance(probe_error, type(exc)) and (
-                isinstance(exc, (KeyError, IndexError)) or str(probe_error) == str(exc)
-            ):
-                return True
-    return False
-
-
 def validate_active_saved_script_prompts(config, *, step1_uses_model: bool | None = None):
     """Validate the active saved custom script prompts before starting a run (#3925)."""
     for check in get_prompt_templates_to_check(
