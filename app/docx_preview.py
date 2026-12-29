@@ -7,6 +7,7 @@ import stat
 import struct
 import zipfile
 import zlib
+from collections import deque
 import xml.etree.ElementTree as ET
 
 import xml_namespace_limits
@@ -209,27 +210,24 @@ def _check_tag_width(value):
     # has enough '=' signs and a markup span wide enough to hold them.
     if value.count('=') <= MAX_TAG_ATTRIBUTES:
         return
-    min_width = 4 * MAX_TAG_ATTRIBUTES
-    if not re.search(r'<[^<]{%d}' % min_width, value):
+    wide_span = r'<[^<]{%d}' % (4 * MAX_TAG_ATTRIBUTES)
+    if not re.search(wide_span, value):
         return
-    # Only visit section openers and potential wide tags. Skip a whole
-    # section at once so embedded '<' characters cannot start a false tag.
-    markup = re.compile(r'<!\[CDATA\[|<!--|<\?|<(?=[^<]{%d})' % min_width)
-    closers = {'<![CDATA[': ']]>', '<!--': '-->', '<?': '?>'}
+    spans = re.compile(wide_span)
     tag_tokens = re.compile(r'''>|'[^'<]*'|"[^"<]*"''')
-    pos = 0
-    while match := markup.search(value, pos):
-        closer = closers.get(match.group())
-        if closer:
-            end = value.find(closer, match.end())
-            if end == -1:
-                return
-            pos = end + len(closer)
-            continue
+    # Match a whole section, or the rest of the text when it never closes.
+    # The greedy start of each branch only saves time on long sections.
+    sections = re.compile(r'(?s)<(?:!\[CDATA\[[^\]]*(?:.*?\]\]>|.*)|'
+                          r'!--[^-]*(?:.*?-->|.*)|\?[^?]*(?:.*?\?>|.*))')
+    # A span with this many values may be literal text inside a section. Check
+    # that only then, because millions of sections can come before the span.
+    suspicious = 1 + MAX_TAG_ATTRIBUTES // 64
+    pos = outside = 0
+    while match := spans.search(value, pos):
         # A start tag cannot contain a literal '<'. Search disjoint spans
         # in place and stop at the first unquoted '>', before element text.
-        start = match.end()
-        pos = value.find('<', start)
+        start = match.start()
+        pos = value.find('<', match.end())
         if pos == -1:
             pos = len(value)
         if value.count('=', start, pos) <= MAX_TAG_ATTRIBUTES:
@@ -237,6 +235,13 @@ def _check_tag_width(value):
         for count, token in enumerate(tag_tokens.finditer(value, start, pos), 1):
             if value[token.start()] == '>':
                 break
+            if count == suspicious:
+                # deque keeps the last section without a Python step for each.
+                last = deque(sections.finditer(value, outside, pos), maxlen=1)
+                if last and last[0].end() > start:
+                    pos = outside = sections.match(value, last[0].start()).end()
+                    break
+                outside = start
             if count > MAX_TAG_ATTRIBUTES:
                 raise ValueError('Too many attributes on one DOCX XML tag')
 

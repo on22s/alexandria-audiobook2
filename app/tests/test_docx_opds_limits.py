@@ -2,8 +2,9 @@
 from io import BytesIO
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
+from xml.parsers import expat
 from zipfile import ZipFile
 
 from hypothesis import example, given, strategies as st
@@ -12,6 +13,126 @@ import calibre_opds as opds
 import docx_preview as docx
 from tests import hypothesis_profile
 from tests.test_docx_preview import archive
+
+
+WIDE_TAG = '<x a="" b="" c="" d=""/>'
+TEXTS = ('', 'word\n', "'", '=' * 14, '>=' * 14, '""=' * 6)
+LITERALS = (*TEXTS, WIDE_TAG, '<', ']', ']]>', '-->', '?>', '<![CDATA[', '<!--', '<?')
+
+
+def build_section(opening, closing, forbidden):
+    literals = st.sampled_from([text for text in LITERALS if forbidden not in text])
+    return st.lists(literals, max_size=3).map(lambda items: opening + ' '.join(items) + closing)
+
+
+def build_tag(values, text):
+    attributes = ''.join(map(' {}={}'.format, ('xmlns', 'a', 'b', 'c', 'd', 'e'), values))
+    return f'<x{attributes}>{text}</x>'
+
+
+VALUES = st.sampled_from(('""', "''", '"="', "'>'", '"]]>"', "'-->'", '"?>"', "' a=\"\"'", '" \' \'>"'))
+XML_PIECES = st.lists(st.one_of(
+    st.builds(build_tag, st.lists(VALUES, max_size=6), st.sampled_from(TEXTS)),
+    st.sampled_from(TEXTS),
+    build_section('<![CDATA[', ']]>', ']]>'),
+    build_section('<!--', '-->', '--'),
+    build_section('<?p ', '?>', '?>'),
+), max_size=6)
+
+
+def get_widest_tag(value):
+    """Return the most attributes and declarations Expat delivers for one tag."""
+    widths = []
+    parser = expat.ParserCreate()
+    parser.StartElementHandler = lambda _name, attrs: widths.append(len(attrs))
+    parser.Parse(value, True)
+    return max(widths)
+
+
+class DocxTagWidthTests(unittest.TestCase):
+    @given(pieces=XML_PIECES)
+    @example(pieces=['<y>' + '=' * 14 + '</y>', WIDE_TAG])
+    @example(pieces=['<![CDATA[]]>', WIDE_TAG])
+    @example(pieces=[f'<![CDATA[{WIDE_TAG}]]>', WIDE_TAG])
+    @example(pieces=[f'<![CDATA[]\n{WIDE_TAG}{WIDE_TAG}]]>'])
+    @example(pieces=[f'<!--{WIDE_TAG}-->'])
+    @example(pieces=[f'<?p {WIDE_TAG}?>'])
+    @example(pieces=[f'<!--<![CDATA[-->{WIDE_TAG}<![CDATA[]]>'])
+    @example(pieces=['<x a=""/><?p?>'])
+    def test_refuses_exactly_the_tags_that_expat_delivers_too_wide(self, pieces):
+        value = f'<r>{"".join(pieces)}</r>'
+        widest = get_widest_tag(value)
+        for limit in range(8):
+            with self.subTest(limit=limit), patch.object(docx, 'MAX_TAG_ATTRIBUTES', limit):
+                if widest <= limit:
+                    docx._check_tag_width(value)
+                    continue
+                with self.assertRaisesRegex(ValueError, '^Too many attributes on one DOCX XML tag$'):
+                    docx._check_tag_width(value)
+
+    def test_shortest_attributes_reach_the_exact_limit(self):
+        # One-character names make the narrowest tag that can hold this many.
+        attributes = [f' {chr(0x4E00 + index)}=""' for index in range(docx.MAX_TAG_ATTRIBUTES + 1)]
+        widest_allowed = f'<x{"".join(attributes[:-1])}/>'
+        too_wide = f'<x{"".join(attributes)}/>'
+        self.assertEqual([16_384, 16_385], [get_widest_tag(widest_allowed), get_widest_tag(too_wide)])
+        docx._check_tag_width(widest_allowed)
+        with self.assertRaisesRegex(ValueError, '^Too many attributes on one DOCX XML tag$'):
+            docx._check_tag_width(too_wide)
+
+    def test_unclosed_section_ends_the_scan(self):
+        for opening in ('<![CDATA[', '<!--', '<?p '):
+            value = f'<r>{opening}{WIDE_TAG}'
+            with self.subTest(opening=opening), patch.object(docx, 'MAX_TAG_ATTRIBUTES', 3):
+                docx._check_tag_width(value)
+                with self.assertRaises(ET.ParseError):
+                    docx.parse_xml(value.encode())
+
+    def test_section_count_does_not_add_python_steps(self):
+        # Count calls, not time, so a slow machine cannot change the result.
+        def count_calls(value):
+            calls = []
+
+            def record(frame, event, _arg):
+                if event == 'c_call' and frame.f_code is docx._check_tag_width.__code__:
+                    calls.append(event)
+
+            previous = sys.getprofile()
+            sys.setprofile(record)
+            try:
+                docx._check_tag_width(value)
+            finally:
+                sys.setprofile(previous)
+            return len(calls)
+
+        for section in ('<![CDATA[]]>', '<![CDATA[<?]]>', '<!---->', '<?p?>'):
+            for tail in ('<x>' + '=' * 14 + '</x>', f'<![CDATA[{WIDE_TAG}]]>'):
+                with self.subTest(section=section, tail=tail), patch.object(docx, 'MAX_TAG_ATTRIBUTES', 3):
+                    few, many = (count_calls(f'<r>{section * count}{tail}</r>') for count in (2, 500))
+                    self.assertGreater(few, 0)
+                    self.assertEqual(few, many)
+
+    def test_later_candidates_do_not_read_earlier_sections_again(self):
+        matched = []
+        compile_pattern = docx.re.compile
+
+        def compile_recorded(pattern):
+            compiled = compile_pattern(pattern)
+
+            def finditer(*args):
+                for match in compiled.finditer(*args):
+                    matched.append(match.group())
+                    yield match
+
+            return Mock(wraps=compiled, finditer=finditer)
+
+        section, tag = '<![CDATA[]]>', '<x a="">======</x>'
+        value = f'<r>{section * 5}{tag * 4}</r>'
+        with patch.object(docx, 'MAX_TAG_ATTRIBUTES', 3), patch.object(docx, 're', wraps=docx.re) as regex:
+            regex.compile.side_effect = compile_recorded
+            docx._check_tag_width(value)
+        self.assertEqual(5, matched.count(section))
+        self.assertEqual(['""', '>'] * 4, [item for item in matched if item != section])
 
 
 class DocxBudgetTests(unittest.TestCase):
@@ -138,7 +259,7 @@ class DocxBudgetTests(unittest.TestCase):
         self.assertEqual(400_000, docx.MAX_ATTRIBUTES)
         self.assertEqual(16_384, docx.MAX_TAG_ATTRIBUTES)
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual([hypothesis_profile.ACTIVE_SETTINGS], list(configured.values()))
+        self.assertEqual([hypothesis_profile.ACTIVE_SETTINGS] * 2, list(configured.values()))
 
 
 class OpdsBudgetTests(unittest.TestCase):
