@@ -127,10 +127,13 @@ def _call_with_deadline(call, label, timeout=5.0):
             try:
                 return call()
             finally:
+                # Stop the timer while DeadlineExpired is still caught below. An
+                # alarm in the outer finally would escape as a raw interrupt and
+                # skip the restore of the caller's handler (#4556).
+                signal.setitimer(signal.ITIMER_REAL, 0)
                 # A fast return (or exception) can beat the retry. Deliver
                 # the pending alarm here before restoring the caller's timer.
                 if deferrals:
-                    signal.setitimer(signal.ITIMER_REAL, 0)
                     expire(signal.SIGALRM, sys._getframe())
         except DeadlineExpired:
             raise AssertionError(f"{label} did not return within {timeout:g}s") from None
@@ -393,6 +396,44 @@ class ScannerDeadlineTests(unittest.TestCase):
             except KeyboardInterrupt as error:  # the raw deadline is an interrupt, not an Exception
                 outcome = type(error).__name__
         self.assertEqual("scan did not return within 1s", outcome)
+
+    def test_an_alarm_between_a_return_and_the_disarm_is_still_a_timeout(self):
+        # #4556: the scan is done, but its alarm lands as the timer is next touched.
+        def restore(signum, frame):
+            self.fail("the enclosing alarm was not due")
+
+        def check(scan):
+            clock = SimpleNamespace(handler=restore, remaining=0, returned=False)
+
+            def set_timer(_, seconds, interval=0):
+                pending, clock.remaining = clock.remaining, seconds
+                if pending and clock.returned:
+                    clock.returned = False
+                    clock.handler(1, sys._getframe())
+                return pending, 0
+
+            def call():
+                clock.returned = True
+                return scan()
+
+            timer = SimpleNamespace(SIGALRM=1, ITIMER_REAL=0, setitimer=set_timer, getsignal=lambda _: restore,
+                                    signal=lambda _, handler: setattr(clock, "handler", handler))
+            with patch(__name__ + ".signal", timer), \
+                    patch(__name__ + ".time", SimpleNamespace(monotonic=lambda: 0)):
+                try:
+                    outcome = _call_with_deadline(call, "scan", 1)
+                except (AssertionError, ValueError, KeyboardInterrupt) as error:  # the raw deadline is an interrupt
+                    outcome = f"{type(error).__name__}: {error}"
+            self.assertEqual("AssertionError: scan did not return within 1s", outcome)
+            self.assertIs(restore, clock.handler)
+            self.assertEqual(0, clock.remaining)
+
+        def fail():
+            raise ValueError("ordinary")
+
+        for name, scan in (("value", lambda: "value"), ("error", fail)):
+            with self.subTest(scan=name):
+                check(scan)
 
     def test_stalled_scan_fails_and_restores_the_enclosing_deadline(self):
         release = threading.Event()

@@ -21,6 +21,7 @@ import audio_mastering as mastering
 import export_quality as quality
 import m4b_cover
 import m4b_encode
+from tests.descriptor_counts import get_descriptor_counts
 from tests.test_support import create_test_symlink_or_skip
 from tts import ExportCancelled
 
@@ -74,6 +75,25 @@ def _default_settings(fmt='wav', bitrate='192k'):
         'format': fmt,
         'options': options,
     }
+
+
+def _export_once(root):
+    root = Path(root)
+    mastering.export_mastered_pcm(root / 'in.pcm', root / 'counted_ok.wav', _default_settings('wav'),
+                                  {'loudness': -18, 'true_peak': -2})
+
+
+def _refuse_one_export(root):
+    root = Path(root)
+    with patch.object(mastering, 'get_mastering_report', side_effect=ValueError('boom')):
+        try:
+            mastering.export_mastered_pcm(root / 'in.pcm', root / 'counted_fail.wav', _default_settings('wav'),
+                                          {'loudness': -18, 'true_peak': -2})
+        except ValueError as error:
+            if str(error) == 'boom':
+                return
+            raise
+    raise AssertionError('the damaged export was not refused')
 
 
 def _stat_copy(info, **overrides):
@@ -971,14 +991,11 @@ class AtomicMasteringWriteTests(unittest.TestCase):
                     return real_close(fd)
 
                 out_ok = root / 'fd_ok.wav'
-                fd_count_before = len(os.listdir('/proc/self/fd')) if sys.platform == 'linux' else None
                 with patch.object(mastering, '_open_pinned_parent_dir', side_effect=spy_pin), \
                         patch.object(mastering.os, 'close', side_effect=spy_close_parent):
                     mastering.export_mastered_pcm(raw, out_ok, settings, options)
                 self.assertEqual(1, len(pinned_fds))
                 self.assertEqual(pinned_fds, closed_parent_fds)
-                if fd_count_before is not None:
-                    self.assertEqual(fd_count_before, len(os.listdir('/proc/self/fd')))
 
                 pinned_fds.clear()
                 closed_parent_fds.clear()
@@ -992,8 +1009,10 @@ class AtomicMasteringWriteTests(unittest.TestCase):
                 self.assertEqual(1, len(pinned_fds))
                 self.assertEqual(pinned_fds, closed_parent_fds)
                 self.assertEqual(b'prior_fd_fail', out_fail.read_bytes())
-                if fd_count_before is not None:
-                    self.assertEqual(fd_count_before, len(os.listdir('/proc/self/fd')))
+
+                if sys.platform == 'linux':
+                    before, exported, refused = get_descriptor_counts([_export_once, _refuse_one_export], root)
+                    self.assertEqual((before, before), (exported, refused))
 
     def test_guards_late_plain_path_parent_fd_and_staged_stat_mutations(self):
         with tempfile.TemporaryDirectory() as tmp:

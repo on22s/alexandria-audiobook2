@@ -91,12 +91,10 @@ class _JSONStream:
             return value
 
 
-def iter_json_array_items(text: str | TextIO, key: str):
-    """Stream a top-level array, checking its separators and the rest of the document."""
-    reader = _JSONStream(io.StringIO(text) if isinstance(text, str) else text)
+def _iter_members(reader: _JSONStream):
+    """Yield each property name of the next object. The caller reads the value before the next name."""
     reader.expect("{")
     first = True
-    found = False
     while reader.peek() != "}":
         if not first:
             reader.expect(",")
@@ -105,6 +103,20 @@ def iter_json_array_items(text: str | TextIO, key: str):
             raise json.JSONDecodeError("Expected a property name", reader.text, reader.pos)
         name = reader.read_value()
         reader.expect(":")
+        yield name
+    reader.expect("}")
+
+
+def _expect_end(reader: _JSONStream) -> None:
+    if reader.peek():
+        raise json.JSONDecodeError("Extra data", reader.text, reader.pos)
+
+
+def iter_json_array_items(text: str | TextIO, key: str):
+    """Stream a top-level array, checking its separators and the rest of the document."""
+    reader = _JSONStream(io.StringIO(text) if isinstance(text, str) else text)
+    found = False
+    for name in _iter_members(reader):
         if name != key:
             reader.read_value()
             continue
@@ -118,9 +130,7 @@ def iter_json_array_items(text: str | TextIO, key: str):
                 reader.expect(",")
                 yield reader.read_value()
         reader.expect("]")
-    reader.expect("}")
-    if reader.peek():
-        raise json.JSONDecodeError("Extra data", reader.text, reader.pos)
+    _expect_end(reader)
 
 
 def _repo_rel(module: str, repo_relative: bool = False) -> str:
@@ -241,23 +251,27 @@ def first_failure(output: str) -> str:
     return f"no unittest failure in the output; last line: {tail[-1][:200]}" if tail else "no output"
 
 
-def read_cosmic_ray(path: Path, first_kills: Path | None = None, *, repo_relative: bool = False) -> dict:
+def _iter_cosmic_ray_rows(path: Path):
+    """Yield one mutant at a time. A session keeps the full test output of every kill (#4557)."""
     # Not read-only: a run stopped at the cap can leave a hot journal, which
     # only a writable connection rolls back ("attempt to write a readonly
     # database" otherwise). The session is the wrapper's own copy.
     db = sqlite3.connect(path)
     try:
-        rows = db.execute(
+        yield from db.execute(
             "select m.module_path, m.operator_name, m.occurrence, m.start_pos_row, "
             "r.worker_outcome, r.test_outcome, r.output, r.diff, m.job_id "
             "from mutation_specs m left join work_results r using(job_id)"
-        ).fetchall()
+        )
     finally:
         db.close()
+
+
+def read_cosmic_ray(path: Path, first_kills: Path | None = None, *, repo_relative: bool = False) -> dict:
     counts: dict[str, int] = defaultdict(int)
     survivors = []
     final: dict[str, tuple[str, int, str, str | None]] = {}
-    for module_path, op, occ, line, worker, test, output, diff, job in rows:
+    for module_path, op, occ, line, worker, test, output, diff, job in _iter_cosmic_ray_rows(path):
         # The session stores the enum NAMES (NORMAL, SKIPPED, KILLED, ...).
         worker = worker.lower() if worker else None
         test = test.lower() if test else None
@@ -301,17 +315,28 @@ def read_cosmic_ray(path: Path, first_kills: Path | None = None, *, repo_relativ
 
 def _read_recheck(path: Path, final: dict) -> dict:
     """Compare the first-pass kills the wrapper saved with their recheck results."""
-    saved = json.loads(path.read_text(encoding="utf-8"))
+    scope, rechecked = "?", 0
     flipped, other = [], defaultdict(int)
-    for job, output in sorted(saved.get("kills", {}).items()):
-        file, line, operator, outcome = final.get(job, ("?", 0, "?", "missing"))
-        if outcome == "survived":
-            flipped.append({"file": file, "line": line, "operator": operator, "job": job,
-                            "first_run": first_failure(output)})
-        else:
-            other[outcome] += 1
-    flipped.sort(key=lambda s: (s["file"], s["line"], s["operator"]))
-    return {"scope": saved.get("scope", "?"), "rechecked": len(saved.get("kills", {})),
+    with path.open(encoding="utf-8") as stream:
+        reader = _JSONStream(stream)
+        for name in _iter_members(reader):
+            if name != "kills":
+                value = reader.read_value()
+                scope = value if name == "scope" else scope
+                continue
+            # One saved output at a time: together they can be as large as the session.
+            for job in _iter_members(reader):
+                output = reader.read_value()
+                rechecked += 1
+                file, line, operator, outcome = final.get(job, ("?", 0, "?", "missing"))
+                if outcome == "survived":
+                    flipped.append({"file": file, "line": line, "operator": operator, "job": job,
+                                    "first_run": first_failure(output)})
+                else:
+                    other[outcome] += 1
+        _expect_end(reader)
+    flipped.sort(key=lambda s: (s["file"], s["line"], s["operator"], s["job"]))
+    return {"scope": scope, "rechecked": rechecked,
             "confirmed": other.pop("killed", 0), "not_rerun": other.pop("pending", 0),
             "other": dict(other), "flipped": flipped}
 
@@ -483,14 +508,21 @@ def main(argv=None) -> int:
                    help="resolve module arguments and Cosmic Ray paths from the repo root, including bare .py files")
     p.add_argument("modules", nargs="+", help="module paths under app/ or tools/ (bare paths are relative to app/)")
     args = p.parse_args(argv)
-    fermut = cr = None
+    fermut = cr = fermut_error = None
     if _counted(args.fermut_status) and args.fermut_json.is_file():
-        fermut = read_fermut(args.fermut_json, args.repo, args.modules, repo_relative=args.repo_relative)
+        try:
+            fermut = read_fermut(args.fermut_json, args.repo, args.modules, repo_relative=args.repo_relative)
+        except (OSError, ValueError) as exc:  # a final write cut short, or damaged bytes
+            fermut_error = exc
     if _counted(args.cosmic_ray_status) and args.cosmic_ray_db.is_file():
         try:
             cr = read_cosmic_ray(args.cosmic_ray_db, args.cosmic_ray_first_kills, repo_relative=args.repo_relative)
         except sqlite3.Error as exc:  # a session cut short before init finished
             args.warn.append(f"Cosmic Ray session unreadable ({exc})")
+    if fermut_error is not None:
+        if cr is None:  # neither tool left results, so there is no partial report to keep
+            raise fermut_error
+        args.warn.append(f"fermut report unreadable ({fermut_error})")
     statuses = {"fermut": args.fermut_status, "Cosmic Ray": args.cosmic_ray_status}
     found = warnings(fermut, cr, statuses, args.warn)
     args.out.write_text(build_report(args, fermut, cr, found), encoding="utf-8")
