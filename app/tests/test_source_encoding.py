@@ -232,6 +232,12 @@ class SourceEncodingTests(unittest.TestCase):
              [("encode", "sloppy-windows-1252"), ("decode", "utf-8")]),
             ("\u00e6\u2014\u00a5\u00e6\u0153\u00ac\u00e8\u00aa\u017e", "\u65e5\u672c\u8a9e",
              [("encode", "sloppy-windows-1252"), ("decode", "utf-8")]),
+            ("\u0393\u03b5\u03b9\u03b1".encode("utf-8").decode("latin-1"), "\u0393\u03b5\u03b9\u03b1",
+             [("encode", "latin-1"), ("decode", "utf-8")]),
+            ("\u3042\u3044\u3046".encode("utf-8").decode("latin-1"), "\u3042\u3044\u3046",
+             [("encode", "latin-1"), ("decode", "utf-8")]),
+            ("\ud55c\uad6d\uc5b4".encode("utf-8").decode("latin-1"), "\ud55c\uad6d\uc5b4",
+             [("encode", "latin-1"), ("decode", "utf-8")]),
             ("\u00ac\u00a8", "\u00ac", [("encode", "macroman"), ("decode", "utf-8")]),
         )
         for damaged, repaired, explanation in genuine_proposals:
