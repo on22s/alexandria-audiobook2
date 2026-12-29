@@ -70,6 +70,10 @@ class NarratorExportTests(unittest.TestCase):
                 rows = [dict(row) for row in self.chunks]
                 rows[0]['speaker'] = 'Mira'
                 self.assertEqual(1, len(self.manager.preview_chapter_filenames(**opts, **setting, rows=rows)))
+                for field, value in (('spoken', True), ('narrator_version', 'alt')):
+                    meta_rows = [dict(row) for row in self.chunks]
+                    meta_rows[0][field] = value
+                    self.assertEqual(1, len(self.manager.preview_chapter_filenames(**opts, **setting, rows=meta_rows)))
                 report = json.loads((self.chapters / 'manifest.json').read_bytes())['chapters'][0]
                 self.assertEqual([0, 2, 3, 4], [g['index'] for g in report['narrator_gains']])
             elif original is None:
@@ -82,6 +86,9 @@ class NarratorExportTests(unittest.TestCase):
         for method, filename in ((self.manager.merge_audio, 'cloned_audiobook.mp3'),
                                  (self.manager.merge_m4b, 'audiobook.m4b')):
             with self.subTest(filename=filename):
+                ok, message = method()
+                self.assertTrue(ok, message)
+                self.assert_scene(self.root / filename, enabled=False)
                 ok, message = method(level_narrator=True)
                 self.assertTrue(ok, message)
                 self.assert_scene(self.root / filename, enabled=True)

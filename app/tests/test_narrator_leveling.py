@@ -128,6 +128,48 @@ class NarratorMeterTests(unittest.TestCase):
         self.assertLessEqual(peak, 10 ** (-2 / 20))
         np.testing.assert_allclose(samples[:, 0] * -2, samples[:, 1], atol=.00012)
 
+    @given(peak=st.integers(80, 99))
+    @example(peak=95)
+    def test_hot_peak_caps_boost_without_attenuating_quiet_or_even_takes(self, peak):
+        hot_quiet = tone(-25)
+        hot_quiet[12000] = peak / 100
+        clean = tone(-24)
+        segment, plan = scene([hot_quiet, clean, clean])
+        out, gains = mastering.get_leveled_narrator_segment(segment, plan, [narrator()] * 3)
+        self.assertEqual([0.0, 0.0, 0.0], [round(g['gain_db'], 6) for g in gains])
+        self.assertEqual(segment.raw_data, out.raw_data)
+
+        hot_even = tone(-18)
+        hot_even[12000] = peak / 100
+        segment_even, plan_even = scene([hot_even, hot_even])
+        out_even, gains_even = mastering.get_leveled_narrator_segment(segment_even, plan_even, [narrator()] * 2)
+        self.assertEqual([0.0, 0.0], [round(g['gain_db'], 6) for g in gains_even])
+        self.assertEqual(segment_even.raw_data, out_even.raw_data)
+
+    @given(empty_count=st.integers(1, 4), dialogue_first=st.booleans())
+    @example(empty_count=1, dialogue_first=True)
+    def test_mixed_rate_empty_intermediate_chunk_preserves_dialogue_edge(self, empty_count, dialogue_first):
+        low = ((1, 16000, 2), 16000)
+        shapes = [low] + [((1, 16000, 2), 0)] * empty_count + [low, ((1, 48000, 2), 48000)]
+        plan = get_combined_pcm_plan(shapes, [0] * (len(shapes) - 1))
+        # Promotion to 48 kHz shares frames across the empty sources in either speaker order.
+        self.assertGreater(plan['source_frame_ranges'][0][1], plan['source_frame_ranges'][-2][0])
+        pcm = np.rint(np.concatenate([
+            tone(-20 if dialogue_first else -38, 48000, 1.0),
+            tone(-38 if dialogue_first else -20, 48000, (plan['frames'] - 96000) / 48000),
+            tone(-20, 48000, 1.0),
+        ]) * 32768).astype('<i2')
+        segment = AudioSegment(pcm.tobytes(), sample_width=2, channels=1, frame_rate=48000)
+        dialogue, quiet = (0, empty_count + 1) if dialogue_first else (empty_count + 1, 0)
+        rows = [{'speaker': 'Bob'} for _ in shapes]
+        rows[dialogue] = {'speaker': 'Mira'}
+        rows[quiet] = rows[-1] = narrator()
+        out, gains = mastering.get_leveled_narrator_segment(segment, plan, rows)
+        self.assertEqual([quiet, len(rows) - 1], [g['index'] for g in gains])
+        self.assertGreater(gains[0]['gain_db'], 0)
+        d_start, d_end = plan['source_frame_ranges'][dialogue]
+        self.assertEqual(segment.raw_data[d_start * 2:d_end * 2], out.raw_data[d_start * 2:d_end * 2])
+
     def test_gapless_join_cannot_add_a_peak_between_takes(self):
         for dialogue in (True, False):
             with self.subTest(dialogue=dialogue):

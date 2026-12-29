@@ -105,20 +105,24 @@ def _get_narrator_gains(source, plan, chunks, cancel_check):
 
     groups = {}
     ranges = plan['source_frame_ranges']
+    next_starts = [plan['frames']] * (len(ranges) + 1)
+    for index in range(len(ranges) - 1, -1, -1):
+        next_starts[index] = min(ranges[index][0], next_starts[index + 1])
+    prev_end = 0
     for index, (chunk, (start, end)) in enumerate(zip(chunks, ranges, strict=True)):
         ensure_audio_export_active(cancel_check)
+        # Promoting a prefix to a higher rate can give non-adjacent sources a
+        # shared interpolation edge across an empty chunk. Leave shared frames
+        # at their original gain.
+        own_start = max(start, prev_end)
+        own_end = min(end, next_starts[index + 1])
+        prev_end = max(prev_end, end)
         group = get_narrator_group(chunk)
         if group is None:
             continue
-        # Promoting a prefix to a higher rate can give adjacent sources a
-        # shared interpolation edge. Leave those frames at their original gain.
-        if index:
-            start = max(start, ranges[index-1][1])
-        if index + 1 < len(ranges):
-            end = min(end, ranges[index+1][0])
-        reading = _get_take_level(source, start, end, cancel_check)
+        reading = _get_take_level(source, own_start, own_end, cancel_check)
         if reading is not None:
-            groups.setdefault(group, []).append((index, start, end, *reading))
+            groups.setdefault(group, []).append((index, own_start, own_end, *reading))
 
     gains = {}
     for takes in groups.values():
@@ -126,9 +130,11 @@ def _get_narrator_gains(source, plan, chunks, cancel_check):
             continue
         target = median(take[3] for take in takes)
         for index, start, end, level, peak in takes:
-            # Keep 0.3 dB below -2 dBTP for interpolation and PCM rounding.
+            # Keep 0.3 dB below -2 dBTP for boosted takes without attenuating
+            # already-quiet or uniform takes that carry a loud transient.
+            desired = max(-12., min(12., target - level))
             ceiling = -2.3 - 20 * math.log10(peak)
-            gain = max(-12., min(12., target - level, ceiling))
+            gain = min(desired, max(0., ceiling)) if desired > 0 else desired
             gains[index] = (start, end, gain)
     return gains
 
