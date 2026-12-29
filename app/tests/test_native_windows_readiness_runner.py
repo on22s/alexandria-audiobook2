@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from tests import native_windows_readiness_checks as gate
+from tests import native_windows_workers as workers
 
 
 class NativeReadinessEvidenceTests(unittest.TestCase):
@@ -22,7 +23,8 @@ class NativeReadinessEvidenceTests(unittest.TestCase):
             with patch.object(gate.sys, 'platform', platform), \
                  patch.object(gate.subprocess, 'check_output', return_value='a'*40,
                               side_effect=git_error) as git, \
-                 patch.object(gate.unittest.defaultTestLoader, 'loadTestsFromNames',
+                 patch.object(workers, 'run_readiness', workers.run_suite), \
+                 patch.object(unittest.defaultTestLoader, 'loadTestsFromNames',
                               return_value=suite, side_effect=setup_error) as loader, \
                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 status = gate.main(['--suite-group', group, '--json-report', str(report)])
@@ -378,7 +380,8 @@ class EvidenceWriteFailureTests(unittest.TestCase):
                 suite = unittest.TestSuite([unittest.FunctionTestCase(lambda: None)])
                 with patch.object(gate.sys, 'platform', platform), \
                      patch.object(gate.subprocess, 'check_output', return_value='a'*40), \
-                     patch.object(gate.unittest.defaultTestLoader, 'loadTestsFromNames', return_value=suite), \
+                     patch.object(workers, 'run_readiness', workers.run_suite), \
+                     patch.object(unittest.defaultTestLoader, 'loadTestsFromNames', return_value=suite), \
                      contextlib.redirect_stdout(io.StringIO()) as output, \
                      contextlib.redirect_stderr(io.StringIO()):
                     status = gate.main(['--json-report', tmp])
@@ -408,7 +411,7 @@ class PortabilityDependencyEncodingTests(unittest.TestCase):
         import textwrap
         root = Path(__file__).resolve().parents[2]
         workflow = (root / '.github/workflows/tests.yml').read_text(encoding='utf-8')
-        step = workflow.split('      - name: Install CPU-only portability test dependencies', 1)[1]
+        step = workflow.split('        name: Install CPU-only portability test dependencies', 1)[1]
         script = textwrap.dedent(step.split("@'", 1)[1].split("'@ | python -", 1)[0])
         # Match the hosted Windows ANSI default, including an invalid CP1252 byte.
         payload = (root / 'app/requirements.txt').read_bytes() + b'\n# UTF-8: \xe3\x81\x82\n'

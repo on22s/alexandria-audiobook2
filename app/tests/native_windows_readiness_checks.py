@@ -10,17 +10,30 @@ from pathlib import Path
 import subprocess
 import sys
 import traceback
-import unittest
 
+# Put the four longest crash loops on separate workers in round-robin order.
 SUITES = (
-    'tests.test_native_windows_readiness_runner.NativePathSpellingTests',
-    'tests.test_promotion_publication_transaction',
+    'tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_promotion_crashes_recover_exact_old_or_durably_committed_bundle',
+    'tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_interrupted_recovery_and_terminal_cleanup_are_repeatable',
     'tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_hard_exit_before_commit_restores_original_after_commit_keeps_new_on_fresh_cli',
+    'tests.test_adapter_checkpoint_transaction.CheckpointManifestTransactionTests.test_hard_exit_recovers_both_artifacts_before_commit_and_keeps_both_after_commit',
     'tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_interrupted_recovery_resumes_after_each_native_restore_and_terminal_cleanup',
+    'tests.test_adapter_checkpoint_transaction.CheckpointManifestTransactionTests.test_manifest_and_adapter_recovery_remain_repeatable_after_recovery_hard_exit',
+    'tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_rollback_crashes_preserve_pre_rollback_bundle_until_commit',
+    'tests.test_native_windows_readiness_runner.NativePathSpellingTests',
+    'tests.test_promotion_publication_transaction.HttpPublicationAdmissionTests.test_actual_http_writers_refuse_pending_cli_journal_and_release_claim',
+    'tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_cli_checks_scores_only_after_shared_manifest_lock_admission',
+    'tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_cli_swaps_drop_previews_without_editing_the_backup',
+    'tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_corrupt_snapshot_fails_before_restoring_any_live_resources',
+    'tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_dry_run_does_not_recover_and_cli_refuses_pending_http_checkpoint',
+    'tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_fresh_cli_recover_entrypoint_restores_then_is_idempotent',
+    'tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_malformed_journal_refuses_all_http_writers_without_mutation',
+    'tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_metadata_failure_restores_every_resource_and_original_bytes',
+    'tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_missing_original_cannot_be_mistaken_for_already_completed_recovery',
+    'tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_partial_backup_cannot_be_accepted_for_rollback',
+    'tests.test_promotion_publication_transaction.PromotionPublicationTransactionTests.test_success_uses_installed_metadata_and_never_reuses_stamp',
     'tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_corrupt_original_and_unowned_journal_paths_refuse_without_mutation',
     'tests.test_adapter_checkpoint_transaction.AdapterCheckpointTransactionTests.test_shared_family_admission_refuses_pending_cli_or_legacy_swap',
-    'tests.test_adapter_checkpoint_transaction.CheckpointManifestTransactionTests.test_hard_exit_recovers_both_artifacts_before_commit_and_keeps_both_after_commit',
-    'tests.test_adapter_checkpoint_transaction.CheckpointManifestTransactionTests.test_manifest_and_adapter_recovery_remain_repeatable_after_recovery_hard_exit',
     'tests.test_adapter_checkpoint_transaction.CheckpointManifestTransactionTests.test_changed_live_manifest_or_corrupt_snapshot_refuses_recovery_before_adapter_moves',
     'tests.test_legacy_text_encoding',
     'tests.test_dataset_delta_queue_http',
@@ -75,13 +88,8 @@ def main(argv=None):
             sys.path[:0] = [str(app), str(app.parent)]
             report['checkout_sha'] = subprocess.check_output(
                 ['git', 'rev-parse', 'HEAD'], cwd=app, text=True).strip()
-            suite = unittest.defaultTestLoader.loadTestsFromNames(suites)
-            expected = report['expected_tests'] = suite.countTestCases()
-            result = unittest.TextTestRunner(verbosity=2).run(suite)
-            report.update(tests_run=result.testsRun, failures=len(result.failures),
-                          errors=len(result.errors), skips=len(result.skipped))
-            report['success'] = bool(expected > 0 and result.testsRun == expected
-                                     and result.wasSuccessful() and not result.skipped)
+            from tests.native_windows_workers import run_readiness
+            report.update(run_readiness(suites))
             status = 0 if report['success'] else 1
     except Exception as error:
         report.update(errors=1, setup_error=f'{type(error).__name__}: {error}')
