@@ -46,8 +46,16 @@ class EstimatorTests(unittest.TestCase):
         self.assertEqual(8820, len(meter.integrated_loudness.call_args.args[0]))
         self.measure(tone(11025), package, rate=22050)
         self.assertEqual(11025, len(meter.integrated_loudness.call_args.args[0]))
-        self.measure(np.r_[tone(3200), np.zeros(3200)], package)
-        self.assertEqual(6400, len(meter.integrated_loudness.call_args.args[0]))
+        calls_before = meter.integrated_loudness.call_count
+        unpadded_short = self.measure(tone(3200), package)
+        padded_short = self.measure(np.r_[np.zeros(4800), tone(3200), np.zeros(4800)], package)
+        self.assertEqual(calls_before, meter.integrated_loudness.call_count)
+        self.assertEqual('k_weighted_rms', padded_short['loudness_method'])
+        self.assertAlmostEqual(unpadded_short['loudness_db'], padded_short['loudness_db'], places=3)
+        meter.integrated_loudness.return_value = -np.inf
+        below_gate = self.measure(tone(16000), package)
+        self.assertEqual('k_weighted_rms', below_gate['loudness_method'])
+        self.assertAlmostEqual(below_gate['active_rms_db'] - 12.0412 - .691, below_gate['loudness_db'], places=4)
 
     def test_yin_only_refines_periodic_frames(self):
         library = Mock()
@@ -73,6 +81,10 @@ class EstimatorTests(unittest.TestCase):
             library.yin.return_value = 180. + np.arange(frames)
             result = self.measure(tone(size), librosa=library)
             self.assertEqual(180. + (frames - 1) / 2, result['median_pitch_hz'])
+        asymmetric = np.full(47, 197.)
+        asymmetric[0] = 490.
+        library.yin.return_value = asymmetric
+        self.assertEqual(197., self.measure(tone(), librosa=library)['median_pitch_hz'])
         for pitch, frames, method in ((50., 47, 'yin'), (500., 47, 'yin'),
                                        (49.9, 47, 'autocorrelation'), (500.1, 47, 'autocorrelation'),
                                        (197., 46, 'autocorrelation'), (197., 48, 'autocorrelation')):
@@ -130,5 +142,13 @@ class EstimatorTests(unittest.TestCase):
         self.assertEqual('k_weighted_rms', mixed[-1]['metrics']['loudness_db']['method'])
         self.assertEqual('integrated_lufs',
                          get_outlier_scores([weighted]*8)[0]['metrics']['loudness_db']['method'])
-        self.assertEqual('integrated_lufs',
-                         get_outlier_scores([weighted] * 8 + [{}])[0]['metrics']['loudness_db']['method'])
+        with_missing = get_outlier_scores([weighted] * 8 + [{}])
+        self.assertEqual('integrated_lufs', with_missing[0]['metrics']['loudness_db']['method'])
+        self.assertIsNone(with_missing[-1]['metrics']['loudness_db']['method'])
+        meter = package.Meter.return_value
+        meter.integrated_loudness.return_value = -np.inf
+        below_gate = self.measure(tone(), package)
+        self.assertEqual('k_weighted_rms', below_gate['loudness_method'])
+        with_below_gate = get_outlier_scores([weighted] * 8 + [below_gate])
+        self.assertEqual('integrated_lufs', with_below_gate[0]['metrics']['loudness_db']['method'])
+        self.assertEqual('k_weighted_rms', with_below_gate[-1]['metrics']['loudness_db']['method'])

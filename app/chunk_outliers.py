@@ -43,27 +43,26 @@ def _measure_loudness(signal, rate, active, block_size, rms_db):
     try:
         import pyloudnorm as loudness
 
-        if len(signal) >= .4 * rate:
-            # Align the gating grid to the active span where possible.
-            # Keep a full gate and any partial final block at odd rates.
-            first, last = np.flatnonzero(active)[[0, -1]]
-            end = (last + 1) * block_size if last + 1 < len(active) else len(signal)
-            clip = signal[first * block_size:end]
-            if len(clip) < .4 * rate:
-                clip = signal
+        # Align the gating grid to the active span where possible.
+        # Keep a full gate and any partial final block at odd rates.
+        first, last = np.flatnonzero(active)[[0, -1]]
+        end = (last + 1) * block_size if last + 1 < len(active) else len(signal)
+        clip = signal[first * block_size:end]
+        if len(clip) >= .4 * rate:
             value = float(loudness.Meter(rate).integrated_loudness(clip))
-            method = 'integrated_lufs'
-        else:
-            # Shorter than one BS.1770 gate. Apply the same K weighting
-            # and mono offset to active RMS without claiming integrated LUFS.
-            shelf = loudness.IIRfilter(4., 1 / math.sqrt(2), 1500., rate, 'high_shelf')
-            highpass = loudness.IIRfilter(0., .5, 38., rate, 'high_pass')
-            weighted = highpass.apply_filter(shelf.apply_filter(signal))
-            blocks = weighted[:len(active) * block_size].reshape(-1, block_size)
-            value = -.691 + 10 * math.log10(float(np.mean(blocks[active] ** 2)))
-            method = 'k_weighted_rms'
+            if math.isfinite(value):
+                return value, 'integrated_lufs'
+            if value != -math.inf:
+                return rms_db, 'active_rms'
+        # Shorter than one BS.1770 gate, or below its -70 LUFS absolute gate.
+        # Apply the same K weighting and mono offset to active RMS without claiming integrated LUFS.
+        shelf = loudness.IIRfilter(4., 1 / math.sqrt(2), 1500., rate, 'high_shelf')
+        highpass = loudness.IIRfilter(0., .5, 38., rate, 'high_pass')
+        weighted = highpass.apply_filter(shelf.apply_filter(signal))
+        blocks = weighted[:len(active) * block_size].reshape(-1, block_size)
+        value = -.691 + 10 * math.log10(float(np.mean(blocks[active] ** 2)))
         if math.isfinite(value):
-            return value, method
+            return value, 'k_weighted_rms'
     except (ImportError, OSError, ValueError, ArithmeticError, AttributeError, TypeError, RuntimeError):
         return rms_db, 'active_rms'
     except Exception:
@@ -196,7 +195,7 @@ def get_outlier_scores(measurements, sigma=OUTLIER_SIGMA):
             metrics[metric] = dict(value=value, median=median, spread=spread, z=z,
                                    flagged=abs(z) > sigma if measured else None)
             if metric == 'loudness_db':
-                metrics[metric]['method'] = item.get('loudness_method', 'active_rms')
+                metrics[metric]['method'] = item.get('loudness_method', 'active_rms') if value is not None else None
             elif metric == 'median_pitch_hz':
                 metrics[metric]['method'] = item.get('pitch_method')
             if not measured:

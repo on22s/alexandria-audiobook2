@@ -169,3 +169,29 @@ class ShortDefectTests(unittest.TestCase):
             self.assertEqual(status, report['status'])
             self.assertEqual(calls, transcribe.call_count)
             self.assertEqual([], report.get('corroborated_regions', []))
+
+    def test_missed_voice_needs_review_only_when_the_transcript_differs_or_the_take_is_silent(self):
+        """Silero finds no voice in many whispers and in sounds such as "Shh!" that the transcriber hears."""
+        def identity(runtime, role, cancel):
+            return {'role': role, 'model': {'sha256': role}, 'decoder': {'resolved_path': 'fixture'}}
+        def infer(outputs, inputs):
+            return np.array([[0.]], np.float32), inputs['state']
+        for samples, heard, status, calls in (
+                (self.tone[:8960], 'Shh!', 'no_content_candidate', 1),
+                (self.tone[:8960], 'Go!', 'review', 2),
+                (np.zeros(8960), 'Shh!', 'review', 2)):
+            with self.subTest(heard=heard, silent=not samples.any()):
+                self.write(samples)
+                with patch('speech_verification.CPUASRScratch') as scratch, \
+                        patch('speech_verification.get_verifier_identity', side_effect=identity), \
+                        patch('speech_verification.decode_asr_audio', return_value=(self.path, .56)), \
+                        patch('speech_verification.transcribe_asr_audio', side_effect=[
+                            {'transcription': [{'text': heard}]}, {'transcription': [{'text': 'Shh!'}]}]) as transcribe, \
+                        patch.object(acoustic, '_load_vad_session', return_value=Mock(run=infer)):
+                    from speech_verification_runtime import get_verifier_file_identity
+                    audio = get_verifier_file_identity(self.path, 100000, lambda: False)
+                    scratch.return_value.__enter__.return_value.capture.return_value = self.path, audio
+                    report = verify_finished_speech(self.path, 'Shh!', 'English', {}, {})
+                self.assertEqual(['no_speech'], report['short_acoustic']['defect_candidates'])
+                self.assertEqual(status, report['status'])
+                self.assertEqual(calls, transcribe.call_count)
