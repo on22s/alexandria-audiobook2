@@ -18288,7 +18288,9 @@
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_interrupted_install_with_working_app_env_keeps_start_default_and_repair_second"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_missing_any_required_package_or_broken_import_or_entry_rejects_start_default"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_optional_python_repairs_keep_start_default_on_the_right_platform"
+    , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_optional_python_that_exits_with_an_error_names_its_environment"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_running_state_menus_are_preserved"
+    , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_stalled_preparer_python_keeps_start_default_and_offers_repair"
     , "tests.test_pinokio_menu_default.PinokioMenuDefaultTests.test_timed_out_import_keeps_start_default"
   ]
   , "test_pip_audit": [
