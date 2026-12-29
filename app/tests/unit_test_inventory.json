@@ -6328,12 +6328,15 @@
     , "tests.test_damaged_voice_cards.UnreadableCardsRefreshTests.test_seeds_are_not_repaired_over_edits_that_cannot_be_read"
   ]
   , "test_dash_tag_tails": [
-    "tests.test_dash_tag_tails.DashTagTailTests.test_dashes_and_an_explicitly_quoted_opening_settle_the_tag"
+    "tests.test_dash_tag_tails.DashTagTailTests.test_a_credit_range_names_only_a_narrated_row_with_its_whole_quotation"
+    , "tests.test_dash_tag_tails.DashTagTailTests.test_a_reply_that_narrates_quoted_turns_is_split_back_into_speech"
+    , "tests.test_dash_tag_tails.DashTagTailTests.test_dashes_and_an_explicitly_quoted_opening_settle_the_tag"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_human_readers_and_separate_commands_keep_their_speech"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_mask_distinguishes_the_first_quote_from_an_embedded_one"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_masking_many_inner_quotes_scans_a_linear_amount_of_text"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_next_tag_and_next_line_still_have_to_match"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_only_the_comma_tail_can_take_either_role"
+    , "tests.test_dash_tag_tails.DashTagTailTests.test_the_words_a_reader_holds_do_not_read_themselves"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_written_words_stay_in_the_tag_between_real_speeches"
   ]
   , "test_dataset_audit_cache_shapes": [
@@ -18152,6 +18155,7 @@
     "tests.test_pdnc_review_effect.AggregateCLITests.test_a_quote_mark_change_alters_the_score_and_the_code_hash"
     , "tests.test_pdnc_review_effect.AggregateCLITests.test_argument_and_io_errors_are_sanitized_and_publication_is_atomic"
     , "tests.test_pdnc_review_effect.AggregateCLITests.test_code_hashes_cover_every_project_module_behind_text_comparison"
+    , "tests.test_pdnc_review_effect.AggregateCLITests.test_code_hashes_cover_the_split_quote_rules_imported_inside_functions"
     , "tests.test_pdnc_review_effect.AggregateCLITests.test_input_failure_preserves_previous_result_without_private_error_text"
     , "tests.test_pdnc_review_effect.AggregateCLITests.test_output_cannot_replace_any_input_or_its_symlink_or_hardlink"
     , "tests.test_pdnc_review_effect.AggregateCLITests.test_success_is_aggregate_only_and_hash_bound_without_model_or_network"

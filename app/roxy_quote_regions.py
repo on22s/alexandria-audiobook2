@@ -913,7 +913,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             # A narrator row can join the tag and its action. Only the
             # continuation can be spoken. Keep both limits for saved rows.
             comma_tags = {}
-            for tag_start, tail_start, tail_end in get_dash_comma_tails(text, parts):
+            for tag_start, tail_start, tail_end in get_dash_comma_tails(text, parts, nested):
                 unverified_quote_ranges.append((tag_start, tail_end))
                 reply_ranges.append((tail_start, tail_end, False))
                 comma_tags[tail_start] = tag_start

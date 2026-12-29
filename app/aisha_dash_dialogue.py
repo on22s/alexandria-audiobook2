@@ -1896,7 +1896,10 @@ def _get_written_reading_matcher():
     # Keep the narrower 'in the' and 'from the' for 'in a whisper' and 'from a distance'.
     place = rf"(?:(?:in|from)\s+the|(?!(?:in|from)\b){_AUTO_PLACEMENT_PREP}\s+{_AUTO_DETERMINER})"
     location = rf"(?:\s+{place}(?:\s+{_AUTO_NP_WORD}){{1,3}})"
-    modifier = rf"(?!{_AUTO_PLACEMENT_PREP}\b){_AUTO_NP_WORD}"
+    # A second determiner starts another phrase ('read the boy holding his book'). These words can
+    # also follow the first one ('the king’s letter', 'his every letter', 'the no entry sign').
+    repeated = rf"(?![\w’'-]+[’']s\b|(?i:every|many|several|no)\b)(?i:{_AUTO_REPORT_DET}|its)(?![\w’'-])"
+    modifier = rf"(?!(?i:{_AUTO_PLACEMENT_PREP})\b|{repeated}){_AUTO_NP_WORD}"
     subject = rf"{_AUTO_REPORT_DET}\s+(?:{modifier}\s+){{0,3}}({_AUTO_NP_WORD}){location}?"
     pattern = re.compile(rf"(?:reads?\s+{subject}|{subject}\s+reads?)(?=[,.!?;…]|$)")
     return pattern, _INANIMATE_WRITTEN_SOURCE_NOUNS, re.compile(rf"{_MARKING}s?", re.I)
@@ -2137,18 +2140,23 @@ def split_dash_line(text, start, end):
     return parts, ambiguous
 
 
-def get_dash_comma_tails(text, parts):
+def get_dash_comma_tails(text, parts, quotes):
     """Yield (tag start, tail start, tail end) for undashed comma incises.
 
     The source map keeps the resumed speech. Step 1 also allows narration
     after the tag (`Yes, he said, smiling.`, `Yes! said Jo, smiling.`), up to
     the next reporting tag. A dialogue dash on either side of the tag settles
-    the boundary instead.
+    the boundary instead. `quotes` holds the line's nested quotations.
     """
+    openers = {opener for opener, _ in quotes or ()}
+    closing = HORIZONTAL_SPACE + "".join(_NESTED_CLOSERS)
     for (prev_role, _, speech_end), (role, start, end), (next_role, tail, stop) in zip(
             parts, parts[1:], parts[2:], strict=False):
+        # The stop can be inside a closing mark (`I heard “Go!” said Jo, smiling.`). There, a tail
+        # in quotation marks is speech (`I heard “Go!” said Jo, “and left.”`).
+        stop_end = speech_end if tail in openers else _rstrip_index(text, speech_end, closing)
         if (prev_role == "SPOKEN" and role == "NARRATOR" and next_role == "SPOKEN"
-                and (text[speech_end - 1] in "," + _DASH_TAG_INTRODUCERS or text.endswith("...", 0, speech_end))
+                and (text[stop_end - 1] in "," + _DASH_TAG_INTRODUCERS or text.endswith("...", 0, stop_end))
                 and text[end - 1] == ","
                 and not text[speech_end:start].strip(HORIZONTAL_SPACE)
                 and not text[end:tail].strip(HORIZONTAL_SPACE) and not get_dash_mark_length(text, tail)):

@@ -1051,13 +1051,13 @@
  ],
  "provenance": {
   "script": "goal_evidence_audit.py",
-  "written": "2026-12-29T06:42:35",
+  "written": "2026-12-29T08:15:36",
   "host": "mitch-linux",
   "git": {
    "commit": "496d2ed05d311718fda9f2e0b87369e5cb78bf0c",
    "branch": "HEAD",
    "dirty": true,
-   "source_state": "dirty:efd8603cfc3f",
+   "source_state": "dirty:0dbd7f53332a",
    "source_state_detail": null,
    "modified_tracked_files": [
     "M  app/aisha_dash_dialogue.py",
@@ -1065,10 +1065,11 @@
     "M  app/roxy_quote_regions.py",
     "A  app/tests/test_dash_tag_tails.py",
     "M  app/tests/test_nested_dash_dialogue.py",
+    "M  app/tests/test_pdnc_review_effect.py",
     "M  app/tests/unit_test_inventory.json"
    ],
    "untracked_harness_files": null,
-   "harness_sha256": "8a61afb4ad539b77b3a03be974f805f6d232a3825f043e6b2d27ed12b2c94d75",
+   "harness_sha256": "1a88374ccfb3b8b98620a194199e9e0093e3c8a8e322d966c3d5c52c3e044bec",
    "harness_sha256_scheme": "sha256-lf-v1"
   },
   "args": {

@@ -8,7 +8,7 @@ import dialogue_spans as ds
 import pass_quality as pq
 import three_pass_generate as tp
 from tests import hypothesis_profile  # noqa: F401
-from tests.test_issue_3938_monotonic_role_match import _auto_params
+from tests.test_issue_3938_monotonic_role_match import _auto_params, _llm_params, _stub_client
 
 
 def _rows(*parts):
@@ -40,6 +40,11 @@ _COMMA_TAGS = (
     ("Well…", "whispered Jo,", "backing away."),
     ("Well...", "muttered Jo,", "stepping back."),
     ("Yes,", "he said,", "I will."),
+    ("I heard him shout “Go!”", "said Jo,", "smiling."),
+    ("I heard him say “Yes,”", "said Jo,", "smiling."),
+    ("I heard him say “Well...”", "said Jo,", "reading “Emma.”"),
+    ("I cried « Au feu ! »", "dit Paul,", "en riant."),
+    ("Он крикнул «Стой!»", "сказал Кейн,", "хмурясь."),
 )
 
 
@@ -53,6 +58,11 @@ class DashTagTailTests(unittest.TestCase):
     @example(_COMMA_TAGS[13], "—", " ", "auto")
     @example(_COMMA_TAGS[14], "—", " ", "auto")
     @example(_COMMA_TAGS[15], "—", " ", "auto")
+    @example(_COMMA_TAGS[17], "—", " ", "auto")
+    @example(_COMMA_TAGS[18], "—", " ", "lexical")
+    @example(_COMMA_TAGS[19], "—", " ", "auto")
+    @example(_COMMA_TAGS[20], "—", " ", "lexical")
+    @example(_COMMA_TAGS[21], "—", " ", "auto")
     def test_only_the_comma_tail_can_take_either_role(self, parts, dash, gap, mode):
         opening, tag, tail = parts
         source = gap.join((dash, opening, tag, tail))
@@ -72,6 +82,26 @@ class DashTagTailTests(unittest.TestCase):
         self.assertFalse(passes(_rows(("NARRATOR", opening), ("NARRATOR", tag), ("SPOKEN", tail))))
         self.assertFalse(passes(_rows(("SPOKEN", opening), ("SPOKEN", tag), ("NARRATOR", tail))))
 
+    def test_a_credit_range_names_only_a_narrated_row_with_its_whole_quotation(self):
+        for source, credits in (
+                ("— Go, — said Jo. — I read “Emma.”", []),
+                ("— I said “Go!” — said Jo.", []),
+                ("— Yes, he said, reading “Emma.”", ["he said, reading “Emma.”"]),
+                ("— I heard “Go!” said Jo, reading “Emma.”", ["said Jo, reading “Emma.”"])):
+            for mode in ("auto", "lexical"):
+                with self.subTest(source=source, mode=mode):
+                    analysis = tp.get_segment_analysis(source, _params(mode))
+                    self.assertEqual(credits, [source[a:b] for a, b in analysis.get("dash_credit_ranges", ())])
+
+    def test_a_reply_that_narrates_quoted_turns_is_split_back_into_speech(self):
+        source = "— “Go!” — said Jo. — “Stay!”"
+        params = _llm_params()
+        params.quotation_style = ""
+        saved = tp.segment_chunk_adaptively(
+            _stub_client([_rows(("NARRATOR", source[2:]))]), "stub", source, params,
+            quote_analysis=tp.get_segment_analysis(source, params), resolution_sink=[])
+        self.assertEqual(_rows(("SPOKEN", "Go!"), ("NARRATOR", "— said Jo. —"), ("SPOKEN", "Stay!")), saved)
+
     def test_next_tag_and_next_line_still_have_to_match(self):
         source = "— Yes, he said, I will, she added.\r\n— Come here, said Ada."
         rows = _rows(("SPOKEN", "Yes,"), ("NARRATOR", "he said, I will,"),
@@ -89,7 +119,9 @@ class DashTagTailTests(unittest.TestCase):
                        "— Yes, he said — go on.", "— “Yes,” he said, smiling.",
                        "—“Yes”, — said Jo, “stay,” — he said.",
                        "— Yes, — said Jo, — go on.",
-                       "— « Va ! », Paul a répondu. « Salut ! »"):
+                       "— « Va ! », Paul a répondu. « Salut ! »",
+                       "— “Go!” said Jo. “and stay,” she added, “with me.”",
+                       "— I heard him say “Yes,” said Jo, “and he went.”"):
             with self.subTest(source=source):
                 analysis = tp.get_segment_analysis(source, _params("auto"))
                 self.assertEqual("quote_presegmented", tp.quote_regions_decision("auto", source, analysis)[1])
@@ -114,7 +146,9 @@ class DashTagTailTests(unittest.TestCase):
                             "read these notices.", "read the brass plate.", "read the stone tablet.",
                             "read the sign on a post.", "read the sign above his door.",
                             "read the sign, faded with rain.", "read the sign from the gate.",
-                            "read the dispatches.", "read the stories.", "the signs by her door read.")),
+                            "read the dispatches.", "read the stories.", "the signs by her door read.",
+                            "read the king’s letter.", "read his every letter.", "read the many signs.",
+                            "read the several old notices.", "read the no entry sign.", "read the this-way sign.")),
            st.sampled_from(("!", "?", ".", "")), st.sampled_from(("", " “Come in!”")))
     @example("read the sign.", "!", "")
     @example("read the signs.", "!", "")
@@ -124,6 +158,12 @@ class DashTagTailTests(unittest.TestCase):
     @example("read the brass plate.", "!", "")
     @example("read the brass plates.", "!", "")
     @example("read the stone tablet.", "!", "")
+    @example("read the king’s letter.", "!", "")
+    @example("read his every letter.", "!", "")
+    @example("read the many signs.", "!", "")
+    @example("read the several old notices.", "!", "")
+    @example("read the no entry sign.", "!", "")
+    @example("read the this-way sign.", "!", "")
     def test_written_words_stay_in_the_tag_between_real_speeches(self, predicate, stop, ending):
         sentence = f"said Jo. “Welcome{stop}” {predicate}"
         source = f"— “Go!” {sentence}{ending}"
@@ -152,6 +192,27 @@ class DashTagTailTests(unittest.TestCase):
                              ("SPOKEN", "“Welcome!”"), ("NARRATOR", predicate))
                 analysis = tp.get_segment_analysis(source, _params("auto"))
                 self.assertEqual((rows, "quote_presegmented"), tp.quote_regions_decision("auto", source, analysis))
+
+    @given(st.sampled_from(("boy", "old guard")),
+           st.sampled_from(("holding", "wearing", "without", "BELOW", "Beneath")),
+           st.sampled_from(("his", "her", "its", "my", "your", "our", "their", "this", "that", "these", "those",
+                            "some", "any", "each", "both", "HIS")),
+           st.sampled_from(("book", "badge", "signs")), st.booleans())
+    @example("boy", "holding", "his", "book", False)
+    @example("guard", "wearing", "its", "badge", True)
+    @example("man", "without", "these", "signs", False)
+    @example("man", "holding", "some", "signs", False)
+    @example("boy", "holding", "HIS", "book", False)
+    @example("guard", "BELOW", "his", "sign", False)
+    @example("guard", "BELOW", "old", "sign", False)
+    def test_the_words_a_reader_holds_do_not_read_themselves(self, reader, link, determiner, noun, subject_first):
+        phrase = f"the {reader} {link} {determiner} {noun}"
+        predicate = f"{phrase} read." if subject_first else f"read {phrase}."
+        source = f"— “Go!” said Jo. “Welcome!” {predicate}"
+        rows = _rows(("SPOKEN", "“Go!”"), ("NARRATOR", "said Jo."),
+                     ("SPOKEN", "“Welcome!”"), ("NARRATOR", predicate))
+        analysis = tp.get_segment_analysis(source, _params("auto"))
+        self.assertEqual((rows, "quote_presegmented"), tp.quote_regions_decision("auto", source, analysis))
 
     def test_masking_many_inner_quotes_scans_a_linear_amount_of_text(self):
         # Count the size of the strings passed to strip, including slices of

@@ -298,6 +298,17 @@ class AggregateCLITests(unittest.TestCase):
                             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(),
                                              hashes.get(path.name))
 
+    def test_code_hashes_cover_the_split_quote_rules_imported_inside_functions(self):
+        self.assertEqual(0, self.run_cli()[0])
+        hashes = json.loads(self.output.read_text())['code_sha256']
+        self.assertIn('roxy_quote_vocabulary.py', hashes)
+        for name in sorted(name for name in hashes if name.startswith(('aisha_', 'lucy_'))):
+            for node in ast.walk(ast.parse((APP / name).read_text(encoding='utf-8'))):
+                path = APP / f'{node.module}.py' if isinstance(node, ast.ImportFrom) else None
+                if path and path.exists():
+                    with self.subTest(importer=name, module=path.name):
+                        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), hashes.get(path.name))
+
     def test_a_quote_mark_change_alters_the_score_and_the_code_hash(self):
         self.baseline.write_text(json.dumps([row(self.source, speaker='SYNTHETIC_SECRET_NAME',
                                                  text=f'“{self.source}”')]), encoding='utf-8')
