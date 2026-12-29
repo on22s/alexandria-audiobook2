@@ -22176,7 +22176,9 @@
     , "tests.test_repair_voice_config.TestRepairPersistence.test_apply_uses_atomic_write_and_keeps_backup"
     , "tests.test_repair_voice_config.TestSeedComparison.test_apply_leaves_equivalent_seeds_and_file_bytes_alone"
     , "tests.test_repair_voice_config.TestSeedComparison.test_clone_split_depends_on_seed_value"
+    , "tests.test_repair_voice_config.TestSeedComparison.test_custom_invalid_bool_or_float_seed_does_not_outrank_valid_seed"
     , "tests.test_repair_voice_config.TestSeedComparison.test_different_or_invalid_seeds_remain_distinct"
+    , "tests.test_repair_voice_config.TestSeedComparison.test_invalid_dict_seed_ignores_key_order"
     , "tests.test_repair_voice_config.TestSeedComparison.test_missing_seed_is_distinct_from_an_explicit_seed"
   ]
   , "test_repeated_work_efficiency": [

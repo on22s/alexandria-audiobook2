@@ -158,11 +158,8 @@ def find_splits(config, aliases, line_counts):
             entry = entry_of(config, key)
             rank = TYPE_RANK.get(entry.get("type"), 0)
             if entry.get("type") == "custom":
-                try:
-                    seed = int(entry.get("seed", -1))
-                except (TypeError, ValueError, OverflowError):
-                    seed = -1
-                if seed >= 0:
+                seed = _get_seed_signature(entry)
+                if isinstance(seed, int) and seed >= 0:
                     rank = TYPE_RANK["design"]
             ranks[key] = rank
         # Deliberate configuration outranks line count; existing voice-type
