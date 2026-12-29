@@ -131,14 +131,22 @@
         async function reattachRunningPollers() {
             const generation = ++_reattachGeneration;
             const bridge = typeof window !== 'undefined' ? window : null;
+            const startupBook = bridge?._startupBookPending;
+            // A Home refresh can straddle a whole poll, including its terminal
+            // notification. Leave that run with the poller that already owns it.
+            const active = typeof _activePolls === 'undefined' ? new Map() : _activePolls;
+            const attached = new Set(active.keys());
+            const alreadyPolling = key => attached.has(key) || active.has(key);
             const dispatchState = {
                 generation,
+                selectionEpoch: bridge?._bookSelectionEpoch || 0,
                 bookEpoch: bridge?._scriptRecoveryBookEpoch || 0,
                 selection: bridge?._selectedUploadIdentity || null,
                 acceptedToken: bridge?._scriptRecoveryAcceptedRun || 0,
                 terminalToken: bridge?._scriptRecoveryTerminalToken || 0
             };
             const dispatchFence = () => generation === _reattachGeneration
+                && (bridge?._bookSelectionEpoch || 0) === dispatchState.selectionEpoch
                 && (bridge?._scriptRecoveryBookEpoch || 0) === dispatchState.bookEpoch
                 && (bridge?._selectedUploadIdentity || null) === dispatchState.selection
                 && (bridge?._scriptRecoveryAcceptedRun || 0) === dispatchState.acceptedToken
@@ -231,6 +239,9 @@
                     _pollScriptBatchLogs();
                 },
                 script: async () => {
+                    // A reservation poll has no run token yet. Let its next
+                    // tick confirm the worker and take over the same loop.
+                    if (active.get('logs:script') === 0) { return; }
                     const dispatchTask = statuses.script || null;
                     const live = await API.get('/api/status/script');
                     if (!dispatchFence()) { return; }
@@ -241,6 +252,7 @@
                     if (bridge?._scriptRecoveryRunActive
                         && (bridge._scriptRecoveryAcceptedRun || 0) !== dispatchState.acceptedToken) { return; }
                     if (live.worker_pending) {
+                        if (active.has('logs:script')) { return; }
                         reattachTaskActivity('script', [], 'script-logs', null, live);
                         return;
                     }
@@ -252,6 +264,7 @@
                         reattachTaskActivity('script', [], 'script-logs', null, live);
                         return;
                     }
+                    if (observed?.state === 'accepted' && active.get('logs:script') === recoveryRunToken) { return; }
                     if (observed) { bridge.acceptScriptAdmission(observed.id); }
                     disable('btn-gen-script');
                     show('btn-cancel-script'); show('btn-pause-script');
@@ -262,7 +275,7 @@
                             }
                             show('btn-cancel-script', 'none'); show('btn-pause-script', 'none');
                         }
-                    }, recoveryRunToken);
+                    }, recoveryRunToken, live);
                 },
                 batch_review: async () => {
                     disable('btn-review-batch-start');
@@ -298,7 +311,13 @@
                 persona: () => {
                     pollPersonaStatus();
                 },
-                voicelab: () => {
+                voicelab: async () => {
+                    // This module follows the workbench in the page. Status
+                    // can arrive while its script tag is still loading.
+                    if (typeof pollVoicelab === 'undefined' && document.readyState === 'loading') {
+                        await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, {once: true}));
+                    }
+                    if (generation !== _reattachGeneration || alreadyPolling('voicelab')) { return; }
                     _vlSetRunning(true);
                     refreshVoicelabHealth();
                     pollVoicelab();
@@ -309,8 +328,8 @@
                     show('lora-progress-section', 'block');
                     pollLoraTraining();
                 },
-                preparer: () => { _pollPreparerLogs('preparer'); },
-                batch_preparer: () => { _pollPreparerLogs('batch_preparer'); },
+                preparer: () => { if (!alreadyPolling('preparer')) { _pollPreparerLogs('preparer'); } },
+                batch_preparer: () => { if (!alreadyPolling('batch_preparer')) { _pollPreparerLogs('batch_preparer'); } },
                 audio: () => {
                     show('btn-cancel-merge');
                     pollLogs('audio', 'audio-logs', () => {
@@ -361,8 +380,15 @@
             }
             await Promise.allSettled([...attachments.values()].map(async names => {
                 for (const name of names) {
+                    // Only Script needs the saved book. Its initial load advances
+                    // the recovery epoch without changing the user's selection.
+                    if (name === 'script' && startupBook && !dispatchState.selectionEpoch && !dispatchState.bookEpoch) {
+                        dispatchState.bookEpoch = await startupBook;
+                        if (!dispatchFence()) { continue; }
+                    }
+                    if (generation !== _reattachGeneration) { return; }
                     if (statuses[name]?.ownership_unconfirmed) {
-                        if (name === 'script' && staleDispatch) { continue; }
+                        if (name === 'script' && !dispatchFence()) { continue; }
                         reattachTaskActivity(name, [], controlGroups.get(name) || null, null, statuses[name]);
                         continue;
                     }
@@ -384,7 +410,13 @@
         }
 
         // Init
-        window._voiceRosterStartupPending = loadConfig().then(() => loadVoices()).catch(e => {
+        const startupConfig = loadConfig();
+        const captureStartupBook = () => {
+            window._startupBookPending = null;
+            return window._scriptRecoveryBookEpoch || 0;
+        };
+        window._startupBookPending = startupConfig.then(captureStartupBook, captureStartupBook);
+        window._voiceRosterStartupPending = startupConfig.then(() => loadVoices()).catch(e => {
             showActionError(
                 t('core.voices.startup-load-failed', 'Could not load voices'),
                 e,

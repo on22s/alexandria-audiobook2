@@ -13975,6 +13975,16 @@
     "tests.test_japanese_text_boundary.JapaneseTextBoundaryTests.test_grouping_fails_loud_when_vad_has_fewer_windows_than_lines"
     , "tests.test_japanese_text_boundary.JapaneseTextBoundaryTests.test_grouping_is_monotonic_and_can_merge_internal_pause_windows"
   ]
+  , "test_job_reload_js": [
+    "tests.test_job_reload_js.JobReloadJsTests.test_delayed_registry_cannot_replay_a_completed_job"
+    , "tests.test_job_reload_js.JobReloadJsTests.test_inactive_reload_and_terminal_ticks_leave_controls_ready"
+    , "tests.test_job_reload_js.JobReloadJsTests.test_live_controls_follow_status_and_send_actions_once"
+    , "tests.test_job_reload_js.JobReloadJsTests.test_one_retry_after_a_lost_status_response"
+    , "tests.test_job_reload_js.JobReloadJsTests.test_registry_before_config_binds_script_to_saved_book"
+    , "tests.test_job_reload_js.JobReloadJsTests.test_repeated_restore_cannot_fork_a_pending_script_poll"
+    , "tests.test_job_reload_js.JobReloadJsTests.test_stale_startup_cannot_attach_after_user_selects_another_book"
+    , "tests.test_job_reload_js.JobReloadJsTests.test_status_can_arrive_before_voice_lab_script_loads"
+  ]
   , "test_journal_identity_readers": [
     "tests.test_journal_identity_readers.ExportAdmissionIdentityTests.test_completed_switch_after_admission_refuses_export_stages"
     , "tests.test_journal_identity_readers.ExportAdmissionIdentityTests.test_decoder_time_depth_is_a_controlled_conflict_with_recovery_intact"

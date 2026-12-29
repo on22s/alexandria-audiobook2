@@ -221,6 +221,7 @@
 
         function _pollPreparerLogs(taskName) {
             _applyPreparerControls(taskName);
+            document.getElementById('preparer-progress-section').style.display = 'block';
             const logEl = document.getElementById('preparer-logs');
             const renderLogs = createTaskLogRenderer(logEl);
 
@@ -232,7 +233,10 @@
                     // Hatch: the dataset-build texture, same as the builder's
                     // (#2042). The server already embeds the estimate.
                     const progress = state.eta || null;
-                    renderTexturedProgress(document.getElementById('preparer-progress-bar'), {
+                    const bar = document.getElementById('preparer-progress-bar');
+                    const wrap = bar?.closest?.('.tp-wrap');
+                    if (wrap) { wrap.hidden = !state.running; }
+                    renderTexturedProgress(bar, {
                         fraction: progress && Number.isFinite(progress.fraction) ? progress.fraction : null,
                         label: getTaskLabel(taskName),
                         task: getTaskLabel(taskName),
