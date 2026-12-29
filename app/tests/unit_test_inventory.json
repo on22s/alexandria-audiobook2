@@ -14652,6 +14652,18 @@
     , "tests.test_issue_4329_carried_straight_closer.CarriedStraightCloserTests.test_saved_padded_dialogue_resumes_with_and_without_chunk_counts"
     , "tests.test_issue_4329_carried_straight_closer.CarriedStraightCloserTests.test_the_next_opener_can_start_a_turn_that_ends_in_another_chunk"
   ]
+  , "test_issue_4435_nonjoin_anchored_group": [
+    "tests.test_issue_4435_nonjoin_anchored_group.NonJoinAnchoredGroupPropertyTests.test_nonjoin_review_preserves_anchored_group_and_solo_voices_across_edits"
+    , "tests.test_issue_4435_nonjoin_anchored_group.NonJoinAnchoredGroupTests.test_nonjoin_crash_rolls_back_script_chunks_and_voice_config_together"
+    , "tests.test_issue_4435_nonjoin_anchored_group.NonJoinAnchoredGroupTests.test_nonjoin_edit_or_delete_on_solo_change_line_keeps_anchored_group_and_audio"
+    , "tests.test_issue_4435_nonjoin_anchored_group.NonJoinAnchoredGroupTests.test_nonjoin_in_place_anchor_edit_rebinds_live_uid_without_prior_deletions"
+    , "tests.test_issue_4435_nonjoin_anchored_group.NonJoinAnchoredGroupTests.test_nonjoin_later_round_rejection_rebinds_anchor_and_keeps_unrelated_group"
+    , "tests.test_issue_4435_nonjoin_anchored_group.NonJoinAnchoredGroupTests.test_nonjoin_legacy_and_v3_take_receipts_survive_timeline_follow_and_damaged_resets"
+    , "tests.test_issue_4435_nonjoin_anchored_group.NonJoinAnchoredGroupTests.test_nonjoin_safety_invariants_and_get_voice_remap_unit_contract"
+    , "tests.test_issue_4435_nonjoin_anchored_group.NonJoinAnchoredGroupTests.test_nonjoin_third_character_timeline_follows_edited_line"
+    , "tests.test_issue_4435_nonjoin_anchored_group.NonJoinReviewRouteTests.test_review_route_dedupe_true_empty_merge_preserves_group_and_authenticates_voice_hash"
+    , "tests.test_issue_4435_nonjoin_anchored_group.NonJoinReviewRouteTests.test_standard_and_contextual_routes_dedupe_false_preserve_group_and_receipt"
+  ]
   , "test_issue_4445_pass2_closing_tag": [
     "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_a_shorter_batch_cannot_supply_the_missing_prefix"
     , "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_a_speaker_change_cannot_supply_a_missing_opening_row"
