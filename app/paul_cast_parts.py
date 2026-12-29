@@ -852,6 +852,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                         **({"prompt_tokens_suspect": True,
                             "prompt_tokens_estimate": suspect["prompt_tokens_estimate"]}
                            if suspect else {})})
+    people = _get_people(cast, rows, answers, labels, text, repeated_leads=repeated_leads, restated=restated_leads, is_finished=True)[0]
     dropped.extend(_get_people_drops(people, dropped, rows, labels, text))
     if contested_out is not None:
         contested_out.update((get_speaker_identity_key(alias), alias) for alias, _, reason in reversed(dropped)
