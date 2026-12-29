@@ -1504,9 +1504,11 @@
             --bs-btn-disabled-bg: var(--accent-fill);
             --bs-btn-disabled-border-color: var(--accent-fill);
         }
-        /* Light: Bootstrap sets outline: 0 and draws focus as a box-shadow, which the
-           keycap lip in micro-interactions.css replaces, so buttons had no ring. */
-        html:not([data-theme]) :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 3px solid var(--accent-strong); outline-offset: 2px; }
+        /* Light, Cyberpunk, Bread and Leek: Bootstrap sets outline: 0 and draws focus as a box-shadow,
+           which the keycap lip in micro-interactions.css replaces, so buttons had no ring (#4568). */
+        html:is(:not([data-theme]), [data-theme="cyberpunk"], [data-theme="bread"], [data-theme="leek"]) :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 3px solid var(--accent-strong); outline-offset: 2px; }
+        /* Cyberpunk keeps Bootstrap's pale fill on these alerts, so a ring there takes their dark ink. */
+        html[data-theme="cyberpunk"] #app-main .alert:not(.alert-warning) :focus-visible { outline-color: var(--bs-alert-color); }
         html:is([data-theme="night"], [data-theme="super-night"]) :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible,
         html:is([data-theme="night"], [data-theme="super-night"]) .navbar .nav-link:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 
@@ -4276,7 +4278,7 @@
                 <div class="card-body">
                     <section data-advanced-intro="dataset"></section>
                     <!-- Project Selector -->
-                    <div class="d-flex align-items-center gap-2 mb-3">
+                    <div class="d-flex flex-wrap flex-sm-nowrap align-items-center gap-2 mb-3">
                         <select class="form-select" id="dsb-project-select" style="max-width: 300px;" onchange="dsbOnProjectChange()" data-i18n-attr="aria-label:dataset.project.aria" aria-label="Dataset project">
                             <option value="" data-i18n="workbench.projects.select-empty">-- Select project --</option>
                         </select>
@@ -4301,12 +4303,12 @@
                     </div>
 
                     <!-- Toolbar -->
-                    <div class="d-flex align-items-center gap-2 mb-3">
+                    <div class="d-flex flex-wrap flex-sm-nowrap align-items-center gap-2 mb-3">
                         <button class="btn btn-sm btn-outline-secondary" onclick="dsbAddRow()"><i class="fas fa-plus me-1"></i><span data-i18n="dataset.row.add">Add Row</span></button>
                         <button class="btn btn-sm btn-outline-info" type="button" id="dsb-import-button" onclick="document.getElementById('dsb-json-file').click()"><i class="fas fa-file-import me-1"></i><span data-i18n="dataset.json.import">Import JSON</span></button>
                         <input type="file" id="dsb-json-file" data-i18n-attr="aria-label:dataset.json.aria" aria-label="Dataset samples JSON file" accept=".json" onchange="dsbImport(event)" style="display:none;">
                         <button class="btn btn-sm btn-outline-info" onclick="dsbExport()"><i class="fas fa-file-export me-1"></i><span data-i18n="dataset.json.export">Export JSON</span></button>
-                        <div class="ms-auto d-flex gap-2">
+                        <div class="ms-sm-auto d-flex flex-wrap flex-sm-nowrap gap-2">
                             <button class="btn btn-sm btn-success" id="dsb-btn-gen-all" onclick="dsbGenerateAll(false)"><i class="fas fa-play me-1"></i><span data-i18n="dataset.generate.pending">Generate Pending</span></button>
                             <button class="btn btn-sm btn-outline-success" id="dsb-btn-regen-all" onclick="dsbGenerateAll(true)"><i class="fas fa-redo me-1"></i><span data-i18n="dataset.generate.regen-all">Regen All</span></button>
                             <button class="btn btn-sm btn-danger" id="dsb-btn-cancel" onclick="dsbCancel()" style="display:none;"><i class="fas fa-stop me-1"></i><span data-i18n="dataset.cancel">Cancel</span></button>
@@ -4342,7 +4344,7 @@
 
                     <!-- Save section -->
                     <div class="card mt-3">
-                        <div class="card-body d-flex align-items-center gap-3">
+                        <div class="card-body d-flex flex-wrap flex-sm-nowrap align-items-center gap-3">
                             <button class="btn btn-primary" id="dsb-btn-save" onclick="dsbSave()"><i class="fas fa-save me-1"></i><span data-i18n="dataset.save">Save as Training Dataset</span></button>
                             <div>
                                 <label class="form-label mb-0 me-2" for="dsb-ref-select" data-i18n="dataset.ref.label">Reference Sample:</label>

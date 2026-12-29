@@ -16,6 +16,8 @@ Covers:
 - #4459: casting tag labels and remove buttons reach 4.5:1 in all 8 themes.
 - Light and both PC-98 themes: focus rings, status inks, unticked boxes, status icons,
   and read-only and disabled controls stay visible on cards, title bars and the navbar.
+- #4568: Cyberpunk, Bread and Leek draw a visible focus ring on the same controls.
+- #4010: Dataset Builder buttons keep whole words at 390 px and stay on one row at 1280 px.
 """
 import html
 import json
@@ -30,6 +32,45 @@ from tests.test_table_themes import extract_function
 from tests.frontend_source import build_frontend_js_dir
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
+
+
+def _get_dataset_buttons_js():
+    """JavaScript that shows the Dataset Builder and measures its buttons in the shortest and longest languages."""
+    labels = {}
+    for locale in ("en", "es-419"):
+        catalog = json.loads((STATIC / f"i18n/ui.{locale}.json").read_text(encoding="utf-8"))
+        messages = catalog.get("messages", catalog)
+        labels[locale] = {key: text for key, text in messages.items() if key.startswith("dataset.")}
+    return "const datasetLabels = " + json.dumps(labels).replace("</", "<\\/") + r""";
+    const getDatasetButtons = () => {
+        const tab = document.getElementById('dataset-builder-tab');
+        const form = document.getElementById('dsb-form-area');
+        const tabs = Array.from(document.querySelectorAll('.tab-content'));
+        const shown = [form, document.getElementById('dsb-btn-delete-project'), document.getElementById('dsb-btn-cancel')];
+        const before = [...tabs, ...shown].map((el) => el.style.display);
+        tabs.forEach((el) => { el.style.display = el === tab ? 'block' : 'none'; });
+        shown.forEach((el) => { el.style.display = ''; });
+        const result = {};
+        for (const [locale, labels] of Object.entries(datasetLabels)) {
+            tab.querySelectorAll('[data-i18n^="dataset."]').forEach((el) => { el.textContent = labels[el.dataset.i18n]; });
+            const buttons = Array.from(tab.querySelectorAll('button')).filter((el) => el.getClientRects().length).map((el) => {
+                const text = el.querySelector('span').firstChild;
+                const splitWords = Array.from(text.data.matchAll(/\S+/g)).filter((word) => {
+                    const range = document.createRange();
+                    range.setStart(text, word.index);
+                    range.setEnd(text, word.index + word[0].length);
+                    return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size > 1;
+                }).map((word) => word[0]);
+                const rect = el.getBoundingClientRect();
+                return { label: text.data, splitWords, top: Math.round(rect.top), height: rect.height, right: rect.right };
+            });
+            result[locale] = { buttons, formRight: form.getBoundingClientRect().right, windowWidth: window.innerWidth,
+                visibleWidth: document.documentElement.clientWidth, pageWidth: document.documentElement.scrollWidth };
+        }
+        tab.querySelectorAll('[data-i18n^="dataset."]').forEach((el) => { el.textContent = datasetLabels.en[el.dataset.i18n]; });
+        [...tabs, ...shown].forEach((el, index) => { el.style.display = before[index]; });
+        return result;
+    };"""
 
 
 def _inline_stylesheets(source):
@@ -881,7 +922,29 @@ def _load_rendered_fixture():
         out.polish[theme] = row;
     }
     advancedItem.closest('.dropdown-menu').classList.remove('show');
+    // The narrow-window menu button also sits on the dark navbar.
+    const menuButton = document.querySelector('.navbar-toggler');
+    menuButton.style.display = 'block';
+    out.menuButtonRing = {};
+    for (const theme of allThemes) {
+        applyTheme(theme, false);
+        out.menuButtonRing[theme] = ringRatio(menuButton);
+    }
+    menuButton.style.display = '';
+    // Alerts can hold buttons, such as Rebuild cast list. The Voices tab has a stronger ring rule of its own.
+    const alerts = document.createElement('div');
+    alerts.innerHTML = ['info', 'success', 'danger', 'warning'].map((kind) => `
+        <div class="alert alert-${kind}"><button type="button" class="btn btn-sm btn-outline-secondary" data-alert="${kind}">Go</button></div>`).join('');
+    document.getElementById('voices-tab').appendChild(alerts);
+    out.alertRings = {};
+    for (const theme of allThemes) {
+        applyTheme(theme, false);
+        out.alertRings[theme] = Object.fromEntries(Array.from(alerts.querySelectorAll('[data-alert]'),
+            (el) => [el.dataset.alert, ringRatio(el)]));
+    }
+    alerts.remove();
     polish.remove();
+    out.dataset = getDatasetButtons();
     settled.remove();
 
     const pre = document.createElement('pre');
@@ -890,7 +953,7 @@ def _load_rendered_fixture():
     document.body.appendChild(pre);
 })();
 """
-    source = source.replace("</body>", f"<script>{i18n}\n{theme_js}\n{casting}\n{probe}</script></body>")
+    source = source.replace("</body>", f"<script>{i18n}\n{theme_js}\n{casting}\n{_get_dataset_buttons_js()}\n{probe}</script></body>")
     with tempfile.TemporaryDirectory(prefix="aa2-ui-themes-") as directory:
         fixture = Path(directory) / "fixture.html"
         fixture.write_text(source, encoding="utf-8")
@@ -958,6 +1021,7 @@ def _load_390_checkbox_fixture():
             flexShrink: cs.flexShrink,
         };
     }
+    out.dataset = getDatasetButtons();
     const resultDoc = window.parent.document;
     const pre = resultDoc.createElement('pre');
     pre.id = 'checkbox-390-results';
@@ -965,7 +1029,7 @@ def _load_390_checkbox_fixture():
     resultDoc.body.appendChild(pre);
 })();
 """
-    source = source.replace("</body>", f"<script>{i18n}\n{theme_js}\n{probe}</script></body>")
+    source = source.replace("</body>", f"<script>{i18n}\n{theme_js}\n{_get_dataset_buttons_js()}\n{probe}</script></body>")
     # Wrap in a 390 px srcdoc iframe so Chromium does not clamp the viewport wider on Windows.
     wrapper = (
         '<html><body style="margin:0"><iframe style="border:0;width:390px;height:844px" '
@@ -1154,6 +1218,49 @@ class UiThemesContrastTests(unittest.TestCase):
             for control, ratio in rings.items():
                 with self.subTest(theme=theme, control=control):
                     self.assertGreaterEqual(ratio, 3.0)
+
+    def test_cyberpunk_bread_and_leek_draw_a_visible_focus_ring_on_every_kind_of_control(self):
+        """#4568: the raised button edge replaced Bootstrap's glow, and nothing else drew a ring."""
+        for theme in ("cyberpunk", "bread", "leek"):
+            rings = {**self.data["polish"][theme]["focus"], "nav menu button": self.data["menuButtonRing"][theme]}
+            self.assertEqual(14, len(rings))
+            for control, ratio in rings.items():
+                # On the bar and its menus, the themes' half-transparent glow tint is only 3.05:1 at worst.
+                minimum = 4.5 if control.startswith("nav ") else 3.0
+                with self.subTest(theme=theme, control=control):
+                    self.assertGreaterEqual(ratio, minimum)
+
+    def test_cyberpunk_bread_and_leek_rings_show_inside_every_kind_of_alert(self):
+        """#4568: most alerts keep Bootstrap's pale fill in Cyberpunk, where the light ring is about 1.1:1."""
+        for theme in ("cyberpunk", "bread", "leek"):
+            rings = self.data["alertRings"][theme]
+            self.assertEqual({"info", "success", "danger", "warning"}, set(rings))
+            for kind, ratio in rings.items():
+                with self.subTest(theme=theme, alert=kind):
+                    self.assertGreaterEqual(ratio, 3.0)
+
+    def test_dataset_builder_buttons_keep_whole_words_on_a_phone(self):
+        """#4010: the rows did not wrap, so 390 px squeezed Cancel to 44 px and split its word."""
+        self.assertEqual({"en", "es-419"}, set(self.chk390["dataset"]))
+        for locale, page in self.chk390["dataset"].items():
+            self.assertEqual(390, page["windowWidth"])
+            self.assertEqual(9, len(page["buttons"]))
+            with self.subTest(locale=locale, check="no sideways scrolling"):
+                self.assertLessEqual(page["pageWidth"], page["visibleWidth"])
+            for button in page["buttons"]:
+                with self.subTest(locale=locale, button=button["label"]):
+                    self.assertEqual([], button["splitWords"])
+                    self.assertGreaterEqual(button["height"], 44)
+                    self.assertLessEqual(button["right"], page["formRight"] + 0.5)
+
+    def test_dataset_builder_toolbar_stays_on_one_row_on_a_desktop(self):
+        """#4010: letting the rows wrap must not move the desktop toolbar."""
+        for locale, page in self.data["dataset"].items():
+            with self.subTest(locale=locale):
+                toolbar = page["buttons"][2:8]
+                self.assertEqual(1, len({button["top"] for button in toolbar}))
+                # Generate Pending, Regen All and Cancel end at the right edge of the form.
+                self.assertAlmostEqual(page["formRight"], toolbar[-1]["right"], delta=1)
 
     def test_light_status_inks_and_links_meet_aa_on_white_and_on_panels(self):
         """Bootstrap's cyan, red, green and blue were 1.9:1 to 4.3:1 on Light's grey panels."""
