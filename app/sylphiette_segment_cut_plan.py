@@ -89,6 +89,7 @@ from sylphiette_segment_step import (
     MATRIX_REPORT_QUOTE_CUT_PLAN,
     MIXED_QUOTE_CUT_PLAN,
     NATIVE_AUTO_QUOTE_PLAN,
+    OPEN_SPEECH_CUT_PLANS,
     ORDERED_ASIDE_NATIVE_QUOTE_PLAN,
     ORDERED_ASIDE_QUOTE_CUT_PLAN,
     PARSE_AGREEMENT_NATIVE_QUOTE_PLAN,
@@ -107,6 +108,8 @@ from sylphiette_segment_step import (
     REPORT_SUBJECT_QUOTE_CUT_PLAN,
     SCOPED_NATIVE_QUOTE_PLAN,
     SCOPED_QUOTE_CUT_PLAN,
+    SPEECH_AUTO_CUT_PLAN,
+    SPEECH_CONTEXT_AUTO_PLAN,
     SPEECH_CUT_PLANS,
     TAIL_AUTO_CUT_PLAN,
     TIMED_QUALIFIER_NATIVE_QUOTE_PLAN,
@@ -185,13 +188,15 @@ NATIVE_QUOTE_PLANS = (PREVIOUS_NATIVE_AUTO_PLAN, GROUNDED_NATIVE_QUOTE_PLAN, ATT
                       READING_NATIVE_QUOTE_PLAN, BOUND_NATIVE_QUOTE_PLAN,
                       READER_EVENT_NATIVE_QUOTE_PLAN, ADJACENT_NATIVE_QUOTE_PLAN, REFERENCE_NATIVE_QUOTE_PLAN, SCOPED_NATIVE_QUOTE_PLAN, CONTEXT_NATIVE_QUOTE_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN, DEVICE_NATIVE_QUOTE_PLAN, EVENT_NATIVE_QUOTE_PLAN, TIME_NATIVE_QUOTE_PLAN, ASSERTION_NATIVE_QUOTE_PLAN, MAIN_CLAUSE_NATIVE_QUOTE_PLAN, ASIDE_SPAN_NATIVE_QUOTE_PLAN, ORDERED_ASIDE_NATIVE_QUOTE_PLAN, HOST_PREDICATE_NATIVE_QUOTE_PLAN, QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN, ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN, TIMED_QUALIFIER_NATIVE_QUOTE_PLAN, MATRIX_REPORT_NATIVE_QUOTE_PLAN, REPORT_SUBJECT_NATIVE_QUOTE_PLAN, PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 NATIVE_CONTEXT_PLANS = (NATIVE_CONTEXT_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN, PREVIOUS_NATIVE_AUTO_PLAN)
-_CONTEXT_BINARY_PLANS = (CONTEXT_BINARY_AUTO_CUT_PLAN, CONTEXT_BINARY_RANK_CUT_PLAN,
+_CONTEXT_BINARY_PLANS = (CONTEXT_BINARY_AUTO_CUT_PLAN, SPEECH_CONTEXT_AUTO_PLAN, CONTEXT_BINARY_RANK_CUT_PLAN,
                          PREVIOUS_CONTEXT_AUTO_PLAN, _PREVIOUS_CONTEXT_RANK_PLAN)
 _BINARY_CUT_PLANS = (BINARY_TAIL_AUTO_CUT_PLAN, BINARY_TAIL_RANK_CUT_PLAN, *_CONTEXT_BINARY_PLANS)
 _CONTEXT_SIZED_PLANS = (*_CONTEXT_BINARY_PLANS, *NATIVE_CONTEXT_PLANS)
 _RANK_BOUNDARY_POLICIES = {
     PREVIOUS_AUTO_CUT_PLAN: 'event_phrase',
     PREVIOUS_CONTEXT_AUTO_PLAN: 'event_phrase',
+    SPEECH_AUTO_CUT_PLAN: 'event_phrase',
+    SPEECH_CONTEXT_AUTO_PLAN: 'event_phrase',
     _PREVIOUS_CONTEXT_RANK_PLAN: 'event_phrase',
     _INPUT_RANK_PLAN: 'event_phrase',
     DEVICE_QUOTE_CUT_PLAN: 'event_phrase',
@@ -333,8 +338,6 @@ def get_saved_plan_fields(plan, *, params=None):
 # field was planned with characters / 3 and is replayed with it.
 OUTPUT_ESTIMATE_KEY = "segment_output_estimate"
 UNSPACED_OUTPUT_ESTIMATE = "unspaced_v1"
-# The same estimate, for a book in its own marks whose cuts count a speech that an earlier paragraph leaves open (#4580).
-OPEN_SPEECH_OUTPUT_ESTIMATE = "unspaced_open_speech_v1"
 
 
 def get_layout_output_estimate(saved):
@@ -342,14 +345,11 @@ def get_layout_output_estimate(saved):
 
     `saved` is a receipt spec or checkpoint fingerprint. This is the one place
     that decides which estimate replays a saved layout (Rule 15); a new run
-    passes True itself. A layout that also counts open speeches gives its own
-    value, which is true too, so the run saves that value again.
+    passes True itself.
     """
     value = (saved or {}).get(OUTPUT_ESTIMATE_KEY)
     if value is None:
         return False
-    if value == OPEN_SPEECH_OUTPUT_ESTIMATE:
-        return value
     if value != UNSPACED_OUTPUT_ESTIMATE:
         raise ValueError("Saved generation layout has an unknown output estimate.")
     return True
@@ -359,15 +359,10 @@ def get_output_estimate_fields(count_unspaced_scripts, source_text):
     """-> the field a saved layout records, or {} when both estimates agree.
 
     Text without a counted character gets the same estimate either way, so its
-    receipts and checkpoints stay exactly what they were before #3433. Only a
-    book in its own marks also records that its cuts count open speeches.
+    receipts and checkpoints stay exactly what they were before #3433.
     """
-    if count_unspaced_scripts == OPEN_SPEECH_OUTPUT_ESTIMATE:
-        return {OUTPUT_ESTIMATE_KEY: OPEN_SPEECH_OUTPUT_ESTIMATE}
     if count_unspaced_scripts and _UNSPACED_SCRIPT_CHARACTER.search(source_text):
         return {OUTPUT_ESTIMATE_KEY: UNSPACED_OUTPUT_ESTIMATE}
-    if count_unspaced_scripts and get_book_style(source_text):
-        return {OUTPUT_ESTIMATE_KEY: OPEN_SPEECH_OUTPUT_ESTIMATE}
     return {}
 
 
@@ -519,7 +514,7 @@ def get_open_speech_marks(style):
         opener = rf"(?<![^\W{_UNSPACED_LETTER}]){opener}(?=\S)"
     if style[1] in "'’":  # No apostrophe inside a word: `don't`
         closer += rf"(?![^\W{_UNSPACED_LETTER}])"
-    return re.compile(rf"(?P<gap>\n\s*\n)|(?P<opener>{opener})|{closer}")
+    return re.compile(rf"(?P<gap>\n[^\S\n]*\n\s*)|(?P<opener>{opener})|{closer}")
 
 
 def get_open_speech(chunk, marks, is_open):
@@ -634,7 +629,8 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
             source_text, chunk_size, params, relocate_source_cuts=plan,
             count_unspaced_scripts=count_unspaced_scripts, context_windows=context_windows)
     except TokenBudgetError:
-        if not count_unspaced_scripts or params.quotation_style == "":
+        if (chunk_size > 30000 or get_saved_cut_plan(plan, params=params) not in OPEN_SPEECH_CUT_PLANS
+                or not _get_own_style(source_text, params)):
             raise
         # The run splits a chunk that is too long to ask about. So a speech that stays open is no reason to refuse a book.
         records, forecast = _get_segment_layout(
@@ -645,6 +641,11 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
         return records, forecast
     proven = _get_speech_records(source_text, records)
     return (records, forecast) if proven is records else (proven, None)
+
+
+def _get_own_style(source_text, params):
+    """-> the marks of a book that has its own, or "". With None the planner looks for them itself."""
+    return get_book_style(source_text) if params.quotation_style is None else params.quotation_style
 
 
 def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts, count_unspaced_scripts, context_windows,
@@ -708,11 +709,11 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
     mixed_siblings = is_scene_quote_policy(rank_policy)
 
     grounded = _is_grounded_quote_policy(get_segment_auto_quote_policy(params))
-    # The fixed reading can miss an open speech in a book with its own marks. With None the reader looks for the style itself.
-    own_style = fresh and check_short and get_segment_auto_quote_policy(params) is True and (
-        get_book_style(source_text) if params.quotation_style is None else params.quotation_style)
-    # A layout from before #4580 has no saved estimate, and it keeps its cuts.
-    speech_marks = get_open_speech_marks(own_style) if own_style and count_unspaced_scripts and count_open_speech else None
+    # The fixed reading can miss an open speech in a book with its own marks.
+    own_style = fresh and check_short and get_segment_auto_quote_policy(params) is True and _get_own_style(source_text, params)
+    # A layout from before #4580 has an earlier plan name, and it keeps its cuts.
+    speech_marks = (get_open_speech_marks(own_style)
+                    if own_style and saved_plan in OPEN_SPEECH_CUT_PLANS and count_open_speech else None)
 
     def read_quotes(group, *, proposal=False, **context):
         # Earlier planners omitted bracket roles on proposed cuts. Keep that for replay.

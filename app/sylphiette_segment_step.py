@@ -1322,11 +1322,13 @@ REPORT_SUBJECT_QUOTE_CUT_PLAN = 'report_subject_quote_roles_bounded_splits'
 # #2625: report_subject_v1's grammar, accepted only where a dependency parse
 # picks the same matrix report verb. The parser versions are saved beside it.
 PREVIOUS_AUTO_CUT_PLAN = 'parse_agreement_quote_roles_bounded_splits'
-AUTO_QUOTE_CUT_PLAN = 'speech_parse_agreement_quote_roles_bounded_splits'
+SPEECH_AUTO_CUT_PLAN = 'speech_parse_agreement_quote_roles_bounded_splits'
+AUTO_QUOTE_CUT_PLAN = 'open_speech_parse_agreement_quote_roles_bounded_splits'
 TAIL_AUTO_CUT_PLAN = 'tail_parse_agreement_quote_roles_bounded_splits'
 BINARY_TAIL_AUTO_CUT_PLAN = 'binary_tail_parse_agreement_quote_roles_bounded_splits'
 PREVIOUS_CONTEXT_AUTO_PLAN = 'context_binary_tail_parse_agreement_quote_roles_bounded_splits'
-CONTEXT_BINARY_AUTO_CUT_PLAN = 'speech_context_binary_tail_parse_agreement_quote_roles_bounded_splits'
+SPEECH_CONTEXT_AUTO_PLAN = 'speech_context_binary_tail_parse_agreement_quote_roles_bounded_splits'
+CONTEXT_BINARY_AUTO_CUT_PLAN = 'open_speech_context_binary_tail_parse_agreement_quote_roles_bounded_splits'
 # Native CLI without cut relocation still needs a durable segmentation policy.
 GROUNDED_NATIVE_QUOTE_PLAN = 'grounded_quote_roles_original_cuts'
 ATTACHED_NATIVE_QUOTE_PLAN = 'attached_quote_roles_original_cuts'
@@ -1356,7 +1358,11 @@ REPORT_SUBJECT_NATIVE_QUOTE_PLAN = 'report_subject_quote_roles_original_cuts'
 PARSE_AGREEMENT_NATIVE_QUOTE_PLAN = 'parse_agreement_quote_roles_original_cuts'
 PREVIOUS_NATIVE_AUTO_PLAN = 'context_parse_agreement_quote_roles_original_cuts'
 NATIVE_AUTO_QUOTE_PLAN = 'speech_context_parse_agreement_quote_roles_original_cuts'
-SPEECH_CUT_PLANS = (AUTO_QUOTE_CUT_PLAN, CONTEXT_BINARY_AUTO_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+# These also count a speech that an earlier paragraph leaves open (#4580). SPEECH_AUTO_CUT_PLAN and SPEECH_CONTEXT_AUTO_PLAN
+# do not, so a run saved under them keeps its cuts.
+OPEN_SPEECH_CUT_PLANS = (AUTO_QUOTE_CUT_PLAN, CONTEXT_BINARY_AUTO_CUT_PLAN)
+SPEECH_CUT_PLANS = (AUTO_QUOTE_CUT_PLAN, CONTEXT_BINARY_AUTO_CUT_PLAN, SPEECH_AUTO_CUT_PLAN,
+                    SPEECH_CONTEXT_AUTO_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 
 
 def get_auto_quote_policy(plan):

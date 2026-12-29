@@ -318,8 +318,8 @@
     , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_a_saved_run_keeps_the_cuts_and_the_fields_that_it_has"
     , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_another_target_size_does_not_keep_the_open_speech_of_the_last_one"
     , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_every_chunk_behind_an_open_speech_leaves_room_for_the_ending"
-    , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_only_a_book_in_its_own_marks_records_that_its_cuts_count_open_speeches"
     , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_only_a_layout_that_counts_open_speeches_is_planned_again"
+    , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_the_name_of_the_cut_plan_tells_whether_a_layout_counts_open_speeches"
     , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_the_run_asks_about_a_chunk_that_a_speech_runs_into_whatever_its_own_marks_say"
     , "tests.test_admitted_speech_cuts.OpenSpeechBudgetTests.test_what_leaves_a_speech_open"
     , "tests.test_admitted_speech_cuts.RelocationBudgetTests.test_a_closed_turn_does_not_charge_the_next_move_for_an_ending"
@@ -339,6 +339,7 @@
   ]
   , "test_admitted_speech_recovery": [
     "tests.test_admitted_speech_recovery.AdmittedSpeechRecoveryTests.test_a_book_in_its_own_marks_resumes_after_an_update_reads_them_in_another_way"
+    , "tests.test_admitted_speech_recovery.AdmittedSpeechRecoveryTests.test_a_run_saved_before_open_speeches_counted_finishes_on_the_cuts_that_it_has"
     , "tests.test_admitted_speech_recovery.AdmittedSpeechRecoveryTests.test_cancelled_after_a_speech_can_resume_without_requesting_its_last_words"
     , "tests.test_admitted_speech_recovery.AdmittedSpeechRecoveryTests.test_stripped_line_feed_still_refuses_skip_after_model_failure"
   ]

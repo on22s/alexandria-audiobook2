@@ -501,12 +501,12 @@ class OpenSpeechBudgetTests(unittest.TestCase):
 
     STYLES = ("‘’", "””", "''", "»»", "‚‘", "›‹")
 
-    def get_layout(self, book, style, limit=None, count=True, size=1500):
+    def get_layout(self, book, style, limit=None, plan=True, size=1500):
         """-> the chunks of the book, or None when the planner refuses it."""
         params = replace(TIGHT, quotation_style=style, max_input_tokens=limit)
         try:
             return [record["text"] for record in tp.get_segment_chunk_records(
-                book, size, params, relocate_source_cuts=True, count_unspaced_scripts=count, context_windows=[10000])]
+                book, size, params, relocate_source_cuts=plan, context_windows=[10000])]
         except TokenBudgetError:
             return None
 
@@ -576,47 +576,72 @@ class OpenSpeechBudgetTests(unittest.TestCase):
             book = get_open_speech_book(style)
             required = self.get_largest(self.get_layout(book, style), style)
             # No target leaves room for an ending here. The run splits a request that is too long.
-            before = self.get_layout(book, style, required - 400, count=False)
+            before = self.get_layout(book, style, required - 400, plan=step.SPEECH_CONTEXT_AUTO_PLAN)
             self.assertIsNotNone(before)
             self.assertGreater(self.get_largest(before, style), required - 400)
             self.assertEqual(before, self.get_layout(book, style, required - 400))
             self.assertIsNone(self.get_layout(book, style, required - 600))
 
     def test_only_a_layout_that_counts_open_speeches_is_planned_again(self):
-        for style, count, plans in (("‘’", True, 2), ("‘’", planner.OPEN_SPEECH_OUTPUT_ESTIMATE, 2), ("‘’", False, 1), ("“”", True, 1)):
-            with self.subTest(style=style, count=count), \
+        # `passed` is the style that the caller gives. With None the planner looks for it in the book.
+        for style, passed, plan, size, plans in (
+                ("‘’", "‘’", True, 1500, 2), ("‘’", "‘’", True, 30000, 2), ("‘’", "‘’", True, 30001, 1),
+                ("‘’", None, True, 1500, 2),
+                ("‘’", "‘’", tp.CONTEXT_BINARY_AUTO_CUT_PLAN, 1500, 2), ("‘’", "‘’", tp.AUTO_QUOTE_CUT_PLAN, 1500, 2),
+                ("‘’", "‘’", step.SPEECH_CONTEXT_AUTO_PLAN, 1500, 1), ("‘’", "‘’", step.SPEECH_AUTO_CUT_PLAN, 1500, 1),
+                ("“”", "", True, 1500, 1), ("“”", None, True, 1500, 1)):
+            with self.subTest(style=style, passed=passed, plan=plan, size=size), \
                     patch.object(planner, "_get_segment_layout", side_effect=TokenBudgetError("no room")) as layout:
-                self.assertIsNone(self.get_layout(get_open_speech_book(style), style if style == "‘’" else "", 100, count))
+                self.assertIsNone(self.get_layout(get_open_speech_book(style), passed, 100, plan, size))
                 self.assertEqual(plans, layout.call_count)
 
     def test_a_saved_run_keeps_the_cuts_and_the_fields_that_it_has(self):
+        # A run saved by the build before #4580 has these cuts at this limit. Both `・` and Chinese text save an output estimate.
+        saved_cuts, estimate = [204, 1379, 1379, 1471, 827], tp.UNSPACED_OUTPUT_ESTIMATE
+        for ending, saved_estimate in (("", None), ("The menu listed tea・rice.", estimate), ("他说：‘你好。’", estimate)):
+            book = get_open_speech_book("‘’") + "\n\n" * bool(ending) + ending
+            required = self.get_largest(self.get_layout(book, "‘’"), "‘’")
+
+            def admit(plan, count=True, *, _book=book, _limit=required - 1):
+                return canonical_spec(
+                    prepared_text=_book, model_name="fixture", chunk_size=1500, options={}, relocate_source_cuts=plan,
+                    params=replace(TIGHT, quotation_style="‘’", max_input_tokens=_limit), count_unspaced_scripts=count,
+                    context_rescue={"context_rescue_windows": [10000]})
+
+            fresh, before = admit(True), admit(step.SPEECH_CONTEXT_AUTO_PLAN)
+            self.assertEqual(saved_cuts + [len(ending)] * bool(ending), [len(r["text"]) for r in before["chunk_records"]])
+            self.assertNotEqual(before["spec"]["chunk_digests"], fresh["spec"]["chunk_digests"])
+            for name, plan, spec in (("fresh", tp.CONTEXT_BINARY_AUTO_CUT_PLAN, fresh["spec"]),
+                                     ("before", step.SPEECH_CONTEXT_AUTO_PLAN, before["spec"])):
+                # A later build can read the marks of the book in another way, and even find another style.
+                with self.subTest(run=name, ending=ending), patch.object(quotes, "_get_chunk_marks", return_value=None), \
+                        patch.object(planner, "get_book_style", return_value=""):
+                    self.assertEqual((plan, saved_estimate), (spec["relocate_source_cuts"], spec.get(tp.OUTPUT_ESTIMATE_KEY)))
+                    self.assertEqual(spec, admit(tp.get_source_cut_plan(spec), tp.get_layout_output_estimate(spec))["spec"])
+
+    def test_the_name_of_the_cut_plan_tells_whether_a_layout_counts_open_speeches(self):
+        self.assertEqual((tp.AUTO_QUOTE_CUT_PLAN, tp.CONTEXT_BINARY_AUTO_CUT_PLAN), step.OPEN_SPEECH_CUT_PLANS)
+        for plan, new_plan, name in (
+                (step.SPEECH_AUTO_CUT_PLAN, tp.AUTO_QUOTE_CUT_PLAN, "speech_parse_agreement_quote_roles_bounded_splits"),
+                (step.SPEECH_CONTEXT_AUTO_PLAN, tp.CONTEXT_BINARY_AUTO_CUT_PLAN,
+                 "speech_context_binary_tail_parse_agreement_quote_roles_bounded_splits")):
+            with self.subTest(plan=plan):
+                self.assertEqual(name, plan)  # The name in the runs that are saved already.
+                self.assertNotIn(plan, step.OPEN_SPEECH_CUT_PLANS)
+                self.assertIn(plan, step.SPEECH_CUT_PLANS)
+                self.assertIs(True, tp.get_auto_quote_policy(plan))
+                for read_plan in (tp.get_source_cut_plan, tp.get_checkpoint_cut_plan):
+                    self.assertEqual(plan, read_plan(tp.get_saved_plan_fields(plan)))
+                # A book in ordinary marks has the same cuts under both names. Here one moves from behind `Rev.`.
+                ordinary = BOOK.replace("Rev. Green.", "Rev. Green,")
+                chunks = get_chunks(ordinary, len(LEFT), plan=plan)
+                self.assertTrue(chunks[1].startswith("Nora hurried past the Rev. Green,"))
+                self.assertEqual(get_chunks(ordinary, len(LEFT), plan=new_plan), chunks)
+        # The output estimate says only how the reply is sized (#3433). It does not depend on the marks of the book.
         book = get_open_speech_book("‘’")
-        required = self.get_largest(self.get_layout(book, "‘’"), "‘’")
-        params = replace(TIGHT, quotation_style="‘’", max_input_tokens=required - 1)
-
-        def admit(count, plan=True):
-            return canonical_spec(prepared_text=book, model_name="fixture", chunk_size=1500, params=params, options={},
-                                  relocate_source_cuts=plan, count_unspaced_scripts=count,
-                                  context_rescue={"context_rescue_windows": [10000]})["spec"]
-
-        fresh, before = admit(True), admit(False)
-        self.assertEqual("unspaced_open_speech_v1", fresh.get("segment_output_estimate"))
-        self.assertNotIn("segment_output_estimate", before)  # What a run saved before #4580 has.
-        self.assertNotEqual(before["chunk_digests"], fresh["chunk_digests"])
-        for name, spec in (("fresh", fresh), ("before", before)):
-            # A later build can read the marks of the book in another way, and even find another style.
-            with self.subTest(run=name), patch.object(quotes, "_get_chunk_marks", return_value=None), \
-                    patch.object(planner, "get_book_style", return_value=""):
-                self.assertEqual(spec, admit(tp.get_layout_output_estimate(spec), tp.get_source_cut_plan(spec)))
-
-    def test_only_a_book_in_its_own_marks_records_that_its_cuts_count_open_speeches(self):
-        book, chinese = get_open_speech_book("‘’"), "\n\n他说：‘你好。’"
-        key, counted, open_speech = tp.OUTPUT_ESTIMATE_KEY, tp.UNSPACED_OUTPUT_ESTIMATE, planner.OPEN_SPEECH_OUTPUT_ESTIMATE
-        for count, text, fields in ((True, book, {key: open_speech}), (False, book, {}), (True, book + chinese, {key: counted}),
-                                    (True, get_open_speech_book("“”"), {}), (open_speech, "Plain text.", {key: open_speech})):
-            with self.subTest(count=count, text=text[-12:]):
-                self.assertEqual(fields, tp.get_output_estimate_fields(count, text))
-        self.assertEqual(open_speech, tp.get_layout_output_estimate({key: open_speech}))
+        self.assertEqual({}, tp.get_output_estimate_fields(True, book))
+        self.assertEqual({tp.OUTPUT_ESTIMATE_KEY: tp.UNSPACED_OUTPUT_ESTIMATE},
+                         tp.get_output_estimate_fields(True, book + "\n\n他说：‘你好。’"))
 
     def test_what_leaves_a_speech_open(self):
         # Each case is (style, is one open before?, chunk, does it run on into the chunk?, is one open behind the chunk?).
@@ -626,6 +651,10 @@ class OpenSpeechBudgetTests(unittest.TestCase):
                 ("‘’", True, "It rained.\n\nWe went home.", True, True), ("‘’", True, "Then go home.’ It rained.", True, False),
                 ("‘’", True, "‘Then go,’ said Nora.", False, False), ("‘’", True, "It rained. ‘Then go,’ said Nora.", False, False),
                 ("‘’", True, "It rained.\n\n‘Then go,’ said Nora.", True, False),
+                ("‘’", True, "It rained.\n\n  ‘Then go,’ said Nora.", True, False),
+                ("‘’", True, "It rained.\n \n\t‘Then go,’ said Nora.", True, False),
+                ("‘’", True, "It rained.\n  ‘Then go,’ said Nora.", False, False),
+                ("‘’", False, "‘ Keep left", False, False), ("»»", False, "»Wait—» he said.", False, False),
                 ("‘’", True, "It rained.\n\nNora said, ‘Then go.", False, True),
                 ("‘’", True, "Go.’\n\nNora said, ‘Then go.", True, True),
                 ("‘’", True, "I don’t know. It’s late.", True, True), ("‘’", False, "The boys’ coats hung there.", False, False),

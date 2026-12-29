@@ -172,16 +172,16 @@ class SpeechCutProperties(unittest.TestCase):
         book = book.replace("<", style[0]).replace(">", style[1])
         params = replace(TIGHT, quotation_style=style)
 
-        def plan(limit=None, count=True):
+        def plan(limit=None, cut_plan=True):
             try:
                 return [record["text"] for record in tp.get_segment_chunk_records(
-                    book, 1700, replace(params, max_input_tokens=limit), relocate_source_cuts=True,
-                    count_unspaced_scripts=count, context_windows=[10000])]
+                    book, 1700, replace(params, max_input_tokens=limit), relocate_source_cuts=cut_plan,
+                    context_windows=[10000])]
             except TokenBudgetError:
                 return None
 
         limit = max(get_carried_sizes(plan(), params)) + spare
-        before = plan(limit, count=False)
+        before = plan(limit, cut_plan=planner.SPEECH_CONTEXT_AUTO_PLAN)
         with patch.object(planner, "_get_segment_layout", wraps=planner._get_segment_layout) as layout:
             chunks = plan(limit)
         if layout.call_count == 1:
@@ -189,4 +189,4 @@ class SpeechCutProperties(unittest.TestCase):
         else:
             self.assertEqual(before, chunks)
         with patch.object(quotes, "_get_chunk_marks", return_value=None):
-            self.assertEqual((chunks, before), (plan(limit), plan(limit, count=False)))
+            self.assertEqual((chunks, before), (plan(limit), plan(limit, cut_plan=planner.SPEECH_CONTEXT_AUTO_PLAN)))
