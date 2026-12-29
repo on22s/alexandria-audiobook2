@@ -75,6 +75,7 @@ function setup() {
         setTimeout: (fn) => { state.timers.push(fn); },
     };
     vm.createContext(context);
+    const failure = require(process.argv[3])(context, source);
     vm.runInContext(handlerSource, context);
     const event = () => ({
         target: { closest: (selector) => selector === '[data-checked-download]' ? link : null },
@@ -82,7 +83,7 @@ function setup() {
         preventDefault() { this.defaultPrevented = true; },
     });
     return {
-        context, state, event, link,
+        context, state, event, link, failure,
         flush() { state.timers.splice(0).forEach((fn) => fn()); },
     };
 }
@@ -122,6 +123,18 @@ async function nativeCase(configure) {
         blob: async () => { refused.state.blobCalls += 1; return BLOB; } });
     const evRefused = refused.event();
     await refused.state.handler(evRefused);
+
+    const localized = setup();
+    localized.failure.useSpanish();
+    localized.context.fetchImpl = async () => new Response(JSON.stringify(localized.failure.payload), {status: 409});
+    const evLocalized = localized.event();
+    await localized.state.handler(evLocalized);
+    const keyOnly = setup();
+    keyOnly.failure.useSpanish();
+    keyOnly.context.fetchImpl = async () => new Response(
+        JSON.stringify({...keyOnly.failure.payload, detail: null}), {status: 409, statusText: 'Conflict'});
+    const evKeyOnly = keyOnly.event();
+    await keyOnly.state.handler(evKeyOnly);
 
     // (b) 200: one fetch, one download from the response, object URL revoked.
     const ok = setup();
@@ -176,7 +189,12 @@ async function nativeCase(configure) {
     double.flush();
 
     console.log(JSON.stringify({
+        keyOnly: snapshot(keyOnly, evKeyOnly),
         refused: snapshot(refused, evRefused),
+        localized: snapshot(localized, evLocalized, {
+            errors: localized.failure.errors,
+            expected: localized.context.messages['core.download.refused'].replace('{detail}', localized.failure.translated),
+        }),
         ok: snapshot(ok, evOk),
         fallback: snapshot(fallback, evFallback),
         down: snapshot(down, evDown),
@@ -196,12 +214,26 @@ class CheckedDownloadTests(unittest.TestCase):
     def setUpClass(cls):
         with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False, encoding='utf-8') as handle:
             handle.write(HARNESS % {'marker': json.dumps(MARKER)})
-        result = subprocess.run(['node', handle.name, str((build_frontend_js_dir() / 'app-core.js'))],
+        result = subprocess.run(['node', handle.name, str((build_frontend_js_dir() / 'app-core.js')),
+                                 str(Path(__file__).with_name('fetch_errors.cjs'))],
                                 capture_output=True, text=True, encoding='utf-8', timeout=60)
         Path(handle.name).unlink()
         if result.returncode != 0:
             raise AssertionError(result.stderr)
         cls.results = json.loads(result.stdout)
+
+    def test_app_error_keeps_download_status_and_localizes_its_reason(self):
+        case = self.results['localized']
+        self.assertEqual([case['expected'], 'error'], case['toasts'][-1])
+        self.assertEqual(case['toasts'][-1], self.results['keyOnly']['toasts'][-1])
+        self.assertEqual(1, case['fetchCalls'])
+        self.assertEqual([], case['downloads'])
+        self.assertFalse(case['leftMarked'])
+        error, = case['errors']
+        self.assertEqual(409, error['status'])
+        self.assertEqual('error.task.already_running', error['messageKey'])
+        self.assertEqual({'task': 'Audio'}, error['messageValues'])
+        self.assertEqual({'run': 42}, error['data'])
 
     def test_refusal_shows_the_server_reason_and_does_not_download(self):
         refused = self.results['refused']
