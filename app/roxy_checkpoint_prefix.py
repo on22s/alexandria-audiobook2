@@ -1954,39 +1954,112 @@ def _matches_compact_rows(chunk, rows):
     return row is None
 
 
+# Two older readings of a compact unit: the marks that opened speech, closed it, or did either. The rows printed the
+# other dialogue marks.
+_OLDER_UNIT_MARKS = (("“「『", "”」』", "\"＂"), ("“「『„", "”」』", "\"＂«»"))
+_PRINTED_UNIT_MARKS = "'‘’‚‛«»„—–―"
+# Until 2026-12-11 the tag of a dash turn ended at its first comma (`— ¿Veis —dijo el otro, en voz baja—, cómo?`).
+_OLDER_DASH_TAG = lazy_compile("([—–―][^—–―]+)[—–―]([^,—–―]+,)(.+)")
+
+
+def _iter_unit_readings(unit):
+    """Yield (regions, marks that the rows print too) for each way a build has split a compact unit."""
+    yield analyze_outer_quote_regions(unit)["regions"], ""
+    for opens, closes, turns in _OLDER_UNIT_MARKS:
+        printed = "".join(mark for mark in _PRINTED_UNIT_MARKS if mark not in opens + turns)
+        regions, role = [], "NARRATOR"
+        for part in re.split(f"([{opens}{closes}{turns}])", unit):
+            if part and part in opens + closes + turns:
+                role = "SPOKEN" if part in opens or (part in turns and role == "NARRATOR") else "NARRATOR"
+            elif part.strip():
+                regions.append({"type": role, "text": part})
+        # With one role only, a reading that drops the guillemets cannot tell that a row lost them.
+        if "«" in printed or len({region["type"] for region in regions}) > 1:
+            yield regions, printed
+    # A dash line was one speech, and the next line narration. With no second dash or line, that is the fault of #4424.
+    if unit.startswith(("—", "–", "―")) and re.search("\n|.[—–―]", unit):
+        for tag in (None, _OLDER_DASH_TAG):
+            regions = []
+            for line in map(str.strip, unit.split("\n")):
+                parts = tag and tag.fullmatch(line)
+                regions += zip(("SPOKEN", "NARRATOR", "SPOKEN"), parts.groups(), strict=True) if parts else [
+                    ("SPOKEN" if line.startswith(("—", "–", "―")) else "NARRATOR", line)]
+            yield [{"type": role, "text": text.lstrip("—–―")} for role, text in regions], _PRINTED_UNIT_MARKS
+
+
+def _get_text_to_last_letter(text):
+    return text[:next((i for i in range(len(text), 0, -1) if text[i - 1].isalnum()), 0)]
+
+
+def _get_unit_end(saved, at, regions, printed):
+    """-> where a unit with these regions ends in the (character, row) pairs `saved`, or None if the rows differ."""
+    from bracket_roles import BRACKET_ROLE_FIELD
+
+    expected = [(char, region["type"]) for region in regions for char in _get_text_to_last_letter(region["text"])
+                if char.isalnum() or char in printed]
+    missing = sum(char.isalnum() for char, _ in expected)
+    found = []
+    while missing and at < len(saved):
+        if saved[at][0].isalnum() or saved[at][0] in printed:
+            found.append(saved[at])
+            missing -= saved[at][0].isalnum()
+        at += 1
+    # The marks before the first letter can belong to the unit before this one.
+    found = found[len(found) - len(expected):]
+    if [char for char, _ in found] != [char for char, _ in expected]:
+        return None
+    roles = {(role, row["type"]) for (_, role), (_, row) in zip(expected, found, strict=True)
+             if not row.get(BRACKET_ROLE_FIELD)}
+    labels = {label for _, label in roles}
+    # A unit that mixes speech and narration keeps its own roles unless the label is SYSTEM.
+    if labels == {SYSTEM_SPEAKER} or len({region["type"] for region in regions}) < 2:
+        return at if len(labels) < 2 else None
+    return at if all(role == label for role, label in roles) else None
+
+
 def _contradicts_compact_units(chunk, rows, analysis):
     """Do these rows hold a role that no compact reply could give a unit, or other words than the units have?
 
     The marks of a unit fix its roles where it mixes speech and narration. A unit without marks has one label. The
-    regions of the chunk do not show a speech such as `Va,` in `Il sourit. — Va, dit-il.` (#4424). A build that knew
-    no dash dialogue kept such a unit whole in one row. The book's own bracket choice can give a row any role.
+    regions of the chunk do not show a speech such as `Va,` in `Il sourit. — Va, dit-il.` (#4424). An older build can
+    have split a unit in another way, and `_iter_unit_readings` has those ways. Only narration can run on into the next
+    unit. The book's own bracket choice can give a row any role.
     """
     from bracket_roles import BRACKET_ROLE_FIELD
     from compact_pass1 import get_compact_units
 
-    saved = [(char, row) for row in rows for char in row["text"] if char.isalnum()]
+    saved = [(char, row) for row in rows for char in _get_text_to_last_letter(row["text"])]
     at = 0
-    for unit in get_compact_units(chunk, analysis)[0]:
-        regions = analyze_outer_quote_regions(unit)["regions"]
-        words = [(char, region["type"]) for region in regions for char in region["text"] if char.isalnum()]
-        printed = [(char, None) for char in unit if char.isalnum()]
-        # No region has a printed speaker label (`TOM: “Go!”`). An earlier build could keep it, and then read other roles.
-        found, expected = next(((saved[at:at + len(chars)], chars) for chars in ([words, printed] if words else [printed])
-                                if [char for char, _ in saved[at:at + len(chars)]] == [char for char, _ in chars]), (None, ()))
-        if found is None:
+    units, tags = get_compact_units(chunk, analysis)
+    for unit in units:
+        # A tag line has one label whatever marks it holds.
+        readings = [((), "")] if unit in tags else _iter_unit_readings(unit)
+        ends = (_get_unit_end(saved, at, regions or [{"type": "NARRATOR", "text": unit}], printed)
+                for regions, printed in readings)
+        at = next((end for end in ends if end is not None), None)
+        if at is None:
             return True
-        at += len(found)
-        if words and expected is printed:
-            continue
-        roles = {(role, row["type"]) for (_, role), (_, row) in zip(expected, found, strict=True)
-                 if not row.get(BRACKET_ROLE_FIELD)}
-        labels = {label for _, label in roles}
-        if len({region["type"] for region in regions}) > 1 and labels != {SYSTEM_SPEAKER}:
-            if any(role != label for role, label in roles) and unit not in found[0][1]["text"]:
+        if 0 < at < len(saved):
+            row = saved[at][1]
+            if row is saved[at - 1][1] and row["type"] == "SPOKEN" and not row.get(BRACKET_ROLE_FIELD):
                 return True
-        elif len(labels) > 1 and not _CHECKPOINT_QUOTE_MARK.search(unit):
-            return True
     return at != len(saved)
+
+
+def _get_compact_chunk_counts(rows, chunks):
+    """-> how many of the `rows` hold the letters of each chunk, or None where a row does not end with its chunk.
+
+    A save from before #3273 has no counts. A compact reply copies the words of its chunk.
+    """
+    def get_ends(texts):
+        return list(itertools.accumulate(sum(map(str.isalnum, text)) for text in texts))
+
+    ends = get_ends(row["text"] for row in rows)
+    chunk_ends = get_ends(chunks)
+    cuts = [bisect.bisect_right(ends, end) for end in chunk_ends]
+    if [ends[cut - 1] if cut else 0 for cut in cuts] != chunk_ends:
+        return None
+    return [cut - before for before, cut in zip([0, *cuts], cuts, strict=False)]
 
 
 def has_impossible_compact_rows(rows, chunks, resolutions, counts, controls):
@@ -2161,7 +2234,7 @@ def _get_chunk_end_fences(anchors, chunk_count, row_count):
 
 
 def _keeps_dash_singles(rows, chunk, analysis):
-    """Do the rows have all the words of the chunk, with each quote of `lexical_dash_singles` printed in one of them?
+    """Do the rows have all the words of the chunk, and print each quote of `lexical_dash_singles` at its own place?
 
     A build from before #4466 kept `'Go!'` in the row of its dash line. The split of today drops those marks.
     """
@@ -2169,10 +2242,24 @@ def _keeps_dash_singles(rows, chunk, analysis):
         return " ".join(text.split())
 
     source = _get_label_rewritten_source(rows, analysis["regions"]) or chunk
-    texts = [read(row["text"]) for row in rows]
-    return tokens(source) == tokens(" ".join(texts)) and all(
-        any(read(chunk[first:last + 1]) in text for text in texts)
-        for first, _, _, last in analysis["lexical_dash_singles"].values())
+    saved = "\n".join(read(row["text"]) for row in rows)
+    letters = [-1, *(i for i, char in enumerate(saved) if char.isalnum()), len(saved)]
+    letters_before = list(itertools.accumulate(map(str.isalnum, source), initial=0))
+    if tokens(source) != tokens(saved) or len(letters) - 2 != letters_before[-1]:
+        return False
+    for start, (first, _, _, last) in analysis["lexical_dash_singles"].items():
+        # A dropped speaker label moves the line. The same words can stand before it too.
+        line = chunk[start:last + 1]
+        nth = chunk.count(line, 0, start) + 1
+        parts = source.split(line, nth)
+        if len(parts) <= nth:
+            return False
+        before = letters_before[len(source) - len(parts[-1]) - (last + 1 - first)]
+        quote = read(chunk[first:last + 1])
+        # The quote opens between the same two letters as in the source.
+        if saved.find(quote, letters[before] + 1, letters[before + 1] + len(quote)) < 0:
+            return False
+    return True
 
 
 def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, *,
@@ -2507,7 +2594,8 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
             (row.get(BRACKET_ROLE_FIELD) == "speech" and row.get("type") != "SPOKEN")
             or (is_bracket_system_row(row) and row.get("type") != "NARRATOR")) for row in segmented):
         return False
-    if has_impossible_compact_rows(segmented, admitted_chunks, resolutions, segment_chunk_counts, segment_controls):
+    counts = segment_chunk_counts or _get_compact_chunk_counts(segmented, admitted_chunks[:chunks_done])
+    if has_impossible_compact_rows(segmented, admitted_chunks, resolutions, counts, segment_controls):
         return False
     segmented = get_source_typed_rows(segmented)
     segmentation = _get_control_value(segment_controls, "segmentation", "auto")
