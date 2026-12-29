@@ -23990,6 +23990,11 @@
     , "tests.test_review_script_durability.ReviewScriptDeepJsonAndBomTests.test_remap_voice_config_rejects_deep_json_strict_and_non_strict"
     , "tests.test_review_script_durability.ReviewScriptDeepJsonAndBomTests.test_remapped_voice_config_rejects_deep_dict_and_deepcopy_recursion"
   ]
+  , "test_review_sidecar_newlines": [
+    "tests.test_review_sidecar_newlines.ReviewSidecarNewlineTests.test_direct_alias_save_and_unchanged_foreign_newlines"
+    , "tests.test_review_sidecar_newlines.ReviewSidecarNewlineTests.test_merged_review_reuses_only_unchanged_companions"
+    , "tests.test_review_sidecar_newlines.ReviewSidecarNewlineTests.test_unchanged_voice_uses_original_bytes_and_invalid_remap_is_refused"
+  ]
   , "test_review_source_binding": [
     "tests.test_review_source_binding.ReviewNewSpeakerSplitTests.test_annotationless_and_clearing_replies_still_report_unresolved_metadata"
     , "tests.test_review_source_binding.ReviewNewSpeakerSplitTests.test_case_only_relabel_and_donor_lookup_fold_dotless_i"
