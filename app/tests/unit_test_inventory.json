@@ -27934,6 +27934,10 @@
     , "tests.test_synthesis_workspace.WorkspaceDirectorySyncProtocolTests.test_parent_sync_failure_stays_a_raw_os_error"
     , "tests.test_synthesis_workspace.WorkspaceDirectorySyncProtocolTests.test_unsafe_namespace_is_rejected_before_any_sync_or_lock"
   ]
+  , "test_synthesis_workspace_timeout": [
+    "tests.test_synthesis_workspace_timeout.RegistryTimeoutTests.test_invalid_timeout_fails_at_construction"
+    , "tests.test_synthesis_workspace_timeout.RegistryTimeoutTests.test_zero_and_positive_timeouts_are_preserved"
+  ]
   , "test_system_gpu_availability": [
     "tests.test_system_gpu_availability.SystemGpuAvailabilityTests.test_app_import_and_http_stats_without_psutil_or_torch"
     , "tests.test_system_gpu_availability.SystemGpuAvailabilityTests.test_auto_resolution_preserves_probe_errors_and_missing_torch_warning"
