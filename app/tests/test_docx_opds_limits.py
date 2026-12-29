@@ -286,12 +286,189 @@ class DocxBudgetTests(unittest.TestCase):
         one_wide_attr = f'<r a="{"=" * 80_000}"/>'.encode()
         self.assertEqual(80_000, len(docx.parse_xml(one_wide_attr).get('a')))
 
+    def test_text_chunk_and_buffer_limits_refuse_charrefs_cdata_brackets_and_widening(self):
+        self.assertEqual(400_000, docx.MAX_TEXT_CHUNKS)
+        self.assertEqual(16 * 1024**2, docx.MAX_TEXT_BYTES)
+        self.assertEqual(1_024, docx._TEXT_FLUSH_CHUNKS)
+
+        # Standalone BoundedTree preserves empty data('') vs absent text (None).
+        tb_empty = docx.BoundedTree()
+        tb_empty.start('a', {})
+        tb_empty.data('')
+        tb_empty.end('a')
+        self.assertEqual('', tb_empty.close().text)
+        tb_none = docx.BoundedTree()
+        tb_none.start('a', {})
+        tb_none.end('a')
+        self.assertIsNone(tb_none.close().text)
+
+        # Coalescing flushes in batches of _TEXT_FLUSH_CHUNKS instead of retaining every tiny chunk.
+        raw_flush = ('<r><![CDATA[' + '] ' * 25 + ']]></r>').encode()
+        seen_flushes = []
+
+        class RecordingBase(ET.TreeBuilder):
+            def data(self, text):
+                seen_flushes.append(text)
+                return super().data(text)
+
+        class SpyTree(docx.BoundedTree, RecordingBase):
+            pass
+
+        with patch.object(docx, '_TEXT_FLUSH_CHUNKS', 10):
+            root = ET.fromstring(raw_flush, parser=ET.XMLParser(target=SpyTree()))
+        self.assertEqual('] ' * 25, root.text)
+        self.assertEqual(3, len(seen_flushes))
+        self.assertEqual([20, 20, 10], [len(item) for item in seen_flushes])
+
+        # Exact chunk-count boundary for numeric charrefs, CDATA '] ', CDATA ']', and newlines.
+        for label, inner, expected_chunks, expected_text in (
+            ('charrefs', '&#x1f300;' * 12, 12, '\U0001f300' * 12),
+            ('cdata_bracket_space', '<![CDATA[' + '] ' * 12 + ']]>', 12, '] ' * 12),
+            ('cdata_brackets', '<![CDATA[' + ']' * 12 + ']]>', 12, ']' * 12),
+            ('newlines', '\n' * 12, 12, '\n' * 12),
+        ):
+            raw_part = f'<r>{inner}</r>'.encode()
+            with self.subTest(vector=label):
+                with patch.object(docx, 'MAX_TEXT_CHUNKS', expected_chunks):
+                    self.assertEqual(expected_text, docx.parse_xml(raw_part).text)
+                with patch.object(docx, 'MAX_TEXT_CHUNKS', expected_chunks - 1):
+                    with self.assertRaisesRegex(ValueError, '^DOCX XML exceeds text chunk limit$'):
+                        docx.parse_xml(raw_part)
+
+        # Cumulative chunk budget spans all DOCX package parts (metadata + document).
+        meta_payload = {
+            'word/settings.xml': f'<w:settings xmlns:w="{docx.W}"><w:f>{"&#x1f300;" * 10}</w:f></w:settings>',
+            'word/webSettings.xml': f'<w:webSettings xmlns:w="{docx.W}"><w:f><![CDATA[{"] " * 10}]]></w:f></w:webSettings>',
+        }
+        pkg = archive('<w:p><w:r><w:t>Hello</w:t></w:r></w:p>', extra=meta_payload)
+        # 10 + 10 + 1 ('Hello') = 21 total text chunks across all parts.
+        with patch.object(docx, 'MAX_TEXT_CHUNKS', 21):
+            self.assertEqual('Hello', docx.extract_docx_preview(pkg)['text'])
+        with patch.object(docx, 'MAX_TEXT_CHUNKS', 20):
+            with self.assertRaisesRegex(ValueError, '^DOCX XML exceeds text chunk limit$'):
+                docx.extract_docx_preview(pkg)
+
+        # Exact PEP 393 text-buffer boundary, including ASCII + trailing astral widening.
+        for label, inner, expected_bytes in (
+            ('ascii', 'a' * 50, 50),
+            ('latin1', '\xe9' * 50, 50),
+            ('bmp', '\u201c' * 50, 100),
+            ('astral', '&#x1f600;' * 25, 100),
+            ('ascii_then_astral', 'a' * 100 + '&#x1f600;', 101 * 4),
+            ('astral_then_ascii', '&#x1f600;' + 'a' * 100, 101 * 4),
+        ):
+            raw_part = f'<r>{inner}</r>'.encode('utf-8')
+            with self.subTest(width_case=label):
+                with patch.object(docx, 'MAX_TEXT_BYTES', expected_bytes):
+                    self.assertEqual(ET.fromstring(raw_part).text, docx.parse_xml(raw_part).text)
+                with patch.object(docx, 'MAX_TEXT_BYTES', expected_bytes - 1):
+                    with self.assertRaisesRegex(ValueError, '^DOCX XML exceeds text buffer limit$'):
+                        docx.parse_xml(raw_part)
+
+        # Cumulative PEP 393 text-buffer budget spans all DOCX package parts.
+        wide_meta = {
+            'word/settings.xml': f'<w:settings xmlns:w="{docx.W}"><w:f>{"a" * 100}&#x1f600;</w:f></w:settings>',
+            'word/webSettings.xml': f'<w:webSettings xmlns:w="{docx.W}"><w:f>{"b" * 100}</w:f></w:webSettings>',
+        }
+        pkg_bytes = archive('<w:p><w:r><w:t>Hello</w:t></w:r></w:p>', extra=wide_meta)
+        total_bytes = 101 * 4 + 100 + 5
+        with patch.object(docx, 'MAX_TEXT_BYTES', total_bytes):
+            self.assertEqual('Hello', docx.extract_docx_preview(pkg_bytes)['text'])
+        with patch.object(docx, 'MAX_TEXT_BYTES', total_bytes - 1):
+            with self.assertRaisesRegex(ValueError, '^DOCX XML exceeds text buffer limit$'):
+                docx.extract_docx_preview(pkg_bytes)
+
+        # Default caps refuse dense numeric charrefs and CDATA '] ' without blowing up memory.
+        over_charrefs = f'<w:settings xmlns:w="{docx.W}"><w:f>{"&#x1f300;" * 400_005}</w:f></w:settings>'.encode()
+        with self.assertRaisesRegex(ValueError, '^DOCX XML exceeds text chunk limit$'):
+            docx.parse_xml(over_charrefs)
+        over_cdata = f'<w:settings xmlns:w="{docx.W}"><w:f><![CDATA[{"] " * 400_005}]]></w:f></w:settings>'.encode()
+        with self.assertRaisesRegex(ValueError, '^DOCX XML exceeds text chunk limit$'):
+            docx.parse_xml(over_cdata)
+
+        # Large legitimate pretty-printed manuscript with curly-quote charrefs parses cleanly.
+        body = ''.join(
+            f'\n  <w:p><w:r><w:t xml:space="preserve">&#8220;Paragraph {i} &amp; text &#8212; ok.&#8221;</w:t></w:r></w:p>'
+            for i in range(1_000)
+        )
+        manuscript = archive(body)
+        preview = docx.extract_docx_preview(manuscript)
+        self.assertTrue(preview['text'].startswith('\u201cParagraph 0 & text \u2014 ok.\u201d'))
+        self.assertTrue(preview['text'].endswith('\u201cParagraph 999 & text \u2014 ok.\u201d'))
+
+    @given(
+        segments=st.lists(
+            st.sampled_from((
+                'abc',
+                '\xe9',
+                '\u201c',
+                '&#x1f300;',
+                '&amp;',
+                '\n',
+                '<![CDATA[] ]]>',
+                '<![CDATA[]]]]>',
+                '<c>in</c>',
+                '<c>&#x1f600;</c>',
+            )),
+            min_size=1,
+            max_size=14,
+        ),
+        flush_size=st.integers(1, 4),
+    )
+    @example(segments=['abc', '<![CDATA[] ]]>', '&#x1f300;', '<c>in</c>', 'abc', '&#x1f300;'], flush_size=2)
+    @example(segments=['<![CDATA[] ]]>' * 3, '<c>&#x1f600;</c>', '\n'], flush_size=1)
+    def test_bounded_tree_matches_elementtree_across_chunks_tails_and_widths(self, segments, flush_size):
+        raw = f'<r>{"".join(segments)}</r>'.encode('utf-8')
+        expected = ET.fromstring(raw)
+        # Count raw Expat character-data chunks and exact PEP 393 text/tail bytes.
+        raw_chunks = 0
+
+        class CountingTree(ET.TreeBuilder):
+            def data(self, text):
+                nonlocal raw_chunks
+                raw_chunks += 1
+                return super().data(text)
+
+        ET.fromstring(raw, parser=ET.XMLParser(target=CountingTree()))
+
+        def pep393_bytes(text):
+            if not text:
+                return 0
+            if text.isascii() or max(text) <= '\xff':
+                return len(text)
+            return len(text) * (2 if max(text) <= '\uffff' else 4)
+
+        expected_bytes = sum(
+            pep393_bytes(node.text) + pep393_bytes(node.tail)
+            for node in expected.iter()
+        )
+        with patch.object(docx, '_TEXT_FLUSH_CHUNKS', flush_size):
+            tree = docx.BoundedTree()
+            actual = ET.fromstring(raw, parser=ET.XMLParser(target=tree))
+            self.assertEqual(ET.tostring(expected), ET.tostring(actual))
+            self.assertEqual(raw_chunks, tree.text_chunks)
+            self.assertEqual(expected_bytes, tree.text_bytes)
+            if raw_chunks:
+                with patch.object(docx, 'MAX_TEXT_CHUNKS', raw_chunks):
+                    self.assertEqual(ET.tostring(expected), ET.tostring(docx.parse_xml(raw)))
+                with patch.object(docx, 'MAX_TEXT_CHUNKS', raw_chunks - 1):
+                    with self.assertRaisesRegex(ValueError, '^DOCX XML exceeds text chunk limit$'):
+                        docx.parse_xml(raw)
+            if expected_bytes:
+                with patch.object(docx, 'MAX_TEXT_BYTES', expected_bytes):
+                    self.assertEqual(ET.tostring(expected), ET.tostring(docx.parse_xml(raw)))
+                with patch.object(docx, 'MAX_TEXT_BYTES', expected_bytes - 1):
+                    with self.assertRaisesRegex(ValueError, '^DOCX XML exceeds text buffer limit$'):
+                        docx.parse_xml(raw)
+
     def test_default_budgets_and_shared_profile(self):
         self.assertEqual(200_000, docx.MAX_NODES)
         self.assertEqual(400_000, docx.MAX_ATTRIBUTES)
         self.assertEqual(16_384, docx.MAX_TAG_ATTRIBUTES)
+        self.assertEqual(400_000, docx.MAX_TEXT_CHUNKS)
+        self.assertEqual(16 * 1024**2, docx.MAX_TEXT_BYTES)
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual([hypothesis_profile.ACTIVE_SETTINGS] * 2, list(configured.values()))
+        self.assertEqual([hypothesis_profile.ACTIVE_SETTINGS] * 3, list(configured.values()))
 
 
 class OpdsBudgetTests(unittest.TestCase):

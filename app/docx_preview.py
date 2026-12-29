@@ -30,6 +30,11 @@ MAX_NODES = 200000
 # Allow two attributes per node on average for run and paragraph formatting.
 MAX_ATTRIBUTES = 400_000
 MAX_TAG_ATTRIBUTES = 16_384
+# Bound Expat character-data callbacks (e.g. dense numeric charrefs or CDATA
+# ']' splits) and cumulative PEP 393 text storage across all DOCX XML parts.
+MAX_TEXT_CHUNKS = 400_000
+MAX_TEXT_BYTES = 16 * 1024**2
+_TEXT_FLUSH_CHUNKS = 1_024
 MAX_RATIO = 100
 W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 R = 'http://schemas.openxmlformats.org/package/2006/relationships'
@@ -171,13 +176,24 @@ def get_style_checker(parts):
 
 
 class BoundedTree(ET.TreeBuilder):
-    def __init__(self, *, nodes=0, attributes=0):
+    def __init__(self, *, nodes=0, attributes=0, text_chunks=0, text_bytes=0):
         super().__init__()
         self.depth = 0
         self.nodes = nodes
         self.attributes = attributes
+        self.text_chunks = text_chunks
+        self.text_bytes = text_bytes
+        self._text_buf: list[str] = []
+        self._run_chars = 0
+        self._run_width = 1
 
     def start(self, tag, attrs):
+        buf = self._text_buf
+        if buf:
+            super().data(buf[0] if len(buf) == 1 else ''.join(buf))
+            buf.clear()
+        self._run_chars = 0
+        self._run_width = 1
         self.depth += 1
         self.nodes += 1
         if self.depth > MAX_DEPTH or self.nodes > MAX_NODES:
@@ -189,9 +205,43 @@ class BoundedTree(ET.TreeBuilder):
             raise ValueError('DOCX XML exceeds attribute limit')
         return super().start(tag, attrs)
 
+    def data(self, text):
+        self.text_chunks += 1
+        if self.text_chunks > MAX_TEXT_CHUNKS:
+            raise ValueError('DOCX XML exceeds text chunk limit')
+        if text:
+            width = 1 if text.isascii() else xml_namespace_limits._str_width(text)
+            prev_bytes = self._run_chars * self._run_width
+            if width > self._run_width:
+                self._run_width = width
+            self._run_chars += len(text)
+            self.text_bytes += self._run_chars * self._run_width - prev_bytes
+            if self.text_bytes > MAX_TEXT_BYTES:
+                raise ValueError('DOCX XML exceeds text buffer limit')
+        buf = self._text_buf
+        buf.append(text)
+        if len(buf) >= _TEXT_FLUSH_CHUNKS:
+            super().data(''.join(buf))
+            buf.clear()
+
     def end(self, tag):
+        buf = self._text_buf
+        if buf:
+            super().data(buf[0] if len(buf) == 1 else ''.join(buf))
+            buf.clear()
+        self._run_chars = 0
+        self._run_width = 1
         self.depth -= 1
         return super().end(tag)
+
+    def close(self):
+        buf = self._text_buf
+        if buf:
+            super().data(buf[0] if len(buf) == 1 else ''.join(buf))
+            buf.clear()
+        self._run_chars = 0
+        self._run_width = 1
+        return super().close()
 
     def doctype(self, name, pubid, system):
         raise ValueError('DOCX XML DTD/entities are unsupported')
@@ -246,8 +296,9 @@ def _check_tag_width(value):
                 raise ValueError('Too many attributes on one DOCX XML tag')
 
 
-def _parse_xml_part(raw, *, nodes=0, attributes=0, max_declarations=None,
-                    max_distinct_expanded_chars=None, max_name_chars=None):
+def _parse_xml_part(raw, *, nodes=0, attributes=0, text_chunks=0, text_bytes=0,
+                    max_declarations=None, max_distinct_expanded_chars=None,
+                    max_name_chars=None):
     if len(raw) > MAX_XML:
         raise ValueError('DOCX XML exceeds member limit')
     try:
@@ -271,15 +322,22 @@ def _parse_xml_part(raw, *, nodes=0, attributes=0, max_declarations=None,
             max_nodes=MAX_NODES - nodes,
             max_attributes=MAX_ATTRIBUTES - attributes,
             max_declarations=max_declarations,
+            max_declarations_per_tag=MAX_TAG_ATTRIBUTES,
             max_distinct_expanded_chars=max_distinct_expanded_chars,
             max_name_chars=max_name_chars,
+            max_prefixed_attrs_per_tag=MAX_TAG_ATTRIBUTES,
         )
     except xml_namespace_limits.XmlAttributeLimitError as error:
         raise ValueError('DOCX XML exceeds attribute limit') from error
-    tree = BoundedTree(nodes=nodes, attributes=attributes)
+    tree = BoundedTree(
+        nodes=nodes,
+        attributes=attributes,
+        text_chunks=text_chunks,
+        text_bytes=text_bytes,
+    )
     # MAX_XML and both passes bound the tree and reject DTDs.
     root = ET.fromstring(value, parser=ET.XMLParser(target=tree))  # nosec B314
-    return root, usage, tree.nodes, tree.attributes
+    return root, usage, tree.nodes, tree.attributes, tree.text_chunks, tree.text_bytes
 
 
 def parse_xml(raw):
@@ -329,7 +387,7 @@ def extract_docx_preview(raw):
             if len(entries) > MAX_ENTRIES:
                 raise ValueError('DOCX has too many entries')
             seen, parts, total = set(), {}, 0
-            nodes = attributes = 0
+            nodes = attributes = text_chunks = text_bytes = 0
             remaining_declarations = xml_namespace_limits.MAX_DECLARATIONS
             remaining_distinct = xml_namespace_limits.MAX_DISTINCT_EXPANDED_CHARS
             remaining_name_chars = xml_namespace_limits.MAX_NAME_CHARS
@@ -356,10 +414,12 @@ def extract_docx_preview(raw):
                     content = source.read(min(MAX_XML, MAX_EXPANDED) + 1)
                 if len(content) != entry.file_size or len(content) > MAX_XML:
                     raise ValueError('DOCX member exceeds actual size limit')
-                parts[name], usage, nodes, attributes = _parse_xml_part(
+                parts[name], usage, nodes, attributes, text_chunks, text_bytes = _parse_xml_part(
                     content,
                     nodes=nodes,
                     attributes=attributes,
+                    text_chunks=text_chunks,
+                    text_bytes=text_bytes,
                     max_declarations=remaining_declarations,
                     max_distinct_expanded_chars=remaining_distinct,
                     max_name_chars=remaining_name_chars,

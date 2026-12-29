@@ -256,6 +256,322 @@ class OpdsAttributeScanTests(unittest.TestCase):
         else:
             self.assertEqual(count, limits.check_xml_names(raw, max_plain_attrs_per_tag=limit).plain_attrs)
 
+    def test_prefixed_and_declaration_single_tag_limits_refuse_before_expat(self):
+        self.assertEqual(64, limits.MAX_DECLARATIONS_PER_TAG)
+        self.assertEqual(64, limits.MAX_PREFIXED_ATTRS_PER_TAG)
+        self.assertEqual(40_000, limits.MAX_PREFIXED_ATTRS)
+
+        # Exact boundary (64) succeeds for both prefixed attributes and xmlns declarations.
+        prefixed_64 = ''.join(f' p:a{i}=""' for i in range(62)) + ' xmlns_extra:k="1" abcdefghi:m="2"'
+        ns_decls = ' xmlns:p="a" xmlns:xmlns_extra="u" xmlns:abcdefghi="v"'
+        raw_pref_ok = f'<feed{ns_decls}{prefixed_64}><title>OK</title></feed>'.encode()
+        self.assertEqual('OK', opds.parse_feed(raw_pref_ok, URL).title)
+        usage_pref = limits.check_xml_names(raw_pref_ok)
+        self.assertEqual(64, usage_pref.prefixed_attrs)
+        self.assertEqual(3, usage_pref.declarations)
+
+        decls_64 = ' xmlns="http://www.w3.org/2005/Atom"' + ''.join(f' xmlns:a{i}="u"' for i in range(63))
+        raw_decl_ok = f'<feed{decls_64}><title>OK</title></feed>'.encode()
+        self.assertEqual('OK', opds.parse_feed(raw_decl_ok, URL).title)
+        self.assertEqual(64, limits.check_xml_names(raw_decl_ok).declarations)
+
+        # One over per-tag limit (65) and 2 MB wide single-tag attacks refuse before Expat.
+        over_pref_root = f'<feed{ns_decls}{prefixed_64} p:extra=""/>'.encode()
+        over_pref_child = f'<feed{ns_decls}><e{prefixed_64} p:extra=""/></feed>'.encode()
+        wide_pref_2mb = b'<feed xmlns:p="a"' + b''.join(f' p:a{i}=""'.encode() for i in range(160_000)) + b'/>'
+        self.assertLessEqual(len(wide_pref_2mb), opds.Limits().max_feed_bytes)
+        for label, raw in (('root_65', over_pref_root), ('child_65', over_pref_child), ('2mb_160k', wide_pref_2mb)):
+            with self.subTest(prefixed=label):
+                self.assert_refused_before_expat(raw, 'namespace-prefixed attribute')
+
+        over_decl_root = f'<feed{decls_64} xmlns:extra="u"/>'.encode()
+        over_decl_child = f'<feed><e{decls_64} xmlns:extra="u"/></feed>'.encode()
+        wide_decl_2mb = b'<feed' + b''.join(f' xmlns:a{i}="u"'.encode() for i in range(115_000)) + b'/>'
+        self.assertLessEqual(len(wide_decl_2mb), opds.Limits().max_feed_bytes)
+        for label, raw in (('root_65', over_decl_root), ('child_65', over_decl_child), ('2mb_115k', wide_decl_2mb)):
+            with self.subTest(declarations=label):
+                self.assert_refused_before_expat(raw, 'namespace declarations on one tag')
+
+        # Zero caps fail closed before Expat while allowing unaffected attribute kinds.
+        self.assertEqual(0, limits.check_xml_names(
+            b'<feed xmlns_extra="1" a="2"/>',
+            max_prefixed_attrs_per_tag=0,
+            max_prefixed_attrs=0,
+            max_declarations_per_tag=0,
+            max_declarations=0,
+        ).prefixed_attrs)
+        with patch.object(expat, 'ParserCreate', side_effect=AssertionError('ran expat')):
+            with self.assertRaisesRegex(ValueError, 'namespace-prefixed attribute'):
+                limits.check_xml_names(b'<feed xml:lang="en"/>', max_prefixed_attrs_per_tag=0)
+            with self.assertRaisesRegex(ValueError, 'namespace-prefixed attribute'):
+                limits.check_xml_names(b'<feed xml:lang="en"/>', max_prefixed_attrs=0)
+            with self.assertRaisesRegex(ValueError, 'namespace declarations on one tag'):
+                limits.check_xml_names(b'<feed xmlns="u"/>', max_declarations_per_tag=0)
+            with self.assertRaisesRegex(ValueError, 'namespace declarations'):
+                limits.check_xml_names(b'<feed xmlns:a="u"/>', max_declarations=0)
+
+    def test_cumulative_prefixed_and_declaration_limits_and_defense_in_depth(self):
+        # Cumulative prefixed attributes across elements refuse before Expat at exact cap,
+        # while per-tag counts reset on each element.
+        raw_pref = b'<feed xmlns:p="a"><e p:a="1" p:b="2"/><e p:c="3" p:d="4"/><e p:e="5"/></feed>'
+        self.assertEqual(
+            5,
+            limits.check_xml_names(
+                raw_pref, max_prefixed_attrs_per_tag=2, max_prefixed_attrs=5
+            ).prefixed_attrs,
+        )
+        with patch.object(expat, 'ParserCreate', side_effect=AssertionError('ran expat')):
+            with self.assertRaisesRegex(ValueError, 'namespace-prefixed attribute'):
+                limits.check_xml_names(raw_pref, max_prefixed_attrs=4)
+
+        # Default 40,000 cumulative prefixed cap blocks multi-tag packing within 2 MB before Expat.
+        tag_attrs = ''.join(f' p:a{i}=""' for i in range(64))
+        full_tags, rem = divmod(limits.MAX_PREFIXED_ATTRS, 64)
+        rem_attrs = ''.join(f' p:a{i}=""' for i in range(rem + 1))
+        over_cum_pref = (
+            '<feed xmlns:p="a">' + f'<e{tag_attrs}/>' * full_tags + f'<e{rem_attrs}/></feed>'
+        ).encode('ascii')
+        self.assertLessEqual(len(over_cum_pref), opds.Limits().max_feed_bytes)
+        self.assert_refused_before_expat(over_cum_pref, 'namespace-prefixed attribute')
+
+        # Cumulative xmlns declarations across elements refuse before Expat at exact cap,
+        # while per-tag declaration counts reset on each element.
+        raw_decl = b'<feed xmlns="u"><a xmlns:p="v"/><b xmlns:q="w"/><c xmlns:r="x"/></feed>'
+        self.assertEqual(
+            4,
+            limits.check_xml_names(
+                raw_decl, max_declarations_per_tag=1, max_declarations=4
+            ).declarations,
+        )
+        with patch.object(expat, 'ParserCreate', side_effect=AssertionError('ran expat')):
+            with self.assertRaisesRegex(ValueError, 'Too many XML namespace declarations$'):
+                limits.check_xml_names(raw_decl, max_declarations=3)
+
+        # When max_attributes is supplied without max_prefixed_attrs, max_attributes raises XmlAttributeLimitError.
+        with self.assertRaises(limits.XmlAttributeLimitError):
+            limits.check_xml_names(raw_pref, max_attributes=4)
+
+        # Defense in depth: Expat-side checks still refuse all four caps if pre-scan is bypassed.
+        with patch.object(limits, '_check_plain_attrs_before_expat', lambda *_args: None):
+            with self.assertRaisesRegex(ValueError, 'namespace-prefixed attribute'):
+                limits.check_xml_names(b'<feed xmlns:p="a" p:x="1" p:y="2"/>', max_prefixed_attrs_per_tag=1)
+            with self.assertRaisesRegex(ValueError, 'namespace-prefixed attribute'):
+                limits.check_xml_names(raw_pref, max_prefixed_attrs=4)
+            with self.assertRaisesRegex(ValueError, 'namespace declarations on one tag'):
+                limits.check_xml_names(b'<feed xmlns="u" xmlns:p="v"/>', max_declarations_per_tag=1)
+            with self.assertRaisesRegex(ValueError, 'Too many XML namespace declarations$'):
+                limits.check_xml_names(raw_decl, max_declarations=3)
+
+    def test_prefixed_and_declaration_prescan_chunk_splits_encodings_sections_and_str_fastpath(self):
+        wide_pref = ''.join(f' p:a{i}=""' for i in range(65))
+        wide_decl = ''.join(f' xmlns:a{i}="u"' for i in range(65))
+
+        # Benign comments, CDATA, PIs, and quotes carrying fake prefixed/xmlns attributes pass.
+        benign = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            f'<?pi {wide_pref}{wide_decl}?>'
+            f'<!-- <fake{wide_pref}{wide_decl}/> -->'
+            '<feed xmlns="http://www.w3.org/2005/Atom">'
+            f'<title>Safe</title><summary><![CDATA[<fake{wide_pref}{wide_decl}/>]]></summary>'
+            f'<link href="a" title="{wide_pref.replace(chr(34), chr(39))}"/>'
+            '</feed>'
+        ).encode('utf-8')
+        self.assertEqual('Safe', opds.parse_feed(benign, URL).title)
+
+        # Encodings, UTF-16 single-byte tail, lone surrogates, and unclosed tags refuse before Expat.
+        for label, raw, pattern in (
+            ('utf8-bom-pref', f'<feed xmlns:p="a"{wide_pref}/>'.encode('utf-8-sig'), 'namespace-prefixed'),
+            ('utf16-le-decl', f'<?xml version="1.0" encoding="UTF-16"?><feed{wide_decl}/>'.encode('utf-16-le'), 'namespace declarations'),
+            ('utf16-be-pref', f'<?xml version="1.0" encoding="UTF-16"?><feed xmlns:p="a"{wide_pref}/>'.encode('utf-16-be'), 'namespace-prefixed'),
+            ('utf16-latin1-tail-decl',
+             b'\xff\xfe' + '<?xml version="1.0" encoding="latin1"?>'.encode('utf-16-le') + f'<feed{wide_decl}/>'.encode('ascii'),
+             'namespace declarations'),
+            ('latin1-pref',
+             ('<?xml version="1.0" encoding="ISO-8859-1"?><feed xmlns:p="a"'
+              + ''.join(f' p:\xe9{i}=""' for i in range(65)) + '/>').encode('latin-1'),
+             'namespace-prefixed'),
+            ('unclosed-pref', f'<feed xmlns:p="a"{wide_pref}'.encode('utf-8'), 'namespace-prefixed'),
+            ('unclosed-decl', f'<feed{wide_decl}'.encode('utf-8'), 'namespace declarations'),
+            ('surrogate-pref',
+             f'<feed><!-- \ud800--><![CDATA[ --><w{wide_pref}/></feed>'.encode('utf-16-le', 'surrogatepass'),
+             'invalid OPDS XML'),
+        ):
+            with self.subTest(case=label):
+                self.assert_refused_before_expat(raw, pattern)
+
+        # 64 KiB chunk boundary splits inside xmlns, xmlns:, xmlns_extra, and prefixed names.
+        for name, expected_decls, expected_pref, expected_plain in (
+            ('xmlns', 1, 0, 0),
+            ('xmlns:p', 1, 0, 0),
+            ('xmlns_extra', 0, 0, 1),
+            ('xmlns_extra:k', 0, 1, 0),
+            ('abcdefgh:k', 0, 1, 0),
+        ):
+            for split in range(1, len(name)):
+                pad = 'x' * (65_536 - len('<feed><t>') - len('</t><e ') - split)
+                raw = f'<feed><t>{pad}</t><e {name}="u"/></feed>'.encode('utf-8')
+                with self.subTest(name=name, split=split):
+                    usage = limits.check_xml_names(
+                        raw,
+                        max_plain_attrs_per_tag=expected_plain,
+                        max_prefixed_attrs_per_tag=expected_pref,
+                        max_declarations_per_tag=expected_decls,
+                    )
+                    self.assertEqual((expected_decls, expected_pref, expected_plain),
+                                     (usage.declarations, usage.prefixed_attrs, usage.plain_attrs))
+                    if expected_decls:
+                        with patch.object(expat, 'ParserCreate', side_effect=AssertionError('ran expat')):
+                            with self.assertRaisesRegex(ValueError, 'namespace declarations on one tag'):
+                                limits.check_xml_names(raw, max_declarations_per_tag=0)
+                    elif expected_pref:
+                        with patch.object(expat, 'ParserCreate', side_effect=AssertionError('ran expat')):
+                            with self.assertRaisesRegex(ValueError, 'namespace-prefixed attribute'):
+                                limits.check_xml_names(raw, max_prefixed_attrs_per_tag=0)
+
+        # Decoded str wide per-tag fast path skips scanning narrow tags, yet catches wide or cumulative overflows.
+        narrow_str = '<feed xmlns:p="a">' + '<e p:a="1" p:b="2"/>' * 600 + '</feed>'
+        with patch.object(limits, '_iter_xml_chunks', side_effect=AssertionError('scanned narrow str')):
+            usage = limits.check_xml_names(
+                narrow_str,
+                max_prefixed_attrs_per_tag=1024,
+                max_prefixed_attrs=5_000,
+                max_declarations_per_tag=1024,
+                max_declarations=5_000,
+            )
+            self.assertEqual(1200, usage.prefixed_attrs)
+        with patch.object(expat, 'ParserCreate', side_effect=AssertionError('ran expat')):
+            with self.assertRaisesRegex(ValueError, 'namespace-prefixed attribute'):
+                limits.check_xml_names(
+                    narrow_str,
+                    max_prefixed_attrs_per_tag=1024,
+                    max_prefixed_attrs=1199,
+                    max_declarations_per_tag=1024,
+                    max_declarations=5_000,
+                )
+            # Shortest possible prefixed (7 chars) and plain (5 chars) attributes still trigger the scan.
+            wide_pref_str = '<feed xmlns:p="a"' + ''.join(f' p:{chr(0x4E00 + i)}=""' for i in range(1025)) + '/>'
+            with self.assertRaisesRegex(ValueError, 'namespace-prefixed attribute'):
+                limits.check_xml_names(
+                    wide_pref_str,
+                    max_prefixed_attrs_per_tag=1024,
+                    max_prefixed_attrs=5_000,
+                    max_declarations_per_tag=1024,
+                    max_declarations=5_000,
+                )
+            wide_plain_str = '<feed' + ''.join(f' {chr(0x4E00 + i)}=""' for i in range(1025)) + '/>'
+            with self.assertRaisesRegex(ValueError, 'plain attribute'):
+                limits.check_xml_names(
+                    wide_plain_str,
+                    max_plain_attrs_per_tag=1024,
+                    max_plain_attrs=5_000,
+                    max_prefixed_attrs_per_tag=1024,
+                    max_prefixed_attrs=5_000,
+                    max_declarations_per_tag=1024,
+                    max_declarations=5_000,
+                )
+
+    @given(
+        tag_specs=st.lists(
+            st.tuples(
+                st.integers(0, 4),  # plain attrs
+                st.integers(0, 5),  # prefixed attrs
+                st.integers(0, 4),  # xmlns:* declarations
+                st.booleans(),      # default xmlns
+                st.booleans(),      # long prefix (>7 chars)
+            ),
+            min_size=1,
+            max_size=5,
+        ),
+        ws_around_eq=st.booleans(),
+        pref_per_tag=st.integers(0, 5),
+        pref_total=st.integers(0, 14),
+        decl_per_tag=st.integers(0, 5),
+        decl_total=st.integers(0, 14),
+    )
+    @example(
+        tag_specs=[(1, 5, 1, True, True)],
+        ws_around_eq=True,
+        pref_per_tag=4,
+        pref_total=10,
+        decl_per_tag=4,
+        decl_total=10,
+    )
+    @example(
+        tag_specs=[(0, 0, 3, True, False), (0, 0, 3, False, False)],
+        ws_around_eq=False,
+        pref_per_tag=4,
+        pref_total=10,
+        decl_per_tag=4,
+        decl_total=5,
+    )
+    def test_prefixed_and_declaration_limits_match_elementtree(
+        self,
+        tag_specs,
+        ws_around_eq,
+        pref_per_tag,
+        pref_total,
+        decl_per_tag,
+        decl_total,
+    ):
+        eq = ' = ' if ws_around_eq else '='
+        children = []
+        exp_decl_per_tag = [1]  # root xmlns:p
+        exp_pref_per_tag = [0]
+        exp_plain_per_tag = [0]
+        for idx, (n_plain, n_pref, n_decl, has_default, long_prefix) in enumerate(tag_specs):
+            parts = []
+            if has_default:
+                parts.append(f'xmlns{eq}"urn:d{idx}"')
+            parts.extend(f'xmlns:q{j}{eq}"urn:q{j}"' for j in range(n_decl))
+            parts.extend(
+                f'{"xmlns_extra" if j == 0 else f"a{j}"}{eq}"{j}"' for j in range(n_plain)
+            )
+            prefix = 'longprefix' if long_prefix else 'p'
+            if long_prefix and n_pref:
+                parts.append(f'xmlns:{prefix}{eq}"urn:long"')
+            parts.extend(f'{prefix}:k{j}{eq}"{j}"' for j in range(n_pref))
+            children.append(f'<e{idx}' + ('' if not parts else ' ' + ' '.join(parts)) + '/>')
+            exp_decl_per_tag.append(n_decl + int(has_default) + int(long_prefix and n_pref > 0))
+            exp_pref_per_tag.append(n_pref)
+            exp_plain_per_tag.append(n_plain)
+        raw = ('<feed xmlns:p="urn:p">' + ''.join(children) + '</feed>').encode('utf-8')
+        tree = ET.fromstring(raw)
+        actual_pref_total = sum(
+            1 for node in tree.iter() for key in node.attrib if key.startswith('{')
+        )
+        actual_plain_total = sum(
+            1 for node in tree.iter() for key in node.attrib if not key.startswith('{')
+        )
+        self.assertEqual(sum(exp_pref_per_tag), actual_pref_total)
+        self.assertEqual(sum(exp_plain_per_tag), actual_plain_total)
+        should_reject = (
+            max(exp_decl_per_tag) > decl_per_tag
+            or sum(exp_decl_per_tag) > decl_total
+            or max(exp_pref_per_tag) > pref_per_tag
+            or actual_pref_total > pref_total
+        )
+        if should_reject:
+            with patch.object(expat, 'ParserCreate', side_effect=AssertionError('ran expat')):
+                with self.assertRaisesRegex(ValueError, 'namespace'):
+                    limits.check_xml_names(
+                        raw,
+                        max_prefixed_attrs_per_tag=pref_per_tag,
+                        max_prefixed_attrs=pref_total,
+                        max_declarations_per_tag=decl_per_tag,
+                        max_declarations=decl_total,
+                    )
+        else:
+            usage = limits.check_xml_names(
+                raw,
+                max_prefixed_attrs_per_tag=pref_per_tag,
+                max_prefixed_attrs=pref_total,
+                max_declarations_per_tag=decl_per_tag,
+                max_declarations=decl_total,
+            )
+            self.assertEqual(sum(exp_decl_per_tag), usage.declarations)
+            self.assertEqual(actual_pref_total, usage.prefixed_attrs)
+            self.assertEqual(actual_plain_total, usage.plain_attrs)
+
     def test_property_uses_shared_profile(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual([hypothesis_profile.ACTIVE_SETTINGS] * 2, list(configured.values()))
+        self.assertEqual([hypothesis_profile.ACTIVE_SETTINGS] * 3, list(configured.values()))
