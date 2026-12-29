@@ -265,13 +265,53 @@ class FuzzEpubPackageRefusalTests(unittest.TestCase):
                                      "Invalid EPUB: no rootfile found in container.xml")
 
     def test_repaired_opf_keeps_the_typed_declaration_refusal(self):
+        import epub_package
         from tests.test_epub_readaloud import _put_member
         from tests.test_epub_readaloud_uri import make_epub3
 
-        # After the Sigil repair the second parse reports the misplaced declaration directly.
-        opf = b'<package refines">"#pub-i"><?xml version="1.0"?></package>'
-        self._assert_package_refusal(_put_member(make_epub3(), "OEBPS/content.opf", opf),
-                                     "XML declaration is not at the start of the document")
+        book = make_epub3()
+        # After the Sigil repair the second parse bypasses get_epub_package's
+        # wrapper and raises parse_epub_xml's documented EpubXmlEncodingError
+        # refusals directly.
+        for label, opf, expected in (
+                ("misplaced",
+                 b'<package refines">"#pub-i"><?xml version="1.0"?></package>',
+                 "XML declaration is not at the start of the document"),
+                ("unusable_encoding",
+                 b' refines">"#pub-i"<?xml version="1.0" encoding="idna"?><package/>',
+                 "XML declaration names an unusable encoding: idna"),
+                ("multibyte_encoding",
+                 b' refines">"#pub-i"<?xml version="1.0" encoding="shift_jis"?><package/>',
+                 "multi-byte encodings are not supported"),
+                ("multibyte_inside_decl",
+                 b'<?xml version="1.0" refines">"#pub-i" encoding="shift_jis"?><package/>',
+                 "multi-byte encodings are not supported"),
+                ("unterminated_decl",
+                 b' refines">"#pub-i"<?xml ' + b" " * 70000,
+                 "XML declaration does not end within the read limit")):
+            with self.subTest(case=label):
+                self._assert_package_refusal(_put_member(book, "OEBPS/content.opf", opf), expected)
+
+        # Typed EpubXmlEncodingError refusals still reject unknown messages,
+        # empty codec names, and extra suffixes on exact messages.
+        for bad_encoding_msg in (
+                "planted unexpected",
+                "XML declaration is not at the start of the document (extra)",
+                "XML declaration does not end within the read limit (extra)",
+                "multi-byte encodings are not supported (extra)",
+                "XML declaration names an unusable encoding: "):
+            with self.subTest(bad_encoding_msg=bad_encoding_msg):
+                with patch.object(
+                    epub_package,
+                    "get_epub_declaration_refusal",
+                    return_value=epub_package.EpubXmlEncodingError(bad_encoding_msg),
+                ):
+                    try:
+                        epub_package.parse_epub_xml(b"<package/>")
+                    except epub_package.EpubXmlEncodingError as exc:
+                        self.assertFalse(common.is_expected_epub_extract_value_error(exc))
+                    else:
+                        self.fail(f"parse_epub_xml did not raise {bad_encoding_msg!r}")
 
     def test_zip_checks_accept_only_their_own_refusals(self):
         import epub_package
@@ -300,8 +340,24 @@ class FuzzEpubPackageRefusalTests(unittest.TestCase):
                         epub_package._read_bounded_zip_member(
                             zf, info.filename, 32, unsafe_prefix="Unsafe EPUB package member")
 
+            # _validate_zip_member_entry requires either the exact package
+            # subject or a non-empty archive member name.
+            for bad_prefix in (
+                    "Unsafe EPUB archive member",
+                    "Unsafe EPUB archive member: ",
+                    "Unsafe EPUB package member (extra)",
+                    "Unexpected prefix"):
+                with self.subTest(bad_prefix=bad_prefix), zipfile.ZipFile(buf) as zf:
+                    info = zf.getinfo("META-INF/container.xml")
+                    with patch.object(info, "flag_bits", 1):
+                        try:
+                            epub_package._validate_zip_member_entry(info, unsafe_prefix=bad_prefix)
+                        except ValueError as exc:
+                            self.assertFalse(common.is_expected_epub_extract_value_error(exc))
+                        else:
+                            self.fail(f"_validate_zip_member_entry did not raise for {bad_prefix!r}")
+
     def test_changed_package_xml_size_refusal_is_expected(self):
-        import epub_package  # noqa: F401
         from routers.script import extract_epub_text
 
         container = (
@@ -405,6 +461,52 @@ class FuzzEpubPackageRefusalTests(unittest.TestCase):
                             self.assertFalse(common.is_expected_epub_extract_value_error(exc))
                         else:
                             self.fail(f"_read_bounded_zip_member did not raise {bad_message!r}")
+
+        # Direct parse_epub_xml markup refusals require both EpubMarkupRefusal
+        # and a documented prefix.
+        for candidate, accepted in (
+                (epub_package.EpubMarkupRefusal("EPUB resource is UTF-32 encoded."), True),
+                (epub_package.EpubMarkupRefusal("planted unexpected"), False),
+                (ValueError("EPUB resource is UTF-32 encoded."), False)):
+            with self.subTest(candidate=repr(candidate)):
+                with patch.object(epub_package, "get_epub_markup_refusal", return_value=candidate):
+                    try:
+                        epub_package.parse_epub_xml(b"<package/>")
+                    except ValueError as exc:
+                        self.assertEqual(accepted, common.is_expected_epub_extract_value_error(exc))
+                    else:
+                        self.fail(f"parse_epub_xml did not raise {candidate!r}")
+
+        # UnsafeEpubMember and EpubAmbiguousResourceError checks require their
+        # documented type and exact message shape at their own sites.
+        try:
+            epub_package.validate_retained_member_name("../escape.xhtml")
+        except epub_package.UnsafeEpubMember as exc:
+            self.assertTrue(common.is_expected_epub_extract_value_error(exc))
+            plain = ValueError(str(exc)).with_traceback(exc.__traceback__)
+            self.assertFalse(common.is_expected_epub_extract_value_error(plain))
+            extra = epub_package.UnsafeEpubMember("../escape.xhtml")
+            extra.args = (str(exc) + " (extra)",)
+            extra = extra.with_traceback(exc.__traceback__)
+            self.assertFalse(common.is_expected_epub_extract_value_error(extra))
+        else:
+            self.fail("validate_retained_member_name did not reject '../escape.xhtml'")
+
+        resolver = epub_package.EpubResourceResolver(["OEBPS/CH1.xhtml", "OEBPS/Ch1.xhtml"])
+        try:
+            resolver.resolve("OEBPS/ch1.xhtml")
+        except epub_package.EpubAmbiguousResourceError as exc:
+            self.assertTrue(common.is_expected_epub_extract_value_error(exc))
+            plain = ValueError(str(exc)).with_traceback(exc.__traceback__)
+            self.assertFalse(common.is_expected_epub_extract_value_error(plain))
+        else:
+            self.fail("resolver.resolve did not reject ambiguous resource")
+        try:
+            resolver.resolve("OEBPS/ch1.xhtml", context="navigation document")
+        except epub_package.EpubAmbiguousResourceError as exc:
+            self.assertFalse(common.is_expected_epub_extract_value_error(exc))
+        else:
+            self.fail("resolver.resolve did not reject ambiguous navigation document")
 
         # Missing-element prefix from the wrong site is rejected for load_epub too.
         try:

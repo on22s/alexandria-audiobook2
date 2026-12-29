@@ -417,6 +417,12 @@ _EXTRACT_RESOURCE_VALUE_ERROR_PREFIXES = (
 # Only the throwing function can issue its own package refusals. In particular,
 # a parser error that looks like a ZIP entry refusal must still reach Atheris.
 _COMPRESSION_ERROR = "Invalid EPUB package member: unsupported or unavailable compression method"
+_XML_ENCODING_ERRORS = frozenset({
+    "XML declaration is not at the start of the document",
+    "XML declaration does not end within the read limit",
+    "multi-byte encodings are not supported",
+})
+_UNUSABLE_XML_ENCODING_PREFIX = "XML declaration names an unusable encoding: "
 _PACKAGE_REFUSALS = {
     "get_epub_package": {
         "Invalid EPUB: no rootfile found in container.xml",
@@ -534,7 +540,11 @@ def _is_expected_package_refusal(function, exc):
     if function == "parse_epub_xml":
         # The second parse after the Sigil repair bypasses get_epub_package's wrapper.
         if isinstance(exc, epub_package.EpubXmlEncodingError):
-            return message == "XML declaration is not at the start of the document"
+            return (
+                message in _XML_ENCODING_ERRORS
+                or (message.startswith(_UNUSABLE_XML_ENCODING_PREFIX)
+                    and message != _UNUSABLE_XML_ENCODING_PREFIX)
+            )
         return (isinstance(exc, epub_package.EpubMarkupRefusal)
                 and message.startswith(_MARKUP_VALUE_ERROR_PREFIXES))
     return False
