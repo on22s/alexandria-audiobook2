@@ -673,7 +673,9 @@ class CompletionMarkerTests(unittest.TestCase):
         self.assertIn("stopped before all entries", core._get_deterministic_review_summary(
             stats, core._review_is_incomplete(stats)))
         state = {'running': False, 'logs': [], 'status': '', 'return_code': None}
-        report_dir = Path(tempfile.mkdtemp(prefix='aa2-marker-'))
+        directory = tempfile.TemporaryDirectory(prefix='aa2-marker-')
+        self.addCleanup(directory.cleanup)
+        report_dir = Path(directory.name)
         def stream(command, cwd, actual_state, **kwargs):
             actual_state['logs'].extend(lines)
             return 0, ''

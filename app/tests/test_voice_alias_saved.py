@@ -33,7 +33,9 @@ def save(voice_path, payload):
 
 class AliasSurvivesSaveTests(unittest.TestCase):
     def setUp(self):
-        self.dir = tempfile.mkdtemp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dir = directory.name
         self.path = os.path.join(self.dir, "voice_config.json")
         # the shape collectVoiceConfig() in app-core.js sends
         self.payload = {

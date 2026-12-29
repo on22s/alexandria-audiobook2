@@ -342,6 +342,7 @@ ok(bm.ok === false || bm.reason === 'audio-mismatch' || bm.valid.length === 0, '
 console.log('player-shape-ok');
 """
         with _tf.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tmp:
+            self.addCleanup(os.unlink, tmp.name)
             tmp.write(checks); tmp.flush()
             res = subprocess.run(["node", tmp.name], capture_output=True, text=True, timeout=30)
         self.assertEqual(0, res.returncode, res.stderr + res.stdout)
@@ -382,6 +383,7 @@ ok(window.AA2Readalong.isVerified() === false, 'must start unverified');
 console.log('player-gate-ok');
 """
         with _tf.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tmp:
+            self.addCleanup(os.unlink, tmp.name)
             tmp.write(checks); tmp.flush()
             res = subprocess.run(["node", tmp.name], capture_output=True, text=True, timeout=30)
         self.assertEqual(0, res.returncode, res.stderr + res.stdout)

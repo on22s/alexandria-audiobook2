@@ -120,7 +120,9 @@ class AbScoringTest(unittest.TestCase):
         import json
         import os
         import tempfile
-        self.dir = tempfile.mkdtemp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dir = directory.name
         self.book = "pdnc_tiny"
         gold = {"entries": [
             {"id": "1", "line": "Where is she?", "expected_speaker": "BRENDA"},

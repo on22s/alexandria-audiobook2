@@ -90,7 +90,9 @@ class CommittedFixturesTest(unittest.TestCase):
 class BuilderTest(unittest.TestCase):
 
     def setUp(self):
-        self.root = tempfile.mkdtemp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = directory.name
         self.book = "TheSignOfTheFour"
         self.main = next(iter(REVIEWED_SILENT_ALIASES[self.book]))
         self.short = REVIEWED_SILENT_ALIASES[self.book][self.main]
