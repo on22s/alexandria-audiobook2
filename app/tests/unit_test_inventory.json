@@ -14013,6 +14013,8 @@
     , "tests.test_issue_4250_elision_marks.TermParagraphInAnUncertainChunkTests.test_a_whole_run_of_a_british_chunk"
     , "tests.test_issue_4250_elision_marks.TermParagraphInAnUncertainChunkTests.test_a_whole_run_saves_the_row_on_the_first_request_and_no_speech_in_a_narrator_row"
     , "tests.test_issue_4250_elision_marks.TermParagraphInAnUncertainChunkTests.test_many_single_quoted_speeches_do_not_change_the_marks_of_the_book"
+    , "tests.test_issue_4250_elision_marks.TermParagraphInAnUncertainChunkTests.test_non_object_rows_keep_their_entry_number"
+    , "tests.test_issue_4250_elision_marks.TermParagraphInAnUncertainChunkTests.test_null_and_missing_text_do_not_count_as_the_word_none"
     , "tests.test_issue_4250_elision_marks.TermParagraphInAnUncertainChunkTests.test_only_a_narrator_row_inside_one_paragraph_is_taken"
     , "tests.test_issue_4250_elision_marks.TermParagraphInAnUncertainChunkTests.test_the_words_of_a_term_paragraph"
     , "tests.test_issue_4250_elision_marks.TermParagraphInAnUncertainChunkTests.test_what_the_gate_knows_from_elsewhere_stays"
