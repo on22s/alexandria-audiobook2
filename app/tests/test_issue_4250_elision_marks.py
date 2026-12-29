@@ -9,11 +9,15 @@ import re
 import unittest
 from unittest import mock
 
+from hypothesis import example, given, strategies as st
+
 import pass_quality as pq
+import roxy_quote_region_match as match
 import three_pass_generate as worker
 from generate_script import LLMGenParams
 from roxy_quote_region_match import _iter_term_paragraphs, _quote_region_findings
 from roxy_single_quote_spans import _get_marks_without_elisions, _get_single_turns, get_copy_apostrophes
+from tests import hypothesis_profile  # noqa: F401 - register the shared profile
 from tests.refactor_patch_helpers import patch_family
 from tests.test_issue_2928_comma_quotes import get_client
 from tests.test_property_british_replies import SWALLOW, TOLD, get_continued, get_rows, run_step1, straighten
@@ -298,6 +302,35 @@ class TermParagraphInAnUncertainChunkTests(unittest.TestCase):
             for parts in ([self.UNSURE, pause, self.TERM], [self.TERM, pause, self.UNSURE], [self.UNSURE, pause]):
                 with self.subTest(pause=pause, parts=parts):
                     self.assertTrue(self.is_refused("\n\n".join(parts), pause))
+
+    @example(row="not a dict", position=0)
+    @given(row=st.one_of(st.none(), st.booleans(), st.integers(), st.text(), st.lists(st.text(), max_size=3)),
+           position=st.integers(0, len(NarratorRowInAnUncertainChunkTests.ROWS)))
+    def test_non_object_rows_keep_their_entry_number(self, row, position):
+        chunk = NarratorRowInAnUncertainChunkTests.CHUNK
+        analysis = self.get_analysis(chunk)
+        self.assertTrue(analysis.get("auto_quote_unverified"))
+        rows = [{"type": role, "text": text} for role, text in NarratorRowInAnUncertainChunkTests.ROWS]
+        rows.insert(position, row)
+        self.assertEqual(([], "ran"), _quote_region_findings(chunk, rows, analysis))
+        for report in (pq.validate_segment_for_controls(chunk, rows, quote_analysis=analysis, auto_quote_roles=True),
+                       pq.get_segment_chunk_quality(chunk, rows, analysis, {"auto_quote_roles": True})):
+            self.assertFalse(report["passed"])
+            self.assertEqual([("invalid_entry", position + 1)],
+                             [(f["code"], f["entry_number"]) for f in report["findings"]])
+
+    def test_null_and_missing_text_do_not_count_as_the_word_none(self):
+        chunk = f"{self.UNSURE}\n\n“?”\n\n{self.TERM}"
+        rows = [{"type": "NARRATOR", "text": None}, {"type": "NARRATOR"},
+                {"type": "NARRATOR", "text": "“?”"}, {"type": "NARRATOR", "text": self.TERM}]
+        # Empty text gives no quote finding either way. Observe which rows still get the delimiter check (#4492).
+        with mock.patch.object(match, "_has_quote_delimiter", wraps=match._has_quote_delimiter) as check:
+            report = pq.get_segment_chunk_quality(chunk, rows, self.get_analysis(chunk), {"auto_quote_roles": True})
+        self.assertFalse(report["passed"])
+        self.assertEqual("ran", report["quote_gate"])
+        self.assertEqual([("empty_text", 1), ("missing_fields", 2), ("empty_text", 2), ("mixed_quote_region", 3)],
+                         [(f["code"], f["entry_number"]) for f in report["findings"] if "entry_number" in f])
+        self.assertEqual(["", "", "“?”"], [call.args[0] for call in check.call_args_list])
 
     def test_a_pause_that_the_edge_of_the_chunk_cuts_keeps_the_check_beside_it(self):
         # As in the live checks of #3305. A speech with words does not change the paragraph beside it.
