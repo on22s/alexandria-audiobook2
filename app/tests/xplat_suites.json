@@ -1,0 +1,259 @@
+{
+  "qwen-readalong": {
+    "paths": [
+      "app/**",
+      "alexandria_alignment.py",
+      "nanahoshi_alignment_text_match.py",
+      "nanahoshi_epub_html_flow.py",
+      "nanahoshi_epub_text_decode.py",
+      "nanahoshi_epub_markup_cleanup.py",
+      "nanahoshi_epub_navigation_text.py",
+      "epub_html5*.py",
+      ".github/workflows/qwen-readalong.yml",
+      "tools/ci/install_ffmpeg_windows.ps1"
+    ],
+    "timeout-minutes": 20,
+    "steps": [
+      {
+        "name": "Install CPU test dependencies",
+        "run": "uv pip install -c constraints-fastapi.txt 'numpy==2.3.5' 'soundfile==0.14.0' 'pydub==0.25.1' 'audioop-lts==0.2.2' 'pydantic==2.14.4' 'Pillow==13.0.0' 'av==19.1.0' 'fastapi==0.168.4' 'starlette==1.11.2' 'aiofiles==24.1.0' 'httpx==0.28.1' 'httpx2>=2.12.0,<3' 'python-multipart==0.0.37' 'gradio_client==2.7.2' 'requests==2.34.2' 'openai==3.33.0' 'rapidfuzz==3.14.5' 'selectolax==1.0.2'"
+      },
+      {
+        "name": "Native aliases and shared read checks on POSIX",
+        "if": "runner.os != 'Windows'",
+        "run": "python -c \"import sys, unittest; suite = unittest.defaultTestLoader.loadTestsFromNames(['tests.test_qwen_review_v2_native_symlinks', 'tests.test_audio_take_history']); result = unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(0 if result.testsRun > 0 and result.wasSuccessful() and not result.skipped else 1)\""
+      },
+      {
+        "name": "Qwen pure + IPC + sentence + route suites (no model, no billable, no GPU)",
+        "run": "python -c \"import sys, unittest; suite = unittest.defaultTestLoader.loadTestsFromNames(sys.argv[1:]); result = unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(0 if result.testsRun > 0 and result.wasSuccessful() and not result.skipped else 1)\" tests.test_qwen_align tests.test_qwen_runtime tests.test_qwen_worker tests.test_epub_readaloud_sentences tests.test_readalong_qwen tests.test_qwen_scenarios tests.test_qwen_repairs tests.test_qwen_route_repairs tests.test_inline_ids tests.test_qwen_runtime_identity tests.test_qwen_review_repairs tests.test_qwen_score_decoder tests.test_qwen_timing_repair tests.test_qwen_review_v2_repairs tests.test_qwen_final_runtime_repairs tests.test_qwen_final_epub_repairs tests.test_qwen_final_ui_repairs tests.test_epub_readaloud tests.test_epub_readaloud_conformance tests.test_readalong_r2 tests.test_readalong_r4 tests.test_book_workspace_js tests.test_local_ui_assets tests.test_readalong_sidecar tests.test_epub_html5_helper tests.test_audio_take_history.AudioTakeHistoryTests.test_source_hardlinks_refuse_without_symlink_privilege"
+      }
+    ]
+  },
+  "sound-assets": {
+    "paths": [
+      "app/sound_design_*.py",
+      "app/constraints-fastapi.txt",
+      "app/source_upload_stage.py",
+      "app/tests/test_source_upload_stage.py",
+      "app/tests/test_sound_design_stage_ownership.py",
+      "app/tests/test_sound_design_upload_ownership.py",
+      "app/tests/test_sound_design_asset_routes.py",
+      "app/tests/native_windows_sound_temp_root_checks.py",
+      "app/tests/test_windows_native_ci.py",
+      "app/tests/NATIVE_CHECKS.md",
+      "app/tests/windows_only_skip_baseline.txt",
+      "app/routers/sound_design.py",
+      "app/upload_operation.py",
+      "app/export_quality.py",
+      "app/m4b_cover.py",
+      "app/m4b_publication.py",
+      "app/project.py",
+      "app/orsted_*.py",
+      "app/tests/test_m4b_source_publication.py",
+      "app/tests/test_m4b_cover_pixel_budget.py",
+      "app/tests/test_m4b_cover_admission.py",
+      "tools/verify_m4b_cover_output.py",
+      "app/subprocess_ownership.py",
+      "app/*subprocess_owner.py",
+      "app/audio_take_history.py",
+      "app/utils.py",
+      "app/audio_pcm_producer.py",
+      "app/audio_source_io.py",
+      "app/source_evidence.py",
+      "app/json_metadata.py",
+      "app/adapter_publication.py",
+      "app/project_scope_files.py",
+      "app/audio_generation_owner.py",
+      "app/tests/test_sound_design_cues.py",
+      "app/tests/test_sound_design_assets.py",
+      "app/tests/test_sound_design_decode.py",
+      "app/tests/test_media_output_sink.py",
+      "app/tests/test_sound_design_mix.py",
+      ".github/workflows/sound-assets.yml",
+      "tools/ci/install_ffmpeg_windows.ps1",
+      "app/audio_pcm_decode.py",
+      "app/audio_pcm_mux.py",
+      "app/audio_m4b_pcm.py",
+      "app/pcm_*.py",
+      "app/m4b_mux_*.py",
+      "app/m4b_worker_request.py",
+      "app/bounded_media_io.py",
+      "app/audio_encoder_identity.py",
+      "app/audio_mastering*.py",
+      "app/tests/test_pcm_mux_worker.py",
+      "app/tests/test_audio_pcm_mux.py",
+      "app/tests/test_audio_m4b_pcm.py",
+      "app/tests/test_m4b_worker_request.py",
+      "app/media_process.py",
+      "app/take_publication.py",
+      "app/train_lora.py",
+      "app/tests/test_audio_pcm_decode.py",
+      "app/tests/test_media_process.py",
+      "app/tests/test_export_quality.py"
+    ],
+    "timeout-minutes": 15,
+    "steps": [
+      {
+        "name": "Install native CPU audio dependencies",
+        "run": "uv pip install 'numpy==2.3.5' 'soundfile==0.14.0' 'pydub==0.25.1' 'audioop-lts==0.2.2' 'pydantic==2.14.4' 'Pillow==13.0.0' 'av==19.1.0'"
+      },
+      {
+        "name": "Record native codec versions",
+        "run": "ffmpeg -version\nffprobe -version\npython -c \"import soundfile; print(soundfile.__version__, soundfile.__libsndfile_version__)\""
+      },
+      {
+        "name": "Verify exact decoding, owned child cleanup and durable recovery",
+        "run": "python -m unittest tests.test_audio_pcm_decode tests.test_media_process tests.test_export_quality tests.test_sound_design_assets tests.test_sound_design_decode tests.test_media_output_sink tests.test_sound_design_mix tests.test_sound_design_cues tests.test_pcm_mux_worker tests.test_audio_pcm_mux tests.test_audio_m4b_pcm tests.test_m4b_worker_request -v"
+      },
+      {
+        "name": "Verify selected cover pixels in actual finished M4B output",
+        "run": "python ../tools/verify_m4b_cover_output.py"
+      },
+      {
+        "name": "Verify cover pixel budgets during overlapping validation",
+        "run": "python -m unittest tests.test_m4b_cover_pixel_budget -v"
+      },
+      {
+        "name": "Install upload-route CPU test dependencies",
+        "run": "uv pip install -c constraints-fastapi.txt 'fastapi==0.168.4' 'starlette==1.11.2' 'pydantic==2.14.4' 'aiofiles==24.1.0' 'httpx==0.28.1' 'httpx2>=2.12.0,<3' 'openai==3.33.0' 'rapidfuzz==3.14.5' 'python-multipart==0.0.37'"
+      },
+      {
+        "name": "Verify descriptor-owned uploads through real decoding and cancellation",
+        "run": "python -m unittest tests.test_sound_design_stage_ownership tests.test_sound_design_upload_ownership tests.test_source_upload_stage tests.test_sound_design_asset_routes -v"
+      },
+      {
+        "name": "Verify aliased temporary roots are canonical before asset admission",
+        "if": "runner.os == 'Windows'",
+        "run": "python tests/native_windows_sound_temp_root_checks.py"
+      }
+    ]
+  },
+  "external-tts-lifetime": {
+    "paths": [
+      "app/external_tts_*.py",
+      "app/tts.py",
+      "app/project.py",
+      "app/orsted_*.py",
+      "app/audio_generation_owner.py",
+      "app/synthesis_recovery_context.py",
+      "app/synthesis_workspace.py",
+      "app/chunk_status_journal.py",
+      "gpu_stats.py",
+      "app/subprocess_ownership.py",
+      "app/tests/test_external_tts_*.py",
+      "app/tests/test_external_single_cleanup.py",
+      "app/audio_validation.py",
+      "app/dataset_metadata.py",
+      "app/tests/test_external_finite_audio.py",
+      "app/tests/test_legacy_batch_cleanup.py",
+      "app/tests/test_chunk_generation_identity.py",
+      ".github/workflows/external-tts-lifetime.yml",
+      "tools/ci/install_ffmpeg_windows.ps1"
+    ],
+    "timeout-minutes": 10,
+    "steps": [
+      {
+        "name": "Install CPU transport and audio dependencies",
+        "run": "uv pip install 'numpy==2.3.5' 'soundfile==0.14.0' 'pydub==0.25.1' 'audioop-lts==0.2.2' 'gradio_client==2.7.2' 'pydantic==2.14.4'"
+      },
+      {
+        "name": "Verify native owned SDK and engine lifetime",
+        "run": "python -m unittest tests.test_external_tts_executor tests.test_external_tts_client_process tests.test_external_tts_engine_lifetime tests.test_external_tts_worker_bounds tests.test_external_finite_audio tests.test_external_single_cleanup tests.test_legacy_batch_cleanup -v"
+      }
+    ]
+  },
+  "reports-checkjs": {
+    "paths": [
+      "app/static/js/app-reports.js",
+      "app/static/js/app-script-recovery.js",
+      "app/static/js/app-export-quality.js",
+      "app/routers/script.py",
+      "app/routers/ruijerd_script_uploads.py",
+      "app/routers/ruijerd_script_calibre.py",
+      "app/routers/ruijerd_script_generation.py",
+      "app/routers/ruijerd_script_review.py",
+      "app/routers/ruijerd_script_batch.py",
+      "app/routers/ruijerd_script_status.py",
+      "app/ruijerd_script_requests.py",
+      "app/ruijerd_script_recovery_admission.py",
+      "app/script_recovery_guard.py",
+      "app/routers/editor.py",
+      "app/ariel_editor_views.py",
+      "app/ariel_export_helpers.py",
+      "app/ariel_render_errors.py",
+      "app/routers/ariel_abs.py",
+      "app/routers/ariel_batch_audio.py",
+      "app/routers/ariel_exports.py",
+      "app/routers/ariel_readalong.py",
+      "app/routers/ariel_reports.py",
+      "app/export_quality.py",
+      "app/export_quality_session.py",
+      "app/static/js/app-*.js",
+      "app/static/index.html",
+      "app/tests/test_report_explanation_js.py",
+      "app/tests/test_benchmark_ui_js.py",
+      "app/tests/test_benchmark_shared_polling_js.py",
+      "app/tests/test_script_recovery_read_feedback_js.py",
+      "app/tests/test_ui_i18n_panels_calibre.py",
+      "tools/typecheck/**",
+      ".github/workflows/reports-checkjs.yml"
+    ],
+    "timeout-minutes": 10,
+    "steps": [
+      {
+        "name": "Install pinned checker only",
+        "cwd": "tools/typecheck",
+        "run": "npm ci --ignore-scripts --no-audit --no-fund"
+      },
+      {
+        "name": "Validate exact candidate and runtime fixtures",
+        "cwd": ".",
+        "run": "npm --prefix tools/typecheck run check"
+      },
+      {
+        "name": "Report, recovery, and export runtime tests",
+        "run": "python -m unittest tests.test_report_explanation_js tests.test_benchmark_ui_js tests.test_benchmark_shared_polling_js tests.test_script_recovery_read_feedback_js tests.test_ui_i18n_panels_calibre"
+      }
+    ]
+  },
+  "source-upload-publication": {
+    "paths": [
+      "app/source_upload_publication.py",
+      "app/source_upload_stage.py",
+      "app/publication_source.py",
+      "app/adapter_publication.py",
+      "app/routers/script.py",
+      "app/routers/ruijerd_script_uploads.py",
+      "app/routers/ruijerd_script_calibre.py",
+      "app/ruijerd_script_requests.py",
+      "app/ruijerd_upload_store.py",
+      "app/book_state_transaction.py",
+      "app/ghislaine_book_path_identity.py",
+      "app/ghislaine_book_journal.py",
+      "app/ghislaine_book_exchange.py",
+      "app/ghislaine_book_workspace_cleanup.py",
+      "app/ghislaine_book_transaction_recovery.py",
+      "app/tests/test_book_state_transaction.py",
+      "app/tests/test_book_state_transaction_1660_compensation_race.py",
+      "app/tests/test_book_state_streaming.py",
+      "app/tests/test_support.py",
+      "app/tests/test_source_upload_publication.py",
+      "app/tests/test_source_upload_stage.py",
+      "app/tests/test_book_exchange_primitive.py",
+      "app/tests/windows_only_skip_baseline.txt",
+      ".github/workflows/source-upload-publication.yml"
+    ],
+    "timeout-minutes": 5,
+    "steps": [
+      {
+        "name": "Verify native exclusive publication and process-death boundaries",
+        "run": "python -S -m unittest tests.test_source_upload_publication tests.test_book_exchange_primitive tests.test_source_upload_stage tests.test_book_state_transaction_1660_compensation_race.BookStateTransaction1660RecoveryCauseTests tests.test_book_state_transaction_1660_compensation_race.BookStateTransaction1660MoveExpectationTests -v"
+      },
+      {
+        "name": "Verify POSIX book move compensation fence (stdlib only)",
+        "if": "runner.os != 'Windows'",
+        "run": "python -S -m unittest tests.test_book_state_transaction_1660_compensation_race.BookStateTransaction1660CompensationRaceTests tests.test_book_state_transaction.BookStateTransactionTests.test_relocated_move_parent_preserves_entries_and_fences_byte_and_stream_recovery tests.test_book_state_transaction.BookStateTransactionTests.test_root_relocation_during_staging_cannot_publish_into_replacement_path tests.test_book_state_streaming.BookStateStreamingTests.test_parent_relocated_after_open_is_reported_and_evidence_preserved -v"
+      }
+    ]
+  }
+}

@@ -153,7 +153,8 @@ class WorkflowPermissionsTests(unittest.TestCase):
                         self.assertRegex(line, r"@([0-9a-f]{40}) # v\d+\.\d+\.\d+$", path.name)
             for name, job in load_workflow_yaml(source)["jobs"].items():
                 steps = job.get("steps", [])
-                commands = [i for i, step in enumerate(steps) if "uv pip install " in step.get("run", "")]
+                commands = [i for i, step in enumerate(steps) if "uv pip install " in step.get("run", "")
+                            or "tests.xplat_native run" in step.get("run", "")]
                 if not commands:
                     continue
                 with self.subTest(workflow=path.name, job=name):
@@ -167,8 +168,7 @@ class WorkflowPermissionsTests(unittest.TestCase):
                     self.assertEqual("true", options["require-checksums"])
         self.assertLessEqual({("tests.yml", name) for name in
                               ("unit", "windows-owner", "windows-portability", "colab-python-313")}, installs)
-        self.assertLessEqual({"qwen-readalong.yml", "old-python-start.yml", "sound-assets.yml",
-                              "external-tts-lifetime.yml"}, {path for path, _ in installs})
+        self.assertLessEqual({"xplat-native.yml", "old-python-start.yml"}, {path for path, _ in installs})
 
     def test_permission_validator_accepts_explicit_configs_and_rejects_omissions_or_escalations(self):
         valid_cases = [
