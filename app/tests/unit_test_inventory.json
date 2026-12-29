@@ -1829,6 +1829,7 @@
   , "test_b2_fe_frontend_safety_js": [
     "tests.test_b2_fe_frontend_safety_js.AppErrorTranslationAndPseudoLocaleTests.test_format_server_values_pseudo_locale_handles_literal_braces_without_throwing"
     , "tests.test_b2_fe_frontend_safety_js.AppErrorTranslationAndPseudoLocaleTests.test_raw_fetch_handlers_in_app_scripts_and_app_core_preserve_app_error_and_handle_non_json"
+    , "tests.test_b2_fe_frontend_safety_js.AppErrorTranslationAndPseudoLocaleTests.test_six_raw_fetch_actions_report_real_error_responses"
     , "tests.test_b2_fe_frontend_safety_js.AppErrorTranslationAndPseudoLocaleTests.test_sound_mixes_context_and_all_nine_modules_translate_api_errors"
     , "tests.test_b2_fe_frontend_safety_js.HungPollersAndCachedFetchesTests.test_benchmark_status_times_out_hung_fetch_and_recovers"
     , "tests.test_b2_fe_frontend_safety_js.HungPollersAndCachedFetchesTests.test_calibre_capture_poll_times_out_hung_fetch_and_recovers"
@@ -19792,6 +19793,7 @@
   ]
   , "test_pronunciation_panel_js": [
     "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_a_refused_audition_is_shown_in_the_users_language"
+    , "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_audition_error_pages_name_the_http_failure_and_sound_still_plays"
     , "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_duplicate_names_confirmation_edits_and_load_keep_unsaved_draft"
     , "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_failed_audition_has_explicit_error_and_no_player"
     , "tests.test_pronunciation_panel_js.PronunciationPanelJsTests.test_late_count_reply_and_audition_edits_book_switch_cannot_publish"
