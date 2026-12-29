@@ -1,9 +1,8 @@
 """Sanitized, bounded diagnostics bundles for support without leaking secrets.
 
-Pure and self-contained (no app imports) so it is fully unit-testable and cannot
-mutate app state. The caller (routers/voicelab.py) gathers raw sections and hands
-them to :func:`build_diagnostics`, which recursively redacts secrets, collapses
-home paths, and enforces per-value / list / total size limits before returning.
+The caller (routers/voicelab.py) gathers raw sections and hands them to
+:func:`build_diagnostics`, which recursively redacts secrets and local paths
+and enforces per-value / list / total size limits before returning.
 
 Full logs are intentionally NOT embedded — only their identifiers. Point users at
 Pinokio's native Get Help / session bundle for complete logs.
@@ -81,6 +80,11 @@ _HOME_PATTERNS = (
     re.compile(r"/Users/[^/\s]+"),
     re.compile(r"[A-Za-z]:\\Users\\[^\\\s]+"),
 )
+# Keep model IDs, counts and URLs in diagnostics. Use the log scrubber for
+# OS errors and standalone paths. A relative path needs two separators.
+_PATH_DETAIL = re.compile(
+    r"\[(?:Errno|WinError) \d+\]|(?<!\S)\w+/\w+ error\b[^\\/\r\n]*[\\/]"
+    r"""|^['"]?(?:[A-Za-z]:[\\/]|/\S|\\\\|[\w.-]+[\\/][\w.-]+[\\/])""")
 
 
 def _key_is_sensitive(key):
@@ -135,7 +139,7 @@ def get_redacted_credentials(value):
 
 
 def redact_text(value, home_dir=None):
-    """Scrub URL credentials, inline key=secret pairs, and home paths from a str."""
+    """Scrub credentials, home paths and directories in file errors."""
     if not isinstance(value, str):
         return value
     result = value
@@ -148,6 +152,9 @@ def redact_text(value, home_dir=None):
     # "Authorization: Bearer <tok>" the inline rule would otherwise treat "Bearer"
     # as the value and leave the real token exposed after it.
     result = get_redacted_credentials(result)
+    if _PATH_DETAIL.search(value):
+        from review_startup import get_path_free_text
+        result = get_path_free_text(result)
     if len(result) > MAX_STRING_CHARS:
         result = result[:MAX_STRING_CHARS] + STRING_TRUNCATION_MARKER
     return result

@@ -416,6 +416,14 @@ def _redact_lock_paths(line):
     return ''.join(pieces)
 
 
+# Keep a complete OS reason before a separate filename or in plain prose.
+# A later slash in an ambiguous folder with spaces still belongs to the path.
+_IO_ERROR = re.compile(
+    r'(?<!\S)\(?(?:Input/output|I/O) error'
+    r'(?=\)?[.,;:!?]?(?:\s|$)[^\\/]*$'
+    r"""|:?\s+(?:(?:in|for)\s+)?(?:['"]|[^\s\\/]*[\\/]))""")
+
+
 def get_path_free_text(text, *, syntax_source=False, frame_source=False):
     """Free text with paths cut to file names and endpoints removed."""
     hosts = set()
@@ -572,7 +580,9 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                 if (match['ratio'] and comment_start is not None and match.start() >= comment_start
                         and not quote and not paths):
                     counter = True
-                if not division and not counter and (not paths or paths[-1][0] != word):
+                # I/O can be one ratio token, while Input/output is a gap and a slash.
+                io_error = not quote and not paths and _IO_ERROR.match(line, match.start() - len(gap))
+                if not division and not counter and not io_error and (not paths or paths[-1][0] != word):
                     paths.append((word, None))
             elif token.isspace() and not quote:
                 word = len(pieces) + 1

@@ -5,10 +5,15 @@ forms the plan calls out: API keys, bearer/basic auth, URL credentials, nested
 secrets, home paths, oversized values, malformed records, and Unicode.
 """
 
+import errno
 import json
 import unittest
 
+from hypothesis import example, given, strategies as st
+
 import diagnostics
+from review_startup import get_path_free_text, get_path_free_traceback, get_safe_error
+import tests.hypothesis_profile  # noqa: F401
 
 
 class RedactionTests(unittest.TestCase):
@@ -101,6 +106,79 @@ class RedactionTests(unittest.TestCase):
     def test_non_string_scalars_pass_through(self):
         out = diagnostics.redact({"n": 3, "f": 1.5, "b": True, "z": None})
         self.assertEqual({"n": 3, "f": 1.5, "b": True, "z": None}, out)
+
+
+class IOErrorRedactionTests(unittest.TestCase):
+    def test_error_reasons_survive_log_and_traceback_redaction(self):
+        for reason in ("Input/output error", "I/O error", "Remote I/O error"):
+            with self.subTest(reason=reason):
+                error = OSError(errno.EIO, reason, "/home/alice/secret.wav")
+                self.assertEqual(reason, get_path_free_text(reason))
+                self.assertEqual(reason, diagnostics.redact_text(reason))
+                self.assertEqual(f"OSError ({reason})", get_safe_error(error))
+                self.assertEqual(f"OSError: [Errno {errno.EIO}] {reason}: 'secret.wav'\n",
+                                 get_path_free_traceback(error))
+
+    @given(st.lists(st.text(alphabet="abc XYZ音", min_size=1, max_size=12), min_size=1, max_size=4),
+           st.sampled_from(("/", "\\")))
+    @example(["home", "alice"], "/")
+    @example(["tmp", "Input", "output"], "/")
+    def test_oserror_keeps_the_reason_and_only_the_filename(self, folders, separator):
+        path = separator + separator.join([*folders, "secret.wav"])
+        error = OSError(errno.EIO, "Input/output error", path)
+        expected = f"[Errno {errno.EIO}] Input/output error: 'secret.wav'"
+        self.assertEqual(expected, get_path_free_text(error))
+        self.assertEqual(expected, diagnostics.redact_text(str(error)))
+
+    def test_io_words_in_real_paths_still_hide_directories(self):
+        for path, name in (
+            ("/home/alice/Input/output/book.txt", "book.txt"),
+            (r"C:\Users\alice\Input/output\book.txt", "book.txt"),
+            (r"\\server\share\Input\output\book.txt", "book.txt"),
+            ("/tmp/Input/output/secret.txt", "secret.txt"),
+            (r"C:\book.txt", "book.txt"),
+            (r"\\server\share", "share"),
+            ("/book.txt", "book.txt"),
+            ("foo/bar/baz", "baz"),
+            ("Input/output error/secret.txt", "secret.txt"),
+            (r"I/O error\secret.txt", "secret.txt"),
+        ):
+            with self.subTest(path=path):
+                error = str(OSError(errno.EIO, "Input/output error", path))
+                expected = f"[Errno {errno.EIO}] Input/output error: '{name}'"
+                for clean in (get_path_free_text, diagnostics.redact_text):
+                    self.assertEqual(name, clean(path))
+                    self.assertEqual(expected, clean(error))
+
+    def test_diagnostics_distinguish_file_errors_from_other_slashes(self):
+        for text in ("yes/no or read/write", "model org/name loaded 2/3", "read/write error",
+                     "https://example.org/api/status", "started at 2/3/2026"):
+            with self.subTest(text=text):
+                self.assertEqual(text, diagnostics.redact_text(text))
+        for prefix in ("[Errno 5] Input/output error", "[Errno 13] Permission denied", "[WinError 5] Access is denied",
+                       "Input/output error", "Remote I/O error"):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(f"{prefix}: 'book.txt' token=[REDACTED]",
+                                 diagnostics.redact_text(f"{prefix}: 'private/book.txt' token=opaque"))
+
+    def test_only_a_complete_error_phrase_is_prose(self):
+        for text, expected in (
+            ("OSError (Input/output error)", "OSError (Input/output error)"),
+            ("Failed: Input/output error.", "Failed: Input/output error."),
+            ("Input/output error: /tmp/private/a.wav", "Input/output error: a.wav"),
+            ("Input/output error for 'Private Folder/a.wav'", "Input/output error for 'a.wav'"),
+            ("I/O error in /tmp/private/a.wav", "I/O error in a.wav"),
+            ("Input/output", "output"),
+            ("Input/output error.txt", "output error.txt"),
+            ("privateInput/output error", "output error"),
+            ('"file"Input/output error', '"file"output error'),
+            ("'Input/output error'", "'output error'"),
+            ("' Private Input/output error", "'output error"),
+            ("/tmp/private Input/output error", "output error"),
+            ("Input/output error Private Folder/secret.txt", "secret.txt"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(expected, get_path_free_text(text))
 
 
 class BundleTests(unittest.TestCase):
