@@ -27081,6 +27081,7 @@
   ]
   , "test_source_encoding": [
     "tests.test_source_encoding.SourceEncodingTests.test_a_chapter_detector_miss_requires_prose_and_a_complete_clean_decode"
+    , "tests.test_source_encoding.SourceEncodingTests.test_accidental_pairs_stay_rejected_in_number_or_in_variety"
     , "tests.test_source_encoding.SourceEncodingTests.test_book_encodings_preserve_whole_sentences"
     , "tests.test_source_encoding.SourceEncodingTests.test_both_readers_pass_one_whole_document_before_splitting_and_keep_the_raw_hash"
     , "tests.test_source_encoding.SourceEncodingTests.test_broken_signed_sources_never_fall_through_to_a_legacy_codec"
@@ -27091,6 +27092,8 @@
     , "tests.test_source_encoding.SourceEncodingTests.test_legacy_paragraphs_keep_all_text_and_separators"
     , "tests.test_source_encoding.SourceEncodingTests.test_missing_libraries_keep_the_old_fallback_and_damage_visible"
     , "tests.test_source_encoding.SourceEncodingTests.test_no_match_and_ambiguous_bytes_keep_the_previous_policy"
+    , "tests.test_source_encoding.SourceEncodingTests.test_no_single_character_vetoes_the_repair_of_a_damaged_book"
+    , "tests.test_source_encoding.SourceEncodingTests.test_rare_marks_and_scripts_do_not_veto_the_repair_of_a_damaged_book"
     , "tests.test_source_encoding.SourceEncodingTests.test_repair_keeps_controls_and_replacement_evidence_for_preflight"
     , "tests.test_source_encoding.SourceEncodingTests.test_unicode_bypasses_the_detector_and_consumes_one_signature"
   ]

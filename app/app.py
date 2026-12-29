@@ -705,7 +705,6 @@ app.openapi = _openapi_with_binary_upload_format
 
 
 if __name__ == "__main__":
-    os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
     import uvicorn
     host = os.environ.get("ALEXANDRIA_HOST", "127.0.0.1")
     port = int(os.environ.get("ALEXANDRIA_PORT", "4200"))
