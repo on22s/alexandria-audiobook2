@@ -67,6 +67,12 @@ const SoundMixes = (() => {
         for (const part of parts) { joined.set(part, offset); offset += part.byteLength; }
         return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(joined));
     }
+    // Error bodies can carry a source page. Keep the same byte and read
+    // limits when the shared error handler reads one, without cloning it.
+    function sourceResponse(response) {
+        const {ok, status, statusText, headers} = response;
+        return {ok, status, statusText, headers, json: () => sourceJson(response)};
+    }
     function sourcePage(report, row, offset, expected = null) {
         if (!report || Object.keys(report).sort().join(',') !== 'approval_revision,candidate_revision,next_offset,offset,page,page_size,schema,snapshot,status,total'
             || report.schema !== 1 || !['differences', 'unavailable'].includes(report.status) || !digest(report.snapshot)
@@ -149,10 +155,12 @@ const SoundMixes = (() => {
             method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({
                 candidate_revision: row.candidate_revision, approval_revision: row.approval_revision,
                 integrity_confirmation: confirmation})});
-        if (response.status === 409) {
-            return {sourceReport: sourcePage((await sourceJson(response))?.detail, row, 0)};
+        try {
+            await API._handleError(response.status === 409 ? sourceResponse(response) : response);
+        } catch (error) {
+            if (error.status !== 409 || error.messageKey || error.detail?.page === undefined) { throw error; }
+            return {sourceReport: sourcePage(error.detail, row, 0)};
         }
-        await API._handleError(response);
         const result = await response.json(), quality = result?.quality;
         if (result?.status !== 'published' || result.file !== `mixed_audiobook.${row.delivery.format}`
             || result.candidate_revision !== row.candidate_revision || result.approval_revision !== row.approval_revision
@@ -200,9 +208,9 @@ const SoundMixes = (() => {
                     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({
                         candidate_revision: row.candidate_revision, approval_revision: row.approval_revision,
                         expected_snapshot: expected.snapshot, offset})});
-                const value = await sourceJson(response);
+                await API._handleError(sourceResponse(response));
                 if (response.status !== 200) { throw new Error(t('safety.sound.mixes.source-stale', 'Source comparison is stale or unavailable.')); }
-                page = sourcePage(value, row, offset, expected);
+                page = sourcePage(await sourceJson(response), row, offset, expected);
             } catch (error) { failure = describeApiError(error); }
             finally { setBusy(false); }
             // Invalidation drops the panel but retains busy until the current

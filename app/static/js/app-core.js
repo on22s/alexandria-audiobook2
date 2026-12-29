@@ -28,17 +28,12 @@
                     showToast(t('core.download.unreachable', 'Download failed: Alexandria did not respond. Check that it is still running, then try again.'), 'error');
                     return;
                 }
-                if (!response.ok) {
-                    let detail = '';
-                    try {
-                        const body = await response.json();
-                        detail = typeof body?.detail === 'string' ? body.detail : '';
-                    } catch (_error) {
-                        detail = '';
-                    }
-                    showToast(detail
-                        ? t('core.download.refused', 'Download refused: {detail}', {detail})
-                        : t('core.download.refused-status', 'Download refused by the server (status {status}).', {status: String(response.status)}), 'error');
+                try {
+                    await API._handleError(response);
+                } catch (error) {
+                    showToast(error.statusOnly
+                        ? t('core.download.refused-status', 'Download refused by the server (status {status}).', {status: String(error.status)})
+                        : t('core.download.refused', 'Download refused: {detail}', {detail: describeApiError(error)}), 'error');
                     return;
                 }
                 const length = Number(response.headers?.get?.('content-length'));
@@ -1316,6 +1311,7 @@
                 const ingestState = res.headers?.get?.('x-alexandria-ingest-state');
                 if (ingestState) { err.ingestState = ingestState; }
                 if (body && typeof body.message_key === 'string') { err.messageKey = body.message_key; }
+                if (!body?.detail && !err.messageKey) { err.statusOnly = true; }
                 if (body && body.message_values && typeof body.message_values === 'object') {
                     err.messageValues = body.message_values;
                 }

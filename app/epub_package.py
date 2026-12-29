@@ -151,6 +151,9 @@ def parse_epub_xml(raw, resource=None, *, package=False):
     navigation labels before parsing. Import may narrate labels and checks
     the original declaration.
     """
+    # First, because the refusal below can expand entities while it parses.
+    from nanahoshi_epub_text_decode import check_epub_xml_dtd
+    check_epub_xml_dtd(raw, resource)
     if not package:
         raw = get_epub_utf8_recovery(raw) or raw
     refusal = get_epub_markup_refusal(raw, resource, package=package)

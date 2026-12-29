@@ -56,8 +56,12 @@ def get_chunk_voice_sound(voice_inputs, *, adapters=None, busy_folders=None):
     with no change to what the listener hears (Rule 15)."""
     resolved_adapters = {} if adapters is None else adapters
     resolved_busy = set() if busy_folders is None else busy_folders
-    root, *members = [_get_voice_sound(voice, resolved_adapters, resolved_busy) for voice in voice_inputs.values()]
-    root.pop("members", None)  # their names; what they sound like follows
+    root_card, *member_cards = voice_inputs.values()
+    if names := root_card.get("member_cards"):  # a card that several members use speaks once for each of them
+        member_cards = [voice_inputs[name] for name in names]
+    root, *members = [_get_voice_sound(voice, resolved_adapters, resolved_busy) for voice in (root_card, *member_cards)]
+    for field in ("members", "member_cards"):  # their names; what they sound like follows
+        root.pop(field, None)
     return [root, *sorted(members, key=lambda sound: repr(sorted(sound.items())))]
 
 

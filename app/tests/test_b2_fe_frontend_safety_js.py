@@ -604,7 +604,7 @@ const callerChecks = [
     ['app-core.js', "_startPolling('delivery_retry', () => API.get('/api/annotated_script/delivery_review/status/' + encodeURIComponent(claim), {timeoutMs: 10000})"],
     ['app-core.js', "const statusUrl = admitted ? '/api/status/audio' : `/api/status/audio?batch_token=${start.token}`;"],
     ['app-core.js', "const audio = await API.get(statusUrl, {timeoutMs: 10000});"],
-    ['app-core.js', "const chunks = await ensureChunkRefresh(false, {timeoutMs: 10000});"],
+    ['app-core.js', "const chunks = await ensureChunkRefresh(false, {timeoutMs: 10000, batchPoll});"],
     ['app-core.js', "_startPolling(taskName, () => API.get(`/api/status/${taskName}`, {timeoutMs: 10000})"],
     ['app-editor-review.js', "_startPolling('logs:outlier_check', () => API.get('/api/status/outlier_check', {timeoutMs: 10000})"],
     ['app-reports.js', "_startPolling('report_explanation', () => API.get('/api/status/report_explanation', {timeoutMs: 10000})"],

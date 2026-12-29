@@ -10,12 +10,86 @@ from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from hypothesis import example, given, strategies as st
 import core
+from json_depth import CONFIG_MAX_JSON_DEPTH
 from routers import voicelab
+from tests import hypothesis_profile  # noqa: F401
 from utils import atomic_json_write, file_lock
 
 
 class VoicelabConfigTransactionTests(unittest.TestCase):
+    @contextmanager
+    def config_client(self):
+        app = FastAPI()
+        app.add_exception_handler(core.AppError, core.handle_app_error)
+        app.include_router(voicelab.router)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'voicelab_config.json')
+            with patch.object(core, 'VOICELAB_CONFIG_PATH', str(path)), \
+                 patch.object(voicelab, 'VOICELAB_CONFIG_PATH', str(path)), \
+                 TestClient(app) as client:
+                yield path, client
+
+    def assert_save_refused(self, path, client, original):
+        with patch.object(voicelab, 'atomic_json_write', wraps=atomic_json_write) as write:
+            response = client.post('/api/voicelab/config', json={'zips_dir': 'new datasets'})
+        self.assertEqual(409, response.status_code, response.text)
+        self.assertEqual({
+            'detail': f'The settings file {path.name} could not be read. Check its permissions, then try again.',
+            'message_key': 'error.settings.unreadable',
+            'message_values': {'name': path.name},
+        }, response.json())
+        self.assertEqual(original, path.read_bytes())
+        write.assert_not_called()
+        assert_file_lock_released(str(path))
+
+    def test_bad_config_allows_read_only_defaults_but_refuses_save(self):
+        with self.config_client() as (path, client):
+            for original in (b'{"epub_dirs":["old books"],', b'', b'{"zips_dir":"\xff"}',
+                             b'[]', b'null', b'false', b'42', b'"old"', b'{"zips_dir":NaN}'):
+                with self.subTest(original=original):
+                    path.write_bytes(original)
+                    self.assertEqual(core.VOICELAB_DEFAULTS, core._load_voicelab_config())
+                    self.assert_save_refused(path, client, original)
+
+    def test_read_error_cannot_reset_saved_paths_and_retry_preserves_them(self):
+        with self.config_client() as (path, client):
+            original = b'{"epub_dirs":["old books"]}'
+            path.write_bytes(original)
+            for error in (PermissionError(str(path)), FileNotFoundError(str(path)), OSError(str(path))):
+                with self.subTest(error=type(error)), patch('core.open', side_effect=error):
+                    self.assert_save_refused(path, client, original)
+            response = client.post('/api/voicelab/config', json={'zips_dir': 'new datasets'})
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual(['old books'], json.loads(path.read_bytes())['epub_dirs'])
+
+    def test_missing_file_creates_config_with_defaults_and_requested_edits(self):
+        with self.config_client() as (path, client):
+            response = client.post('/api/voicelab/config', json={'zips_dir': ' new datasets '})
+            self.assertEqual(200, response.status_code, response.text)
+            saved = json.loads(path.read_bytes())
+            self.assertEqual({**core.VOICELAB_DEFAULTS, 'zips_dir': 'new datasets'}, saved)
+            self.assertEqual(saved, response.json()['config'])
+            assert_file_lock_released(str(path))
+
+    @given(depth=st.integers(min_value=2, max_value=2 * CONFIG_MAX_JSON_DEPTH))
+    @example(depth=250)
+    @example(depth=251)
+    def test_save_respects_config_depth_including_the_root_object(self, depth):
+        with self.config_client() as (path, client):
+            nested = b'[' * (depth - 1) + b'0' + b']' * (depth - 1)
+            original = b'{"epub_dirs":["old books"],"extra":' + nested + b'}'
+            path.write_bytes(original)
+            if depth > CONFIG_MAX_JSON_DEPTH:
+                self.assert_save_refused(path, client, original)
+            else:
+                response = client.post('/api/voicelab/config', json={'zips_dir': 'new datasets'})
+                self.assertEqual(200, response.status_code, response.text)
+                saved = json.loads(path.read_bytes())
+                self.assertEqual(['old books'], saved['epub_dirs'])
+                self.assertEqual('new datasets', saved['zips_dir'])
+
     def test_actual_concurrent_settings_posts_merge_latest_config_under_one_lock(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp,'voicelab_config.json')
@@ -28,8 +102,8 @@ class VoicelabConfigTransactionTests(unittest.TestCase):
             responses, errors = {}, []
             load = voicelab._load_voicelab_config
 
-            def observed_load():
-                result = load()
+            def observed_load(**kwargs):
+                result = load(**kwargs)
                 with counter_lock:
                     observed['loads'] += 1
                     if observed['loads'] == 2:

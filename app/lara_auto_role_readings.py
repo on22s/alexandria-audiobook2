@@ -24,22 +24,29 @@ from roxy_quote_vocabulary import (
     _AUTO_ADJACENT_POLICIES,
     _AUTO_ARTICLE,
     _AUTO_BOUND_POLICIES,
+    _AUTO_CLAUSE_SHAPED_BODY,
     _AUTO_FINITE_PREDICATE,
     _AUTO_HOST_POLICIES,
     _AUTO_MODIFIER,
+    _AUTO_NP_WORD,
     _AUTO_ORDERED_POLICIES,
     _AUTO_ORIGIN_PREDICATE,
     _AUTO_PLACEMENT_PREP,
     _AUTO_QUALIFIER_POLICIES,
     _AUTO_READER_EVENT_POLICIES,
     _AUTO_REPORTED_LEAD,
+    _AUTO_REPORT_DET,
     _AUTO_SCOPED_POLICIES,
     _AUTO_SPEECH_TAIL,
+    _AUTO_WRITTEN_MEDIA_WORDS,
+    _AUTO_WRITTEN_VETO,
+    _HISTORY_PAST_VERB,
     _LEXICAL_LABEL_CONTEXT,
     _NUMBER_WORDS,
     _PRINTED_LABEL,
     _QUOTED_CLAUSE_END,
     _SENTENCE_END,
+    _SINGLE_LINE_BREAK,
 )
 from roxy_quote_marks import _contains_paired_quote
 from roxy_speaker_phrases import _matches_noun_set
@@ -66,12 +73,18 @@ from lara_written_quote_roles import (
     _has_auto_speech_structure,
     _is_auto_reporting_subject,
     _is_auto_written_quote,
+    _is_quote_addressed_to_her,
 )
 from lara_auto_utterances import (
+    _AUTO_DUAL_USE_NOUNS,
     _AUTO_LABEL_RELATIVE,
     _AUTO_MODIFIED_NOUN,
     _AUTO_SPEECH_LEAD,
+    _AUTO_UTTERANCE_HEAD,
+    _AUTO_VOCAL_NOUNS,
     _is_auto_utterance_noun,
+    _singular_auto_noun,
+    _split_auto_sentences,
 )
 from lara_auto_reading_grammar import (
     _AUTO_BOUND_SILENT_MANNER,
@@ -118,10 +131,43 @@ from lara_auto_readers import (
 from lara_auto_asides import _has_competing_auto_utterance_v1
 from lara_auto_emissions import _has_competing_auto_utterance
 
+# "The last", "another", or "a big red" before a quote. A quote after an article alone has its own rules.
+_AUTO_DESCRIBED_QUOTE = lazy_compile(
+    rf"(?<![\w’'-])(?i:{_AUTO_REPORT_DET}|its|one|another)"
+    rf"(?P<words>(?:\s+{_AUTO_NP_WORD}){{0,3}})\s+$")
+_AUTO_WRITTEN_MEDIUM = lazy_compile(_AUTO_WRITTEN_MEDIA_WORDS, re.I)
+
+
+def _is_auto_described_writing(prefix, body, suffix):
+    """True for an exclamation or an order that can be written words, as in "a rusty 'Keep out!' sign" (#4289).
+
+    A cry, a warning, or an order needs a written word in its sentence as well: "he read the poster but ignored the
+    last 'To arms!' cry". "Then came the usual 'Not again!' chant" has none.
+    """
+    described = _AUTO_DESCRIBED_QUOTE.search(prefix)
+    noun = _AUTO_UTTERANCE_HEAD.match(_SINGLE_LINE_BREAK.sub(" ", suffix, count=1))
+    if not (described and noun and _AUTO_CLAUSE_SHAPED_BODY.search(body)):
+        return False
+    words = described["words"].split()
+    if (len(words) > 1 and len(words[-1]) > 3 and re.fullmatch(_HISTORY_PAST_VERB, words[-1])
+            and not _AUTO_WRITTEN_VETO.search(words[-1])):
+        return False  # "The crowd chanted 'Out!' slogans" has a verb before the quote. "A big red 'Stop!' sign" has none.
+    if _AUTO_WRITTEN_MEDIUM.fullmatch(noun["head"]):
+        return True
+    # "Hand-lettered" and "spray-painted" hold a written word too.
+    sentence = f"{_split_auto_sentences(prefix)[-1]} {_split_auto_sentences(suffix)[0]}".replace("-", " ")
+    return (_singular_auto_noun(noun["head"]) in _AUTO_VOCAL_NOUNS | _AUTO_DUAL_USE_NOUNS
+            and bool(_AUTO_WRITTEN_VETO.search(sentence))
+            and not _is_auto_utterance_noun(prefix, body, suffix, article_start=described.start()))
+
 
 def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suffix_truncated=False,
-                                  earlier_reading=False, quoted_lead=None):
-    """Return a role only for a governing tag, a display, or a lexical use."""
+                                  earlier_reading=False, before_asked_her=False, quoted_lead=None):
+    """Return a role only for a governing tag, a display, or a lexical use.
+
+    `before_asked_her` gives the role from before #4305 and #4289, for saved rows. So does `earlier_reading`.
+    """
+    opens_terms = policy is True and not (earlier_reading or before_asked_her)
     # A quotative particle supplies the speech tag even without punctuation.
     if policy is True:
         tail = suffix.lstrip()
@@ -214,6 +260,8 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
     if reading == "AMBIGUOUS":
         return reading
     quote_role = _get_quote_role(prefix, body, suffix, allow_ambiguous=True)
+    if quote_role and opens_terms and _is_quote_addressed_to_her(prefix, body, suffix):
+        return "AMBIGUOUS"
     if quote_role == "AMBIGUOUS":
         if (attached and _LEXICAL_USAGE_CONTEXT.search(prefix) and _AUTO_NOUN_HEAD.match(suffix)
                 and not _AUTO_FINITE_PREDICATE.match(suffix)
@@ -244,6 +292,8 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
         if (prefix[:article.start()].rstrip()[-1:].isalpha()
                 and _AUTO_OBJECT_END.match(suffix) and not _AUTO_FINITE_PREDICATE.match(suffix)):
             return "NARRATOR"
+    if opens_terms and _is_auto_described_writing(prefix, body, suffix):
+        return "AMBIGUOUS"
     return None
 
 

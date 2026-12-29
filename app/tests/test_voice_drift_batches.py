@@ -25,7 +25,7 @@ class VoiceDriftBatchTests(unittest.TestCase):
             path = root / f'clip{index}.wav'
             with wave.open(str(path), 'wb') as handle:
                 handle.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
-                handle.writeframes(struct.pack('<h', index + 1) * 400)
+                handle.writeframes(struct.pack('<h', index + 1) * 800)
             chunks.append({'uid': f'u{index}', 'speaker': 'A', 'status': 'done', 'audio_path': path.name})
         return chunks, {'A': {'type': 'clone', 'ref_audio': 'clip0.wav'}}
 
@@ -87,6 +87,44 @@ class VoiceDriftBatchTests(unittest.TestCase):
                 self.assertEqual([], report['results'])
                 self.assertIn('not measured', report['error'])
                 self.assertTrue(all(not path.exists() for path in paths))
+
+    def test_short_last_batch_and_short_references_never_reach_ecapa(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            chunks, config = self.prepare(root, 3)
+            with wave.open(str(root / 'clip2.wav'), 'wb') as handle:
+                handle.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+                handle.writeframes(b'\0\1' * 400)
+            calls = []
+
+            def score(pairs, python):
+                calls.append(len(pairs))
+                for pair in pairs:
+                    for path in pair:
+                        with wave.open(path, 'rb') as handle:
+                            if handle.getnframes() == 400:
+                                return None, 'rc=3 every pair failed'
+                return [.81] * len(pairs), None
+
+            def check(voices):
+                with patch.object(voice_drift, 'DRIFT_BATCH_SIZE', 2):
+                    report = voice_drift.check_voice_drift(chunks, voices, str(root), sys.executable, .45,
+                                                          score_pairs=score)
+                self.assertIsNone(report['error'])
+                return report['results']
+
+            results = check(config)
+            self.assertEqual([.81, .81, None], [row['score'] for row in results])
+            self.assertIn('too short', results[2]['error'])
+            self.assertFalse(results[2]['flagged'])
+            config['A']['ref_audio'] = 'clip2.wav'
+            self.assertTrue(all('too short' in row['error'] for row in check(config)))
+            self.assertEqual([2], calls)
+            chunks.insert(0, chunks.pop())
+            results = check({'A': {'type': 'custom'}})
+            self.assertIn('too short', results[0]['error'])
+            self.assertEqual(['self', 'chunk:u0'], [row['reference'] for row in results[1:]])
+            self.assertEqual([2, 1], calls)
 
     def test_unselected_first_chunk_stays_fallback_reference_across_batches(self):
         with tempfile.TemporaryDirectory() as tmp:

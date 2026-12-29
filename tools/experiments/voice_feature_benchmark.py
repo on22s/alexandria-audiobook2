@@ -153,6 +153,9 @@ def benchmark_clip(path: str, device: str, repeats: int) -> dict:
 
 
 def main() -> int:
+    from review_startup import ensure_stdout_prints_all_text
+
+    ensure_stdout_prints_all_text()
     import torch
 
     parser = argparse.ArgumentParser(description=__doc__)

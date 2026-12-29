@@ -77,7 +77,7 @@ from alias_registry_apply import (
 )
 from generation_checkpoint_shards import remove_generation_shard_checkpoint
 from config_settings import backup_damaged_app_config, load_app_config
-from cast_list import get_cast_list_path, save_cast_list
+from cast_list import get_cast_list_path, is_cast_from_older_builder, save_cast_list
 from json_metadata import safe_load_json
 from utils import file_lock, atomic_json_write, secure_filename
 from review_script import (
@@ -694,6 +694,8 @@ def get_current_cast_list():
     collisions = get_saved_cast_identity_collisions(document)
     if collisions:
         result["identity_collisions"] = collisions
+    if is_cast_from_older_builder(document.get("provenance")):
+        result["built_by_older_version"] = True
     return result
 
 
@@ -701,7 +703,8 @@ def get_current_cast_list():
 async def get_cast_list():
     """Return the selected book's cast list, or {"cast": null} if absent.
 
-    Includes identity_collisions when validation reports accent-fold conflicts.
+    Includes identity_collisions when validation reports accent-fold conflicts,
+    and built_by_older_version when an older version built the list.
     """
     with translate_book_storage_errors():
         return await asyncio.to_thread(get_current_cast_list)
@@ -724,6 +727,8 @@ def save_current_cast_list(update: CastListUpdate):
     result = {"status": "saved", "count": len(update.cast)}
     if collisions:
         result["identity_collisions"] = collisions
+    if is_cast_from_older_builder(provenance):
+        result["built_by_older_version"] = True
     return result
 
 
@@ -731,7 +736,8 @@ def save_current_cast_list(update: CastListUpdate):
 async def save_cast_list_endpoint(update: CastListUpdate):
     """Save a hand-edited cast list that passes generation validation.
 
-    Includes identity_collisions when validation reports accent-fold conflicts.
+    Includes identity_collisions when validation reports accent-fold conflicts,
+    and built_by_older_version when an older version built the edited list.
     """
     return await asyncio.to_thread(save_current_cast_list, update)
 

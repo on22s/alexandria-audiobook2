@@ -20,6 +20,7 @@ from alexandria_alignment import (
     EPUB_MAX_EXPANDED_BYTES,
     EPUB_MAX_EXPANSION_RATIO,
     EPUB_MAX_MEMBERS,
+    EPUB_XML_DECL_MAX_BYTES,
     _decode_epub_markup_text,
     EpubCorruptStreamError,
     EpubMarkupRefusal,
@@ -58,6 +59,7 @@ _MAX_XML_ATTRIBUTE_DECLARATIONS = 4096
 _MAX_XML_ENTITY_TOTAL_VALUE_BYTES = 4096
 _MAX_XML_ENTITY_EXPANSION_BYTES = 64 * 1024
 _MAX_XML_ENTITY_AMPLIFICATION_FACTOR = 4
+_XML_GROWTH_PER_BYTE = 2
 _PREDEFINED_XML_ENTITIES = frozenset({'amp', 'lt', 'gt', 'quot', 'apos'})
 _ASCII_PRESERVING_CODECS = frozenset({'utf-8', 'utf-8-sig', 'ascii', 'iso8859-1', 'cp1252'})
 _UTF16_32_CODECS = frozenset({
@@ -72,9 +74,9 @@ _XML_BYTE_VIEW = ''.join(map(chr, (*range(0x80), *range(0x410, 0x450), *range(0x
 _XML_BYTE_VIEW_HIGH = frozenset(_XML_BYTE_VIEW[0x80:])
 _XML_GENERAL_ENTITY_REF_RE = re.compile(r'&([^#\s&;<>][^\s&;<>]*);')
 _XML_GENERAL_ENTITY_REF_BYTES_RE = re.compile(rb'&([^#\s&;<>][^\s&;<>]*);')
-_XML_DTD_TOKEN_BYTES_RE = re.compile(rb'<!--|<\?|<!ATTLIST\b|["\'>\]]')
-_XML_DTD_CLOSERS = {b'<!--': b'-->', b'<?': b'?>', b'"': b'"', b"'": b"'"}
-_PREDEFINED_XML_ENTITY_BYTES = frozenset(name.encode('ascii') for name in _PREDEFINED_XML_ENTITIES)
+_XML_DTD_TOKEN_RE = re.compile(r'<!--|<\?|<!ATTLIST\b|["\'>\]]')
+_XML_DTD_STR_CLOSERS = {'<!--': '-->', '<?': '?>', '"': '"', "'": "'"}
+_XML_DTD_PREFIX_TAIL = 9  # len('<!ATTLIST')
 _zstd_error = getattr(getattr(zipfile, 'zstd', None), 'ZstdError', None)
 _EXTRA_CORRUPT_ZIP_ERRORS = (
     (_zstd_error,)
@@ -171,31 +173,81 @@ def _tighten_expat_amplification(parser):
             float(_MAX_XML_ENTITY_AMPLIFICATION_FACTOR))
 
 
+class _DtdAttlistRefScanner:
+    """Streaming linear-time scanner for general entity refs inside DTD ATTLIST values."""
+
+    __slots__ = ('refs', 'done', '_in_attlist', '_closer', '_tail')
+
+    def __init__(self):
+        self.refs = set()
+        self.done = False
+        self._in_attlist = False
+        self._closer = None
+        self._tail = ''
+
+    def feed(self, chunk):
+        if self.done or not chunk:
+            return
+        text = self._tail + chunk
+        self._tail = ''
+        pos = 0
+        while True:
+            if self._closer is not None:
+                closer = self._closer
+                end = text.find(closer, pos)
+                if end < 0:
+                    if self._in_attlist and len(closer) == 1:
+                        self._collect_refs(text, pos, len(text))
+                        window_start = max(pos, len(text) - _MAX_XML_ENTITY_TOTAL_VALUE_BYTES)
+                        amp = text.rfind('&', window_start)
+                        if amp >= pos and ';' not in text[amp:]:
+                            self._tail = text[amp:]
+                    elif len(closer) > 1:
+                        keep = len(closer) - 1
+                        self._tail = text[max(pos, len(text) - keep):]
+                    return
+                if self._in_attlist and len(closer) == 1:
+                    self._collect_refs(text, pos, end)
+                pos = end + len(closer)
+                self._closer = None
+                continue
+            token = _XML_DTD_TOKEN_RE.search(text, pos)
+            if token is None:
+                window_start = max(pos, len(text) - (_XML_DTD_PREFIX_TAIL - 1))
+                lt = text.rfind('<', window_start)
+                if lt >= pos:
+                    self._tail = text[lt:]
+                return
+            kind, pos = token.group(), token.end()
+            closer = _XML_DTD_STR_CLOSERS.get(kind)
+            if closer is not None:
+                self._closer = closer
+            elif kind == ']':
+                self.done = True
+                return
+            else:
+                self._in_attlist = kind != '>'
+
+    def _collect_refs(self, text, start, end):
+        for ref in _XML_GENERAL_ENTITY_REF_RE.finditer(text, start, end):
+            name = ref.group(1)
+            if name not in _PREDEFINED_XML_ENTITIES:
+                self.refs.add(name)
+
+
 def _get_attlist_entity_refs(data, pos):
     """Return the entities that the internal subset's ATTLIST declarations reference.
 
     Expat expands them before it reports the default. Every step moves forward
     and an unclosed token ends the scan, so the time stays linear.
     """
-    refs, in_attlist = set(), False
-    while (token := _XML_DTD_TOKEN_BYTES_RE.search(data, pos)) is not None:
-        kind, pos = token.group(), token.end()
-        closer = _XML_DTD_CLOSERS.get(kind)
-        if closer is not None:
-            end = data.find(closer, pos)
-            if end < 0:
-                break  # Malformed: Expat stops at the same token.
-            if in_attlist and len(kind) == 1:
-                refs.update(
-                    ref.group(1)
-                    for ref in _XML_GENERAL_ENTITY_REF_BYTES_RE.finditer(data, pos, end)
-                )
-            pos = end + len(closer)
-        elif kind == b']':
-            break
-        else:
-            in_attlist = kind != b'>'
-    return refs - _PREDEFINED_XML_ENTITY_BYTES
+    scanner = _DtdAttlistRefScanner()
+    decoder = codecs.getincrementaldecoder('utf-8')('replace')
+    # Decode only the DTD: one wide character would quadruple a whole chapter.
+    while pos < len(data) and not scanner.done:
+        scanner.feed(decoder.decode(data[pos:pos + EPUB_XML_DECL_MAX_BYTES]))
+        pos += EPUB_XML_DECL_MAX_BYTES
+    return {name.encode('utf-8') for name in scanner.refs}
 
 
 def _get_attribute_limit(source_bytes):
@@ -206,10 +258,16 @@ def _get_attribute_limit(source_bytes):
     return max(16 * 1024, source_bytes // 5)
 
 
-def _validate_xml_entities(markup, resource=None, *, _byte_view=False):
-    """Reject billion-laughs, nested, external, or quadratic entity bombs."""
+def _get_xml_growth_limit(source_bytes):
+    """Allow twice the source size, with the existing allowance for small documents."""
+    return max(_XML_GROWTH_PER_BYTE * source_bytes, min(
+        _MAX_XML_ENTITY_EXPANSION_BYTES, max(4096, source_bytes * _MAX_XML_ENTITY_AMPLIFICATION_FACTOR)))
+
+
+def _validate_xml_entities(markup, resource=None, *, _byte_view=False, partial=False):
+    """Reject unsafe expansion. Return False if malformed syntax stopped the scan."""
     if '<!ENTITY' not in markup and '<!ATTLIST' not in markup:
-        return
+        return True
     data = encode_epub_markup_as_utf8(markup.lstrip('\ufeff'), preserve_declaration_limit=True)
     label = f": {resource}" if resource else ""
     attlist_entity_refs = set()
@@ -219,9 +277,7 @@ def _validate_xml_entities(markup, resource=None, *, _byte_view=False):
     state = {"decls": 0, "value_bytes": 0, "str_entities": {}}
     attlist_defaults, seen_defaults = {}, set()
     attlist_decls = emitted = attributes = 0
-    # Growth over the source: at most 4x and 64 KiB for a short document, 2x for a long one.
-    limit = len(data) + max(2 * len(data), min(
-        _MAX_XML_ENTITY_EXPANSION_BYTES, max(4096, len(data) * _MAX_XML_ENTITY_AMPLIFICATION_FACTOR)))
+    limit = len(data) + _get_xml_growth_limit(len(data))
 
     def start_doctype(_name, _system_id, _public_id, has_internal_subset):
         if has_internal_subset:
@@ -312,18 +368,19 @@ def _validate_xml_entities(markup, resource=None, *, _byte_view=False):
     parser.StartElementHandler = start_element
     parser.CharacterDataHandler = lambda text: count_output(len(text.encode('utf-8')))
     try:
-        parser.Parse(data, True)
+        parser.Parse(data, not partial)
     except _DoctypeChecked:
-        return
+        return True
     except expat.ExpatError as error:
         if error.code == _EXPAT_AMPLIFICATION_ERROR or 'amplification' in str(error).lower():
             raise UnsafeXmlEntityError(
                 f"XML entity expansion exceeds the safety limit{label}.") from error
         # Malformed XML syntax keeps the caller's normal ParseError path.
-        return
+        return False
+    return True
 
 
-def _validate_raw_xml_entities(raw, resource=None):
+def _validate_raw_xml_entities(raw, resource=None, *, partial=False):
     """Reject unsafe entity DTDs in every text that a reader can take from ``raw``.
 
     The shared readers follow the declared codec, UTF-8 or Latin-1, and Expat has
@@ -331,7 +388,8 @@ def _validate_raw_xml_entities(raw, resource=None):
     is malformed only for this check would hide the whole DTD from it. So check a
     view in which each non-ASCII byte is a different name letter: of the source,
     and of the decoded text for UTF-16 and codecs that shift ASCII. A name that
-    any of those readers accepts is well formed in a view.
+    any of those readers accepts is well formed in a view. Use the name
+    letters only when the original UTF-8 scan cannot finish.
     """
     if not raw:
         return
@@ -360,6 +418,10 @@ def _validate_raw_xml_entities(raw, resource=None):
             markup = raw.decode(codec, errors='replace')
         except (LookupError, UnicodeError, ValueError):
             markup = raw.decode('utf-8', errors='replace')
+    if partial:
+        # The read can end inside a character. Its replacement is not a name
+        # letter, so a cut inside a tag would look like malformed markup.
+        markup = markup.rstrip('\ufffd')
     # Strip all leading BOMs in linear time: multi-pass chapter recovery
     # (utf-8-sig, declaration normalizer, Expat) can strip up to three leading BOMs.
     decoded = markup.lstrip('\ufeff').encode('utf-8', 'surrogatepass')
@@ -368,6 +430,17 @@ def _validate_raw_xml_entities(raw, resource=None):
         bom_end += len(codecs.BOM_UTF8)
     raw_view = raw[bom_end:] if bom_end else raw
     for data in dict.fromkeys((decoded, raw_view)):
+        # The byte view turns each high byte into a two-byte letter. Keep the
+        # actual byte widths for the reference scan, callbacks and Expat's own
+        # amplification check whenever it can read the document as UTF-8.
+        if not data.isascii():
+            try:
+                text = codecs.utf_8_decode(data, 'strict', not partial)[0]
+            except UnicodeDecodeError:
+                pass
+            else:
+                if _validate_xml_entities(text, resource, partial=partial):
+                    continue
         _validate_xml_entities(
             codecs.charmap_decode(data, 'strict', _XML_BYTE_VIEW)[0],
             resource,

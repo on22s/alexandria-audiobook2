@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 import core
 from routers import dataset_builder as routes
 from task_ownership import acquire_task_lease
+from tests.refactor_patch_helpers import patch_family
 
 
 class DatasetGenerationRevisionTests(unittest.TestCase):
@@ -120,7 +121,9 @@ class DatasetGenerationRevisionTests(unittest.TestCase):
         endless = dict(base)
         endless.pop('expected_count')
         other_count = dict(base, expected_count=3)
-        with patch.object(routes, 'claim_gpu_task') as claim, TestClient(self.app) as client:
+        with patch_family((core, routes), 'claim_gpu_task') as claim, \
+             patch_family((core, routes), 'reserve_background_task') as reserve, \
+             TestClient(self.app) as client:
             for body in (endless, other_count):
                 with self.subTest(body=body):
                     response = client.post('/api/dataset_builder/generate_sample', json=body)
@@ -131,6 +134,7 @@ class DatasetGenerationRevisionTests(unittest.TestCase):
             response = client.post('/api/dataset_builder/generate_batch', json=partial)
             self.assertEqual(400, response.status_code, response.text)
         claim.assert_not_called()
+        reserve.assert_not_called()
 
     def test_whole_batch_refuses_when_one_row_is_stale(self):
         state = self.save(self.state([{'text': 'One'}, {'text': 'Two'}]))

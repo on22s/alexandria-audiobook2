@@ -4,6 +4,7 @@ import os
 import copy
 from contextlib import nullcontext, suppress
 from book_state_transaction import ensure_book_state, require_book_snapshot_current
+from delivery_clips import get_spoken_version_id
 from tts import get_voice_alias
 from voice_candidates import (
     USED_BY_CATEGORY,
@@ -98,6 +99,19 @@ def get_cards_without(added, voices):
     return {name: card for name, card in voices.items() if name not in added or card != added[name]}
 
 
+def _get_shared_versions(card):
+    """Idle states belong to the spelling whose lines supplied them. Manual and playback versions go with the voice."""
+    versions = card.get("versions")
+    if not isinstance(versions, dict):
+        return {}
+    timeline = card.get("version_timeline")
+    played = {get_spoken_version_id(point["version_id"])
+              for point in (timeline if isinstance(timeline, (list, tuple)) else ())
+              if isinstance(point, dict) and isinstance(point.get("version_id"), str)}
+    return {key: value for key, value in versions.items()
+            if key == card.get("active_version") or key in played or not isinstance(value, dict) or not value.get("persona_state")}
+
+
 def save_generated_voice_config(path, generated, initial, roster, alias_proposals,
                                 book_snapshot=None, *, pending_events=(), failed=(), added=(), on_added=None,
                                 get_current_card=None, failed_text_hidden=False):
@@ -131,7 +145,7 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
         existing_aliases = get_validated_voice_alias_map(current)
         empty = {name: None for name, card in current.items() if card is None}  # null stands for a name without a card
         current = on_disk = {name: card for name, card in current.items() if name not in empty}
-        if failed_text_hidden:
+        if failed_text_hidden and previews is not None:
             current = previews.get_voices_without_texts(on_disk)
         saved = get_cards_without(added, current)
         # If the user changed a card that the run added, it speaks for its own name, and takes no voice from other spellings.
@@ -174,9 +188,8 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
                     if cand_committed or active_committed:
                         changed_cards[speaker] = (cand_committed, active_committed)
                     if merged[speaker].keys() == {"versions"}:  # only states: the voice of the name goes with them
-                        versions = speaking.get("versions")
-                        merged[speaker] = {**copy.deepcopy(speaking), "versions": {
-                            **(copy.deepcopy(versions) if isinstance(versions, dict) else {}), **merged[speaker]["versions"]}}
+                        versions = {**_get_shared_versions(speaking), **merged[speaker]["versions"]}
+                        merged[speaker] = copy.deepcopy({**speaking, "versions": versions})
                 elif isinstance(before, dict) and isinstance(latest, dict):
                     candidates_committed = False
                     active_committed = False
@@ -269,7 +282,7 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
         merged = get_voices_with_kept_names(voices, merged, names, texts)
         get_validated_voice_alias_map(merged)
         final = merged
-        if failed_text_hidden:
+        if failed_text_hidden and previews is not None:
             replaced = {name for name, card in merged.items() if card != current.get(name)}
             final = previews.get_voices_with_texts(on_disk, merged, replaced)
         written = merged != current or not os.path.exists(path)

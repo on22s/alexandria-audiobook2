@@ -1,6 +1,7 @@
         // --- Editor Tab: text integrity (issue #522 s7.4/7.5) ---
         let editorIntegrityView = 0;
         let editorIntegrityPending = null;
+        let editorIntegrityChecked = null;
         let textDiffRequest = 0;
 
         function invalidateEditorIntegrity(message = 'Source check pending') {
@@ -32,7 +33,7 @@
             badge.className = 'badge bg-danger';
         }
 
-        async function refreshEditorIntegrity() {
+        async function refreshEditorIntegrity({unchangedBatch = false, force = false} = {}) {
             const badge = document.getElementById('editor-integrity-badge');
             if (!badge) { return; }
             if (typeof getEditorFailedEditsSummary === 'function' && getEditorFailedEditsSummary()) {
@@ -43,7 +44,10 @@
                 invalidateEditorIntegrity('Save edits before checking source');
                 return;
             }
-            if (editorIntegrityPending === editorIntegrityView) { return; }
+            // A changed or terminal batch must retire any older request, without
+            // flashing the pending badge for audio-only changes.
+            if (unchangedBatch && editorIntegrityChecked === editorIntegrityView) { return; }
+            if (!force && editorIntegrityPending === editorIntegrityView) { return; }
             const view = ++editorIntegrityView;
             editorIntegrityPending = view;
             const edits = chunkEditsRevision;
@@ -63,7 +67,9 @@
                 } else {
                     setUiMessage(badge, 'editor.integrity.unavailable', 'Source comparison unavailable');
                     badge.className = 'badge bg-secondary';
+                    if (report.status !== 'unavailable') { return; }
                 }
+                editorIntegrityChecked = view;
             } catch (e) {
                 if (view === editorIntegrityView) {
                     setUiMessage(badge, 'editor.integrity.unavailable', 'Source comparison unavailable');

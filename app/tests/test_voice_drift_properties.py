@@ -281,9 +281,48 @@ class VoiceDriftPropertyTests(unittest.TestCase):
             self.assertTrue((os.path.realpath(path) + os.sep).startswith(root + os.sep), path)
         self.assertNotIn(root, json.dumps(report))
 
+    @example(rate=16000, frames=400)
+    @example(rate=16000, frames=639)
+    @example(rate=16000, frames=640)
+    @example(rate=48000, frames=1917)
+    @example(rate=48000, frames=1918)
+    @given(rate=st.sampled_from([8000, 16000, 22050, 24000, 44100, 48000]),
+           frames=st.integers(min_value=1, max_value=2000))
+    def test_only_embeddable_lengths_reach_the_scorer(self, rate, frames):
+        from pydub import AudioSegment
+
+        # Exercise the batch with decoded stereo PCM. ECAPA resamples to
+        # ceil(frames * 16000 / rate) mono samples before extracting features.
+        target = AudioSegment(data=b"\x01\x00" * (2 * frames), sample_width=2, frame_rate=rate, channels=2)
+        reference = AudioSegment.silent(duration=100, frame_rate=16000)
+        for name in ("target", "ref"):
+            with open(os.path.join(self.tmp.name, name), "wb") as handle:
+                handle.write(name.encode())
+        rows = [{"uid": "u0", "speaker": "A", "status": "done", "audio_path": "target"}]
+        voices = {"A": {"type": "clone", "ref_audio": "ref"}}
+        calls = []
+
+        def score(pairs, python):
+            calls.append(len(pairs))
+            return [.8], None
+
+        with patch.object(AudioSegment, "from_file",
+                          side_effect=lambda data: target if data.read() == b"target" else reference):
+            report = voice_drift.check_voice_drift(rows, voices, self.tmp.name, sys.executable, .45,
+                                                   score_pairs=score)
+        self.assertIsNone(report["error"])
+        row, = report["results"]
+        if math.ceil(frames * 16000 / rate) < 640:
+            self.assertEqual([], calls)
+            self.assertIn("too short", row["error"])
+            self.assertIsNone(row["score"])
+        else:
+            self.assertEqual([1], calls)
+            self.assertEqual(.8, row["score"])
+
     def test_the_shared_profile_is_in_force(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(5, len(configured))
+        self.assertEqual(6, len(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 

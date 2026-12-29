@@ -105,6 +105,9 @@ class PinokioMenuFixture(unittest.TestCase):
         )
         self._write_file(target_root / binary_rel, "binary-bytes", executable=True)
 
+    def _write_optional_python(self, name: str, script: str = "process.exit(0)") -> Path:
+        return self._write_file(self.root / name, f"#!/usr/bin/env node\n{script}\n", executable=True)
+
     def _run_menu(
         self,
         *,
@@ -121,13 +124,24 @@ const path = require('path');
 const [root, runningJson, localJson, kernelJson] = process.argv.slice(1);
 const running = JSON.parse(runningJson);
 const local = JSON.parse(localJson);
+const kernel = JSON.parse(kernelJson);
+// Windows needs an explicit interpreter for the POSIX fixtures' Node shebangs.
+if (process.platform === 'win32' && ['darwin', 'linux'].includes(kernel.platform)) {
+  const cp = require('child_process');
+  const { promisify } = require('util');
+  const run = promisify(cp.execFile);
+  cp.execFile = cp.execFile.bind(cp);
+  cp.execFile[promisify.custom] = (file, args, opts) => file.endsWith('.exe')
+    ? run(file, args, opts)
+    : run(process.execPath, [file, ...args], opts);
+}
 const launcher = require(path.join(root, 'pinokio.js'));
 const info = {
   exists: rel => fs.existsSync(path.join(root, rel)),
   running: name => Boolean(running[name]),
   local: name => local[name] || null,
 };
-launcher.menu(JSON.parse(kernelJson), info).then(
+launcher.menu(kernel, info).then(
   items => process.stdout.write(JSON.stringify(items)),
   err => {
     console.error(err && err.stack ? err.stack : String(err));
@@ -267,7 +281,7 @@ class PinokioMenuDefaultTests(PinokioMenuFixture):
         preparer = "Repair the Preparer and bundled Whisper"
         self._write_file(self.root / "preparer_env" / "pyvenv.cfg", "home = x\n")
         self._write_file(self.root / "mlx_env" / "bin" / "python", "", executable=True)
-        versioned = self._write_file(self.root / "mlx_env" / "bin" / "python3.11", "python", executable=True)
+        versioned = self._write_optional_python("mlx_env/bin/python3.11")
         for kernel, label in (
             (apple, mlx), (amd, preparer), (dict(apple, arch="x64"), whisper),
             (dict(apple, platform="linux"), whisper), (dict(amd, gpu="nvidia"), whisper),
@@ -276,13 +290,45 @@ class PinokioMenuDefaultTests(PinokioMenuFixture):
             with self.subTest(kernel=kernel):
                 self._assert_start_default_repair_second(self._run_menu(kernel=kernel), label)
 
-        self._write_file(self.root / "preparer_env" / "bin" / "python", "python", executable=True)
-        self._write_file(self.root / "mlx_env" / "bin" / "python", "python", executable=True)
+        self._write_optional_python("preparer_env/bin/python")
+        self._write_optional_python("mlx_env/bin/python")
         versioned.unlink()
         self._assert_start_default_repair_second(self._run_menu(kernel=apple), mlx)
-        self._write_file(versioned, "python", executable=True)
+        self._write_optional_python("mlx_env/bin/python3.11")
         for kernel in (apple, amd):
             self._assert_start_default_repair_second(self._run_menu(kernel=kernel), whisper)
+
+    def test_optional_python_that_exits_with_an_error_names_its_environment(self) -> None:
+        self._make_venv()
+        self._add_complete_whisper()
+        apple = {"platform": "darwin", "arch": "arm64"}
+        amd = {"platform": "linux", "gpu": "amd"}
+        cases = (
+            ("mlx_env/bin/python", apple, "Repair MLX Python environment"),
+            ("mlx_env/bin/python3.11", apple, "Repair MLX Python environment"),
+            ("preparer_env/bin/python", amd, "Repair the Preparer and bundled Whisper"),
+        )
+        for name, _, _ in cases:
+            self._write_optional_python(name)
+        for name, kernel, label in cases:
+            with self.subTest(name=name):
+                self._write_optional_python(name, "process.exit(1)")
+                self._assert_start_default_repair_second(self._run_menu(kernel=kernel), label)
+            self._write_optional_python(name)
+
+        # The second launch can throw ENOEXEC while the first process is still running.
+        self._write_optional_python("mlx_env/bin/python", "process.exit(1)")
+        (self.root / "mlx_env/bin/python3.11").write_bytes(b"\xff\x00\xa9\x11\x00")
+        self._assert_start_default_repair_second(self._run_menu(kernel=apple), "Repair MLX Python environment")
+
+    def test_stalled_preparer_python_keeps_start_default_and_offers_repair(self) -> None:
+        self._make_venv()
+        self._add_complete_whisper()
+        self._write_optional_python("preparer_env/bin/python", "setTimeout(() => process.exit(0), 5000)")
+        self._assert_start_default_repair_second(
+            self._run_menu(kernel={"platform": "linux", "gpu": "amd"}),
+            "Repair the Preparer and bundled Whisper",
+        )
 
     def test_broken_or_incomplete_app_env_does_not_default_to_start(self) -> None:
         # Empty app/env directory.

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from hypothesis import example, given, strategies as st
 
-from alexandria_alignment import load_epub
+from alexandria_alignment import auto_anchor, find_anchor_position, load_epub, to_words
 import epub_html5
 import nanahoshi_alignment_text_match as match
 import norn_readaloud_alignment as alignment
@@ -18,6 +18,154 @@ from tests import hypothesis_profile
 from tests.test_epub_readaloud import _make_single_chapter_epub
 
 assert hypothesis_profile.ACTIVE_SETTINGS is not None
+
+
+def _reference_anchor(chunk, source, hint):
+    """The original two passes, with difflib scoring every eligible window."""
+    n = len(chunk)
+    if not n or len(source) < n:
+        return 0, n, 0.0
+    stride = max(1, n // 4)
+    last = len(source) - n
+    required = max(1, int(hint * 0.6 * n))
+    best, start = -1.0, 0
+    positions = range(0, last + 1, stride)
+    for minimum in (required, 0):
+        for i in positions:
+            span = source[i:i + n]
+            if sum(word in chunk for word in span) >= minimum:
+                ratio = difflib.SequenceMatcher(None, span, chunk, autojunk=False).ratio()
+                if ratio > best:
+                    best, start = ratio, i
+        positions = range(max(0, start - stride), min(last, start + stride) + 1)
+    return start, start + n, best
+
+
+class AnchorTests(unittest.TestCase):
+    def test_ordinary_prose_and_boundary_scores(self):
+        cases = [
+            ("", "one", (0, 0, 0.0)),
+            ("one two", "one", (0, 2, 0.0)),
+            ("one", "first one one", (1, 2, 1.0)),
+            ("a b", "z x", (0, 2, 0.0)),
+            ("at dawn the red fox slipped into the valley",
+             "intro last at dawn a red fox slipped into the valley", (2, 11, 8 / 9)),
+            ("They left early but the boat came late",
+             "We left very early but the boat came late the end", (1, 9, 7 / 8)),
+            ("Mr. Lewis said I can’t hear you at all",
+             "and then mister Lewis said I can't hear you at all", (2, 11, 1.0)),
+            ("I lost my book in another town", "my book at the far shore with gulls", (0, 7, 2 / 7)),
+        ]
+        for chunk, source, expected in cases:
+            with self.subTest(chunk=chunk):
+                self.assertEqual(expected, find_anchor_position(to_words(chunk), to_words(source), 0.99))
+
+    @given(st.text("abc", max_size=48), st.text("abcd", max_size=100),
+           st.sampled_from([0.0, 0.4, 0.6, 1.0, 2.0]))
+    @example("tide", "diet", 0.4)
+    @example("diet", "tide", 0.4)
+    @example("a" * 32, "a" * 160, 0.4)
+    @example("abcabcacba" * 4, "caba" * 13 + "abcaacacba" * 4, 0.6)
+    @example("abcdefgh", "zabcdefghzabcdefgh", 0.4)
+    @example("abcdefgh", "zabcdefghabcdefgh", 2.0)
+    # A tied score can win on position, even with a lower overlap bound.
+    @example("ccaabbdcdc", "eafabafbaaafcdaae", 1.0)
+    @example("abbaacccabdadccacdd", "bdbbbfeadafaedfbbefcdefdbfdadaacba", 1.0)
+    @example("bcaddcadcdbbcbbdab", "caabbaefaecfacaccaaeeafadfabacfaffffcfdfcbdcafb", 1.0)
+    def test_both_passes_keep_greedy_scores_and_ties(self, chunk, source, hint):
+        args = list(chunk), list(source), hint
+        self.assertEqual(_reference_anchor(*args), find_anchor_position(*args))
+
+    def test_repeated_windows_never_enumerate_equal_word_pairs(self):
+        class Source(list):
+            reads = 0
+
+            def __getitem__(self, key):
+                value = super().__getitem__(key)
+                self.reads += len(value) if isinstance(key, slice) else 1
+                return value
+
+        with patch.object(match, "get_indel", return_value=None), \
+                patch.object(difflib.SequenceMatcher, "find_longest_match", side_effect=AssertionError):
+            for n in (100, 200, 400, 800):
+                chunk = ["the"] * n
+                source = Source(chunk * 5)
+                self.assertEqual((0, n, 1.0), find_anchor_position(chunk, source))
+                partial = chunk[:-1] + ["end"]
+                self.assertEqual((0, n, (n - 1) / n), find_anchor_position(partial, source))
+                self.assertLessEqual(source.reads, 4 * len(source))
+                shifted = ["intro"] * (n + 3) + partial
+                self.assertEqual((n + 3, len(shifted), 1.0), find_anchor_position(partial, shifted))
+                self.assertEqual((0, n + 3, 1.0), auto_anchor([{"text": " ".join(partial)}], shifted))
+
+    def test_periodic_windows_share_scores_across_both_passes(self):
+        # Two alternating windows have the same word counts. Only the first
+        # starts with the winning two-word block, followed by 199 singletons.
+        chunk = ["a"] * 200 + ["b"] * 200
+        self.assertEqual((0, 400, 201 / 400), find_anchor_position(chunk, ["a", "b"] * 400))
+
+    def test_overlapping_windows_reuse_only_contained_blocks(self):
+        chunk = list("abcdabcbaxabcaabd")
+        source = list("eabcdabaccbxabcaabdaacbcbabccda")
+        score = match._get_anchor_scorer(chunk, source)
+        for i in (4, 0, 5, 8, 3, 9, 6, 1, 11, 10, 7, 2):
+            span = source[i:i + len(chunk)]
+            expected = difflib.SequenceMatcher(None, span, chunk, autojunk=False).ratio()
+            self.assertEqual(expected, score(i, 0), i)
+
+        # Both windows keep "def" after "abc". The second trims a trailing
+        # mismatch, so its narrower right side needs no second search.
+        score = match._get_anchor_scorer(list("abcQdefR"), list("_abcXdefZ"))
+        with patch.object(difflib.SequenceMatcher, "find_longest_match", autospec=True,
+                          side_effect=difflib.SequenceMatcher.find_longest_match) as find:
+            self.assertEqual(0.75, score(1, 0))
+            self.assertEqual(0.75, score(0, 0))
+        self.assertEqual(1, sum(call.args[3:] == (3, 8) for call in find.call_args_list))
+
+    def test_candidates_count_repeated_words_but_bound_their_contribution(self):
+        chunk = list("abcc")
+        source = list("aaaacbccabxx")
+        for stride in (1, 2):
+            starts = range(0, 9, stride)
+            for required in (0, 2, 4):
+                expected = []
+                for i in starts:
+                    span = source[i:i + 4]
+                    if sum(w in chunk for w in span) >= required:
+                        expected.append((difflib.SequenceMatcher(None, span, chunk).quick_ratio(), i))
+                expected.sort(key=lambda row: -row[0])
+                self.assertEqual(expected, list(match._get_anchor_windows(chunk, source, starts, required)))
+
+    def test_work_limit_still_recovers_an_off_stride_exact_anchor(self):
+        chunk = ["a"] * 256 + ["b"] * 256
+        decoy = ["a", "b"] * 256
+        source = decoy + ["intro"] + chunk
+        with patch.object(match, "_ANCHOR_WORD_BUDGET", 0):
+            with self.assertRaises(match._AnchorWorkLimit):
+                match._get_anchor_scorer(chunk, source)(0, -1)
+            self.assertEqual((513, 1025, 1.0), find_anchor_position(chunk, source))
+            self.assertEqual((0, 512, 0.0), find_anchor_position(chunk, decoy))
+
+    def test_cached_windows_still_spend_the_shared_scan_budget(self):
+        with patch.object(match, "_ANCHOR_WORD_BUDGET", 0):
+            score = match._get_anchor_scorer(list("abcd"), list("abcd"))
+        # The first block reads two four-word ranges. Each window, including
+        # a cache hit, costs four more words out of the 32 source passes.
+        for _ in range(30):
+            self.assertEqual(1, score(0, 0))
+        with self.assertRaises(match._AnchorWorkLimit):
+            score(0, 0)
+
+    def test_index_keeps_the_first_occurrence_inside_nested_blocks(self):
+        chunk = list("abcbcabcabacabcbbcabac")
+        source = list("caabbccabacbabcaacb")
+        matcher = difflib.SequenceMatcher(None, source, chunk, autojunk=False)
+        for left, right in ((0, len(chunk)), (2, 13), (4, 19)):
+            find = match._get_anchor_index(chunk[left:right])
+            for lo in range(len(source)):
+                for hi in range(lo, len(source) + 1):
+                    self.assertEqual(matcher.find_longest_match(lo, hi, left, right),
+                                     find(source, lo, hi, left))
 
 
 class AlignmentTests(unittest.TestCase):

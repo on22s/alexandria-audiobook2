@@ -517,7 +517,11 @@ html[data-theme^="pc98"] .casting-mark[data-color="purple"] {
 }
 html[data-theme^="pc98"] .casting-tag-purple {
     background-color: var(--pc98-sel-bg);
-    color: var(--pc98-sel-ink);
+}
+/* Both the tag and its remove button carry Bootstrap's .text-white utility. */
+html[data-theme^="pc98"] .casting-tag-purple,
+html[data-theme^="pc98"] .casting-tag-purple .btn-link {
+    color: var(--pc98-sel-ink) !important;
 }
 html[data-theme^="pc98"] .voice-review-actions .voice-review-button {
     background-color: var(--pc98-face);

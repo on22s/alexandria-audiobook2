@@ -500,9 +500,12 @@ def get_earlier_quote_analysis(chunk, analysis):
 
 def _get_pre_carry_analysis(chunk, analysis, auto_quote_roles):
     """-> the reading of one chunk from before #3787 and #3215, or None where this chunk still has it."""
-    if not analysis.get("reads_post_carry"):
-        return None
-    before = _analyze_chunk_quotes(chunk, {**analysis["chunk_quote_context"], "before_post_carry": True}, auto_quote_roles,
+    return _get_analysis_before("before_post_carry", chunk, analysis, auto_quote_roles) if analysis.get("reads_post_carry") else None
+
+
+def _get_analysis_before(change, chunk, analysis, auto_quote_roles):
+    """-> the reading of one chunk with the option `change` of `analyze_outer_quote_regions`, in its current context."""
+    before = _analyze_chunk_quotes(chunk, {**analysis["chunk_quote_context"], change: True}, auto_quote_roles,
                                    analysis.get("html_lines"), analysis.get("html_roles"))
     if "marks" in analysis:
         before["marks"] = analysis["marks"]

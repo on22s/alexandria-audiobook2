@@ -59,6 +59,7 @@ from paul_cast_identity import (
     _get_people,
     _get_people_drops,
     _get_repeated_alias_leads,
+    _get_restated_labels,
     _get_reply_rows,
     build_name_question,
 )
@@ -73,9 +74,12 @@ def _preview_cast_window(rows, source_text, prior_set, prior_persons, contested,
     attested, _, _ = get_cast_attested_in_source(
         rows, source_text, prior_keys=prior_set, contested=contested)
     repeated = _get_repeated_alias_leads(attested, prior_persons, book_text or source_text, contested, retry_disputes)
+    restated = _get_restated_labels(attested, prior_persons or {}, book_text or source_text, contested, retry_disputes)
     if repeated:
         attested = [{"name": alias, "aliases": [row["name"]]}
                     if (alias := repeated.get(get_speaker_identity_key(row["name"]))) else row for row in attested]
+    # HART [THE GUARD] next to THE GUARD [HART]: with a claim on the description, its own row doesn't set it apart (#4422).
+    attested = attested + [{"name": label, "aliases": [key]} for key, (label, _) in restated.items()]
     previous = []
     for key, (owner, _, labels) in (prior_persons or {}).items():
         if key != owner:
@@ -688,7 +692,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
     cast, windows, dropped, replies = [], [], [], []
     accepted = []               # the reply rows with labels that the book has
     people, near_names = [], {}     # ``cast`` plus the descriptions and titles, as _get_people gives it
-    rows, labels, answers, repeated_leads = [], {}, [], {}      # what _get_people reads
+    rows, labels, answers, repeated_leads, restated_leads = [], {}, [], {}, {}      # what _get_people reads
     group_refusals = []
     contested = frozenset()
     asked = 0                   # questions sent so far
@@ -778,8 +782,11 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             for label in (row["name"], *row["aliases"]):
                 labels.setdefault(get_speaker_identity_key(label), label)
         repeated = _get_repeated_alias_leads(contribution, prior_persons, text, contested, retry_disputes)
+        restated = _get_restated_labels(contribution, prior_persons, text, contested, retry_disputes)
+        repeated.update((key, alias) for key, (alias, _) in restated.items())
         repeated_leads.update(((index, key), get_speaker_identity_key(alias)) for key, alias in repeated.items())
-        contribution, described, kept_out = _get_reply_rows(contribution, cast, people, near_names, text)
+        restated_leads.update(((index, key), own) for key, (_, own) in restated.items())
+        contribution, described, kept_out = _get_reply_rows(contribution, cast, people, near_names, text, restated)
         dropped.extend(kept_out)
         rows += [(index, row) for row in described]
         cast = _get_cast_for_merge(cast, contribution, rows, answers, labels, text, repeated_leads=repeated_leads)
@@ -795,7 +802,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         renamed = _get_claims(contribution) - {pair for claim in _get_claims(replies[-1]) for pair in (claim, claim[::-1])}
         dropped.extend(drop for drop in refused if drop[2] == _SEPARATE_SPEAKER_REASON or renamed.isdisjoint(_get_claims([
             {"name": drop[1], "aliases": drop[:1]}])))
-        people, doubts, near_names = _get_people(cast, rows, answers, labels, text, repeated_leads=repeated_leads)
+        people, doubts, near_names = _get_people(cast, rows, answers, labels, text, repeated_leads=repeated_leads, restated=restated_leads)
         questions = []
         while doubts:
             # An answer can change who is who, so each question waits for the last one. Without questions, all doubts stay.
@@ -827,7 +834,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                     is_theirs = not any((own - {shared}).intersection(row) for own in others for _, row in rows if shared in row)
                     cast = _get_cast_with_joined_rows(cast, keys if is_theirs else keys[:-1], [label] if is_theirs and shared in contested else [])
                     replies.append([{"name": labels[keys[0]], "aliases": [labels[key] for key in keys[1:]]}])
-            people, doubts, near_names = _get_people(cast, rows, answers, labels, text, repeated_leads=repeated_leads)
+            people, doubts, near_names = _get_people(cast, rows, answers, labels, text, repeated_leads=repeated_leads, restated=restated_leads)
         usage = getattr(response, "usage", None)
         suspect = get_suspect_prompt_tokens(messages, usage)
         if suspect:

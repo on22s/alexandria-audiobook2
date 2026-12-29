@@ -257,6 +257,18 @@ class RetryTests(FailedPreviewCase):
                 self.assertEqual(["BOB"], self.run_personas(*RETRY)[0])
                 self.assertEqual(chosen, self.get_cards()["ALICE"])
 
+    def test_approving_only_the_voice_keeps_it_on_retry(self):
+        self.open_cards({}, ("ALICE", "BOB"))
+        self.run_personas(*RETRY, broken=("ALICE", "BOB"))
+        self.request("post", "/api/voices/ALICE/approval", json={"voice_status": "approved"})
+        self.request("post", "/api/voices/BOB/approval", json={"voice_status": "reviewed"})
+        approved = self.get_cards()["ALICE"]
+        self.assertEqual("generated", approved["persona_status"])
+        self.assertEqual("approved", approved["voice_status"])
+        self.assertEqual({"BOB"}, self.get_pending())
+        self.assertEqual(["BOB"], self.run_personas(*RETRY)[0])
+        self.assertEqual(approved, self.get_cards()["ALICE"])
+
     def test_a_failed_character_whose_card_was_removed_gets_a_voice(self):
         for cards in ({}, {"ALICE": None}):
             with self.subTest(cards=cards):
@@ -315,6 +327,28 @@ class RetryTests(FailedPreviewCase):
 
 
 class RecordTests(FailedPreviewCase):
+    def test_hiding_failed_text_without_a_snapshot_preserves_saved_cards(self):
+        self.open_cards({}, ("ALICE", "BOB"))
+        self.run_personas("--speaker", "ALICE", broken=("ALICE",))
+        before = self.get_cards()
+        record = self.get_record_path().read_bytes()
+        expected = {**before, "BOB": TRAINED}
+        saved = save_generated_voice_config(str(self.root / "voice_config.json"), {"BOB": TRAINED}, before,
+                                            ["ALICE", "BOB"], {}, book_snapshot=None, failed_text_hidden=True)
+        self.assertEqual(expected, saved)
+        self.assertEqual(expected, self.get_cards())
+        self.assertEqual(record, self.get_record_path().read_bytes())
+
+    def test_a_failed_preview_copy_without_text_writes_no_record(self):
+        self.open_cards({}, ("ALICE",))
+        with patch.object(elinalise_advanced_personas.shutil, "copy2", side_effect=OSError("storage full")) as copy, \
+                self.assertRaisesRegex(RuntimeError, "Persona generation failed"):
+            self.run_personas("--advanced")
+        copy.assert_called_once()
+        self.assertEqual({"persona_ref"}, self.get_cards()["ALICE"].keys())
+        self.assertEqual({"ALICE"}, self.get_pending())
+        self.assertFalse(self.get_record_path().exists())
+
     def test_a_damaged_record_hides_no_voice(self):
         self.open_cards({"BOB": {"type": "design", **TEXT, "persona_status": "approved"}}, ("ALICE", "BOB"))
         self.run_personas(*RETRY, broken=("ALICE",))

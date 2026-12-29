@@ -22,7 +22,7 @@ if ! EXPERIMENT_ENV="$(python3 - <<'PY'
 import json, platform, subprocess
 gpu = subprocess.check_output([
     "nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"
-], text=True).strip()
+], text=True, encoding="utf-8", errors="replace").strip()
 print(json.dumps({"host": platform.node(), "gpu": gpu, "backend": "CUDA"}))
 PY
 )"; then

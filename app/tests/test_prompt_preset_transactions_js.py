@@ -3,6 +3,8 @@ from pathlib import Path
 import json
 import subprocess
 import unittest
+from hypothesis import example, given, strategies as st
+from tests import hypothesis_profile  # noqa: F401 - use the shared CI profile
 from tests.frontend_source import build_frontend_js_dir
 
 SOURCE=(build_frontend_js_dir() / 'app-core.js')
@@ -33,6 +35,99 @@ function snapshot(){return run('JSON.stringify({promptPresets,activePromptPreset
 
 
 class PromptPresetTransactionTests(unittest.TestCase):
+    @given(st.text(alphabet="abé \t\r\n", max_size=40))
+    @example("Line 1\r\nLine 2")
+    @example("Line 1\rLine 2")
+    @example("\r\nA\rB\nC\r\r\n")
+    def test_switch_and_config_save_keep_unchanged_prompt_line_endings(self, text):
+        self.run_case("const text = " + json.dumps(text) + ";\n" + r"""
+let completed = false;
+process.on('beforeExit', () => assert(completed, 'all preset switches must finish'));
+mode = 'success';
+for (const pass of ['attribution', ...run('Object.keys(passPromptDefaults)')]) {
+    const attribution = pass === 'attribution';
+    const select = element(attribution ? 'prompt-preset-select' : pass + '-prompt-preset-select');
+    const fields = attribution ? ['system-prompt', 'user-prompt', 'prompt-example']
+        : Object.values(context.passPromptFields(pass));
+    for (const id of fields) {
+        let raw = '';
+        Object.defineProperty(element(id), 'value', {
+            get() { return raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n'); },
+            set(value) { raw = value; }
+        });
+    }
+    const preset = {name: 'mine', description: 'keep'};
+    if (pass === 'cast') {
+        Object.assign(preset, {whole_book_prompt: 'Whole ' + text, incremental_prompt: 'Part ' + text});
+    } else {
+        Object.assign(preset, {system_prompt: 'System ' + text, user_prompt: 'User ' + text});
+    }
+    if (attribution) {
+        Object.assign(preset, {variant: 'michel2_shot', example: 'Example ' + text});
+        context.renderPromptPresets([{name: 'other', builtin: true}, {...preset}], 'mine');
+    } else {
+        context.renderPassPromptPresets(pass, [{...preset}], 'mine');
+    }
+    const before = snapshot();
+    const save = async () => {
+        await context.saveConfigPayload(context.buildConfigPayload(2));
+        assert.strictEqual(persisted.prompts[pass + '_preset'], 'mine');
+        return attribution ? persisted.prompt_presets : persisted.prompts[pass + '_prompt_presets'];
+    };
+    let asked = 0;
+    context.showConfirm = async () => { asked++; return false; };
+    const target = attribution ? '0' : '-1';
+    const field = element(fields.at(-1));
+    const shown = field.value;
+    const key = attribution ? 'example' : pass === 'cast' ? 'incremental_prompt' : 'user_prompt';
+    assert.deepStrictEqual(await save(), [preset], pass);
+    for (const suffix of [' ', '\n', 'edited']) {
+        field.value = shown + suffix;
+        select.value = target;
+        await select.onchange();
+        assert.strictEqual(asked, 1, pass);
+        assert.strictEqual(select.value, attribution ? '1' : '0');
+        assert.strictEqual(field.value, shown + suffix);
+        assert.deepStrictEqual(await save(), [{...preset, [key]: shown + suffix}], pass);
+        asked = 0;
+    }
+    field.value = shown;
+    assert.deepStrictEqual(await save(), [preset], pass);
+    assert.strictEqual(snapshot(), before);
+    select.value = target;
+    await select.onchange();
+    assert.strictEqual(asked, 0, pass);
+    assert.strictEqual(select.value, target);
+}
+completed = true;
+""")
+
+    def test_line_endings_alone_do_not_create_edited_defaults(self):
+        self.run_case(r"""
+const builtin = {name:'michel2_full', builtin:true, system_prompt:'A\r\nB', user_prompt:'C\rD'};
+context.renderPromptPresets([builtin], builtin.name);
+element('system-prompt').value = 'A\nB';
+element('user-prompt').value = 'C\nD';
+run("passPromptDefaults.review = {system_prompt:'A\\rB',user_prompt:'C\\r\\nD'}");
+context.renderPassPromptPresets('review', [], 'default');
+element('review-system-prompt').value = 'A\nB';
+element('review-user-prompt').value = 'C\nD';
+const clean = context.buildConfigPayload(2);
+assert.strictEqual(clean.prompts.attribution_preset, builtin.name);
+assert.strictEqual(clean.prompt_presets.length, 0);
+assert.strictEqual(clean.prompts.review_preset, 'default');
+assert.strictEqual(clean.prompts.review_prompt_presets.length, 0);
+element('system-prompt').value = 'AB';
+element('review-system-prompt').value = 'A\n\nB';
+const edited = context.buildConfigPayload(2);
+assert.strictEqual(edited.prompts.attribution_preset, 'michel2_full (edited)');
+assert.strictEqual(edited.prompt_presets[0].system_prompt, 'AB');
+assert.strictEqual(edited.prompt_presets[0].user_prompt, 'C\nD');
+assert.strictEqual(edited.prompts.review_preset, 'default (edited)');
+assert.strictEqual(edited.prompts.review_prompt_presets[0].system_prompt, 'A\n\nB');
+assert.strictEqual(edited.prompts.review_prompt_presets[0].user_prompt, 'C\nD');
+""")
+
     def test_pass_default_name_is_reserved_and_existing_collision_is_preserved(self):
         self.run_case(r'''
 mode='success';for(const pass of ['pass1','pass3','review']){

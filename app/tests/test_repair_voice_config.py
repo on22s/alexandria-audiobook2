@@ -31,6 +31,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from hypothesis import example, given, strategies as st
+
+from tests import hypothesis_profile  # noqa: F401 - installs the shared profile
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from repair_voice_config import (apply_merges, canonical, find_splits,
@@ -118,6 +122,97 @@ class TestCanonical(unittest.TestCase):
         # target's differently punctuated spelling (r6).
         self.assertEqual("MR HOLMES",
                          canonical("MR HOLMES", {"ALICE": "MR. HOLMES"}))
+
+
+class TestSeedComparison(unittest.TestCase):
+    @given(seed=st.integers(min_value=-1, max_value=2**64 - 1))
+    @example(seed=7)
+    @example(seed=-1)
+    @example(seed=0)
+    def test_clone_split_depends_on_seed_value(self, seed):
+        clone = dict(CLONE, ref_audio="pip.wav")
+        forms = [str(seed), f" {seed} "]
+        if seed >= 0:
+            forms.extend([f"+{seed}", f"00{seed}"])
+        if seed == 0:
+            forms.append("-0")
+        for text in forms:
+            config = {"Pip": dict(clone, seed=seed), "PIP": dict(clone, seed=text)}
+            self.assertEqual([], find_splits(config, {}, {}))
+            self.assertEqual(text, config["PIP"]["seed"])
+        different = {"Pip": dict(clone, seed=seed), "PIP": dict(clone, seed=str(seed + 1))}
+        self.assertTrue(find_splits(different, {}, {})[0]["ambiguous"])
+
+    def test_missing_seed_is_distinct_from_an_explicit_seed(self):
+        self.assertIsNone(voice_signature({"type": "clone"})[3])
+        for seed in (-1, "-1", None):
+            with self.subTest(seed=seed):
+                config = {"Pip": {"type": "clone"}, "PIP": {"type": "clone", "seed": seed}}
+                splits = find_splits(config, {}, {})
+                self.assertEqual(1, len(splits))
+                self.assertTrue(splits[0]["ambiguous"])
+
+    def test_different_or_invalid_seeds_remain_distinct(self):
+        for left, right in ((7, 8), (1, True), (0, False), (7, None), (7, "abc"),
+                            (7, 7.0), (7, 7.9), (7, "7.0"), (7.0, "7.0"), (-1, ""), (-1, " "),
+                            ("abc", "xyz"), (None, "null"), (None, "None"), (True, "true"),
+                            (True, "True"), (7, [7]), ([7], "[7]"),
+                            ({"a": 1}, {"a": True}), (7, "9" * 5000)):
+            with self.subTest(left=left, right=right):
+                config = {"Pip": dict(CLONE, seed=left), "PIP": dict(CLONE, seed=right)}
+                splits = find_splits(config, {}, {})
+                self.assertEqual(1, len(splits))
+                self.assertTrue(splits[0]["ambiguous"])
+                self.assertEqual(json.dumps(config), json.dumps(apply_merges(config, splits)))
+
+    def test_invalid_dict_seed_ignores_key_order(self):
+        config = {"Pip": dict(CLONE, seed={"a": 1, "b": 2}),
+                  "PIP": dict(CLONE, seed={"b": 2, "a": 1})}
+        self.assertEqual([], find_splits(config, {}, {}))
+
+    def test_custom_invalid_bool_or_float_seed_does_not_outrank_valid_seed(self):
+        for invalid in (True, False, 7.0, 7.9):
+            with self.subTest(vs_unseeded=invalid):
+                config = {"Pip": dict(CUSTOM, seed=invalid), "PIP": dict(CUSTOM, seed=-1)}
+                splits = find_splits(config, {}, {"Pip": 1, "PIP": 50})
+                self.assertEqual(1, len(splits))
+                self.assertEqual("PIP", splits[0]["winner"])
+                self.assertFalse(splits[0]["ambiguous"])
+                self.assertFalse(splits[0]["disputed"])
+                self.assertEqual(-1, apply_merges(config, splits)["Pip"]["seed"])
+        for valid, invalid in ((1, True), (0, False), (7, 7.0), (7, 7.9)):
+            with self.subTest(valid=valid, invalid=invalid):
+                config = {"Pip": dict(CUSTOM, seed=valid), "PIP": dict(CUSTOM, seed=invalid)}
+                splits = find_splits(config, {}, {"Pip": 1, "PIP": 50})
+                self.assertEqual(1, len(splits))
+                self.assertEqual("Pip", splits[0]["winner"])
+                self.assertFalse(splits[0]["ambiguous"])
+                self.assertTrue(splits[0]["disputed"])
+                self.assertEqual(valid, apply_merges(config, splits)["PIP"]["seed"])
+        three_way_bad = {"Pip": dict(CUSTOM, seed=1), "PIP": dict(CUSTOM, seed=True),
+                         "pip": dict(CUSTOM, seed=-1)}
+        bad_splits = find_splits(three_way_bad, {}, {"Pip": 1, "PIP": 5, "pip": 10})
+        self.assertEqual("Pip", bad_splits[0]["winner"])
+        self.assertFalse(bad_splits[0]["ambiguous"])
+        three_way_equiv = {"Pip": dict(CUSTOM, seed=7), "PIP": dict(CUSTOM, seed="7"),
+                           "pip": dict(CUSTOM, seed=-1)}
+        equiv_splits = find_splits(three_way_equiv, {}, {"Pip": 1, "PIP": 5, "pip": 10})
+        self.assertEqual("PIP", equiv_splits[0]["winner"])
+        self.assertFalse(equiv_splits[0]["ambiguous"])
+
+    def test_apply_leaves_equivalent_seeds_and_file_bytes_alone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "voices.json")
+            clone = dict(CLONE, ref_audio="pip.wav")
+            original = json.dumps({"Pip": dict(clone, seed=7), "PIP": dict(clone, seed="7")}).encode()
+            path.write_bytes(original)
+            argv = ["repair_voice_config.py", "--config", str(path), "--apply",
+                    "--aliases", str(path.with_name("aliases.json")), "--script", str(path.with_name("script.json"))]
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()) as output:
+                repair_voice_config.main()
+            self.assertIn("Nothing to repair", output.getvalue())
+            self.assertEqual(original, path.read_bytes())
+            self.assertEqual([], list(path.parent.glob("voices.json.bak-*")))
 
 
 class TestFindSplits(unittest.TestCase):

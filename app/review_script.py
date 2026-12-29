@@ -88,6 +88,7 @@ from speaker_identity import (
     get_resolved_speaker_merge_map,
 )
 from review_startup import (
+    ensure_stdout_prints_all_text,
     event as startup_event,
     bind_current as bind_startup_trace,
     record_failure,
@@ -325,7 +326,7 @@ def get_vram_usage():
     try:
         result = subprocess.run(
             ["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=5
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5
         )
         if result.returncode == 0:
             for line in result.stdout.strip().split('\n'):
@@ -985,6 +986,7 @@ def emit_review_failure(error):
 
 @record_run_refusal
 def main():
+    ensure_stdout_prints_all_text()
     ensure_review_not_cancelled()
     parser = argparse.ArgumentParser(description="Review and fix annotated audiobook script")
     parser.add_argument("--context-window", type=int, default=0,

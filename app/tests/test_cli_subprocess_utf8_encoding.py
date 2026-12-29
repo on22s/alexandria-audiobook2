@@ -40,6 +40,15 @@ CHILD_MARK = "ALEXANDRIA_CLI_UTF8_CHILD"
 SAMPLE_UTF8 = "caf\u00e9 \u201cquote\u201d \u2192 \u7530\u4e2d\u2122"
 INVALID_UTF8 = b"\x81\xff"
 
+GPU_PROBES = (
+    "run_chains/cloud_adapter_eval_remaining3_20260824.sh",
+    "run_chains/cloud_balanced_eval_20260824.sh",
+    "run_chains/cloud_tts_chatterbox_compare_20260824.sh",
+    "run_chains/cloud_tts_indextts_compare_20260824.sh",
+    "run_chains/cloud_tts_qwen_compare_20260824.py",
+    "alexandria_colab.ipynb",
+)
+
 TEXT_CALL_COUNTS = {
     "env_doctor.py": 1,
     "gpu_stats.py": 4,
@@ -121,6 +130,35 @@ def _answer_subprocess(target_module, attr, get_answer):
     return patch.object(target_module, attr, side_effect=wrapped)
 
 
+def _get_gpu_probe(rel_path):
+    """Find the single nvidia-smi call without running any model or notebook setup."""
+    source = (ROOT / rel_path).read_text(encoding="utf-8")
+    if rel_path.endswith(".ipynb"):
+        programs = ["".join(cell["source"]) for cell in json.loads(source)["cells"]
+                    if cell["cell_type"] == "code"]
+    elif rel_path.endswith(".sh"):
+        programs = [part.split("\nPY", 1)[0] for part in source.split("<<'PY'\n")[1:]]
+    else:
+        programs = [source]
+    calls = [
+        node for program in programs if "nvidia-smi" in program
+        for node in ast.walk(ast.parse(program, filename=rel_path))
+        if isinstance(node, ast.Call) and ast.unparse(node.func) in ("subprocess.check_output", "subprocess.run")
+        and node.args and isinstance(node.args[0], ast.List) and node.args[0].elts
+        and _constant_str(node.args[0].elts[0]) == "nvidia-smi"
+    ]
+    if len(calls) != 1:
+        raise AssertionError(f"{rel_path}: expected one nvidia-smi call, found {len(calls)}")
+    return calls[0]
+
+
+def _run_gpu_probe(rel_path, payload):
+    call = _get_gpu_probe(rel_path)
+    with _answer_subprocess(subprocess, call.func.attr, lambda _cmd, _opts: (payload, b"", 0)):
+        result = eval(compile(ast.Expression(call), rel_path, "eval"), {"subprocess": subprocess})
+    return result.stdout if isinstance(result, subprocess.CompletedProcess) else result
+
+
 def run_legacy_classes(report_path):
     """Child entry point: run marked classes under LC_ALL=C PYTHONUTF8=0."""
     loader = unittest.defaultTestLoader
@@ -189,6 +227,13 @@ def in_legacy_child(cls):
 class LegacyLocaleSubprocessTests(unittest.TestCase):
     """Real OS subprocess checks under LC_ALL=C PYTHONUTF8=0."""
 
+    def test_gpu_probes_keep_utf8_and_replace_invalid_bytes(self):
+        for rel_path in GPU_PROBES:
+            for label, expected in ((b"GPU \xff", "GPU \ufffd"), ("GPU \u03b1".encode(), "GPU \u03b1")):
+                with self.subTest(file=rel_path, label=label):
+                    output = _run_gpu_probe(rel_path, label + b", 16384 MiB\n")
+                    self.assertEqual(expected + ", 16384 MiB\n", output)
+
     def test_control_unencoded_text_subprocess_fails_on_utf8_and_invalid_bytes(self):
         payload = SAMPLE_UTF8.encode("utf-8") + INVALID_UTF8 + b"\n"
         source = f"import sys; sys.stdout.buffer.write({payload!r})"
@@ -242,6 +287,35 @@ class LegacyLocaleSubprocessTests(unittest.TestCase):
         )
         with _answer_subprocess(gpu_stats.subprocess, "run", lambda _cmd, _opts: (rocm_stdout, nv_stderr, 0)):
             self.assertEqual(card, gpu_stats.run_rocm_smi_json(["--showuse"], timeout=10))
+
+    def test_lmstudio_keeps_nvidia_info_despite_invalid_stderr(self):
+        import lmstudio_settings
+        import sylvaril_gpu_probe
+
+        def answer(command, options):
+            return b"Synthetic, 16000, 15800\n", b"\x81 corrupt warning\n", 0
+
+        with patch.object(sylvaril_gpu_probe, "run_rocm_smi_json", return_value=None), \
+                _answer_subprocess(subprocess, "run", answer) as run:
+            self.assertEqual({"name": "Synthetic", "backend": "cuda",
+                              "used": 15800 * 1024**2, "total": 16000 * 1024**2},
+                             lmstudio_settings.get_local_gpu_info())
+        run.assert_called_once_with(
+            ["nvidia-smi", "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
+
+    def test_review_refuses_full_nvidia_gpu_despite_invalid_stderr(self):
+        import review_script
+
+        def answer(command, options):
+            return b"15800, 16000\n", b"\x81 corrupt warning\n", 0
+
+        with patch.object(review_script, "run_rocm_smi_json", return_value=None), \
+                _answer_subprocess(subprocess, "run", answer) as run:
+            self.assertFalse(review_script.wait_for_vram_headroom(fail_fast=True))
+        run.assert_called_once_with(
+            ["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
 
     def test_system_has_gpu_falls_back_after_non_ascii_nvidia_error(self):
         payload = SAMPLE_UTF8.encode("utf-8") + INVALID_UTF8
@@ -394,7 +468,14 @@ class LegacyLocaleSubprocessTests(unittest.TestCase):
 
 
 class SubprocessEncodingContractTests(unittest.TestCase):
-    """AST contract for all 7 CLI/tool files named in #4051."""
+    """AST contract for CLI tools and GPU probes."""
+
+    def test_gpu_probes_declare_utf8_replace(self):
+        for rel_path in GPU_PROBES:
+            with self.subTest(file=rel_path):
+                keywords = {kw.arg: _constant_str(kw.value) for kw in _get_gpu_probe(rel_path).keywords}
+                self.assertEqual("utf-8", keywords.get("encoding"))
+                self.assertEqual("replace", keywords.get("errors"))
 
     def test_every_text_subprocess_call_declares_utf8_replace(self):
         for rel_path, expected in TEXT_CALL_COUNTS.items():
@@ -470,6 +551,13 @@ RAW_NOISE = st.binary(max_size=48)
 class SubprocessEncodingPropertyTests(unittest.TestCase):
     """Property checks: arbitrary UTF-8 and raw invalid bytes never crash decoding."""
 
+    @given(rel_path=st.sampled_from(GPU_PROBES), noise=RAW_NOISE)
+    @example(rel_path="alexandria_colab.ipynb", noise=b"\xff")
+    def test_gpu_probe_decodes_arbitrary_bytes(self, rel_path, noise):
+        payload = b"GPU " + noise + b", 16384 MiB\n"
+        expected = payload.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+        self.assertEqual(expected, _run_gpu_probe(rel_path, payload))
+
     @classmethod
     def setUpClass(cls):
         cls._temp = tempfile.TemporaryDirectory()
@@ -523,6 +611,26 @@ class SubprocessEncodingPropertyTests(unittest.TestCase):
             self.assertEqual(1 if present else 2, run.call_count)
             which.side_effect = lambda name: sys.executable if name == "rocm-smi" else None
             self.assertEqual((True, "AMD/ROCm") if present else (False, None), gpu_stats.system_has_gpu())
+
+    @given(noise=RAW_NOISE, used=st.integers(min_value=0, max_value=16000))
+    @example(noise=b"\x81 corrupt warning\n", used=15800)
+    def test_nvidia_stderr_cannot_change_vram_readings(self, noise, used):
+        import lmstudio_settings
+        import review_script
+        import sylvaril_gpu_probe
+
+        def fake_run(command, **options):
+            stdout = (f"Synthetic, 16000, {used}\n" if "=name," in command[1]
+                      else f"{used}, 16000\n").encode("ascii")
+            return subprocess.CompletedProcess(
+                command, 0, _decode_as_legacy_pipe(stdout, options), _decode_as_legacy_pipe(noise, options)
+            )
+
+        with patch.object(sylvaril_gpu_probe, "run_rocm_smi_json", return_value=None), \
+                patch.object(review_script, "run_rocm_smi_json", return_value=None), \
+                patch.object(subprocess, "run", side_effect=fake_run):
+            self.assertEqual((16000 * 1024**2, used * 1024**2), lmstudio_settings.get_local_vram_bytes())
+            self.assertEqual((used * 1024**2, 16000 * 1024**2), review_script.get_vram_usage())
 
     @given(noise=RAW_NOISE, label=UNICODE_TEXT, util=st.integers(min_value=0, max_value=100))
     @example(noise=INVALID_UTF8, label=SAMPLE_UTF8, util=37)
@@ -613,7 +721,7 @@ class SubprocessEncodingPropertyTests(unittest.TestCase):
 
     def test_hypothesis_properties_use_shared_profile(self):
         found = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(4, len(found))
+        self.assertEqual(6, len(found))
         for name, configured in found.items():
             self.assertEqual(hypothesis_profile.ACTIVE_SETTINGS, configured, name)
 
