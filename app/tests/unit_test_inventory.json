@@ -5216,6 +5216,22 @@
     , "tests.test_chunk_text_normalisation.DeliveryRetryCompatibilityTest.test_a_real_editor_text_change_is_still_refused"
     , "tests.test_chunk_text_normalisation.DeliveryRetryCompatibilityTest.test_chunks_saved_before_the_change_still_match"
   ]
+  , "test_ci_cache_and_skip": [
+    "tests.test_ci_cache_and_skip.CacheCleanupTests.test_branch_caches_are_never_deleted"
+    , "tests.test_ci_cache_and_skip.CacheCleanupTests.test_closed_event_matches_only_the_exact_pr_and_defers_forks"
+    , "tests.test_ci_cache_and_skip.CacheCleanupTests.test_only_closed_prs_and_the_daily_reaper_can_delete_without_checkout"
+    , "tests.test_ci_cache_and_skip.CacheCleanupTests.test_reaper_checks_current_state_and_ignores_every_other_namespace"
+    , "tests.test_ci_cache_and_skip.SameTreeTests.test_callers_need_their_own_successes_across_pages"
+    , "tests.test_ci_cache_and_skip.SameTreeTests.test_latest_actions_run_wins_even_when_unfinished_or_out_of_order"
+    , "tests.test_ci_cache_and_skip.SameTreeTests.test_missing_or_unreadable_check_data_runs_the_suite"
+    , "tests.test_ci_cache_and_skip.SameTreeTests.test_only_two_parents_and_identical_trees_qualify"
+    , "tests.test_ci_cache_and_skip.WorkflowTests.test_aggregate_skips_no_failure_and_reads_reports_only_for_full_runs"
+    , "tests.test_ci_cache_and_skip.WorkflowTests.test_bound_only_the_advisory_matrices"
+    , "tests.test_ci_cache_and_skip.WorkflowTests.test_cancel_only_stale_runs_of_the_same_pr_and_caller"
+    , "tests.test_ci_cache_and_skip.WorkflowTests.test_disable_only_the_duplicate_wheel_cache_and_log_topology_once"
+    , "tests.test_ci_cache_and_skip.WorkflowTests.test_only_a_main_push_can_supply_a_positive_skip"
+    , "tests.test_ci_cache_and_skip.WorkflowTests.test_seed_steps_match_each_live_cache_and_install_in_order"
+  ]
   , "test_ci_ffmpeg_fallback": [
     "tests.test_ci_ffmpeg_fallback.WindowsFfmpegInstallTests.test_every_windows_install_step_uses_the_shared_script"
     , "tests.test_ci_ffmpeg_fallback.WindowsFfmpegInstallTests.test_installer_pins_url_and_sha256_and_verifies_before_extracting"

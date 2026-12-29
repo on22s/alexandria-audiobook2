@@ -315,12 +315,13 @@ class CiWorkflowHygieneTests(unittest.TestCase):
 
         self.assertEqual(EXPECTED_COLAB_IF, _strip_gha_expr_wrapper(job.get("if", "")))
 
+        run_suite = "!cancelled() && needs.same-tree.outputs.skip != 'true'"
         expected_other_ifs = {
-            "unit": OWN_SCHEDULE_GUARD,
-            "derived-files": OWN_SCHEDULE_GUARD,
+            "unit": f"{run_suite} && {OWN_SCHEDULE_GUARD}",
+            "derived-files": f"{run_suite} && {OWN_SCHEDULE_GUARD}",
             "test": f"always() && {OWN_SCHEDULE_GUARD}",
-            "windows-owner": f"!inputs.linux_only && {OWN_SCHEDULE_GUARD}",
-            "windows-portability": f"!inputs.linux_only && {OWN_SCHEDULE_GUARD}",
+            "windows-owner": f"{run_suite} && !inputs.linux_only && {OWN_SCHEDULE_GUARD}",
+            "windows-portability": f"{run_suite} && !inputs.linux_only && {OWN_SCHEDULE_GUARD}",
         }
         for other_name, expected_if in expected_other_ifs.items():
             with self.subTest(other_job=other_name):
@@ -387,6 +388,7 @@ class CiWorkflowHygieneTests(unittest.TestCase):
             "external-tts-lifetime.yml",
             "sound-assets.yml",
             "tests.yml",
+            "pr-cache-cleanup.yml",
         ):
             workflow = _load_workflow(workflow_name)
             for job_name, job in (workflow.get("jobs") or {}).items():
@@ -396,8 +398,11 @@ class CiWorkflowHygieneTests(unittest.TestCase):
                 for index, step in enumerate(job.get("steps") or []):
                     if not isinstance(step, dict) or not isinstance(step.get("run"), str):
                         continue
-                    shell = str(step.get("shell", "")).lower()
-                    if shell in {"pwsh", "powershell", "cmd"}:
+                    shell = str(step.get("shell", ""))
+                    if shell == "python -I {0}":
+                        compile(step["run"], workflow_name, "exec")
+                        continue
+                    if shell.lower() in {"pwsh", "powershell", "cmd"}:
                         continue
                     step_if = str(step.get("if", ""))
                     if "runner.os == 'Windows'" in step_if:

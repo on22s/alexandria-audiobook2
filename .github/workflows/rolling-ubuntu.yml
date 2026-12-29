@@ -31,3 +31,4 @@ jobs:
     with:
       linux_runner: ubuntu-latest
       linux_only: true
+      unit_max_parallel: 2
