@@ -2849,6 +2849,371 @@ class SpeechVerificationNumberAndSignTests(unittest.TestCase):
                                          'review' if result['differences'] else 'clean')
                         self.assertEqual(regions, get_corroborated_regions(result, result))
 
+    def test_4433_equal_digits_keep_their_signs_and_separators(self):
+        for source, heard in (('$50', '50'), ('-$50', '$50'), ('-5', '5'), ('1/2', '1-2'), ('3.5', '3,5'),
+                              ('€50', '50'), ('50£', '50'), ('¥50', '50'), ('−5', '5'), ('$-50', '$50'),
+                              ('1⁄2', '1–2'), ('3.5', '3, 5'), ('1-2', '1/2'), ('3,5', '3.5')):
+            with self.subTest(source=source, heard=heard):
+                short = get_speech_comparison(source, heard)
+                self.assertEqual('review', short['status'])
+                self.assertEqual([], get_material_regions(short))
+                line = self.LINES[0]
+                report = get_speech_comparison(line.format(source), line.format(heard), language='English')
+                self.assertEqual(1, len(report['differences']))
+                block, = report['differences']
+                self.assertEqual(2, block['expected_from'])
+                self.assertEqual(block['expected_to'] - 2, report['unmatched_expected'])
+                self.assertEqual(1, len(get_corroborated_regions(report, json.loads(json.dumps(report)))))
+                protected = get_speech_comparison(line.format(source), line.format(heard), language='en',
+                                                  ambiguous_expected_regions=[(2, block['expected_to'])])
+                self.assertEqual([], get_material_regions(protected))
+
+    def test_4433_spoken_quantities_need_the_same_sign_value_and_unit(self):
+        for source, heard in (('$50', 'fifty dollars'), ('-$50', 'minus fifty dollars'), ('-5', 'negative five'),
+                              ('1/2', 'one half'), ('3.5', 'three point five'), ('$1,000', 'one thousand dollars'),
+                              ('£50', 'fifty pounds'), ('€50', 'fifty euros'), ('¥50', 'fifty yen')):
+            with self.subTest(source=source, heard=heard):
+                self.assertEqual([], get_speech_comparison(source, heard)['differences'])
+                for line in self.LINES:
+                    self.assertEqual([], get_speech_comparison(line.format(source), line.format(heard),
+                                                               language='English')['differences'])
+        for source, heard in (('$50', 'fifty euros'), ('$50', 'fifty'), ('-$50', 'fifty dollars'),
+                              ('-$50', 'minus sixty dollars'), ('-5', 'five'), ('1/2', 'one third'),
+                              ('3.5', 'three point six'), ('$50', 'fifty. Dollars'), ('$50', 'fifty dollars today')):
+            with self.subTest(source=source, heard=heard):
+                self.assertEqual('review', get_speech_comparison(source, heard, language='en')['status'])
+
+    def test_4433_notation_needs_aligned_amounts_and_an_english_decimal_point(self):
+        line = self.LINES[0]
+        for source, heard in (('1/2', '1⁄2'), ('1,000', '1000'), ('2, 5', '2 5'), ('1-2', '1–2'),
+                              ('A-5', 'A 5'), ('5 - 10', '5 10'), ('5 -10', '5–10'), ('12/24/2025', '12-24-2025'),
+                              ('-5', '- 5'), ('-$50', '$ - 50'), ('5 - 10', '5–10'), ('Count - 5', 'Count 5'),
+                              ('$25–$50', '$25–50'), ('−$50', '$-50'), ('£50', '50£')):
+            self.assertEqual([], get_speech_comparison(line.format(source), line.format(heard))['differences'], source)
+        for language in ('German', 'fr', 'es', 'de-DE'):
+            self.assertEqual([], get_speech_comparison('3.5', '3,5', language=language)['differences'])
+        for source, heard in (('$50', '50 dollars'), ('-5', 'minus 5'), ('€50', '50 [music] euros'),
+                              ('£5 million', '5 million pounds'), ('-$50', 'minus 50 dollars'),
+                              ('£5 to 6 million', '5–6 million pounds'), ('€5–€6', '5–6 euros'),
+                              ('£5 [pause] million', '5 million pounds'), ('1,000', '1.000')):
+            result = get_speech_comparison(line.format(source), line.format(heard), language='en')
+            self.assertEqual([], get_material_regions(result), source)
+        # A currency omission without a language stays at review, even on a long line.
+        uncertain = get_speech_comparison(line.format('£5'), line.format('5'))
+        self.assertEqual(('review', []), (uncertain['status'], get_material_regions(uncertain)))
+        source = line.format('$50 and $50')
+        first = get_speech_comparison(source, line.format('50 and $50'), language='en')
+        last = get_speech_comparison(source, line.format('$50 and 50'), language='en')
+        self.assertEqual([], get_corroborated_regions(first, last))
+        self.assertEqual([4], [r['expected_from'] for r in get_material_regions(last)])
+        grouped = get_speech_comparison(line.format('-$1,234.56'), line.format('$1,234.56'), language='en')
+        self.assertEqual(1, len(grouped['differences']))
+        block, = grouped['differences']
+        self.assertEqual(('-$1,234.56', '$1,234.56', 3),
+                         (block['expected'], block['observed'], grouped['unmatched_expected']))
+        self.assertEqual(1, len(get_material_regions(grouped)))
+        with self.assertRaisesRegex(SpeechComparisonUnavailable, 'diagnostic_block_limit'):
+            get_speech_comparison('$50 ' * (MAX_BLOCKS + 1), '50 ' * (MAX_BLOCKS + 1))
+
+    def test_4433_score1_regressions_clause_dashes_prefixed_signs_and_mixed_separators(self):
+        line = self.LINES[0]
+        # Spaced clause and currency-range dashes are not unary minus signs.
+        for source, heard in (
+                ('He paused - $5 was missing from the old safe.', 'He paused $5 was missing from the old safe.'),
+                ('The fund raised $1.50 - $2.00 million before closing.',
+                 'The fund raised $1.50–$2.00 million before closing.'),
+                ('The fund raised $5 - $10 before closing the ledger.',
+                 'The fund raised $5-$10 before closing the ledger.'),
+                ('He paused - 5 minutes later they left the hall.',
+                 'He paused, five minutes later they left the hall.'),
+                (line.format('12 / 24 / 2025'), line.format('12 - 24 - 2025')),
+                (line.format('1/2 3'), line.format('1-2-3')),
+                (line.format('-U.S.$50'), line.format('U.S.$-50')),
+                (line.format('C.A.D.+$50'), line.format('+C.A.D.$50')),
+                (line.format('+3'), line.format('plus three')),
+                (line.format('1⁄2'), line.format('one half'))):
+            with self.subTest(clean_source=source, heard=heard):
+                self.assertEqual([], get_speech_comparison(source, heard, language='en')['differences'])
+
+        # Spoken prefix words matched by a tight symbol stay non-material.
+        for source, heard in ((line.format('minus 5'), line.format('-5')),
+                              (line.format('plus 3'), line.format('+3')),
+                              (line.format('US$-50'), line.format('minus US $50')),
+                              (line.format('CAD$+50'), line.format('plus CAD $50')),
+                              (line.format('$50'), line.format('50 USD'))):
+            with self.subTest(nonmaterial_source=source, heard=heard):
+                result = get_speech_comparison(source, heard, language='en')
+                self.assertEqual([], get_material_regions(result))
+
+        # Spaced clause/range dashes must never clear a hallucinated "minus", and wrong sign words never clear.
+        for source, heard in (
+                ('He paused - 5 minutes later they left the hall.',
+                 'He paused minus five minutes later they left the hall.'),
+                ('He paused - $5 was missing from the old safe.',
+                 'He paused minus five dollars was missing from the old safe.'),
+                ('The fund raised $5 - $10 before closing the ledger.',
+                 'The fund raised $5 minus ten dollars before closing the ledger.'),
+                ('-5', 'plus five'), ('-$50', 'plus fifty dollars'), ('-5', 'about five'),
+                ('+3', 'minus three'), ('+3', 'three')):
+            with self.subTest(review_source=source, heard=heard):
+                self.assertEqual('review', get_speech_comparison(source, heard, language='en')['status'])
+
+        # Dropped minus with spoken currency, prefixed currencies, sign flips, shorthand, adjacent edits,
+        # full US/EU decimal swaps, unambiguous 3-digit decimals, yen unit swaps, and reading breaks.
+        for source, heard in (
+                (line.format('-$50'), line.format('50 dollars')),
+                (line.format('-€50'), line.format('50 euros')),
+                (line.format('-£50'), line.format('50 pounds')),
+                (line.format('-¥50'), line.format('50 yen')),
+                (line.format('-US$50'), line.format('US$50')),
+                (line.format('US$-50'), line.format('US$50')),
+                (line.format('U.S.$-50'), line.format('U.S.$50')),
+                (line.format('-CAD$50'), line.format('CAD$50')),
+                (line.format('CAD$-50'), line.format('CAD$50')),
+                (line.format('1,234.56'), line.format('1.234,56')),
+                (line.format('1.234,56'), line.format('1,234.56')),
+                (line.format('$1,234.56'), line.format('$1.234,56')),
+                (line.format('0.125'), line.format('0,125')),
+                (line.format('1000.125'), line.format('1000,125')),
+                (line.format('5'), line.format('-5')),
+                (line.format('$50'), line.format('-$50')),
+                (line.format('+5'), line.format('-5')),
+                (line.format('+3'), line.format('3')),
+                (line.format('-5'), line.format('plus 5')),
+                (line.format('-5'), line.format('about 5')),
+                (line.format('$5m'), line.format('5m')),
+                (line.format('-5m'), line.format('5m')),
+                ("It's -5 degrees outside the old wooden hall today.",
+                 'It is 5 degrees outside the old wooden hall today.'),
+                ("It's $50 in the old wooden register this morning.",
+                 'It is 50 in the old wooden register this morning.'),
+                ('The clerk paid $50 today in the old ledger.',
+                 'The clerk paid 50 yesterday in the old ledger.'),
+                ('The clerk paid $50. Dollars were scarce in the town.',
+                 'The clerk paid 50. Dollars were scarce in the town.'),
+                (line.format('$50'), line.format('50 yen')),
+                (line.format('€50'), line.format('50 yen')),
+                (line.format('¥50'), line.format('50. Yen'))):
+            with self.subTest(material_source=source, heard=heard):
+                result = get_speech_comparison(source, heard, language='en')
+                self.assertEqual(1, len(get_material_regions(result)), result['differences'])
+                self.assertEqual(1, len(get_corroborated_regions(result, result)))
+
+        # Multi-token sign + separator change produces one combined block covering the whole number.
+        combo = get_speech_comparison(line.format('-$1,234.56'), line.format('$1,234,56'), language='en')
+        self.assertEqual(1, len(combo['differences']))
+        self.assertEqual(('-$1,234.56', '$1,234,56', 3),
+                         (combo['differences'][0]['expected'], combo['differences'][0]['observed'],
+                          combo['unmatched_expected']))
+        swapped = get_speech_comparison(line.format('1,234.56'), line.format('1.234,56'), language='en')
+        block, = swapped['differences']
+        self.assertEqual(('1,234.56', '1.234,56', 3),
+                         (block['expected'], block['observed'], swapped['unmatched_expected']))
+        # Faithful yen digit reading gets numeric_normalization like euros and pounds.
+        yen_ok = get_speech_comparison(line.format('¥50'), line.format('50 yen'), language='en')
+        self.assertEqual([], get_material_regions(yen_ok))
+        self.assertIn('numeric_normalization', yen_ok['differences'][0]['ambiguity'])
+
+    def test_4433_score2_regressions_english_currency_codes_qualifiers_and_corroboration(self):
+        line = self.LINES[0]
+        # Aligned ISO/country codes with a dropped redundant "$" and spaced transcript clause dashes stay clean.
+        for source, heard in (
+                (line.format('$50 USD'), line.format('50 USD')),
+                (line.format('$50 CAD'), line.format('50 CAD')),
+                (line.format('$50 AUD'), line.format('50 AUD')),
+                (line.format('$5.25 USD'), line.format('5.25 USD')),
+                (line.format('$50 - $60 USD'), line.format('50 - 60 USD')),
+                (line.format('$50 U.S.'), line.format('50 U.S.')),
+                (line.format('$50 C.A.D.'), line.format('50 C.A.D.')),
+                (line.format('$50 million USD'), line.format('50 million USD')),
+                (line.format('USD $50'), line.format('USD 50')),
+                (line.format('CAD $50'), line.format('CAD 50')),
+                (line.format('US$50'), line.format('US 50')),
+                (line.format('U.S.$50'), line.format('U.S. 50')),
+                (line.format('CAD$50'), line.format('CAD 50')),
+                (line.format('-$50 USD'), line.format('-50 USD')),
+                (line.format('-USD$50'), line.format('-USD 50')),
+                (line.format('-USD$50'), line.format('USD -50')),
+                (line.format('-U.S.$50'), line.format('-U.S. 50')),
+                (line.format('S$500'), line.format('S 500')),
+                ('The broker paid $5 to $6 USD at the market that afternoon.',
+                 'The broker paid 5 to 6 USD at the market that afternoon.'),
+                (line.format('5'), line.format('- 5')),
+                (line.format('$50'), line.format('- $50'))):
+            with self.subTest(clean_source=source, heard=heard):
+                self.assertEqual([], get_speech_comparison(source, heard, language='en')['differences'])
+
+        # Faithful English currency modifiers, spoken signs before kept codes, and unrecognized lookalikes stay non-material.
+        for source, heard in (
+                ('The trader collected US$5 million before leaving the hall.',
+                 'The trader collected 5 million United States dollars before leaving the hall.'),
+                (line.format('US$50'), line.format('50 United States dollars')),
+                (line.format('S$500'), line.format('500 Singaporean dollars')),
+                (line.format('NT$500'), line.format('500 Taiwanese dollars')),
+                (line.format('-USD$50'), line.format('minus USD 50')),
+                (line.format('-$50'), line.format('minus USD 50')),
+                (line.format('$50'), line.format('U.S.D. 50')),
+                (line.format('$50'), line.format('50 U.S.D.')),
+                (line.format('US$50'), line.format('50 United [music] States dollars')),
+                (line.format('£5'), line.format('ABC.X$5')),
+                (line.format('$5'), line.format('ABC.X$5'))):
+            with self.subTest(nonmaterial_source=source, heard=heard):
+                result = get_speech_comparison(source, heard, language='en')
+                self.assertEqual([], get_material_regions(result), result['differences'])
+
+        # Three initials are long enough to count as extra speech in this shorter sentence.
+        short = 'The clerk recorded {} in the ledger this morning.'
+        for heard in ('50 U.S.D.', 'U.S.D. 50'):
+            result = get_speech_comparison(short.format('$50'), short.format(heard), language='en')
+            self.assertEqual([], get_material_regions(result))
+            self.assertIn('numeric_normalization', result['differences'][0]['ambiguity'])
+
+        # Disagreeing currency readings must not falsely corroborate via a shared bare-amount replace block.
+        for source, first, second in (
+                ('HK$5', '5 H. K dollars', '5 N. Z dollars'),
+                ('£5', '5 USD', '5 CAD'),
+                ('CAD$5', 'USD 5', '5 AUD'),
+                ('£5', '5 bright Hong Kong dollars', '5 United States dollars'),
+                ('CAD$5', '5 United States dollars', '5 Singaporean dollars')):
+            with self.subTest(disagree_source=source, first=first, second=second):
+                p1 = get_speech_comparison(line.format(source), line.format(first), language='en')
+                p2 = get_speech_comparison(line.format(source), line.format(second), language='en')
+                self.assertEqual([], get_corroborated_regions(p1, p2))
+
+        # Dropped signs beside kept codes, incompatible/broken/word/single-letter codes, broken sign words,
+        # and mixed 3-digit US/EU decimal swaps remain material.
+        for source, heard in (
+                (line.format('-USD$50'), line.format('USD 50')),
+                (line.format('-$50 USD'), line.format('50 USD')),
+                ('The clerk paid $50. USD rose in value that morning.',
+                 'The clerk paid 50. USD rose in value that morning.'),
+                (line.format('$50 USD'), line.format('50. USD')),
+                (line.format('£50'), line.format('50 USD')),
+                (line.format('€50'), line.format('50 USD')),
+                (line.format('¥50'), line.format('50 USD')),
+                (line.format('CAD$50'), line.format('50 USD')),
+                (line.format('US$50'), line.format('50 CAD')),
+                (line.format('£50'), line.format('USD 50')),
+                (line.format('£50'), line.format('U.S.D. 50')),
+                (line.format('€50'), line.format('50 U.S.D.')),
+                (line.format('USD $50'), line.format('USD. 50')),
+                (line.format('-5'), line.format('minus [pause]. 5')),
+                (line.format('$50'), line.format('50. USD')),
+                (line.format('$50'), line.format('USD. 50')),
+                (line.format('$50'), line.format('50 cup')),
+                (line.format('$50'), line.format('50 cop')),
+                (line.format('$50'), line.format('cup 50')),
+                (line.format('$50'), line.format('50 A')),
+                (line.format('$50'), line.format('A 50')),
+                (line.format('$50'), line.format('50 S')),
+                (line.format('-5'), line.format('minus. 5')),
+                (line.format('-$50'), line.format('minus. $50')),
+                (line.format('1,234.567'), line.format('1.234,567')),
+                (line.format('1.234,567'), line.format('1,234.567')),
+                ('The clerk paid $50 today and $10 tomorrow.',
+                 'The clerk paid 50 yesterday and 10 dollars tomorrow.')):
+            with self.subTest(material_source=source, heard=heard):
+                result = get_speech_comparison(source, heard, language='en')
+                self.assertEqual(1, len(get_material_regions(result)), result['differences'])
+                self.assertEqual(1, len(get_corroborated_regions(result, result)))
+
+        # Dropped sign beside kept code reports just the sign without a spurious currency symbol mismatch.
+        dropped_sign_code = get_speech_comparison(line.format('-USD$50'), line.format('USD 50'), language='en')
+        self.assertEqual([['-50']], [r['expected_tokens'] for r in get_material_regions(dropped_sign_code)])
+        self.assertEqual([['50']], [r['observed_tokens'] for r in get_material_regions(dropped_sign_code)])
+
+    def test_4433_score3_regressions_periodless_codes_initialisms_breaks_and_millions_swaps(self):
+        line = self.LINES[0]
+        long_line = 'The clerk carefully recorded {} in the heavy leather ledger this Tuesday morning.'
+        # Periodless retained initials, shorthand suffix codes, signed currency ranges, and sentence-start codes stay clean.
+        for source, heard in (
+                (line.format('$50 U.S.'), line.format('50 U S')),
+                (line.format('U.S.$50'), line.format('U S 50')),
+                (line.format('$50 C.A.D.'), line.format('50 C A D')),
+                (line.format('C.A.D.$50'), line.format('C A D 50')),
+                (line.format('-U.S.$50'), line.format('-U S 50')),
+                (line.format('$5m USD'), line.format('5m USD')),
+                (line.format('$5k USD'), line.format('5k USD')),
+                (line.format('$5bn USD'), line.format('5bn USD')),
+                (line.format('$5.5m USD'), line.format('5.5m USD')),
+                ('The broker paid -$50 to -$10 USD at the market that afternoon.',
+                 'The broker paid -50 to -10 USD at the market that afternoon.'),
+                ('The broker paid -$50 - -$10 USD at the market that afternoon.',
+                 'The broker paid -50 - -10 USD at the market that afternoon.'),
+                ('USD $50 was recorded in the ledger this morning.',
+                 'USD 50 was recorded in the ledger this morning.'),
+                ('U.S.$50 was recorded in the ledger this morning.',
+                 'U.S. 50 was recorded in the ledger this morning.')):
+            with self.subTest(clean_source=source, heard=heard):
+                self.assertEqual([], get_speech_comparison(source, heard, language='en')['differences'])
+
+        # Spoken minus between a retained code and digits, and inserted 2-letter/dotted codes, stay non-material.
+        for source, heard in (
+                (line.format('USD$-50'), line.format('USD minus 50')),
+                (line.format('U.S.$-50'), line.format('U.S. minus 50')),
+                (line.format('-USD$50'), line.format('USD minus 50')),
+                (line.format('$50'), line.format('50 US')),
+                (line.format('$50'), line.format('US 50')),
+                (line.format('$50'), line.format('50 U.S.')),
+                (line.format('$50'), line.format('U.S. 50'))):
+            with self.subTest(nonmaterial_source=source, heard=heard):
+                result = get_speech_comparison(source, heard, language='en')
+                self.assertEqual([], get_material_regions(result), result['differences'])
+
+        # Longer dotted initialisms cannot satisfy or fabricate currency codes; cross-sentence denominations,
+        # broken retained initials, unaligned spaced initials, and millions-scale 3-digit swaps are material.
+        for source, heard, lang in (
+                (long_line.format('$50'), long_line.format('50 U.S.B.'), 'en'),
+                (long_line.format('$50'), long_line.format('X.U.S. 50'), 'en'),
+                (long_line.format('$50'), long_line.format('50 U. S. B.'), 'en'),
+                (long_line.format('$50'), long_line.format('X. U.S. 50'), 'en'),
+                (line.format('U.S.$50'), line.format('U S. 50'), 'en'),
+                (line.format('$50 U.S.'), line.format('50 U, S'), 'en'),
+                (line.format('$50'), line.format('50 U S'), 'en'),
+                (line.format('$50'), line.format('50 U..S'), 'en'),
+                (line.format('USD$50'), line.format('USD minus 50'), 'en'),
+                (line.format('USD$-50'), line.format('USD minus. 50'), 'en'),
+                (line.format('USD$-50'), line.format('USD. minus 50'), 'en'),
+                ('The clerk paid £50. 60 was the fee in the hall.',
+                 'The clerk paid 50. 60 dollars was the fee in the hall.', 'en'),
+                ('The clerk paid $50. 60 was the fee in the hall.',
+                 'The clerk paid 50. 60 dollars was the fee in the hall.', 'en'),
+                (line.format('£50'), line.format('50 U.S.D.'), None),
+                (line.format('£50'), line.format('U.S.D. 50'), None),
+                (line.format('£50'), line.format('50 USD'), None),
+                (line.format('CAD$50'), line.format('50 USD'), None),
+                (line.format('£50'), line.format('50 U.S.D.'), 'de'),
+                (line.format('1,234,567.890'), line.format('1.234.567,890'), 'en'),
+                (line.format('1.234.567,890'), line.format('1,234,567.890'), 'en')):
+            with self.subTest(material_source=source, heard=heard, lang=lang):
+                result = get_speech_comparison(source, heard, language=lang)
+                self.assertEqual(1, len(get_material_regions(result)), result['differences'])
+                self.assertEqual(1, len(get_corroborated_regions(result, result)))
+
+        # U.S.B. and X.U.S. must not fabricate a bogus US$ currency mismatch on £50 or CAD$50.
+        gbp_usb = get_speech_comparison(long_line.format('£50'), long_line.format('50 U.S.B.'), language='en')
+        self.assertEqual([['£50']], [r['expected_tokens'] for r in get_material_regions(gbp_usb)])
+        self.assertEqual([['50']], [r['observed_tokens'] for r in get_material_regions(gbp_usb)])
+
+        # Bare dropped dollar sign keeps the written currency symbol in material evidence.
+        bare_dollar = get_speech_comparison(line.format('$50'), line.format('50'), language='en')
+        self.assertEqual([['$50']], [r['expected_tokens'] for r in get_material_regions(bare_dollar)])
+        self.assertEqual([['50']], [r['observed_tokens'] for r in get_material_regions(bare_dollar)])
+
+        # Pure European thousands grouping stays clean.
+        self.assertEqual([], get_speech_comparison(
+            line.format('1,000,000'), line.format('1.000.000'), language='en')['differences'])
+
+    def test_4433_a_shared_unit_does_not_rescan_every_prefix_of_each_amount_list(self):
+        amounts = [f'${n}' for n in range(1, 33)]
+        source = ' '.join(amounts) + ' USD'
+        heard = source.replace('$', '')
+        with patch.object(comparison_module, '_has_reading_break',
+                          wraps=comparison_module._has_reading_break) as check:
+            self.assertEqual([], get_speech_comparison(source, heard, language='en')['differences'])
+        scanned = sum(call.args[2] - call.args[1] for call in check.call_args_list)
+        self.assertLessEqual(scanned, len(amounts) * len(heard))
+
     def test_4393_the_same_number_in_figures_and_words_is_no_difference(self):
         self._assert_outcomes((
             ('42', 'forty-two'), ('0', 'zero'), ('7', 'seven'), ('12', 'twelve'), ('80', 'eighty'),
@@ -3589,6 +3954,55 @@ def _get_chinese_spelling(value):
 class SpeechVerificationNumberPropertyTests(unittest.TestCase):
     LINE = 'He counted {} of them beside the old wall before leaving.'
     VALUES = st.one_of(st.integers(0, 130), st.integers(0, 10**4), st.integers(0, 10**12 - 1))
+
+    @given(value=st.integers(1, 999999), code=st.sampled_from(('USD', 'CAD', 'AUD', 'U.S.', 'C.A.D.')),
+           sign=st.sampled_from('+-'))
+    @example(value=50, code='USD', sign='-')
+    def test_4433_retained_codes_cover_the_dollar_sign_only(self, value, code, sign):
+        for written, heard in ((f'{code}${value:,}', f'{code} {value:,}'),
+                               (f'${value:,} {code}', f'{value:,} {code}')):
+            source = self.LINE.format(sign + written)
+            faithful = get_speech_comparison(source, self.LINE.format(sign + heard), language='en')
+            dropped = get_speech_comparison(source, self.LINE.format(heard), language='en')
+            self.assertEqual([], faithful['differences'])
+            self.assertEqual([], get_corroborated_regions(dropped, faithful))
+            regions = get_corroborated_regions(dropped, dropped)
+            self.assertEqual(1, len(regions))
+            region, = regions
+            self.assertEqual([f'{sign}{value:,}'], region['expected_tokens'])
+            self.assertEqual([f'{value:,}'], region['observed_tokens'])
+
+    @given(value=st.integers(2, 999999), symbol=st.sampled_from('$£€¥'), sign=st.sampled_from('+-'))
+    @example(value=50, symbol='$', sign='-')
+    def test_4433_a_spoken_unit_does_not_replace_the_sign(self, value, symbol, sign):
+        unit = {'$': 'dollars', '£': 'pounds', '€': 'euros', '¥': 'yen'}[symbol]
+        word = 'minus' if sign == '-' else 'plus'
+        written = self.LINE.format(f'{sign}{symbol}{value:,}')
+        spoken = f'{value:,} {unit}'
+        faithful = get_speech_comparison(written, self.LINE.format(f'{word} {spoken}'), language='en')
+        dropped = get_speech_comparison(written, self.LINE.format(spoken), language='en')
+        self.assertEqual([], get_material_regions(faithful))
+        self.assertEqual([], get_corroborated_regions(dropped, faithful))
+        regions = get_corroborated_regions(dropped, dropped)
+        self.assertEqual(1, len(regions))
+        region, = regions
+        self.assertEqual([f'{sign}{value:,}'], region['expected_tokens'])
+        self.assertEqual([f'{value:,}'], region['observed_tokens'])
+
+    @given(value=st.integers(1, 999999), tail=st.integers(1, 99), symbol=st.sampled_from('$£€¥'))
+    @example(value=50, tail=5, symbol='$')
+    @example(value=1, tail=2, symbol='£')
+    @example(value=3, tail=5, symbol='€')
+    def test_4433_matching_digits_do_not_hide_changed_notation(self, value, tail, symbol):
+        amount = f'{value:,}'
+        for source, heard in ((symbol + amount, amount), ('-' + symbol + amount, symbol + amount),
+                              (f'{value}/{tail}', f'{value}-{tail}'), (f'{value}.{tail}', f'{value},{tail}')):
+            expected = self.LINE.format(source)
+            faithful = get_speech_comparison(expected, expected)
+            self.assertEqual([], faithful['differences'])
+            changed = get_speech_comparison(expected, self.LINE.format(heard), language='en')
+            self.assertEqual(1, len(get_material_regions(changed)), (source, heard))
+            self.assertEqual([], get_corroborated_regions(changed, faithful))
 
     @given(written=VALUES, spoken=VALUES, grouped=st.booleans(), swap=st.booleans())
     @example(written=1500, spoken=1500, grouped=True, swap=False)

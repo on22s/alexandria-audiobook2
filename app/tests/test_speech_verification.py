@@ -278,6 +278,55 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
             with self.subTest(source=source, heard=heard):
                 self._assert_render_verdict(source, get_speech_normalization(source), heard, status)
 
+    def test_4433_confirm_only_the_same_missing_sign_or_changed_separator(self):
+        if not is_close_owned_cpu_asr_supported():
+            return
+        line = 'The clerk wrote {} in the old ledger before closing the shop.'
+        for source, changed, spoken in (('$50', '50', 'fifty dollars'), ('-$50', '$50', 'minus fifty dollars'),
+                                        ('-5', '5', 'negative five'), ('1/2', '1-2', 'one half'),
+                                        ('3.5', '3,5', 'three point five')):
+            with self.subTest(source=source):
+                text = line.format(source)
+                wrong, right = line.format(changed), line.format(spoken)
+                self.assertEqual('corroborated_content_difference', self.run_case(wrong, wrong, text)['status'])
+                disagreed = self.run_case(wrong, right, text)
+                self.assertEqual('review', disagreed['status'])
+                self.assertEqual([], disagreed['confirmation']['comparison']['differences'])
+                self.assertEqual('no_content_candidate', self.run_case(right, text=text)['status'])
+        # Dropped minus with spoken currency and US/EU decimal swap both corroborate; clause dash stays clean.
+        for source, changed, spoken in (('-$50', '50 dollars', 'minus fifty dollars'),
+                                        ('1,234.56', '1.234,56', '1,234.56')):
+            with self.subTest(extra_source=source):
+                text = line.format(source)
+                wrong, right = line.format(changed), line.format(spoken)
+                self.assertEqual('corroborated_content_difference', self.run_case(wrong, wrong, text)['status'])
+                self.assertEqual('review', self.run_case(wrong, right, text)['status'])
+        clause = 'He paused - $5 was missing from the old wooden safe.'
+        self.assertEqual('no_content_candidate',
+                         self.run_case('He paused $5 was missing from the old wooden safe.', text=clause)['status'])
+        # Faithful United States dollars and kept ISO currency codes must not corroborate; disagreeing qualifiers stay at review.
+        us_spoken = self.run_case(line.format('5 million United States dollars'),
+                                  line.format('5 million United States dollars'),
+                                  text=line.format('US$5 million'))
+        self.assertEqual(('review', None), (us_spoken['status'], us_spoken.get('confirmation')))
+        self.assertEqual('no_content_candidate',
+                         self.run_case(line.format('50 USD'), line.format('50 USD'),
+                                       text=line.format('$50 USD'))['status'])
+        self.assertEqual('review',
+                         self.run_case(line.format('5 H. K dollars'), line.format('5 N. Z dollars'),
+                                       text=line.format('HK$5'))['status'])
+        # Periodless ASR initials, shorthand codes, and signed ranges stay clean; longer initialisms and cross-sentence units do not mask drops.
+        for source, heard in (('$50 U.S.', '50 U S'), ('U.S.$50', 'U S 50'), ('$5m USD', '5m USD')):
+            self.assertEqual('no_content_candidate',
+                             self.run_case(line.format(heard), line.format(heard), text=line.format(source))['status'])
+        self.assertEqual('corroborated_content_difference',
+                         self.run_case('The clerk paid 50. 60 dollars was the fee in the hall.',
+                                       'The clerk paid 50. 60 dollars was the fee in the hall.',
+                                       text='The clerk paid £50. 60 was the fee in the hall.')['status'])
+        self.assertEqual('corroborated_content_difference',
+                         self.run_case(line.format('1.234.567,890'), line.format('1.234.567,890'),
+                                       text=line.format('1,234,567.890'))['status'])
+
     def test_a_changed_number_needs_the_same_value_from_both_recognizers(self):
         if not is_close_owned_cpu_asr_supported():
             return
