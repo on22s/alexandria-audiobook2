@@ -412,10 +412,11 @@ class SplitRepairTests(PageCase):
                 self.assertEqual(["OLAF", "OLAF", "NITA"], self.get_repaired(page, self.KNOWN + ["OLAF", "OLAF", "NITA"])[6:])
 
     def test_a_dash_at_the_edge_of_a_quotation_can_mark_a_reply(self):
-        for dash in ("-", "--", "‒", "–", "—", "―"):
+        for dash in ("-", "--", "‒", "–", "—", "―", "\u2060—", "—\u2060", "\u200b—", "\u00ad—"):     # the last four hold an invisible mark
             for page, names in (
                     (f"“Can I leave?” {dash} Olaf said, “Yes, you can.”", ["NITA", "OLAF"]),
                     (f"“Can I leave{dash}” Olaf said, “Yes, you can.”", ["NITA", "OLAF"]),
+                    (f"“Can I leave?” {dash} Olaf said, “… Yes, you can.”", ["NITA", "OLAF"]),
                     (f"“I forbid it,” said Olaf, “{dash} You don’t get to decide!”", ["OLAF", "NITA"]),
                     (f"“I forbid it,” said Olaf {dash} “You don’t get to decide!”", ["OLAF", "NITA"])):
                 with self.subTest(page=page):
@@ -429,6 +430,11 @@ class SplitRepairTests(PageCase):
     def test_a_dash_hides_only_the_tag_right_beside_it(self):
         for page, cues in (
                 ("“Can I leave?” — Olaf said, “Yes, you can.”", [[], ["tag"]]),
+                ("“Can I leave?” — Olaf said: “Yes, you can.”", [[], ["tag"]]),
+                ("“Can I leave?” — Olaf said, —“Yes, you can.”", [[], ["tag"]]),
+                ("“Can I leave?” – Olaf said, –“Yes, you can.”", [[], ["tag"]]),
+                ("“Can I leave?” — Olaf said—, “Yes, you can.”", [[], ["tag"]]),
+                ("“I forbid it,” Olaf said, “—You don’t get to decide!”", [["tag"], []]),
                 ("“I forbid it,” said Olaf, “—You don’t get to decide!”", [["tag"], []])):
             with self.subTest(page=page):
                 self.assertEqual(cues, self.get_cues(self.GENDERS + page, self.KNOWN + ["NITA", "NITA"])[6:])
@@ -436,9 +442,50 @@ class SplitRepairTests(PageCase):
         for tail, name in ((",” said Will-o’-the-Wisp.", "Will-o’-the-Wisp"), (",” " + "* " * 200 + "said Olaf.", None)):
             with self.subTest(tail=tail):
                 self.assertEqual(name, slips.get_tag_subject({"tail": tail, "beat": ""}))
+        far = "—” " + "* " * 200 + "Olaf began, but Nita cut in, “"
+        self.assertEqual((None, far), slips.get_lead_parts(far))
         # A hyphen inside the narration is not at the edge of a quotation.
         page = f"{self.GENDERS}“It is far,” said Olaf half-heartedly, “and it is cold.”"
         self.assertEqual(["OLAF", "OLAF"], self.get_repaired(page, self.KNOWN + ["OLAF", "NITA"])[6:])
+
+    def test_an_interrupted_speakers_tag_is_not_the_next_speakers(self):
+        for dash in ("-", "--", "‒", "–", "—", "―"):
+            for tag in ("Olaf began, but Nita cut in,", "he began, but she shook her head at once,", "Olaf began; and Nita interposed gaily:",
+                        "Olaf began, but somebody else cut in,",
+                        "Olaf began, when Nita, who had been listening at the door, broke in,",
+                        "Olaf murmured, while the young woman, smiling at her brother, replied:"):
+                page = f"{self.GENDERS}“But I{dash}” {tag} “No!”"
+                with self.subTest(page=page[len(self.GENDERS):]):
+                    self.assertEqual([[], []], self.get_cues(page, self.KNOWN + ["OLAF", "NITA"])[6:])
+        page = f"{self.GENDERS}“You speak in such terms—” Nita interrupted him. “I never heard the like.”"
+        self.assertEqual([[], []], self.get_cues(page, self.KNOWN + ["OLAF", "NITA"])[6:])
+        # Step 1 cut Nita's line in two and Step 2 got one half wrong. Olaf's tag is no reason to take the other half too.
+        page = f"{self.GENDERS}“But I—” Olaf began, but Nita cut in, “No! Never again!”"
+        entries = [*get_page_entries(page)[:-1], {"type": "SPOKEN", "text": "No!"}, {"type": "SPOKEN", "text": "Never again!"}]
+        plan = slips.build_recheck_plan(entries, get_speakers(entries, self.KNOWN + ["OLAF", "NITA", "OLAF"]), page, asks=False)
+        self.assertEqual({}, plan["repairs"])
+
+    def test_a_dash_hides_no_tag_where_no_quotation_follows(self):
+        for tag in ("said Olaf.", "Olaf began.", "said Olaf, as if he had more to say, and sat down.",
+                    "Olaf began, and sat down.", "Olaf began, with the guard’s leave, and sat down."):
+            with self.subTest(tag):
+                self.assertEqual(["tag"], self.get_cues(f"{self.GENDERS}“But I—” {tag}\n", self.KNOWN + ["NITA"])[6])
+
+    def test_a_dash_hides_no_tag_that_cannot_open_the_next_quotation(self):
+        # The interrupted speaker goes on in the same paragraph. The tag settles both lines, so a question about the
+        # slip in the next paragraph does not include them.
+        for tag in ("began Nita.", "Nita began.", "said Nita,", "began Nita, and stopped."):
+            for dash in ("--", "—", "\u2060—"):
+                page = (f"{self.GENDERS}“I was only{dash}” {tag} “Let me speak.”\n\n“Then go,” said Olaf.\n\n"
+                        "“Wait for me,” said Peter.\n")
+                with self.subTest(tag=tag, dash=dash):
+                    entries = get_page_entries(page)
+                    plan = slips.build_recheck_plan(
+                        entries, get_speakers(entries, self.KNOWN + ["NITA", "NITA", "PETER", "PETER"]), page)
+                    asked = {entries[index]["text"] for piece in plan["slices"] for index in piece["targets"]}
+                    self.assertEqual({}, plan["repairs"])
+                    self.assertIn("Then go,", asked)
+                    self.assertTrue(asked.isdisjoint({f"I was only{dash}", "Let me speak."}), asked)
 
     def test_a_quote_embedded_in_a_narrative_clause_keeps_its_speaker(self):
         page = ("“Will you wait?” She leaned closer to hear what he had said; "

@@ -31,6 +31,7 @@ from itertools import pairwise
 
 from lazy_regex import lazy_compile
 from roxy_quote_vocabulary import _SOURCE_TAG_VERBS
+from silent_word_characters import SILENT_WORD_CHARACTERS, WORD_BOUNDARIES
 
 # Fields of a Step 2 row that describe its speaker, so they are wrong once the speaker changes.
 _SPEAKER_FIELDS = frozenset(("speaker_gender", "speaker_age_group", "speaker_ageless", "attribution_confidence"))
@@ -75,8 +76,11 @@ _OPENS = rf"\s*[{_MARKS}][^\w{_MARKS}]*$"
 # Narration that runs on into the quotation (said Olaf, "b.") and narration that ends before it (He turned. "A.").
 _COMMA_OPENS, _STOP_OPENS = lazy_compile(f",{_OPENS}"), lazy_compile(f"[.!?…]{_OPENS}")
 # A dash at either edge of a quotation can mark an interruption or a handover: "A!" -- Olaf said, "B."
-_DASH = "[-‒–—―]"
-_QUOTE_EDGE_DASH = lazy_compile(rf"[{_MARKS}]\s*{_DASH}|{_DASH}\s*[{_MARKS}]")
+# Some e-books write an invisible word joiner beside every dash.
+_DASH, _GAP = "[-‒–—―]", rf"[\s{''.join(SILENT_WORD_CHARACTERS + WORD_BOUNDARIES)}]*"
+_QUOTE_EDGE_DASH = lazy_compile(rf"[{_MARKS}]{_GAP}{_DASH}|{_DASH}{_GAP}[{_MARKS}]")
+# The mark that opens the paragraph's next quotation, and what can stand between the narration and that quotation.
+_NEXT_OPENS, _OPENING = lazy_compile(rf"[{_MARKS}][^\w{_MARKS}]*$"), f"{_MARKS}-‒–—―,:… \t\r\n"
 # What can name the person that a stretch of narration speaks of first.
 _PERSON = lazy_compile(r"\b(?:(?i:the|his|her|my)\s+[^\W\d_]+|(?:(?:[Mm]rs?|[Mm]s|[Dd]r|[Ss]t)\.\s+|Miss\s+)?"
                        r"[A-Z][\w’'-]*|he|she)(?!\w)")
@@ -126,9 +130,15 @@ def get_paragraph_breaks(source):
 
 
 def get_trailing_tag(text):
-    """The tag after a quotation, if its leading punctuation does not mark a new turn."""
+    """The tag after a quotation, unless a dash before it can hand the turn to the paragraph's next quotation.
+
+    "A!" -- Olaf said, "B." can be Olaf's B. But "said Olaf" never opens a quotation, and "Olaf said." has ended.
+    """
     match = _TAG_AFTER.match(text[:TAG_CHARS])
-    return match if match and not _QUOTE_EDGE_DASH.search(match.group("punctuation")) else None
+    if (match and match.group("s2") and _QUOTE_EDGE_DASH.search(match.group("punctuation"))
+            and _NEXT_OPENS.search(text) and not _SENTENCE_END.match(text, match.end())):
+        return None
+    return match
 
 
 def get_lead_parts(lead):
@@ -137,9 +147,13 @@ def get_lead_parts(lead):
     -> (what follows the tag of the quotation before it in the same sentence, or None without such a tag,
     the new sentences after that).
     """
-    tag = get_trailing_tag(lead)
+    tag = _TAG_AFTER.match(lead[:TAG_CHARS])
     if tag is None:
         return None, lead
+    if get_trailing_tag(lead) is None:
+        # "A!" -- Olaf said, "B." can be Olaf's B. "A--" Olaf began, but Nita cut in, "B." cannot.
+        words = lead[tag.end():].rstrip(_OPENING)
+        return None, lead[tag.end():] if _NEW_CLAUSE.search(words) or _PERSON.search(words) else lead
     end = _SENTENCE_END.search(lead, tag.end())
     cut = end.end() if end else len(lead)
     rest = lead[tag.end():cut]

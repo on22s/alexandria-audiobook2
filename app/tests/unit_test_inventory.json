@@ -15530,6 +15530,8 @@
     , "tests.test_lilia_turn_slip.SpanTests.test_the_search_limit_is_counted_in_letters"
     , "tests.test_lilia_turn_slip.SplitRepairTests.test_a_dash_after_a_silent_reply_still_marks_the_next_turn"
     , "tests.test_lilia_turn_slip.SplitRepairTests.test_a_dash_at_the_edge_of_a_quotation_can_mark_a_reply"
+    , "tests.test_lilia_turn_slip.SplitRepairTests.test_a_dash_hides_no_tag_that_cannot_open_the_next_quotation"
+    , "tests.test_lilia_turn_slip.SplitRepairTests.test_a_dash_hides_no_tag_where_no_quotation_follows"
     , "tests.test_lilia_turn_slip.SplitRepairTests.test_a_dash_hides_only_the_tag_right_beside_it"
     , "tests.test_lilia_turn_slip.SplitRepairTests.test_a_line_that_the_narration_can_give_to_somebody_else_is_not_repaired"
     , "tests.test_lilia_turn_slip.SplitRepairTests.test_a_line_whose_speaker_the_source_states_is_never_repaired"
@@ -15549,6 +15551,7 @@
     , "tests.test_lilia_turn_slip.SplitRepairTests.test_a_tag_that_names_neither_speaker_repairs_nothing"
     , "tests.test_lilia_turn_slip.SplitRepairTests.test_a_tag_that_opens_the_next_quotation_does_not_hold_the_paragraph_together"
     , "tests.test_lilia_turn_slip.SplitRepairTests.test_a_tag_that_rules_one_person_out_does_not_prove_the_other"
+    , "tests.test_lilia_turn_slip.SplitRepairTests.test_an_interrupted_speakers_tag_is_not_the_next_speakers"
     , "tests.test_lilia_turn_slip.SplitRepairTests.test_he_said_can_be_either_of_two_men"
     , "tests.test_lilia_turn_slip.SplitRepairTests.test_one_plain_tag_covers_both_sides"
     , "tests.test_lilia_turn_slip.SplitRepairTests.test_one_quotation_that_step_1_cut_in_two_is_one_speaker"
@@ -30252,6 +30255,7 @@
     , "tests.test_three_pass_resume_properties.TurnSlipBoundaryProperties.test_a_repair_only_spreads_a_speaker_of_the_paragraph"
     , "tests.test_three_pass_resume_properties.TurnSlipBoundaryProperties.test_a_right_paragraph_is_never_changed"
     , "tests.test_three_pass_resume_properties.TurnSlipBoundaryProperties.test_a_tag_that_ends_before_a_reply_cannot_reassign_the_reply"
+    , "tests.test_three_pass_resume_properties.TurnSlipBoundaryProperties.test_no_tag_speaks_against_a_right_speaker"
   ]
   , "test_three_pass_shared_preprocessing": [
     "tests.test_three_pass_shared_preprocessing.SharedPreprocessingCliTests.test_apostrophe_repair_and_non_latin_text_keep_existing_policy"
@@ -31196,6 +31200,7 @@
     , "tests.test_turn_slip_recheck.WholeRunTests.test_a_named_teller_reaches_the_question"
     , "tests.test_turn_slip_recheck.WholeRunTests.test_a_question_goes_out_as_one_normal_step_2_call"
     , "tests.test_turn_slip_recheck.WholeRunTests.test_a_speaker_that_the_source_states_is_not_asked_about"
+    , "tests.test_turn_slip_recheck.WholeRunTests.test_a_tag_after_an_interrupted_line_keeps_it_out_of_a_nearby_recheck"
     , "tests.test_turn_slip_recheck.WholeRunTests.test_an_alias_answer_becomes_the_name_on_the_cast_list"
     , "tests.test_turn_slip_recheck.WholeRunTests.test_an_answer_that_fits_no_better_is_not_used"
     , "tests.test_turn_slip_recheck.WholeRunTests.test_off_it_asks_nothing_but_still_repairs_split_paragraphs"

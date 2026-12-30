@@ -140,6 +140,26 @@ class WholeRunTests(RecheckCase):
         self.assertIn("Step 2 (speakers): second look 3 of 3 - asking the model", printed)
         self.assertIn("4 lines have a new speaker; 3 of 3 answers fit the page better and were used", printed)
 
+    def test_a_tag_after_an_interrupted_line_keeps_it_out_of_a_nearby_recheck(self):
+        for dash in ("-", "--", "‒", "–", "—", "―"):
+            for tag in ("began Nita", "Nita began"):
+                with self.subTest(dash=dash, tag=tag):
+                    interrupted = f"I was only{dash}"
+                    book = (
+                        "They had walked all day, and they were tired and cold.\n\n"
+                        "“We can begin,” said Olaf.\n\n"
+                        f"“{interrupted}” {tag}.\n\n"
+                        "“Then go,” said Olaf.\n\n"
+                        "“Wait for me,” said Peter.\n\n"
+                    ) + REST
+                    step_2 = {"We can begin,": "OLAF", interrupted: "NITA", "Then go,": "PETER",
+                              "Wait for me,": "PETER"}
+                    model = StubModel({**step_2, interrupted: "PETER", "Then go,": "OLAF"})
+                    rows, _ = self.run_book(model, book=book, step_2=step_2, saved=False)
+                    self.assert_speakers({**step_2, "Then go,": "OLAF"}, rows)
+                    self.assertEqual(1, len(model.requests))
+                    self.assertIn(f"{{NITA}} “{interrupted}” {tag}.", model.requests[0][1])
+
     def test_the_question_is_the_measured_one_and_does_not_show_the_present_speakers(self):
         model = StubModel()
         self.run_book(model)

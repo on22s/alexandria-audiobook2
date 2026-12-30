@@ -280,7 +280,8 @@ _BETWEEN_QUOTES = {
     ",” said {a}, “": True, ",” {he} said, “": True, "?” {a} asked, “": True, ",” said {a} quietly, “": True,
     "?” asked {a}. “": False, ",” said {a}. The door shut. “": False, ",” said {a}.-- “": False, ",” said {a}; “": False,
     ",” said {a}—“": False, ".” “": False, ",” and {b} said, “": False, ",” then {b} said, “": False,
-    ",” said {a}, upon {b} saying “": False, ",” said {a}, and the other, “": False}
+    ",” said {a}, upon {b} saying “": False, ",” said {a}, and the other, “": False,
+    "—” {a} began, but {b} cut in, “": False, "—” {he} began; and then {b}, who had heard it all, replied: “": False}
 
 
 @st.composite
@@ -326,6 +327,14 @@ class TurnSlipBoundaryProperties(unittest.TestCase):
     @example(paragraph=("“Come,” said Olaf, “it is late,” and Nita said, “No.”\n", ["OLAF", "OLAF", "NITA"]))
     def test_a_right_paragraph_is_never_changed(self, paragraph):
         self.assertEqual({}, self.get_repairs(*paragraph)[2])
+
+    @given(paragraph=_draw_paragraph())
+    @example(paragraph=("“But I—” Olaf began, but Nita cut in, “No!”\n", ["OLAF", "NITA"]))
+    def test_no_tag_speaks_against_a_right_speaker(self, paragraph):
+        page, spoken = pages.SplitRepairTests.GENDERS + paragraph[0], pages.SplitRepairTests.KNOWN + paragraph[1]
+        entries = pages.get_page_entries(page)
+        found = build_recheck_plan(entries, pages.get_speakers(entries, spoken), page, asks=False)["found"]
+        self.assertEqual([], [index for index, cues in found["cues"].items() if "tag" in cues])
 
     @given(paragraph=_draw_paragraph(), names=st.lists(st.sampled_from(("OLAF", "NITA", "PETER", "UNKNOWN")), min_size=5,
                                                        max_size=5), settled=st.sets(st.integers(12, 24), max_size=3))
