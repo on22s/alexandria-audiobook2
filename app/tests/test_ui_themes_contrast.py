@@ -992,14 +992,21 @@ def _load_rendered_fixture():
             <button type="button" class="btn btn-sm btn-outline-secondary">x</button><button type="button" class="btn-close"></button>`;
         document.querySelector('#audio-tab .card-body').appendChild(alert);
         const fill = effectiveBg(alert);
-        const close = getComputedStyle(alert.querySelector('.btn-close'));
-        const mark = close.filter.startsWith('invert(1)') ? 255 : 0;
+        const closeButton = alert.querySelector('.btn-close');
+        const close = getComputedStyle(closeButton);
+        const whiteIcon = /fill=['"]%23(?:fff|ffffff)['"]/i.test(close.backgroundImage);
+        const mark = whiteIcon || close.filter.startsWith('invert(1)') ? 255 : 0;
+        const closeRatio = contrast(composite([mark, mark, mark, Number(close.opacity)], fill), fill);
+        closeButton.focus();
+        const closeFilter = close.filter;
+        closeButton.blur();
         out.cyberAlerts[kind] = {
             fill: fill.map(Math.round).join(','),
             fillOnCard: contrast(fill, effectiveBg(alert.parentElement)),
             border: fadedRatio(getComputedStyle(alert).borderTopColor, fill),
             text: Math.min(...[alert, ...alert.querySelectorAll('span, a, .btn')].map(textRatio)),
-            close: contrast(composite([mark, mark, mark, Number(close.opacity)], fill), fill),
+            close: closeRatio,
+            closeFilter,
             ring: Math.min(...Array.from(alert.querySelectorAll('a, button'), ringRatio)),
         };
         alert.remove();
@@ -1330,6 +1337,14 @@ class UiThemesContrastTests(unittest.TestCase):
                 self.assertGreaterEqual(ring["collarBeyond"], 2)
                 self.assertGreaterEqual(ring["onNavbar"], 3.0)
 
+    def test_cyberpunk_alert_close_mark_is_the_bootstrap_mark_in_white(self):
+        """A broken icon address would draw no mark at all, and its color would still look right (#4592)."""
+        icon = re.compile(r"--bs-btn-close-bg:\s*(url\([^)]*\))")
+        black, = icon.findall((STATIC / "vendor/bootstrap-5.3.0/bootstrap.min.css").read_text(encoding="utf-8"))
+        white, = icon.findall((STATIC / "index.html").read_text(encoding="utf-8"))
+        self.assertEqual(black.replace("fill='%23000'", "fill='%23fff'"), white)
+        self.assertNotEqual(black, white)
+
     def test_cyberpunk_alerts_are_dark_and_readable(self):
         """#4592: seven of the eight kinds kept Bootstrap's pale fill, where muted text was about 2:1."""
         alerts = self.data["cyberAlerts"]
@@ -1340,6 +1355,8 @@ class UiThemesContrastTests(unittest.TestCase):
                 self.assertLess(row["border"], 3.0, "a pale border around a dark alert")
                 self.assertGreaterEqual(row["text"], 4.5)
                 self.assertGreaterEqual(row["close"], 3.0)
+                # Computed outline colors do not include the filter applied when painting.
+                self.assertEqual(row["closeFilter"], "none")
                 self.assertGreaterEqual(row["ring"], 4.5)
         # The status kinds keep a tint of their own. The others share the neutral one.
         self.assertEqual(5, len({row["fill"] for row in alerts.values()}))

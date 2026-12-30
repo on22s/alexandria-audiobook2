@@ -25446,6 +25446,8 @@
     , "tests.test_runtime_regressions.RuntimeTests.test_app_import_does_not_run_stuck_chunk_recovery"
     , "tests.test_runtime_regressions.RuntimeTests.test_app_lifespan_prunes_abandoned_review_sessions"
     , "tests.test_runtime_regressions.RuntimeTests.test_app_lifespan_runs_stuck_chunk_recovery_once"
+    , "tests.test_runtime_regressions.RuntimeTests.test_asset_hash_sees_a_swapped_file_with_the_same_size_and_time"
+    , "tests.test_runtime_regressions.RuntimeTests.test_asset_hash_sees_the_same_file_number_on_another_disk"
     , "tests.test_runtime_regressions.RuntimeTests.test_batch_estimate_uses_configured_max_new_tokens"
     , "tests.test_runtime_regressions.RuntimeTests.test_builtin_manifest_normalization_skips_bad_entries"
     , "tests.test_runtime_regressions.RuntimeTests.test_cancel_escalates_process_group_after_grace_period"
@@ -31774,6 +31776,7 @@
   , "test_ui_themes_contrast": [
     "tests.test_ui_themes_contrast.UiThemesContrastTests.test_batch_review_totals_box_meets_aa_in_every_theme"
     , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_casting_tag_remove_buttons_meet_aa_in_every_theme"
+    , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_cyberpunk_alert_close_mark_is_the_bootstrap_mark_in_white"
     , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_cyberpunk_alerts_are_dark_and_readable"
     , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_cyberpunk_bread_and_leek_draw_a_visible_focus_ring_on_every_kind_of_control"
     , "tests.test_ui_themes_contrast.UiThemesContrastTests.test_cyberpunk_bread_and_leek_rings_show_inside_every_kind_of_alert"
