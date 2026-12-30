@@ -337,6 +337,21 @@ class TwoOfAFamilyTests(unittest.TestCase):
         cast, _, _, _ = build_parts([[(crowd, [man])], [(man, [])]], self.TEXT)
         self.assertIn({man, crowd}, get_groups(cast))
 
+    def test_a_held_alias_does_not_bring_her_back_to_his_row(self):
+        woman, text = "A WOMAN IN THE CROWD", self.TEXT + write_text("a woman in the crowd")
+        for windows in ([[("TOBY HART", ["MR. HART", "MISS HART"])], [("MISS HART", [woman])]],
+                        [[("MR. HART", ["MISS HART"])], [("THE LANDLADY", [woman, "MISS HART"])]]):
+            with self.subTest(windows=windows):
+                groups = get_groups(build_parts(windows, text)[0])
+                self.assertFalse(any({woman, "MISS HART"} & group and {"TOBY HART", "MR. HART"} & group for group in groups), groups)
+
+    def test_the_check_after_held_aliases_uses_the_replies_and_reports_each_name(self):
+        crowd, reason = "A MAN IN THE CROWD", paul_cast_identity._FAMILY_TITLES_REASON
+        self.check([[(crowd, ["MISS HART", "TOBY HART"])], [("TOBY HART", ["MR. HART"])]], {"TOBY HART", "MR. HART", crowd}, {"MISS HART"})
+        cast, dropped, _, _ = build_parts([[(crowd, ["MISS HART", "MR. HART"]), (crowd, [CLARA])]], self.TEXT)
+        self.assertEqual({frozenset({label}) for label in (crowd, "MISS HART", "MR. HART", CLARA)}, get_groups(cast))
+        self.assertLessEqual({("MISS HART", crowd, reason), ("MR. HART", crowd, reason), (CLARA, crowd, paul_cast_names._SEPARATE_SPEAKER_REASON)}, {*dropped})
+
     def test_a_compound_surname_keeps_opposite_titles_apart(self):
         for his, hers in itertools.combinations(("SMITH-JONES", "SMITH JONES", "SMITHJONES"), 2):
             man, woman = f"MR. TOBY {his}", f"MISS CLARA {hers}"

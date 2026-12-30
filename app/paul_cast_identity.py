@@ -383,7 +383,9 @@ def _get_finished_cast(cast, dropped, replies, rows, text, answers=(), *, isolat
     # If such a label led a row of a reply, it gets its row back. The merge gave THE CROWD to the man with THECROWD.
     leads = {get_speaker_identity_key(row["name"]): row["name"] for reply in replies for row in reply}
     alone = [leads[key] for alias, _ in refused if (key := get_speaker_identity_key(alias)) in leads]
-    dropped = [*dropped, *lost, *((name, name, _HELD_NAME_REASON) for name in sorted(alone))]
+    cast, others = _get_rows_without_two_of_a_family(cast, replies, text)      # So MISS HART has a row for her held aliases.
+    alone += [label for label, _, _ in others]
+    dropped = [*dropped, *lost, *others, *((name, name, _HELD_NAME_REASON) for name in sorted(alone))]
     cast, dropped = _get_cast_with_waiting_names(cast, dropped)
     cast, dropped = get_cast_with_held_aliases(cast, dropped, replies, text, answers)
     # Recovering held aliases can put two relatives back in one row.
