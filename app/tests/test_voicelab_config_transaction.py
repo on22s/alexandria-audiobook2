@@ -1,6 +1,7 @@
 """Concurrent Voice Lab settings requests must retain both sets of edits."""
 from tests.test_support import assert_file_lock_released
 from contextlib import contextmanager
+import errno
 import json
 from pathlib import Path
 import tempfile
@@ -12,6 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from hypothesis import example, given, strategies as st
 import core
+from file_access import FileRefusal
 from json_depth import CONFIG_MAX_JSON_DEPTH
 from routers import voicelab
 from tests import hypothesis_profile  # noqa: F401
@@ -63,6 +65,108 @@ class VoicelabConfigTransactionTests(unittest.TestCase):
             response = client.post('/api/voicelab/config', json={'zips_dir': 'new datasets'})
             self.assertEqual(200, response.status_code, response.text)
             self.assertEqual(['old books'], json.loads(path.read_bytes())['epub_dirs'])
+
+    def test_half_a_character_in_saved_paths_does_not_close_the_page(self):
+        """JSON can hold a lone surrogate, but the answer to the page cannot (#4527)."""
+        good = {'rocm_python': 'saved python', 'profiler_model': 'saved model',
+                'epub_dirs': ['saved books'], 'zips_dir': 'saved datasets'}
+        with self.config_client() as (path, client):
+            for key, broken in (('rocm_python', 'python\ud800'), ('profiler_model', '\udfffmodel'),
+                                ('epub_dirs', ['good books', 'books\udce9']), ('zips_dir', 'data\ud83d sets')):
+                with self.subTest(key=key):
+                    original = json.dumps({**good, key: broken, 'extra': 'also \ud800'}).encode('ascii')
+                    path.write_bytes(original)
+                    with self.assertLogs(core.logger, 'WARNING') as logs:
+                        response = client.get('/api/voicelab/config')
+                    self.assertEqual(200, response.status_code, response.text)
+                    self.assertEqual({**good, key: core.VOICELAB_DEFAULTS[key]}, response.json()['config'])
+                    self.assertTrue(any(key in line and path.name in line for line in logs.output), logs.output)
+                    self.assert_save_refused(path, client, original)
+
+    def test_a_whole_character_above_the_first_plane_is_kept(self):
+        with self.config_client() as (path, client):
+            path.write_bytes(json.dumps({'zips_dir': 'data \U0001f600', 'epub_dirs': ['本']}).encode('ascii'))
+            with self.assertNoLogs(core.logger, 'WARNING'):
+                config = client.get('/api/voicelab/config').json()['config']
+            self.assertEqual(('data \U0001f600', ['本']), (config['zips_dir'], config['epub_dirs']))
+
+    def test_a_request_with_half_a_character_is_refused_and_nothing_is_written(self):
+        """Linux takes a path with \\udce9 in it, so the save itself could store what the page cannot show again."""
+        with self.config_client() as (path, client):
+            for key, value in (('zips_dir', 'data\ud800'), ('zips_dir', 'caf\udce9'), ('rocm_python', 'python\udce9'),
+                               ('profiler_model', '\udce9model'), ('epub_dirs', ['good books', 'books\udce9'])):
+                with self.subTest(key=key, value=ascii(value)):
+                    response = client.post('/api/voicelab/config', content=json.dumps({key: value}).encode('ascii'),
+                                           headers={'content-type': 'application/json'})
+                    self.assertEqual((400, {'detail': f'{key} must not contain half of a character (a lone surrogate).'}),
+                                     (response.status_code, response.json()))
+                    self.assertFalse(path.exists())
+                    assert_file_lock_released(str(path))
+
+    def test_a_setting_of_the_wrong_type_is_named_and_never_replaced(self):
+        """A save writes every setting, so it must not put a default over a value the user can still correct (#4527)."""
+        cases = (({'epub_dirs': 'old books'}, 'epub_dirs'), ({'epub_dirs': ['old books', 7]}, 'epub_dirs'),
+                 ({'epub_dirs': {}}, 'epub_dirs'), ({'zips_dir': ['old datasets']}, 'zips_dir'),
+                 ({'zips_dir': 0}, 'zips_dir'), ({'zips_dir': False}, 'zips_dir'),
+                 ({'profiler_model': {'path': 'old model'}}, 'profiler_model'), ({'rocm_python': 3}, 'rocm_python'),
+                 ({'zips_dir': 7, 'rocm_python': []}, 'rocm_python, zips_dir'))
+        with self.config_client() as (path, client):
+            for wrong, settings in cases:
+                saved = {'zips_dir': 'old datasets', 'epub_dirs': ['old books'], **wrong}
+                original = json.dumps(saved).encode()
+                for request in ({'profiler_model': ''}, {'zips_dir': 'new datasets', 'epub_dirs': ['new books']}):
+                    with self.subTest(wrong=wrong, request=request):
+                        path.write_bytes(original)
+                        response = client.post('/api/voicelab/config', json=request)
+                        self.assertEqual(409, response.status_code, response.text)
+                        self.assertEqual({
+                            'detail': f'The settings file {path.name} has a value for {settings} that cannot be used, '
+                                      'so nothing was saved. Correct or remove that value in the file, then save again.',
+                            'message_key': 'error.settings.unusable_value',
+                            'message_values': {'name': path.name, 'settings': settings},
+                        }, response.json())
+                        self.assertEqual(original, path.read_bytes())
+                        assert_file_lock_released(str(path))
+                # The page still opens: the wrong value shows its default, the others stay.
+                read = core._load_voicelab_config()
+                for key, default in core.VOICELAB_DEFAULTS.items():
+                    self.assertEqual(default if key in settings else saved.get(key, default), read[key], (wrong, key))
+
+    def test_an_empty_setting_holds_nothing_and_a_save_keeps_the_others(self):
+        with self.config_client() as (path, client):
+            path.write_text(json.dumps({key: None for key in core.VOICELAB_DEFAULTS} | {'epub_dirs': ['old books']}))
+            with self.assertNoLogs(core.logger, 'WARNING'):
+                response = client.post('/api/voicelab/config', json={'zips_dir': 'new datasets'})
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual({**core.VOICELAB_DEFAULTS, 'epub_dirs': ['old books'], 'zips_dir': 'new datasets'},
+                             json.loads(path.read_text()))
+
+    def test_a_file_the_system_refuses_is_named_with_the_reason_and_not_called_damaged(self):
+        with self.config_client() as (path, client):
+            original = b'{"epub_dirs":["old books"]}'
+            path.write_bytes(original)
+            for refusal in (FileRefusal('The file is open.', 'error.file.in_use', {'name': path.name}),
+                            FileRefusal('The path is too long.', 'error.file.path_too_long', {'length': 300, 'limit': 259})):
+                error = PermissionError(errno.EACCES, 'Access is denied', str(path))
+                with self.subTest(key=refusal.key), patch('core.open', side_effect=error), \
+                     patch.object(core, 'get_file_refusal', return_value=refusal) as get_refusal, \
+                     self.assertNoLogs(core.logger, 'WARNING'):
+                    response = client.post('/api/voicelab/config', json={'zips_dir': 'new datasets'})
+                self.assertEqual(409, response.status_code, response.text)
+                self.assertEqual({'detail': refusal.message, 'message_key': refusal.key,
+                                  'message_values': refusal.values}, response.json())
+                get_refusal.assert_called_once_with(error, str(path))
+                self.assertEqual(original, path.read_bytes())
+                assert_file_lock_released(str(path))
+
+    def test_a_path_that_is_too_long_is_reported_by_the_real_file_check(self):
+        with self.config_client() as (path, client):
+            error = OSError(errno.ENAMETOOLONG, 'File name too long', str(path))
+            with patch('core.open', side_effect=error):
+                body = client.post('/api/voicelab/config', json={'zips_dir': 'new datasets'}).json()
+                self.assertEqual(core.VOICELAB_DEFAULTS, core._load_voicelab_config())
+            self.assertIn(body['message_key'], ('error.file.path_too_long', 'error.file.path_too_long_unnamed'))
+            self.assertFalse(path.exists())
 
     def test_missing_file_creates_config_with_defaults_and_requested_edits(self):
         with self.config_client() as (path, client):

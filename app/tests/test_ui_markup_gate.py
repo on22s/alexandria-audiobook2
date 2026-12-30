@@ -145,6 +145,10 @@ KEEP_ENGLISH = frozenset({
     # button: styling, not copy.
     'ms-2 small text-danger', 'ms-2 small d-inline-flex flex-wrap align-items-center gap-2',
     'btn btn-outline-danger btn-sm ms-2',
+    # #3777 Bootstrap class lists of the old-voice note and its buttons, and its console.warn diagnostic;
+    # the visible text is keyed.
+    'alert alert-info py-2 px-3 small mb-2', 'btn btn-sm btn-outline-primary me-2 mb-1',
+    'Could not check for the voices of old names:',
     # #2042 textured progress bars: the component's CSS class set and the
     # element ids its renderer looks up are wiring, never display copy.
     'tp tp-dither tp-sm tp-indeterminate', 'tp-indeterminate',

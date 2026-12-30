@@ -38,6 +38,7 @@ from core import (
     _init_batch_state,
     _init_task_log,
     _load_manifest,
+    _get_unusable_voicelab_keys,
     _load_voicelab_config,
     _pause_task,
     _revalidate_voicelab_paths,
@@ -841,6 +842,9 @@ async def voicelab_save_config(request: VoiceLabConfig):
             cfg = _load_voicelab_config(for_update=True)
             updates = {k: (v.strip() if isinstance(v, str) else v)
                        for k, v in request.model_dump(exclude_none=True).items()}
+            for key in _get_unusable_voicelab_keys(updates):
+                raise HTTPException(status_code=400, detail=f"{key} must not contain half of a character "
+                                                            "(a lone surrogate).")
 
             if updates.get("rocm_python"):
                 path = updates["rocm_python"]
