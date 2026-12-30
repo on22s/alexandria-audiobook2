@@ -11,8 +11,19 @@ changed, that run resumes with the option off, unless you changed something else
 about it. This covers the Script tab, batches, and the command line.
 
 If you save this option for the first time while a batch is starting, the batch stops
-and keeps the saved progress of its books. Start the batch again to use the saved
-option. A batch can also stop a book because its saved checkpoint does not match the
+and keeps the saved progress of its books. Before you start the batch again, set the
+option to match the setting the book started with: off if it started off, on if it
+started on. The book then resumes. With the other setting, the batch starts the book
+over and replaces its saved progress. If you had never saved the option, a book that
+started before the default changed started with it off, unless you turned it on for
+that run. A later book started with it on, unless you turned it off for that run.
+
+The batch also stops and keeps the saved progress if you save another setting that
+its books use, such as the model or the temperature, while it is starting. To resume
+the books, restore the settings they started with before you start the batch again.
+A new model or temperature can start a book over.
+
+A batch can also stop a book because its saved checkpoint does not match the
 current settings. To resume that book, put back the setting that you changed. To start
 the book over, turn this option off.
 
