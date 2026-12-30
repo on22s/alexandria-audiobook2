@@ -15,7 +15,8 @@ from functools import cache
 from completed_review_receipt import get_review_sidecar_identity
 from generate_script import LLMGenParams, call_llm_for_object
 from lora_evidence import get_tts_model_settings
-from voice_config_store import _MAX_VOICE_CONFIG_DEPTH, is_voice_config_depth_exceeded
+from voice_config_store import (_MAX_VOICE_CONFIG_DEPTH, VoiceConfigTooLargeError, get_voice_config_write_options,
+                                is_voice_config_depth_exceeded)
 from json_metadata import safe_load_json
 from utils import file_lock, atomic_json_write
 from speaker_identity import (
@@ -35,9 +36,9 @@ from cliff_review_source_order import _loads_bounded_json
 from cliff_review_checkpoint import SPEAKER_DEDUPE_SYSTEM_PROMPT
 
 
-def _get_standalone_sidecar_bytes(data):
+def _get_standalone_sidecar_bytes(data, *, encoder=None):
     """Match atomic_json_write's native text newlines for newly written companions."""
-    text = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
+    text = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False, cls=encoder)
     return text.replace('\n', os.linesep).encode('utf-8')
 
 
@@ -427,9 +428,31 @@ def _is_voice_usable(card, config, busy_folders=None):
         return False
 
 
-def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=(),
-                           original_speakers=None, is_usable=None, reviewed_entries=()):
-    """Return (remapped_config, moved) without touching `cfg`.
+def _remapped_voice_config(cfg, mapping, *, keep_sources=(), **options):
+    """Return (remapped_config, moved) without touching `cfg`. `_get_voice_remap_plan` has the rules and the options.
+
+    A join can take the voice of another speaker, who borrows from the joined card or joins another name (#4647).
+    The card that this speaker needs then stays, one card at a time, as long as no other line loses its voice for it."""
+    kept = set(keep_sources or ())
+    result, moved, silent, needed = _get_voice_remap_plan(cfg, mapping, keep_sources=kept, **options)
+    while needed:
+        for name in needed:
+            plan = _get_voice_remap_plan(cfg, mapping, keep_sources={*kept, name}, **options)
+            if plan[2] < silent:
+                break
+        else:
+            break
+        kept.add(name)
+        result, moved, silent, needed = plan
+    return result, moved
+
+
+def _get_voice_remap_plan(cfg, mapping, *, keep_sources=(), remaining_speakers=(),
+                          original_speakers=None, is_usable=None, reviewed_entries=()):
+    """Return (remapped_config, moved, silent, needed).
+
+    `silent` has each speaker and voice change without a voice, where the speaker or a name joined into them had one.
+    `needed` has the joined names whose cards may give one of these lines its voice, if they stay.
 
     Joining Al into Alice keeps Alice's saved spelling, if she has one. Who speaks with it:
     1. the joined card that Alice was linked to;
@@ -445,6 +468,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
     `reviewed_entries` locates the lines that still use a partly working voice after the join.
     `is_usable` tells about a card what the cards cannot tell: whether the files and the TTS mode allow it.
     A recording that might resolve later can fill an empty slot if no usable voice can be confirmed.
+    `keep_sources` names joined speakers whose card stays in the file.
     A cycle in `mapping` fails loud. Rule 17: the caller owns `cfg`, and the result shares nothing with it.
     """
     from delivery_clips import get_spoken_version_id, is_delivery_version_id
@@ -1460,6 +1484,33 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
                    and ((owner in remaining or owner in sources) if remaining_speakers else owner not in moves)
                    for owner in get_reachable(borrowers.get(key, ()), borrowers))
 
+    def get_silent_lines(voices):
+        """-> `silent` and `needed`, see above."""
+        def get_way(cards, speaker, line):
+            return iter_dispatch_voice_names(cards, get_stored_key(speaker, cards), line)
+
+        donors = {speaker: {speaker, *(name for name, root in script_joins.items() if root == speaker)}
+                  for speaker in remaining_speakers}
+        starts = set()
+        try:
+            voices, changes = get_scheduled(voices), get_voice_change_lines(scheduled)
+            silent = {(speaker, line) for speaker in donors for line in changes
+                      if not is_line_usable(voices, speaker, line)
+                      and any(is_line_usable(scheduled, name, line) for name in donors[speaker])}
+            if silent and reviewed_entries:
+                spoken = get_spoken_changes()
+                silent = {(speaker, line) for speaker, line in silent if line in spoken.get(speaker, ())}
+            for speaker, line in silent:
+                own = cfg.get(get_stored_key(speaker, scheduled))
+                # A chosen voice that was broken before the join stays for repair, whatever happens to the other cards.
+                if (not isinstance(own, dict) or _is_voice_missing(own, is_usable)
+                        or get_way(voices, speaker, line) != get_way(scheduled, speaker, line)):
+                    starts.update(donors[speaker])
+        except (AttributeError, TypeError, ValueError):  # Generation reports a damaged voice change.
+            return set(), []
+        reached = get_reachable(starts, cfg_edges)
+        return silent, [name for name in script_joins if name in reached and name not in protected]
+
     affected = get_reachable(set(joined) | set(joined.values()), borrowers) & cfg.keys()
     unified_people = set()
     while True:
@@ -1555,7 +1606,7 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
     if not moved and result != cfg:
         moved = 1  # A spelling now needs its own card, even if no source moved.
     try:
-        return copy.deepcopy(result), moved
+        return copy.deepcopy(result), moved, *get_silent_lines(result)
     except RecursionError as error:
         raise ValueError("Voice configuration nesting exceeds maximum supported depth") from error
 
@@ -1610,11 +1661,20 @@ def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, st
                                                  remaining_speakers=remaining_speakers,
                                                  original_speakers=original_speakers, is_usable=is_usable,
                                                  reviewed_entries=reviewed_entries)
+            options = {}
+            if moved:
+                try:
+                    options = get_voice_config_write_options(cfg, voice_config_path)
+                except VoiceConfigTooLargeError as error:
+                    if strict:
+                        raise
+                    print(f"  Warning: failed to write {get_safe_file_name(voice_config_path)}: {error}")
+                    moved = 0
             staged = cfg if moved else None
-            staged_payload = _get_standalone_sidecar_bytes(cfg) if moved else None
+            staged_payload = _get_standalone_sidecar_bytes(cfg, **options) if moved else None
             if moved and not stage_only:
                 try:
-                    atomic_json_write(cfg, voice_config_path, allow_nonatomic_fallback=False)
+                    atomic_json_write(cfg, voice_config_path, allow_nonatomic_fallback=False, **options)
                 except OSError as e:
                     if e.errno == errno.EXDEV:
                         # The strict writer refused a cross-device publish. Stop

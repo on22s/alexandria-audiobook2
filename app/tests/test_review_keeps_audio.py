@@ -1532,6 +1532,34 @@ class FollowedChangeTests(unittest.TestCase):
             with self.subTest(matched=matched, count=count):
                 self.assertEqual(expected, publication_chunks._get_new_places(count, matched, end))
 
+    def test_a_repeated_line_matches_only_between_the_same_two_lines(self):
+        for case, old, new, matched, expected in (
+                ("a line before it is gone", "ABxC", "AxC", {0: 0, 3: 2}, {2: 1}),
+                ("a line before it is new", "AxC", "ANxC", {0: 0, 2: 3}, {1: 2}),
+                ("at both ends", "xAx", "NxANx", {1: 2}, {0: 1, 2: 4}),
+                ("twice before", "AxBxC", "AxC", {0: 0, 4: 2}, {}),
+                ("twice after", "AxC", "AxNxC", {0: 0, 2: 4}, {}),
+                ("another text", "AxC", "AyC", {0: 0, 2: 2}, {}),
+                ("the lines around it changed places", "AxC", "CxA", {0: 2, 2: 0}, {}),
+                ("no line", "", "", {}, {})):
+            with self.subTest(case=case):
+                saved = dict(matched)
+                self.assertEqual({**matched, **expected}, publication_chunks._get_local_matches(matched, [*old], [*new]))
+                self.assertEqual(saved, matched)
+
+    @example("ABxC", 1, "")
+    @given(st.text("ABCxy", max_size=9), st.integers(0, 8), st.text("xyN", max_size=2))
+    def test_a_line_that_stays_is_never_matched_with_another_one(self, old, cut, added):
+        """Rule (#4647): one edit replaces one line. Each line outside the edit is matched with itself or not at all."""
+        cut = min(cut, len(old))
+        new = old[:cut] + added + old[cut + 1:]
+        places = {index: index if index < cut else index + len(added) - 1 for index in range(len(old)) if index != cut}
+        matched = {index: new.index(key) for index, key in enumerate(old) if old.count(key) == new.count(key) == 1}
+        found = publication_chunks._get_local_matches(matched, [*old], [*new])
+        self.assertLessEqual(matched.items(), found.items())
+        self.assertEqual({}, {index: place for index, place in found.items()
+                              if index in places and place != places[index] and index not in matched})
+
     def test_only_a_change_that_would_move_is_written_again(self):
         saved, lost = {"from_index": 0, "from_uid": "a", "version_id": "x"}, {"from_index": 0, "from_uid": "b", "version_id": "y"}
         kept, there = {**saved, "from_index": 2}, {"from_index": 3, "from_uid": "n3", "version_id": "y"}

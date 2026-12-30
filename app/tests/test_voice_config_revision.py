@@ -7,9 +7,13 @@ from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from hypothesis import example, given, strategies as st
 from routers import voices
+from tests import hypothesis_profile  # noqa: F401 - activates deterministic CI profile
 from tests.refactor_patch_helpers import patch_family
 from tests.voice_route_family import VOICE_ROUTE_MODULES
+from utils import atomic_json_write
+import voice_config_store as store
 from voice_config_store import get_voice_config_revision
 from book_state_transaction import ensure_book_state, apply_book_state_locked, apply_book_input_selection
 
@@ -184,6 +188,99 @@ class VoiceConfigRevisionTests(unittest.TestCase):
         for _ in range(20):
             moderate = [{'n': moderate}]
         ensure_voice_config_storable({'ALICE': {'versions': {'v1': moderate}, 'seed': 0}})
+
+    def test_a_save_that_adds_only_indents_leaves_a_voice_file_that_the_app_can_read(self):
+        """#4663: the file has 0.8 MiB of deep lists. Their indents alone take 70 MiB, and the app reads 64 MiB."""
+        notes = [0] * 420_000
+        for _ in range(85):
+            notes = [notes]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'voice_config.json')
+            path.write_text(json.dumps({'ALICE': {'notes': notes}}, separators=(',', ':')))
+            store.apply_voice_config_update(str(path), lambda cards: {**cards, 'Bob': {'voice': 'Serena'}})
+            self.assertLessEqual(path.stat().st_size, 16 * 1024**2)
+            saved = store.read_voice_config(path)
+        self.assertEqual(({'voice': 'Serena'}, notes), (saved['Bob'], saved['ALICE']['notes']))
+
+    def test_a_voice_file_near_the_limit_of_a_review_is_saved(self):
+        """#4647: a review and a new script read 16 MiB, so a voice file of 15 MiB must still be saved."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'voice_config.json')
+            for notes, is_saved in (('n' * 15 * 1024**2, True), ('n' * 16 * 1024**2, False)):
+                path.write_text('{}')
+                with self.subTest(size=len(notes)):
+                    if is_saved:
+                        store.apply_voice_config_update(str(path), lambda _, notes=notes: {'ALICE': {'notes': notes}})
+                        self.assertEqual({'ALICE': {'notes': notes}}, store.read_voice_config(path))
+                    else:
+                        with self.assertRaises(store.VoiceConfigTooLargeError):
+                            store.apply_voice_config_update(str(path), lambda _, notes=notes: {'ALICE': {'notes': notes}})
+                        self.assertEqual('{}', path.read_text())
+
+    @example({'ALICE': [[[[[[1, 2]]]]]], 'Zo\u00eb': '\u304a\u306f\n'}, 60, 0)
+    @example({'ALICE': [1]}, 13, 0)
+    @example({'ALICE': [1]}, 12, 0)
+    @example({'ALICE': [1]}, 12, 12)
+    @example({'ALICE': [1]}, 12, 13)
+    @given(st.dictionaries(st.text(max_size=4), st.recursive(st.none() | st.integers() | st.text(max_size=6),
+                                                             lambda item: st.lists(item, max_size=4), max_leaves=12), max_size=4),
+           st.integers(0, 200), st.integers(0, 200))
+    def test_a_saved_voice_file_never_outgrows_its_limit(self, cards, limit, old_size):
+        """Rule (#4663): what is saved can be read again, and only a file that is too large already may stay so."""
+        indented = json.dumps(cards, ensure_ascii=False, indent=2).encode()
+        compact = json.dumps(cards, ensure_ascii=False, separators=(',', ':')).encode()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(store.os, 'linesep', '\n'), \
+                patch.object(store, 'MAX_VOICE_CONFIG_BYTES', limit, create=True):
+            path = Path(tmp, 'voice_config.json')
+            if old_size:  # 0: the first save of a book
+                path.write_bytes(b' ' * old_size)
+            expected = (indented if len(indented) <= limit else compact
+                        if len(compact) <= limit or old_size > limit else None)
+            if expected is None:
+                with self.assertRaisesRegex(store.VoiceConfigTooLargeError, 'The voices were not saved'):
+                    store.get_voice_config_write_options(cards, path)
+            else:
+                atomic_json_write(cards, path, newline='\n', **store.get_voice_config_write_options(cards, path))
+                self.assertEqual(expected, path.read_bytes())
+            if len(indented) > limit:
+                with self.assertRaises(store.VoiceConfigTooLargeError):
+                    store.get_voice_config_write_options(cards, path, needs_indents=True)
+
+    def test_the_size_limit_counts_the_line_ends_that_the_system_writes(self):
+        cards = {'ALICE': [1, 2]}
+        indented = len(json.dumps(cards, indent=2))
+        with patch.object(store, 'MAX_VOICE_CONFIG_BYTES', indented):
+            for newline, options in (('\n', {}), ('\r\n', {'encoder': store._CompactJSONEncoder})):
+                with self.subTest(newline=newline), patch.object(store.os, 'linesep', newline):
+                    self.assertEqual(options, store.get_voice_config_write_options(cards, 'missing.json'))
+
+    def test_a_voice_file_that_is_too_large_already_stays_within_what_the_app_reads(self):
+        import project_scope_files
+        with tempfile.TemporaryDirectory() as tmp, patch.object(store, 'MAX_VOICE_CONFIG_BYTES', 10), \
+                patch.object(project_scope_files, 'MAX_SCOPE_METADATA_BYTES', 40):
+            path = Path(tmp, 'voice_config.json')
+            path.write_text(json.dumps({'ALICE': 'n' * 20}))
+            store.apply_voice_config_update(str(path), lambda _: {'ALICE': 'n' * 15})
+            self.assertEqual('{"ALICE":"' + 'n' * 15 + '"}', path.read_text())
+            before = path.read_bytes()
+            with self.assertRaises(store.VoiceConfigTooLargeError):
+                store.apply_voice_config_update(str(path), lambda _: {'ALICE': 'n' * 40}, backup_path=path.with_suffix('.bak'))
+            self.assertEqual([(path.name, before)], [(item.name, item.read_bytes()) for item in Path(tmp).glob('*.*') if item.suffix != '.lock'])
+
+    def test_a_save_that_would_be_too_large_changes_neither_the_voices_nor_the_recordings(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            client, path = self.fixture(Path(tmp), stack)
+            rows = path.with_name('chunks.json')
+            rows.write_text('[{"id": 1, "speaker": "ALICE", "text": "Original source.", "status": "done", "audio_path": "take.wav"}]')
+            snapshot = client.get('/api/voice_config/snapshot').json()
+            before = path.read_bytes(), rows.read_bytes()
+            with patch.object(store, 'MAX_VOICE_CONFIG_BYTES', 200, create=True):
+                refused = client.post('/api/voice_config/save', json=self.payload(snapshot, 'n' * 200))
+                self.assertEqual((400, *before), (refused.status_code, path.read_bytes(), rows.read_bytes()), refused.text)
+                self.assertIn('The voices were not saved', refused.json()['detail'])
+                saved = client.post('/api/voice_config/save', json=self.payload(snapshot, 'n' * 40))
+            self.assertEqual(200, saved.status_code, saved.text)
+            self.assertEqual('n' * 40, json.loads(path.read_bytes())['ALICE']['description'])
 
     def test_revision_is_order_independent_and_includes_unknown_fields_and_zero(self):
         first={'ALICE':{'seed':0,'future':{'a':1,'b':2}}};second={'ALICE':{'future':{'b':2,'a':1},'seed':0}}

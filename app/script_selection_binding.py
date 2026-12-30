@@ -13,6 +13,8 @@ import os
 import re
 from pathlib import Path
 
+from voice_config_store import MAX_VOICE_CONFIG_BYTES, VoiceConfigTooLargeError, get_voice_config_bytes
+
 _DIGEST = re.compile(r'^[0-9a-f]{64}$')
 MAX_BINDING_BYTES = 4096
 MAX_SOURCE_BINDING_HOPS = 8
@@ -860,22 +862,14 @@ def binding_for_controlled_edit(data_dir, old_script, new_script):
 
 
 # A publication reads no more than this from voice_config.json, so it must not write more either (#4600).
-_MAX_VOICE_REMAP_BYTES = 16 * 1024**2
+_MAX_VOICE_REMAP_BYTES = MAX_VOICE_CONFIG_BYTES
 
 
 def _encode_voice_remap(config):
-    """Indented JSON, or compact JSON if only that fits. Indents can turn 1 MiB of deep lists into 80 MiB."""
-    for indent, separators in ((2, None), (None, (',', ':'))):
-        encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, indent=indent, separators=separators)
-        payload = bytearray()
-        for piece in encoder.iterencode(config):
-            encoded = piece.encode('utf-8')
-            if len(payload) + len(encoded) > _MAX_VOICE_REMAP_BYTES:
-                break
-            payload.extend(encoded)
-        else:
-            return bytes(payload)
-    raise ValueError('The updated voice configuration is too large; review was not published')
+    try:
+        return get_voice_config_bytes(config, _MAX_VOICE_REMAP_BYTES)
+    except VoiceConfigTooLargeError as error:
+        raise ValueError('The updated voice configuration is too large; review was not published') from error
 
 
 def _get_voice_remap(root, name, mapping, remap, expected_sha256):
@@ -1225,6 +1219,10 @@ def _get_voice_staging(data_dir, replacements, get_voice_bytes=None, *, generate
     puts the voice config that belongs to the proposed rows into `replacements`, under the same book and file locks as
     the take checks. The proof of a review must describe these exact bytes.
     A review without a voice config path still follows the changes in the active config of a bound chunk plan.
+
+    Only a card with two or more changes in one timeline is followed, on purpose (#4647). A wrong place can hide one of
+    them behind another, such as the start of a group. The only change of a card hides nothing. It keeps the line ID
+    and the line number that the user saved: the ID follows the line, and the number applies once that line is gone.
     """
     from timeline_anchors import build_uid_index, full_uid_index_context
     from voice_config_store import read_voice_config

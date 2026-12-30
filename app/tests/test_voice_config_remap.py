@@ -2744,6 +2744,143 @@ class ChosenVoiceTests(unittest.TestCase):
                 self.assertEqual((cards, 0), review._remapped_voice_config(
                     copy.deepcopy(cards), mapping, original_speakers={*cards}))
 
+    def join_script(self, cards, mapping, speakers, **options):
+        """Join the names in a script with one short line for each of `speakers`. -> the cards and the new speakers."""
+        rows = [{"speaker": mapping.get(name, name), "text": f"Line number {index}."} for index, name in enumerate(speakers)]
+        before = copy.deepcopy(cards)
+        saved = self.join(cards, mapping, original_speakers=set(speakers), reviewed_entries=rows,
+                          remaining_speakers={row["speaker"] for row in rows}, **options)
+        self.assertEqual(before, cards)
+        return saved, [row["speaker"] for row in rows]
+
+    def test_undoing_one_join_leaves_a_new_name_the_voice_of_the_other_join(self):
+        # #4647 item 1: Dora borrows the unfinished clone of The Crew. Robert has no card. He took the voice of Alice,
+        # whose saved voice from line 5 links to a missing card, so Dora would lose hers there. Both joins were undone.
+        cards = {"The Crew": dict(self.EMPTY_CLONE), "Dora": {"alias_of": "The Crew"},
+                 "Alice": {**self.SERENA, "versions": {"late": {"alias_of": "Missing"}},
+                           "version_timeline": [{"from_index": 5, "version_id": "late"}]}}
+        for mapping in ({"The Crew": "Robert", "Alice": "Robert"}, {"Alice": "Robert", "The Crew": "Robert"}):
+            for speakers in itertools.permutations(("The Crew", "Alice", "Dora")):
+                with self.subTest(mapping=mapping, speakers=speakers):
+                    saved, _ = self.join_script(cards, mapping, speakers)
+                    self.assertEqual("Serena", self.get_heard(saved, "Robert", 0))
+                    self.assertEqual((cards["The Crew"], cards["Dora"]), (saved["The Crew"], saved["Dora"]))
+            with self.subTest(mapping=mapping, script=False):
+                saved = self.join(cards, mapping, original_speakers={*cards}, remaining_speakers={"Robert", "Dora"})
+                self.assertEqual("Serena", self.get_heard(saved, "Robert", 0))
+
+    def test_each_group_of_joined_names_keeps_the_card_that_it_needs(self):
+        # The case above twice in one review: two joins fail, and neither new name may lose its voice (#4647).
+        def get_group(clone, borrower, chosen):
+            return {clone: dict(self.EMPTY_CLONE), borrower: {"alias_of": clone},
+                    chosen: {**self.SERENA, "versions": {"late": {"alias_of": "Missing"}},
+                             "version_timeline": [{"from_index": 5, "version_id": "late"}]}}
+        cards = {**get_group("The Crew", "Dora", "Alice"), **get_group("Zed", "Carol", "Bob")}
+        saved, _ = self.join_script(cards, {"The Crew": "Robert", "Alice": "Robert", "Zed": "Eve", "Bob": "Eve"}, (*cards,))
+        self.assertEqual(("Serena", "Serena"), (self.get_heard(saved, "Robert", 0), self.get_heard(saved, "Eve", 3)))
+
+    def test_a_card_stays_only_if_no_other_line_loses_its_voice(self):
+        """The rule of the retry (#4647), with a made-up result for each set of cards that stay."""
+        plans = {"": ({"cards": "none"}, 4, {1, 2}, ["Al", "Bob", "Carol"]),
+                 "Al": ({"cards": "a line that had a voice loses it"}, 3, {3}, []),
+                 "Bob": ({"cards": "the same lines have no voice"}, 3, {1, 2}, []),
+                 "Carol": ({"cards": "better"}, 3, {2}, ["Dora"]),
+                 "Carol Dora": ({"cards": "best"}, 2, set(), [])}
+        with unittest.mock.patch.object(
+                cliff_speaker_dedupe, "_get_voice_remap_plan",
+                side_effect=lambda cfg, mapping, *, keep_sources: plans[" ".join(sorted(keep_sources - {"Eve"}))]) as plan:
+            self.assertEqual(({"cards": "best"}, 2), review._remapped_voice_config({}, {}, keep_sources=["Eve"]))
+        self.assertEqual([True] * 5, ["Eve" in call.kwargs["keep_sources"] for call in plan.call_args_list])
+
+    def test_a_join_does_not_take_the_voice_that_another_joined_speaker_borrows(self):
+        late = {"from_index": 2, "version_id": "late"}
+        for case, cards, mapping, speakers, name, voice in (
+                # The Crew borrows from Al and becomes Robert. The clone of Carol has no recording from line 2.
+                ("the link leads to a broken card",
+                 {"Al": self.SERENA, "The Crew": {"alias_of": "Al"},
+                  "Carol": {**self.RYAN, "versions": {"late": self.EMPTY_CLONE}, "version_timeline": [late]}},
+                 {"Al": "Carol", "The Crew": "Robert"}, ("Al", "Bob", "The Crew"), "Robert", "Serena"),
+                # Alice borrows from Mr Snow. The voice of Zed links to Carol from line 2, and she has no card.
+                ("a borrower stops the join",
+                 {"Zed": {**self.UNSET, "versions": {"late": {"alias_of": "Carol"}}, "version_timeline": [late]},
+                  "Alice": {"alias_of": "Mr Snow"}, "Mr Snow": self.UNSET},
+                 {"Mr Snow": "The Crew", "Zed": "The Crew"}, ("Zed", "Carol", "Mr Snow"), "The Crew", "Aiden"),
+                # The group of ALICE has Dora and Al. Al has an unfinished clone, and he can't become a group too.
+                ("a group stops the join",
+                 {"ALICE": self.get_group("Dora", "Al"), "Al": self.EMPTY_CLONE, "Bob": {**self.RYAN, "voice": "Dylan"},
+                  "Zed": self.get_group("Dora"), "Dora": {**self.UNSET, "seed": 42}},
+                 {"Dora": "AL", "Zed": "Al", "Bob": "Al"}, ("ALICE", "Zed", "Bob", "Dora", "Al"), "Al", "Dylan"),
+                # AL links to the group of Bob, and Bob's only member is a group too. The join of Robert leaves AL no card.
+                ("the link goes another way",
+                 {"Robert": self.get_group("AL"), "Bob": self.get_group("Robert"), "AL": {"alias_of": "Bob"}, "Alice": self.SERENA},
+                 {"Alice": "AL", "Bob": "AL", "Robert": "Dora"}, ("AL", "Bob", "Alice", "Robert"), "AL", "Serena"),
+                # The Crew borrows from Bob, and the only join gives the lines of Bob to a clone without a recording.
+                ("a single join",
+                 {"Bob": self.RYAN, "The Crew": {"alias_of": "Bob"},
+                  "Alice": {**self.EMPTY_CLONE, "versions": {"late": {"alias_of": "The Crew"}}, "version_timeline": [late]}},
+                 {"Bob": "ALICE"}, ("The Crew", "Bob"), "The Crew", "Ryan")):
+            with self.subTest(case=case):
+                saved, names = self.join_script(cards, mapping, speakers)
+                for line, speaker in enumerate(names):
+                    if speaker == name:
+                        self.assertEqual(voice, self.get_heard(saved, speaker, line), line)
+
+    def test_a_review_tries_other_joins_only_for_a_line_that_lost_its_voice(self):
+        """A long book must not pay for one more plan per joined name if no other card can help."""
+        both = {"Al": "Alice", "Bob": "Alice"}
+        for case, cards, mapping, speakers, options in (
+                ("the chosen voice was broken before",
+                 {"Alice": self.get_group("Missing"), "Al": self.SERENA, "Bob": self.RYAN}, both, ("Al", "Bob", "Alice"), {}),
+                ("nobody had a voice", {"Al": {"alias_of": "Missing"}}, both, ("Al", "Alice", "Bob"), {}),
+                ("the voice is that of another join", {"Dora": self.SERENA, "Al": self.SERENA},
+                 {"Al": "Carol", "Bob": "Zed"}, ("Dora", "Al", "Bob"), {}),
+                ("no line comes after the change that is broken",
+                 {"Alice": {"alias_of": "Carol", "versions": {"late": {"alias_of": "Alice"}},
+                            "version_timeline": [{"from_index": 5, "version_id": "late"}]},
+                  "Al": self.SERENA, "Carol": self.EMPTY_CLONE, "Bob": self.RYAN}, both, ("Al", "Bob", "Dora"), {}),
+                ("both cards stay already", {"Al": self.EMPTY_CLONE, "Bob": self.RYAN}, {"Al": "Alice", "Bob": "AL"},
+                 ("Bob", "Al"), {"keep_sources": ["Al", "Bob"]})):
+            with self.subTest(case=case), unittest.mock.patch.object(
+                    cliff_speaker_dedupe, "_get_voice_remap_plan", wraps=cliff_speaker_dedupe._get_voice_remap_plan) as plan:
+                self.join_script(cards, mapping, speakers, **options)
+                self.assertEqual(1, plan.call_count)
+
+    def test_a_damaged_voice_change_does_not_stop_a_join(self):
+        cards = {"Alice": {**self.SERENA, "version_timeline": [{"from_index": "x", "version_id": "late"}]}, "Al": self.RYAN}
+        self.assertEqual({"Alice": cards["Alice"]}, self.join_script(cards, {"Al": "Alice"}, ("Bob", "Al", "Alice"))[0])
+
+    def test_a_failed_join_leaves_the_join_of_a_name_that_only_borrows_from_its_source(self):
+        # #4647: Dora can't join Al, so Zed can't join him either. Alice and Eve have nothing to do with that.
+        cards = {"Al": dict(self.EMPTY_CLONE), "Alice": dict(self.RYAN), "Carol": {"alias_of": "Alice"},
+                 "Dora": dict(self.SERENA), "Zed": self.get_group("Dora", "Bob")}
+        names = {*cards, "Bob", "Eve"}
+        saved, moved = review._remapped_voice_config(
+            copy.deepcopy(cards), {"Eve": "Carol", "Dora": "Al", "Alice": "Zed"},
+            original_speakers=names, remaining_speakers=names - {"Eve", "Dora", "Alice"})
+        self.assertEqual((2, "Serena"), (moved, self.get_heard(saved, "Al", 0)))
+
+    @example([{"type": "clone", "voice": ""}, {"alias_of": "Al"}, {"type": "custom", "voice": "Ryan", "seed": 1}], True)
+    @given(st.lists(st.sampled_from([
+        {"type": "clone", "voice": ""}, {"alias_of": "Al"}, {"alias_of": "Alice"}, {"type": "ensemble", "members": ["Al", "Alice"]},
+        {"type": "ensemble", "members": ["Bob"]}, {"type": "custom", "voice": "Ryan", "seed": 1}]), min_size=3, max_size=3),
+        st.booleans())
+    def test_a_new_name_always_gets_the_voice_that_one_of_its_joined_names_has(self, others, has_late_break):
+        """Rule (#4647): Alice has a voice of her own on the first line, so Robert has one there, whoever joins with her."""
+        alice = {**self.SERENA, **({"versions": {"late": {"alias_of": "Missing"}},
+                                    "version_timeline": [{"from_index": 3, "version_id": "late"}]} if has_late_break else {})}
+        cards = {"Al": others[0], "Dora": others[1], "Bob": others[2], "Alice": alice}
+
+        def has_voice(voices, speaker, line):
+            heard = self.get_heard(voices, speaker, line)
+            return all(heard) if isinstance(heard, list) else bool(heard)
+
+        for mapping in ({"Al": "Robert", "Alice": "Robert"}, {"Al": "Robert", "Alice": "Robert", "Bob": "Robert"}):
+            speakers = ("Al", "Dora", "Bob", "Alice", "Dora")
+            saved, names = self.join_script(cards, mapping, speakers)
+            for line, (old, new) in enumerate(zip(speakers, names, strict=True)):
+                if new == "Robert" and line < 3 or new == "Dora" and has_voice(cards, old, line):
+                    self.assertTrue(has_voice(saved, new, line), (new, line, saved))
+
     @example(True, "clone", False)
     @example(True, "ensemble", True)
     @example(False, "lora", False)

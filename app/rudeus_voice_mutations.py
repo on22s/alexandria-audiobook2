@@ -17,6 +17,7 @@ from voice_config_store import (
     apply_voice_config_update,
     ensure_voice_config_storable,
     get_voice_config_revision,
+    get_voice_config_write_options,
 )
 from tts import (
     VoiceAliasResolutionError,
@@ -146,7 +147,7 @@ def _apply_book_voice_update(transform, expected_revision=None, config_path=None
             # BEFORE the config publish inside apply_voice_config_update
             # (which re-validates before writing), preserving
             # conservative fencing on publication I/O failure.
-            ensure_voice_config_storable(updated)
+            ensure_voice_config_storable(updated, config_path)
             if damaged_clear and backup_holder is not None and os.path.exists(config_path):
                 backup_path = f"{config_path}.bak-{time.time_ns()}"
                 try:
@@ -603,7 +604,7 @@ def _mutate_candidate(speaker, mutator, version_id, book_token):
         transitions.append((stage, before, dict(entry)))
 
     def publish(updated, path):
-        atomic_json_write(updated, path, allow_nonatomic_fallback=False)
+        atomic_json_write(updated, path, allow_nonatomic_fallback=False, **get_voice_config_write_options(updated, path))
         seq_start[0] = reserve_candidate_event_seqs(root, len(transitions))
 
     result = _mutate_voice_target(speaker, apply, version_id, book_token, publish=publish, with_card=True)

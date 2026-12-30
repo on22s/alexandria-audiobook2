@@ -1975,10 +1975,15 @@ def main():
         if any(is_bracket_system_row(entry) for entry in all_corrected)
         else ()
     )
-    voice_remapper = partial(_remapped_voice_config, keep_sources=preserved_voice_sources,
-                             remaining_speakers=remaining_voice_speakers,
-                             original_speakers=original_voice_speakers, is_usable=is_voice_usable,
-                             reviewed_entries=all_corrected)
+    renamed_voices = 0  # The proof also counts a voice change that only followed its line (#4600, #4647).
+
+    def remap_voices(cards, mapping):
+        nonlocal renamed_voices
+        remapped, renamed_voices = _remapped_voice_config(
+            cards, mapping, keep_sources=preserved_voice_sources, remaining_speakers=remaining_voice_speakers,
+            original_speakers=original_voice_speakers, is_usable=is_voice_usable, reviewed_entries=all_corrected)
+        return remapped, renamed_voices
+
     if publication_withheld:
         pass
     elif active_review:
@@ -1987,26 +1992,24 @@ def main():
         publication_proof = publish_controlled_script_edit(data_dir, original_script_bytes,
             output_bytes,
             voice_config_path=args.remap_voice_config, voice_mapping=dedupe_map,
-            remap_voice_config=voice_remapper, registry_staging=registry_staging,
+            remap_voice_config=remap_voices, registry_staging=registry_staging,
             alias_registry_path=args.alias_registry,
             expected_voice_sha256=expected_voice_sha256,
             expected_source_identity=review_source_identity)
-        moved = publication_proof
-        if moved and dedupe_map:  # without a join, a count means that a voice change followed its line (#4600)
-            print(f"Remapped {moved} voice config entr(y/ies) to canonical names.")
+        if renamed_voices:
+            print(f"Remapped {renamed_voices} voice config entr(y/ies) to canonical names.")
     elif saved_review:
         from script_selection_binding import publish_saved_script_edit
         ensure_review_not_cancelled()
         publication_proof = publish_saved_script_edit(data_dir, saved_dir, output_path, original_script_bytes,
             output_bytes,
             voice_config_path=args.remap_voice_config, voice_mapping=dedupe_map,
-            remap_voice_config=voice_remapper, registry_staging=registry_staging,
+            remap_voice_config=remap_voices, registry_staging=registry_staging,
             alias_registry_path=args.alias_registry,
             expected_voice_sha256=expected_voice_sha256,
             expected_source_identity=review_source_identity)
-        moved = publication_proof
-        if moved:
-            print(f"Remapped {moved} voice config entr(y/ies) to canonical names.")
+        if renamed_voices:
+            print(f"Remapped {renamed_voices} voice config entr(y/ies) to canonical names.")
     else:
         ensure_review_not_cancelled()
         publish_standalone_review(script_path, output_path, output_entries, companions,
