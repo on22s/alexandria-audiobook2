@@ -266,8 +266,9 @@ _MAX_GUTENBERG_LAST_LINE_CHARS = 600
 _GUTENBERG_LICENCE_START = re.compile(
     r"\W*(?:START: FULL LICENSE|THE FULL PROJECT GUTENBERG\W+LICENSE|START\W+THE SMALL PRINT)\b")
 _GUTENBERG_LICENCE_END = re.compile(
-    r"\s*This\s+web\s*site\s+includes\s+information\s+about\s+Project\s+Gutenberg\b"
-    r"(?:.*?\bnew\s+eBooks\.|.*)|\W*END\W+THE SMALL PRINT\b[^\n]*", re.IGNORECASE | re.DOTALL)
+    r"\s*This\s+web\s*site\s+includes\s+information\s+about\s+Project\s+Gutenberg"
+    r"(?:-tm|™)?(?:\.|,[^.]*?\bnew\s+eBooks\.)"
+    r"|\W*END\W+THE SMALL PRINT\b[^\r\n]*?\*END\*", re.IGNORECASE)
 # Files from 2004 to 2006 go on after that sentence, up to a last line of their own.
 _GUTENBERG_LICENCE_TAIL = re.compile(
     r"\s*EBooks\s+posted\s+prior\s+to\s+November\s+2003\b.{0,3000}?"
@@ -391,12 +392,20 @@ def neutralize_lossy_residue(text, substitute=None):
     return repaired, text.count(_REPLACEMENT) - repaired.count(_REPLACEMENT)
 
 
+# A story can open with "All rights reserved." too, so more text after those words counts
+# only when it is the usual legal notice or another publisher line (#4658).
+_ALL_RIGHTS_RESERVED = r"all rights reserved\b"
+_LEGAL_NOTICE = (
+    r"\W+(?:U\.\s?S\.|[^.!?]){0,200}?\b(?:copyright\s+(?:act|law|convention)|"
+    r"right\s+(?:to\s+reproduce|of\s+reproduction)|"
+    r"may\s+(?:not\s+)?be\s+(?:[^.!?]{0,80}?\s)?(?:copied|reproduced|transmitted)\b)")
 # Match metadata-shaped lines, not publisher keywords mentioned in prose.
 # Nothing but a rights page is made of these lines, so one of them also shows that
 # the page goes on after an ordinary sentence (#4658).
 _RIGHTS_LINES = (
     r"©|\(c\)\s*\d{4}|copyright(?:\s*$|\s+(?:©|\d{4}))|"
-    r"all rights reserved[. ]*$|first published in[ \t]+\d{4}[. ]*$|"
+    rf"{_ALL_RIGHTS_RESERVED}(?:[. ]*$|{_LEGAL_NOTICE})|"
+    r"first published in[ \t]+\d{4}[. ]*$|"
     r"english translation (?:rights|©|copyright)|"
     r"ISBN(?:-1[03])?\s*:?[ \t]+[0-9][0-9 -]{8,}"
     r"(?:\s*\((?:ebook|e-book|paperback|hardcover)\))?[. ]*$|"
@@ -408,7 +417,9 @@ _RIGHTS_LINES = (
 _RIGHTS_LINE = re.compile(rf"^\s*(?:{_RIGHTS_LINES})", re.IGNORECASE)
 _PUBLISHER_SIGNATURES = re.compile(
     rf"^\s*(?:{_RIGHTS_LINES}|"
-    r"all rights reserved|first published in|"
+    rf"{_ALL_RIGHTS_RESERVED}(?!\s*[.,;:!?…—–])|first published in|"
+    rf"{_ALL_RIGHTS_RESERVED}\.\s+(?:{_RIGHTS_LINES}|printed in the united states|"
+    r"(?:(?:first|originally|original \w+ edition) )?published (?:in \d{4} )?(?:in|by) (?:the )?(?-i:[A-Z]))|"
     r"this book is a work of fiction|"
     r"scanning,? uploading,? and distribution|"
     r"ebook edition|"
@@ -465,7 +476,8 @@ def _colophon_run(paragraphs, limit, reverse=False):
 
     A rights page also holds ordinary sentences ("The publisher is not responsible
     for websites."). After one, only a clear rights line continues the run. A chapter
-    heading or a story that starts with a sentence ends it (#1147, #4658). "Volume 6"
+    heading or a story that starts with a sentence ends it (#1147, #4658), even when no
+    blank line parts the heading from a rights line. A contents list does not. "Volume 6"
     is part of the title on a rights page, so it ends the run only before a sentence.
     """
     order = range(len(paragraphs) - 1, -1, -1) if reverse else range(len(paragraphs))
@@ -480,18 +492,21 @@ def _colophon_run(paragraphs, limit, reverse=False):
             # them inside a colophon, and counting them as evidence against
             # broke the run five blanks in.
             continue
-        if _is_colophon_paragraph(paragraph) and (
-                not after_sentence or _RIGHTS_LINE.search(paragraph)):
+        reserved = re.match(_ALL_RIGHTS_RESERVED, paragraph, re.IGNORECASE)
+        # A blank line between the lines, because "Prologue" counts only on a line of its own.
+        headings = get_chapter_heading_offsets("\n\n".join(paragraph.splitlines())).values()
+        if any(not heading.startswith("volume") for heading in headings) and (
+                reserved or not _is_navigation_paragraph(paragraph) or _PUBLISHER_SIGNATURES.search(paragraph)):
+            break                      # the book itself starts here
+        signature = _is_colophon_paragraph(paragraph)
+        if signature and (not after_sentence or _RIGHTS_LINE.search(paragraph)):
             last_signature = step
             run = step + 1
             after_sentence = after_volume = False
             continue
-        if (len(paragraph) > _MAX_COLOPHON_PARAGRAPH_CHARS
+        if (reserved and not signature or len(paragraph) > _MAX_COLOPHON_PARAGRAPH_CHARS
                 or any(mark in paragraph for mark in ('"', "“", "”", "「", "」"))):
             break                      # real prose: stop here
-        headings = get_chapter_heading_offsets(paragraph).values()
-        if any(not heading.startswith("volume") for heading in headings):
-            break                      # the book itself starts here
         after_volume = after_volume or bool(headings)
         if paragraph.rstrip(
                 '"\'”’»」』)）]】').endswith((".", "!", "?", "。", "！", "？")):

@@ -108,9 +108,12 @@ class DamagedTextIsStillRepairedTests(unittest.TestCase):
         source = ("The governor of the town read Corrin s letter to the council. Then the clerk took "
                   "Mara s book to the hall. The mother of the boy kept Tobin s lantern in the house.")
         repaired = source.replace("Corrin s", "Corrin's").replace("Mara s", "Mara's").replace("Tobin s", "Tobin's")
-        self.assertTrue(looks_damaged(source))
-        self.assertEqual(repaired, restore_stripped_apostrophes(source)[0])
-        self.assertEqual(repaired, get_prepared(source))
+        more = " The keeper of the gate wrote Falco s name on the wall."
+        for broken, whole in ((source, repaired), (source + more, repaired + more.replace("Falco s", "Falco's"))):
+            with self.subTest(source=broken):
+                self.assertTrue(looks_damaged(broken))
+                self.assertEqual(whole, restore_stripped_apostrophes(broken)[0])
+                self.assertEqual(whole, get_prepared(broken))
 
     def test_names_alone_need_three_breaks_and_english_text(self):
         for source in ("In the hall the clerk took Mara s book to the desk by the door. The boy kept Tobin s lantern.",
@@ -132,6 +135,16 @@ class RightsPageTests(unittest.TestCase):
             "This book is a work of fiction. The people in it are invented."]
     SENTENCE = "Lantern Press believes that writers should be paid."
     TAIL = ["All rights reserved.", "First published in 2019.", "ISBN: 978-0-00-000000-0"]
+    # The usual ways a rights page goes on after its first three words.
+    NOTICES = ("All rights reserved. No part of this book may be copied.",
+               "All rights reserved. No portion of this publication may be used, stored or\ntransmitted in any form.",
+               "All rights reserved. This book or parts of it may not be reproduced without permission.",
+               "All rights reserved. In accordance with the U.S. Copyright Act of 1976, sharing this book is theft.",
+               "All rights reserved. In accordance with the U. S. Copyright Act, sharing this book is theft.",
+               "All rights reserved under international copyright conventions.",
+               "All rights reserved. Except as permitted by copyright law, ask the press first.",
+               "All rights reserved, including the right to reproduce this book in any form.",
+               "All rights reserved, including the right of reproduction in whole or in part.")
 
     def strip(self, paragraphs):
         source = "\n\n".join(paragraphs)
@@ -146,6 +159,10 @@ class RightsPageTests(unittest.TestCase):
                                   "The press is not responsible for websites."] + self.TAIL,
                      ["Copyright", self.SENTENCE, "All rights reserved.", "First published in 2019."],
                      ["Copyright", self.SENTENCE, "First published in 2019."],
+                     *(["Copyright", self.SENTENCE, notice] for notice in self.NOTICES),
+                     # This one is no proof after a sentence, but it does not end the page.
+                     ["Copyright", self.SENTENCE, "All rights reserved. Published by Lantern Press.", "Copyright"],
+                     ["Copyright", "Contents", "Chapter I\nChapter II\nChapter III"],
                      # A volume number is part of the title here, not the start of a story.
                      ["Copyright", "Lantern Days", "Volume 6", "© 2019 Tobin Ash"],
                      # A clear rights line starts the count again for both.
@@ -158,14 +175,23 @@ class RightsPageTests(unittest.TestCase):
                                  self.strip(STORY + page))
 
     def test_a_loose_rights_line_still_counts_before_any_sentence(self):
-        page = ["Copyright", "All rights reserved under every treaty"]
-        self.assertEqual((STORY, {"front_paragraphs": 2, "back_paragraphs": 0}), self.strip(page + STORY))
+        for line in ("All rights reserved under every treaty",
+                     "All rights reserved. First published in Norway in 2011 by Lantern Press, Oslo.",
+                     "All rights reserved. Originally published by Lantern Press.",
+                     "All rights reserved.\nOriginal Norwegian edition published in 2011 by Lantern Press, Oslo.",
+                     "All rights reserved. Published in the United States by Lantern Press.",
+                     "All rights reserved.\nPrinted in the United States of America.",
+                     "All rights reserved.\nISBN: 978-0-00-000000-0"):
+            with self.subTest(line=line):
+                self.assertEqual((STORY, {"front_paragraphs": 2, "back_paragraphs": 0}),
+                                 self.strip(["Copyright", line] + STORY))
 
     def test_the_story_after_a_rights_page_is_kept(self):
         # Each last item is not proof that the page goes on: no clear rights line follows
         # the sentence, or it comes too late, or the story has already begun.
         opening = "Mara read the notice on the gate."
         rights = "All rights reserved."
+        rights_story = "All rights reserved. That was all it said."
         for middle in (
                 [opening],
                 [opening, "Contents", "Two lanterns and a rope."],
@@ -173,13 +199,24 @@ class RightsPageTests(unittest.TestCase):
                 [opening, "Translation by moonlight was slow work."],
                 [opening, "First published in 1987, the notice had made her famous."],
                 [opening, "All rights reserved, the notice said."],
-                [opening, "All rights reserved. That was all it said."],
+                [opening, rights_story],
+                [rights_story],
+                [rights_story, "First published in 2019."],
+                ["All rights reserved, the notice said.", rights],
+                ["All rights reserved! Mara laughed.", rights],
+                ["All rights reserved. No part of this book was true.", rights],
+                ["All rights reserved. That was all. Mara knew no copyright law.", rights],
+                ["All rights reserved. Published in 1987, the notice had made her famous.", rights],
                 [opening, "ISBN 978-0-00-000000-0 was written under it."],
                 [opening, "She waited.", "Nobody came.", "The gate stayed shut.", "Dawn came.", rights],
                 [opening, "“Who wrote this?”", rights],
                 [opening, "She waited by the gate and counted. " * 12, rights],
                 ["Chapter 1", opening, rights],
-                ["Chapter 1", "All rights reserved. That was all it said."],
+                ["Chapter 1", rights_story],
+                *([f"Copyright © 2019 Tobin Ash\n{heading}\nMara opened the gate."]
+                  for heading in ("Chapter 1", "CHAPTER I.", "Prologue", "Chapter One: The Gate")),
+                *([f"{line}\nChapter 1\nMara ran.\nChapter 2\nTobin hid.\nChapter 3\nDawn came."]
+                  for line in ("© 2019 Tobin Ash", rights)),
                 ["CHAPTER I.", opening, rights],
                 [opening, "Chapter 2", rights],
                 ["Chapter 1", "Two lanterns and a rope", "Cover art by the door", rights],
@@ -314,13 +351,22 @@ class GutenbergNoticeTests(unittest.TestCase):
                     source = NOTICE_TOP + START + self.BODY + footer + "\n\n" + close_mention + "\n\n" + other
                     text, _report = get_preprocessed_source(source)
                     self.assertEqual("\n\n".join([self.BODY, close_mention, other]).split(), text.split())
+        short = LICENCE.rstrip()
+        for licence in (short, short.removesuffix(".") + "™, including how to\nhear about new eBooks."):
+            for gap in (" ", "\n", "\n\n"):
+                for after in ("Mara found another book on Project Gutenberg.",
+                              "Mara looked at the new eBooks. Then she left."):
+                    with self.subTest(licence=licence[-20:], gap=gap, after=after):
+                        source = NOTICE_TOP + START + self.BODY + END + licence + gap + after
+                        text, _report = get_preprocessed_source(source)
+                        self.assertEqual((self.BODY + after).split(), text.split())
 
     def test_older_licences_go_to_their_last_line_and_no_further(self):
         mention = ("Tobin found another book on Project Gutenberg.\n\nHe read it to Mara.\n\n"
                    "*** END: FULL LICENSE ***\n\nThat line made her laugh.")
         for licence in OLD_LICENCES:
             for newline in ("\n", "\r\n"):
-                for gap, after in (("", ""), ("\n", mention), ("\n\n", mention)):
+                for gap, after in (("", ""), (" ", mention), ("\n", mention), ("\n\n", mention)):
                     with self.subTest(licence=licence[-30:], newline=newline, gap=gap, after=after):
                         source = NOTICE_TOP + START + self.BODY + END + licence + gap + after
                         self.assertEqual((self.BODY + after).split(), strip_known_front_matter(
@@ -368,6 +414,7 @@ class GutenbergNoticeTests(unittest.TestCase):
         body = "\n\n" + "\n\n".join(paragraphs) + "\n\n"
         source = NOTICE_TOP + START + body + END + licence + "\n\n" + "\n\n".join(after)
         text, _report = get_preprocessed_source(source)
+        self.assertTrue(text.lstrip().startswith(body.strip()))
         self.assertEqual([*paragraphs, *after], [part.strip() for part in text.split("\n\n") if part.strip()])
 
 
