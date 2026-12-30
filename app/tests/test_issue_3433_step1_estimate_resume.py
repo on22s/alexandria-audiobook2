@@ -25,7 +25,10 @@ import core
 import three_pass_run_spec
 from almanfi_failover import FailoverClient
 from cast_list import get_cast_list_path, save_cast_list
-from config_settings import GenerationConfig
+from config_settings import AppConfig, GenerationConfig, LLMConfig, PromptConfig, TTSConfig, load_app_config
+from julie_config_secrets import get_config_to_save
+from lmstudio_settings import get_active_llm_config, get_failover_llm_config
+from paul_cast_parts import get_cast_prompt_settings
 from routers import ruijerd_script_batch, script
 from tests.test_issue_3250_3098_step1_recovery import (_CancelRun, _exact_regions, _Step1CancelHarness,
                                                        worker)
@@ -602,13 +605,13 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
     def run_batch(self, *, incremental=None, stops=_CancelRun, late=None, workers=1):
         """Start the book as a batch and run it; -> (worker command, sent chunks, checkpoint), if a worker ran.
 
-        late: the moment of the run at which Setup saves, and the settings (see set_generation)."""
+        late: the moment of the run at which Setup saves, and the settings (see set_generation) or the save itself."""
         ran = []
         size_workers = ruijerd_script_batch._get_batch_script_workers
 
         def save_at(moment):
             if late and late[0] == moment:
-                self.set_generation(**late[1])
+                late[1]() if callable(late[1]) else self.set_generation(**late[1])
 
         def size(*args, **kwargs):
             save_at("workers sized")
@@ -650,13 +653,13 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
             self.assertEqual(workers, len(ran), self.batch_log)
         return ran[0] if ran else None
 
-    def save_batch_progress(self, name, default=True):
-        """Finish one chunk of the book under this cast default; -> (planned chunks, checkpoint)."""
+    def save_batch_progress(self, name, default=True, *flags):
+        """Finish one chunk of the book under this cast default and these flags; -> (planned chunks, checkpoint)."""
         self.output = self.root / name / "book.json"
         self.output.parent.mkdir()
         self.checkpoint_path = worker.three_pass_checkpoint_path(str(self.output))
         with patch('cast_list_settings.DEFAULT_INCREMENTAL', default):
-            _, planned, saved = self.run_cli(1)
+            _, planned, saved = self.run_cli(1, *flags)
         self.assertEqual(1, saved["chunks_done"])
         return planned, saved
 
@@ -743,24 +746,111 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
         digest = ruijerd_script_batch.get_batch_admission_digest
         self.assertEqual(copied | unread, {name for name in GenerationConfig.model_fields
                                            if digest({"generation": {name: "changed"}}) == digest({})})
+        self.assertEqual({name for name in PromptConfig.model_fields if name.startswith(("review_", "persona_"))},
+                         {name for name in PromptConfig.model_fields if digest({"prompts": {name: "changed"}}) == digest({})})
+        saved = {"llm": {"model_name": "synthetic"}}
+        for late in ({"llm": {**saved["llm"], "structured_output": "off"}}, {"llm_mode": "remote"},
+                     {"llm_remote_ssh": "changed"}, {"prompt_presets": ["changed"]}):
+            with self.subTest(late=late):
+                self.assertNotEqual(digest(saved), digest({**saved, **late}))
 
-    def test_turning_the_cast_option_off_first_resumes_a_book_from_before_the_default(self):
-        # docs/features/incremental-cast.md: Setup saved the option as on while
-        # the batch started. Off resumes the book, on starts it over.
+    def save_setup(self):
+        """Save Setup without an edit. The save writes every field, so it adds the ones the config lacks."""
+        path = self.root / "config.json"
+        config = json.loads(path.read_text(encoding="utf-8"))
+        config = {"tts": TTSConfig().model_dump(), **config, "llm": {"api_key": "local", **config["llm"]}}
+        saved = get_config_to_save(AppConfig(**{"llm_local": config["llm"], **config}), config).model_dump()
+        atomic_json_write(saved, path)
+        return saved
+
+    def test_a_setup_save_that_fills_in_an_older_config_keeps_its_batch(self):
+        # An app update adds settings. Until the next save the config lacks
+        # them, and its books already run with their defaults.
         self.set_chunk_size(2600)
-        for restart_with in (False, True):
-            with self.subTest(restart_with=restart_with):
+        self.set_generation(cast_list_incremental=True, **{
+            name: field.get_default(call_default_factory=True) for name, field in GenerationConfig.model_fields.items()
+            if name in ruijerd_script_batch._UNSHARED_DEFAULTS})
+        self.set_generation("llm", provider_extra_body={})
+        config = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
+        for index, prompts in enumerate(({}, {"prompts": {"system_prompt": "Synthetic.", "user_prompt": "Synthetic."}})):
+            with self.subTest(**prompts):
+                older = {**config, **prompts}
+                atomic_json_write(older, self.root / "config.json")
+                planned, saved = self.save_batch_progress(str(index))
+                self.assert_batch_resumes(planned, saved, late=("admitted", self.save_setup))
+                newer = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
+                for section, model in (("generation", GenerationConfig), ("llm", LLMConfig),
+                                       *((name, PromptConfig) for name in prompts)):
+                    self.assertLess(set(older[section]), set(model.model_fields))
+                    self.assertEqual(set(model.model_fields), set(newer[section]))
+
+    def test_a_setup_save_stops_the_batch_when_it_fills_in_a_setting_its_books_do_not_use_yet(self):
+        # Without these settings the worker does not use the Setup default, so
+        # it would start the book over and replace the saved progress.
+        self.set_chunk_size(2600)
+        self.set_generation(cast_list_incremental=True)
+        full = self.save_setup()
+        for name in sorted(ruijerd_script_batch._UNSHARED_DEFAULTS):
+            with self.subTest(name=name):
+                atomic_json_write({**full, **{section: {key: value for key, value in full[section].items() if key != name}
+                                              for section in ("generation", "llm", "llm_local")}}, self.root / "config.json")
+                self.save_batch_progress(name)
+                files = self.get_checkpoint_files()
+                self.assertIsNone(self.run_batch(late=("admitted", self.save_setup), workers=0))
+                self.assertIn("Batch generation settings changed after preflight. Run preflight again.", self.batch_log)
+                self.assertEqual(files, self.get_checkpoint_files())
+
+    def test_filling_in_a_default_counts_only_when_it_changes_what_the_worker_uses(self):
+        # Every Setup field, so that a new one cannot stop a batch for nothing
+        # or start its books over unnoticed.
+        def load(config):
+            atomic_json_write(config, self.root / "config.json")
+            return load_app_config(str(self.root / "config.json"))
+
+        def get_worker_settings(config):
+            llm = get_active_llm_config(config)
+            self.assertEqual(("primary", "secondary"), (llm["model_name"], get_failover_llm_config(config)["model_name"]))
+            # The failover profile is left out: a book resumes whatever it holds.
+            return (script.get_script_sizing_settings(config), vars(worker.get_three_pass_run_params(config, {})),
+                    worker.get_context_rescue_settings(config["generation"]), get_cast_prompt_settings(config),
+                    three_pass_run_spec.get_provider_request_digest(llm, {}))
+        digest = ruijerd_script_batch.get_batch_admission_digest
+        older = {"generation": {}, "prompts": {}, "llm_failover": True,
+                 "llm_local": {"base_url": "http://localhost:1234/v1", "model_name": "primary"},
+                 "llm_remote": {"base_url": "http://localhost:4321/v1", "model_name": "secondary"}}
+        absent = load(older)
+        for section, model in (("generation", GenerationConfig), ("prompts", PromptConfig),
+                               ("llm_local", LLMConfig), ("llm_remote", LLMConfig)):
+            for name, field in model.model_fields.items():
+                if field.is_required() or name in ruijerd_script_batch._ADMITTED_CAST_FIELDS:
+                    continue
+                with self.subTest(section=section, name=name):
+                    filled = load({**older, section: {**older[section], name: field.get_default(call_default_factory=True)}})
+                    self.assertEqual(get_worker_settings(absent) == get_worker_settings(filled), digest(absent) == digest(filled))
+        # A reasoning effort fills the request body, so an empty saved body adds nothing to it.
+        older["llm_local"]["reasoning_effort"] = "low"
+        absent, filled = load(older), load({**older, "llm_local": {**older["llm_local"], "provider_extra_body": {}}})
+        self.assertEqual((get_worker_settings(absent), digest(absent)), (get_worker_settings(filled), digest(filled)))
+
+    def test_only_the_cast_option_a_book_started_with_resumes_it(self):
+        # docs/features/incremental-cast.md: Setup saved the option as on while
+        # the batch started. Before the default changed, a book had it off
+        # unless its run turned it on.
+        self.set_chunk_size(2600)
+        for started_with, restart_with in ((False, False), (False, True), (True, False), (True, True)):
+            with self.subTest(started_with=started_with, restart_with=restart_with):
                 self.set_generation(cast_list_incremental=None)
-                planned, saved = self.save_batch_progress(str(restart_with), default=False)
+                planned, saved = self.save_batch_progress(
+                    f"{started_with}_{restart_with}", False, *(("--cast-aliases",) if started_with else ()))
                 self.assertIsNone(self.run_batch(late=("admitted", {"cast_list_incremental": True}), workers=0))
                 self.assertEqual(saved, worker.load_generation_delta_checkpoint(self.checkpoint_path))
                 self.set_generation(cast_list_incremental=restart_with)
-                if restart_with:
+                if restart_with == started_with:
+                    self.assert_batch_resumes(planned, saved)
+                else:
                     _, sent, restarted = self.run_batch()
                     self.assertEqual(planned, len(sent))
                     self.assertNotEqual(saved["fingerprint"], restarted["fingerprint"])
-                else:
-                    self.assert_batch_resumes(planned, saved)
 
     def set_generation(self, section="generation", **changes):
         """Save these generation settings, or those of another section; None removes one."""

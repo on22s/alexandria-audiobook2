@@ -32,8 +32,15 @@ from core import (
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from review_startup import get_path_free_text, get_safe_load_error
 from pydantic import BaseModel, Field, StrictBool
-from llm_provider import get_effective_authorization
-from config_settings import load_app_config
+from llm_provider import get_effective_authorization, get_provider_extra_body
+from config_settings import (
+    AppConfig,
+    GenerationConfig,
+    LLMConfig,
+    PromptConfig,
+    _validate_present_fields,
+    load_app_config,
+)
 from generate_script import validate_generation_output_path
 from lmstudio_settings import (
     ensure_ideal_settings,
@@ -47,6 +54,7 @@ from bracket_roles import (
     is_model_system_allowed,
 )
 from three_pass_generate import get_batch_config_digest
+from three_pass_run_spec import spec_digest
 from cast_list import get_cast_list_path_for_digest
 from cast_list_settings import has_cast_build_choice
 from utils import file_lock, atomic_json_write
@@ -361,11 +369,38 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
 _ADMITTED_CAST_FIELDS = ("cast_list_incremental", "cast_list_source_chars", "cast_list_max_tokens")
 
 
+# Without one of these, the worker does not use its Setup default. A save that adds it is a real change.
+_UNSHARED_DEFAULTS = frozenset((
+    "max_tokens", "top_k", "min_p", "three_pass_segment_temperature", "three_pass_attribute_temperature",
+    "context_rescue_windows", "context_rescue_retries", "provider_extra_body"))
+
+
+def _get_shared_defaults(model):
+    """The Setup defaults the worker already uses for absent fields, with the types load_app_config gives them."""
+    return _validate_present_fields(model.__name__, {
+        name: field.get_default(call_default_factory=True) for name, field in model.model_fields.items()
+        if not field.is_required() and name not in _UNSHARED_DEFAULTS}, model, [])
+
+
+# Setup writes every field, so its first save adds the fields that a config from an older version lacks.
+_SHARED_APP_DEFAULTS = _get_shared_defaults(AppConfig)
+_SHARED_LLM_DEFAULTS = _get_shared_defaults(LLMConfig)
+_SHARED_PROMPT_DEFAULTS = _get_shared_defaults(PromptConfig)
+_SHARED_GENERATION_DEFAULTS = _get_shared_defaults(GenerationConfig)
+
+
 def get_batch_admission_digest(config):
     """Digest of the saved settings a batch reads again after its start request (#4666)."""
-    generation = {key: value for key, value in (config.get("generation") or {}).items()
-                  if key not in _ADMITTED_CAST_FIELDS}
-    return get_batch_config_digest({**config, "generation": generation})
+    generation = {**_SHARED_GENERATION_DEFAULTS, **(config.get("generation") or {})}
+    profiles = {name: {**_SHARED_LLM_DEFAULTS, **config[name]}
+                for name in ("llm", "llm_local", "llm_remote") if config.get(name)}
+    digest = get_batch_config_digest({
+        **_SHARED_APP_DEFAULTS, **config, **profiles,
+        "prompts": {**_SHARED_PROMPT_DEFAULTS, **(config.get("prompts") or {})},
+        "generation": {key: value for key, value in generation.items() if key not in _ADMITTED_CAST_FIELDS}})
+    # The batch digest reads a missing provider body and an empty one alike, but the worker starts a book over.
+    llm = get_active_llm_config(config)
+    return spec_digest([digest, get_provider_extra_body(llm) or llm.get("provider_extra_body")])
 
 
 def get_prepared_batch_script_jobs(request):
