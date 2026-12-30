@@ -61,6 +61,7 @@ from roxy_quote_vocabulary import (
     _STRAIGHT_SINGLE_ELISION,
     _TRAILING_PAUSE_HALF,
 )
+from roxy_quote_source_evidence import _is_mixed_sibling_reporting_tag
 from roxy_quote_marks import _contains_paired_quote, _is_single_quote_opener, _iter_single_quote_paragraph_ends
 from roxy_auto_quote_roles import (
     AutoQuoteRoleAbstention,
@@ -137,7 +138,30 @@ from roxy_single_quote_spans import (
 )
 
 _CURLY_AND_JAPANESE_OPEN = set(QUOTE_MARKS) - {'"', '＂', '«', '»'}
+_WORD = lazy_compile(r"\S+")
 _SPACED_ELLIPSIS = lazy_compile(rf"\.[{_HORIZONTAL_SPACE}]+\.[{_HORIZONTAL_SPACE}]+\.")
+
+
+def _get_line_layout(text):
+    """-> ({first word of a line: (length, indent) of the line above it in its paragraph}, longest line that a wrap ended)."""
+    at, length, indent, above, width = 0, 0, 0, {}, 0
+    for line in text.splitlines(keepends=True):
+        words = line.lstrip()
+        if length and words:
+            above[at + len(line) - len(words)] = length, indent
+            if words[0] not in _SELF_PAIRED:
+                width = max(width, length)
+        length, indent = len(line.rstrip()), len(line) - len(words)
+        at += len(line)
+    return above, width
+
+
+def _get_text_without_marks(text, marks):
+    """-> the text with a space in the place of each of these marks, so every other position stays."""
+    if not marks:
+        return text
+    positions = marks if isinstance(marks, (set, frozenset)) else set(marks)
+    return "".join(" " if at in positions else char for at, char in enumerate(text))
 
 
 def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, mixed_siblings=True,
@@ -145,7 +169,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                                 auto_quote_roles=True, previous_tail="", next_head="", enclosing_speech=None,
                                 carried_cut_word_roles=False, single_turns=None, closes_later=True,
                                 earlier_reading=True, is_copy=False, before_post_carry=False,
-                                before_asked_her=False, straight_close_ahead=False, lexical_dash_singles=None):
+                                before_asked_her=False, straight_close_ahead=False, lexical_dash_singles=None,
+                                line_width=None):
     """Split source into narrator/spoken regions using outer quote boundaries.
 
     Curly quotes may be nested. Some source dialogue also uses an inner opening
@@ -158,7 +183,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     `earlier_reading` gives the reading from before #2928, #3784 and #3803. Only the Step 1 gate asks for the later
     one. Every other reader of the marks, a saved cut and a saved row keep the earlier one. `before_post_carry` gives
     the later reading as it was before #3787 and #3215, and `before_asked_her` as it was before #4305 and #4289. Only a
-    saved row asks for them.
+    saved row asks for them. `line_width` is the wrap width of the whole chunk, for a caller that reads one part of it.
     """
     context = dict(initial_depth=initial_depth, initial_outer_opener=initial_outer_opener,
                    allow_open_end=allow_open_end, unverified_continuation=unverified_continuation,
@@ -171,6 +196,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         context["before_post_carry"] = True
     if before_asked_her:
         context["before_asked_her"] = True
+    if line_width is not None:
+        context["line_width"] = line_width
     cut_prefix = cut_leading = ""
     pause_at_cut = (not initial_depth and previous_tail
                     and _LEADING_PAUSE_HALF.match(text) and _TRAILING_PAUSE_HALF.search(previous_tail))
@@ -245,6 +272,14 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     crossed_paragraph = False
     unverified_dash = False  # dash line had interior break without tag evidence
     unpaired_opener = False  # stray mid-paragraph opening quote ignored without a repair
+    reads_post_carry = not earlier_reading and not before_post_carry
+    # Chinese and Japanese put no space between words, so a space or a line start beside a straight mark says nothing there.
+    reads_spacing = reads_post_carry and not _is_mostly_cjk_letters(text)
+    reads_later_marks = False  # a rule of #3091, #3199 or #3200 read a mark, so a saved row needs the older reading
+    doubled_closers = set()  # each closer right in front of the one that ends its speech (`“Ready?””`)
+    line_continuations = []  # each mark that a line of an open speech repeats
+    reopened_at = -1  # the last mark that repeats the one of the open speech at the start of a paragraph
+    unmarked_lead = -1  # the first mark behind a paragraph that starts without the mark of the open speech
 
     # One guillemet direction per text: an opposite-direction closer must not
     # be parsed as an opener (HIGH in the app-wide review). Decided by the
@@ -509,7 +544,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     # quadratic (#2787), so the paragraph's end is searched once and reused
     # while the walk is inside it, and the closing marks are bisected.
     first_blank_line = _BLANK_LINE.search(text)  # each dash line asks (#3926)
-    paragraph_span = [-1, -1]  # [searched from, paragraph end]
+    paragraph_span = [-1, -1, -1, ""]  # [searched from, paragraph end, rstripped end, next nonspace char]
     close_positions = {}
 
     def paragraph_end_after(start):
@@ -520,14 +555,22 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         """
         if not paragraph_span[0] <= start <= paragraph_span[1]:
             found = _BLANK_LINE.search(text, start)
-            paragraph_span[:] = [start, len(text) if found is None else found.start()]
+            end = len(text) if found is None else found.start()
+            trim = end
+            while trim > start and text[trim - 1].isspace():
+                trim -= 1
+            after = _NON_WHITESPACE.search(text, end) if end < len(text) else _NON_WHITESPACE.search(next_head)
+            paragraph_span[:] = [start, end, trim, "" if after is None else after[0]]
         return paragraph_span[1]
+
+    def mark_positions(closer):
+        if closer not in close_positions:
+            close_positions[closer] = [at for at, mark in enumerate(text) if mark == closer]
+        return close_positions[closer]
 
     def closers_after(index, count, closer="”"):
         """Return up to count matching offsets in this paragraph."""
-        if closer not in close_positions:
-            close_positions[closer] = [at for at, mark in enumerate(text) if mark == closer]
-        positions = close_positions[closer]
+        positions = mark_positions(closer)
         end = paragraph_end_after(index + 1)
         at = bisect.bisect_right(positions, index)
         return [pos for pos in positions[at:at + count] if pos < end]
@@ -691,6 +734,78 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         return ((lead[-1:] in _SENTENCE_END or lead.endswith(":"))
                 and not any(_iter_dash_lines(lead, weak_dash=False))
                 and has_local_speech_pair(index, guillemet_open))
+
+    def line_start(at):
+        while at and text[at - 1] in _HORIZONTAL_SPACE + "\u3000":
+            at -= 1
+        return at
+
+    line_layout = []  # [_get_line_layout(text)], read once
+
+    def breaks_line_on_purpose(start, index):
+        """Does this line start because the speech goes on, and not because a wrap put the mark there?
+
+        A hard wrap fills a line, so the first word of the next one did not fit there. A verse line ends early, and a
+        signature can move in. A reporting tag before the break means that the open speech lost its closer.
+        """
+        if not line_layout:
+            line_layout.append(_get_line_layout(text))
+        above, width = line_layout[0]
+        if line_width is not None:
+            width = line_width
+        length, indent = above.get(index, (width, 0))
+        if (width and length + 1 + len(_WORD.match(text, index)[0]) > width
+                and index - line_start(index) <= indent):
+            return False
+        clauses = (text[stop.end():index] for stop in _AUTO_CLAUSE_STOP.finditer(
+            text, max(start + 1, index - _AUTO_BOUND_CONTEXT), index))
+        return not any(_is_quote_reporting_tag(clause) or _is_mixed_sibling_reporting_tag(clause) for clause in clauses)
+
+    line_reopenings = set()
+    wrapped_terms = {}  # the mark that starts a line and can open a term inside the speech -> the end of that term
+
+    def check_line_reopening(index, mark):
+        """Does this mark repeat the one of the open speech on another line, as the dialogue map reads it (#2947)?
+
+        A pair of marks that can also be a term goes into `wrapped_terms`.
+        """
+        def is_line_opener(at):
+            line = line_start(at)
+            return line > 0 and text[line - 1] in "\r\n" and is_opener(at)
+
+        if index in line_reopenings:
+            return True
+        start = max(reopened_at, -1 if outer_open is None else outer_open)
+        # The speech has to show its mark earlier in this paragraph. A paragraph without it can be narration (#3200).
+        if (start < 0 or index >= paragraph_end_after(start + 1) or not is_opener(start)
+                or not is_line_opener(index) or not breaks_line_on_purpose(start, index)):
+            return False
+        end = paragraph_end_after(index + 1)
+        lines, at = [index], text.find(mark, index + 1, end)
+        while at >= 0 and is_line_opener(at):
+            lines.append(at)
+            at = text.find(mark, at + 1, end)
+        if len(lines) == 1 and at >= 0:
+            # A hard wrap can also put a quoted term at the start of one line. The speech around a term goes on behind it.
+            # A tag that the list does not know looks the same, so the model decides.
+            if not _is_straight_closer_shaped(text, at):
+                return False
+            positions = mark_positions(mark)
+            end_at = bisect.bisect_left(positions, end)
+            if paragraph_span[3] == mark:
+                after = text.find(mark, at + 1, end)
+                tail = text[at + 1:end if after < 0 else after]
+                if tail.strip() and not _is_quote_reporting_tag(tail) and positions[end_at - 1] + 1 < paragraph_span[2]:
+                    if after < 0:
+                        wrapped_terms[index] = at + 1
+                    return False
+            elif (end_at - bisect.bisect_right(positions, at)) % 2:
+                return False  # a mark would stay without a partner, so a speech inside this speech starts the line
+        line_reopenings.update(lines)
+        return True
+
+    def is_opener(at):
+        return _is_straight_opener_shaped(text, at) and not _is_straight_closer_shaped(text, at)
 
     def is_unverified_boundary(position):
         return crossed_paragraph or _is_reopen_after_attribution(text, position, at_boundary=True)
@@ -863,6 +978,17 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 pending_source_label = (opening, *candidate, raw)
         current.clear()
 
+    def open_after_missing_close(index):
+        nonlocal unverified_split, unresolved_cut, crossed_paragraph, unverified_continuation, saw_quote
+        flush()
+        open_outer(index)
+        repairs.append({"code": "inferred_missing_close_quote", "position": index})
+        unverified_split |= is_unverified_boundary(index)
+        unresolved_cut = False
+        crossed_paragraph = False
+        unverified_continuation = False
+        saw_quote = True
+
     # The depth before each character, kept only when the scan settled a
     # term on a pair it read as enclosing (see below).
     depth_trace = [] if _settled_single_levels else None
@@ -881,6 +1007,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             # Each interrupted turn adds a level. A title in another
             # style between turns does not close the interrupted speech.
             restart_depth = depth == 1 or interrupted_turn == (char, depth)
+            if index > uncertain_start:
+                unmarked_lead = index
             if index > uncertain_start and not is_settling_closer(index, char):
                 carried_ranges.append((uncertain_start, index))
                 if (uncertain_start == 0 and depth == 1 and char == guillemet_open
@@ -1197,14 +1325,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             elif is_missing_close(index, char):
                 # The next opener begins a separate speech. Nesting it
                 # would take the narration after its closer into speech.
-                flush()
-                open_outer(index)
-                repairs.append({"code": "inferred_missing_close_quote", "position": index})
-                unverified_split |= is_unverified_boundary(index)
-                unresolved_cut = False
-                crossed_paragraph = False
-                unverified_continuation = False
-                saw_quote = True
+                open_after_missing_close(index)
                 continue
             elif char == '“':
                 if len(closers_after(index, 2)) >= 2:
@@ -1245,6 +1366,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                     # closers between fragments: “Ha!”Haha!”Hahaha!” An inch
                     # mark later in the narration is not one of those closers,
                     # so the speech closes at this mark (6” falls in narration).
+                    if reads_post_carry and not text[index + 1:next_close[0]].strip():
+                        doubled_closers.add(index)
                     continue
             if char == '”' and open_stack and open_stack[-1] in ('“', '„'):
                 # Close the innermost English or Polish pair (#2473).
@@ -1348,18 +1471,49 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 saw_quote = True
                 continue
             if depth and check_straight_reopening(index, char):
-                if depth == 1 and outer_continuations is not None:
-                    outer_continuations.append(index)
+                if depth == 1:
+                    reopened_at = index
+                    if outer_continuations is not None:
+                        outer_continuations.append(index)
                 saw_quote = True
                 continue
-            if (depth == 1 and outer_opener == char
-                    and (terms_end := _get_same_mark_terms_end(text, index, paragraph_end_after(index + 1)))):
+            # A speech that runs into the chunk has no opener here. Its terms and its paragraphs read alike (#3199, #3200).
+            carries_mark = reads_spacing and depth == initial_depth == 1 and outer_opener is None and initial_outer_opener == char
+            terms_limit = paragraph_end_after(index + 1)
+            if carries_mark and (term_close := text.find(char, index + 1, terms_limit)) >= 0:
+                # Other speeches can follow in this chunk, so only the first mark behind the term can end the carried speech.
+                terms_limit = max(term_close, text.find(char, term_close + 1, terms_limit)) + 1
+            in_speech = depth == 1 and (outer_opener == char or carries_mark)
+            terms_end = in_speech and _get_same_mark_terms_end(text, index, terms_limit)
+            reopens_line = reads_spacing and in_speech and not terms_end and check_line_reopening(index, char)
+            if index in wrapped_terms:
+                terms_end = wrapped_terms[index]
+                reads_later_marks = unverified_split = True
+                carried_ranges.append((terms_end, paragraph_end_after(terms_end)))  # speech or a tag
+            if terms_end:
                 # Keep the term verbatim for a model reply, but do not
                 # certify either reading of the straight marks (#3023).
+                reads_later_marks |= carries_mark
                 skip_until = terms_end
                 inner_terms.append((index, skip_until))
                 current.append(text[index:skip_until])
                 nested_straight = True
+                continue
+            if reopens_line:
+                # Each line of a verse can repeat the mark. Only the last line closes the speech (#3091).
+                reads_later_marks = True
+                line_continuations.append(index)
+                if outer_continuations is not None:
+                    outer_continuations.append(index)
+                saw_quote = True
+                continue
+            if (reads_spacing and in_speech and index == unmarked_lead
+                    and is_opener(index) and text[index - 1].isspace()
+                    and _get_straight_term_close(text, index, paragraph_end_after(index + 1)) is None):
+                # The paragraph began without the mark, and this one opens. So the speech before it lost its closer (#3200).
+                reads_later_marks = True
+                open_after_missing_close(index)
+                outer_opener = char
                 continue
             # The carried mark describes only the outer speech. At a
             # deeper cut the inner opener is unknown.
@@ -1625,9 +1779,17 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if later_reading:
                 hint_options.update(speeches=single_speeches, open_ranges=open_ranges, adopted=opened_single_spans,
                                     is_copy=is_copy, before_asked_her="before_asked_her" in context)
-            reading = _get_auto_quote_reading(text, _all_single_spans, auto_quote_roles, previous_tail,
+            pairing_text = text
+            if later_reading:
+                # Without these marks the others pair, so each quotation keeps its role (#4541, #3091).
+                pairing_text = _get_text_without_marks(text, doubled_closers.union(line_continuations))
+            reading = _get_auto_quote_reading(pairing_text, _all_single_spans, auto_quote_roles, previous_tail,
                                               next_head, abstention_sink=abstentions, **hint_options)
             result.update(reading)
+            if doubled_closers and later_reading:
+                result["auto_quote_unverified"] = True  # the model still splits
+            if line_continuations:
+                result["auto_quote_continuations"] = tuple(sorted({*line_continuations, *reading.get("auto_quote_continuations", ())}))
             if dash_speeches and reading.get("auto_quote_spans"):
                 result["dash_speeches"] = dash_speeches
             if abstentions:
@@ -1669,7 +1831,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                                    for start_pos, end_pos in merged_outer]
     if outer_closers:
         result["outer_quote_closers"] = outer_closers
-    reads_post_carry = not earlier_reading and not before_post_carry
+    if doubled_closers:
+        result["doubled_quote_closers"] = sorted(doubled_closers)
+    if doubled_closers or reads_later_marks:
+        result.update(reads_later_marks=True, reads_post_carry=True)
     if deferred_reopening:
         if before_post_carry:
             # Compare the saved roles too, including any later turn and tag.
@@ -1690,12 +1855,17 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     if tagged and not before_post_carry:
         # Only Lexical takes this reading. Resume can still check the original split.
         result.update(lexical_dash_singles=tagged, reads_post_carry=True)
-    if (reads_post_carry or (before_post_carry and tagged)) and auto_quote_roles is False:
+    if (reads_post_carry or (before_post_carry and (tagged or nested_single))) and auto_quote_roles is False:
         if "carried_speech_restart" in result:
             result["reads_post_carry"] = True
-        if single_outer and not (nested_single or uncertain_single or result.get("exact_sibling_regions")):
+        if single_outer and not (uncertain_single or result.get("exact_sibling_regions")):
             reading = _get_tagged_single_reading(text, result, single_outer)
-            if before_post_carry and reading.get("tagged_single_speech"):
+            if before_post_carry and nested_single:
+                # Before #4536 a turn that holds a quotation took the tag from the other turns. Quotes mode saved that split.
+                # A reply of the model cannot narrate a tagged turn.
+                if reading.get("tagged_single_speech"):
+                    result.update(older_nested_regions=result["regions"], regions=reading["regions"], tagged_single_speech=True)
+            elif before_post_carry and reading.get("tagged_single_speech"):
                 # A save made after #3215 but before #4466 speaks the other tagged singles.
                 result["older_tagged_single_regions"] = reading["regions"]
             elif not before_post_carry:
@@ -1784,7 +1954,9 @@ def _analyze_quote_remainder(text, boundary, analysis, auto_quote_roles):
     """Read the rest of a cut chunk without letting the carried words supply a speech tag."""
     context = analysis.get("chunk_quote_context", {})
     options = {key: context[key] for key in ("allow_open_end", "mixed_siblings", "next_head", "earlier_reading",
-                                              "is_copy", "before_asked_her") if key in context}
+                                              "is_copy", "before_asked_her", "line_width") if key in context}
+    if boundary and "line_width" not in options:
+        options["line_width"] = _get_line_layout(text)[1]
     return analyze_outer_quote_regions(text[boundary:], auto_quote_roles=auto_quote_roles, **options)
 
 
