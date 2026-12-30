@@ -114,6 +114,8 @@ VERBALIZE = SPOKEN_SYMBOLS
 # it usually brackets sung dialogue, and "music note la la la music note" is
 # worse than leaving it in place.
 ELONGATION_CHARS = frozenset("~～")
+# Between two digits it draws out no word: "3~5 days" is a range like "3-5 days" (#4441).
+_RANGE_TILDE_RE = re.compile(rf"(?<=\d)[{''.join(sorted(ELONGATION_CHARS))}]+(?=\d)")
 MUSIC_CHARS = frozenset("♪♫")
 
 # Appended to an entry's existing instruct when a cue is removed from the text,
@@ -231,13 +233,15 @@ def strip_strikethrough(text):
     return "".join(parts)
 
 
-def extract_delivery_cues(text, *, strip_struck_text=True):
+def extract_delivery_cues(text, *, strip_struck_text=True, keep_number_ranges=True):
     """Strip delivery cues from text, returning (text, instruct_hints).
 
     Bracketing music notes mark sung dialogue and become a hint. A lone
     mid-sentence note has no safe interpretation, so it is left in place and
     reported for review rather than guessed at. Paired ASCII markdown
     strikethrough (``~~text~~``) is dropped without emitting an elongation hint.
+    A tilde between digits becomes a hyphen, also without a hint. Takes from before
+    #4441 say "35" for "3~5", which keep_number_ranges=False still reads.
     """
     hints = []
     stripped = text.strip()
@@ -247,6 +251,8 @@ def extract_delivery_cues(text, *, strip_struck_text=True):
         hints.append(SUNG_HINT)
     if strip_struck_text:
         text = strip_strikethrough(text)
+    if keep_number_ranges:
+        text = _RANGE_TILDE_RE.sub("-", text)
     if any(char in ELONGATION_CHARS for char in text):
         text = "".join(c for c in text if c not in ELONGATION_CHARS)
         hints.append(ELONGATION_HINT)

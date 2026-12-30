@@ -499,11 +499,11 @@ def build_epub_readaloud(*, script_entries, **inputs):
 def _build_matching_book(script_entries, **inputs):
     """Match the whole EPUB and the takes under one reading, newest first.
 
-    Before #4343 the voice kept struck words. Before #3831 it also said
-    "star" for "――☆――". Only retry a reading that can change the words.
+    Before #4441 the voice said "35" for "3~5". Before #4343 it kept struck
+    words, and before #3831 it also said "star" for "――☆――". Only retry a
+    reading that can change the words.
     """
-    from speech_policy import SIGNS_OF_3768
-    from speech_text import SPEECH_BEFORE_4343, get_speech_normalization
+    from speech_text import SAVED_SPEECH_READINGS, SPEECH_BEFORE_4343, get_speech_normalization
     texts = {}
     today = _matched_book.set((True, texts))
     try:
@@ -511,7 +511,7 @@ def _build_matching_book(script_entries, **inputs):
     except _ExportCancelledError:
         raise
     except ValueError:
-        for reading in (SPEECH_BEFORE_4343, SIGNS_OF_3768):
+        for reading in SAVED_SPEECH_READINGS:
             if reading == SPEECH_BEFORE_4343 and not any("~~" in text for text in texts):
                 continue
             former = get_former_entries(script_entries, reading)

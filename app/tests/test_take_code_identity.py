@@ -778,6 +778,23 @@ class ReviewTests(unittest.TestCase):
         code = get_app_code()
         self.assertEqual([], sorted(code.boundaries - code.used_boundaries))
 
+    def test_every_boundary_names_the_place_of_its_code(self):
+        """#4506: a render trace knows code by the module that holds it, not by the one that passes it on."""
+        modules, moved = {}, {}
+        for key in sorted(get_app_code().boundaries):
+            home = key
+            while home.count('.') == 1:  # A method is always in the module of its class.
+                module, name = home.split('.')
+                code = modules.setdefault(module, None) or identity._AppModule(get_app_source(module))
+                modules[module] = code
+                if name in code.definitions:
+                    break
+                (target,) = code.imports[name]
+                home = '.'.join(target)
+            if home != key:
+                moved[key] = home
+        self.assertEqual(moved, identity._MOVED_BOUNDARIES)
+
     def test_every_render_that_can_get_a_receipt_starts_at_an_entry_point(self):
         callers = set()
         for path in APP.glob('*.py'):
@@ -1582,7 +1599,8 @@ class RenderTrace:
 
     def __init__(self):
         self.covered = set(get_app_code().found)
-        self.outside = get_app_code().boundaries | identity._LOG_TEXT_HELPERS | self.FILE_CALLS | {'an import'}
+        self.outside = (get_app_code().boundaries | set(identity._MOVED_BOUNDARIES.values())
+                        | identity._LOG_TEXT_HELPERS | self.FILE_CALLS | {'an import'})
         self.keys = {}
         self.ran = set()
         self.escaped = {}      # code outside the identity -> the covered code that ran it
@@ -1666,7 +1684,7 @@ class RenderTraceTests(unittest.TestCase):
               'clone': {'type': 'clone', 'ref_audio': 'x.wav', 'ref_text': 'Reference.'},
               'lora': {'type': 'lora', 'adapter_path': 'adapter'}}
 
-    def trace_renders(self, kind, modes=('single', 'parallel', 'native'), hidden=()):
+    def trace_renders(self, kind, modes=('single', 'parallel', 'native'), hidden=(), voices=None):
         from fastapi import BackgroundTasks
         from tests.test_audio_generation_cancellation import AudioGenerationCancellationTests
         from tests.test_occurrence_pronunciation_generation import rule
@@ -1688,7 +1706,7 @@ class RenderTraceTests(unittest.TestCase):
                 manager._update_chunk_fields_by_uid('line-1', text='Ann Ann', pronunciation_rules=[rule(uid='line-1')])
                 manager.engine = engine
                 (root / 'voice_config.json').write_text(
-                    json.dumps({'NARRATOR': self.VOICES[kind]}), encoding='utf-8', newline='')
+                    json.dumps(voices or {'NARRATOR': self.VOICES[kind]}), encoding='utf-8', newline='')
                 with trace:
                     asyncio.run(render(mode, indices))
                 rows = manager.load_chunks()
@@ -1702,6 +1720,19 @@ class RenderTraceTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 trace, escaped = self.trace_renders(kind)
                 self.assertLessEqual(set(identity._ENTRY_POINTS), trace.ran)
+                self.assertEqual({}, escaped)
+                self.assertEqual(set(), trace.samples)
+
+    def test_a_render_through_a_link_or_another_spelling_runs_only_covered_code(self):
+        """#4506: the helpers that read these names moved, and the trace took them for unknown code."""
+        voice = self.VOICES['custom']
+        for voices, helper in (
+                ({'NARRATOR': {'alias_of': 'Storyteller'}, 'Storyteller': voice}, 'get_normalized_speaker_label'),
+                ({'Narrator': voice}, 'get_main_speaker_identity_key'),
+                ({'Nàrrator': voice}, 'get_speaker_identity_key')):
+            with self.subTest(helper):
+                trace, escaped = self.trace_renders('custom', ('single',), voices=voices)
+                self.assertIn('luke_identity_keys.' + helper, trace.ran)
                 self.assertEqual({}, escaped)
                 self.assertEqual(set(), trace.samples)
 

@@ -2,6 +2,7 @@
 import functools
 import re
 import logging
+import unicodedata
 
 
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
@@ -33,6 +34,7 @@ _SPACE_RE = re.compile(r"[ \t]{2,}")
 # need inside a word and so goes only beside an emoji.
 _EMOJI_JOINER_RE = re.compile("[\uFE0E\uFE0F\u20E3]|(?<=[\uFE0F\u2190-\u2BFF\U0001F000-\U0001FAFF])\u200D"
                               "|\u200D(?=[\u2190-\u2BFF\U0001F000-\U0001FAFF])")
+_SIGNED_MONEY_RE = re.compile(r"(\S)\u2212(?=\.?\d)")
 # A dot with a space before it and a digit right after it is a decimal point, as in
 # "Colt. .45", and stays (#3904). Three spaced dots before a digit are an ellipsis.
 _ORPHAN_PUNCT_RE = re.compile(r"\.(?:\s+\.){2,}(?=\d)|(?:\.\s*){2,}(?!(?<=\s\.)\d)")
@@ -148,14 +150,24 @@ def verbalize_symbols(text):
     return (text.translate(table) if table else text), transformations
 
 
+def _get_ascii_money_signs(text):
+    """Write the U+2212 minus of "£−500" as the "-" of "£-500", which is not dropped as a symbol (#4526)."""
+    return _SIGNED_MONEY_RE.sub(
+        lambda match: match[1] + "-" if unicodedata.category(match[1]) == "Sc" else match[0], text)
+
+
+# Takes from before #4020, #4441 and #4526 say "35" for "3~5" and "£ 500" for "£−500", and they read out numbers of more
+# than 18 digits. So does every older reading. This one has today's rules for everything else.
+SPEECH_BEFORE_TCI3 = "before-4020-4441-4526"
 # Books cut after #3831 but before #4343 have today's signs and still say struck words.
 SPEECH_BEFORE_4343 = "before-4343"
+SAVED_SPEECH_READINGS = (SPEECH_BEFORE_TCI3, SPEECH_BEFORE_4343, SIGNS_OF_3768)
 
 
 def get_prelexicon_speech_normalization(text, contextual_breaks=True):
     """Return the exact prepared coordinate space before pronunciation substitution.
 
-    Older takes can use SIGNS_OF_3768 or SPEECH_BEFORE_4343.
+    Older takes can use a saved speech reading.
     """
     if not text:
         return {"text": text, "changed": False, "transformations": [],
@@ -174,8 +186,11 @@ def get_prelexicon_speech_normalization(text, contextual_breaks=True):
             "count": removed,
         })
     before_cues = normalized
-    normalized, hints = extract_delivery_cues(normalized, strip_struck_text=contextual_breaks is True)
-    if contextual_breaks == SPEECH_BEFORE_4343:
+    read_current_numbers = contextual_breaks is True
+    strip_struck_text = read_current_numbers or contextual_breaks == SPEECH_BEFORE_TCI3
+    normalized, hints = extract_delivery_cues(normalized, strip_struck_text=strip_struck_text,
+                                              keep_number_ranges=read_current_numbers)
+    if contextual_breaks in (SPEECH_BEFORE_TCI3, SPEECH_BEFORE_4343):
         contextual_breaks = True
     if hints or normalized != before_cues:
         transformations.append({"type": "delivery_cues", "hints": hints})
@@ -199,8 +214,14 @@ def get_prelexicon_speech_normalization(text, contextual_breaks=True):
             transformations.append({"type": "spoken_symbol" if word else "dropped_reference_mark",
                                     "symbol": symbol, "replacement": word})
     normalized = re.sub(rf"(?:(?<!\s)\s+)?{SCENE_BREAK_MARKER}\s*", ". ", normalized)
+    if read_current_numbers:
+        signed = _get_ascii_money_signs(normalized)
+        if signed != normalized:
+            normalized = signed
+            transformations.append({"type": "normalized_minus_sign"})
     # Money with cents, rising ranges and slash dates (#1546), before symbols.
-    normalized, number_transformations = verbalize_numbers(normalized, get_book_date_order())
+    normalized, number_transformations = verbalize_numbers(
+        normalized, get_book_date_order(), read_legacy_amounts=not read_current_numbers)
     transformations.extend(number_transformations)
     if contextual_breaks is True:
         joiners = _EMOJI_JOINER_RE.findall(normalized)
@@ -256,9 +277,10 @@ def get_speech_normalization(text, contextual_breaks=True):
     # A clause separator is an authored continuation cue. Adding a full stop
     # after it creates malformed TTS input (",." / ";." / ":."). At the end of a damaged
     # line a two-way quote opens nothing, so the words before it decide here too.
+    current_punctuation = contextual_breaks is True or contextual_breaks == SPEECH_BEFORE_TCI3
     appended_period = (bool(stripped) and not is_sentence_terminated(stripped, TWO_WAY_QUOTES)
                        and not has_trailing_punctuation(stripped, ',;:…', TWO_WAY_QUOTES)
-                       and not (contextual_breaks is True and has_cjk_closing_bracket(stripped)))
+                       and not (current_punctuation and has_cjk_closing_bracket(stripped)))
     bounded = stripped + "." if appended_period else stripped
     if bounded != normalized:
         transformations.append({"type": "normalized_sentence_boundary",
@@ -267,7 +289,7 @@ def get_speech_normalization(text, contextual_breaks=True):
     normalized = bounded
     # The prelexicon step may switch wordless marks to a still older reading.
     # Keep the risk categories of the requested sign rules in the final proof.
-    signs = True if contextual_breaks == SPEECH_BEFORE_4343 else contextual_breaks
+    signs = True if current_punctuation or contextual_breaks == SPEECH_BEFORE_4343 else contextual_breaks
     result = {"text": normalized, "changed": normalized != original,
               "transformations": transformations,
               "risk_categories": get_speech_risks(original, signs)}

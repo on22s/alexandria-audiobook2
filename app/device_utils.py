@@ -19,6 +19,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from gpu_stats import system_has_gpu, is_oom_failure, is_allocation_failure  # noqa: F401
 
 
+def is_numbered_cuda_device(device):
+    """True for 'cuda:N'. N has ASCII digits only, because isdigit() also accepts '²'.
+
+    Three digits hold every index that torch can represent (0 to 127) and keep
+    int() far from its limit on long numbers.
+    """
+    return re.fullmatch(r"cuda:[0-9]{1,3}", device) is not None
+
+
 def normalize_device(device_str, allow_auto=True):
     """Return the canonical PyTorch device name for accepted user syntax."""
     value = str(device_str or "auto").strip().lower()
@@ -28,7 +37,7 @@ def normalize_device(device_str, allow_auto=True):
         return value
     if value in ("cpu", "cuda", "mps"):
         return value
-    if value.startswith("cuda:") and value[5:].isdigit():
+    if is_numbered_cuda_device(value):
         return value
     allowed = "auto, cpu, cuda, cuda:N, mps, rocm, or hip"
     raise ValueError(f"Unsupported device '{device_str}'; expected {allowed}")
