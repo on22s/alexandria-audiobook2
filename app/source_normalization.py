@@ -1,11 +1,14 @@
 """Explicit, auditable normalization for known source-text corruption."""
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
+from collections import Counter, defaultdict
 from functools import lru_cache
 import re
 import unicodedata
 
-from orsted_chapter_headings import get_chapter_heading_offsets
+from orsted_chapter_headings import (
+    get_chapter_heading_offsets, is_heading_lookalike, is_keyword_chapter_heading, is_weak_chapter_heading)
+from speech_policy import is_sentence_terminated
 
 
 KNOWN_SOURCE_CORRUPTIONS = {"саге": "care", "пар": "nap"}
@@ -409,7 +412,8 @@ _LEGAL_SENTENCE_CHAR = (
     rf"\s+(?-i:(?=[A-Z])){_STATUTE_TYPE}|"
     rf"\b(?:from|with)\s+the\s+{_COUNTRY_ABBREVIATION}"
     r"\s+(?-i:Copyright\s+(?:Office|Clearance\s+Center))(?=\Z|[.,!]|\s+(?:and|or)\b)|"
-    rf"\b{_COUNTRY_ABBREVIATION}(?=\Z|\s+(?-i:[a-z])|,)|"
+    # Each text has one reading here. "U.S.," had two, and fifty of them never finished.
+    rf"\b{_COUNTRY_ABBREVIATION}(?=\Z|\s+(?-i:[a-z]))|\bU\.\s[SK]\.(?=,)|"
     r"\b(?:[a-z]\.){2,}(?=,)|\.(?=,)|[^.!?…;])")
 _PROTECTED_WORK = r"(?:book|publication|work|e-?book)\b"
 _REPRODUCTION_NOTICE = (
@@ -418,15 +422,35 @@ _REPRODUCTION_NOTICE = (
     r"(?:\s*,\s*(?:with|without)\s+(?:the\s+)?(?:prior\s+)?(?:written\s+)?permission"
     r"(?:\s+(?:of|from)\s+[^,.!?…;]{1,60})?\s*,)?\s+be\s+"
     r"(?:[^.!?…;]{0,80}?\s)?(?:copied|reproduced|transmitted)\b")
+# A notice can go on with where to ask for permission (#4688). Only names, numbers, web
+# addresses and these words may follow "contact", so a story sentence never passes for it.
+_ADDRESS_WORD = (
+    r"(?:\w[\w.+-]*@[\w.-]*\w|(?:https?://|www\.)[^\s,]*\w/?|[\w.-]+\.(?:com|net|org)(?:/[^\s,]*\w)?|"
+    r"(?:[A-Z]\.)+|(?-i:St|Ave|Blvd|Rd|Inc|Ltd|Co|Corp|Dept|No)\.|&|c/o|(?-i:[A-Z])[\w'’-]*|[(+#]*\d[\w()/-]*|"
+    r"(?-i:an?|the|of|and|or|at|to|by|for|in|on|via|your|please|publishers?|authors?|press|permissions?|rights|requests?|"
+    r"copyright|holders?|owners?|agent|address(?:ed)?|attention|department|division|imprint|member|group|"
+    r"below|above|following|online|website|mail(?:ed)?|e-?mail(?:ing)?|writ(?:e|ing)|contact(?:ing)?|visit|call))")
+_ADDRESS = rf"(?:[\s,:]+{_ADDRESS_WORD})*[\s,:]*"
+_PERMISSION_SENTENCE = (
+    r"(?:(?:for\s+(?:(?:further|more|additional)\s+)?(?:information|permissions?)(?:\s+requests?)?"
+    r"(?:\s[^.!?…;:,]{0,80}\b(?:permission|rights|reproduc\w+|cop(?:y|ies)|excerpts?)\b[^.!?…;:,]{0,60})?"
+    r",?\s+(?:please\s+)?(?:contact|address|write|e-?mail|visit|see|call)\b"
+    r"|(?:(?:all|any)\s+)?(?:requests|inquiries|enquiries)\b[^.!?…;:]{0,100}?\sshould\s+be\s+"
+    r"(?:addressed|directed|sent|submitted|made)\b"
+    rf"|if\s+you\s+would\s+like\s+(?:permission\s+)?to\s+use\s+[^.!?…;]{{0,60}}?\b(?:this|the)\s+{_PROTECTED_WORK}"
+    r"[^.!?…;]{0,120}?\b(?:permission\s+must\s+be\s+obtained|please\s+contact)\b"
+    rf"|(?:reprinted|used)\s+(?:by|with)\s+permission\b){_ADDRESS}"
+    r"|thank\s+you\s+for\s+your\s+support\s+of\s+the\s+author['’]s\s+rights)")
 # Require a legal opening and the end of the paragraph. A legal term in a
 # story sentence, or a real notice followed by narration, does not prove a boundary.
 _LEGAL_NOTICE = (
+    rf"(?:\.\s+{_PERMISSION_SENTENCE}|"
     rf"(?:\.\s+(?:{_REPRODUCTION_NOTICE}|"
     rf"(?:in accordance with|except as permitted (?:by|under)|under)\s+"
     rf"{_COPYRIGHT_STATUTE})"
     rf"|\s+under\s+{_COPYRIGHT_STATUTE}"
     r"|,\s+including\s+the\s+right\s+(?:to\s+reproduce|of\s+reproduction)\b)"
-    rf"{_LEGAL_SENTENCE_CHAR}*[.!]?\Z")
+    rf"{_LEGAL_SENTENCE_CHAR}*)(?:[.!]\s+{_PERMISSION_SENTENCE})*[.!]?\Z")
 # Match metadata-shaped lines, not publisher keywords mentioned in prose.
 # Nothing but a rights page is made of these lines, so one of them also shows that
 # the page goes on after an ordinary sentence (#4658).
@@ -443,6 +467,9 @@ _RIGHTS_LINES = (
     r"library of congress(?: cataloging-in-publication(?: data)?)?[. ]*$|cataloging-in-publication|"
     r"(?:LCCN|LCGFT|CYAC|LCC\s+P)\b")
 _RIGHTS_LINE = re.compile(rf"^\s*(?:{_RIGHTS_LINES})", re.IGNORECASE)
+_RIGHTS_NOTICE = re.compile(rf"\s*{_ALL_RIGHTS_RESERVED}{_LEGAL_NOTICE}", re.IGNORECASE)
+# The one phrase that a notice quotes. Any other quote mark is speech.
+_ATTENTION_LINE = re.compile(r"[“\"](Attention: [A-Z][\w ]{0,40},?)[”\"]")
 _PUBLISHER_SIGNATURES = re.compile(
     rf"^\s*(?:{_RIGHTS_LINES}|"
     rf"{_ALL_RIGHTS_RESERVED}(?!\s*[.,;:!?…—–])|first published in|"
@@ -461,6 +488,8 @@ _PUBLISHER_SIGNATURES = re.compile(
 # A colophon paragraph is short. Long prose that happens to mention a publisher
 # is story, not front matter.
 _MAX_COLOPHON_PARAGRAPH_CHARS = 400
+# A notice that is legal text from its first word to its last can be longer (#4688).
+_MAX_RIGHTS_NOTICE_CHARS = 1200
 # Colophon blocks sit at the very ends. Never strip from the middle of a book.
 # A colophon runs 10-30 paragraphs regardless of book length, so the share
 # alone is too tight on a short book and the floor alone too loose on a long
@@ -491,8 +520,163 @@ def _is_colophon_paragraph(paragraph):
     if _is_navigation_paragraph(text):
         return True
     if len(text) > _MAX_COLOPHON_PARAGRAPH_CHARS:
-        return False
+        return len(text) <= _MAX_RIGHTS_NOTICE_CHARS and bool(_RIGHTS_NOTICE.match(text))
     return bool(_PUBLISHER_SIGNATURES.search(text))
+
+
+def _has_joined_heading(lines, following):
+    """True when a weak heading, such as "Part One" or "1", sits below a publisher line (#4686).
+
+    With another publisher line after it, it is part of the title on the rights page.
+    """
+    return any(is_weak_chapter_heading(line) and any(map(_PUBLISHER_SIGNATURES.search, lines[:index]))
+               and not any(map(_PUBLISHER_SIGNATURES.search, (*lines[index + 1:], *following)))
+               for index, line in enumerate(lines))
+
+
+# A contents page prints one line per chapter (#4694). A line is an entry only when the
+# book prints it again further on, so the list is known by the book and not by its wording.
+_CONTENTS_HEADING = re.compile(r"\W*(?:table\s+of\s+)?contents(?:\s+page)?\W*", re.IGNORECASE)
+_CONTENTS_PAGE_NUMBER = re.compile(r"[\s.·…_]+(?:\d{1,4}|(?-i:[ivxl]+))\W*$", re.IGNORECASE)
+# The one label that many publishers list last and print nowhere else.
+_CONTENTS_LAST_LABEL = re.compile(r"(?:\w+\s+)?newsletters?", re.IGNORECASE)
+_CONTENTS_NUMBERED_TITLE = re.compile(r"(?:\d{1,3}|[IVXLC]+)[.:)]\s")
+# A file can hold any number of contents headings. A book has one or two near its front.
+_MAX_CONTENTS_HEADINGS = 3
+_MIN_CONTENTS_ENTRIES = 2
+# With only a few lines after it, a list cannot be told from the text itself.
+_MIN_LINES_AFTER_CONTENTS = 20
+_MAX_CONTENTS_LINE_CHARS = 160
+# An entry can wrap, and a chapter can print its number and its title on two lines.
+_MAX_CONTENTS_ENTRY_LINES = 3
+# Labels such as "Cover", and entries that the book words another way, return nowhere.
+_MAX_UNMATCHED_CONTENTS_LINES = 8
+# Titles can be sentences, but more of them in a row are a story that the file holds twice.
+_MAX_CONTENTS_SENTENCES = 3
+
+
+def _is_numbered_title(line):
+    return is_keyword_chapter_heading(line) or bool(_CONTENTS_NUMBERED_TITLE.match(line))
+
+
+def _is_sentence_line(line):
+    """True for a line that can be story text and no title: "Run!", "“Who?”" or "Dear Mara,"."""
+    return not _is_numbered_title(line) and (
+        is_sentence_terminated(line) or line[:1] in "\"“‘「『" or is_heading_lookalike(line))
+
+
+def _get_contents_key(text):
+    return "".join(filter(str.isalnum, text.casefold()))
+
+
+def _get_contents_list(lines):
+    """-> (how many lines after a contents heading are its list, the line where the book starts), or None.
+
+    Entries must return later, in the same order. The list ends where its first entry comes
+    again, because the book starts there. A story without a heading can start before that, and
+    its short lines can return too. So a line that reads as a sentence is no last entry, and
+    after such a line that is no entry, only a numbered title continues the list.
+    """
+    lines = [line[:_MAX_CONTENTS_LINE_CHARS + 1] for line in lines]      # one character more marks a long line
+    keys = list(map(_get_contents_key, lines))
+    places = defaultdict(list)
+    for index in range(len(lines)):
+        joined = ""
+        for key in keys[index:index + _MAX_CONTENTS_ENTRY_LINES]:
+            if not key:
+                break
+            joined += key
+            places[joined].append(index)
+
+    def get_readings(index):
+        """(line count, key) for each way to read the entry that starts here."""
+        readings = []
+        for stop in range(index + 1, min(index + _MAX_CONTENTS_ENTRY_LINES, len(lines)) + 1):
+            readings.append((stop - index, "".join(keys[index:stop])))
+            bare = _get_contents_key(_CONTENTS_PAGE_NUMBER.sub("", lines[stop - 1]))
+            readings.append((stop - index, "".join([*keys[index:stop - 1], bare])))
+        return readings
+
+    def returns_later(key, index):
+        return key in places and places[key][-1] > index
+
+    entries, seen = [], Counter()
+    index = unmatched = sentences = 0
+    after_sentence = False
+    while (index < len(lines) and unmatched <= _MAX_UNMATCHED_CONTENTS_LINES
+           and len(lines[index]) <= _MAX_CONTENTS_LINE_CHARS):
+        if not keys[index]:
+            index += 1
+            continue
+        readings = get_readings(index)
+        if entries and any(key == entries[0][2] for _count, key in readings):
+            break
+        count, key = next((reading for reading in readings if returns_later(reading[1], index)), (0, ""))
+        sentences = sentences + 1 if _is_sentence_line(lines[index]) else 0
+        if sentences > _MAX_CONTENTS_SENTENCES:
+            break
+        if not count:
+            unmatched, after_sentence = unmatched + 1, after_sentence or sentences > 0
+            index += 1
+            continue
+        stop = index + count
+        # A part that numbers its chapters from 1 again repeats an entry, and another entry follows.
+        if seen[key] and not any(next_key in seen or returns_later(next_key, stop)
+                                 for _count, next_key in get_readings(stop)):
+            break
+        if after_sentence and not _is_numbered_title(lines[index]):
+            break
+        entries.append((index, stop, key))
+        seen[key] += 1
+        index, unmatched, after_sentence = stop, 0, False
+    while entries and _is_sentence_line(lines[entries[-1][0]]):
+        entries.pop()
+    if not entries:
+        return None
+    # The list ends with the first entry that completes the longest run in the order of the book.
+    list_end, end, ordered, openings = entries[-1][1], 0, [], []
+    for start, stop, key in entries:
+        # A title can come more than once, so also try the place that makes the run longer.
+        first = bisect_left(places[key], list_end)
+        following = bisect_right(places[key], ordered[-1]) if ordered else first
+        for place in sorted({*places[key][first:first + 1], *places[key][following:following + 1]}):
+            rank = bisect_left(ordered, place)
+            if rank == len(ordered):
+                end = stop
+            ordered[rank:rank + 1] = [place]
+            if not _PUBLISHER_SIGNATURES.search(lines[start]):
+                openings.append(place)
+    if len(ordered) < _MIN_CONTENTS_ENTRIES or len(lines) - end < _MIN_LINES_AFTER_CONTENTS:
+        return None
+    if end < len(lines) and _CONTENTS_LAST_LABEL.fullmatch(lines[end]):
+        end += 1
+    return end, min(openings or ordered)
+
+
+def _cut_contents_list(text, limit):
+    """-> (text before the contents page, text after it, where the book starts in that), or None.
+
+    Only a contents heading that starts before `limit` counts.
+    """
+    lines, offset = [], 0
+    for line in text.splitlines(keepends=True):
+        if line.strip():
+            lines.append((offset, offset + len(line.rstrip()), line.strip()))
+        offset += len(line)
+    headings = [index for index, (start, _stop, line) in enumerate(lines)
+                if start < limit and _CONTENTS_HEADING.fullmatch(line)]
+    for index in headings[:_MAX_CONTENTS_HEADINGS]:
+        found = _get_contents_list([line for _start, _stop, line in lines[index + 1:]])
+        if found:
+            count, opening = found
+            before, after = text[:lines[index][0]], text[lines[index + count][1]:]
+            # Keep one paragraph break between the two sides.
+            if not before.strip() or PARAGRAPH_BREAK.search(before[len(before.rstrip()):]):
+                after = after.lstrip()
+            else:
+                before = before.rstrip()
+            return before, after, lines[index + 1 + opening][1] - len(text) + len(after)
+    return None
 
 
 def _colophon_run(paragraphs, limit, reverse=False):
@@ -514,7 +698,7 @@ def _colophon_run(paragraphs, limit, reverse=False):
     for step, index in enumerate(order):
         if step >= limit:
             break
-        paragraph = paragraphs[index].strip()
+        paragraph = _ATTENTION_LINE.sub(r"\1", paragraphs[index]).strip()
         if not paragraph:
             # Blank paragraphs are neutral: an epub extractor leaves runs of
             # them inside a colophon, and counting them as evidence against
@@ -522,10 +706,13 @@ def _colophon_run(paragraphs, limit, reverse=False):
             continue
         reserved = re.match(_ALL_RIGHTS_RESERVED, paragraph, re.IGNORECASE)
         # A blank line between the lines, because "Prologue" counts only on a line of its own.
-        headings = get_chapter_heading_offsets("\n\n".join(paragraph.splitlines())).values()
+        lines = paragraph.splitlines()
+        headings = get_chapter_heading_offsets("\n\n".join(lines)).values()
         if any(not heading.startswith("volume") for heading in headings) and (
                 reserved or not _is_navigation_paragraph(paragraph) or _PUBLISHER_SIGNATURES.search(paragraph)):
             break                      # the book itself starts here
+        if _has_joined_heading(lines, [part.strip() for part in paragraphs[index + 1:index + 2]]):
+            break
         signature = _is_colophon_paragraph(paragraph)
         if signature and (not after_sentence or _RIGHTS_LINE.search(paragraph)):
             last_signature = step
@@ -559,28 +746,37 @@ def strip_publisher_matter(text):
     both ends rather than only the front.
 
     Only runs anchored at an end are removed, never a match in the middle, and
-    the whole book is never stripped. Returns the text and what was removed.
+    the whole book is never stripped. A contents page near the front also goes,
+    because the book itself proves its entries (#4694). It counts as front matter.
+    Returns the text and what was removed.
     """
-    # A marker is still there only when the front matter option is off: keep the notices.
-    if isinstance(text, _GutenbergBook) or _GUTENBERG_MARKER.search(text):
-        return str(text), {"front_paragraphs": 0, "back_paragraphs": 0}
+    nothing = {"front_paragraphs": 0, "back_paragraphs": 0}
     ranges = list(iter_source_paragraph_ranges(text))
-    paragraphs = [text[start:end] for start, end in ranges]
-    if len(paragraphs) < 8:
-        return text, {"front_paragraphs": 0, "back_paragraphs": 0}
-    limit = min(len(paragraphs) // 2,
-                max(_MIN_COLOPHON_WINDOW,
-                    int(len(paragraphs) * _MAX_COLOPHON_SHARE)))
-    front = _colophon_run(paragraphs, limit)
-    back = _colophon_run(paragraphs, limit, reverse=True)
+    # A marker is still there only when the front matter option is off: keep the notices.
+    if len(ranges) < 8 or _GUTENBERG_MARKER.search(text):
+        return str(text), nothing
+    limit = min(len(ranges) // 2, max(_MIN_COLOPHON_WINDOW, int(len(ranges) * _MAX_COLOPHON_SHARE)))
+    page = _cut_contents_list(text, ranges[limit][0])
+    before, after, opening = page or ("", text, len(text))
+    head = [before[start:end] for start, end in iter_source_paragraph_ranges(before)]
+    tail = [after[start:end] for start, end in iter_source_paragraph_ranges(after)]
+    # The heading stands for the page, so the rights page around it is still one run.
+    contents = ["Contents"] if page else []
+    paragraphs = [*head, *contents, *tail]
+    front = back = 0
+    if not isinstance(text, _GutenbergBook):
+        opening = len(head) + sum(start <= opening for start, _end in iter_source_paragraph_ranges(after))
+        front = _colophon_run(paragraphs, min(limit, opening))
+        back = _colophon_run(paragraphs, min(limit, len(tail)), reverse=True)
     if front + back > len(paragraphs) * 0.8:
         # Nearly all of it looks like a colophon: a broken or truncated source,
         # not a book with front matter. Leave it for the caller's gate to
         # reject rather than silently emptying it.
-        return text, {"front_paragraphs": 0, "back_paragraphs": 0}
-    start = ranges[front][0]
-    end = ranges[len(ranges) - back - 1][1]
-    return text[start:end], {"front_paragraphs": front, "back_paragraphs": back}
+        return text, nothing
+    kept = [*head[front:], *tail[max(0, front - len(head) - len(contents)):len(tail) - back]]
+    # A page that shared its paragraph with other lines counts as one.
+    front = max(len(contents), len(ranges) - len(kept) - back)
+    return "".join(kept), {"front_paragraphs": front, "back_paragraphs": back}
 
 
 _NORMALIZATION_STAGE_ORDER = {
