@@ -222,7 +222,7 @@ class CastListTruncationTest(unittest.TestCase):
                           return_value={"model_name": "m"}), \
                     patch("llm_provider.make_run_client", return_value=client), \
                     redirect_stdout(output):
-                code = cast_list.main([source, "--out", out])
+                code = cast_list.main([source, "--out", out, "--no-incremental"])
             self.assertEqual(0, code, output.getvalue())
             with open(out, encoding="utf-8") as handle:
                 provenance = json.load(handle)["provenance"]

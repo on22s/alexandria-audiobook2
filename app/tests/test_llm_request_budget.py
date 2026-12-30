@@ -12,7 +12,7 @@ from lmstudio_settings import get_active_llm_config, get_effective_max_tokens, T
 import three_pass_generate as tp
 import ruijerd_batch_script_jobs
 from tests.refactor_patch_helpers import patch_family
-from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.script_router_family import NO_CAST_YET, SCRIPT_ROUTER_FAMILY
 import badigadi_llm
 import generate_script
 
@@ -176,9 +176,9 @@ class ProfileBudgetAdmissionTests(unittest.TestCase):
             self.assertIsNone(script.three_pass_refusal([job]))
             # Both callers size with the one planned-context answer.
             context=script.get_planned_request_context(config)['context']
-            report=script.get_batch_script_source_preflight(job,'Narration. "Hello."',settings,context,None,None)
+            report=script.get_batch_script_source_preflight(job,'Narration. "Hello."',settings,context,None,NO_CAST_YET)
             job['prepared_source']['preflight']={'identity':ruijerd_batch_script_jobs.get_batch_script_sizing_identity('Narration. "Hello."',settings,None,32000),'report':report}
-            cached=script.get_batch_script_source_preflight(job,'Narration. "Hello."',settings,context,None,None)
+            cached=script.get_batch_script_source_preflight(job,'Narration. "Hello."',settings,context,None,NO_CAST_YET)
             self.assertEqual(32000,cached['context_length'])
             probe.assert_not_called()
 

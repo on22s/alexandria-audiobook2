@@ -28,7 +28,7 @@ from tests import test_ui_api_error_js as ui
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
 from utils import atomic_json_write
 import ruijerd_script_recovery_admission
-from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.script_router_family import NO_CAST_YET, SCRIPT_ROUTER_FAMILY
 from tests.three_pass_family import THREE_PASS_FAMILY
 
 
@@ -3034,7 +3034,7 @@ class ModelSystemTests(unittest.TestCase):
             self.assertEqual(enabled, "model_system" in spec["spec"]["params"])
             prints.add(spec["fingerprint"]["settings_sha256"])
             settings = script.get_script_sizing_settings(_config())
-            report, _ = script.get_batch_script_sizing({"model_system": enabled}, SOURCE, settings, 32768, None, None)
+            report, _ = script.get_batch_script_sizing({"model_system": enabled}, SOURCE, settings, 32768, None, NO_CAST_YET)
             self.assertEqual(int(enabled), sum(r["stage"] == "segment" for r in report["requests"]))
         self.assertEqual(2, len(prints))
         self.assertEqual(support.run_book("quotes", SOURCE), support.run_book("quotes", SOURCE, model_system=True))

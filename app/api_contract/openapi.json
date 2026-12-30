@@ -384,7 +384,7 @@
       "AttributionPreviewRequest": {
         "properties": {
           "cast_aliases": {
-            "default": false,
+            "default": true,
             "title": "Cast Aliases",
             "type": "boolean"
           },
@@ -3228,7 +3228,7 @@
             "type": "array"
           },
           "cast_list_incremental": {
-            "default": false,
+            "default": true,
             "title": "Cast List Incremental",
             "type": "boolean"
           },

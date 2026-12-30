@@ -24,7 +24,7 @@ from tests.test_issue_3250_3098_step1_recovery import (_CancelRun, _exact_region
 from utils import atomic_json_write
 import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
-from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.script_router_family import NO_CAST_YET, SCRIPT_ROUTER_FAMILY
 from tests.three_pass_family import THREE_PASS_FAMILY
 
 _SENTENCES = ("小林推开木门，看见院子里堆满了刚劈好的柴火。", "“你今天怎么回来得这么早？”母亲在厨房里问。",
@@ -388,7 +388,7 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
         job = {"filename": "book.txt", "input_path": str(self.source),
                **({"output_path": str(self.output)} if with_output else {})}
         with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(self.root)):
-            report, _ = script.get_batch_script_sizing(job, self.text, settings, 32768, None, None)
+            report, _ = script.get_batch_script_sizing(job, self.text, settings, 32768, None, NO_CAST_YET)
         return {key: report[key] for key in ("exceeds_output_ceiling", "largest_predicted_completion",
                                              "suggested_chunk_size", "chunk_count")}
 

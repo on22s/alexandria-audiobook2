@@ -93,7 +93,7 @@ class BatchScriptRequest(BaseModel):
     strip_front_matter: bool = True
     literal_source_preserving: StrictBool = False
     # Build a whole-book cast list for each book that has none before
-    # generating it (#653). Off by default: one extra request per book.
+    # generating it (#653). Off by default: it adds requests for each book.
     build_cast_lists: bool = False
     cast_list_settings: Optional[CastListBuildRequest] = None
 

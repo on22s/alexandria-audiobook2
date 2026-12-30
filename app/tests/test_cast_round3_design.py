@@ -1109,7 +1109,7 @@ class CastRound3ReplyShapeTests(unittest.TestCase):
                 source.write_text(f"Then {label} met Alice and Clara.", encoding="utf-8")
                 client = Client([rows] * 3)
                 with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(Path(directory) / "responses.log")):
-                    code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client)
+                    code = inc_fixtures.IncrementalCastTests.run_main(self, source, out, client, "--no-incremental")
                 self.assertEqual(0, code)
                 self.assertEqual(1, len(client.requests))
                 self.assertEqual(merged, json.loads(out.read_bytes())["cast"])

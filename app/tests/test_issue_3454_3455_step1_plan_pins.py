@@ -43,7 +43,7 @@ import three_pass_run_spec as run_spec
 from utils import atomic_json_write
 import ruijerd_batch_script_jobs
 from tests.refactor_patch_helpers import patch_family
-from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.script_router_family import NO_CAST_YET, SCRIPT_ROUTER_FAMILY
 from tests.three_pass_family import THREE_PASS_FAMILY
 import sylphiette_three_pass_preflight
 
@@ -961,7 +961,7 @@ class ScriptRouterCutPlanPlumbingTests(unittest.TestCase):
 
             with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)):
                 fresh_report, fresh_identity = script.get_batch_script_sizing(
-                    job, cjk, settings, 4500, None, None,
+                    job, cjk, settings, 4500, None, NO_CAST_YET,
                 )
             self.assertEqual(8, fresh_report["segmentation"]["chunks"])
             self.assertEqual(8, fresh_report["segmentation"]["llm_chunks"])
@@ -995,7 +995,7 @@ class ScriptRouterCutPlanPlumbingTests(unittest.TestCase):
             )
             with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)):
                 saved_report, _ = script.get_batch_script_sizing(
-                    job, cjk, settings, 4500, None, None,
+                    job, cjk, settings, 4500, None, NO_CAST_YET,
                 )
             self.assertEqual(2, saved_report["segmentation"]["chunks"])
             self.assertEqual(2, saved_report["segmentation"]["llm_chunks"])

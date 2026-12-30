@@ -851,11 +851,24 @@ def ensure_recovered_checkpoint_shape(checkpoint, fingerprint, chunk_count):
         _refuse_recovery_shape(field='checkpoint.reopen')
 
 
+def _get_resumed_run_config(config, saved_receipt):
+    """Settings that never held the cast switch keep the value the saved run started with.
+
+    The switch became on by default in #3781. Without this, an update alone would
+    refuse the resume as a Setup change that the user never made.
+    """
+    generation = config.get('generation') or {}
+    if saved_receipt is None or 'cast_list_incremental' in generation:
+        return config
+    started_on = (saved_receipt['spec'].get('settings') or {}).get('cast_aliases') is True
+    return {**config, 'generation': {**generation, 'cast_list_incremental': started_on}}
+
+
 def resolve_authoritative_run_spec(prepared_text, input_file, options, captured, run_id, *,
                                    legacy_runtime=False, saved_receipt=None, verify_runtime=False, legacy_layout=False,
                                    native_plan=False, native_identity=None):
     """Rebuild the run identity from source + saved settings, not artifacts."""
-    config = load_app_config(CONFIG_PATH)
+    config = _get_resumed_run_config(load_app_config(CONFIG_PATH), saved_receipt)
     settings = resolve_three_pass_generation_settings(
         config, bracket_roles=options.get('bracket_roles'), model_system=is_model_system_allowed(options))
     llm = get_active_llm_config(config)

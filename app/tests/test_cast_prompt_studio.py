@@ -37,7 +37,7 @@ class CastPromptStudioTests(unittest.TestCase):
             source, out = Path(directory)/'book.txt', Path(directory)/'cast.json'
             source.write_text('Alice, The Pilot, read {with braces}.', encoding='utf8')
             client = fixtures.Client([fixtures.ALICE])
-            self.assertEqual(0, self.run_main(source, out, client, config=CONFIG))
+            self.assertEqual(0, self.run_main(source, out, client, '--no-incremental', config=CONFIG))
             self.assertEqual(PRESET['whole_book_prompt'] + source.read_text(), client.requests[0]['messages'][0]['content'])
             evidence = json.loads(out.read_text())['provenance']
             self.assertEqual(hashlib.sha256(PRESET['whole_book_prompt'].encode()).hexdigest(), evidence['prompt_sha256'])
@@ -182,7 +182,7 @@ assert.strictEqual(persisted.prompts.cast_preset,'default');assert.strictEqual(p
                         patch('lmstudio_settings.get_active_llm_config', return_value=profile), \
                         patch('llm_provider.make_run_client', return_value=client), \
                         contextlib.redirect_stdout(io.StringIO()):
-                    self.assertEqual(1, cast_list.main([str(source), '--out', str(out)]))
+                    self.assertEqual(1, cast_list.main([str(source), '--out', str(out), '--no-incremental']))
                 self.assertEqual([], client.requests)
                 self.assertEqual(b'previous complete cast', out.read_bytes())
 

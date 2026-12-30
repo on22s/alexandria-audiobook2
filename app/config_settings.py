@@ -14,6 +14,7 @@ from types import UnionType
 
 from pydantic import (AfterValidator, BaseModel, BeforeValidator, Field, JsonValue, TypeAdapter,
                       ValidationError, field_validator, model_validator)
+from cast_list_settings import DEFAULT_INCREMENTAL
 from export_limits import MAX_PAUSE_MS
 from lora_evidence import TTS_MODEL_DEFAULTS
 from synthesis_settings import get_synthesis_window_settings, get_synthesis_recovery_settings
@@ -249,8 +250,10 @@ class GenerationConfig(BaseModel):
     # (attribution_prompt_variants.GROUP_RULE_7). Off by default: measured on
     # one light-novel chapter and five PDNC novels (#653), see that constant.
     three_pass_group_rule: bool = False
-    # #1931: one opt-in enables sequential discovery and explicit Pass 2 alias evidence.
-    cast_list_incremental: bool = Field(default=False, strict=True)
+    # #1931: one switch builds the cast list in parts and gives Pass 2 its aliases.
+    # On since #3781. A saved config keeps whatever it holds, so a saved false
+    # stays off; only a config that never held the option gets the new default.
+    cast_list_incremental: bool = Field(default=DEFAULT_INCREMENTAL, strict=True)
     cast_list_source_chars: int = Field(default=30000, ge=1, le=1200000, strict=True)
     cast_list_max_tokens: int = Field(default=8000, gt=0, strict=True)
     # Pass 2: every answer also gives the speaker's gender, age group (as they

@@ -34,7 +34,7 @@ from three_pass_generate import (three_pass_checkpoint_path, three_pass_manifest
                                  validate_three_pass_checkpoint)
 from utils import atomic_json_write
 from tests.refactor_patch_helpers import patch_family
-from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.script_router_family import NO_CAST_YET, SCRIPT_ROUTER_FAMILY
 from tests.three_pass_family import THREE_PASS_FAMILY
 
 MATRIX_ARTIFACT = os.environ.get(
@@ -1340,7 +1340,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
                                                   generation_settings=settings)
         chunks, *_ = worker.get_three_pass_planning_entries(book, settings, params)
         report = script.get_batch_script_source_preflight(
-            {'input_path': str(harness.source)}, book, settings, 32768, None, None)
+            {'input_path': str(harness.source)}, book, settings, 32768, None, NO_CAST_YET)
         self.assertEqual(2, report['chunk_count'])
         self.assertIn('past the Rev. Ash.', chunks[-1])
         output = str(harness.root / 'batch.json')

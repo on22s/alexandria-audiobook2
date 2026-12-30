@@ -1,12 +1,19 @@
-"""Shared, strict controls for experimental cast discovery (#1931)."""
+"""Shared, strict controls for building the cast list in parts (#1931)."""
+# On since #3781, for settings that never held the option. A saved false stays off.
+DEFAULT_INCREMENTAL = True
 DEFAULT_SOURCE_CHARS = 30000
 DEFAULT_MAX_TOKENS = 8000
 MAX_WINDOW_CHARS = 1200000
 
 
+def is_cast_built_in_parts(config):
+    """The saved switch, which also gives Step 2 the cast aliases."""
+    return (config.get('generation') or {}).get('cast_list_incremental', DEFAULT_INCREMENTAL) is True
+
+
 def get_cast_list_settings(config, *, incremental=None, source_chars=None, max_tokens=None):
     generation = config.get('generation') or {}
-    enabled = generation.get('cast_list_incremental', False) if incremental is None else incremental
+    enabled = generation.get('cast_list_incremental', DEFAULT_INCREMENTAL) if incremental is None else incremental
     chars = generation.get('cast_list_source_chars', DEFAULT_SOURCE_CHARS) if source_chars is None else source_chars
     tokens = generation.get('cast_list_max_tokens', DEFAULT_MAX_TOKENS) if max_tokens is None else max_tokens
     if type(enabled) is not bool:
