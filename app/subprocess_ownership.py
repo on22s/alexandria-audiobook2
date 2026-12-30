@@ -360,6 +360,9 @@ def get_owned_exit_result(path):
 
 def save_subprocess_stop_receipt(path):
     """Publish a complete stop receipt once. Readers poll for its existence."""
+    path = os.fsdecode(path)
+    if os.path.lexists(path):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), path)
     receipt = tempfile.NamedTemporaryFile(dir=Path(path).parent, delete=False)
     try:
         with receipt:
@@ -373,7 +376,7 @@ def save_subprocess_stop_receipt(path):
         try:
             os.link(receipt.name, path)
         except OSError as error:
-            if error.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
+            if error.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV):
                 raise
             # A standalone owner may lack the native no-overwrite move helper.
             try:

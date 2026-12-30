@@ -145,12 +145,13 @@ class PullRequestTextTests(unittest.TestCase):
     def test_a_later_issue_cannot_omit_its_closing_keyword(self):
         for line in ("Closes #1, #2", "Fixes #1, #2, #3", "RESOLVED: #1,#2.",
                      "Closed #1, fixes #2 ,\t#3", "Resolve #1,\r\n  #2", "**Fixes** #1, #2",
-                     "Fix #1 and #2", "Closes #1 #2", "Resolved #1, and #2"):
+                     "Resolved #1, and #2"):
             with self.subTest(line=line):
                 self.assert_one_problem(GOOD.replace("Closes #12", line), "Repeat")
 
     def test_nonclosing_lists_and_fenced_examples_do_not_trigger_the_guard(self):
         for line in ("Closes #1, closes #2.", "Closes #1.", "Part of #1, #2", "Related: #1, #2",
+                     "Fixes #1 and #2", "Closes #1; #2", "Closes #1 #2",
                      "Closes #1. See #2, #3.", "`encloses #1`. Fix #2.", "`a` Closes #1 `b`",
                      "Closes #1\n<!-- `Fixed #2` and resolves #3, #4 -->"):
             with self.subTest(line=line):
@@ -160,6 +161,31 @@ class PullRequestTextTests(unittest.TestCase):
             self.assertEqual([], check.get_problems(GOOD + block))
             self.assertEqual([], check.get_problems(GOOD + "Unmatched `\n" + block))
             self.assert_one_problem(GOOD + block + "`Resolves #4`", "backticks")
+
+    def test_fenced_examples_inside_markdown_containers(self):
+        for opening, continuation, fence in (("> ", "> ", "```"),
+                                              ("> > ", "> > ", "~~~"),
+                                              ("1. ", "   ", "~~~"),
+                                              ("- ", "  ", "```"),
+                                              ("- > ", "  > ", "~~~"),
+                                              ("-\t", "\t", "```"),
+                                              ("- Example\n\n    ", "    ", "~~~"),
+                                              ("10. Example\n\n    ", "    ", "```")):
+            block = (f"{opening}{fence}md\n{continuation}`Closes #1`\n"
+                     f"{continuation}Fixes #2, #3\n{continuation}{fence}\n")
+            with self.subTest(opening=opening, fence=fence):
+                self.assertEqual([], check.get_problems(GOOD + "\n" + block))
+                self.assert_one_problem(GOOD + "\n" + block + "\n`Resolves #4`", "backticks")
+                self.assert_one_problem(GOOD + "\n" + block + "\nResolve #4, #5", "Repeat")
+        self.assert_one_problem(GOOD + "\n> ~~~\n> example\n\n`Fixes #8`", "backticks")
+
+    def test_inlines_respect_escapes_and_block_boundaries(self):
+        self.assertEqual([], check.get_problems(GOOD + "\\`Closes #1`"))
+        self.assert_one_problem(GOOD + "\\\\" + "`Closes #1`", "backticks")
+        self.assert_one_problem(GOOD + "\\``Closes #1`", "backticks")
+        self.assertEqual([], check.get_problems(GOOD + "\nUnmatched `\n### Closes #1 `\n"))
+        self.assertEqual([], check.get_problems(GOOD + "\n### Unmatched `\nCloses #1 `\n"))
+        self.assert_one_problem(GOOD + "\n### Unmatched `\n`Closes #1`\n", "backticks")
 
     def test_only_text_from_an_ai_model_needs_a_review_line(self):
         review = re.search(r"Review: .*\n", GOOD)[0]

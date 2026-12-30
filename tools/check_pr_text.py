@@ -21,13 +21,16 @@ SECTIONS = ("What changes for the user", "Limits", "How I checked it")
 MAX_WORDS = 300
 MAX_APP_LINES = 400
 
-# Fences close on a line of at least the opening length. Inline spans
-# close on an equal run of backticks, even when they contain shorter runs.
+# Match openers in prose order so comments and code spans keep their contents.
+_QUOTE = re.compile(r" {0,3}> ?")
+_LIST_MARKER = r"(?:[-+*]|[0-9]{1,9}[.)])"
+_CONTAINER = re.compile(rf"(?P<quote>{_QUOTE.pattern})| {{0,3}}{_LIST_MARKER} {{1,4}}| {{4,}}")
 _CODE_OR_COMMENT = re.compile(
-    r"^ {0,3}(`{3,})(?!`)[^`\n]*\n.*?(?:^ {0,3}\1`*[ \t]*$|\Z)"
-    r"|^ {0,3}(~{3,})(?!~)[^\n]*\n.*?(?:^ {0,3}\2~*[ \t]*$|\Z)"
-    r"|(?<![\\`])(`+)(?!`)"  # A span cannot cross a blank line or a fence.
-    r"(?:[^\n]|\n(?![ \t]*\n| {0,3}(?:`{3,}|~{3,})))*?(?<!`)\3(?!`)"
+    rf"^(?P<prefix>(?:[ \t]*(?:>|{_LIST_MARKER}(?=[ \t])))*[ \t]*)"
+    r"(?P<fence>`{3,}(?!`)(?=[^`\n]*$)|~{3,}(?!~))[^\n]*$"
+    r"|(?<![\\`])(?:\\\\)*(?:\\`(?=`))?(?P<ticks>`+)(?!`)"
+    r"(?:[^\n]|\n(?![ \t]*\n| {0,3}(?:#{1,6}(?:[ \t]|$)|>|`{3,}|~{3,}"
+    rf"|{_LIST_MARKER}[ \t])))*?(?<!`)(?P=ticks)(?!`)"
     r"|<!--.*?(?:-->|\Z)", re.DOTALL | re.MULTILINE)
 _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*)$", re.MULTILINE)
 _ISSUE = r"(?:[\w.-]+/[\w.-]+)?#\d+|https://github\.com/[\w.-]+/[\w.-]+/issues/\d+"
@@ -35,7 +38,7 @@ _CLOSES = rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:{_ISSUE})"
 _NAMES_ISSUE = rf"(?:{_CLOSES}|\b(?:related(?: to)?|part of):?[ \t]+(?:{_ISSUE}))"
 _CLOSING_REFERENCE = re.compile(_CLOSES, re.IGNORECASE)
 _MISSING_KEYWORD = re.compile(
-    rf"{_CLOSES}(?:[ \t]*,[ \t]*(?:\n[ \t]*)?|[ \t]+)(?:and[ \t]+)?(?:{_ISSUE})", re.IGNORECASE)
+    rf"{_CLOSES}[ \t]*,[ \t]*(?:\n[ \t]*)?(?:and[ \t]+)?(?:{_ISSUE})", re.IGNORECASE)
 # "<the reason>" is what the template says.
 _ISSUE_LINE = re.compile(rf"{_NAMES_ISSUE}|\bNo issue[:\uff1a](?! *<the reason>).*\w", re.IGNORECASE)
 _ISSUE_LIST = re.compile(rf"^[ \t]*[-*][ \t]+{_NAMES_ISSUE}.*$", re.IGNORECASE | re.MULTILINE)
@@ -48,22 +51,59 @@ _LABEL = re.compile(r"^[ \t]*[-*][^:\n]*:[ \t]*$", re.MULTILINE)
 _ISSUE_WORDS = frozenset("close closes closed fix fixes fixed resolve resolves resolved related to part of and".split())
 
 
+def _get_fence_end(body, opening):
+    """Find the closing fence or the end of its Markdown container."""
+    fence = opening["fence"]
+    # Keep the nesting order. A list continues with indentation in place of
+    # its marker, whereas each quoted line must repeat the quote marker.
+    containers = list(_CONTAINER.finditer(opening["prefix"].expandtabs(4)))
+    boundary = opening.end()
+    while boundary < len(body):
+        end = body.find("\n", boundary + 1)
+        if end == -1:
+            end = len(body)
+        line = body[boundary + 1:end].expandtabs(4)
+        for container in containers:
+            if container["quote"]:
+                prefix = _QUOTE.match(line)
+                if prefix is None:
+                    return boundary
+                line = line[prefix.end():]
+            elif line.strip():
+                width = len(container[0])
+                if not line.startswith(" " * width):
+                    return boundary
+                line = line[width:]
+        stripped = line.lstrip(" ")
+        rest = stripped.lstrip(fence[0])
+        if len(line) - len(stripped) <= 3 and len(stripped) - len(rest) >= len(fence) and not rest.strip(" \t"):
+            return end
+        boundary = end
+    return boundary
+
+
 def _get_text_and_inline_close(body):
     """Keep inline text for section checks, but flag closing references inside it."""
     body = (body or "").replace("\r\n", "\n")
     inline_close = False
-
-    def replace(match):
-        nonlocal inline_close
-        if match[1] or match[2]:
-            return "code"
-        if match[3]:
-            if _CLOSING_REFERENCE.search(match[0].replace("\n", " ")):
-                inline_close = True
-            return match[0]
-        return ""
-
-    return _CODE_OR_COMMENT.sub(replace, body).replace("**", "").replace("_", ""), inline_close
+    parts = []
+    cursor = 0
+    while match := _CODE_OR_COMMENT.search(body, cursor):
+        parts.append(body[cursor:match.start()])
+        cursor = match.end()
+        if match["fence"]:
+            cursor = _get_fence_end(body, match)
+            parts.append("code")
+        elif match["ticks"]:
+            # A heading ends on its own line. Resume before the next paragraph's ticks.
+            if "\n" in match[0] and _HEADING.match(body, body.rfind("\n", 0, match.start()) + 1):
+                cursor = match.end("ticks")
+                parts.append(body[match.start():cursor])
+                continue
+            parts.append(match[0])
+            inline_close |= bool(_CLOSING_REFERENCE.search(match[0].replace("\n", " ")))
+    parts.append(body[cursor:])
+    return "".join(parts).replace("**", "").replace("_", ""), inline_close
 
 
 def get_plain_text(body):
