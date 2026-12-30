@@ -267,10 +267,15 @@ class TwoOfAFamilyTests(unittest.TestCase):
     def test_the_report_says_who_left_the_row(self):
         windows = [[("TOBY HART", ["MR. HART"])], [("TOBY HART", ["MR. HART", "MISS HART"])]]
         self.assertIn(("MISS HART", "TOBY HART", paul_cast_identity._FAMILY_TITLES_REASON), build_parts(windows, self.TEXT)[1])
+        dropped = build_parts([[(GUARD, [CROWD]), (TALL, [UNSPACED])], *windows], WITH_CROWD + self.TEXT)[1]       # The report keeps the other drops.
+        self.assertLessEqual({("MISS HART", "TOBY HART", paul_cast_identity._FAMILY_TITLES_REASON), (UNSPACED, TALL, paul_cast_names._SEPARATE_SPEAKER_REASON)},
+                             {*dropped})
 
     def test_which_labels_are_two_people_of_one_family(self):
         for label, other, expected in (("MR. HART", "MISS HART", True), ("MR. TOBY HART", "MISS CLARA HART", True), ("LORD JOHN", "LADY JOHN RUSSELL", True),
                                        ("MISS HART", "MRS. HART", False), ("MR. HART", "DR. HART", False), ("MR. HART", "MISS VANE", False),
+                                       ("MR. TOBY SMITH-JONES", "MISS CLARA SMITH JONES", True), ("MR. SMITH-JONES-LEE", "MISS CLARA SMITH-JONES LEE", True),
+                                       ("MR. TOBY HART", "MISS TOBY VANE", False), ("MR. MCKAY", "MISS KAY", False), ("MR. HART", "THE QUEEN", False),
                                        ("MR. HART", CLARA, False), ("THE KING", "THE QUEEN", False)):       # A title without a name is a description.
             with self.subTest(label=label, other=other):
                 self.assertEqual([expected] * 2, [paul_cast_names._are_two_of_a_family(*pair) for pair in ((label, other), (other, label))])
@@ -318,6 +323,32 @@ class TwoOfAFamilyTests(unittest.TestCase):
         self.check([rows], *({label} for label in ("TOBY HART", "MR. HART", "MISS HART", "HERR KELLER", "FRAU KELLER")))
         self.check([[("TOBY HART", ["MR. HART"])], rows], {"TOBY HART", "MR. HART"}, *({label} for label in ("MISS HART", "HERR KELLER", "FRAU KELLER")))
 
+    def test_recovering_held_aliases_keeps_family_titles_apart(self):
+        man, woman, crowd = "MR. HART", "MISS HART", "A MAN IN THE CROWD"
+        for aliases in ([man, woman], [woman, man]):
+            first, second = [(crowd, aliases)], [(man, [])]
+            for windows in ([first, second], [second, first]):
+                with self.subTest(windows=windows):
+                    cast, _, _, report = build_parts(windows, self.TEXT)
+                    groups = get_groups(cast)
+                    self.assertEqual({"completed"}, {part["status"] for part in report})
+                    self.assertTrue({man, woman} <= set().union(*groups), groups)
+                    self.assertFalse(any({man, woman} <= group for group in groups), groups)
+        cast, _, _, _ = build_parts([[(crowd, [man])], [(man, [])]], self.TEXT)
+        self.assertIn({man, crowd}, get_groups(cast))
+
+    def test_a_compound_surname_keeps_opposite_titles_apart(self):
+        for his, hers in itertools.combinations(("SMITH-JONES", "SMITH JONES", "SMITHJONES"), 2):
+            man, woman = f"MR. TOBY {his}", f"MISS CLARA {hers}"
+            text = self.TEXT + write_text(f"{man.title()}, {woman.title()}")
+            for aliases in ([man, woman], [woman, man]):
+                rows = [(GUARD, aliases)]
+                for cast in (build_parts([rows], text)[0], build_whole(rows, text)[0]):
+                    with self.subTest(aliases=aliases):
+                        groups = get_groups(cast)
+                        self.assertTrue({man, woman} <= set().union(*groups), groups)
+                        self.assertFalse(any({man, woman} <= group for group in groups), groups)
+
     def test_the_title_sets_have_only_titles_that_the_app_knows(self):
         men, women = paul_cast_names._MENS_TITLES, paul_cast_names._WOMENS_TITLES
         self.assertEqual(frozenset(), men & women)
@@ -331,6 +362,7 @@ class TwoOfAFamilyTests(unittest.TestCase):
                          min_size=2, max_size=4), cut=st.integers(0, 3))
     @example(rows=[("TOBY HART", ["MR. HART", GUARD]), (GUARD, ["TOBY HART", "MISS HART"])], cut=1)
     @example(rows=[(GUARD, ["TOBY HART", "MR. HART"]), (GUARD, ["TOBY HART", "MISS HART"])], cut=1)
+    @example(rows=[("A MAN IN THE CROWD", ["MR. HART", "MISS HART"]), ("MR. HART", [])], cut=1)
     def test_no_row_ever_has_both_titles(self, rows, cut):
         rows = [(name, [alias for alias in aliases if alias != name]) for name, aliases in rows]
         for cast in (build_parts([window for window in (rows[:cut], rows[cut:]) if window], self.TEXT)[0], build_whole(rows, self.TEXT)[0]):
@@ -479,7 +511,8 @@ class FamilyCueTests(unittest.TestCase):
     def test_a_role_or_description_is_not_a_given_name(self):
         self.assertEqual({"SOPHIA CROFT": ["SOPHIA"]},
                          self.get_cues(["ADMIRAL CROFT"], ["SOPHIA CROFT"], ["ANOTHER ENEMY"], ["THIRD ENEMY"]))
-        for label in ("SECOND CROFT", "SOMEONE CROFT", "SOMEONE ELSE", "UNNAMED CROFT", "SHE DEVIL", "SHE CROFT", "GOVERNOR CROFT", "MALE VOICE", "GOD EMPEROR"):
+        for label in ("SECOND CROFT", "SOMEONE CROFT", "SOMEONE ELSE", "UNNAMED CROFT", "SHE DEVIL", "SHE CROFT", "GOVERNOR CROFT",
+                      "MALE VOICE", "MALE CROFT", "FEMALE CROFT", "GOD EMPEROR"):
             with self.subTest(label=label):
                 self.assertEqual({}, self.get_cues([label], ["MISS " + label.split()[-1]]))
         for name in ("DAWN", "SUMMER", "GRACE", "ED"):      # They are words too, but also given names.

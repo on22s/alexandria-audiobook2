@@ -964,8 +964,24 @@ def _are_two_of_a_family(label, other):
     """True for MR. HART and MISS HART, and for MR. TOBY HART and LADY HART. They never are one person (#4594)."""
     titles, name = _get_personal_titles_and_name(label)
     other_titles, other_name = _get_personal_titles_and_name(other)
-    return bool(name and other_name) and _are_titles_of_two(titles, other_titles) and (
-        _get_name_words(name)[-1:] == _get_name_words(other_name)[-1:] or _is_form_of(name, other_name))
+    if not _are_titles_of_two(titles, other_titles):
+        return False
+    words, other_words = _get_name_words(name), _get_name_words(other_name)
+    if not words or not other_words:
+        return False
+    if words[-1] == other_words[-1] or _is_form_of(name, other_name):
+        return True
+    # Compare a trailing compound with the same surname written as several words.
+    for last, rest in ((words[-1], other_words), (other_words[-1], words)):
+        key = last.replace("-", "")
+        suffix = ""
+        for word in reversed(rest):
+            suffix = word.replace("-", "") + suffix
+            if suffix == key:
+                return True
+            if len(suffix) >= len(key):
+                break
+    return False
 
 
 def _is_first_name_and_surname(label, text):
@@ -1059,7 +1075,8 @@ def _get_given_name(label, single_names=()):
     name = (plain.split() or [""])[0]
     roles = _AUTO_SPEAKER_NOUNS | _EXTRA_PERSON_NOUNS
     no_names = (_NAME_START_WORDS | _DESCRIPTION_START_WORDS | _DIFFERENT_PERSON_EXTRA_WORDS
-                | _GROUP_UNIT_ORDINALS | _NON_PERSON_NAME_WORDS | _UNRESOLVED_SOURCE_HEADS | _UNRESOLVED_SOURCE_MODS)
+                | _GROUP_UNIT_ORDINALS | _NON_PERSON_NAME_WORDS | _UNRESOLVED_SOURCE_HEADS | _UNRESOLVED_SOURCE_MODS
+                | {"male", "female"})
     if (not others or min(len(first), len(others[-1])) < 2 or _get_name_words(name) != (first,) or name.endswith((".", ","))
             or _get_personal_titles_and_name(plain)[0] or "of" in others or not roles.isdisjoint((first, others[-1]))
             or first in no_names):
