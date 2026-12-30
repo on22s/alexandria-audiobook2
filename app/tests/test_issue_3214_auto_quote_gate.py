@@ -3809,9 +3809,9 @@ class AutoQuoteGateTests(unittest.TestCase):
              "ooo/ooo", (("-Then", "-‘Hold the “Old Mill” lamp.", "+‘Meet me"),
                          ("-Then", "+‘Hold the", "-Old Mill", "+lamp.", "+‘Meet me"))),
             (f"—»\n\n{turn}", turn_rows, "ooo/ooo", (("-‘Stay quiet.", "+‘Meet me"),)),
-            # Main refuses a printed speaker label beside an odd mark, but resumes a book that holds it.
+            # A printed speaker label is narration at its own place (#4221), and its speech is not.
             (f"—»\n\nAda: “Come in.” She waved.\n\n{turn}", ("-Ada:", "+Come in.", "-She waved.", *turn_rows),
-             "oXo/ooo", ()),
+             "ooo/ooo", (("-Ada:", "-Come in.", "-She waved.", *turn_rows), ("+Ada:", "+Come in.", "-She waved.", *turn_rows))),
         ):
             self.assert_book([("«…", "+«…"), (opening, "+—»", *rows), end], verdict,
                              *((1, "oXo/XXX", "+—»", *wrong) for wrong in wrongs))
@@ -3849,15 +3849,16 @@ class AutoQuoteGateTests(unittest.TestCase):
                 (2, "ooo/ooo", "+at the gate!’ …", "-Idris whispered."),
                 (2, "ooX/XXX", "+at the gate!’ … Idris", "-whispered."))),
             ([("at the gate!’ Idris whispered.\n\nAda: “Come in.” She waved.", *end, "-Ada:", "+Come in.", "-She waved.")],
-             "ooX/ooo", ()),
+             "ooo/ooo", (  # The label is narration at its own place (#4221), and its speech is not.
+                 (2, "ooX/XXX", *end, "-Ada:", "-Come in.", "-She waved."), (2, "ooX/ooo", *end, "+Ada:", "+Come in.", "-She waved."))),
         ):
             self.assert_book([*opening, *tail], verdict, *wrongs)
         # The chunk is read once more without the mark that the SYSTEM row holds.
         title = ("-Idris read", "-the", "*[‘Skill up]", "-sign", "-and sighed.", "+Look there and")
         self.assert_book(
             [*opening, ("at the gate!’ Idris read “the [‘Skill up] sign” and sighed. “Look there and", "+at the gate!’", *title),
-             ("wait,” she said.", "+wait,", "-she said.")], "ooXo/ooo",
-            (2, "ooXo/XXX", "-at the gate!’", *title), system=True)
+             ("wait,” she said.", "+wait,", "-she said.")], "oooo/ooo",  # The next chunk ends the open speech (#4269).
+            (2, "ooXo/XXX", "-at the gate!’", *title), (2, "ooXo/ooo", "+at the gate!’", *title[:-1], "-Look there and"), system=True)
 
     def test_a_carried_double_quoted_turn_keeps_mains_checks_around_the_single_one(self):
         cut = ("«…", "+«…")
@@ -4468,13 +4469,14 @@ class AutoQuoteGateTests(unittest.TestCase):
                           *read_reply("-She waved.")], labelled["regions"])
 
     def test_a_resume_takes_either_role_for_a_title_that_auto_cannot_settle(self):
-        # Main refuses the title as narration beside an odd mark, but resumes a book that holds it.
+        # The live gate takes the title as narration beside a speech that the chunk edge cuts (#4269). It refuses the title beside
+        # an odd mark, but resumes a book that holds it.
         self.params.auto_quote_roles = worker.get_auto_quote_policy(worker.NATIVE_AUTO_QUOTE_PLAN)
         opening = [read_reply("+«…"), read_reply("+—»", "-Then", "+‘Stay quiet.", "+‘Meet me")]
         for tail, tail_rows, after, after_rows, live in (
             # Auto reads the text beside a cut pause without that half.
             (" «…", ("+«…",), "?!» The gulls cried.", ("+?!»", "-The gulls cried."), "1"),
-            (" “Look there and", ("+Look there and",), "wait,” she said.", ("+wait,", "-she said."), "0"),
+            (" “Look there and", ("+Look there and",), "wait,” she said.", ("+wait,", "-she said."), "1"),
             (" “Look there. The gulls cried.", ("+Look there.", "-The gulls cried."), "Dara waved.", ("-Dara waved.",), "0"),
         ):
             chunks = [*REOPENED_TURN, "at the gate!’ Idris hummed “The Old Grey Mare” and sighed." + tail, after]
