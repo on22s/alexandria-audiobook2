@@ -392,11 +392,14 @@ _SHARED_GENERATION_DEFAULTS = _get_shared_defaults(GenerationConfig)
 def get_batch_admission_digest(config):
     """Digest of the saved settings a batch reads again after its start request (#4666)."""
     generation = {**_SHARED_GENERATION_DEFAULTS, **(config.get("generation") or {})}
+    prompts = {**_SHARED_PROMPT_DEFAULTS, **(config.get("prompts") or {})}
+    # A batch reads the active preset. Setup also saves the text it shows for it, which only a single-pass run reads.
+    prompts.pop("system_prompt", None)
+    prompts.pop("user_prompt", None)
     profiles = {name: {**_SHARED_LLM_DEFAULTS, **config[name]}
                 for name in ("llm", "llm_local", "llm_remote") if config.get(name)}
     digest = get_batch_config_digest({
-        **_SHARED_APP_DEFAULTS, **config, **profiles,
-        "prompts": {**_SHARED_PROMPT_DEFAULTS, **(config.get("prompts") or {})},
+        **_SHARED_APP_DEFAULTS, **config, **profiles, "prompts": prompts,
         "generation": {key: value for key, value in generation.items() if key not in _ADMITTED_CAST_FIELDS}})
     # The batch digest reads a missing provider body and an empty one alike, but the worker starts a book over.
     llm = get_active_llm_config(config)

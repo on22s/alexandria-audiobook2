@@ -24,6 +24,7 @@ from unittest.mock import patch
 import core
 import three_pass_run_spec
 from almanfi_failover import FailoverClient
+from attribution_prompt_variants import USER_VARIANTS, builtin_texts
 from cast_list import get_cast_list_path, save_cast_list
 from config_settings import AppConfig, GenerationConfig, LLMConfig, PromptConfig, TTSConfig, load_app_config
 from julie_config_secrets import get_config_to_save
@@ -746,7 +747,9 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
         digest = ruijerd_script_batch.get_batch_admission_digest
         self.assertEqual(copied | unread, {name for name in GenerationConfig.model_fields
                                            if digest({"generation": {name: "changed"}}) == digest({})})
-        self.assertEqual({name for name in PromptConfig.model_fields if name.startswith(("review_", "persona_"))},
+        unread_prompts = {"system_prompt", "user_prompt"}
+        unread_prompts.update(name for name in PromptConfig.model_fields if name.startswith(("review_", "persona_")))
+        self.assertEqual(unread_prompts,
                          {name for name in PromptConfig.model_fields if digest({"prompts": {name: "changed"}}) == digest({})})
         saved = {"llm": {"model_name": "synthetic"}}
         for late in ({"llm": {**saved["llm"], "structured_output": "off"}}, {"llm_mode": "remote"},
@@ -754,14 +757,46 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
             with self.subTest(late=late):
                 self.assertNotEqual(digest(saved), digest({**saved, **late}))
 
-    def save_setup(self):
+    def save_setup(self, *, displayed_prompts=None):
         """Save Setup without an edit. The save writes every field, so it adds the ones the config lacks."""
         path = self.root / "config.json"
         config = json.loads(path.read_text(encoding="utf-8"))
         config = {"tts": TTSConfig().model_dump(), **config, "llm": {"api_key": "local", **config["llm"]}}
-        saved = get_config_to_save(AppConfig(**{"llm_local": config["llm"], **config}), config).model_dump()
+        submitted = {"llm_local": config["llm"], **config}
+        if displayed_prompts is not None:
+            submitted["prompts"] = {**(config.get("prompts") or {}), **displayed_prompts}
+        saved = get_config_to_save(AppConfig(**submitted), config).model_dump()
         atomic_json_write(saved, path)
         return saved
+
+    def test_a_setup_save_that_restores_prompt_display_text_keeps_its_batch(self):
+        self.set_chunk_size(2600)
+        self.set_generation(cast_list_incremental=True)
+        path = self.root / "config.json"
+        config = self.save_setup()
+        config["prompts"] = {"attribution_preset": "michel2_full"}
+        atomic_json_write(config, path)
+        # The form shows the active preset and posts its text on an unedited save.
+        texts = builtin_texts("michel2_full")
+        displayed = {"system_prompt": texts["system"], "user_prompt": texts["user"]}
+        planned, saved = self.save_batch_progress("prompt-display")
+        self.assert_batch_resumes(planned, saved, late=("admitted", lambda: self.save_setup(displayed_prompts=displayed)))
+        current_prompts = load_app_config(str(path))["prompts"]
+        self.assertEqual(displayed, {key: current_prompts[key] for key in displayed})
+
+    def test_the_worker_does_not_use_the_prompt_text_that_setup_shows(self):
+        # This is why a late save of that text does not count. The name
+        # "custom" is not special: the worker reads the preset with that name.
+        own = {"name": "custom", "variant": "default", "system_prompt": "Own.", "user_prompt": "Own {roster} {batch}."}
+        shown = {"system_prompt": "Shown.", "user_prompt": "Shown {roster} {batch}."}
+
+        def get_settings(preset, presets, **prompts):
+            return script.get_script_sizing_settings(
+                {"prompt_presets": presets, "prompts": {"attribution_preset": preset, **prompts}})
+        for preset, presets in (*((variant, []) for variant in USER_VARIANTS), ("custom", []), ("custom", [own])):
+            with self.subTest(preset=preset, presets=presets):
+                self.assertEqual(get_settings(preset, presets), get_settings(preset, presets, **shown))
+        self.assertEqual("Own.", get_settings("custom", [own], **shown)["attribute_prompt_texts"]["system"])
 
     def test_a_setup_save_that_fills_in_an_older_config_keeps_its_batch(self):
         # An app update adds settings. Until the next save the config lacks
