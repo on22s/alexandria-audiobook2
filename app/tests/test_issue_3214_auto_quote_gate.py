@@ -604,7 +604,7 @@ class AutoQuoteGateTests(unittest.TestCase):
             ]),
             ("Tom looked over. “I see.” “……” he said.", twins([lead, speech("I see. ……"), tag], 1, True)),
             ("トムは見た。「……」「わかった」と彼は言った。", [
-                *twins([narrator("トムは見た。"), speech("……わかった"), narrator("と彼は言った。")], 1, False),
+                *twins([narrator("トムは見た。"), speech("……わかった"), narrator("と彼は言った。")], 1, True),
                 ([narrator("トムは見た。"), speech("「……」「わかった」"), narrator("と彼は言った。")], False, True),
                 ([narrator("トムは見た。"), narrator("「……」「わかった」"), narrator("と彼は言った。")], False, False),
             ]),
@@ -814,8 +814,7 @@ class AutoQuoteGateTests(unittest.TestCase):
             chunk = "トムは見た。「待って……」「……？」と彼は言った。"
             for text in ("待って…………？", "待って……？", "待って………？", "待って……"):
                 rows = [*narrated("トムは見た。"), {"type": "SPOKEN", "text": text}, *narrated("と彼は言った。")]
-                self.assert_pause_reply(chunk, rows, text == "待って…………？", exact=False,
-                                        counted=system and text == "待って…………？", system=system)
+                self.assert_pause_reply(chunk, rows, text == "待って…………？", system=system)
             lead = [*narrated("トムは見た。"), {"type": "SPOKEN", "text": "待って……"}]
             self.assert_pause_reply(chunk, lead + narrated("……？", "と彼は言った。"), False, system=system)
             self.assert_pause_reply(chunk, lead + [{"type": "SPOKEN", "text": "……？"}] + narrated("と彼は言った。"),
@@ -824,12 +823,12 @@ class AutoQuoteGateTests(unittest.TestCase):
         chunk = "ミナは見た。「……」「……待って？」と彼女は言った。"
         for text in ("…………待って？", "……待って？"):
             rows = [*narrated("ミナは見た。"), {"type": "SPOKEN", "text": text}, *narrated("と彼女は言った。")]
-            self.assert_pause_reply(chunk, rows, text == "…………待って？", exact=False)
+            self.assert_pause_reply(chunk, rows, text == "…………待って？")
 
         for gap in ("", " "):
             chunk = f"ミキが見た。「行こう...」{gap}「...！」と彼女は言った。"
             rows = [*narrated("ミキが見た。"), {"type": "SPOKEN", "text": "行こう......！"}, *narrated("と彼女は言った。")]
-            self.assert_pause_reply(chunk, rows, not gap, exact=False)
+            self.assert_pause_reply(chunk, rows, not gap)
 
     def test_single_cut_worker_takes_the_heard_quotation_as_speech(self):
         left = "‘…"
@@ -876,8 +875,9 @@ class AutoQuoteGateTests(unittest.TestCase):
             chunks = [left, right + "\n\n「—…！」"]
             for words in ([first, last], [first + " " + last]):
                 rows = [*narrated(*words), {"type": "SPOKEN", "text": "「—…！」"}]
+                # The marks show that the quoted words are speech (#3339), so narration is wrong in either split.
                 with self.subTest(chunks=chunks, rows=rows):
-                    self.assertEqual(len(words) == 2, pq.is_completed_prefix_matching(
+                    self.assertEqual(len(words) == 2 and left == first, pq.is_completed_prefix_matching(
                         rows, chunks, 2, auto_quote_roles=True, model_system=True))
 
     def test_legacy_narration_can_cross_either_pause_chunk_boundary(self):
@@ -925,13 +925,13 @@ class AutoQuoteGateTests(unittest.TestCase):
                     rows = [*narrated(lead.strip()), {"type": "SPOKEN", "text": first},
                             {"type": kind, "text": body}, *narrated(tail.strip())]
                     valid = kind == "SPOKEN" and body == middle + last
-                    self.assert_pause_reply(chunk, rows, valid, exact=False, counted=valid and system, system=system)
+                    self.assert_pause_reply(chunk, rows, valid, system=system)
 
         chunk = "Mara turned. “Hold…”“…”“……”“…”“…?” she said."
         for middle in ("……", "…", "……!"):
             rows = [*narrated("Mara turned."), {"type": "SPOKEN", "text": "Hold……"},
                     {"type": "SPOKEN", "text": middle}, {"type": "SPOKEN", "text": "……?"}, *narrated("she said.")]
-            self.assert_pause_reply(chunk, rows, middle == "……", exact=False)
+            self.assert_pause_reply(chunk, rows, middle == "……")
 
     def test_legacy_joined_narration_after_an_unspaced_closer(self):
         self.params.model_system = False
@@ -948,14 +948,14 @@ class AutoQuoteGateTests(unittest.TestCase):
                     self.assert_resume(chunks, None, [pause, *narrated(first + " " + second)], spoken)
                     self.assert_resume(chunks, None, [pause, *narrated(second + " " + first)], False)
 
-    def test_two_sided_cut_still_resumes_a_narrated_command(self):
-        # #3339: both saved-prefix paths still accept the command that live validation refuses.
+    def test_two_sided_cut_refuses_a_narrated_command(self):
+        # #3339: both saved-prefix paths refuse the command that live validation refuses.
         before = ("The wheel turned. 「…", [*narrated("The wheel turned."), {"type": "SPOKEN", "text": "…"}])
         for kind in ("NARRATOR", "SPOKEN"):
             rows = [{"type": "SPOKEN", "text": "?"}, {"type": kind, "text": "Wait wait!"},
                     {"type": "SPOKEN", "text": "—"}]
             for system in (False, True):
-                self.assert_pause_reply('?」 “Wait wait!” “—', rows, kind == "SPOKEN", exact=True, counted=True,
+                self.assert_pause_reply('?」 “Wait wait!” “—', rows, kind == "SPOKEN",
                                         before=before, after='...” The axle held.', system=system)
 
     def test_split_pause_leaves_a_written_quotation_to_the_ordinary_gate(self):
@@ -1040,9 +1040,8 @@ class AutoQuoteGateTests(unittest.TestCase):
             for kind in ("SPOKEN", "NARRATOR"):
                 rows = [{"type": "SPOKEN", "text": "!"}, *narrated(lead),
                         {"type": kind, "text": "Lower the grille!"}, *narrated(tail)]
-                # Main's saved word comparison accepts either role. Live requires speech.
-                self.assert_split_recovery(chunks, [[{"type": "SPOKEN", "text": "?…"}], rows],
-                                           1, kind == "SPOKEN", system, exact=True, counted=True)
+                # Live and resume require speech (#3339).
+                self.assert_split_recovery(chunks, [[{"type": "SPOKEN", "text": "?…"}], rows], 1, kind == "SPOKEN", system)
                 self.assert_split_recovery(chunks, [narrated("?…"), rows], 0, False, system)
 
     def test_cut_preserves_caption_recovery_and_refuses_new_written_speech(self):
@@ -1054,8 +1053,7 @@ class AutoQuoteGateTests(unittest.TestCase):
             for kind in ("SPOKEN", "NARRATOR"):
                 rows = [{"type": "SPOKEN", "text": "?!"}, *narrated(lead),
                         {"type": kind, "text": "Lower the grille!"}, *narrated(tail)]
-                self.assert_split_recovery(chunks, [first, rows], 1, kind == "SPOKEN", system,
-                                           exact=True, counted=True)
+                self.assert_split_recovery(chunks, [first, rows], 1, kind == "SPOKEN", system)
             lead = "On the glass she wrote"
             tail = "which I could read from inside."
             chunks = ["‘…", f"—’\n\n{lead} “Lower the grille!” {tail}"]
@@ -1096,8 +1094,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         for system in (False, True):
             self.assert_cut_marks([word, pause], True, system)
             self.assert_cut_marks([dict(word, source_label="Rin"), pause], False, system)
-            self.assert_cut_marks([dict(word, source_label="Una"), pause], True, system,
-                                  label="Una: ", exact=False, counted=True)
+            self.assert_cut_marks([dict(word, source_label="Una"), pause], True, system, label="Una: ")
 
     def test_split_pause_preserves_printed_speaker_at_its_offset(self):
         chunks = ["The brass dial stuck. 「-", "…」 Nia: “Turn it…?”‘...", "？’ A pin dropped."]
@@ -1109,13 +1106,12 @@ class AutoQuoteGateTests(unittest.TestCase):
                 middle = [{"type": "SPOKEN", "text": "…"}, turn, {"type": "SPOKEN", "text": "‘..."}]
                 accepted = label not in ("Bea", "Rin")
                 with self.subTest(system=system, label=label):
-                    self.assert_split_recovery(chunks, [first, middle, last], 1, accepted, system,
-                                               exact=False, counted=accepted)
+                    self.assert_split_recovery(chunks, [first, middle, last], 1, accepted, system)
                     if accepted:
                         saved, resolutions = self.get_worker_batches(chunks, [first, middle, last], system=system)
                         self.assertEqual(saved[1], middle)
                         self.assertEqual(worker.get_deterministic_named_entry(saved[1][1])["speaker"], "NIA")
-                        self.assert_worker_recovery(chunks, saved, resolutions, exact=False)
+                        self.assert_worker_recovery(chunks, saved, resolutions)
             shifted = [{"type": "SPOKEN", "text": "…"}, {"type": "SPOKEN", "text": "Turn"},
                        {"type": "SPOKEN", "text": "it…?", "source_label": "Nia"},
                        {"type": "SPOKEN", "text": "‘..."}]
@@ -1150,12 +1146,12 @@ class AutoQuoteGateTests(unittest.TestCase):
         analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
         self.assertTrue(worker.validate_segment_for_params(chunks[1], rows, self.params, analysis)["passed"])
 
-    def test_correct_source_label_still_needs_counted_recovery(self):
-        # #3356. Exact recovery refuses the source-backed label.
+    def test_correct_source_label_resumes(self):
+        # #3356: exact recovery reads the source-backed label too.
         rows = [{"type": "SPOKEN", "text": "找找找…", "source_label": "Una"},
                 {"type": "SPOKEN", "text": "…！？"}]
         for system in (False, True):
-            self.assert_cut_marks(rows, True, system, single=False, label="Una: ", exact=False, counted=True)
+            self.assert_cut_marks(rows, True, system, single=False, label="Una: ")
 
     def test_opted_in_system_pause_still_differs_live_and_saved(self):
         # #3357. Live refuses this SYSTEM pause, but the saved spelling verifies.
@@ -1226,14 +1222,13 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assert_neighbor_roles("She noticed the", "Go past the gate!", "which echoed off the stairwell.", None)
         self.assert_neighbor_roles("She heard the", "Go past the gate!", "that was printed on the sign.", None)
 
-    def test_added_space_before_a_joined_pause_run_still_blocks_exact_resume(self):
-        # #3353. Only the SYSTEM-enabled counted path accepts the extra space on resume.
+    def test_added_space_before_a_joined_pause_run_resumes(self):
+        # #3353: resume accepts the extra space on each path, as the live gate does.
         for system in (False, True):
             for gap in ("", " "):
                 rows = [*narrated("Tamar stepped forward."), {"type": "SPOKEN", "text": f"Gale…{gap}…——…"},
                         *narrated("she called.")]
-                self.assert_pause_reply("Tamar stepped forward. 「Gale…」「…—」「—…」 she called.", rows, True,
-                                        exact=not gap, counted=system or not gap, system=system)
+                self.assert_pause_reply("Tamar stepped forward. 「Gale…」「…—」「—…」 she called.", rows, True, system=system)
 
     def test_indirect_hearing_leads_still_refuse_the_command(self):
         # #3354. These leads still lack evidence for the spoken reading.
@@ -1268,18 +1263,12 @@ class AutoQuoteGateTests(unittest.TestCase):
                     for spoken in (["".join(turns)], turns, [" ".join(turns)]):
                         rows = [*narrated("Tamar stepped forward."), *({"type": "SPOKEN", "text": text} for text in spoken),
                                 *narrated("she called.")]
-                        # Joining two worded turns into one row is refused live on main as well.
-                        live = not after or len(spoken) > 1
-                        self.assert_pause_reply(chunk, rows, live, exact=True, counted=True, system=system)
-                    # The same before a joined run. Only the live gate is
-                    # pinned here: resume refuses this spelling on main too.
+                        # Two worded turns that are joined into one row are refused, live and on resume (#3339).
+                        self.assert_pause_reply(chunk, rows, not after or len(spoken) > 1, system=system)
+                    # The same before a joined run (#3353).
                     rows = [*narrated("Tamar stepped forward."),
                             {"type": "SPOKEN", "text": turns[0] + " " + "".join(turns[1:])}, *narrated("she called.")]
-                    self.params.model_system = system
-                    analysis = next(pq.iter_chunk_quote_analyses([chunk]))
-                    with self.subTest(chunk=chunk, rows=rows, system=system, path="live"):
-                        report = worker.validate_segment_for_params(chunk, rows, self.params, analysis)
-                        self.assertEqual(not after, report["passed"], report["findings"])
+                    self.assert_pause_reply(chunk, rows, not after, system=system)
 
     def test_grouped_row_keeps_each_source_gap(self):
         # A space between two source turns stays in the reply, as a space
@@ -1309,8 +1298,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                 self.assert_pause_reply(chunk, rows, accepted, exact=accepted, counted=accepted, system=system)
             rows = [*narrated("Tamar stepped forward."), {"type": "SPOKEN", "text": "!"},
                     {"type": "SPOKEN", "text": "……?"}, *narrated("she called.")]
-            self.assert_pause_reply("Tamar stepped forward.「!」「…」「…?」 she called.", rows, True, exact=False,
-                                    counted=system, system=system)
+            self.assert_pause_reply("Tamar stepped forward.「!」「…」「…?」 she called.", rows, True, system=system)
 
     def test_grouped_row_refuses_a_short_reordered_or_narrated_sequence(self):
         for first, middle, last in (("Gale…", "…—", "—…"), ("Gale…", "?…", "…?!"), ("行け……", "…—", "—…")):
@@ -1461,9 +1449,9 @@ class AutoQuoteGateTests(unittest.TestCase):
                     rows = [{"type": role, "text": text}, *tail]
                     allowed = role == "SPOKEN" or (role == "SYSTEM" and system)
                     self.assert_split_recovery([chunk], [rows], 0, allowed and text in ("‘…—’", "…—"), system)
-            # The exact saved comparison on this literal split did not decide the neighbour's role.
+            # The marks of the neighbour show its role on resume too (#3339).
             rows = [{"type": "SPOKEN", "text": "‘…—’"}, tail[0], *narrated("Hold, hold!"), tail[2]]
-            self.assert_split_recovery([chunk], [rows], 0, False, system, exact=True, counted=True)
+            self.assert_split_recovery([chunk], [rows], 0, False, system)
 
     def get_worker_batches(self, chunks, replies, *, system, retry=None, retry_index=0):
         self.params.model_system = system
@@ -1920,11 +1908,11 @@ class AutoQuoteGateTests(unittest.TestCase):
                         retry = [edit if row == label else row for row in rows] if edit else None
                         saved, resolutions = self.get_worker_batches(chunks, [rows], system=False, retry=retry)
                         self.assertIn(label, saved[0])
-                        # Main presegments the chunk and refuses its own prefix.
-                        model = resolutions == ["clean"]
-                        if model:
+                        if resolutions == ["clean"]:
                             self.assertEqual(saved, [rows])
-                        self.assert_worker_recovery(chunks, saved, resolutions, exact=False, counted=model)
+                        # The worker resumes its own prefix with the printed label (#3324). Without run controls,
+                        # nothing tells whether the reply may leave out the single quotes of the pause too.
+                        self.assert_worker_recovery(chunks, saved, resolutions, exact=text == pause)
                         if edit:
                             changed = [edit if row == label else row for row in saved[0]]
                             self.assert_worker_recovery(chunks, [changed], resolutions, exact=False, counted=False)
@@ -4752,7 +4740,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         source = f"{lead} 「{word}…」「…?」，「?…」「…–」「{word}」 then turned."
         rows = [*narrated(lead), {"type": "SPOKEN", "text": word + "……?"}, *narrated("，"),
                 {"type": "SPOKEN", "text": "?……–" + word}, *narrated("then turned.")]
-        self.assert_split_recovery([source], [rows], 0, True, True, exact=False)
+        self.assert_split_recovery([source], [rows], 0, True, True)
 
     def test_retained_cut_does_not_waive_another_chunks_exact_text(self):
         chunks = ["“—…", "？ ”\n\n“Ready ready…” murmured the diver.\n\n“—…", "？ ”"]
@@ -5103,9 +5091,8 @@ class AutoQuoteGateTests(unittest.TestCase):
                     self.assert_resume(chunks, counts, first + head + narrated(right) + last, False)
                     if context:
                         bad_tag = narrated("“Wait here,”", "Mara said.")
-                        # Main checks only the saved words for ordinary cuts.
-                        # A stripped single cut needs new evidence to resume.
-                        self.assert_resume(chunks, counts, first + head + tail + bad_tag, left != "‘…")
+                        # The marks of the next speech show its role on resume too (#3339).
+                        self.assert_resume(chunks, counts, first + head + tail + bad_tag, False)
                         analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
                         report = worker.validate_segment_for_params(chunks[1], tail + bad_tag, self.params, analysis)
                         self.assertFalse(report["passed"])

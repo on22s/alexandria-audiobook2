@@ -13,13 +13,14 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import book_state_transaction as books
+import bracket_roles as br
 import core
 import generate_script as gs
 import script_selection_binding as binding
 import three_pass_generate as worker
 from fastapi import HTTPException
 from generation_completion import get_generation_completion_error
-from pass_quality import split_outer_quote_regions
+from pass_quality import analyze_outer_quote_regions, split_outer_quote_regions
 from routers import script
 from tests.pass_quality_family import PASS_QUALITY_FAMILY
 from tests.refactor_patch_helpers import patch_family
@@ -1189,6 +1190,57 @@ class Step1SystemBracketHolderGateTests(unittest.TestCase):
         self.assertTrue(script.ensure_script_recovery_response()["recoverable"])
         checkpoint["segmented"][0]["text"] = _MILL_INTRO.replace("old mill", "grey mill")
         self._assert_refused_409(harness, checkpoint)
+
+    def _cancel_with_merged_row(self, kind, text):
+        """-> a cancelled run whose model gave the System paragraph and the line before it one row."""
+        source = "\n\n".join([_MILL_INTRO, "She smiled at the map.", "[Quest updated.]", PARA_B, PARA_C])
+        harness = _Step1CancelHarness(source, chunk_size=500, state_extra=_SYSTEM_BRACKET_STATE)
+        self.addCleanup(harness.close)
+        _, checkpoint, cancelled = harness.run_and_cancel(lambda chunk: [
+            {"type": "NARRATOR", "text": _MILL_INTRO}, {"type": kind, "text": text},
+            *_exact_paragraph_rows(chunk.split("[Quest updated.]", 1)[1])])
+        self.assertTrue(cancelled)
+        self.assertEqual(["clean"], checkpoint["resolutions"])
+        self.assertTrue(script.ensure_script_recovery_response()["recoverable"])
+        return harness, checkpoint
+
+    def test_merged_system_row_without_its_marker_is_refused(self):
+        # #3272: the worker splits narration at a System paragraph, so it cannot have saved this row as NARRATOR.
+        for counted in (True, False):
+            with self.subTest(counted=counted):
+                harness, checkpoint = self._cancel_with_merged_row("SYSTEM", "She smiled at the map. [Quest updated.]")
+                if not counted:
+                    del checkpoint["segment_chunk_counts"]
+                del checkpoint["segmented"][1]["bracket_role"]
+                self._assert_refused_409(harness, checkpoint)
+                checkpoint["segmented"][0]["text"] = _MILL_INTRO.replace("old mill", "grey mill")
+                self._assert_refused_409(harness, checkpoint)
+
+    def test_worker_splits_a_narrated_system_paragraph_and_resumes_it(self):
+        _, checkpoint = self._cancel_with_merged_row("NARRATOR", "She smiled at the map. [Quest updated.]")
+        self.assertEqual([{"type": "NARRATOR", "text": "She smiled at the map."},
+                          {"type": "NARRATOR", "bracket_role": "system", "text": "[Quest updated.]"}],
+                         checkpoint["segmented"][1:3])
+
+    def test_narrated_row_that_the_worker_could_not_split_resumes(self):
+        # The gate takes one changed word, and then the worker cannot find the paragraph in the row. It saves the row whole.
+        text = "She grinned at the map. [Quest updated.]"
+        _, checkpoint = self._cancel_with_merged_row("NARRATOR", text)
+        self.assertEqual({"type": "NARRATOR", "text": text}, checkpoint["segmented"][1])
+
+    def test_only_a_paragraph_that_the_worker_splits_shows_an_unsplit_row(self):
+        chunk = "‘Wait…’\n\n[Hello?]\n\n“Go home,” he said."
+        merged = {"type": "NARRATOR", "text": "‘Wait…’ [Hello?]"}
+        rest = _exact_paragraph_rows("“Go home,” he said.")
+        # A SYSTEM row with one half of a quotation: the worker then reads the paragraph as speech and leaves the row whole.
+        half = [{"type": "SYSTEM", "text": "“Go"}, {"type": "NARRATOR", "text": "home,” he said."}]
+        for role, rows, unsplit in (("system", [merged, *rest], True), ("system", [merged, *half], False),
+                                    ("speech", [merged, *rest], False)):
+            with self.subTest(role=role, rows=rows):
+                analysis, roles = analyze_outer_quote_regions(chunk), {"square": role, "angle": "system"}
+                paragraphs = br.get_bracket_paragraphs(chunk, analysis, roles, system_rows=rows)
+                self.assertEqual(rows[1:] == rest, br.get_bracket_role_rows(chunk, rows, paragraphs)[0] != rows)
+                self.assertEqual(unsplit, br.has_unsplit_system_paragraph(chunk, rows, analysis, roles))
 
     def test_model_system_override_of_speech_paragraph_requires_exact_narration_words(self):
         # The book would store a Speech row. Only the model can have saved
