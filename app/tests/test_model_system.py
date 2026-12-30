@@ -32,6 +32,11 @@ from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 from tests.three_pass_family import THREE_PASS_FAMILY
 
 
+def setUpModule():
+    """Log every pipeline run into a temporary folder, as test_bracket_roles does (#4432)."""
+    brackets.setUpModule()
+
+
 def get_rows(*pairs):
     return [{"type": kind, "text": text} for kind, text in pairs]
 
@@ -40,6 +45,10 @@ SOURCE = '[Listen!]\n\n[New skill.]\n\nLevel up!\n\n“Ready?” Mara asked.'
 REPLY = get_rows(("SPOKEN", "[Listen!]"), ("SYSTEM", "[New skill.]"), ("SYSTEM", "Level up!"),
                  ("SPOKEN", "Ready?"), ("NARRATOR", "Mara asked."))
 ROLES = {"square": "speech"}
+
+
+class ResponseLogTests(brackets.ResponseLogTests):
+    """The same check for the runs of this module."""
 
 
 class ModelSystemTests(unittest.TestCase):

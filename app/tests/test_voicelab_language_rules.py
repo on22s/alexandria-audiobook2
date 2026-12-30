@@ -364,6 +364,7 @@ class FinishedVoiceTests(unittest.TestCase):
         self.assertIn("RETRY incomplete training", lab.output)
         self.assertEqual({"japanese", "german"}, {voice["language"] for voice in lab.get_voices().values()})
 
+    @use_private_cpu_fixture_lock()
     def test_previews_and_tests_leave_the_loaded_engine_alone(self):
         lab = LanguageLab(self)
         for name, language in (("english", "english"), ("japanese", "japanese")):
@@ -381,8 +382,11 @@ class FinishedVoiceTests(unittest.TestCase):
             self.assertEqual("English", engine._language)
             # "Test voice" speaks the user's own sentence with the language from Setup, as a book does.
             lab.spoken.clear()
-            tested = lab.client.post("/api/lora/test", json={"adapter_id": japanese, "text": "Hello."})
+            with patch_family((core, lora_router, pursena_lora_serving), "claim_gpu_task",
+                              wraps=core.claim_gpu_task) as claim:
+                tested = lab.client.post("/api/lora/test", json={"adapter_id": japanese, "text": "Hello."})
             self.assertEqual(200, tested.status_code, tested.text)
+            claim.assert_called_once_with("lora_test")
             self.assertEqual([(japanese, "English", "Hello.")], lab.spoken)
         self.assertEqual(b"RIFF old preview", old.read_bytes())
 

@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 import core
 from routers import dataset_builder as routes
+from tests.refactor_patch_helpers import patch_family
 
 
 class Ds2224BackendTests(unittest.TestCase):
@@ -196,7 +197,7 @@ class Ds2224BackendTests(unittest.TestCase):
             return original_lstat(target, *args, **kwargs)
 
         with patch.object(routes.os, 'lstat', side_effect=denied), \
-             patch.object(routes, 'claim_gpu_task') as single_claim, \
+             patch_family((core, routes), 'claim_gpu_task') as single_claim, \
              patch.object(routes, 'reserve_background_task') as batch_claim, \
              TestClient(self.app) as client:
             single = client.post('/api/dataset_builder/generate_sample', json={

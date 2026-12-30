@@ -522,6 +522,20 @@ def scan_app(app_dir: pathlib.Path) -> list[dict]:
 
 # ---------------------------------------------------------------- changed
 
+def _get_header_path(name: str) -> str:
+    """The path in a `---` or `+++` line, without the quoting that git adds.
+
+    Git ends a name that holds a space with a tab. It quotes a name that holds a
+    quotation mark, a backslash, a control character or, by default, any non-ASCII
+    character. `git diff -z` still quotes these lines, and core.quotePath=false
+    only stops the quoting of non-ASCII names.
+    """
+    name = name.removesuffix("\t")
+    if not name.startswith('"'):
+        return name
+    return name[1:-1].encode().decode("unicode_escape").encode("latin-1").decode("utf-8", errors="replace")
+
+
 def parse_changed_lines(diff_text: str) -> dict[str, set[int]]:
     """Map each file in a `git diff -U0` to the new-side lines its hunks touch.
 
@@ -539,10 +553,11 @@ def parse_changed_lines(diff_text: str) -> dict[str, set[int]]:
                 body -= 1
             continue
         if line.startswith("--- "):
-            old = line[6:] if line.startswith("--- a/") else None
+            source = _get_header_path(line[4:])
+            old = source[2:] if source.startswith("a/") else None
             continue
         if line.startswith("+++ "):
-            target = line[4:]
+            target = _get_header_path(line[4:])
             current = target[2:] if target.startswith("b/") else None
             if current is None and old:
                 changed[old] = set()  # deleted file: no new-side line

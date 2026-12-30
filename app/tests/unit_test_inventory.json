@@ -17398,6 +17398,7 @@
     , "tests.test_model_system.ModelSystemTests.test_whole_quoted_message_after_an_inferred_close_drops_its_marks"
     , "tests.test_model_system.ModelSystemTests.test_whole_quoted_message_after_crossing_marks_drops_its_marks"
     , "tests.test_model_system.ModelSystemTests.test_whole_quoted_single_message_after_carried_speech_drops_its_marks"
+    , "tests.test_model_system.ResponseLogTests.test_a_run_writes_no_response_log_into_the_checkout"
   ]
   , "test_modernbooknlp_adapter": [
     "tests.test_modernbooknlp_adapter.ModernBookNlpAdapterTests.test_adapt_accepts_pdnc_character_aliases"
@@ -28983,18 +28984,21 @@
     , "tests.test_support.FixtureCapabilityTests.test_fork_requirement_skips_but_spawn_remains_available"
     , "tests.test_support.FixtureCapabilityTests.test_growth_and_not_the_speed_of_the_computer_decides_about_linear_time"
     , "tests.test_support.FixtureCapabilityTests.test_missing_symlink_attribute_is_unsupported"
+    , "tests.test_support.FixtureCapabilityTests.test_only_the_threads_that_the_call_starts_count_as_its_cpu_time"
     , "tests.test_support.FixtureCapabilityTests.test_real_symlink_probe_cleans_its_temporary_directory"
     , "tests.test_support.FixtureCapabilityTests.test_spawn_context_runs_a_real_picklable_worker"
     , "tests.test_support.FixtureCapabilityTests.test_supported_symlink_probe_is_cached_and_runs_body"
     , "tests.test_support.FixtureCapabilityTests.test_symlink_errors_are_cached_with_explicit_skip_reasons"
     , "tests.test_support.FixtureCapabilityTests.test_temp_cleanup_failure_is_not_a_capability_skip"
     , "tests.test_support.FixtureCapabilityTests.test_temp_setup_failure_is_not_a_capability_skip"
+    , "tests.test_support.FixtureCapabilityTests.test_the_clock_steps_of_windows_do_not_decide_about_linear_time"
     , "tests.test_support.FixtureCapabilityTests.test_unexpected_probe_failure_is_not_a_skip"
     , "tests.test_support.FixtureCapabilityTests.test_windows_bash_cold_start_retries_once_and_caches_only_native_shell"
     , "tests.test_support.FixtureCapabilityTests.test_windows_shell_probe_retries_only_a_timeout"
     , "tests.test_support.RemoteFilesystemFixtureTests.test_pipe_timeout_reaps_child_and_joins_reader"
     , "tests.test_support.RemoteFilesystemFixtureTests.test_remote_escape_and_unknown_commands_fail_before_mutation"
     , "tests.test_support.RemoteFilesystemFixtureTests.test_staging_and_cleanup_preserve_foreign_files_and_posix_names"
+    , "tests.test_support.RouteCheckPathTests.test_a_changed_file_keeps_its_name_whatever_git_quotes"
   ]
   , "test_synthesis_audio": [
     "tests.test_synthesis_audio.SynthesisAudioTests.test_adaptive_gap_tops_up_and_trims_actual_quiet_frames_with_a_cap"

@@ -22,6 +22,7 @@ import adapter_naming_transaction as naming
 import alexandria_run_manifest as run_manifest
 import alexandria_zip_publication as zip_publication
 import batch_adapter_registration as registration
+import core
 import link_check
 import generation_checkpoint_shards as shards
 import promote_adapters
@@ -652,7 +653,7 @@ class DatasetDeleteJunctionTests(JunctionCase):
             cases.append(('in_tree_symlink', 'dataset_sym', symlink_path))
 
         with patch_family((lora, pursena_lora_catalog), 'LORA_DATASETS_DIR', str(datasets)), \
-                patch_family((lora, pursena_lora_serving), 'claim_gpu_task', return_value='owner') as claim, \
+                patch_family((core, lora, pursena_lora_serving), 'claim_gpu_task', return_value='owner') as claim, \
                 patch_family((lora, pursena_lora_serving), 'release_gpu_task_claim'), \
                 patch.object(lora.shutil, 'rmtree') as rmtree:
             for label, name, link_path in cases:
@@ -837,7 +838,7 @@ class DatasetDeleteJunctionTests(JunctionCase):
             (drive_dir / 'keep.txt').write_bytes(b'drive')
         other_lora = self.make_folder('guard_lora/ds_other', {'keep.txt': b'other'})
         with patch_family((lora, pursena_lora_catalog), 'LORA_DATASETS_DIR', str(guard_lora)), \
-                patch_family((lora, pursena_lora_serving), 'claim_gpu_task', return_value='owner') as claim, \
+                patch_family((core, lora, pursena_lora_serving), 'claim_gpu_task', return_value='owner') as claim, \
                 patch.object(lora.shutil, 'rmtree') as rmtree:
             with self.assertRaises(HTTPException) as raised:
                 asyncio.run(lora.lora_delete_dataset('C:ds_a'))
