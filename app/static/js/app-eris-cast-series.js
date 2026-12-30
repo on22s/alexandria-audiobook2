@@ -48,7 +48,8 @@
 
         // The cast, book and characters that the views in the cast panel are built from.
         function getCastPanelBasis() {
-            return JSON.stringify([window._selectedCast, currentBookFilename, window._bookSelectionEpoch, window._voiceLibrary.current_characters]);
+            return JSON.stringify([window._selectedCast, getSelectedCastObj()?.members, window._voiceLibrary.shared,
+                currentBookFilename, window._bookSelectionEpoch, window._voiceLibrary.current_characters]);
         }
 
         function getSelectedCastObj() {
@@ -66,6 +67,7 @@
             const panel = document.getElementById('cast-panel');
             const cast = getSelectedCastObj();
             const shared = window._voiceLibrary.shared || [];
+            if (window._castApplyContext) { window._castApplyContext.view = null; }
             window._castPanelBasis = getCastPanelBasis();
             if (!window._selectedCast) {
                 panel.innerHTML = '<div class="alert alert-light border small mb-0">' + uiMessageMarkup('voice.cast.empty', 'No casts yet. Click New to create one for this series, then save your configured character voices to it.') + '</div>';
@@ -291,15 +293,14 @@
             const panel = document.getElementById('cast-panel');
             panel.innerHTML = '<div class="small text-muted"><i class="fas fa-spinner fa-spin me-1"></i>' + escapeHtml(t('voice.cast.matching', 'Matching characters...')) + '</div>';
             const spinner = panel.firstElementChild;
+            context.view = spinner;
             let res, error;
             try {
                 res = await API.post('/api/voice_library/match', { name: context.cast });
             } catch (e) { error = e; }
+            if (panel.firstElementChild !== spinner) { return; }
             if (!isCastApplyContextCurrent(context)) {
-                if (spinner?.isConnected) {
-                    setCastStatus(escapeHtml(t('safety.voice.cast_changed_apply', 'The cast or book changed. Reopen Apply cast before submitting these matches.')), true);
-                    renderCastMembers();
-                }
+                dismissStaleCastApplyView();
                 return;
             }
             if (error) { setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.match_failed', 'Matching cast voices failed'), error, t('safety.voice.cast_match_recovery', 'Check the selected cast and current book, then reopen Apply cast.'))), true); renderCastMembers(); return; }
@@ -327,6 +328,7 @@
                         <span id="cast-apply-wait" class="small text-muted align-self-center" role="status" hidden>${escapeHtml(t('core.task.still-running', '{task} is still running.', {task: t('voices.cast.apply', 'Apply cast')}))}</span>
                     </div>
                 </div>`;
+            context.view = panel.firstElementChild;
             renderCastApplyState();
         }
 
@@ -334,6 +336,13 @@
             return !!context && window._castApplyContext === context
                 && context.cast === window._selectedCast && context.book === currentBookFilename
                 && context.bookToken === _voiceSaveSnapshot?.book_token;
+        }
+
+        function dismissStaleCastApplyView() {
+            const context = window._castApplyContext;
+            if (!context?.view?.isConnected || isCastApplyContextCurrent(context)) { return; }
+            setCastStatus(escapeHtml(t('safety.voice.cast_changed_apply', 'The cast or book changed. Reopen Apply cast before submitting these matches.')), true);
+            renderCastMembers();
         }
 
         // Shared by submitCastApply/submitCastApplyBulk - both build a

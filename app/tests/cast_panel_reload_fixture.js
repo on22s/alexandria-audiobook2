@@ -152,6 +152,39 @@ test('a failed match returns to the member list, and the next reload redraws tha
     assert.match(f.snapshot()[0], /New member/);
 });
 
+test('a late match cannot reopen a review after a roster change closes the spinner', async () => {
+    for (const character of ['Hero', undefined]) {
+        const f = await openPage();
+        const stale = f.matchOpenBook();
+        const done = f.ui.loadCastLibrary();
+        f.reads.at(-1).resolve(getLibrary({characters: [...HERO, {name: 'Friend', line_count: 2}]}));
+        await done;
+        assert.equal(getView(f), 'members');
+        const current = f.snapshot();
+        await settle(stale, character);
+        assert.deepEqual(f.snapshot(), current);
+        await settle(f.matchOpenBook(), 'Friend');
+        assert.match(f.snapshot()[0], /Friend/);
+    }
+});
+
+test('removing a selected cast member closes a review of that cast', async () => {
+    const f = await openPage();
+    await settle(f.matchOpenBook(), 'Hero');
+    const current = f.snapshot();
+    const library = getLibrary();
+    library.casts[1].members = [];
+    const other = f.ui.loadCastLibrary();
+    f.reads.at(-1).resolve(library);
+    await other;
+    assert.deepEqual(f.snapshot(), current);
+    library.casts[0].members = [];
+    const selected = f.ui.loadCastLibrary();
+    f.reads.at(-1).resolve(library);
+    await selected;
+    assert.equal(getView(f), 'members');
+});
+
 test('a late match never replaces the Save to cast form', async () => {
     for (const start of [f => f.matchOpenBook(), f => f.match('Saved')]) {
         for (const character of ['Hero', undefined]) {
