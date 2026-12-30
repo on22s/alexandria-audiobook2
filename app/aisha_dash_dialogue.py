@@ -1688,8 +1688,8 @@ def _split_dash_line_with_break(text, start, end, *, quote_stops=(), quotes=None
             noun_tag = (_get_noun_tag_verb_end(text, after, limit, quotes)
                         if not after_quote_stop and (sep in _DASH_TAG_INTRODUCERS or sep == "...") else None)
             if noun_tag and not split_any and not text[noun_tag:limit].strip(HORIZONTAL_SPACE + "."):
-                # The clause ends the line. Quote marks only mode takes this split. The other modes ask for the
-                # whole line, because the clause can also be speech.
+                # The clause ends the line. The source map vouches for the opening speech only. Auto and Lexical ask
+                # for the whole line, because the clause can also be speech.
                 return ([("SPOKEN", speech_start, close_end), ("NARRATOR", after, limit)], True,
                         first_break or (start, match.start()), [(speech_start, limit)])
             pending_incise = pending_incise or noun_tag is not None
@@ -1961,6 +1961,10 @@ _DASH_QUOTED_SUBJECT_OR_SPEECH = lazy_compile(
 
 
 _WRITTEN_CLAUSE_WORDS = frozenset({"who", "whom", "whose", "which", "without"})
+# The written sources that English also uses without a determiner, so a person can collect, cut or write them
+# (`the woman collecting post`). A plural form such as `news` needs no entry.
+_WRITTEN_MASS_NOUNS = frozenset(
+    "code court film judgment law order paper play post press radio stone tape text warning".split())
 
 
 def _is_written_participle_modifier(word):
@@ -2010,16 +2014,21 @@ def _is_written_reading(clause):
     head = match[2] or match[4]
     if not (get_canonical_noun_head(head, nouns) or marking.fullmatch(head)):
         return False
-    # A reader can hold or write bare plural things (`the boy holding books`, `the boy who wrote letters`). A bare
-    # singular noun is the head of a compound instead (`the men working sign`, `the new WHO notice`).
+    # A reader can hold or write bare plural things and bare mass nouns (`the boy holding books`, `the guard sorting
+    # paper`). Any other bare singular noun is the head of a compound (`the men working sign`, `the new WHO notice`).
     plural = re.search(r"[^s]s$", head.casefold()) is not None
+    bare_object = plural or head.casefold() in _WRITTEN_MASS_NOUNS
     for index, word in enumerate(mods[1:], 1):
         behind = mods[index + 1:]
         if (word.islower() or word.isupper()) and word.casefold() in _WRITTEN_CLAUSE_WORDS:
-            if plural and (behind or word.casefold() == "without"):
+            if word.casefold() == "without":
+                if bare_object:
+                    return False
+            # The last word can be the verb of a relative clause (`the woman who signs`). `WHO` can be a name.
+            elif word.islower() or plural and behind:
                 return False
         elif _is_written_participle_modifier(word):
-            if plural and get_canonical_noun_head(mods[index - 1], reader_nouns):
+            if bare_object and get_canonical_noun_head(mods[index - 1], reader_nouns):
                 return False
             if behind and det_word.fullmatch(behind[0]):
                 return False
@@ -2233,33 +2242,46 @@ def _get_dash_tag_reading(text, start, end):
             [(start + a, start + b) for a, b in spans])
 
 
+# A tag keeps the stops and the closing bracket behind its own stop (`dit-il....`, `he said.) I will come.`).
+_DASH_TAG_ENDS = HORIZONTAL_SPACE + ".,;:!?…)]}"
+_DASH_TAG_END_RUN = lazy_compile(rf"[{re.escape(_DASH_TAG_ENDS)}]*")
+
+
 def get_dash_line_reading(text, start, end):
     """Like `_get_dash_tag_reading`, with speech behind a tag that ends in a stop (`—Yes, he said. I will come.`).
 
     The reply still decides who has those words, so the ambiguity and its ranges stay the same. Quote marks only mode
     has no reply to ask. A dash before the tag, or a quotation that opens the line, lets the narration go on instead
     (`—Hola —dijo Ana. Se levantó.`). `split_dash_line` keeps the shorter reading for the source map.
+    A capital clause that ends the line stays speech here, because it can be a new sentence (`—Stop! Enough said.`).
     """
     reading = _get_dash_tag_reading(text, start, end)
-    parts, _ambiguous, _first, tails, nested = reading
-    if not tails or nested and nested[0][0] == parts[0][1]:
+    parts, _ambiguous, first, tails, nested = reading
+    if not tails:
         return reading
+    opened = nested and nested[0][0] == parts[0][1]
     masked, options = text[start:end], {}
     if nested:
         masked, _, options = _get_masked_line_reading(
             masked, _mask_inner_quotes(masked)[0], [(a - start, b - start) for a, b in nested])
     parts, rows = list(parts), parts
-    while (len(rows) > 1 and tails and rows[-1][0] == "NARRATOR" and rows[-1][1] < tails[-1][0]
+    while (not opened and len(rows) > 1 and tails and rows[-1][0] == "NARRATOR" and rows[-1][1] < tails[-1][0]
            and not text[rows[-2][2]:rows[-1][1]].strip(HORIZONTAL_SPACE)):
         resume, limit = tails[-1]
         tag_end = _rstrip_index(text, resume, HORIZONTAL_SPACE)
         if text[tag_end - 1] in _NESTED_CLOSERS:
             break  # The stop belongs to a title in the tag (`dit Luc en lisant « Va ! » sur le mur.`).
-        parts[-1] = ("NARRATOR", rows[-1][1], tag_end)
+        resume = _DASH_TAG_END_RUN.match(text, resume, limit).end()
+        if (get_dash_mark_length(text, resume)
+                or not any(masked[index].isalnum() for index in range(resume - start, limit - start))):
+            break  # No words are left to speak, or a dash can open either voice (`he said....--I will come.`).
+        parts[-1] = ("NARRATOR", rows[-1][1], _rstrip_index(text, resume, HORIZONTAL_SPACE))
         rows, _, _, tails = _split_dash_line_with_break(masked, resume - start, limit - start, **options)
         rows = [(role, start + a, start + b) for role, a, b in rows]
         tails = [(start + a, start + b) for a, b in tails]
         parts += rows
+    if first and len(rows) == 2 and tails == [(rows[0][1], rows[1][2])] and text[rows[1][1]].isupper():
+        parts[-2:] = [("SPOKEN", *tails[0])]
     return parts, *reading[1:]
 
 
@@ -2295,12 +2317,14 @@ def get_dash_comma_tails(text, parts, quotes):
         # The stop can be inside a closing mark (`I heard “Go!” said Jo, smiling.`). There, a tail
         # in quotation marks is speech (`I heard “Go!” said Jo, “and left.”`).
         stop_end = speech_end if tail in openers else _rstrip_index(text, speech_end, closing)
+        # The tag's own stop is the first one (`he said...,` ends a sentence, `he said (at last),` does not).
+        own_stop = text[_rstrip_index(text, end, _DASH_TAG_ENDS):end].lstrip(HORIZONTAL_SPACE + ")]}")[:1]
         if (prev_role == "SPOKEN" and role == "NARRATOR" and next_role == "SPOKEN"
                 and (text[stop_end - 1] in "," + _DASH_TAG_INTRODUCERS or text.endswith("...", 0, stop_end))
-                and text[end - 1] in stops
+                and own_stop and own_stop in stops
                 and not text[speech_end:start].strip(HORIZONTAL_SPACE)
                 and not text[end:tail].strip(HORIZONTAL_SPACE) and not get_dash_mark_length(text, tail)):
-            if text[end - 1] != ",":
+            if own_stop != ",":
                 yield start, tail, parts[-1][2]
                 return
             yield start, tail, stop
