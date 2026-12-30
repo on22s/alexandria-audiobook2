@@ -95,6 +95,7 @@ from three_pass_generate import (
 )
 from script_selection_binding import _read_selection_state, capture_generation_selection
 from cast_list import get_cast_list_path
+from cast_list_settings import has_cast_build_choice
 from json_metadata import safe_load_json
 from utils import file_lock, atomic_json_write
 from project_scope_files import capture_scope_file
@@ -907,6 +908,8 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                 if resumes_checkpoint:
                     if recovery_proof is not None:
                         job.update(strip_front_matter=options['strip_front_matter'], recovery_proof=recovery_proof)
+                    # Without a receipt the worker must match the saved progress or refuse.
+                    job["cast_aliases_use_default"] = saved_receipt is None and not has_cast_build_choice(config)
                     _require_script_sizing(check_sizing(get_resume_sizing_settings(
                         {**settings, "saved_layout": True}, saved_receipt, saved_checkpoint)))
                 elif not sized_fresh:

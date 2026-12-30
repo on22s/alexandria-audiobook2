@@ -13,6 +13,7 @@ from llm_provider import get_provider_extra_body, SERVING_EFFORT_LEVELS
 from llm_request_budget import get_prompt_token_estimate
 from generate_script import LLMGenParams
 from bracket_roles import MODEL_SYSTEM_KEY, get_bracket_roles, is_model_system_allowed
+from cast_list_settings import is_cast_built_in_parts
 from pass_quality import DELIVERY_DIRECTIONS
 from language_prompt_packs import (
     PROMPT_LANGUAGE_KEY,
@@ -183,7 +184,7 @@ def resolve_three_pass_generation_settings(config, chunk_size_override=None,
         load_default_model_profiles())
     settings = {
         "model_profile": model_profile,
-        **({"cast_aliases": True} if gen.get("cast_list_incremental") is True else {}),
+        **({"cast_aliases": True} if is_cast_built_in_parts(config) else {}),
         "chunk_size": resolve_chunk_size(
             chunk_size_override, gen.get("three_pass_chunk_size", 3000),
             model_profile.get("chunk_size")),
@@ -294,7 +295,7 @@ def get_three_pass_run_params(config, lm_status, reasoning_effort=None, generati
     from llm_request_budget import get_request_limits
     limits = get_request_limits(llm, lm_status.get("context_length"))
     params = LLMGenParams(
-        cast_aliases=gen.get("cast_list_incremental", False) is True,
+        cast_aliases=is_cast_built_in_parts(config),
         task_max_tokens=gen.get("max_tokens", 10000),
         task_hard_max_tokens=resolve_hard_max_tokens(gen.get("max_tokens", 10000)),
         max_tokens=min(generation_settings["max_tokens"], limits["max_output_tokens"] or generation_settings["max_tokens"]),

@@ -87,6 +87,7 @@ class AutoPromptIdentityTests(unittest.TestCase):
     def paused_run(self, mode, *, custom=False, legacy=False, via="http"):
         config = _config(custom_prompts=custom, custom_chunk=500)
         config["generation"]["three_pass_segmentation"] = mode
+        config["generation"]["cast_list_incremental"] = False      # As it was when the hashes were recorded.
         first = roles.SOURCE if mode == "auto" else SOURCE
         source = first + "\n\n" + SOURCE + " " + SOURCE
         with closing(_Harness({}, config=config, source_text=source)) as run, \

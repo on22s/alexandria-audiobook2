@@ -28,6 +28,7 @@ from dataclasses import replace
 from http import HTTPStatus
 from types import MappingProxyType
 from core import llm_timeout_seconds
+from cast_list_settings import has_cast_build_choice
 from source_encoding import read_source_text, get_normalized_source_newlines
 from llm_provider import (
     make_run_client,
@@ -778,6 +779,23 @@ def require_nonempty_source(source_text):
         raise ValueError("prepared source contains no text to generate")
 
 
+def _get_worker_checkpoint_fingerprint(source_text, model_name, chunk_size, params, settings, *,
+                                       scope, plan, count_unspaced_scripts, binding):
+    native = get_native_three_pass_fingerprint(
+        source_text, model_name, chunk_size, params, settings,
+        keep_scope=scope, cast_sha256=(settings["cast"] or {}).get("sha256"),
+        **{name: settings[name] for name in (
+            "on_exhaustion", "context_windows", "context_rescue_retries", "endpoint",
+            "collect_all_failures", "attribute_prompt_variant", "attribute_prompt_texts",
+            "attribution_votes", "vote_temperature", "first_person_narrator", "speaker_traits")})
+    native.update(get_saved_plan_fields(plan, params=params))
+    native.update(get_output_estimate_fields(count_unspaced_scripts, source_text))
+    native.update(get_quotation_style_fields(params))
+    if binding is not None and binding["failover_model"] is not None:
+        native["model_binding"] = binding
+    return native
+
+
 @record_judge_run()
 def run_three_pass(client, model_name, source_text, params, chunk_size,
                    on_exhaustion="fail", output_path=None,
@@ -893,30 +911,27 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     quote_abstentions = [{"chunk": index + 1, **abstention}
                          for index, analysis in enumerate(quote_analyses)
                          for abstention in analysis.get("auto_quote_abstentions", ())]
-    def make_fingerprint(scope):
-        native = get_native_three_pass_fingerprint(
-            source_text, model_name, chunk_size, params, {
-                'attribute_batch_size': attribute_batch_size,
-                'attribute_context_chars': attribute_context_chars,
-                'attribute_target_chars': attribute_target_chars,
-                'instruct_target_chars': instruct_target_chars,
-                'instruct_context_chars': instruct_context_chars,
-            }, keep_scope=scope, on_exhaustion=on_exhaustion, context_windows=context_windows,
-            context_rescue_retries=context_rescue_retries, endpoint=endpoint,
-            collect_all_failures=collect_all_failures, attribute_prompt_variant=attribute_prompt_variant,
-            attribute_prompt_texts=attribute_prompt_texts, cast_sha256=(cast or {}).get("sha256"),
-            attribution_votes=attribution_votes, vote_temperature=vote_temperature,
-            first_person_narrator=narrator, speaker_traits=speaker_traits)
+    fingerprint_settings = {
+        "attribute_batch_size": attribute_batch_size, "attribute_context_chars": attribute_context_chars,
+        "attribute_target_chars": attribute_target_chars, "instruct_target_chars": instruct_target_chars,
+        "instruct_context_chars": instruct_context_chars, "on_exhaustion": on_exhaustion,
+        "context_windows": context_windows, "context_rescue_retries": context_rescue_retries,
+        "endpoint": endpoint, "collect_all_failures": collect_all_failures,
+        "attribute_prompt_variant": attribute_prompt_variant, "attribute_prompt_texts": attribute_prompt_texts,
+        "cast": cast, "attribution_votes": attribution_votes, "vote_temperature": vote_temperature,
+        "first_person_narrator": narrator, "speaker_traits": speaker_traits,
+    }
+    initial_binding = get_run_model_binding(client, model_name)
 
-        native.update(get_saved_plan_fields(plan, params=params))
-        native.update(get_output_estimate_fields(count_unspaced_scripts, source_text))
-        native.update(get_quotation_style_fields(params))
-        return native
+    def make_fingerprint(scope, *, binding=initial_binding):
+        return _get_worker_checkpoint_fingerprint(
+            source_text, model_name, chunk_size, params, fingerprint_settings,
+            scope=scope, plan=plan, count_unspaced_scripts=count_unspaced_scripts, binding=binding)
 
     if run_spec_receipt is not None:
         fingerprint = dict(run_spec_receipt['fingerprint'])
         if run_spec_receipt['spec'].get('legacy_runtime') and {
-                **make_fingerprint(keep_scope),
+                **make_fingerprint(keep_scope, binding=None),
                 **get_inert_parser_fields(fingerprint, plan, params)} != fingerprint:
             raise RuntimeError('The native recovery settings changed; saved progress was preserved.')
         scope_fingerprints = {scope: dict(fingerprint) for scope in PASS2_KEEP_SCOPES}
@@ -925,8 +940,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         fingerprint = make_fingerprint(keep_scope)
         scope_fingerprints = {scope: make_fingerprint(scope) for scope in PASS2_KEEP_SCOPES}
         legacy_fingerprint = make_fingerprint(None)
-    initial_binding = get_run_model_binding(client, model_name)
-    if initial_binding["failover_model"] is not None:
+    if run_spec_receipt is not None and initial_binding["failover_model"] is not None:
         fingerprint["model_binding"] = initial_binding
         for other in scope_fingerprints.values():
             other["model_binding"] = initial_binding
@@ -2339,7 +2353,8 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         cli_token = get_book_operation_token(data_dir)
     if (len({args.active_book_token is None, args.active_source_sha256 is None, args.active_run_id is None}) != 1
             or (args.active_book_token is not None and (args.output is not None or args.preflight))
-            or (args.require_matching_checkpoint and args.active_book_token is None)):
+            or (args.require_matching_checkpoint and args.active_book_token is None
+                and not args.batch_source_snapshot)):
         parser.error('Active generation identity requires both digests and the active output')
     if args.batch_config_sha256 is not None and not args.batch_source_snapshot:
         parser.error("A batch configuration digest requires a batch source snapshot")
@@ -2657,6 +2672,22 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         "attribute_prompt_texts": attribute_prompt_texts,
         "cast": cast,
     })
+    resumes_legacy_cast_default = False
+    if (saved_checkpoint is not None and saved_checkpoint["chunks_done"] > 0 and not args.preflight
+            and params.cast_aliases and args.cast_aliases is None and not has_cast_build_choice(config)):
+        # Progress saved while the option was off by default (#3781) resumes with it off.
+        old_params = copy_run_params(params, cast_aliases=False, cast_alias_groups=None)
+        saved_identity = get_run_fingerprint_identity(saved_checkpoint["fingerprint"])
+        # Match every keep scope: the loader decides what another scope may
+        # reuse, and without a match it would start over on the saved file.
+        if any(saved_identity == get_run_fingerprint_identity(_get_worker_checkpoint_fingerprint(
+                book, model_name, chunk_size, old_params, run_options, scope=scope,
+                plan=get_context_cut_plan(relocate, chunk_size, old_params),
+                count_unspaced_scripts=count_unspaced, binding=get_run_model_binding(client, model_name)))
+               for scope in (*PASS2_KEEP_SCOPES, None)):
+            # A different checkpoint at worker admission must not become a fresh run in the old mode.
+            params = old_params
+            resumes_legacy_cast_default = True
     planning_settings = MappingProxyType({
         **generation_settings, **run_options,
         'saved_layout': admitted_receipt is not None or saved_checkpoint is not None,
@@ -2774,7 +2805,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                                  **({'defer_final_publication': True}
                                     if defer_publication else {}),
                                  **({'require_matching_checkpoint': True}
-                                    if args.require_matching_checkpoint else {}),
+                                    if args.require_matching_checkpoint or resumes_legacy_cast_default else {}),
                                  **({'run_spec_receipt': admitted_receipt}
                                     if admitted_receipt is not None else {}),
                                  **({'attribution_attempt_sink': attribution_attempt_sink}

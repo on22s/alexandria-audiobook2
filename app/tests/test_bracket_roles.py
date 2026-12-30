@@ -42,7 +42,7 @@ from utils import atomic_json_write
 from tests.test_support import HANG_SECONDS, get_deep_json_array
 import ruijerd_script_recovery_admission
 from tests.refactor_patch_helpers import patch_family
-from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.script_router_family import NO_CAST_YET, SCRIPT_ROUTER_FAMILY
 from tests.three_pass_family import THREE_PASS_FAMILY
 import badigadi_artifacts
 import badigadi_llm
@@ -1407,7 +1407,7 @@ class BatchSizingTests(unittest.TestCase):
         settings = script.get_script_sizing_settings(_config())
         sized = {}
         for name, job in (("default", {}), ("speech", {"bracket_roles": br.get_bracket_roles(ALL_SPEECH)})):
-            report, identity = script.get_batch_script_sizing(job, source, settings, 32768, None, None)
+            report, identity = script.get_batch_script_sizing(job, source, settings, 32768, None, NO_CAST_YET)
             sized[name] = (identity, sum(request["prompt_tokens"] for request in report["requests"]
                                          if request["stage"] == "attribute"))
         self.assertNotEqual(sized["default"][0], sized["speech"][0])

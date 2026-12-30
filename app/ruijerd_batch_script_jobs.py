@@ -25,12 +25,14 @@ from three_pass_generate import (
     resolve_three_pass_generation_settings,
 )
 from cast_list import get_cast_list_path_for_digest
+from cast_list_settings import has_cast_build_choice
 from default_prompts import load_segment_prompts, load_attribute_prompts, load_instruct_prompts
 from core import CONFIG_PATH, DATA_DIR, SCRIPTS_DIR, UPLOADS_DIR
 from utils import secure_filename
 
 from ruijerd_upload_store import SELECTABLE_SOURCE_EXTENSIONS, _is_single_link_regular_file
 from ruijerd_script_recovery_admission import get_resume_sizing_settings
+from sylvaril_token_budget import TokenBudgetError
 
 
 BATCH_SOURCE_EXTENSIONS = SELECTABLE_SOURCE_EXTENSIONS | {'.epub'}
@@ -153,6 +155,8 @@ def get_batch_script_output(input_path, index, policy, reserved):
 def get_batch_script_request_jobs(request, config):
     """Preview the same ordered output reservations the dispatcher will recheck."""
     cast_settings = resolve_cast_build_settings(request.cast_list_settings, config)
+    cast_aliases_use_default = (getattr(request.cast_list_settings, "incremental", None) is None
+                                and not has_cast_build_choice(config))
     reserved = set()
     jobs = []
     for index, task in enumerate(request.tasks):
@@ -166,7 +170,8 @@ def get_batch_script_request_jobs(request, config):
                      **({"bracket_roles": roles} if (roles := get_bracket_roles(
                          task.bracket_roles.model_dump() if task.bracket_roles is not None else None))
                         else {}),
-                     "cast_list_settings": cast_settings, "strip_front_matter": request.strip_front_matter,
+                     "cast_list_settings": cast_settings, "cast_aliases_use_default": cast_aliases_use_default,
+                     "strip_front_matter": request.strip_front_matter,
                      "literal_source_preserving": request.literal_source_preserving})
     return jobs
 
@@ -389,10 +394,23 @@ def get_batch_script_sizing(job, text, settings, context, context_windows, cast_
                 and report["worst_predicted_tokens"] <= (context or 0)
                 and receipt["identity"] == get_sizing_identity(0)):
             return get_three_pass_preflight_capacity(report, context, 1), identity
-    report = build_three_pass_request_preflight(
-        text, settings, context, 1, context_windows=context_windows,
-        **({"check_source_cuts": True, "interrupted_checkpoint": checkpoint} if job.get("output_path") else {}))
-    return report, identity
+
+    def get_report(settings):
+        return build_three_pass_request_preflight(
+            text, settings, context, 1, context_windows=context_windows,
+            **({"check_source_cuts": True, "interrupted_checkpoint": checkpoint} if job.get("output_path") else {}))
+
+    try:
+        return get_report(settings), identity
+    except TokenBudgetError:
+        # Progress saved while the cast option was off by default resumes
+        # without the aliases (#3781). Only the worker can match it, so a run
+        # admitted on that size must resume the progress or refuse.
+        if not (job.get("cast_aliases_use_default") and settings.get("cast_aliases")
+                and (settings.get("saved_layout") or (checkpoint or {}).get("chunks_done"))):
+            raise
+        report = get_report({key: value for key, value in settings.items() if key != "cast_aliases"})
+        return {**report, "needs_saved_progress": True}, identity
 
 
 def get_batch_script_source_preflight(job, text, settings, context, context_windows, cast_path):

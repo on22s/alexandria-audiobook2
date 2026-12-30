@@ -55,11 +55,12 @@ class CastListTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def run_main(self, client, *extra):
+        """Send the whole book in one request, unless ``extra`` says otherwise."""
         out = os.path.join(self.dir, "lists", "cast.json")
         with patch("config_settings.load_app_config", return_value={}), \
                 patch("lmstudio_settings.get_active_llm_config", return_value={"model_name": "m"}), \
                 patch("llm_provider.make_run_client", return_value=client):
-            code = cast_list.main([self.source, "--out", out, *extra])
+            code = cast_list.main([self.source, "--out", out, "--no-incremental", *extra])
         return code, out
 
     def test_path_is_keyed_by_bytes_not_name(self):

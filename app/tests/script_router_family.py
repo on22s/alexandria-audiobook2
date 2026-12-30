@@ -1,5 +1,7 @@
 """Module family for patching helpers and sub-routers split out of routers.script (#4261)."""
 
+from pathlib import Path
+
 import ruijerd_batch_script_jobs
 import ruijerd_epub_text_import
 import ruijerd_script_recovery_admission
@@ -31,3 +33,7 @@ SCRIPT_ROUTER_FAMILY = (
     ruijerd_script_recovery_admission,
     ruijerd_batch_script_jobs,
 )
+
+# A cast that is not built yet. Every batch book has a cast path (get_cast_list_path_for_digest),
+# so sizing with aliases, the default since #3781, refuses None.
+NO_CAST_YET = str(Path(__file__).with_name("no-cast-built.json"))
