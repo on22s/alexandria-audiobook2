@@ -12,7 +12,6 @@ import hashlib
 import json
 import logging
 import os
-import re
 import stat
 import subprocess
 import time
@@ -636,17 +635,16 @@ def get_qwen_capability(root, cancel_check=None, timeout=DEFAULT_PROBE_TIMEOUT_S
     devices = payload.get("devices")
     if not isinstance(devices, list):
         return _not_ready("Qwen capability probe returned malformed devices.", python, model_dir)
+    from device_utils import is_numbered_cuda_device
     normalized = []
     for device in devices:
         if isinstance(device, str):
-            name = device.upper()
-            if not name.startswith("CUDA:") or not name[5:].isdigit():
+            if not is_numbered_cuda_device(device.lower()):
                 return _not_ready("Qwen capability probe returned an unknown device: %r" % device,
                                   python, model_dir)
             normalized.append(device)
         elif isinstance(device, dict) and isinstance(device.get("device"), str) \
-                and re.fullmatch(r"cuda:[0-9]+", device["device"],
-                                 re.IGNORECASE):
+                and is_numbered_cuda_device(device["device"].lower()):
             entry = dict(device)
             capability_value = entry.get("capability")
             if (not isinstance(capability_value, list) or len(capability_value) != 2
@@ -882,6 +880,7 @@ def get_qwen_device_selection(devices, *, require_free_vram=True):
     memory is ineligible in auto selection. String entries are UNKNOWN
     metadata (our own legacy fixture, not a real probe): ineligible.
     """
+    from device_utils import is_numbered_cuda_device
     candidates = []
     for device in devices if isinstance(devices, list) else []:
         if isinstance(device, str):
@@ -889,7 +888,7 @@ def get_qwen_device_selection(devices, *, require_free_vram=True):
             continue
         if not isinstance(device, dict) or not isinstance(device.get("device"), str):
             continue
-        if not re.fullmatch(r"cuda:[0-9]+", device["device"], re.IGNORECASE):
+        if not is_numbered_cuda_device(device["device"].lower()):
             continue
         entry = dict(device)
         capability_value = entry.get("capability", [0, 0])

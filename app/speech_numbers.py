@@ -23,6 +23,7 @@ import calendar
 import json
 import os
 import re
+import sys
 import threading
 
 MONTHS = [None, "January", "February", "March", "April", "May", "June", "July",
@@ -53,11 +54,10 @@ _SPOKEN_CURRENCIES = {
 _MAGNITUDE_WORD = r"(?i:million|billion|trillion|thousand|hundred|bn|m|k)s?\b"
 _MAGNITUDES = r"(?!\s*" + _MAGNITUDE_WORD + r")"
 _MONEY_AMOUNT = r"(?:\d{1,3}(?:,\d{3})+|\d+)"
-# Digits are bounded well under Python's int-string limit so an absurd amount is
-# left as written instead of raising inside _spoken_money. The range rule and
-# its endpoints use the same bound as the prefixed rule; the plain single rule
-# keeps its older unbounded form.
-_BOUNDED_MONEY_AMOUNT = r"(?:\d{1,3}(?:,\d{3}){1,5}|\d{1,18})"
+# Current readings bound digits well under Python's int-string limit. Older
+# receipts have a separate guard for numbers that used to be read (#4020).
+_BOUNDED_DIGITS = r"\d{1,18}"
+_BOUNDED_MONEY_AMOUNT = r"(?:\d{1,3}(?:,\d{3}){1,5}|" + _BOUNDED_DIGITS + r")"
 # An amount joined by "to", "or" (or "and" after "between") to a cents amount
 # that a magnitude word leaves written ("from $1.50 to $2.00 million") is half a
 # pair if spoken alone. The amount before the join stays written too. The dash
@@ -71,8 +71,10 @@ _JOIN_TO_MAGNITUDE_RE = re.compile(
 # spoken. The check lives in _is_money_range_tail, not a lookbehind, because only
 # a "$" amount before the dash makes it a range: a prose dash ("3-$5.00") and a
 # minus sign ("-$1.50") still convert, as main did.
-_MONEY_RE = re.compile(r"(?<![\w$])\$(" + _MONEY_AMOUNT + r")\.(\d{2})"
-                       + _AFTER + _MAGNITUDES)
+_MONEY_RE, _FORMER_MONEY_RE = (
+    re.compile(r"(?<![\w$])\$(" + amount + r")\.(\d{2})" + _AFTER + _MAGNITUDES)
+    for amount in (_BOUNDED_MONEY_AMOUNT, _MONEY_AMOUNT)
+)
 _PREFIXED_MONEY_RE = re.compile(
     r"(?<![" + _TOUCHING + r"$])("
     + "|".join(sorted(_SPOKEN_CURRENCIES, key=len, reverse=True)) + r")\$"
@@ -94,7 +96,10 @@ _MONEY_RANGE_RE = re.compile(
     + _AFTER + _MAGNITUDES)
 _MONEY_ENDPOINT_RE = re.compile(r"\$?(" + _BOUNDED_MONEY_AMOUNT + r")(?:\.(\d{2}))?")
 _MONEY_TAIL_AMOUNT_RE = re.compile(_MONEY_AMOUNT + r"(?:\.\d{2})?")
-_RANGE_RE = re.compile(_BEFORE + r"(\d+)[-–](\d+)" + _AFTER)
+_RANGE_RE, _FORMER_RANGE_RE = (
+    re.compile(_BEFORE + r"(" + digits + r")[-–](" + digits + r")" + _AFTER)
+    for digits in (_BOUNDED_DIGITS, r"\d+")
+)
 _DATE_RE = re.compile(_BEFORE + r"(\d{1,2})/(\d{1,2})/(\d{4})" + _AFTER)
 
 # British and American spellings of the same words, for where the book was written.
@@ -241,11 +246,17 @@ def _is_money_range_tail(text, start):
             and _MONEY_TAIL_AMOUNT_RE.fullmatch(text, dollar + 1, start - 1) is not None)
 
 
-def verbalize_numbers(text, date_order=None):
+def verbalize_numbers(text, date_order=None, *, read_legacy_amounts=False):
     """-> (text, transformations). Only the three conventions; everything else unchanged."""
     changes, ambiguous = [], 0
+    # Older receipts can prove words for larger numbers. Cap their parsing too. The limit
+    # of int() can be off (0), and Python before 3.10.7 has none.
+    int_limit = sys.get_int_max_str_digits() if hasattr(sys, "get_int_max_str_digits") else 0
+    legacy_limit = min(4300, int_limit or 4300) if read_legacy_amounts else None
 
     def money(match):
+        if legacy_limit is not None and len(match.group(1).replace(",", "")) > legacy_limit:
+            return match.group(0)
         if _is_money_range_tail(match.string, match.start()):
             return match.group(0)
         if _is_joined_to_left_magnitude(match.string, match.start(), match.end()):
@@ -295,6 +306,8 @@ def verbalize_numbers(text, date_order=None):
 
     def number_range(match):
         first, second = match.groups()
+        if legacy_limit is not None and max(len(first), len(second)) > legacy_limit:
+            return match.group(0)
         if not _is_range(first, second) or not _has_range_context(match):
             return match.group(0)
         spoken = f"{first} to {second}"
@@ -303,9 +316,9 @@ def verbalize_numbers(text, date_order=None):
 
     value = _MONEY_RANGE_RE.sub(money_range, text)
     value = _PREFIXED_MONEY_RE.sub(prefixed_money, value)
-    value = _MONEY_RE.sub(money, value)
+    value = (_FORMER_MONEY_RE if read_legacy_amounts else _MONEY_RE).sub(money, value)
     value = _DATE_RE.sub(date, value)
-    value = _RANGE_RE.sub(number_range, value)
+    value = (_FORMER_RANGE_RE if read_legacy_amounts else _RANGE_RE).sub(number_range, value)
     transformations = []
     if changes:
         transformations.append({"type": "verbalized_numbers", "changes": changes})

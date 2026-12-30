@@ -23,7 +23,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from tests import hypothesis_profile  # noqa: F401 - installs the bounded CI profile
 from tts import normalize_for_speech
 from speech_policy import is_sentence_terminated
-from speech_text import get_speech_normalization, get_speech_preparation, get_speech_risks
+from speech_text import (SAVED_SPEECH_READINGS, SPEECH_BEFORE_4343, SPEECH_BEFORE_TCI3, get_speech_normalization,
+                         get_speech_preparation, get_speech_risks)
 
 
 class TestStructuralMarks(unittest.TestCase):
@@ -325,6 +326,74 @@ class TestTerminalBoundaryEvidence(unittest.TestCase):
                     self.assertEqual(ELONGATION_HINT, prepared['instruct'])
                 else:
                     self.assertIsNone(prepared['instruct'])
+
+    def test_a_number_range_with_a_tilde_is_spoken_like_one_with_a_hyphen(self):
+        """#4441: the voice said "35 days" for "3~5 days", in a drawn-out way."""
+        for source, expected in (
+            ('He waited 3~5 days.', 'He waited 3 to 5 days.'),
+            ('Read pages 3～5 tonight.', 'Read pages 3 to 5 tonight.'),
+            ('It costs $3~5.', 'It costs $3-5.'),
+            ('It costs $3.50~4.50.', 'It costs 3 dollars and 50 cents to 4 dollars and 50 cents.'),
+            ('约3.5～4.5小时。', '约3.5-4.5小时。'),
+            ('需要 3~5 天。', '需要 3-5 天。'),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual({'text': expected, 'instruct': None}, get_speech_preparation(source))
+                self.assertEqual(expected, normalize_for_speech(source.replace('~', '-').replace('～', '-')))
+                self.assertEqual(expected, normalize_for_speech(expected))
+
+    def test_the_minus_of_an_amount_of_money_is_kept(self):
+        """#4526: the voice said "£ 500 million" for "£−500 million", without the sign."""
+        for source, expected in (
+            ('It lost £−500 million.', 'It lost £-500 million.'),
+            ('A balance of $−50.', 'A balance of $-50.'),
+            ('A balance of US$−50.', 'A balance of US$-50.'),
+            ('€−3.50 and ¥−1,000.', '€-3.50 and ¥-1,000.'),
+            ('₩−.5 a share.', '₩-.5 a share.'),
+        ):
+            with self.subTest(source=source):
+                result = get_speech_normalization(source)
+                self.assertEqual(expected, result['text'])
+                self.assertEqual([{'type': 'normalized_minus_sign'}], result['transformations'])
+                self.assertEqual(expected, normalize_for_speech(source.replace('−', '-')))
+        # A minus that is not on an amount of money keeps its former reading.
+        for source, expected in (('5 − 3', '5 3.'), ('£−abc', '£ abc.'), ('x−5', 'x 5.'), ('x =−5', 'x 5.')):
+            with self.subTest(source=source):
+                result = get_speech_normalization(source)
+                self.assertEqual(expected, result['text'])
+                self.assertNotIn({'type': 'normalized_minus_sign'}, result['transformations'])
+
+    @given(sign=st.characters(categories=['Sc']), amount=st.decimals(0, 10**9, places=2),
+           after=st.sampled_from(('', ' million', ' left.', '。')))
+    @example(sign='£', amount=500, after=' million')
+    @example(sign='$', amount=50, after='')
+    def test_a_minus_after_any_currency_sign_reads_like_a_hyphen(self, sign, amount, after):
+        text = f'It is {sign}−{amount}{after}'
+        self.assertEqual(normalize_for_speech(text.replace('−', '-')), normalize_for_speech(text))
+        self.assertIn(f'{sign}-{amount}', normalize_for_speech(text))
+
+    def test_older_readings_keep_the_words_of_saved_takes(self):
+        """Publication and the read-along export find an older take by the words that it says."""
+        for source, expected in (('He waited 3~5 days.', 'He waited 35 days.'),
+                                 ('It lost £−500 million.', 'It lost £ 500 million.'),
+                                 (f"It cost ${'1' * 19}.00.", f"It cost {'1' * 19} dollars.")):
+            self.assertNotEqual(expected, get_speech_normalization(source)['text'])
+            for reading in (*SAVED_SPEECH_READINGS, False):
+                with self.subTest(source=source, reading=reading):
+                    self.assertEqual(expected, get_speech_normalization(source, reading)['text'])
+
+    # Keep the delivery cue beside a word so concatenation cannot make a tilde range.
+    @given(text=st.lists(st.sampled_from((
+        'He ~~ran~~ waited', ' 3-5 days', ' £-500', ' $4.50', '「はい、そうです', '」', '――☆――', '❤️', '1️⃣', '♪', 'Oh~',
+        '−', '…', '.', '\n',
+    )), max_size=8).map(''.join))
+    @example(text='「はい、そうです」')
+    @example(text='He ~~ran~~ waited.')
+    @example(text='――☆――')
+    def test_the_newest_older_reading_has_todays_rules_for_all_else(self, text):
+        today = get_speech_normalization(text)
+        self.assertEqual(today, get_speech_normalization(text, SPEECH_BEFORE_TCI3))
+        self.assertEqual(today['risk_categories'], get_speech_normalization(text, SPEECH_BEFORE_4343)['risk_categories'])
 
     def test_trailing_comma_and_semicolon_remain_authored_continuations(self):
         for text in ('I will go,', 'said her father;', '“I will go,”',

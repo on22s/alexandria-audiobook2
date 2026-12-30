@@ -106,6 +106,27 @@ class CapabilityTests(unittest.TestCase):
         self.assertFalse(capability["available"])
         self.assertIn("model", capability["reason"].lower())
 
+    def test_probe_with_a_device_that_has_no_real_index_is_not_ready(self):
+        """#3817: "cuda:²" passed as a device, because isdigit() is true for it."""
+        model = self._complete()
+        ready = {"ready": True, "torch": True, "qwen_asr": True, "qwen_asr_version": "0.0.6",
+                 "cpu_fallback": True, "torch_version": "2.10.0+cpu"}
+        metadata = {"capability": [8, 6], "free_bytes": 6 * 1024**3, "total_bytes": 8 * 1024**3}
+        with unittest.mock.patch.dict(os.environ, {"ALEXANDRIA_QWEN_MODEL": str(model),
+                                                   "ALEXANDRIA_QWEN_PYTHON": sys.executable}):
+            for name, available in (("cuda:0", True), ("CUDA:1", True), ("cuda:²", False),
+                                    ("cuda:" + "9" * 4301, False), ("cuda:0\n", False), ("cpu", False)):
+                for device in (name, {"device": name, **metadata}):
+                    with self.subTest(name=name[:12], kind=type(device).__name__):
+                        probe = _write_probe(self.root / "probe.py", {**ready, "devices": [device]})
+                        capability = qr.get_qwen_capability(str(self.root), probe_command=probe, status_only=True)
+                        self.assertEqual(available, capability["available"], capability["reason"])
+                        if not available:
+                            self.assertIn("unknown device", capability["reason"])
+        for name, chosen in (("CUDA:1", "CUDA:1"), ("cuda:²", "cpu"), ("cuda:1000", "cpu")):
+            with self.subTest(selected=name):
+                self.assertEqual(chosen, qr.get_qwen_device_selection([{"device": name, **metadata}])[0])
+
     def test_probe_error_not_ready(self):
         from tests.test_qwen_repairs import _complete_model
         model = _complete_model(self.root)

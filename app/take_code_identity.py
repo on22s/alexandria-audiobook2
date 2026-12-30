@@ -153,6 +153,13 @@ _BOUNDARIES = {
         'tts_diagnostics.record_tts_reference_cache',
     ),
 }
+# Boundaries that only pass on code from another module. The walk stops at the name that the render
+# imports: reading on would count all of `speaker_identity`, which has no proven source.
+_MOVED_BOUNDARIES = {
+    'speaker_identity.get_main_speaker_identity_key': 'luke_identity_keys.get_main_speaker_identity_key',
+    'speaker_identity.get_normalized_speaker_label': 'luke_identity_keys.get_normalized_speaker_label',
+    'speaker_identity.get_speaker_identity_key': 'luke_identity_keys.get_speaker_identity_key',
+}
 # A statement is a log line only if it calls nothing but these for its text.
 _LOG_VALUE_CALLS = frozenset((
     'abs', 'float', 'int', 'isinstance', 'len', 'repr', 'round', 'str', 'type',
