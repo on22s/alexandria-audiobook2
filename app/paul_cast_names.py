@@ -966,10 +966,12 @@ def get_cast_with_full_names(cast, dropped, text, *, isolated=()):
         single_names = {words for label in labels if len(words := _get_name_words(label)) == 1}
         names = {label: _get_name_without_title(label, single_names) for label in labels}
         plain_names.append(names)
-        owners.update({get_speaker_identity_key(label) for label in names.values()})
+        # MR. ED WOOD and M. REDWOOD share a key. Reserve the original and plain keys.
+        owners.update({get_speaker_identity_key(label) for label in (*names, *names.values())})
         first_names.update({word for label in names.values() for word in _get_name_words(label)[:1]})
     for alias, owner, _ in dropped:
-        claimants.setdefault(get_speaker_identity_key(_get_name_without_title(alias)), set()).add(get_speaker_identity_key(owner))
+        for label in (alias, _get_name_without_title(alias)):
+            claimants.setdefault(get_speaker_identity_key(label), set()).add(get_speaker_identity_key(owner))
     result = []
     for item, names in zip(cast, plain_names[:len(cast)], strict=True):
         name, aliases, plain = item["name"], item["aliases"], names[item["name"]]

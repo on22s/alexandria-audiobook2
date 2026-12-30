@@ -74,7 +74,7 @@ class PlainFullNameTest(unittest.TestCase):
                 ("Sir Percival Glyde", "PERCIVAL GLYDE"),
                 ("Dr. Abraham van Helsing", "ABRAHAM VAN HELSING"), ("Mr. Henry van der Luyden", "HENRY VAN DER LUYDEN"), ("Major General John Reed", "JOHN REED"),
                 ("the Reverend John Reed", "JOHN REED"), ("Mr. J. B. Reed", "J. B. REED"),
-                ("Mr. Nguyen The Pham", "NGUYEN THE PHAM")):
+                ("Mr. Nguyen The Pham", "NGUYEN THE PHAM"), ("Mr. John Baker", "JOHN BAKER"), ("Mr. John Tinker", "JOHN TINKER")):
             with self.subTest(label=label):
                 self.assertEqual({label.upper(): [plain], "ELINOR": []},
                                  build_both([(label.upper(), []), ("ELINOR", [])], label, "Elinor"))
@@ -103,7 +103,7 @@ class PlainFullNameTest(unittest.TestCase):
         for label in ("Queen Of Hearts", "CAPTAIN OF THE GUARD"):
             with self.subTest(label=label):
                 self.assertEqual({label.upper(): []}, build_both([(label.upper(), [])], label))
-        for label in ("CHARLES THE BUTLER", "CHARLES THE OLD BUTLER", "Charles The Old Butler", "CHARLES OF THE GUARD", "Charles Of The Guard"):
+        for label in ("CHARLES THE BUTLER", "CHARLES THE OLD BUTLER", "Charles The Old Butler", "CHARLES THE OLD TINKER", "CHARLES OF THE GUARD", "Charles Of The Guard"):
             with self.subTest(label=label):
                 rows = [("CHARLES", [label.upper()]), ("CHARLES HAYTER", [])]
                 self.assertEqual(dict(rows), build_both(rows, "CHARLES", label, "CHARLES HAYTER"))
@@ -127,6 +127,14 @@ class PlainFullNameTest(unittest.TestCase):
                 with self.subTest(order=order):
                     self.assertEqual(dict(rows), build_both(
                         order, "Captain John Reed", "John Reed", "Dr. John Reed", "Mr. John Reed", "Sailor"))
+
+    def test_the_original_titled_name_also_reserves_its_key(self):
+        # MR. ED WOOD and M. REDWOOD have the same key after spaces and periods are removed.
+        rows = [("MR. ED WOOD", []), ("CAPTAIN M. REDWOOD", [])]
+        expected = {"MR. ED WOOD": ["ED WOOD"], "CAPTAIN M. REDWOOD": []}
+        for order in (rows, rows[::-1]):
+            with self.subTest(order=order):
+                self.assertEqual(expected, build_both(order, "Mr. Ed Wood", "Captain M. Redwood"))
 
     def test_a_plain_name_that_two_people_claimed_stays_out(self):
         text = write_book("Mr. John Dashwood", "Mrs. John Dashwood", "John Dashwood", "Fanny")
@@ -154,6 +162,14 @@ class PlainFullNameTest(unittest.TestCase):
         cast, dropped = build_parts(rows, [first.ljust(42), second.ljust(42)])
         self.assertIn(("MR. JOHN REED", "ANN", "not attested in source text"), dropped)
         self.assertEqual({"CAPTAIN JOHN REED": [], "ANN": []}, {row["name"]: row["aliases"] for row in cast})
+
+    def test_a_dropped_titled_alias_keeps_its_original_key(self):
+        first = "Then Captain M. Redwood spoke to Ann."
+        second = "Then nobody else spoke to Ann."
+        rows = [[("CAPTAIN M. REDWOOD", []), ("ANN", [])], [("ANN", ["MR. ED WOOD"])]]
+        cast, dropped = build_parts(rows, [first, second.ljust(len(first))])
+        self.assertEqual([("MR. ED WOOD", "ANN", "not attested in source text")], dropped)
+        self.assertEqual(dict(rows[0]), {row["name"]: row["aliases"] for row in cast})
 
     def test_a_refused_label_makes_no_third_row(self):
         rows = [("THE GUARD", ["THE CROWD"]), ("THE TALL MAN", ["THECROWD"])]
@@ -205,6 +221,16 @@ class FullNameForSharedFirstNameTest(unittest.TestCase):
                          build_both(rows, *self.BOOK))
         other = ("SAILOR", ["CHARLES MUSGROVE"])
         self.assertEqual(dict(rows + [other]), build_both(rows + [other], *self.BOOK))
+
+    def test_a_titled_canonical_reserves_the_key_of_a_proposed_canonical(self):
+        rows = [("M.", ["CAPTAIN M. REDWOOD"]), ("M. WILLIAMS", []), ("MR. ED WOOD", [])]
+        text = write_book("M.", "M. Williams", "Captain M. Redwood", "Mr. Ed Wood")
+        expected = {"M.": ["CAPTAIN M. REDWOOD"], "M. WILLIAMS": [], "MR. ED WOOD": ["ED WOOD"]}
+        cast, dropped = build_parts([rows], [text])
+        saved, more = cast_list.get_cast_without_refused_aliases(cast)
+        self.assertEqual([], [*dropped, *more])
+        self.assertEqual(expected, {row["name"]: row["aliases"] for row in saved})
+        self.assertEqual(expected, {row["name"]: row["aliases"] for row in build_whole(rows, text)[0]})
 
     def test_a_full_name_that_one_part_gave_to_somebody_else_does_not_lead(self):
         first, second = "Then Mr. Charles Musgrove, Charles and Charles Hayter spoke to Ann. ", "Then nobody else spoke to Ann. "

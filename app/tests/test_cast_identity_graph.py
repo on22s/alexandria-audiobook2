@@ -777,6 +777,16 @@ class PartsTests(unittest.TestCase):
         self.assertIn(frozenset({"MR. MILES VANE"}), get_groups(cast))
         self.assertIn(frozenset({"MILES VANE", "THE CAPTAIN"}), get_groups(cast))
 
+    def test_recovered_titled_row_reserves_its_original_key(self):
+        first = [("NED", ["THE FAT MAN", "EDWARD", "MILES"]), ("TOBY", []), ("CAPTAIN M. REDWOOD", [])]
+        repeated = [("EDWARD", [COOK, TALL]), (TALL, ["EDWARD", COOK])]
+        refused = [(COOK, ["EDWARD", "THE FAT MAN", "THE SOLDIERS"]), ("EDWARD", ["THE FAT MAN", "LIONEL"]),
+                   (TALL, [COOK, "TOBY", "THE SOLDIERS"]), ("MR. ED WOOD", ["THE CAPTAIN"])]
+        cast, _, _, report = build_parts([first, repeated, refused], ENGLISH + write_text("Captain M. Redwood, Mr. Ed Wood"))
+        self.assertEqual(["completed", "completed", "refused"], [part["status"] for part in report])
+        self.assertIn(frozenset({"CAPTAIN M. REDWOOD"}), get_groups(cast))
+        self.assertIn(frozenset({"MR. ED WOOD", "THE CAPTAIN"}), get_groups(cast))
+
     def test_only_a_steady_group_refusal_after_a_repeat_keeps_a_row(self):
         class Attempts:
             """The rows of one window, with another reply for each attempt."""

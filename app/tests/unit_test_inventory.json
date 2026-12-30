@@ -4070,6 +4070,7 @@
   ]
   , "test_cast_full_names_properties": [
     "tests.test_cast_full_names_properties.FullNamesPropertyTest.test_each_person_gets_the_name_that_only_this_person_can_have"
+    , "tests.test_cast_full_names_properties.FullNamesPropertyTest.test_no_row_gains_the_key_of_somebody_else"
   ]
   , "test_cast_group_multilingual": [
     "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_choir_spelling_does_not_count_as_another_person"
@@ -4169,6 +4170,7 @@
     , "tests.test_cast_identity_graph.PartsTests.test_pairs_that_name_three_people_decide_nothing"
     , "tests.test_cast_identity_graph.PartsTests.test_preview_handles_legacy_string_spellings_in_prior_persons"
     , "tests.test_cast_identity_graph.PartsTests.test_recovered_partial_row_reserves_its_name"
+    , "tests.test_cast_identity_graph.PartsTests.test_recovered_titled_row_reserves_its_original_key"
     , "tests.test_cast_identity_graph.PartsTests.test_repeated_alias_cannot_erase_an_earlier_dispute"
     , "tests.test_cast_identity_graph.PartsTests.test_repeated_shared_surname_cannot_assign_the_description"
     , "tests.test_cast_identity_graph.PartsTests.test_the_book_can_show_a_second_hart_before_his_first_row"
@@ -14736,6 +14738,7 @@
     , "tests.test_issue_4610_cast_canonical_aliases.FullNameForSharedFirstNameTest.test_a_relation_before_the_full_name_is_no_second_full_name"
     , "tests.test_issue_4610_cast_canonical_aliases.FullNameForSharedFirstNameTest.test_a_row_that_a_refused_part_left_shares_the_first_name"
     , "tests.test_issue_4610_cast_canonical_aliases.FullNameForSharedFirstNameTest.test_a_title_does_not_hide_the_shared_first_name"
+    , "tests.test_issue_4610_cast_canonical_aliases.FullNameForSharedFirstNameTest.test_a_titled_canonical_reserves_the_key_of_a_proposed_canonical"
     , "tests.test_issue_4610_cast_canonical_aliases.FullNameForSharedFirstNameTest.test_a_titled_full_name_alone_can_lead_in_its_plain_form"
     , "tests.test_issue_4610_cast_canonical_aliases.FullNameForSharedFirstNameTest.test_the_first_name_leads_otherwise"
     , "tests.test_issue_4610_cast_canonical_aliases.FullNameForSharedFirstNameTest.test_the_full_name_leads_if_two_people_have_the_first_name"
@@ -14745,6 +14748,7 @@
     , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_a_chapter_title_in_capitals_does_not_turn_a_description_into_a_name"
     , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_a_common_first_name_is_not_read_again_for_each_person"
     , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_a_couple_in_one_row_is_no_person_with_a_title"
+    , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_a_dropped_titled_alias_keeps_its_original_key"
     , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_a_dropped_titled_alias_still_claims_the_plain_name"
     , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_a_husband_gets_his_plain_name_and_his_wife_does_not"
     , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_a_label_that_is_no_title_with_a_full_name_stays_as_it_is"
@@ -14756,6 +14760,7 @@
     , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_capitals_do_not_turn_a_description_into_a_name"
     , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_lady_with_a_given_name_alias_can_gain_her_full_name"
     , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_married_lady_does_not_gain_her_husbands_name"
+    , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_the_original_titled_name_also_reserves_its_key"
     , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_the_search_finds_the_same_places_from_each_word"
   ]
   , "test_issue_628_whitespace_entries": [
