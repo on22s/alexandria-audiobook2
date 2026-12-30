@@ -59,6 +59,7 @@ from epub_package import (
     get_declared_manifest_paths,
     get_decoded_epub_fragment,
     get_epub_declaration_refusal,
+    get_epub_local_uri,
     get_epub_toc_entries,
     get_normalized_media_type,
     get_spine_index_by_key,
@@ -189,17 +190,20 @@ def _is_excluded_tag(tag, excluded_tags):
 # ZIP member names are decoded archive paths and stay that way. URIs in
 # OPF/SMIL/nav attributes are percent-encoded exactly once from those
 # decoded paths (path and fragment encoded separately), and resolved
-# back by exactly one strict percent-decode. Existing source hrefs are
+# back by exactly one strict percent-decode. Valid source hrefs are
 # preserved verbatim in the output OPF/nav bytes and are never
 # re-encoded here, so an already-encoded ``chap%20one.xhtml`` is not
 # double-encoded to ``%2520``; a literal ``%`` in a ZIP name encodes to
 # ``%25`` (``a%2Fb.xhtml`` -> ``a%252Fb.xhtml``).
 # Raw non-ASCII is a valid IRI (EPUBCheck accepts ``café.xhtml`` raw)
-# and is accepted on resolution; raw space / ASCII URI-forbidden
-# characters and malformed percent escapes are not (RSC-020) and fail
-# closed rather than being silently ``unquote``-tolerated.
+# and is accepted on resolution. Only bracketed local paths in source
+# manifests and navigation may use literal spaces (#4613).
 
 def _decode_uri_path(raw, what):
+    # The NCX reader and the title lookup receive the original link
+    # instead of the checked path from split_epub_navigation_href.
+    if what in ("NCX href", "navigation target"):
+        raw = get_epub_local_uri(raw, what)
     check_epub_raw_uri(raw, what)
     try:
         decoded = unquote(raw, errors="strict")
@@ -284,7 +288,13 @@ def _read_manifest_items(opf_path, package, namespace):
             raise ValueError("Retained EPUB has an external manifest reference.")
         if parsed.fragment:
             raise ValueError("Retained EPUB manifest reference must not carry a fragment.")
-        declared_path = _resolve_uri_path(parsed.path, str(PurePosixPath(opf_path).parent),
+        path = parsed.path
+        if '[' in href or ']' in href:
+            # urlsplit can discard leading spaces, tabs and line endings.
+            if path != href:
+                raise ValueError(f"Invalid URI in manifest href: {href!r}")
+            path = get_epub_local_uri(path, "manifest href")
+        declared_path = _resolve_uri_path(path, str(PurePosixPath(opf_path).parent),
                                           "manifest href")
         manifest_items.append((item_id, href, declared_path,
                                item.get('media-type', ''),
@@ -391,9 +401,14 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                     f"{declared_path!r} is not in the archive",
                     spine_index=spine_index, item_id=item_id,
                     resource=declared_path)
+            escaped_spaces = ' ' in href and '[' in href and ']' in href
+            if resolved_path is None and escaped_spaces:
+                raise ValueError(f"Missing EPUB manifest resource: {declared_path!r}")
             manifest[item_id]["path"] = (
                 resolved_path if resolved_path is not None else declared_path)
-            manifest[item_id]["recovered"] = recovered
+            # The builder writes a recovered href from the decoded member
+            # name, escaping spaces and brackets exactly once.
+            manifest[item_id]["recovered"] = recovered or escaped_spaces
         spine = []
         for idx, itemref in enumerate(spine_itemrefs):
             idref = itemref.get('idref')

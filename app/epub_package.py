@@ -272,6 +272,25 @@ _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 _RAW_URI_FORBIDDEN = frozenset(' "<>\\^`{|}')
 
 
+def get_epub_local_uri(raw, what):
+    """Escape spaces only in a bracketed local manifest or TOC path (#4613)."""
+    # urlsplit accepts brackets in a path. Some converters also leave
+    # spaces in that path. Keep the original query and fragment checks.
+    path = raw.partition('#')[0].partition('?')[0]
+    if '[' not in path and ']' not in path:
+        return raw
+    try:
+        decoded = unquote(path, errors='strict')
+    except UnicodeDecodeError as error:
+        raise ValueError(f"Invalid URI in {what}: {raw!r}") from error
+    if (not is_safe_epub_member_name(decoded.removeprefix('./'))
+            or ':' in decoded.split('/', 1)[0] or path != path.strip(' ')):
+        raise ValueError(f"Invalid URI in {what}: {raw!r}")
+    if '[' in path and ']' in path:
+        return path.replace(' ', '%20') + raw[len(path):]
+    return raw
+
+
 def check_epub_raw_uri(raw, what):
     if not isinstance(raw, str):
         raise ValueError(f"Invalid URI in {what}: {raw!r}")
@@ -302,8 +321,9 @@ def split_epub_navigation_href(href, *, allow_query=False):
     if parsed is None or parsed.scheme or parsed.netloc or (parsed.query and not allow_query):
         return None
     # Check the original spelling before using any normalized component.
-    check_epub_raw_uri(href, "nav href")
-    return parsed
+    uri = get_epub_local_uri(href, "nav href")
+    check_epub_raw_uri(uri, "nav href")
+    return parsed if uri == href else split_epub_href(uri)
 
 
 def get_decoded_epub_fragment(raw):

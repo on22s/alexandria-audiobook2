@@ -1,6 +1,7 @@
 import difflib
 from functools import partial
 import hashlib
+from html.entities import html5 as HTML_ENTITIES
 import io
 import logging
 import re
@@ -20,6 +21,7 @@ from alexandria_alignment import (
     HTML_SKIP_OPEN_RE,
     XHTML_HEAD_OPEN_RE,
     needs_xhtml_projection,
+    cut_xml_subtrees,
     get_tolerant_xhtml_markup,
     HtmlFlowParser,
     HTML_BLOCKS,
@@ -30,6 +32,7 @@ from alexandria_alignment import (
     EPUB_XML_DECL_MAX_BYTES,
     decode_epub_markup,
     EpubMarkupRefusal,
+    EpubNamespaceGuard,
     get_epub_mixed_encoding_count,
     get_epub_navigation_export_bytes,
     get_epub_utf8_recovery,
@@ -49,6 +52,7 @@ from epub_package import (
     _TITLE_PRESENT_RATIO,
     EpubMissingSpineResourceError,
     EpubResourceResolver,
+    MAX_EPUB_XML_MEMBER_BYTES,
     _prepare_navigation_import,
     get_declared_manifest_paths,
     get_epub_manifest,
@@ -909,6 +913,84 @@ def _get_new_xml_stats():
             'head_body_start': None, 'head_text_line': None, 'head_body_only': False}
 
 
+_UNDEFINED_ENTITY = expat.errors.codes[expat.errors.XML_ERROR_UNDEFINED_ENTITY]
+# Match the entire literal region, even at a missing terminator. Expat
+# diagnoses malformed markup. A second opener never rescans the same tail.
+_XHTML_REFERENCE = re.compile(
+    rb'<!--.*?(?:-->|\Z)|<!\[CDATA\[.*?(?:\]\]>|\Z)|<\?.*?(?:\?>|\Z)|'
+    rb'<!DOCTYPE|&([A-Za-z][A-Za-z0-9]*;)', re.DOTALL)
+
+
+def _is_xhtml_body_reference(data, offset):
+    """Keep the strict diagnostics for ignored metadata and non-XHTML XML."""
+    # The caller ruled out DTDs. Bound expanded names before asking Expat
+    # for the namespace of the body (#4192).
+    EpubNamespaceGuard(encoding='utf-8').feed(data, final=True)
+    parser = expat.ParserCreate(encoding='utf-8', namespace_separator=' ')
+    body = 'http://www.w3.org/1999/xhtml body'
+    in_body = False
+
+    def start(name, _attrs):
+        nonlocal in_body
+        if name == body and parser.CurrentByteIndex <= offset:
+            in_body = True
+
+    def end(name):
+        nonlocal in_body
+        if name == body and parser.CurrentByteIndex <= offset:
+            in_body = False
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.DefaultHandler = lambda _data: None
+    try:
+        parser.Parse(data, True)
+    except expat.ExpatError:
+        return False
+    finally:
+        parser.StartElementHandler = parser.EndElementHandler = None
+    return in_body
+
+
+def _get_xhtml_with_html_references(content):
+    """Retry only an undeclared name in an XHTML body without a DTD (#4612)."""
+    # Exact names only. Numeric references cannot introduce markup, close
+    # an attribute or make a second reference out of an escaped ampersand.
+    if len(content) > MAX_EPUB_XML_MEMBER_BYTES:
+        return None
+    data = content.encode('utf-8')
+    if len(data) > MAX_EPUB_XML_MEMBER_BYTES:
+        return None
+    output = bytearray()
+    cursor = 0
+    offset = None
+    for match in _XHTML_REFERENCE.finditer(data):
+        name = match[1]
+        if not name:
+            if match[0] == b'<!DOCTYPE':
+                return None
+            continue
+        if name in (b'amp;', b'lt;', b'gt;', b'apos;', b'quot;'):
+            continue
+        value = HTML_ENTITIES.get(name.decode('ascii'))
+        if value is None:
+            return None
+        output.extend(data[cursor:match.start()])
+        offset = len(output)
+        for char in value:
+            output.extend(f'&#{ord(char)};'.encode('ascii'))
+        cursor = match.end()
+        if len(output) > MAX_EPUB_XML_MEMBER_BYTES:
+            return None
+    output.extend(data[cursor:])
+    # A reference in the title alone still gets the original error. A
+    # chapter with references in both title and prose can use the retry.
+    if (offset is None or len(output) > MAX_EPUB_XML_MEMBER_BYTES
+            or not _is_xhtml_body_reference(output, offset)):
+        return None
+    return output.decode('utf-8')
+
+
 def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids, *,
                                         joined_tags=frozenset(), older_ruby=False, from_html5=False):
     """Extract a spine resource and retain the positions used for TOC insertions."""
@@ -977,9 +1059,27 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
             media_type, xml_well_formed=is_well_formed_xml(html_content))
         apply_head = has_head and xml_semantics
         omit_hidden = has_hidden and xml_semantics
-        cut_content = _omit_xml_ignored_subtrees(
-            html_content, anchor_ids=anchor_ids, stats=xml_stats,
-            omit_hidden=omit_hidden, omit_head=apply_head)
+        try:
+            cut_content = _omit_xml_ignored_subtrees(
+                html_content, anchor_ids=anchor_ids, stats=xml_stats,
+                omit_hidden=omit_hidden, omit_head=apply_head)
+        except ValueError as error:
+            cause = error.__cause__
+            if not isinstance(cause, expat.ExpatError) or cause.code != _UNDEFINED_ENTITY:
+                raise
+            repaired = _get_xhtml_with_html_references(html_content)
+            if repaired is None:
+                raise
+            # load_epub reads this chapter as HTML. In prose CDATA is
+            # a comment. In graphics and formulas it stays literal.
+            if '<![CDATA[' in repaired:
+                repaired = cut_xml_subtrees(repaired, omit_hidden=False, empty_cdata=True).visible
+            # Discard partial events. Keep the hidden and head decisions
+            # from the original bytes, even on this strict retry.
+            xml_stats = _get_new_xml_stats()
+            cut_content = _omit_xml_ignored_subtrees(
+                repaired, anchor_ids=anchor_ids, stats=xml_stats,
+                omit_hidden=omit_hidden, omit_head=apply_head)
         if xml_stats['head_body_start'] is not None:
             # Kept only for the rare older-book fallback below.
             source = html_content
