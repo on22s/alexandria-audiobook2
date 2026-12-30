@@ -14864,6 +14864,20 @@
     , "tests.test_issue_4562_4382_4408_4424_resume.SystemRowResumeTests.test_resume_never_takes_a_role_that_the_live_gate_refuses"
     , "tests.test_issue_4562_4382_4408_4424_resume.SystemRowResumeTests.test_speech_and_its_tag_keep_their_own_rows"
   ]
+  , "test_issue_4615_4616_epub_load_parity": [
+    "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_a_missing_asset_cannot_hide_duplicate_ids_or_dangling_references"
+    , "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_missing_assets_do_not_promote_a_second_ncx"
+    , "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_only_missing_assets_disappear_from_the_book"
+    , "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_only_unambiguous_local_file_references_are_optional"
+    , "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_parent_relative_asset_resolves_from_the_package_directory"
+    , "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_parent_relative_spine_member_is_required"
+    , "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_repair_does_not_accept_other_broken_metadata"
+    , "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_resolved_assets_keep_their_bytes"
+    , "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_sigil_repair_keeps_the_metadata_and_chapters"
+    , "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_spine_members_remain_required_even_when_non_linear"
+    , "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_unsafe_or_ambiguous_assets_are_not_missing"
+    , "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_valid_text_that_mentions_the_marker_stays_intact"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
