@@ -352,7 +352,7 @@ class SetupChangeListTests(unittest.TestCase):
                                                 (changed, saved, 'was on, now off', 'was 2000, now blank')):
             with self.subTest(values=values):
                 self.assertCountEqual([f'Keep batch when only names are refused ({values})',
-                                       f'Experimental incremental cast and Step 2 aliases ({values})',
+                                       f'Incremental cast and Step 2 aliases ({values})',
                                        f'Output ceiling ({ceiling})'],
                                       ruijerd_script_recovery_admission.get_changed_setup_settings(first, second))
 

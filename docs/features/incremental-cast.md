@@ -1,7 +1,7 @@
 # Cast list in parts: incremental cast discovery (#1931)
 
 The app builds the cast list in parts by default (#3781). To send the whole book in
-one request instead, clear **Experimental incremental cast and Step 2 aliases** in
+one request instead, clear **Incremental cast and Step 2 aliases** in
 Setup, then Save Configuration.
 
 The default applies only to settings that never held this option. If your saved

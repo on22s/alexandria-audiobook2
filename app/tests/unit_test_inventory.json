@@ -14371,6 +14371,7 @@
     , "tests.test_issue_3781_cast_in_parts_default.SavedSettingsTests.test_loading_a_file_keeps_false_and_adds_nothing"
     , "tests.test_issue_3781_cast_in_parts_default.SavedSettingsTests.test_settings_without_the_option_get_the_new_default"
     , "tests.test_issue_3781_cast_in_parts_default.SetupTabTests.test_loading_and_saving_keep_the_choice"
+    , "tests.test_issue_3781_cast_in_parts_default.SetupTabTests.test_no_language_still_calls_it_experimental"
     , "tests.test_issue_3781_cast_in_parts_default.SetupTabTests.test_no_language_still_says_that_it_is_off"
     , "tests.test_issue_3781_cast_in_parts_default.SetupTabTests.test_the_box_is_ticked_before_any_settings_load"
   ]
