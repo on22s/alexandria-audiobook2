@@ -414,7 +414,8 @@ class XhtmlVisibilityTests(unittest.TestCase):
                     with self.subTest(tag=tag, parts=len(parts), qwen=qwen):
                         rows, _ = _clips(_build(raw, [get_spoken_text(p) for p in parts], qwen=qwen)[0])
                         self.assertEqual(parts, [row[1] for row in rows])
-        # Legacy Qwen export keeps foreign ruby spacing consistent with _visible_pieces.
+        # Legacy Qwen export still matches a foreign ruby whose base is CSS. The gap
+        # that _collect_ruby_element puts before it is in test_issue_19c_epub_cdata_html5.
         ruby_svg = make_epub(
             '<svg xmlns="http://www.w3.org/2000/svg"><text>Alpha</text>'
             f'<ruby xmlns="{XHTML_NS}"><svg xmlns="http://www.w3.org/2000/svg"><style>.wheel {{}}</style></svg>'
