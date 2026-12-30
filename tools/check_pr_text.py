@@ -21,13 +21,21 @@ SECTIONS = ("What changes for the user", "Limits", "How I checked it")
 MAX_WORDS = 300
 MAX_APP_LINES = 400
 
-# Code can hold a "#" line or a "<!--" that is no heading and no comment.
+# Fences close on a line of at least the opening length. Inline spans
+# close on an equal run of backticks, even when they contain shorter runs.
 _CODE_OR_COMMENT = re.compile(
-    r"^ {0,3}(`{3,}|~{3,})(?![`~])[^`\n]*\n.*?(?:^ {0,3}\1|\Z)|`[^`\n]+`|<!--.*?(?:-->|\Z)", re.DOTALL | re.MULTILINE)
+    r"^ {0,3}(`{3,})(?!`)[^`\n]*\n.*?(?:^ {0,3}\1`*[ \t]*$|\Z)"
+    r"|^ {0,3}(~{3,})(?!~)[^\n]*\n.*?(?:^ {0,3}\2~*[ \t]*$|\Z)"
+    r"|(?<![\\`])(`+)(?!`)"  # A span cannot cross a blank line or a fence.
+    r"(?:[^\n]|\n(?![ \t]*\n| {0,3}(?:`{3,}|~{3,})))*?(?<!`)\3(?!`)"
+    r"|<!--.*?(?:-->|\Z)", re.DOTALL | re.MULTILINE)
 _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*)$", re.MULTILINE)
 _ISSUE = r"(?:[\w.-]+/[\w.-]+)?#\d+|https://github\.com/[\w.-]+/[\w.-]+/issues/\d+"
 _CLOSES = rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:{_ISSUE})"
-_NAMES_ISSUE = rf"(?:{_CLOSES}|\brelated(?: to)?:?[ \t]+(?:{_ISSUE}))"
+_NAMES_ISSUE = rf"(?:{_CLOSES}|\b(?:related(?: to)?|part of):?[ \t]+(?:{_ISSUE}))"
+_CLOSING_REFERENCE = re.compile(_CLOSES, re.IGNORECASE)
+_MISSING_KEYWORD = re.compile(
+    rf"{_CLOSES}(?:[ \t]*,[ \t]*(?:\n[ \t]*)?|[ \t]+)(?:and[ \t]+)?(?:{_ISSUE})", re.IGNORECASE)
 # "<the reason>" is what the template says.
 _ISSUE_LINE = re.compile(rf"{_NAMES_ISSUE}|\bNo issue[:\uff1a](?! *<the reason>).*\w", re.IGNORECASE)
 _ISSUE_LIST = re.compile(rf"^[ \t]*[-*][ \t]+{_NAMES_ISSUE}.*$", re.IGNORECASE | re.MULTILINE)
@@ -37,14 +45,30 @@ _AI = re.compile(r"^[^\w\n]*(?:This (?:pull request|PR) is from\b.*\bAI model\b|
 _REVIEW = re.compile(r"^[^\w\n]*Review:.*\b\d+(?:\.\d+)?/10\b.*", re.IGNORECASE | re.MULTILINE)
 # A list item that is only a label is what the template leaves behind. A line that only names issues tells nobody what changed.
 _LABEL = re.compile(r"^[ \t]*[-*][^:\n]*:[ \t]*$", re.MULTILINE)
-_ISSUE_WORDS = frozenset("close closes closed fix fixes fixed resolve resolves resolved related to and".split())
+_ISSUE_WORDS = frozenset("close closes closed fix fixes fixed resolve resolves resolved related to part of and".split())
+
+
+def _get_text_and_inline_close(body):
+    """Keep inline text for section checks, but flag closing references inside it."""
+    body = (body or "").replace("\r\n", "\n")
+    inline_close = False
+
+    def replace(match):
+        nonlocal inline_close
+        if match[1] or match[2]:
+            return "code"
+        if match[3]:
+            if _CLOSING_REFERENCE.search(match[0].replace("\n", " ")):
+                inline_close = True
+            return match[0]
+        return ""
+
+    return _CODE_OR_COMMENT.sub(replace, body).replace("**", "").replace("_", ""), inline_close
 
 
 def get_plain_text(body):
-    """Return ``body`` without comments and without bold marks and "_", and with the word "code" in place of each block of code."""
-    body = (body or "").replace("\r\n", "\n")
-    return _CODE_OR_COMMENT.sub(
-        lambda match: "code" if match[1] else "" if match[0].startswith("<!--") else match[0], body).replace("**", "").replace("_", "")
+    """Return the description without comments, formatting marks and fenced examples."""
+    return _get_text_and_inline_close(body)[0]
 
 
 def get_section_text(body, title):
@@ -64,8 +88,8 @@ def is_filled(text):
 
 
 def get_problems(body):
-    """Return one sentence for each part that the description ``body`` is missing."""
-    body = get_plain_text(body)
+    """Return the errors that block a merge."""
+    body, inline_close = _get_text_and_inline_close(body)
     unsigned = _REVIEW.sub("", _AI.sub("", body))
     problems = []
     for title in SECTIONS:
@@ -75,9 +99,13 @@ def get_problems(body):
         elif not is_filled(text):
             problems.append(f'The section "{title}" is empty. Write at least one sentence. '
                             'Text between "<!--" and "-->" is hidden and does not count.')
-    if not _ISSUE_LINE.search(body):
+    if inline_close:
+        problems.append('Remove the backticks around closing references so GitHub can close the issues.')
+    elif not _ISSUE_LINE.search(body):
         problems.append('Name the issue: "Closes #123" if this fixes all of it, or "Related: #123". '
                         'If there is none, write "No issue: " and the reason.')
+    if _MISSING_KEYWORD.search(body):
+        problems.append('Repeat the closing keyword before each issue number, as in "Closes #1, closes #2".')
     if _AI.search(body) and not _REVIEW.search(body):
         problems.append('An AI model wrote this, so it needs a line that starts with "Review:" and has the score, '
                         'such as "Review: 2 rounds (7/10, 9/10)." '

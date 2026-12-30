@@ -192,7 +192,8 @@ class ReviewStartupTrace:
             emit_diagnostic_log('AlexandriaDiagnostics', options.get('level', logging.ERROR), '%s', line.rstrip())
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            with file_lock(str(self.path), timeout=0.25):
+            # Parent and child both append at launch. Allow for a descheduled writer.
+            with file_lock(str(self.path), timeout=2.0):
                 if self.path.exists() and self.path.stat().st_size + len(line) > MAX_BYTES:
                     os.replace(self.path, str(self.path) + '.previous')
                 with self.path.open('a', encoding='utf-8') as stream:

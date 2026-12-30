@@ -13,6 +13,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from types import SimpleNamespace
 import weakref
@@ -358,10 +359,30 @@ def get_owned_exit_result(path):
 
 
 def save_subprocess_stop_receipt(path):
-    with open(path, 'x', encoding='utf-8') as receipt:
-        receipt.write('stopped\n')
-        receipt.flush()
-        os.fsync(receipt.fileno())
+    """Publish a complete stop receipt once. Readers poll for its existence."""
+    receipt = tempfile.NamedTemporaryFile(dir=Path(path).parent, delete=False)
+    try:
+        with receipt:
+            receipt.write(b'stopped\n')
+            receipt.flush()
+            os.fsync(receipt.fileno())
+        if sys.platform == 'win32':
+            # Only Windows guarantees that rename refuses an existing file.
+            os.rename(receipt.name, path)
+            return
+        try:
+            os.link(receipt.name, path)
+        except OSError as error:
+            if error.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
+                raise
+            # A standalone owner may lack the native no-overwrite move helper.
+            try:
+                from source_upload_publication import move_source_upload_exclusively
+            except ImportError as missing:
+                raise error from missing
+            move_source_upload_exclusively(receipt.name, path)
+    finally:
+        Path(receipt.name).unlink(missing_ok=True)
 
 
 def get_subprocess_lease_options(environment, task_lease_fd=None):
