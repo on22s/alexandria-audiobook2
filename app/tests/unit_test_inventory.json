@@ -20116,6 +20116,22 @@
     , "tests.test_preparer_run_state.PreparerRunStateTests.test_zip_refuses_unmanaged_stale_volume"
     , "tests.test_preparer_run_state.PreparerRunStateTests.test_zip_volume_manifest_removes_obsolete_volumes"
   ]
+  , "test_preparer_source_text": [
+    "tests.test_preparer_source_text.LoadSourcePropertyTests.test_how_a_book_was_saved_never_changes_its_words"
+    , "tests.test_preparer_source_text.LoadSourcePropertyTests.test_loading_never_adds_a_replacement_character"
+    , "tests.test_preparer_source_text.LoadSourceTests.test_a_command_line_tool_reads_legacy_text_with_only_the_root_on_its_path"
+    , "tests.test_preparer_source_text.LoadSourceTests.test_a_replacement_character_that_the_book_itself_holds_stays"
+    , "tests.test_preparer_source_text.LoadSourceTests.test_a_windows_1252_book_gives_the_dataset_undamaged_words"
+    , "tests.test_preparer_source_text.LoadSourceTests.test_another_file_format_is_refused_by_its_name"
+    , "tests.test_preparer_source_text.LoadSourceTests.test_both_command_line_tools_stop_with_the_reason"
+    , "tests.test_preparer_source_text.LoadSourceTests.test_supported_text_names_are_read_in_any_case"
+    , "tests.test_preparer_source_text.LoadSourceTests.test_the_same_story_reads_the_same_in_every_common_encoding"
+    , "tests.test_preparer_source_text.LoadSourceTests.test_unreadable_text_is_refused_and_never_replaced"
+    , "tests.test_preparer_source_text.PreparerStartSourceTests.test_a_long_name_keeps_the_extension_that_the_run_needs"
+    , "tests.test_preparer_source_text.PreparerStartSourceTests.test_another_format_is_refused_before_any_upload_is_saved"
+    , "tests.test_preparer_source_text.PreparerStartSourceTests.test_supported_sources_start_and_reach_the_run_unchanged"
+    , "tests.test_preparer_source_text.PreparerStartSourceTests.test_unreadable_text_is_refused_before_the_run_and_keeps_the_earlier_upload"
+  ]
   , "test_preparer_speaker_detection": [
     "tests.test_preparer_speaker_detection.AssignSpeakersToWordsTests.test_one_sided_gap_stays_unknown"
     , "tests.test_preparer_speaker_detection.AssignSpeakersToWordsTests.test_short_gap_between_different_speakers_stays_unknown"

@@ -45,6 +45,7 @@ from review_startup import get_safe_file_name
 from preparer_numeric_settings import (validate_preparer_numeric_booleans,
                                        validate_preparer_numeric_settings)
 from preparer_enrichment_settings import validate_preparer_enrichment_settings
+from alexandria_alignment import SOURCE_EXTENSIONS, SourceFileRefusal, get_source_extension, load_text_source
 from alexandria_run_manifest import get_file_identity, list_unfinished_work, write_json_atomic
 from alexandria_zip_publication import (JOURNAL_SUFFIX, MANIFEST_SUFFIX, ensure_recovered_zip_folder,
                                        ensure_zip_archive_readable, ensure_zip_family_readable,
@@ -816,14 +817,20 @@ def _get_finished_batch_output(name: str, inputs: dict[str, str], files: set[str
     return None
 
 
+def _get_safe_name_with_ending(value: str, endings: tuple[str, ...]) -> str:
+    """Make a safe file name that keeps one of these endings. secure_filename() cuts a long name and its ending."""
+    name = secure_filename(value)
+    folded = value.rstrip(". ").lower()  # secure_filename() removes these at the end too.
+    ending = next((ending for ending in endings if folded.endswith(ending)), "")
+    return name + ending if name and not name.lower().endswith(ending) else name
+
+
 def _get_dataset_file_name(value: str) -> str:
-    """Make a safe file name for a dataset. secure_filename() cuts a long name and its ending with it.
+    """Make a safe file name for a dataset.
 
     Without ".zip", the page does not list the dataset, and the user cannot download it.
     """
-    name = secure_filename(value)
-    is_zip = value.rstrip(". ").lower().endswith(".zip")  # secure_filename() removes these at the end too.
-    return name + ".zip" if name and is_zip and not name.lower().endswith(".zip") else name
+    return _get_safe_name_with_ending(value, (".zip",))
 
 
 def _get_unfinished_work_hint() -> str:
@@ -880,13 +887,17 @@ async def preparer_start(
     audio_path = os.path.join(UPLOADS_DIR, audio_filename)
     source_path = None
     if source_file is not None:
-        source_filename = secure_filename(_reject_nul_filename(
-            config.source_filename or source_file.filename or "", "Invalid source filename"))
+        source_filename = _get_safe_name_with_ending(_reject_nul_filename(
+            config.source_filename or source_file.filename or "", "Invalid source filename"), SOURCE_EXTENSIONS)
         if not source_filename:
             raise HTTPException(status_code=400, detail="Invalid source filename")
         source_path = os.path.join(UPLOADS_DIR, source_filename)
         if _get_preparer_name_key(source_path) == _get_preparer_name_key(audio_path):
             raise HTTPException(status_code=400, detail="Audio and source uploads must use different filenames.")
+        try:
+            source_extension = get_source_extension(source_filename)
+        except SourceFileRefusal as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
     staged = {audio_path: f"{audio_path}.upload.{uuid.uuid4().hex}"}
     claim_id = reserve_background_task("preparer")
     try:
@@ -904,6 +915,12 @@ async def preparer_start(
         if source_file is not None:
             staged[source_path] = f"{source_path}.upload.{uuid.uuid4().hex}"
             await _save_upload_limited(source_file, staged[source_path], 512 * 1024**2)
+            if source_extension != ".epub":
+                try:
+                    # The run reads the source only after the transcription, which can take hours.
+                    await asyncio.to_thread(load_text_source, staged[source_path])
+                except SourceFileRefusal as error:
+                    raise HTTPException(status_code=400, detail=str(error)) from error
     except BaseException:
         try:
             for tmp_path in staged.values():
