@@ -725,7 +725,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
     )
 
 
-def get_safe_error(error):
+def get_safe_error(error, *, scrub_text=str):
     """An exception for the task log: its type and reason, without paths.
 
     An OSError's reason is its `strerror`; the file it names is left out.
@@ -735,7 +735,7 @@ def get_safe_error(error):
     hold paths, counts and codes, not book text.
     """
     reason = error.strerror if isinstance(error, OSError) else None
-    reason = _get_first_error_line(reason or error)
+    reason = _get_first_error_line(scrub_text(str(reason or error)))
     return f'{type(error).__name__} ({reason})' if reason else type(error).__name__
 
 
