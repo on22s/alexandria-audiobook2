@@ -481,6 +481,8 @@ def get_system_bracket_holders(chunk, rows, quote_analysis, roles, *, auto_quote
 
     The worker splits narration at the paragraph edges. A row that still
     contains surrounding text must keep its model type during recovery.
+    Recomputed from the source with `get_bracket_paragraphs`, never from a
+    row's saved `bracket_role` marker.
     """
     if not roles or not isinstance(chunk, str) or not isinstance(rows, list):
         return ()
@@ -495,6 +497,23 @@ def get_system_bracket_holders(chunk, rows, quote_analysis, roles, *, auto_quote
         _, inside = _get_paragraph_rows(chunk, spans, paragraph)
         holders.update(inside)
     return sorted(holders)
+
+
+def has_unsplit_system_paragraph(chunk, rows, quote_analysis, roles, *, auto_quote_roles=False):
+    """Does a NARRATOR row hold a System bracket paragraph together with other text?
+
+    The worker splits such a row (`get_bracket_role_rows`), so nothing that it
+    saved has one (#3272). It lists the paragraphs with the SYSTEM rows of the
+    reply. The list has to be made with `rows` too, or it can name a paragraph
+    that the worker did not split (#3250).
+    """
+    if "system" not in (roles or {}).values() or not isinstance(chunk, str):
+        return False
+    paragraphs = get_bracket_paragraphs(
+        chunk, quote_analysis, roles, system_rows=rows, auto_quote_roles=auto_quote_roles)
+    spans = _locate_rows(chunk, rows)
+    holders = (_get_paragraph_rows(chunk, spans, paragraph) for paragraph in paragraphs if paragraph[3] == "system")
+    return any(holder is not None and not inside and rows[holder].get("type") == "NARRATOR" for holder, inside in holders)
 
 
 def get_html_hint_lines(chunk, analysis, roles):
