@@ -352,19 +352,40 @@ function collectPatternIds(pattern, out = []) {
   return out;
 }
 
+// Every place where a statement can hold another statement.
+const STATEMENT_KEYS = [
+  "init", "left", "body", "consequent", "alternate", "cases", "block", "handler", "finalizer",
+];
+
+// A "var" in a block, a loop or a try still declares a global of its script (#4368).
+// Every other declaration, and all that is in a function or a class, stays there.
 function collectTopLevelDeclarations(program) {
   const declarations = [];
-  for (const node of program.body) {
-    if ((node.type === "FunctionDeclaration" || node.type === "ClassDeclaration") && node.id) {
-      const kind = node.type === "FunctionDeclaration" ? "function" : "class";
-      declarations.push({ id: node.id, name: node.id.name, kind });
-    } else if (node.type === "VariableDeclaration") {
+  const visit = (node, nested) => {
+    if (node.type === "VariableDeclaration") {
+      if (nested && node.kind !== "var") {
+        return;
+      }
       for (const declarator of node.declarations) {
         for (const id of collectPatternIds(declarator.id)) {
           declarations.push({ id, name: id.name, kind: node.kind });
         }
       }
+    } else if (/Function|Class/.test(node.type)) {
+      if (!nested && node.id) {
+        const kind = node.type === "FunctionDeclaration" ? "function" : "class";
+        declarations.push({ id: node.id, name: node.id.name, kind });
+      }
+    } else {
+      for (const key of STATEMENT_KEYS) {
+        for (const child of [node[key] ?? []].flat()) {
+          visit(child, true);
+        }
+      }
     }
+  };
+  for (const node of program.body) {
+    visit(node, false);
   }
   return declarations;
 }
