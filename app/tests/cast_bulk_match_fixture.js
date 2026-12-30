@@ -1,120 +1,16 @@
 // Drive the Series Cast handlers with manually ordered match and apply replies.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const {test} = require('node:test');
-const vm = require('node:vm');
-
-const source = fs.readFileSync(process.argv[2], 'utf8');
-const handlers = source.slice(source.indexOf('// --- Series Cast:'), source.indexOf('// Identity anchors that take over'));
-
-function setup() {
-    const requests = [];
-    let open = true;
-    let observer;
-    let records = [];
-    class MutationObserver {
-        constructor(callback) { this.callback = callback; }
-        observe(target, options) {
-            assert.equal(target, card);
-            assert.deepEqual(Array.from(options.attributeFilter), ['open']);
-            assert.equal(options.attributeOldValue, true);
-            observer = this;
-        }
-        takeRecords() {
-            const pending = records;
-            records = [];
-            return pending;
-        }
-    }
-    class Disclosure extends EventTarget {
-        get open() { return open; }
-        set open(value) {
-            if (observer && (open || value)) {
-                if (!records.length) {
-                    queueMicrotask(() => observer.callback(observer.takeRecords()));
-                }
-                records.push({oldValue: open ? '' : null});
-            }
-            open = value;
-        }
-    }
-    const card = new Disclosure();
-    const select = {value: 'CastA'};
-    const status = {innerHTML: ''};
-    let book, button, note;
-    const panel = {
-        set innerHTML(html) {
-            this.html = html;
-            button = html.includes('id="btn-cast-apply-bulk-submit"') ? {disabled: false} : null;
-            const wait = html.match(/id="cast-bulk-apply-wait"([^>]*)>([^<]*)</);
-            note = wait ? {hidden: /\bhidden\b/.test(wait[1]), text: wait[2]} : null;
-        },
-        get innerHTML() { return this.html; },
-        querySelector(selector) {
-            assert.equal(selector, '[data-cast-bulk-match]');
-            return this.html.includes('data-cast-bulk-match') ? this : null;
-        },
-    };
-    const elements = {'cast-panel': panel, 'cast-select': select, 'cast-status': status, 'series-cast-card': card};
-    const document = {
-        getElementById: id => ({'btn-cast-apply-bulk-submit': button, 'cast-bulk-apply-wait': note})[id] ?? elements[id],
-        querySelectorAll(selector) {
-            if (selector === '.cast-bulk-check:checked') { return [{dataset: {name: book}}]; }
-            assert.equal(selector, '.cast-apply-check:checked');
-            const row = panel.innerHTML.match(/data-char="([^"]+)" checked/);
-            return row ? [{dataset: {char: row[1]}}] : [];
-        },
-        querySelector(selector) {
-            assert.ok(panel.innerHTML.includes(selector.match(/data-char="[^"]+"/)[0]));
-            return {value: panel.innerHTML.match(/value="([^"]+)" selected/)[1]};
-        },
-    };
-    const ui = {
-        document, MutationObserver, CSS: {escape: String}, escapeHtml: String, clearVoiceSuggestions() {},
-        currentBookFilename: 'Current', _voiceSaveSnapshot: {book_token: 'token'},
-        t: (key, text, values) => text.replace(/\{(\w+)\}/g, (_, name) => values[name]),
-        getActionErrorMessage: (title, error) => title + error.message,
-        API: {post: (path, body) => new RequestPromise((resolve, reject) => {
-            requests.push({path, body: JSON.parse(JSON.stringify(body)), resolve, reject});
-        })},
-    };
-    ui.window = ui;
-    ui._selectedCast = select.value;
-    // A host Promise adds a cross-realm await step and lets the observer
-    // run first even when the API reply was queued before the close.
-    const RequestPromise = vm.runInContext('Promise', vm.createContext(ui));
-    vm.runInContext(handlers, ui);
-    ui._voiceLibrary.casts = ['CastA', 'CastB'].map(name => ({name, members: [{name, key: name + 'Voice'}]}));
-    ui._loadScriptList = async () => {};
-    function change(name) {
-        select.value = name;
-        ui.onCastChange();
-    }
-    function match(name) {
-        book = name;
-        const done = ui.openCastApplyBulkMatch();
-        const request = requests.at(-1);
-        assert.equal(request.path, '/api/voice_library/match_bulk');
-        assert.deepEqual(request.body, {name: select.value, script_names: [name]});
-        return {done, ...request};
-    }
-    function snapshot() { return [panel.innerHTML, status.innerHTML, button]; }
-    return {ui, card, elements, change, match, requests, snapshot, submit: () => button.onclick(),
-        apply: () => ({disabled: button.disabled, note: note.hidden ? '' : note.text})};
-}
+const {setup, settle} = require('./cast_panel_page.cjs');
 
 const READY = {disabled: false, note: ''};
 const WAITING = {disabled: true, note: 'Apply to multiple books is still running.'};
 
-async function settle(request, character) {
-    if (character) {
-        request.resolve({book_count: 1, book_tokens: {[request.body.script_names[0]]: 'reviewed'}, proposals: [{character, line_count: 2,
-            match: {key: request.body.name + 'Voice', exact: true}}]});
-    } else {
-        request.reject(Error('match failed'));
-    }
-    await request.done;
-}
+// The toast for a save of CastA to the book "First" whose review is no longer on the page (#4593).
+const savedLater = [{message: 'Applied to 1 book — cast "CastA"', type: 'success', lasting: false}];
+const failedLater = error => [{type: 'error', lasting: true, message: 'Applying cast to saved books failed — cast "CastA". '
+    + 'Review the selected saved books and their voice assignments before applying again; some books may already have been updated. '
+    + 'Details: ' + error}];
 
 for (const stale of ['OldHero', null]) {
     const outcome = stale ? 'success' : 'error';
@@ -174,10 +70,12 @@ for (const stale of ['OldHero', null]) {
         else { f.requests[1].reject(Error('old apply failed')); }
         await done;
         assert.deepEqual(f.snapshot(), review);
+        assert.deepEqual(f.toasts, stale ? savedLater : failedLater('old apply failed'));
         const retry = f.submit();
         assert.equal(f.requests[3].body.cast, 'CastB');
         f.requests[3].resolve({results: [{name: 'Second', count: 1}]});
         await retry;
+        assert.equal(f.toasts.length, 1, 'a result on the page needs no toast');
     });
 }
 
@@ -207,6 +105,55 @@ for (const outcome of ['success', 'failure']) {
     });
 }
 
+for (const outcome of ['success', 'failure']) {
+    test(`a bulk save that ends in ${outcome} is told once, whatever the user opened meanwhile (#4593)`, async () => {
+        for (const leave of [
+            f => f.ui.renderCastMembers(),
+            f => f.ui.openCastApplyBulk(),
+            f => f.ui.openCastSave(),
+            f => settle(f.match('Second'), 'SecondHero'),
+            f => { f.match('Second'); },
+            f => settle(f.matchOpenBook(), 'OpenHero'),
+            f => { f.change('CastB'); },
+            f => { f.change('CastB'); f.change('CastA'); },
+            f => { f.card.open = false; },
+        ]) {
+            const f = setup();
+            await settle(f.match('First'), 'FirstHero');
+            const first = f.submit();
+            await leave(f);
+            await Promise.resolve();
+            const [panel, status] = f.snapshot();
+            assert.deepEqual(f.toasts, []);
+            if (outcome === 'success') { f.requests[1].resolve({results: [{name: 'First', count: 1}]}); }
+            else { f.requests[1].reject(Error('offline')); }
+            await first;
+            assert.deepEqual(f.toasts, outcome === 'success' ? savedLater : failedLater('offline'), String(leave));
+            assert.deepEqual(f.snapshot().slice(0, 2), [panel, status], String(leave));
+        }
+    });
+}
+
+test('the toast for a bulk save names every book that failed or has a note (#4593)', async () => {
+    const busy = {name: 'Busy', count: 0, error: 'English detail', message_key: 'error.voice.library_busy'};
+    for (const [results, toast] of [
+        [[{name: 'First', count: 2, warnings: []}, {name: 'Gone', count: 0, error: 'Saved script not found'}, busy],
+            {message: 'Applied to 1 book; 2 failed — cast "CastA"\nGone: Saved script not found\nBusy: Translated detail', type: 'error', lasting: true}],
+        [[{name: 'First', count: 2, warnings: ['Label not saved', 'Age voice kept']}, {name: 'Second', count: 1}],
+            {message: 'Applied to 2 books — cast "CastA"\nFirst: Label not saved\nFirst: Age voice kept', type: 'warning', lasting: true}],
+        [[], {message: 'No books updated — cast "CastA"', type: 'error', lasting: true}],
+    ]) {
+        const f = setup();
+        f.ui.translateUiMessage = (key, english) => key === 'error.voice.library_busy' ? 'Translated detail' : english;
+        await settle(f.match('First'), 'Hero');
+        const done = f.submit();
+        f.ui.renderCastMembers();
+        f.requests[1].resolve({results});
+        await done;
+        assert.deepEqual(f.toasts, [toast]);
+    }
+});
+
 test('a match that ends after the earlier save opens a ready review (#4226)', async () => {
     const f = setup();
     await settle(f.match('First'), 'FirstHero');
@@ -225,6 +172,7 @@ test('a failed save leaves its own review ready to retry (#4226)', async () => {
     f.requests[1].reject(Error('offline'));
     await failed;
     assert.match(f.snapshot()[1], /offline/);
+    assert.deepEqual(f.toasts, [], 'the review on the page already shows the failure');
     assert.deepEqual(f.apply(), READY);
     const retry = f.submit();
     f.requests[2].resolve({results: [{name: 'First', count: 1}]});
@@ -339,6 +287,7 @@ test('collapsing preserves an idle review but dismisses an in-flight apply', asy
     f.requests[1].resolve({results: [{name: 'First', count: 1}]});
     await done;
     assert.deepEqual(f.snapshot(), closed);
+    assert.deepEqual(f.toasts, savedLater);
 });
 
 for (const outcome of ['success', 'failure']) {
@@ -368,6 +317,7 @@ for (const outcome of ['success', 'failure']) {
         assert.match(panel, /Cast members/);
         assert.equal(status, '');
         assert.equal(button, null);
+        assert.deepEqual(f.toasts, outcome === 'success' ? savedLater : failedLater('dismissed apply'));
     });
 }
 

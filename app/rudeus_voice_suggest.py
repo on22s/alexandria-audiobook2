@@ -37,7 +37,7 @@ from core import (
 )
 from lmstudio_settings import get_active_llm_config, get_current_status, get_effective_max_tokens
 from voice_storage import _lock_voice_library, translate_book_storage_errors, translate_voice_storage_errors
-from tts import voice_category
+from tts import get_lora_served_instruct, voice_category
 from replaced_voice_lines import get_speaking_card, get_voice_card_entry
 from speaker_traits import get_persona_state_entries, is_state_version_current
 from json_metadata import extract_bounded_json_object
@@ -581,13 +581,17 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                     cfg.pop("active_version", None)
                     # DS3010: a genuine adapter replacement clears the
                     # unrelated old pin; the same adapter keeps it.
-                    if not _voice_adapter_identity_same(
-                            cfg.get("type") or "custom", cfg.get("adapter_id"),
-                            candidate["type"], adapter_id):
+                    is_same_adapter = _voice_adapter_identity_same(
+                        cfg.get("type") or "custom", cfg.get("adapter_id"),
+                        candidate["type"], adapter_id)
+                    if not is_same_adapter:
                         cfg["adapter_generation_sha256"] = None
                     # Clear stale legacy default_style when switching onto a LoRA voice,
-                    # matching Voices tab save behavior (#4460, #4507).
-                    if cfg.get("default_style") is not None:
+                    # matching Voices tab save behavior (#4460, #4507). Clearing it resets finished audio, so it
+                    # stays if this adapter is already read in this style and nobody hears the default (#4596).
+                    if cfg.get("default_style") is not None and not (
+                            is_same_adapter and cfg.get("character_style") == style
+                            == get_lora_served_instruct(cfg, "")):
                         cfg["default_style"] = ""
                     cfg.update({
                         "type": candidate["type"], "adapter_id": adapter_id,

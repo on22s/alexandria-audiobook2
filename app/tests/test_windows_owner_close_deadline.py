@@ -309,7 +309,7 @@ class WindowsOwnerCloseDeadlineTests(unittest.TestCase):
                      patch.object(core, 'release_gpu_lock') as release, \
                      patch.object(routes, 'DATASET_BUILDER_DIR', temporary), \
                      patch.object(routes, 'check_global_gpu_lock'), \
-                     patch.object(routes, 'claim_gpu_task', return_value='dataset-owner'), \
+                     patch_family((core, routes), 'claim_gpu_task', return_value='dataset-owner') as claim, \
                      patch.object(routes, 'reserve_background_task', return_value='dataset-owner'), \
                      patch.object(routes, 'start_claimed_task_thread', side_effect=start), \
                      patch.object(routes.project_manager, 'get_engine', return_value=engine), \
@@ -331,6 +331,8 @@ class WindowsOwnerCloseDeadlineTests(unittest.TestCase):
                         release.assert_not_called()
                         lease.close.assert_not_called()
                 self.assertIs(failure, raised.exception)
+                # The batch route reserves its task instead.
+                self.assertEqual(0 if batched else 1, claim.call_count)
 
     def test_retained_retry_is_throttled_and_never_closes_live_job(self):
         with patch.object(jobs.ctypes, 'get_last_error', return_value=170), \

@@ -300,11 +300,13 @@
                             <tbody>${rows}</tbody>
                         </table>
                     </div>
-                    <div class="d-flex gap-2 mt-2">
+                    <div class="d-flex flex-wrap gap-2 mt-2">
                         <button id="btn-cast-apply-submit" class="btn btn-sm btn-success" onclick="submitCastApply()"><i class="fas fa-check me-1"></i>${escapeHtml(t('voice.cast.apply-selected', 'Apply selected'))}</button>
                         <button class="btn btn-sm btn-outline-secondary" onclick="renderCastMembers()">${escapeHtml(t('voice.cast.cancel', 'Cancel'))}</button>
+                        <span id="cast-apply-wait" class="small text-muted align-self-center" role="status" hidden>${escapeHtml(t('core.task.still-running', '{task} is still running.', {task: t('voices.cast.apply', 'Apply cast')}))}</span>
                     </div>
                 </div>`;
+            renderCastApplyState();
         }
 
         function isCastApplyContextCurrent(context) {
@@ -331,7 +333,17 @@
                 `<div class="alert alert-warning py-1 px-2 small mt-1 mb-0">${escapeHtml(warning)}</div>`).join('');
         }
 
-        let castApplyPending = false;
+        // The review whose save to the open book is running, or null. Only one runs at a time.
+        let castApplyPending = null;
+
+        // A review opened during an earlier save can't apply yet: turn its button off and say why (#4591).
+        function renderCastApplyState() {
+            const button = document.getElementById('btn-cast-apply-submit');
+            const note = document.getElementById('cast-apply-wait');
+            if (button) { button.disabled = !!castApplyPending; }
+            if (note) { note.hidden = !castApplyPending || castApplyPending === window._castApplyContext; }
+        }
+
         async function submitCastApply() {
             if (castApplyPending) { return; }
             const context = window._castApplyContext;
@@ -343,9 +355,9 @@
             if (!Object.keys(mapping).length) { setCastStatus(escapeHtml(t('voice.cast.nothing-selected', 'Nothing selected to apply.')), true); return; }
             const button = document.getElementById('btn-cast-apply-submit');
             const wasDisabled = button?.disabled;
-            castApplyPending = true;
+            castApplyPending = context;
             try {
-                if (button) { button.disabled = true; }
+                renderCastApplyState();
                 const res = await API.post('/api/voice_library/apply', { cast: context.cast, mapping, book_token: context.matchBookToken });
                 if (!isCastApplyContextCurrent(context)) { return; }
                 setCastStatus(`<i class="fas fa-check text-success me-1"></i>${escapeHtml(res.count === 1 ? t('voice.cast.applied.one', 'Applied {count} voice', {count: res.count}) : t('voice.cast.applied.many', 'Applied {count} voices', {count: res.count}))}${getCastApplyWarningsHtml(res.warnings)}`);
@@ -354,7 +366,8 @@
                 if (!isCastApplyContextCurrent(context)) { return; }
                 setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.apply_failed', 'Applying cast voices failed'), e, t('safety.voice.cast_apply_recovery', 'Reload Voices and review the current book assignments before applying again.'))), !isLocalVoiceLoadObsolete(e));
             } finally {
-                castApplyPending = false;
+                castApplyPending = null;
+                renderCastApplyState();
                 if (button) { button.disabled = wasDisabled; }
             }
         }
@@ -510,36 +523,47 @@
             const panel = document.getElementById('cast-panel');
             castApplyBulkPending = document.getElementById('btn-cast-apply-bulk-submit');
             renderCastBulkApplyState();
+            const getHeading = summary => t('voice.cast.bulk-result-heading', '{summary} — cast "{cast}"', {summary, cast});
+            const getRowError = row => row.message_key
+                ? describeApiError({message: row.error, messageKey: row.message_key, messageValues: row.message_values})
+                : row.error;
             try {
                 const res = await API.post('/api/voice_library/apply_bulk', { cast, mapping, script_names: [...script_names], book_tokens: match.book_tokens });
-                if (!checkCurrentReview()) { return; }
                 const successful = res.results.filter(row => !row.error);
                 const failed = res.results.length - successful.length;
                 const failedText = failed ? t('voice.cast.bulk-summary-failed', '; {count} failed', {count: failed}) : '';
                 const summary = successful.length
                     ? (successful.length === 1 ? t('voice.cast.bulk-summary-applied.one', 'Applied to {count} book{failed}', {count: successful.length, failed: failedText}) : t('voice.cast.bulk-summary-applied.many', 'Applied to {count} books{failed}', {count: successful.length, failed: failedText}))
                     : t('voice.cast.bulk-summary-none', 'No books updated{failed}', {failed: failedText});
+                const isError = failed > 0 || successful.length === 0;
+                if (!checkCurrentReview()) {
+                    // Another view has the panel now, so a toast tells how this save ended (#4593).
+                    const details = res.results.flatMap(r => [r.error && getRowError(r), ...(r.warnings || [])].filter(Boolean)
+                        .map(reason => t('speaker_review.source.missing', '{label}: {reason}', {label: r.name, reason})));
+                    const type = isError ? 'error' : details.length ? 'warning' : 'success';
+                    showToast([getHeading(summary), ...details].join('\n'), type, undefined, type !== 'success');
+                    return;
+                }
                 const total = successful.reduce((sum, r) => sum + r.count, 0);
                 const rows = res.results.map(r => `
                     <li class="list-group-item d-flex justify-content-between align-items-center py-1 px-2 small">
                         <div>${escapeHtml(r.name)}${getCastApplyWarningsHtml(r.warnings)}</div>
-                        <span class="${r.error ? 'text-danger' : 'text-muted'}">${r.error ? escapeHtml(r.message_key
-                            ? describeApiError({message: r.error, messageKey: r.message_key, messageValues: r.message_values})
-                            : r.error) : escapeHtml(t('voice.cast.bulk-row-applied', '{count} applied', {count: r.count}))}</span>
+                        <span class="${r.error ? 'text-danger' : 'text-muted'}">${r.error ? escapeHtml(getRowError(r)) : escapeHtml(t('voice.cast.bulk-row-applied', '{count} applied', {count: r.count}))}</span>
                     </li>`).join('');
                 panel.innerHTML = `
                     <div class="border rounded p-2">
-                        <div class="small fw-bold mb-1">${escapeHtml(t('voice.cast.bulk-result-heading', '{summary} — cast "{cast}"', {summary, cast}))}</div>
+                        <div class="small fw-bold mb-1">${escapeHtml(getHeading(summary))}</div>
                         <div class="alert alert-light border py-1 px-2 small mb-2"><i class="fas fa-info-circle me-1"></i>${escapeHtml(total === 1 ? t('voice.cast.bulk-total.one', '{count} voice applied in total, across the selected saved books. Your currently loaded book\'s voice settings and audio are unchanged. To use a saved book\'s updated voices, load it from Saved Scripts; loading replaces the current script and chunks.', {count: total}) : t('voice.cast.bulk-total.many', '{count} voices applied in total, across the selected saved books. Your currently loaded book\'s voice settings and audio are unchanged. To use a saved book\'s updated voices, load it from Saved Scripts; loading replaces the current script and chunks.', {count: total}))}</div>
                         <ul class="list-group list-group-flush border rounded mb-2">${rows || '<li class="list-group-item small text-muted py-2 px-2">' + escapeHtml(t('voice.cast.bulk-no-books', 'No books updated.')) + '</li>'}</ul>
                         <div class="mb-2">${getCastApplyWarningsHtml(match.warnings)}</div>
                         <button class="btn btn-sm btn-outline-secondary" onclick="renderCastMembers()">${escapeHtml(t('voice.cast.done', 'Done'))}</button>
                     </div>`;
-                setCastStatus(`${failed || !successful.length ? '' : '<i class="fas fa-check text-success me-1"></i>'}${escapeHtml(summary)}`,
-                    failed > 0 || successful.length === 0);
+                setCastStatus(`${isError ? '' : '<i class="fas fa-check text-success me-1"></i>'}${escapeHtml(summary)}`, isError);
             } catch (e) {
-                if (!checkCurrentReview()) { return; }
-                setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.bulk_failed', 'Applying cast to saved books failed'), e, t('safety.voice.cast_bulk_recovery', 'Review the selected saved books and their voice assignments before applying again; some books may already have been updated.'))), true);
+                const action = t('voice.cast.bulk_failed', 'Applying cast to saved books failed');
+                const recovery = t('safety.voice.cast_bulk_recovery', 'Review the selected saved books and their voice assignments before applying again; some books may already have been updated.');
+                if (!checkCurrentReview()) { showActionError(getHeading(action), e, recovery); return; }
+                setCastStatus(escapeHtml(getActionErrorMessage(action, e, recovery)), true);
             } finally {
                 castApplyBulkPending = null;
                 renderCastBulkApplyState();

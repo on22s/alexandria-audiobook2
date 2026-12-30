@@ -1,0 +1,42 @@
+"""Property test: in any order of clicks and replies, a cast review never hides what its Apply button does.
+
+#4591: Apply is off, with a note, exactly while an earlier save of the same kind runs. #4593: the end of a save to
+several books is told once, on the page or in a toast. The page code is real. The server replies are synthetic.
+"""
+import json
+from pathlib import Path
+import subprocess
+import unittest
+
+from hypothesis import example, given, strategies as st
+
+from tests import hypothesis_profile
+from tests.frontend_source import build_frontend_js_dir
+
+SOURCE = build_frontend_js_dir() / "app-core.js"
+FIXTURE = Path(__file__).with_name("cast_apply_orders_fixture.js")
+STEPS = ("review one", "review many", "apply", "other cast", "cancel", "pick books", "collapse",
+         "one succeeds", "one fails", "many succeeds", "many fails")
+# Two of three steps open or apply a review, so most orders reach a second review during a save.
+STEP = st.one_of(st.sampled_from(STEPS[:3]), st.sampled_from(STEPS[:3]), st.sampled_from(STEPS))
+
+
+class CastApplyOrderPropertyTests(unittest.TestCase):
+    def test_uses_shared_hypothesis_profile(self):
+        configured = hypothesis_profile.given_test_settings(__import__(__name__, fromlist=["*"]))
+        self.assertTrue(configured)
+        for name, value in configured.items():
+            self.assertEqual(hypothesis_profile.ACTIVE_SETTINGS, value, name)
+
+    @given(steps=st.lists(STEP, min_size=3, max_size=14))
+    @example(steps=["review one", "apply", "review one", "apply", "one succeeds", "apply"])  # #4591
+    @example(steps=["review many", "apply", "review many", "many succeeds"])  # #4593
+    @example(steps=["review many", "apply", "review many", "many fails"])  # #4593
+    def test_apply_and_its_result_are_never_hidden(self, steps):
+        result = subprocess.run(["node", str(FIXTURE), str(SOURCE), json.dumps(steps)],
+                                capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

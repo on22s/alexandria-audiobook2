@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from config_settings import AppConfig, GenerationConfig, LLMConfig, PromptConfig, TTSConfig
+import core
 from routers import system
 import julie_config_secrets
 import julie_config_validation
@@ -39,7 +40,7 @@ class APIConfigRoundtripCleanupTests(unittest.TestCase):
                 path.write_text(json.dumps(seed if raw is None else raw))
             application = FastAPI(); application.include_router(system.router)
             with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'CONFIG_PATH', str(path)), patch.object(system, 'DATA_DIR', tmp), \
-                    patch.object(system, 'project_manager', Mock()), patch.object(system, 'claim_gpu_task') as claim, \
+                    patch.object(system, 'project_manager', Mock()), patch_family((core, system), 'claim_gpu_task') as claim, \
                     patch('llm_provider.make_llm_client') as provider, TestClient(application) as client:
                 try:
                     yield client, path

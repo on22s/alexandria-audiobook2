@@ -36,6 +36,7 @@ from tests.test_generation_model_binding import config as gen_config
 from tests.test_support import intercept_book_publications
 from timeline_anchors import TIMELINE_KEYS, resolve_timeline_anchors
 from tts import get_chunk_render_voice_selection, resolve_flat_ensemble_members
+from voice_config_store import InvalidVoiceConfigError, read_voice_config
 
 
 PRESET = {"type": "custom", "voice": "Ryan", "seed": 42}
@@ -123,7 +124,7 @@ class NonJoinFixtureCase(unittest.TestCase):
         self.assertNotIn(after_row["uid"], {row["uid"] for row in old_rows})
 
 
-class NonJoinAnchoredGroupTests(NonJoinFixtureCase):
+class AnchoredGroupBookCase(NonJoinFixtureCase):
     TEXTS = (
         "The gate was open.",
         "Nobody was home.",
@@ -162,6 +163,8 @@ class NonJoinAnchoredGroupTests(NonJoinFixtureCase):
         book.voices_path.write_bytes(encode(cards))
         return book, before, rows, cards
 
+
+class NonJoinAnchoredGroupTests(AnchoredGroupBookCase):
     def test_nonjoin_edit_or_delete_on_solo_change_line_keeps_anchored_group_and_audio(self):
         for edit in ("Fine by me!", ""):
             for with_voice_path in (False, True):
@@ -663,6 +666,264 @@ class NonJoinAnchoredGroupTests(NonJoinFixtureCase):
             )
 
 
+class GenerationAnchoredGroupTests(AnchoredGroupBookCase):
+    """#4600: a new script for the same source keeps the anchored voices, as a review does."""
+
+    PUBLISHERS = ("app", "cli")
+
+    def publish_generation(self, book, entries, publisher, **options):
+        digest = hashlib.sha256(book.source.read_bytes()).hexdigest()
+        if publisher == "app":
+            result = binding.publish_generated_script(
+                str(book.root), book.token, str(book.source), digest, encode(entries),
+                expected_run_id="f" * 32, **options,
+            )
+        else:
+            result = binding.publish_active_cli_generation(
+                str(book.root), encode(entries), str(book.source), digest,
+                expected_token=book.token, **{"before_replace": None, **options},
+            )
+        self.assertEqual({"pronunciation_rule_losses": []}, result)
+        self.assertEqual(entries, json.loads(book.script_path.read_bytes()))
+        return ProjectManager(str(book.root)).load_chunks()
+
+    def get_changed_script(self, before, edit="Fine by me!"):
+        after = [dict(row) for row in before]
+        after[4]["text"] = edit
+        return [row for row in after if row["text"]]
+
+    def test_a_new_script_keeps_the_anchored_group_and_its_audio(self):
+        for publisher in self.PUBLISHERS:
+            for edit in ("Fine by me!", ""):
+                for target_key in ("Alice", "ALICE"):
+                    with self.subTest(publisher=publisher, edit=edit, target_key=target_key):
+                        book, before, rows, cards = self._seed_repro_book(target_key=target_key)
+                        new = self.publish_generation(book, self.get_changed_script(before, edit), publisher)
+                        saved = json.loads(book.voices_path.read_bytes())
+                        self.assertEqual({**cards, target_key: saved[target_key]}, saved)
+                        uids = {row["uid"] for row in new}
+                        for key in TIMELINE_KEYS:
+                            self.assertLessEqual({point["from_uid"] for point in saved[target_key][key]}, uids)
+                        voices = resolve_timeline_anchors(saved, new)
+                        by_text = {row["text"]: (index, row) for index, row in enumerate(new)}
+                        for old, members, style in ((rows[0], ["Dan", "Bob"], "loud"), (rows[5], [], "calm")):
+                            index, row = by_text[old["text"]]
+                            self.assert_kept(book, row, old, "Alice")
+                            key, effective, _ = get_chunk_render_voice_selection(voices, "Alice", row, index)
+                            card = effective[key]
+                            self.assertEqual(style, card["character_style"])
+                            self.assertEqual(members, resolve_flat_ensemble_members(effective, card)
+                                             if card["type"] == "ensemble" else [])
+
+    def test_a_new_script_without_a_moved_voice_change_leaves_the_voice_file_alone(self):
+        for publisher in self.PUBLISHERS:
+            with self.subTest(publisher=publisher):
+                entries = [{"speaker": "Bob", "text": text} for text in self.TEXTS[:3]]
+                book = self.seed_book(entries, {})
+                raw = b'{\n  "Bob":   {"type":"custom","voice":"Serena","seed":42}\n}\n'
+                book.voices_path.write_bytes(raw)
+                self.publish_generation(book, [*entries, {"speaker": "Carol", "text": "Sleep well."}], publisher)
+                self.assertEqual(raw, book.voices_path.read_bytes())
+                book.voices_path.unlink()
+                state = json.loads((book.root / "state.json").read_bytes())
+                state.update(script_generation_run_id="f" * 32,
+                             script_generation_base_sha256=hashlib.sha256(book.script_path.read_bytes()).hexdigest())
+                (book.root / "state.json").write_bytes(encode(state))
+                self.publish_generation(book, entries, publisher)
+                self.assertFalse(book.voices_path.exists())
+
+    def test_the_updated_voice_file_is_never_larger_than_the_next_publication_can_read(self):
+        """Its limit counts bytes. Indented JSON is only for the user, so it yields to compact JSON."""
+        cards = {"Zo\u00eb": {"type": "custom", "voice": "Serena", "notes": [[1, 2.5, None, "\u304a\u306f\u3088\u3046"]]}}
+        indented = json.dumps(cards, ensure_ascii=False, indent=2).encode()
+        compact = json.dumps(cards, ensure_ascii=False, separators=(",", ":")).encode()
+        self.assertEqual(indented, binding._encode_voice_remap(cards))
+        for limit, expected in ((len(indented), indented), (len(indented) - 1, compact), (len(compact), compact)):
+            with self.subTest(limit=limit), patch.object(binding, "_MAX_VOICE_REMAP_BYTES", limit):
+                self.assertEqual(expected, binding._encode_voice_remap(cards))
+        with patch.object(binding, "_MAX_VOICE_REMAP_BYTES", len(compact) - 1), \
+                self.assertRaisesRegex(ValueError, "too large; review was not published"):
+            binding._encode_voice_remap(cards)
+        with self.assertRaisesRegex(ValueError, "not JSON compliant"):
+            binding._encode_voice_remap({"Zo\u00eb": {"seed": float("nan")}})
+
+    def test_a_voice_file_with_deep_lists_can_still_be_read_after_its_voice_changes_moved(self):
+        """The indents of this list alone take 70 MiB, and the app reads no voice file over 64 MiB."""
+        for publisher in (*self.PUBLISHERS, "review"):
+            with self.subTest(publisher=publisher):
+                book, before, rows, cards = self._seed_repro_book()
+                notes = [0] * 420_000
+                for _ in range(85):
+                    notes = [notes]
+                cards["Bob"] = {**cards["Bob"], "notes": notes}
+                book.voices_path.write_bytes(json.dumps(cards, separators=(",", ":")).encode())
+                after = self.get_changed_script(before)
+                if publisher == "review":
+                    _, new = self.publish_nonjoin(book, after)
+                else:
+                    new = self.publish_generation(book, after, publisher)
+                saved = read_voice_config(book.voices_path)
+                self.assertEqual(cards["Bob"], saved["Bob"])
+                for key in TIMELINE_KEYS:
+                    self.assertEqual([new[2]["uid"], new[4]["uid"]], [point["from_uid"] for point in saved["Alice"][key]])
+                self.assert_kept(book, new[2], rows[0], "Alice")
+                self.assertLess(book.voices_path.stat().st_size, 2**20)
+
+    def test_voice_changes_that_do_not_fit_stay_in_a_new_script_and_stop_a_review(self):
+        for publisher in (*self.PUBLISHERS, "review"):
+            with self.subTest(publisher=publisher):
+                book, before, _, cards = self._seed_repro_book()
+                for key in TIMELINE_KEYS:
+                    for point in cards["Alice"][key]:
+                        point.pop("from_uid")  # so the update adds it
+                raw = json.dumps(cards, ensure_ascii=False, separators=(",", ":")).encode()
+                book.voices_path.write_bytes(raw)
+                after = self.get_changed_script(before)
+                files = {path: path.read_bytes() for path in book.root.glob("*.json")}
+                with patch.object(binding, "_MAX_VOICE_REMAP_BYTES", len(raw), create=True):
+                    if publisher == "review":
+                        with self.assertNoLogs("script_selection_binding", "WARNING"), \
+                                self.assertRaisesRegex(ValueError, "too large"):
+                            self.publish_nonjoin(book, after)
+                        self.assertEqual(files, {path: path.read_bytes() for path in files})
+                        continue
+                    with self.assertLogs("script_selection_binding", "WARNING") as logs:
+                        self.publish_generation(book, after, publisher)
+                self.assertEqual(raw, book.voices_path.read_bytes())
+                self.assertEqual(1, len(logs.output), logs.output)
+                self.assertIn("keep their old line numbers", logs.output[0])
+
+    def test_voice_changes_that_no_longer_fit_in_a_later_round_take_back_the_earlier_file(self):
+        book, _, rows, cards = self._seed_repro_book()
+        other = {"annotated_script.json": b"[]"}
+
+        def add(name):
+            return lambda saved: {**saved, name: VIVIAN}
+
+        limit = len(json.dumps(add("Eve")(cards), ensure_ascii=False, separators=(",", ":")).encode())
+        for generated in (True, False):
+            with self.subTest(generated=generated), \
+                    patch.object(binding, "_MAX_VOICE_REMAP_BYTES", limit, create=True):
+                book.voices_path.write_bytes(json.dumps(cards, separators=(",", ":")).encode())
+                replacements = dict(other)
+                stage, staged = binding._get_voice_staging(str(book.root), replacements, generated=generated)
+                self.assertEqual(add("Eve")(cards), stage(rows, add("Eve")))
+                self.assertEqual(limit, len(replacements["voice_config.json"]))
+                if not generated:
+                    with self.assertRaisesRegex(ValueError, "too large"):
+                        stage(rows, add("A longer name"))
+                    continue
+                with self.assertLogs("script_selection_binding", "WARNING") as logs:
+                    self.assertIsNone(stage(rows, add("A longer name")))
+                    self.assertIsNone(stage(rows, add("Eve"), rebind=True))  # the file stays out from now on
+                self.assertEqual(1, len(logs.output), logs.output)
+                self.assertEqual(other, replacements)
+                self.assertEqual({"bytes": None, "moved": 0}, staged)
+
+    def test_a_voice_file_that_cannot_be_saved_again_does_not_stop_a_new_script(self):
+        """Only the voice changes stay where they were. Before #4600 no generation wrote this file."""
+        readable = {
+            "a name twice": lambda raw: b'{"Bob": {"type": "custom"}, ' + raw.lstrip()[1:],
+            "not a number": lambda raw: b'{"Eve": {"note": NaN}, ' + raw.lstrip()[1:],
+            "too large a number": lambda raw: b'{"Eve": {"note": 1e999}, ' + raw.lstrip()[1:],
+            "half a character": lambda raw: b'{"Eve": {"note": "\\ud800"}, ' + raw.lstrip()[1:],
+            "over 16 MiB": lambda raw: raw + b" " * 16 * 1024**2,
+        }
+        for publisher in self.PUBLISHERS:
+            for case, change in readable.items():
+                with self.subTest(publisher=publisher, case=case):
+                    book, before, _, _ = self._seed_repro_book()
+                    raw = change(book.voices_path.read_bytes())
+                    book.voices_path.write_bytes(raw)
+                    with self.assertLogs("script_selection_binding", "WARNING") as logs:
+                        new = self.publish_generation(book, self.get_changed_script(before), publisher)
+                    self.assertEqual(8, len(new))
+                    self.assertEqual(raw, book.voices_path.read_bytes())
+                    self.assertEqual(1, len(logs.output), logs.output)
+                    self.assertIn("keep their old line numbers", logs.output[0])
+                    self.assertNotIn(str(book.root), logs.output[0])
+
+    def test_a_review_still_refuses_a_voice_file_that_cannot_be_saved_again(self):
+        """A review costs less than a new script, and its proof must describe the voice file."""
+        book, before, _, _ = self._seed_repro_book()
+        book.voices_path.write_bytes(b'{"Bob": {"type": "custom"}, ' + book.voices_path.read_bytes().lstrip()[1:])
+        files = {path: path.read_bytes() for path in book.root.glob("*.json")}
+        with self.assertNoLogs("script_selection_binding", "WARNING"), self.assertRaisesRegex(ValueError, "Duplicate"):
+            self.publish_nonjoin(book, self.get_changed_script(before))
+        self.assertEqual(files, {path: path.read_bytes() for path in files})
+
+    def test_the_last_check_of_the_voice_changes_decides_what_is_published(self):
+        book, _, rows, cards = self._seed_repro_book()
+        other = {"annotated_script.json": b"[]"}
+        book.voices_path.write_bytes(json.dumps(cards, separators=(",", ":")).encode())  # unlike what the app writes
+        for generated in (False, True):
+            with self.subTest(generated=generated):
+                replacements = dict(other)
+                stage, staged = binding._get_voice_staging(str(book.root), replacements, generated=generated)
+                self.assertIsNone(stage(rows))
+                changed = {**cards, "Eve": VIVIAN}
+                self.assertEqual(changed, stage(rows, lambda saved: {**saved, "Eve": VIVIAN}))
+                self.assertEqual(changed, json.loads(replacements["voice_config.json"]))
+                self.assertEqual((1, replacements["voice_config.json"]), (staged["moved"], staged["bytes"]))
+                self.assertIsNone(stage(rows, dict))
+                self.assertEqual(other, replacements)
+                self.assertEqual((0, book.voices_path.read_bytes()), (staged["moved"], staged["bytes"]))
+
+    def test_a_damaged_voice_file_still_refuses_a_new_script_and_changes_nothing(self):
+        for publisher in self.PUBLISHERS:
+            with self.subTest(publisher=publisher):
+                book, before, _, _ = self._seed_repro_book()
+                book.voices_path.write_bytes(b"{broken")
+                files = {path: path.read_bytes() for path in book.root.glob("*.json*") if path.suffix != ".lock"}
+                with self.assertNoLogs("script_selection_binding", "WARNING"), \
+                        self.assertRaisesRegex(InvalidVoiceConfigError, "could not be decoded"):
+                    self.publish_generation(book, self.get_changed_script(before), publisher)
+                self.assertEqual(files, {path: path.read_bytes() for path in files})
+
+    def test_a_new_script_for_an_unbound_book_does_not_read_the_voice_file(self):
+        for publisher in self.PUBLISHERS:
+            for missing in ("binding", "chunks"):
+                with self.subTest(publisher=publisher, missing=missing):
+                    book, before, _, _ = self._seed_repro_book()
+                    book.voices_path.write_bytes(b"{broken")
+                    if missing == "binding":
+                        (book.root / binding.BINDING_NAME).unlink()
+                    else:
+                        for name in ("chunks.json", "chunks.json.status.jsonl"):
+                            (book.root / name).unlink(missing_ok=True)
+                    self.publish_generation(book, self.get_changed_script(before), publisher)
+                    self.assertEqual(b"{broken", book.voices_path.read_bytes())
+
+    def test_a_crash_leaves_the_script_the_lines_and_the_voices_as_they_were(self):
+        for publisher in self.PUBLISHERS:
+            with self.subTest(publisher=publisher):
+                book, before, rows, _ = self._seed_repro_book()
+                after = self.get_changed_script(before)
+                paths = [book.script_path, book.voices_path, Path(book.manager.chunks_path), book.root / "state.json"]
+                files = [path.read_bytes() for path in paths]
+                failed = []
+
+                def fail_once(target, voices=book.voices_path, failed=failed):
+                    if not failed and target == voices:
+                        failed.append(target)
+                        raise OSError("injected crash mid-publication")
+
+                with intercept_book_publications(books, before=fail_once), \
+                        self.assertRaisesRegex(OSError, "injected crash"):
+                    self.publish_generation(book, after, publisher)
+                self.assertEqual([book.voices_path], failed)
+                self.assertEqual(files, [path.read_bytes() for path in paths])
+                new = self.publish_generation(book, after, publisher)
+                self.assert_kept(book, new[2], rows[0], "Alice")
+
+    def test_a_voice_file_that_the_caller_brings_is_published_as_it_is(self):
+        book, before, _, cards = self._seed_repro_book()
+        brought = encode({**cards, "Dan": VIVIAN})
+        self.publish_generation(book, self.get_changed_script(before), "cli",
+                                extra_replacements={"voice_config.json": brought})
+        self.assertEqual(brought, book.voices_path.read_bytes())
+
+
 class NonJoinReviewRouteTests(NonJoinFixtureCase):
     TEXTS = NonJoinAnchoredGroupTests.TEXTS
 
@@ -671,6 +932,7 @@ class NonJoinReviewRouteTests(NonJoinFixtureCase):
         if not aliases_path.exists():
             aliases_path.write_text("{}", encoding="utf-8")
         llm_calls = []
+        self.review_log = io.StringIO()
 
         def fake_create(**kwargs):
             messages = kwargs.get("messages") or []
@@ -702,7 +964,7 @@ class NonJoinReviewRouteTests(NonJoinFixtureCase):
                  ), \
                  patch.object(review_script, "make_run_client", return_value=stand_in_client), \
                  patch.object(review_script, "ensure_cached_or_benchmarked_concurrency", return_value=1), \
-                 contextlib.redirect_stdout(io.StringIO()):
+                 contextlib.redirect_stdout(self.review_log):
                 review_script.main()
             return 0
 
@@ -830,6 +1092,28 @@ class NonJoinReviewRouteTests(NonJoinFixtureCase):
             book, after, endpoint="/api/review_script", payload={"dedupe_speakers": True}, dedupe_reply={},
         )
         self.assertTrue(rerun_calls)
+
+
+    def test_the_log_speaks_of_canonical_names_only_if_the_review_joined_names(self):
+        """#4600: a voice change that followed its line is counted too, but it gives no card another name."""
+        message = "voice config entr(y/ies) to canonical names."
+        for payload, reply in (({"dedupe_speakers": False}, None), ({"dedupe_speakers": True}, {})):
+            with self.subTest(payload=payload):
+                book, _, after = self._seed_route_book()
+                voices = book.voices_path.read_bytes()
+                self._run_route(book, after, payload=payload, dedupe_reply=reply)
+                self.assertNotEqual(voices, book.voices_path.read_bytes())
+                self.assertNotIn(message, self.review_log.getvalue())
+        entries = [{"speaker": name, "text": text} for name, text in zip(("Al", "Alice", "Al"), self.TEXTS, strict=False)]
+        book = self.seed_book(entries, {"Al": PRESET, "Alice": SERENA})
+        self._run_route(book, entries, payload={"dedupe_speakers": True}, dedupe_reply={"Al": "Alice"})
+        self.assertEqual({"Alice": SERENA}, json.loads(book.voices_path.read_bytes()))
+        self.assertIn(f"Remapped 1 {message}", self.review_log.getvalue())
+        # The names were joined, but nobody gave Al a card.
+        book = self.seed_book(entries, {"Alice": SERENA})
+        self._run_route(book, entries, payload={"dedupe_speakers": True}, dedupe_reply={"Al": "Alice"})
+        self.assertIn("Merged 1 alias label(s)", self.review_log.getvalue())
+        self.assertNotIn(message, self.review_log.getvalue())
 
 
 class NonJoinAnchoredGroupPropertyTests(NonJoinFixtureCase):

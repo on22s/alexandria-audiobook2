@@ -14,7 +14,9 @@ import numpy as np
 import soundfile as sf
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import core
 from routers import dataset_builder as routes
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import HANG_SECONDS
 
 
@@ -40,7 +42,7 @@ class DatasetBuilderAdmissionTests(unittest.TestCase):
     def test_single_seed_bound_and_valid_batch_seed_contract(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);work=root/'voice';work.mkdir();(work/'state.json').write_text(json.dumps({'samples':[{'text':'Known','status':'pending'}]}))
-            with patch.object(routes,'DATASET_BUILDER_DIR',str(root)),patch.object(routes,'check_global_gpu_lock'),patch.object(routes,'claim_gpu_task') as single_claim,patch.object(routes,'reserve_background_task',return_value='fixture') as batch_claim,patch.object(routes,'start_claimed_task_thread') as start,patch.object(routes.project_manager,'get_engine',return_value=None),TestClient(self.api(),raise_server_exceptions=False) as client:
+            with patch.object(routes,'DATASET_BUILDER_DIR',str(root)),patch.object(routes,'check_global_gpu_lock'),patch_family((core,routes),'claim_gpu_task') as single_claim,patch.object(routes,'reserve_background_task',return_value='fixture') as batch_claim,patch.object(routes,'start_claimed_task_thread') as start,patch.object(routes.project_manager,'get_engine',return_value=None),TestClient(self.api(),raise_server_exceptions=False) as client:
                 for seed in (-2,-999):
                     response=client.post('/api/dataset_builder/generate_sample',json={'dataset_name':'voice','sample_index':0,'description':'Warm','text':'Known','seed':seed})
                     self.assertEqual(422,response.status_code,response.text)
@@ -50,6 +52,7 @@ class DatasetBuilderAdmissionTests(unittest.TestCase):
                     response=client.post('/api/dataset_builder/generate_batch',json=body)
                     self.assertEqual(200,response.status_code,response.text);self.assertEqual(2,response.json()['total'])
                 self.assertEqual(3,batch_claim.call_count);self.assertEqual(3,start.call_count)
+                single_claim.assert_not_called()
 
     def test_actual_asgi_can_ping_while_single_sample_worker_is_held_and_publishes_exact_pcm(self):
         with tempfile.TemporaryDirectory() as tmp:

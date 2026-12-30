@@ -242,7 +242,7 @@ class DatasetJunctionPropertyTests(unittest.TestCase):
 
             with patch_family((lora, pursena_lora_catalog), "LORA_DATASETS_DIR", str(lora_dir)), \
                     patch.object(dataset_builder, "DATASET_BUILDER_DIR", str(builder_dir)), \
-                    patch_family((lora, pursena_lora_serving), "claim_gpu_task", return_value="owner"), \
+                    patch_family((core, lora, pursena_lora_serving), "claim_gpu_task", return_value="owner") as claim, \
                     patch_family((lora, pursena_lora_serving), "release_gpu_task_claim"):
                 with self.assertRaises(HTTPException) as lora_exc:
                     asyncio.run(lora.lora_delete_dataset(link_name))
@@ -251,6 +251,7 @@ class DatasetJunctionPropertyTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as builder_exc:
                     dataset_builder._dataset_builder_delete_sync(link_name)
                 self.assertEqual(400, builder_exc.exception.status_code)
+                claim.assert_not_called()
 
             self.assertEqual(lora_before, get_files(lora_target))
             self.assertEqual(builder_before, get_files(builder_target))

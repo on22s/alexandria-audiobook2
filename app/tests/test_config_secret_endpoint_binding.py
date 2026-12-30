@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from config_settings import AppConfig, GenerationConfig, LLMConfig, TTSConfig
+import core
 from routers import system
 import julie_config_secrets
 import julie_config_validation
@@ -77,7 +78,7 @@ class ConfigSecretEndpointBindingTests(unittest.TestCase):
         application = FastAPI(); application.include_router(system.router)
         request = self.profile('http://127.0.0.1:1235/v1', '[REDACTED]').model_dump()
         with patch_family((system, julie_config_secrets, julie_config_validation, julie_gpu_stats), 'load_app_config', return_value=existing), \
-             patch.object(system, 'claim_gpu_task') as claim, \
+             patch_family((core, system), 'claim_gpu_task') as claim, \
              patch('llm_provider.make_llm_client') as client_factory, TestClient(application) as client:
             result = client.post('/api/llm/test', json=request)
             self.assertEqual(400, result.status_code)

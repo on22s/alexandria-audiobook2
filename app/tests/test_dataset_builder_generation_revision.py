@@ -82,7 +82,7 @@ class DatasetGenerationRevisionTests(unittest.TestCase):
         edited = copy.deepcopy(self.load())
         edited['samples'][0]['text'] = 'New'
         edited_bytes = self.save(edited).read_bytes()
-        with patch.object(routes, 'claim_gpu_task') as claim, \
+        with patch_family((core, routes), 'claim_gpu_task') as claim, \
              patch.object(routes, 'release_gpu_task_claim') as release, \
              TestClient(self.app) as client:
             response = client.post('/api/dataset_builder/generate_sample', json=body)
@@ -277,7 +277,7 @@ class DatasetGenerationRevisionTests(unittest.TestCase):
         self.save(self.state([{'text': 'Existing'}]))
         state_path = self.builder / 'voice/state.json'
         state_path.write_text('{"samples": [', encoding='utf-8')
-        with patch.object(routes, 'claim_gpu_task') as single_claim, \
+        with patch_family((core, routes), 'claim_gpu_task') as single_claim, \
              patch.object(routes, 'reserve_background_task') as batch_claim, \
              TestClient(self.app) as client:
             single = client.post('/api/dataset_builder/generate_sample', json={
@@ -393,7 +393,7 @@ class DatasetGenerationRevisionTests(unittest.TestCase):
         body = self.single_request('One')
         body['expected_count'] = 2
         body['expected_revision'] = '0' * 64
-        with patch.object(routes, 'claim_gpu_task') as claim, TestClient(self.app) as client:
+        with patch_family((core, routes), 'claim_gpu_task') as claim, TestClient(self.app) as client:
             response = client.post('/api/dataset_builder/generate_sample', json=body)
         self.assertEqual(409, response.status_code, response.text)
         self.assertIn('rows changed', response.json()['detail'])
@@ -466,7 +466,7 @@ class DatasetGenerationRevisionTests(unittest.TestCase):
         state_path = self.builder / 'voice/state.json'
         state_path.unlink()
         state_path.mkdir()
-        with patch.object(routes, 'claim_gpu_task') as claim, \
+        with patch_family((core, routes), 'claim_gpu_task') as claim, \
              patch.object(routes, 'reserve_background_task') as reserve, \
              TestClient(self.app) as client:
             for route, body in (

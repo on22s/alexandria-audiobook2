@@ -492,6 +492,19 @@ class ProviderSplitTests(unittest.TestCase):
                     + payload
                 )
 
+        responses = []
+        closed_before_request = []
+
+        def check_closed(_request):
+            # The client runs this before it sends a request. Requests 2, 4 and 6 are the
+            # retries (#4516). The server must also see each close, and until this returns
+            # the client cannot make up for a missing one.
+            closed = all(response.is_closed for response in responses)
+            stalled = (len(closed_before_request) + 1) // 2
+            with eof_recorded:
+                seen = eof_recorded.wait_for(lambda: len(server_saw_eof) >= stalled, timeout=1.0)
+            closed_before_request.append((closed, seen))
+
         srv, port, stop, server_threads = self._start_tcp_http_server(stall_handler)
         try:
             import llm_provider
@@ -500,6 +513,8 @@ class ProviderSplitTests(unittest.TestCase):
                     patch.object(threading, 'Thread', side_effect=track_thread), \
                     OpenAI(api_key='fixture', max_retries=1, timeout=4.0,
                            base_url=f'http://127.0.0.1:{port}/v1') as client:
+                client._client.event_hooks['request'].append(check_closed)
+                client._client.event_hooks['response'].append(responses.append)
                 client._should_stream_response_body = Mock(return_value=True)
                 for _ in range(3):
                     started = time.monotonic()
@@ -511,6 +526,7 @@ class ProviderSplitTests(unittest.TestCase):
                         )
                     elapsed_list.append(time.monotonic() - started)
                     self.assertTrue(resp.choices)
+            self.assertEqual([(True, True)] * 6, closed_before_request, '(client closed, server saw EOF) per request')
             # Only the server's accept/handler threads may be spawned — zero peek threads.
             peek_threads = [t for t in created_threads if 'peek' in (t.name or '')]
             self.assertEqual([], peek_threads)
