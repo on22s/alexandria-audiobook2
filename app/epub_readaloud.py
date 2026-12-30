@@ -199,10 +199,13 @@ from norn_readaloud_navigation import (
     _repair_toc_list,
     _stepped_path,
     get_ncx_points,
+    get_new_nav_path,
+    get_old_smil_paths,
     get_readaloud_navigation_points,
     get_serialized_xml,
     validate_epub_readaloud,
     validate_readaloud_link,
+    validate_readaloud_manifest,
     validate_readaloud_spine,
     validate_retained_nav_count,
 )
@@ -290,6 +293,7 @@ __all__ = [
     "parse_epub_xhtml_chapter",
     "validate_epub_readaloud",
     "validate_readaloud_link",
+    "validate_readaloud_manifest",
     "validate_readaloud_spine",
     "validate_retained_nav_count",
 ]
@@ -1110,19 +1114,8 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             _src, manifest, opf_path, package.find(namespace + 'spine'), toc_status=meta["toc_status"],
             ncx_selected=meta["ncx_selected"], omitted=meta["omitted_navigation"],
             prepare_navigation=prepare_navigation)
-    old_smil_paths = set()
-    for item in package.findall(namespace + 'manifest/' + namespace + 'item'):
-        if item.get('media-type') == SMIL_MEDIA_TYPE:
-            validated_item = manifest.get(item.get('id'))
-            if validated_item is not None:
-                old_smil_paths.add(validated_item['path'])
-                continue
-            href = item.get('href') or ''
-            parsed = split_epub_href(href)
-            if (parsed is None or parsed.scheme or parsed.netloc
-                    or parsed.query or parsed.fragment):
-                raise ValueError("Retained EPUB has an external/fragment SMIL reference.")
-            old_smil_paths.add(_resolve_uri_path(parsed.path, base_dir, "SMIL href"))
+    old_smil_paths = get_old_smil_paths(
+        package, namespace, base_dir, {item_id: item['path'] for item_id, item in manifest.items()})
     for record in smil_records:
         if record["smil_path"] in taken and record["smil_path"] not in old_smil_paths:
             record["smil_path"] = _stepped_path(record["smil_path"], taken)
@@ -1199,9 +1192,8 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                     if item.get('id')}
     # Preserve the existing page when filling an empty TOC from the NCX.
     if points:
-        nav_path = (f"{base_dir}/nav.xhtml" if base_dir else "nav.xhtml")
         nav_path = (manifest[nav_items[0].get('id')]['path'] if nav_items
-                    else _stepped_path(nav_path, taken))
+                    else _stepped_path(get_new_nav_path(base_dir), taken))
         taken.add(nav_path)
         nav_dir = str(PurePosixPath(nav_path).parent)
         nav_dir = '' if nav_dir == '.' else nav_dir

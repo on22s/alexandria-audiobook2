@@ -1,9 +1,11 @@
 from array import array
+from bisect import bisect_right
 import difflib
 from functools import partial
 import hashlib
 from html.entities import html5 as HTML_ENTITIES
 import io
+from itertools import accumulate
 import logging
 import re
 import stat
@@ -13,7 +15,7 @@ from xml.etree.ElementTree import ParseError
 from xml.sax.saxutils import quoteattr
 from scene_breaks import is_scene_break_ornament
 from speech_policy import SCENE_BREAK_MARKER
-from utils import is_nonverbal_text
+from utils import get_unsafe_text_controls, is_nonverbal_text
 from ruby_text import RUBY_TAG, RubyCollector
 from alexandria_alignment import (
     HTML_RCDATA_TAGS,
@@ -61,6 +63,7 @@ from epub_package import (
     get_declared_manifest_paths,
     get_epub_manifest,
     get_epub_package,
+    get_package_without_nav,
     get_epub_toc_entries,
     get_spine_index_by_key,
     get_spine_itemrefs,
@@ -1159,6 +1162,45 @@ def _apply_epub_encoding_warnings(report, data, visible, member, spine_index):
                              reason=reason, count=count)
 
 
+def _get_control_character_warning(text, chapters):
+    """Return the notice fields for characters generation refuses, or None (#4660).
+
+    ``chapters`` lists ``(file, text)`` in the order the text was joined.
+    """
+    if not get_unsafe_text_controls(set(text)):
+        return None
+    # Generation first repairs text that was read in the wrong encoding.
+    from source_encoding import get_decoded_source_text
+    codes = get_unsafe_text_controls(set(get_decoded_source_text(text.encode('utf-8', 'replace'))[0]))
+    if not codes:
+        return None
+    control = re.compile('[' + ''.join(chr(int(code[2:], 16)) for code in codes) + ']')
+    ends = list(accumulate(len(control.findall(normalize_extracted_text(chapter))) for _, chapter in chapters))
+    places, count, lines = [], 0, 0
+    for number, line in enumerate(text.split('\n'), 1):
+        found = control.search(line)
+        if found is None:
+            continue
+        lines += 1
+        if len(places) < 3:
+            start, end = max(found.start() - 60, 0), found.end() + 60
+            words = ''.join(f'[U+{ord(char):04X}]' if get_unsafe_text_controls(char) else char
+                            for char in line[start:end])
+            words = ('…' if start else '') + words + ('…' if end < len(line) else '')
+            file = chapters[bisect_right(ends, count)][0][:160]
+            places.append(f'{file}, line {number} of the imported text ("{words}")')
+        count += len(control.findall(line))
+    if lines > len(places):
+        places.append(f'and {lines - len(places)} more')
+    values = {'count': count, 'characters': ', '.join(codes), 'places': '; '.join(places)}
+    template = ('Script generation refuses this book because of 1 invisible control character ({characters}). '
+                'It is in {places}. Remove it from the EPUB, then upload the book again.' if count == 1 else
+                'Script generation refuses this book because of {count} invisible control characters ({characters}). '
+                'They are in {places}. Remove them from the EPUB, then upload the book again.')
+    return {'readaloud_warning': template.format(**values),
+            'readaloud_warning_key': 'script.upload.control-characters', 'readaloud_warning_values': values}
+
+
 def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, include_report=False,
                       include_navigation_only=False):
     """Extract plain text from an EPUB file, ordered by spine (reading order).
@@ -1229,8 +1271,8 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
 
         # 3. Read EPUB3 navigation, falling back to EPUB2 NCX.
         from epub_readaloud import (MissingNavTarget, get_readaloud_navigation_points, get_readaloud_toc_status,
-                                    get_xhtml_segments, validate_readaloud_link, validate_readaloud_spine,
-                                    validate_retained_nav_count)
+                                    get_xhtml_segments, validate_readaloud_link, validate_readaloud_manifest,
+                                    validate_readaloud_spine, validate_retained_nav_count)
         omitted = get_epub_navigation_omissions(zf, opf, opf_ns, manifest, resolver)
         toc_manifest = {key: item for key, item in manifest.items() if key not in omitted}
         omitted_names = set(omitted.values())
@@ -1243,6 +1285,8 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                                          if item.get('id') not in omitted
                                          and is_navigation_document(item.get('properties'))])
             validate_readaloud_spine([key for key in spine_ids if key not in omitted])
+            validate_readaloud_manifest(
+                opf_path, get_package_without_nav(opf, opf_ns, omitted) if omitted else opf, opf_ns, resolver)
         except ValueError as error:
             blocker = error
 
@@ -1353,6 +1397,8 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
 
         # 4. Extract text from each spine item in order.
         chapters = []
+        chapter_files = []  # the file to correct if the chapter has control characters
+        has_body_text = False
         reader_warnings = {}  # by chapter
         processed_paths = set()
         skipped_paths = {}
@@ -1527,6 +1573,8 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                                      reason='recovered_utf8', count=1)
                 _apply_epub_encoding_warnings(report, recovered_page or html_bytes, text, href, spine_index)
             body_characters = len(text.strip())
+            has_body_text = has_body_text or bool(normalize_extracted_text(text).strip())
+            body_controls = get_unsafe_text_controls(set(text))
             processed_paths.add(href)
             decisions = (_get_epub_toc_title_decisions(text, anchor_positions, targets,
                                                        hidden_anchors=hidden_anchors)
@@ -1578,6 +1626,8 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                                  **spine_recovery_fields)
             if text:
                 chapters.append(text)
+                # Characters outside the page's own text came with an added title.
+                chapter_files.append(href if body_controls else navigation[-1][0])
 
         if report is not None:
             # main's label parity: a navigation target is "in the manifest"
@@ -1592,6 +1642,9 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
     text = normalize_extracted_text('\n\n'.join(chapters))
     navigation_only = bool(navigation_documents) and not text_documents
     extracted = report.get_report(text) if report is not None else None
+    if text and not has_body_text and (report is not None or include_navigation_only):
+        # The upload refuses a book that has only its contents labels (#4650).
+        extracted = {**(extracted or {}), 'navigation_labels_only': True}
     if (blocker or omitted or replacement or missing_target) and (report is not None or include_navigation_only):
         if extracted is None:
             extracted = {}
@@ -1639,13 +1692,24 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 extracted.update(readaloud_warning=warning,
                                  readaloud_warning_key='script.upload.ambiguous-navigation',
                                  readaloud_warning_values={})
+    controls = (_get_control_character_warning(text, list(zip(chapter_files, chapters, strict=True)))
+                if include_navigation_only or include_report else None)
+    if controls:
+        # The page shows this key's text as written, so it carries any other warning too.
+        extracted = extracted or {}
+        extracted.pop('ambiguous_navigation_encoding', None)
+        other = extracted.get('readaloud_warning')
+        extracted.update(controls)
+        if other:
+            extracted['readaloud_warning'] += ' ' + other
     if reader_warnings and (include_navigation_only or include_report):
         resource, warning = next(iter(reader_warnings.items()))
         if len(reader_warnings) > 1:
             warning += f' ({len(reader_warnings)} chapters)'
         if extracted is None:
             extracted = {}
-        extracted['readaloud_warning'] = ' '.join(filter(None, [extracted.get('readaloud_warning'), warning]))
+        if not controls:
+            extracted['readaloud_warning'] = ' '.join(filter(None, [extracted.get('readaloud_warning'), warning]))
         # The page writes this sentence in its own language, after any other.
         extracted['html_reader_warning'] = {
             'count': len(reader_warnings), 'resource': resource[:480],

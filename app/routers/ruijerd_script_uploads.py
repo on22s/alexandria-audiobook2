@@ -512,6 +512,8 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
                 # The extractor's own spine classification: no second pass over
                 # the same bytes on the refusal path.
                 text, extraction_report, navigation_only = extracted
+                if extraction_report and extraction_report.get('navigation_labels_only'):
+                    text = ''  # Pictures and contents labels are not story text.
             except (*EPUB_CORRUPT_ARCHIVE_ERRORS, ET.ParseError) as error:
                 raise AppError(400, 'Failed to process EPUB: the archive is corrupt.',
                                key='error.upload.epub_corrupt') from error

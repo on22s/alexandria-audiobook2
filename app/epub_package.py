@@ -285,12 +285,12 @@ def get_decoded_epub_path(raw, what):
 
 
 def get_epub_local_uri(raw, what):
-    """Escape spaces only in a bracketed local manifest or TOC path (#4613)."""
+    """Escape spaces only in the path of a local manifest or TOC link (#4613, #4651)."""
     # urlsplit accepts brackets in a path. Some converters also leave
     # spaces in that path. Keep the original query and fragment checks.
     path = raw.partition('#')[0].partition('?')[0]
     decoded = get_decoded_epub_path(path, what)
-    if '[' not in path and ']' not in path:
+    if not any(char in path for char in ' []'):
         return raw
     # Relative links may climb out of their own directory. The caller
     # resolves them against the document's location and checks confinement.
@@ -299,9 +299,7 @@ def get_epub_local_uri(raw, what):
     if (decoded.startswith('/') or not is_safe_epub_member_name(name)
             or ':' in decoded.split('/', 1)[0] or path != path.strip(' ')):
         raise ValueError(f"Invalid URI in {what}: {raw!r}")
-    if '[' in path and ']' in path:
-        return path.replace(' ', '%20') + raw[len(path):]
-    return raw
+    return path.replace(' ', '%20') + raw[len(path):]
 
 
 def check_epub_raw_uri(raw, what):
@@ -502,8 +500,35 @@ def preflight_retained_members(infos, *, omitted_nav=(), defer_unsafe_names=Fals
     return unsafe
 
 
+_PACKAGE_TAG = re.compile(rb'<(?:[^\s<>/:]+:)?package(?=\s)')
+_TAG_ATTRIBUTE = re.compile(rb'\s+([^\s<>=/"\']+)\s*=\s*(?:"([^"<]*)"|\'([^\'<]*)\')')
+
+
+def get_opf_without_repeated_xmlns(raw):
+    """Drop repeats of one default namespace from the package tag (#4649).
+
+    If the values differ, nothing changes and the parser still refuses them.
+    """
+    parser = expat.ParserCreate(get_epub_xml_parser_encoding(raw))
+    try:
+        parser.Parse(raw, True)
+    except (expat.ExpatError, LookupError, ValueError):
+        pass  # The caller got the same error. Only its place counts here.
+    tag = _PACKAGE_TAG.match(raw, max(raw.rfind(b'<', 0, parser.ErrorByteIndex + 1), 0))
+    values, kept, position = set(), [], 0
+    attribute = _TAG_ATTRIBUTE.match(raw, tag.end()) if tag else None
+    while attribute:
+        if attribute[1] == b'xmlns':
+            if values:
+                kept.append(raw[position:attribute.start()])
+                position = attribute.end()
+            values.add(attribute[2] if attribute[2] is not None else attribute[3])
+        attribute = _TAG_ATTRIBUTE.match(raw, attribute.end())
+    return b''.join([*kept, raw[position:]]) if len(values) == 1 else raw
+
+
 def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, include_details=False,
-                     require_safe_names=False):
+                     require_safe_names=False, allow_source_spaces=True):
     """Read an EPUB package without extracting archive members.
 
     Text extraction keeps its existing first-rootfile behavior while bounding
@@ -511,6 +536,9 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
     encrypted, unsupported-compression, symlink, or non-regular entries.
     Publication review can additionally tighten ``max_xml_bytes`` and require
     an unambiguous, confined package. Neither mode follows external references.
+
+    ``allow_source_spaces`` returns each plain space in a safe local manifest
+    link as ``%20`` (#4651). A finished export must hold the escape itself.
     """
     if max_xml_bytes is None:
         max_xml_bytes = MAX_PACKAGE_XML_BYTES
@@ -550,29 +578,41 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
         raise ValueError('EPUB has ambiguous publication packages')
     opf_path = rootfiles[0].get('full-path')
     opf_xml = read_member(opf_path)
-    repaired_metadata = False
+    repairs = {'narrow_refines_repair_applied': False}
     try:
         try:
             package = parse_epub_xml(opf_xml, opf_path, package=True)
         except ET.ParseError:
             # Preserve the narrow repair used for two verified Sigil-generated
             # books; unrelated malformed XML must still fail.
-            repaired = repair_sigil_opf_identifier(opf_xml)
+            without_sigil = repair_sigil_opf_identifier(opf_xml)
+            repaired = get_opf_without_repeated_xmlns(without_sigil)
             if repaired == opf_xml:
                 raise
             # bounded member read (size-capped, review mode).
             package = parse_epub_xml(repaired, opf_path, package=True)
-            repaired_metadata = True
+            repairs['narrow_refines_repair_applied'] = without_sigil != opf_xml
+            if repaired != without_sigil:
+                repairs['repeated_xmlns_repair_applied'] = True
     except EpubXmlEncodingError as error:
         if str(error) == _MISPLACED_DECLARATION:
             raise ValueError(
                 f'Invalid EPUB: package document: {_MISPLACED_DECLARATION}') from error
         raise ValueError(
             'Invalid EPUB: package document declares an unknown encoding') from error
+    if allow_source_spaces:
+        opf_ns = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
+        for item in package.findall(f'{opf_ns}manifest/{opf_ns}item'):
+            href = item.get('href') or ''
+            # Export has its own check for a link with both brackets (#4613).
+            if ' ' in href and not ('[' in href and ']' in href):
+                try:
+                    item.set('href', get_epub_local_uri(href, 'manifest href'))
+                except ValueError:
+                    pass  # Import may still read it. Export refuses it.
     if include_details:
         return opf_path, package, {'rootfile_count': len(rootfiles),
-                                   'selected_rootfile_index': 0,
-                                   'narrow_refines_repair_applied': repaired_metadata}
+                                   'selected_rootfile_index': 0, **repairs}
     return opf_path, package
 
 
