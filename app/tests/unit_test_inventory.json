@@ -15080,6 +15080,28 @@
     , "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_unsafe_or_ambiguous_assets_are_not_missing"
     , "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_valid_text_that_mentions_the_marker_stays_intact"
   ]
+  , "test_issue_4649_4651_epub_upload_links": [
+    "tests.test_issue_4649_4651_epub_upload_links.ControlCharacterWarningTests.test_a_character_in_an_added_title_names_the_contents_file"
+    , "tests.test_issue_4649_4651_epub_upload_links.ControlCharacterWarningTests.test_each_place_names_its_own_file"
+    , "tests.test_issue_4649_4651_epub_upload_links.ControlCharacterWarningTests.test_long_lines_and_long_lists_are_cut"
+    , "tests.test_issue_4649_4651_epub_upload_links.ControlCharacterWarningTests.test_the_page_shows_every_warning_once"
+    , "tests.test_issue_4649_4651_epub_upload_links.ControlCharacterWarningTests.test_the_warning_appears_exactly_when_generation_refuses"
+    , "tests.test_issue_4649_4651_epub_upload_links.ControlCharacterWarningTests.test_upload_names_the_place_and_generation_still_refuses"
+    , "tests.test_issue_4649_4651_epub_upload_links.PictureOnlyBookTests.test_a_picture_page_in_a_normal_book_keeps_its_label"
+    , "tests.test_issue_4649_4651_epub_upload_links.PictureOnlyBookTests.test_contents_labels_alone_are_not_a_book"
+    , "tests.test_issue_4649_4651_epub_upload_links.PlainSpaceLinkTests.test_a_finished_export_still_requires_escaped_spaces"
+    , "tests.test_issue_4649_4651_epub_upload_links.PlainSpaceLinkTests.test_an_old_overlay_warns_only_if_export_refuses_its_link"
+    , "tests.test_issue_4649_4651_epub_upload_links.PlainSpaceLinkTests.test_every_reader_names_the_same_member"
+    , "tests.test_issue_4649_4651_epub_upload_links.PlainSpaceLinkTests.test_export_escapes_each_link_and_reads_its_own_output"
+    , "tests.test_issue_4649_4651_epub_upload_links.PlainSpaceLinkTests.test_unsafe_links_with_spaces_still_refuse"
+    , "tests.test_issue_4649_4651_epub_upload_links.PlainSpaceLinkTests.test_upload_warns_about_each_manifest_link_that_export_refuses"
+    , "tests.test_issue_4649_4651_epub_upload_links.RepeatedPackageNamespaceTests.test_both_known_package_faults_can_be_repaired_together"
+    , "tests.test_issue_4649_4651_epub_upload_links.RepeatedPackageNamespaceTests.test_different_values_and_other_repeats_still_refuse"
+    , "tests.test_issue_4649_4651_epub_upload_links.RepeatedPackageNamespaceTests.test_every_reader_reads_a_repeated_namespace"
+    , "tests.test_issue_4649_4651_epub_upload_links.RepeatedPackageNamespaceTests.test_only_the_root_tag_changes"
+    , "tests.test_issue_4649_4651_epub_upload_links.RepeatedPackageNamespaceTests.test_repair_keeps_exactly_one_copy_or_changes_nothing"
+    , "tests.test_issue_4649_4651_epub_upload_links.RepeatedPackageNamespaceTests.test_upload_accepts_a_repeated_namespace"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
