@@ -302,11 +302,11 @@ def explain_long_path():
         raise OSError(errno.ENAMETOOLONG, get_file_refusal(error).message) from error
 
 
-def get_task_failure_text(error):
+def get_task_failure_text(error, *, scrub_text=str):
     """-> the one sentence for a failed task, in its log and in its `error` status."""
     refusal = get_file_refusal(error)
     if refusal is not None:
-        return refusal.message
+        return scrub_text(refusal.message)
     if isinstance(error, OSError) and error.strerror:
-        return get_safe_error(error)
-    return get_path_free_text(error) or type(error).__name__
+        return get_safe_error(error, scrub_text=scrub_text)
+    return get_path_free_text(scrub_text(str(error))) or type(error).__name__

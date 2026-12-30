@@ -44,7 +44,7 @@ from utils import atomic_json_write
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 ALIAS_EVIDENCE = 'VALIDATED CAST ALIASES'
-SWITCH = 'Experimental incremental cast and Step 2 aliases'
+SWITCH = 'Incremental cast and Step 2 aliases'
 UNSET = ({}, {'generation': None}, {'generation': {}}, {'generation': {'three_pass_chunk_size': 3000}})
 
 
@@ -453,6 +453,16 @@ console.log(JSON.stringify(seen));
                 with self.subTest(locale=locale, key=key):
                     self.assertNotIn(off[locale], catalog[key])
                     self.assertIn(on[locale], catalog[key])
+
+    def test_no_language_still_calls_it_experimental(self):
+        # #4634: a setting that is on by default must not read as a trial.
+        words = {'en': 'experiment', 'es-419': 'experiment', 'ja': '実験|試験', 'zh-CN': '实验|试验'}
+        shown = re.compile(r'setup\.(prompts\.)?cast[.-]|help\.field\.cast-|script\.batch\.build-cast$|core\.remote\.task\.cast-list$')
+        for locale, word in words.items():
+            catalog = json.loads((STATIC / 'i18n' / f'ui.{locale}.json').read_text(encoding='utf-8'))
+            texts = {key: text for key, text in catalog.items() if shown.match(key)}
+            self.assertIn('setup.cast.incremental.label', texts)
+            self.assertEqual({}, {key: text for key, text in texts.items() if re.search(word, text, re.IGNORECASE)}, locale)
 
 
 if __name__ == '__main__':

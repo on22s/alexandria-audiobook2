@@ -107,8 +107,8 @@
             'tp-quoted-must-be-spoken': {what: 'Rejects a Step 1 reply that types quoted text as narration.'},
             'tp-unquoted-must-be-narrator': {what: 'Rejects a Step 1 reply that types unquoted text as speech.'},
             'tp-keep-whole-batch': {what: 'Keeps a Step 2 batch whose only problems are names written in lower case in the book or an unnamed quoted line. Those lines are marked for review instead of re-asked.'},
-            'cast-list-incremental': {what: 'Experimental sequential cast discovery with the complete accumulated roster and aliases. Also adds explicit cast alias evidence to Step 2. On by default; save configuration before building or generating.', source: '#1931'},
-            'cast-list-source-chars': {what: 'Maximum source characters per experimental window, including separators. Whole paragraphs only; wrapped lines stay intact. If one cannot fit, raise the cap or add blank lines (changes source identity). Instructions and roster also need context. Failure preserves the previous cast.'},
+            'cast-list-incremental': {what: 'Sequential cast discovery with the complete accumulated roster and aliases. Also adds explicit cast alias evidence to Step 2. On by default; save configuration before building or generating.', source: '#1931'},
+            'cast-list-source-chars': {what: 'Maximum source characters per window, including separators. Whole paragraphs only; wrapped lines stay intact. If one cannot fit, raise the cap or add blank lines (changes source identity). Instructions and roster also need context. Failure preserves the previous cast.'},
             'cast-list-max-tokens': {what: 'Requested reply tokens per cast window, or for the legacy whole-book request. Profile limits still apply; truncated replies are discarded.'},
             'tp-group-rule': {what: 'Unnamed dialogue from a group on the cast list (e.g. THE GUARDS) is assigned to that group instead of UNKNOWN.'},
             'tp-speaker-traits': {what: 'Also records gender, age group and ageless status for each line. This adds to every Step 2 reply; check the inferred traits against the book.'},
@@ -121,9 +121,9 @@
 
             // Setup: prompts
             'prompt-preset-select': {what: 'How Step 2 asks the model who speaks each line. michel2_full is the default. michel2_spoken labels only the quotes and fills narration in code. If you serve an attribution adapter, keep the prompt it was trained on (usually michel2_full). Check confirms served path and positive scale only.', recommend: 'michel2_spoken on Qwen3-14B without an adapter: +6.5 points on a local gold set (p = 0.001) with about 3× less Step 2 time. Not yet measured on other models.', source: '#1171 / #1176 A/Bs'},
-            'cast-prompt-preset-select': {what: 'Saved instructions for building the cast list. Each preset includes whole-book and experimental incremental instructions. Save Setup before starting a build.'},
+            'cast-prompt-preset-select': {what: 'Saved instructions for building the cast list. Each preset includes whole-book and incremental instructions. Save Setup before starting a build.'},
             'cast-whole-book-prompt': {what: 'Literal instructions for whole-book cast discovery. The builder appends the prepared source. Keep the JSON array of name and aliases objects.'},
-            'cast-incremental-prompt': {what: 'Literal instructions used only with experimental incremental discovery. Every window still receives all validated names and aliases; source coverage and merge validation remain enforced.'},
+            'cast-incremental-prompt': {what: 'Literal instructions used only with incremental discovery. Every window still receives all validated names and aliases; source coverage and merge validation remain enforced.'},
             'pass1-prompt-preset-select': {what: 'Prompt preset for Step 1 (splitting text into lines). Default uses the checked-in prompt.'},
             'pass1_compact-system-prompt': {"what":"Compact labels (experimental). These system instructions apply only to this experimental prompt family."},
             'pass1_compact-user-prompt': {"what":"Used only when Compact labels is selected for Pass 1. Save Setup before generating. Keep one {units} placeholder and the numbered JSON label response. Quote parsing and ordinary fallback still apply."},

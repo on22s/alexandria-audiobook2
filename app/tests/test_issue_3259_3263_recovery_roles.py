@@ -310,7 +310,8 @@ class RecoveryRolesTests(unittest.TestCase):
                 saved = [dict(type=model_role, text=model)]
                 start = chunks.index(settled)
                 saved[start:start] = pq.split_outer_quote_regions(settled)
-                self.assertTrue(pq.is_completed_prefix_matching(saved, chunks, 2, **opts))
+                # The marks show that the model's chunk is one speech, so its narration does not resume (#4595).
+                self.assertEqual(model_role == "SPOKEN", pq.is_completed_prefix_matching(saved, chunks, 2, **opts))
                 for i in (start, start + 1):
                     self.assertFalse(pq.is_completed_prefix_matching(_flip(saved, i), chunks, 2, **opts))
 

@@ -86,7 +86,7 @@
         async function buildCastList() {
             const source = getLoadedScriptSourceFilename();
             if (!source) { showToast(t('script.cast_list.no-book', 'Select or upload a book before building its cast list.'), 'warning'); return; }
-            if (!(await confirmIfRemote(t('core.remote.task.cast-list', 'this cast list (the complete book; experimental mode uses sequential requests with the accumulated roster and aliases)')))) { return; }
+            if (!(await confirmIfRemote(t('core.remote.task.cast-list', 'this cast list (the complete book; incremental mode uses sequential requests with the accumulated roster and aliases)')))) { return; }
             if (source !== getLoadedScriptSourceFilename()) {
                 showToast(t('safety.script.cast_list.book_changed_build', 'The loaded book changed. Review it before building its cast list.'), 'warning'); return;
             }
