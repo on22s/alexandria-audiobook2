@@ -5,6 +5,8 @@ from functools import lru_cache
 import re
 import unicodedata
 
+from orsted_chapter_headings import get_chapter_heading_offsets
+
 
 KNOWN_SOURCE_CORRUPTIONS = {"саге": "care", "пар": "nap"}
 _KNOWN_RE = re.compile(r"(?<!\w)(?:" + "|".join(
@@ -243,12 +245,112 @@ _FRONT_MATTER_ANCHOR = re.compile(
 )
 
 
+# Project Gutenberg prints these two lines around every book, in capitals and in
+# English whatever the book's language. A long title can wrap over a few lines.
+# language_prompt_packs matches a looser form, because it only skips a sample
+# there. This form deletes text, so it asks for the full wording.
+_GUTENBERG_MARKER = re.compile(
+    r"^[^\S\n]*\*{3}[^\S\n]*(START|END) OF (?:THE|THIS) PROJECT GUTENBERG\b[^\n]*"
+    r"(?:\n(?=[^\n]*[^\s*])[^\n*]+){0,3}\*{3}[^\S\n]*$", re.MULTILINE)
+_GUTENBERG_NAME = re.compile(r"project\s+gutenberg", re.IGNORECASE)
+# The first line of the header: "The Project Gutenberg eBook of Emma". The licence
+# has no paragraph that starts this way, so it also shows where the next file begins.
+_GUTENBERG_TITLE = re.compile(
+    r"\W*(?:the\s+)?project\s+gutenberg(?:['’]s|\s+e-?(?:book|text))\b", re.IGNORECASE)
+# Older files also close with "End of Project Gutenberg's Emma, by Jane Austen".
+_GUTENBERG_LAST_LINE = re.compile(
+    r"^[^\S\n]*End of (?:the )?Project Gutenberg(?:[^\n]|\n(?!\s*\n))*\s*\Z", re.MULTILINE)
+_MAX_GUTENBERG_LAST_LINE_CHARS = 600
+# A licence is cut only between its own first and last words, so a story that
+# follows it may name Project Gutenberg. Files from 2003 carry the "small print".
+_GUTENBERG_LICENCE_START = re.compile(
+    r"\W*(?:START: FULL LICENSE|THE FULL PROJECT GUTENBERG\W+LICENSE|START\W+THE SMALL PRINT)\b")
+_GUTENBERG_LICENCE_END = re.compile(
+    r"\s*This\s+web\s*site\s+includes\s+information\s+about\s+Project\s+Gutenberg"
+    r"(?:-tm|™)?(?:\.|,[^.]*?\bnew\s+eBooks\.)"
+    r"|\W*END\W+THE SMALL PRINT\b[^\r\n]*?\*END\*", re.IGNORECASE)
+# Files from 2004 to 2006 go on after that sentence, up to a last line of their own.
+_GUTENBERG_LICENCE_TAIL = re.compile(
+    r"\s*EBooks\s+posted\s+prior\s+to\s+November\s+2003\b.{0,3000}?"
+    r"\n\*{3} END: FULL LICENSE \*{3}", re.DOTALL)
+# A story after the marker and no licence of its own is not searched to its end. Real
+# notices never go more than 9 paragraphs without naming Project Gutenberg.
+_MAX_UNNAMED_LICENCE_PARAGRAPHS = 12
+
+
+class _GutenbergBook(str):
+    """A book cut out at its Project Gutenberg markers, so all of it is its own text.
+
+    strip_publisher_matter keeps it whole. The notices used to shield the first
+    page: without them, a "Contents" heading would take the title and the
+    epigraph above it away.
+    """
+
+    __slots__ = ()
+
+
+def _get_gutenberg_notice_ranges(text):
+    """-> [(start, end), ...] of each Project Gutenberg header and licence.
+
+    The wording of a notice bounds it, not the ends of the file. People join
+    files, so there can be a story before a header or after a licence.
+    """
+    markers = list(_GUTENBERG_MARKER.finditer(text))
+    starts, previous = [], 0
+    for marker in markers:
+        start = marker.start()
+        if marker.group(1) == "START":
+            paragraphs = list(iter_source_paragraph_ranges(text[previous:start]))
+            start = next((previous + first for first, _last in reversed(paragraphs)
+                          if _GUTENBERG_TITLE.match(text, previous + first)), start)
+        else:
+            last_line = _GUTENBERG_LAST_LINE.search(
+                text, max(previous, start - _MAX_GUTENBERG_LAST_LINE_CHARS), start)
+            if last_line:
+                start = last_line.start()
+        starts.append(start)
+        previous = marker.end()
+    starts.append(len(text))
+    ranges = []
+    for index, marker in enumerate(markers):
+        end = after = marker.end()
+        if marker.group(1) == "END":
+            limit, in_licence, unnamed = starts[index + 1], False, 0
+            for first, last in iter_source_paragraph_ranges(text[after:limit]):
+                first, last = after + first, after + last
+                in_licence = in_licence or bool(_GUTENBERG_LICENCE_START.match(text, first, last))
+                closing = in_licence and _GUTENBERG_LICENCE_END.match(text, first, last)
+                if closing:
+                    tail = _GUTENBERG_LICENCE_TAIL.match(text, closing.end(), limit)
+                    end = (tail or closing).end()
+                    break
+                unnamed = 0 if _GUTENBERG_NAME.search(text, first, last) else unnamed + 1
+                if unnamed > _MAX_UNNAMED_LICENCE_PARAGRAPHS:
+                    break
+        ranges.append((starts[index], end))
+    return ranges
+
+
+def _strip_gutenberg_notices(text):
+    """-> (book, evidence), or (text, None) without a marker or without a book."""
+    pieces, cursor = [], 0
+    for start, end in _get_gutenberg_notice_ranges(text):
+        pieces.append(text[cursor:start])
+        cursor = end
+    book = "".join(pieces) + text[cursor:]
+    if not cursor or not book.strip():
+        return text, None
+    return _GutenbergBook(book), {"removed_chars": len(text) - len(book),
+                                  "removed_lines": text.count("\n") - book.count("\n")}
+
+
 def strip_known_front_matter(text):
     """Strip a known fan-compiler's non-narrative front matter (translator's
-    note + table of contents) when present, returning the story text and
-    evidence of what was removed without mutating the source file.
+    note + table of contents) or the Project Gutenberg notices (#4659) when
+    present, returning the story text and evidence of what was removed without
+    mutating the source file.
 
-    Scoped to one observed, stable compiler template (confirmed across 5
+    The first is scoped to one observed, stable compiler template (confirmed across 5
     "wn" uploads): a "Manifesto." translator's essay and chapter listing,
     ending right before the first "Original ... Chapter - Complete." /
     "Original Translation by ..." marker pair, which is always immediately
@@ -258,6 +360,9 @@ def strip_known_front_matter(text):
     model has no idea how to handle it. Returns the text unchanged (and
     None) whenever the shape doesn't match, rather than guessing.
     """
+    book, notices = _strip_gutenberg_notices(text)
+    if notices:
+        return book, notices
     if not text.lstrip("﻿ \t\r\n").startswith("Manifesto."):
         return text, None
     match = _FRONT_MATTER_ANCHOR.search(text)
@@ -287,23 +392,68 @@ def neutralize_lossy_residue(text, substitute=None):
     return repaired, text.count(_REPLACEMENT) - repaired.count(_REPLACEMENT)
 
 
+# A story can open with "All rights reserved." too, so more text after those words counts
+# only when it is the usual legal notice or another publisher line (#4658).
+_ALL_RIGHTS_RESERVED = r"all rights reserved\b"
+_COUNTRY_ABBREVIATION = r"U\.\s?[SK]\."
+_STATUTE_TYPE = r"copyright\s+(?:act|law|conventions?)\b"
+_COPYRIGHT_STATUTE = (
+    rf"(?:the\s+)?(?:applicable\s+)?"
+    rf"(?:(?:(?:{_COUNTRY_ABBREVIATION}|international)\s+)?{_STATUTE_TYPE}|"
+    r"(?-i:[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}\s+Copyright\s+Act)\b)")
+# A comma after a period keeps the clause going. A country abbreviation can
+# also end a sentence. Accept a capital after it within a reference introduced
+# by a legal preposition, where the words name a statute or a rights agency.
+_LEGAL_SENTENCE_CHAR = (
+    rf"(?:\b(?:by|under)\s+(?:the\s+)?{_COUNTRY_ABBREVIATION}"
+    rf"\s+(?-i:(?=[A-Z])){_STATUTE_TYPE}|"
+    rf"\b(?:from|with)\s+the\s+{_COUNTRY_ABBREVIATION}"
+    r"\s+(?-i:Copyright\s+(?:Office|Clearance\s+Center))(?=\Z|[.,!]|\s+(?:and|or)\b)|"
+    rf"\b{_COUNTRY_ABBREVIATION}(?=\Z|\s+(?-i:[a-z])|,)|"
+    r"\b(?:[a-z]\.){2,}(?=,)|\.(?=,)|[^.!?…;])")
+_PROTECTED_WORK = r"(?:book|publication|work|e-?book)\b"
+_REPRODUCTION_NOTICE = (
+    rf"(?:no\s+(?:part|portion)\s+of\s+(?:this|the)|(?:this|the))\s+{_PROTECTED_WORK}"
+    r"[^.!?…;]{0,80}?\bmay(?:\s+not)?"
+    r"(?:\s*,\s*(?:with|without)\s+(?:the\s+)?(?:prior\s+)?(?:written\s+)?permission"
+    r"(?:\s+(?:of|from)\s+[^,.!?…;]{1,60})?\s*,)?\s+be\s+"
+    r"(?:[^.!?…;]{0,80}?\s)?(?:copied|reproduced|transmitted)\b")
+# Require a legal opening and the end of the paragraph. A legal term in a
+# story sentence, or a real notice followed by narration, does not prove a boundary.
+_LEGAL_NOTICE = (
+    rf"(?:\.\s+(?:{_REPRODUCTION_NOTICE}|"
+    rf"(?:in accordance with|except as permitted (?:by|under)|under)\s+"
+    rf"{_COPYRIGHT_STATUTE})"
+    rf"|\s+under\s+{_COPYRIGHT_STATUTE}"
+    r"|,\s+including\s+the\s+right\s+(?:to\s+reproduce|of\s+reproduction)\b)"
+    rf"{_LEGAL_SENTENCE_CHAR}*[.!]?\Z")
 # Match metadata-shaped lines, not publisher keywords mentioned in prose.
-_PUBLISHER_SIGNATURES = re.compile(
-    r"^\s*(?:©|\(c\)\s*\d{4}|copyright(?:\s*$|\s+(?:©|\d{4}))|"
-    r"all rights reserved|first published in|"
+# Nothing but a rights page is made of these lines, so one of them also shows that
+# the page goes on after an ordinary sentence (#4658).
+_RIGHTS_LINES = (
+    r"©|\(c\)\s*\d{4}|copyright(?:\s*$|\s+(?:©|\d{4}))|"
+    rf"{_ALL_RIGHTS_RESERVED}(?:[. ]*$|{_LEGAL_NOTICE})|"
+    r"first published in[ \t]+\d{4}[. ]*$|"
     r"english translation (?:rights|©|copyright)|"
-    r"this book is a work of fiction|"
-    r"scanning,? uploading,? and distribution|"
     r"ISBN(?:-1[03])?\s*:?[ \t]+[0-9][0-9 -]{8,}"
-    r"(?:\s*\((?:ebook|e-book|paperback|hardcover)\))?[. ]*$|ebook edition|"
-    r"printed in the united states|"
+    r"(?:\s*\((?:ebook|e-book|paperback|hardcover)\))?[. ]*$|"
     r"(?:yenpress\.com|j-novel\.club)\s*$|"
     r"(?:yen (?:on|press)|j-novel club|kadokawa|hayakawa|seven seas|vertical, inc)"
     r"(?:\s+(?:LLC|Corporation|Publishing|Entertainment))?[., ]*$|"
     r"library of congress(?: cataloging-in-publication(?: data)?)?[. ]*$|cataloging-in-publication|"
+    r"(?:LCCN|LCGFT|CYAC|LCC\s+P)\b")
+_RIGHTS_LINE = re.compile(rf"^\s*(?:{_RIGHTS_LINES})", re.IGNORECASE)
+_PUBLISHER_SIGNATURES = re.compile(
+    rf"^\s*(?:{_RIGHTS_LINES}|"
+    rf"{_ALL_RIGHTS_RESERVED}(?!\s*[.,;:!?…—–])|first published in|"
+    rf"{_ALL_RIGHTS_RESERVED}\.\s+(?:{_RIGHTS_LINES}|printed in the united states|"
+    r"(?:(?:first|originally|original \w+ edition) )?published (?:in \d{4} )?(?:in|by) (?:the )?(?-i:[A-Z]))|"
+    r"this book is a work of fiction|"
+    r"scanning,? uploading,? and distribution|"
+    r"ebook edition|"
+    r"printed in the united states|"
     r"translation by |cover art by |illustration by |"
     r"(?:subjects|identifiers|classification|description|names|title)\s*:|"
-    r"(?:LCCN|LCGFT|CYAC|LCC\s+P)\b|"
     r"(?:table of )?contents\s*$|cover page\s*$|landmarks\s*$|"
     r"color illustrations\s*$|(?:front|back)\s*matter\s*$)",
     re.IGNORECASE)
@@ -351,26 +501,47 @@ def _colophon_run(paragraphs, limit, reverse=False):
     Tolerates ordinary lines between signature lines - a colophon interleaves
     the publisher's address and the book's title with its legal text - but only
     while a signature line keeps appearing, so the run cannot creep into prose.
+
+    A rights page also holds ordinary sentences ("The publisher is not responsible
+    for websites."). After one, only a clear rights line continues the run. A chapter
+    heading or a story that starts with a sentence ends it (#1147, #4658), even when no
+    blank line parts the heading from a rights line. A contents list does not. "Volume 6"
+    is part of the title on a rights page, so it ends the run only before a sentence.
     """
     order = range(len(paragraphs) - 1, -1, -1) if reverse else range(len(paragraphs))
     run, last_signature = 0, -1
+    after_sentence = after_volume = False         # since the last signature line
     for step, index in enumerate(order):
         if step >= limit:
             break
-        if not paragraphs[index].strip():
+        paragraph = paragraphs[index].strip()
+        if not paragraph:
             # Blank paragraphs are neutral: an epub extractor leaves runs of
             # them inside a colophon, and counting them as evidence against
             # broke the run five blanks in.
             continue
-        if _is_colophon_paragraph(paragraphs[index]):
+        reserved = re.match(_ALL_RIGHTS_RESERVED, paragraph, re.IGNORECASE)
+        # A blank line between the lines, because "Prologue" counts only on a line of its own.
+        headings = get_chapter_heading_offsets("\n\n".join(paragraph.splitlines())).values()
+        if any(not heading.startswith("volume") for heading in headings) and (
+                reserved or not _is_navigation_paragraph(paragraph) or _PUBLISHER_SIGNATURES.search(paragraph)):
+            break                      # the book itself starts here
+        signature = _is_colophon_paragraph(paragraph)
+        if signature and (not after_sentence or _RIGHTS_LINE.search(paragraph)):
             last_signature = step
             run = step + 1
-        elif (len(paragraphs[index].strip()) > _MAX_COLOPHON_PARAGRAPH_CHARS
-              or any(mark in paragraphs[index] for mark in ('"', "“", "”", "「", "」"))
-              or paragraphs[index].strip().rstrip(
-                  '"\'”’»」』)）]】').endswith((".", "!", "?", "。", "！", "？"))):
+            after_sentence = after_volume = False
+            continue
+        if (reserved and not signature or len(paragraph) > _MAX_COLOPHON_PARAGRAPH_CHARS
+                or any(mark in paragraph for mark in ('"', "“", "”", "「", "」"))):
             break                      # real prose: stop here
-        elif step - last_signature > 4:
+        after_volume = after_volume or bool(headings)
+        if paragraph.rstrip(
+                '"\'”’»」』)）]】').endswith((".", "!", "?", "。", "！", "？")):
+            after_sentence = True
+        if after_sentence and (after_volume or last_signature < 0):
+            break                      # the story has begun
+        if step - last_signature > 4:
             break                      # drifted too far from the last signature
     return run if last_signature >= 0 else 0
 
@@ -390,6 +561,9 @@ def strip_publisher_matter(text):
     Only runs anchored at an end are removed, never a match in the middle, and
     the whole book is never stripped. Returns the text and what was removed.
     """
+    # A marker is still there only when the front matter option is off: keep the notices.
+    if isinstance(text, _GutenbergBook) or _GUTENBERG_MARKER.search(text):
+        return str(text), {"front_paragraphs": 0, "back_paragraphs": 0}
     ranges = list(iter_source_paragraph_ranges(text))
     paragraphs = [text[start:end] for start, end in ranges]
     if len(paragraphs) < 8:
