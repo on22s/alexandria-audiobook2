@@ -1,12 +1,105 @@
 """Import and dispatch boundaries when POSIX-only signals are unavailable."""
 import errno
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from unittest.mock import patch
 import shutil
+
+
+class SubprocessStopReceiptTests(unittest.TestCase):
+    def test_receipt_first_appears_complete_after_sync(self):
+        from subprocess_ownership import save_subprocess_stop_receipt
+
+        syncing = threading.Event()
+        resume = threading.Event()
+        fsync = os.fsync
+
+        def pause_sync(fd):
+            self.assertEqual(len(b'stopped\n'), os.fstat(fd).st_size)
+            syncing.set()
+            self.assertTrue(resume.wait(5))
+            fsync(fd)
+
+        with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(1) as worker:
+            path = Path(tmp, 'stopped')
+            with patch('os.fsync', side_effect=pause_sync):
+                writer = worker.submit(save_subprocess_stop_receipt, str(path))
+                try:
+                    self.assertTrue(syncing.wait(5))
+                    self.assertFalse(path.exists(), 'Readers must not see an unsynced receipt')
+                    staged, = path.parent.iterdir()
+                    self.assertEqual(b'stopped\n', staged.read_bytes())
+                finally:
+                    resume.set()
+                    writer.result(timeout=5)
+            self.assertEqual(b'stopped\n', path.read_bytes())
+            self.assertEqual([path], list(path.parent.iterdir()))
+
+    def test_receipt_never_replaces_an_existing_file_even_without_hard_links(self):
+        from subprocess_ownership import save_subprocess_stop_receipt
+
+        fsync = os.fsync
+        for link in (os.link, OSError(errno.EOPNOTSUPP, 'no hard links'),
+                     PermissionError(errno.EPERM, 'no links'), OSError(errno.EXDEV, 'no cross-device links')):
+            with self.subTest(link=link), tempfile.TemporaryDirectory() as tmp, patch('os.link', side_effect=link):
+                path = Path(tmp, 'stopped')
+                save_subprocess_stop_receipt(path)
+                self.assertEqual(b'stopped\n', path.read_bytes())
+                path.unlink()
+
+                def other_owner_publishes_first(fd, path=path):
+                    path.write_bytes(b'other owner')
+                    fsync(fd)
+
+                with (patch('os.fsync', side_effect=other_owner_publishes_first),
+                      self.assertRaises(FileExistsError)):
+                    save_subprocess_stop_receipt(path)
+                self.assertEqual(b'other owner', path.read_bytes())
+                self.assertEqual([path], list(path.parent.iterdir()))
+
+    def test_windows_rename_collision_preserves_the_other_receipt(self):
+        from subprocess_ownership import save_subprocess_stop_receipt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'stopped')
+
+            def other_owner_publishes_first(stage, destination):
+                Path(destination).write_bytes(b'other owner')
+                raise FileExistsError
+
+            with (patch.object(sys, 'platform', 'win32'),
+                  patch('os.rename', side_effect=other_owner_publishes_first) as rename):
+                with self.assertRaises(FileExistsError):
+                    save_subprocess_stop_receipt(path)
+            rename.assert_called_once()
+            self.assertEqual(b'other owner', path.read_bytes())
+            self.assertEqual([path], list(path.parent.iterdir()))
+
+    def test_existing_receipt_collision_does_not_attempt_to_sync(self):
+        from subprocess_ownership import save_subprocess_stop_receipt
+
+        with tempfile.TemporaryDirectory() as tmp, patch('os.fsync', side_effect=OSError('sync failed')) as sync:
+            path = Path(tmp, 'stopped')
+            path.write_bytes(b'other owner')
+            with self.assertRaises(FileExistsError):
+                save_subprocess_stop_receipt(path)
+            sync.assert_not_called()
+            self.assertEqual([path], list(path.parent.iterdir()))
+            self.assertEqual(b'other owner', path.read_bytes())
+
+    def test_receipt_sync_failure_leaves_no_files(self):
+        from subprocess_ownership import save_subprocess_stop_receipt
+
+        with tempfile.TemporaryDirectory() as tmp, patch('os.fsync', side_effect=OSError('sync failed')):
+            with self.assertRaisesRegex(OSError, 'sync failed'):
+                save_subprocess_stop_receipt(Path(tmp, 'stopped'))
+            self.assertEqual([], list(Path(tmp).iterdir()))
 
 
 class SubprocessOwnerPortabilityTests(unittest.TestCase):
