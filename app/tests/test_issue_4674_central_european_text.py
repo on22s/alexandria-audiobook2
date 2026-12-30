@@ -3,6 +3,7 @@ import hashlib
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -206,6 +207,20 @@ class CentralEuropeanSourceFileTests(unittest.TestCase):
         self.assertEqual(old, get_generation_source_decoding(self.raw, True, proof))
         for other in (None, (proof[0], "0" * 64), ("0" * 64, proof[1])):
             self.assertEqual("cp1250", get_generation_source_decoding(self.raw, True, other)[1])
+
+    def test_a_repaired_romanian_book_in_progress_keeps_its_text(self):
+        # The older run read "Ă " as "Ã ", and ftfy then wrote "à". app/env can lack ftfy, and CI has it.
+        text = "O CASĂ VECHE\n\n" + _CENTRAL_EUROPEAN["Romanian"]
+        raw = text.encode("cp1250")
+        fixer = SimpleNamespace(fix_and_explain=lambda text, **_: SimpleNamespace(text=text.replace("Ã ", "à")))
+        with patch.dict(sys.modules, ftfy=fixer):
+            old = raw.decode("cp1252").replace("Ã ", "à"), "cp1252"
+            self.assertNotEqual(old, get_legacy_source_text(raw))
+            prepared = get_prepared_generation_text(old[0], True)[0]
+            proof = hashlib.sha256(raw).hexdigest(), hashlib.sha256(prepared.encode()).hexdigest()
+            self.assertEqual(old, get_generation_source_decoding(raw, True, proof))
+            for other in (None, (proof[0], "0" * 64), ("0" * 64, proof[1])):
+                self.assertEqual((text, "cp1250"), get_generation_source_decoding(raw, True, other))
 
     def test_the_preparer_refuses_a_book_that_lost_a_character(self):
         self.path.write_bytes(self.raw + b"\x98")

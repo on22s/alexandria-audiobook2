@@ -15116,6 +15116,7 @@
   ]
   , "test_issue_4674_central_european_text": [
     "tests.test_issue_4674_central_european_text.CentralEuropeanSourceFileTests.test_a_book_in_progress_keeps_the_text_it_started_with"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanSourceFileTests.test_a_repaired_romanian_book_in_progress_keeps_its_text"
     , "tests.test_issue_4674_central_european_text.CentralEuropeanSourceFileTests.test_script_generation_and_the_preparer_read_the_same_letters"
     , "tests.test_issue_4674_central_european_text.CentralEuropeanSourceFileTests.test_the_preparer_refuses_a_book_that_lost_a_character"
     , "tests.test_issue_4674_central_european_text.CentralEuropeanTextTests.test_a_book_with_quoted_foreign_words_is_still_central_european"

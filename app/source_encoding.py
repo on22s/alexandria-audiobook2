@@ -127,7 +127,7 @@ def _get_unicode_encoding(raw: bytes) -> str:
     return "utf-8"
 
 
-def _decode_source_bytes(raw: bytes) -> tuple[str, str]:
+def _decode_source_bytes(raw: bytes, central_european: bool) -> tuple[str, str]:
     encoding = _get_unicode_encoding(raw)
     try:
         return raw.decode(encoding), encoding
@@ -139,7 +139,7 @@ def _decode_source_bytes(raw: bytes) -> tuple[str, str]:
     detected = _detect_legacy_source(raw)
     if detected is not None:
         return detected
-    detected = _get_central_european_source(raw)
+    detected = _get_central_european_source(raw) if central_european else None
     if detected is not None:
         text, encoding = detected
         # Windows-1250 has five bytes without a character.
@@ -219,9 +219,12 @@ def _is_plausible_mojibake_repair(text: str, fixed: str) -> bool:
     return (total - common_total - prose_total) * 8 < total
 
 
-def get_decoded_source_text(raw: bytes) -> tuple[str, str]:
-    """Decode one complete document and repair mojibake before any text cuts."""
-    text, encoding = _decode_source_bytes(raw)
+def get_decoded_source_text(raw: bytes, *, central_european: bool = True) -> tuple[str, str]:
+    """Decode one complete document and repair mojibake before any text cuts.
+
+    Only the replay of a saved run turns ``central_european`` off (#4674).
+    """
+    text, encoding = _decode_source_bytes(raw, central_european)
     if text.isascii() or is_lossy_source_encoding(encoding):
         return text, encoding
     # ftfy can turn standalone C1 controls into Windows punctuation even
