@@ -104,6 +104,39 @@ class ReviewStartupLifecycleTests(unittest.TestCase):
 
 
 class ReviewStartupProcessTests(unittest.TestCase):
+    def test_trace_waits_out_brief_contention_and_warns_on_exhaustion(self):
+        import json
+        from contextlib import ExitStack
+        from review_startup import ReviewStartupTrace
+        from utils import file_lock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = ReviewStartupTrace(Path(tmp, 'trace.log'))
+            # Use the real lock and retries, but release the competing descriptor
+            # on the lock's clock so a slow runner cannot change the outcome.
+            with ExitStack() as holder, patch('utils.time') as clock:
+                clock.monotonic.return_value = 0.0
+                holder.enter_context(file_lock(trace.path))
+
+                def advance(seconds):
+                    clock.monotonic.return_value += seconds
+                    if clock.monotonic.return_value >= 0.35:
+                        holder.close()
+
+                clock.sleep.side_effect = advance
+                with self.assertNoLogs('review_startup', level='WARNING'):
+                    self.assertTrue(trace.event('fixture_child'))
+                self.assertGreaterEqual(clock.monotonic.return_value, 0.35)
+
+            with file_lock(trace.path), patch('utils.time') as clock:
+                clock.monotonic.side_effect = [0, 1.99, 2]
+                with self.assertLogs('review_startup', level='WARNING') as warnings:
+                    self.assertFalse(trace.event('stalled'))
+                clock.sleep.assert_called_once()
+                self.assertEqual(['WARNING:review_startup:Diagnostic trace could not be persisted '
+                                  '(stalled; TimeoutError)'], warnings.output)
+            self.assertEqual('fixture_child', json.loads(trace.path.read_text())['stage'])
+
     def test_real_streamed_worker_inherits_trace_and_records_completion(self):
         import json, sys
         from review_startup import ReviewStartupTrace
