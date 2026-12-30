@@ -387,6 +387,11 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + _MARKU
     "EPUB resource has XML namespace names beyond the safe size",
 )
 
+_HTML_LIMIT_VALUE_ERROR_PREFIXES = (
+    "EPUB HTML chapter exceeds tag count limit",
+    "EPUB HTML chapter exceeds nesting depth limit",
+)
+
 # extract_epub_text's per-spine-resource wrapper (app/routers/script.py). The
 # prefix alone is not a refusal: an unexpected ValueError from anywhere in the
 # XHTML extraction try block is wrapped in it too, so acceptance also requires
@@ -412,7 +417,7 @@ _EXTRACT_RESOURCE_VALUE_ERROR_PREFIXES = (
     # of being narrated as U+FFFD (#2449).
     "EPUB resource is not well-formed: it contains an unpaired UTF-16 surrogate",
     "EPUB resource is not valid ",
-)
+) + _HTML_LIMIT_VALUE_ERROR_PREFIXES
 
 # Only the throwing function can issue its own package refusals. In particular,
 # a parser error that looks like a ZIP entry refusal must still reach Atheris.
@@ -447,6 +452,7 @@ _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     "EPUB spine references missing document: ",
     "EPUB has no readable spine documents",
     "Invalid EPUB: duplicate manifest id ",
+    "Invalid EPUB: manifest item is missing href",
     "Invalid EPUB: package document is missing ",
     "Invalid EPUB: META-INF/container.xml has no root element",
     # The checks of the container and the package before EbookLib reads them (#4430).
@@ -466,12 +472,13 @@ _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     # of being narrated as U+FFFD (#2449).
     "EPUB resource is not well-formed: it contains an unpaired UTF-16 surrogate",
     "EPUB resource is not valid ",
-)
+) + _HTML_LIMIT_VALUE_ERROR_PREFIXES
 
 
 _EPUB_TEXT_IMPORT = APP_DIR / "ruijerd_epub_text_import.py"
 _SCRIPT = APP_DIR / "routers" / "script.py"
 _ALIGNMENT = REPO_ROOT / "alexandria_alignment.py"
+_HTML_FLOW = REPO_ROOT / "nanahoshi_epub_html_flow.py"
 _TEXT_DECODE = REPO_ROOT / "nanahoshi_epub_text_decode.py"
 _MARKUP_CLEANUP = REPO_ROOT / "nanahoshi_epub_markup_cleanup.py"
 _PACKAGE = APP_DIR / "epub_package.py"
@@ -479,6 +486,7 @@ _TEXT_DECODE_SITES = {"_decode_epub_markup_text", "_decode_bomless_utf16_markup_
 _MARKUP_CLEANUP_SITES = {"_decode_epub_markup_checked"}
 _RESOURCE_SITES = {
     _EPUB_TEXT_IMPORT: {"_ensure_skipped_elements_closed", "_omit_xml_ignored_subtrees"},
+    _HTML_FLOW: {"_raise_html_limit"},
     _TEXT_DECODE: _TEXT_DECODE_SITES,
     _MARKUP_CLEANUP: _MARKUP_CLEANUP_SITES | {
         "cut_xml_subtrees", "_xml_start_tag_end", "processing_instruction",
@@ -491,11 +499,12 @@ _EXTRACT_SITES = {
     _ALIGNMENT: {"validate_epub_archive", "validate_epub_manifest_ids"},
 }
 _LOAD_SITES = {
+    _HTML_FLOW: {"_raise_html_limit"},
     _TEXT_DECODE: _TEXT_DECODE_SITES | {
         "_refuse", "check_epub_element_namespaces", "check_epub_metadata_names"},
     _MARKUP_CLEANUP: _MARKUP_CLEANUP_SITES,
     _ALIGNMENT: {"validate_epub_archive", "validate_epub_manifest_ids",
-                 "_load_container", "_require_package_element", "_load_epub"},
+                 "_load_container", "_load_manifest", "_require_package_element", "_load_epub"},
 }
 
 
@@ -593,9 +602,13 @@ def is_expected_load_epub_value_error(exc: BaseException) -> bool:
     if message in ('EPUB package XML exceeds the size limit',
                    'EPUB package XML exceeds the size limit or changed'):
         return _is_epub_refusal_site(exc, {_PACKAGE: {'_read_bounded_zip_member'}})
-    if message in ('Unsafe EPUB archive member: directory',
-                   'Unsafe EPUB archive member: not a regular file'):
-        return _is_epub_refusal_site(exc, {_PACKAGE: {'_validate_zip_member_entry'}})
+    if message.startswith('Unsafe EPUB archive member: '):
+        return (
+            _is_epub_refusal_site(exc, {_ALIGNMENT: {'read_file'}})
+            or (message in ('Unsafe EPUB archive member: directory',
+                            'Unsafe EPUB archive member: not a regular file')
+                and _is_epub_refusal_site(exc, {_PACKAGE: {'_validate_zip_member_entry'}}))
+        )
     if message.startswith('EPUB package has too many attributes or namespace names: '):
         return _is_epub_refusal_site(exc, {_ALIGNMENT: {'_check_opf_attribute_budget'}})
     return ((message.startswith(_LOAD_EPUB_VALUE_ERROR_PREFIXES)

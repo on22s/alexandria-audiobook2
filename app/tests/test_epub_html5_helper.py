@@ -38,7 +38,10 @@ BAD_PAGES = {
     "wrong end tags": "".join(f"<p><b id=b{i}>w</i>" for i in range(1500)),
     "tags closed in a cell": "".join(f"<b id=b{i}><table><td></b>w</td></table><p>w" for i in range(1500)),
     "a long attribute on an open tag": f'<p><a title="{"word " * 12000}">' + "".join(f"<p>w{i}" for i in range(3000)),
-    # This one needs minutes.
+}
+# #4552: chapters exceeding the text/html nesting-depth or tag-count cap are
+# refused early instead of stalling the parser.
+REFUSED_BAD_PAGES = {
     "open tags": "<div>" * 300_000 + "w",
 }
 
@@ -88,6 +91,14 @@ class BadPageTests(unittest.TestCase):
                 self.assertEqual(_import(raw)[0], words)
                 # Another C library may survive the first two pages.
                 self.assertIn((count, resource), [(1, "OEBPS/ch2.xhtml")] + [(0, "")] * ("crash" in name))
+        for name, page in REFUSED_BAD_PAGES.items():
+            raw = _book([GOOD, page, GOOD], HTML)
+            for use_helper in (True, False):
+                with self.subTest(name=name, use_helper=use_helper), (
+                        contextlib.nullcontext() if use_helper
+                        else patch("epub_html5._Helper", side_effect=ImportError)):
+                    with self.assertRaisesRegex(ValueError, "nesting depth limit|tag count limit"):
+                        _import(raw)
 
     def test_one_bad_page_in_a_long_book(self):
         pages = [f"<p>w{i}<p>x{i}" for i in range(300)]

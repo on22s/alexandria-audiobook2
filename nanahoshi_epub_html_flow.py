@@ -1,7 +1,7 @@
 import re
 import codecs
 import xml.parsers.expat as expat
-from html import escape
+from html import escape, unescape
 from html.parser import HTMLParser
 
 from nanahoshi_alignment_text_match import (
@@ -162,18 +162,20 @@ _PREFIXED_TAG = re.compile(r'<[^\s<>/:!?="\']+:')
 
 
 def is_xhtml_skipped_tag(name, namespace='', *, xhtml_root=True, in_body=False,
-                         skip_set=HTML_SKIPPED_TAGS):
+                         skip_set=HTML_SKIPPED_TAGS, include_svg_code=True):
     """Foreign vocabularies can use script, style and title as body prose.
 
-    Keep XHTML and unqualified HTML names silent. Outside an XHTML root,
-    preserve import's historical treatment of foreign prefixed prose.
+    Keep XHTML, unqualified HTML, and inline SVG style/script names silent.
+    Outside an XHTML root, preserve import's historical treatment of foreign
+    prefixed prose.
     """
     local = name.rpartition(':')[2].lower()
     if local not in skip_set:
         return False
     if xhtml_root:
-        return not in_body or namespace in ('', _XHTML_NS)
-    return ':' not in name or namespace in ('', _XHTML_NS, 'http://www.w3.org/2000/svg')
+        return (not in_body or namespace in ('', _XHTML_NS)
+                or include_svg_code and namespace == _SVG_NS and local in ('style', 'script'))
+    return ':' not in name or namespace in ('', _XHTML_NS, _SVG_NS)
 
 
 def is_xhtml_break(name, namespace):
@@ -373,6 +375,26 @@ _HTML_HEADING_END_RE = re.compile(r'</h[1-6]\s*>', re.IGNORECASE)
 # converts them. 640 is Python's lowest configurable integer digit limit.
 _LONG_HTML_REFERENCE_RE = re.compile(r'&(?=#(?:[0-9]{640}|[xX][0-9a-fA-F]{640}))')
 _HTML_CUT_ENTITY_RE = re.compile(r'&[^\s;<&]{0,33}\Z|' + _LONG_HTML_REFERENCE_RE.pattern)
+# With ``convert_charrefs`` off, ``HTMLParser`` waits at a decimal reference
+# before a hex letter (``&#1a;``) and at ``&#`` before anything else, and
+# close() then reads the rest of the chapter, tags included, as text (#4565).
+_STALLING_HTML_REFERENCE_RE = re.compile(r'&#(?:([0-9]+)(?=[a-fA-F])|(?![0-9]|[xX][0-9a-fA-F]))')
+_HTML_CHARREF_BEFORE_AMP_RE = re.compile(r'&#([0-9]+|[xX][0-9a-fA-F]+)\Z')
+_HTML_ENTITYREF_BEFORE_AMP_RE = re.compile(r'&([a-zA-Z][-.a-zA-Z0-9]*)\Z')
+MAX_HTML_TAGS = 131_072
+MAX_HTML_DEPTH = 4_096
+
+
+def _raise_html_limit(message):
+    from nanahoshi_epub_text_decode import EpubMarkupRefusal
+    raise EpubMarkupRefusal(message)
+
+
+def unescape_html_bounded(text):
+    """Decode HTML character references while keeping overlong numeric references literal."""
+    if '&#' in text:
+        text = _LONG_HTML_REFERENCE_RE.sub('&amp;', text)
+    return unescape(text)
 
 
 class Html5CommentMixin:
@@ -399,6 +421,133 @@ class Html5CommentMixin:
         if '&#' in data:
             data = _LONG_HTML_REFERENCE_RE.sub('&amp;', data)
         super().feed(data)
+
+    def _advance_pos(self, text):
+        nlines = text.count('\n')
+        if nlines:
+            self.lineno += nlines
+            self.offset = len(text) - text.rindex('\n') - 1
+        else:
+            self.offset += len(text)
+
+    def goahead(self, end):
+        if self.convert_charrefs or '&#' not in self.rawdata:
+            super().goahead(end)
+            return
+        pending = self.rawdata
+        match = _STALLING_HTML_REFERENCE_RE.search(pending)
+        if match is None:
+            super().goahead(end)
+            return
+        # Handle stalling '&#' runs in one O(n) pass over ``pending`` without
+        # mutating raw-text elements (<xmp>, <script>, <style>), comments, tag
+        # attributes, or references split across chunked feed() calls (#4565).
+        self.rawdata = ''
+        cursor = 0
+        n = len(pending)
+        unfinished_at = -1
+        # Only the last call below reads the end of the chapter. Until then a
+        # comment without its end is unfinished, not complete.
+        at_end, self._html5_at_end = self._html5_at_end, False
+        while match is not None:
+            start = match.start()
+            is_raw_text = self.cdata_elem is not None and not getattr(self, '_escapable', False)
+            if is_raw_text and not (self.rawdata and self.interesting.match(self.rawdata)):
+                end_match = self.interesting.search(pending, cursor)
+                if end_match is None or end_match.start() == n:
+                    break
+                # HTMLParser wants the character after the name, but not a '&'.
+                next_pos = end_match.end() + (pending[end_match.end() - 1] != '>')
+                self.rawdata += pending[cursor:next_pos]
+                cursor = next_pos
+                super().goahead(0)
+                match = _STALLING_HTML_REFERENCE_RE.search(pending, cursor)
+                continue
+
+            if start > cursor:
+                gap = pending[cursor:start]
+                cursor = start
+                if not self.rawdata and '<' not in gap and '&' not in gap:
+                    self.handle_data(gap)
+                    self._advance_pos(gap)
+                else:
+                    self.rawdata += gap
+                    super().goahead(0)
+                    if self.cdata_elem is not None and not getattr(self, '_escapable', False):
+                        continue
+
+            if self.rawdata.startswith('&'):
+                ch = _HTML_CHARREF_BEFORE_AMP_RE.match(self.rawdata)
+                if ch is not None:
+                    digits = ch.group(1)
+                    if len(digits.lstrip('xX')) >= 640:
+                        self.handle_data(self.rawdata)
+                    else:
+                        self.handle_charref(digits)
+                else:
+                    ent = _HTML_ENTITYREF_BEFORE_AMP_RE.match(self.rawdata)
+                    if ent is not None:
+                        self.handle_entityref(ent.group(1))
+                    else:
+                        self.handle_data(self.rawdata)
+                self._advance_pos(self.rawdata)
+                self.rawdata = ''
+            elif self.rawdata and (self.rawdata == '<' or self.cdata_elem is not None
+                                   and not self.interesting.match(self.rawdata)):
+                # '&' follows. So '<' starts no tag, and in <textarea> or
+                # <title> the text that HTMLParser holds back is complete.
+                self.handle_data(self.rawdata)
+                self._advance_pos(self.rawdata)
+                self.rawdata = ''
+            elif self.rawdata:
+                # An unfinished tag or comment holds the reference. Read on to
+                # a '>', twice as far each time, and go back to where it ends.
+                buf_start = cursor - len(self.rawdata)
+                if self.rawdata.startswith('<!--'):
+                    close_m = _HTML5_COMMENT_END_RE.search(pending, cursor)
+                    if close_m is None:
+                        break
+                    next_pos = close_m.end()
+                else:
+                    gt = pending.find('>', cursor)
+                    if gt < 0:
+                        break
+                    if unfinished_at == buf_start:
+                        gt = pending.find('>', min(n, cursor + len(self.rawdata)))
+                    next_pos = gt + 1 if gt >= 0 else n
+                self.rawdata += pending[cursor:next_pos]
+                cursor = next_pos
+                super().goahead(0)
+                new_start = cursor - len(self.rawdata)
+                if new_start == buf_start:
+                    unfinished_at = buf_start
+                else:
+                    cursor = new_start
+                    self.rawdata = ''
+                match = _STALLING_HTML_REFERENCE_RE.search(pending, cursor)
+                continue
+
+            digits = match.group(1)
+            if digits is not None:
+                if len(digits) >= 640:
+                    self.handle_data(match.group(0))
+                else:
+                    self.handle_charref(digits)
+                self._advance_pos(match.group(0))
+                cursor = match.end()
+            else:
+                rem = n - start
+                if not end and (rem == 2 or (rem == 3 and pending[start + 2] in 'xX')):
+                    break
+                self.handle_data('&#')
+                self._advance_pos('&#')
+                cursor = start + 2
+            match = _STALLING_HTML_REFERENCE_RE.search(pending, cursor)
+
+        self._html5_at_end = at_end
+        self.rawdata += pending[cursor:]
+        if self.rawdata or end:
+            super().goahead(end)
 
     def parse_comment(self, i, report=True):
         rawdata = self.rawdata
@@ -506,9 +655,11 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
     # HTML5 closes these obsolete elements at once, or drops the tag.
     _EMPTY = {'basefont', 'bgsound', 'frame', 'frameset', 'image', 'keygen'}
 
-    def __init__(self, *, html_rcdata, omit_hidden=None):
+    def __init__(self, *, html_rcdata, omit_hidden=None, resource=None):
         super().__init__()
         self._xhtml = not html_rcdata
+        self._resource = resource
+        self._tag_count = 0
         self._omit_hidden = html_rcdata if omit_hidden is None else omit_hidden
         if html_rcdata:
             self.CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + tuple(HTML_RCDATA_TAGS)
@@ -638,7 +789,7 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
         data = _LONG_HTML_REFERENCE_RE.sub('&amp;', data)
         folded = data.lower()
         if self._omit_hidden and 'hidden' in folded or '<template' in folded:
-            scan = _MissingEndScan()
+            scan = _MissingEndScan(resource=self._resource)
             scan.feed_tags(data)
             missing = scan.get_missing_ends()
             if self._omit_hidden and scan.has_hidden:
@@ -654,13 +805,26 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
         if self._get_flow_tag(elem) == elem:
             super().set_cdata_mode(elem, **options)
 
+    def _check_html_tag_count(self):
+        self._tag_count += 1
+        if self._tag_count > MAX_HTML_TAGS:
+            suffix = f': {self._resource!r}' if self._resource else ''
+            _raise_html_limit(f'EPUB HTML chapter exceeds tag count limit{suffix}')
+
+    def _check_html_depth(self):
+        if len(self._open) + self._template_depth > MAX_HTML_DEPTH:
+            suffix = f': {self._resource!r}' if self._resource else ''
+            _raise_html_limit(f'EPUB HTML chapter exceeds nesting depth limit{suffix}')
+
     def handle_starttag(self, tag, attrs):
         if self._xhtml:
             self.on_start(tag, attrs)
             return
+        self._check_html_tag_count()
         self.has_template = self.has_template or tag == 'template'
         if self._template_depth or tag == 'template' and not self._may_lack_end(tag):
             self._template_depth += tag == 'template'
+            self._check_html_depth()
             return
         self._close_misnested_hidden(tag)
         in_aria = self._hidden_depth is not None and self._hidden_by_aria
@@ -697,6 +861,7 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             self._open.append(tag)
             self._foreign.append(foreign)
             self._lacks_end.append(lacks_end)
+            self._check_html_depth()
         if self._hidden_depth is None and not hidden:
             if self._positions.get('svg') and tag not in HTML_VOID_TAGS and not self._positions.get('ruby'):
                 self._labels.start_element(len(self._open), '', tag)
@@ -722,6 +887,9 @@ class HtmlFlowParser(Html5CommentMixin, HTMLParser):
             if tag in HTML_HEADINGS and self._open[depth] != tag:
                 self.heading_mismatched = True
             self._close_from(depth)
+        else:
+            # HTML5 makes an element of a stray ``</p>`` or ``</br>`` too.
+            self._check_html_tag_count()
 
     def unknown_decl(self, data):
         # HTMLParser reports CDATA as a declaration. In an HTML graphic or
@@ -792,8 +960,8 @@ class _MissingEndScan(HtmlFlowParser):
     beginning with the first that stays open. The tags do not say which.
     """
 
-    def __init__(self):
-        super().__init__(html_rcdata=True, omit_hidden=False)
+    def __init__(self, *, resource=None):
+        super().__init__(html_rcdata=True, omit_hidden=False, resource=resource)
         self._rules, self._scopes = self._HTML_RULES, self._HIDDEN_SCOPES
         self._starts_stack = [{}]
 
@@ -834,6 +1002,34 @@ class _MissingEndScan(HtmlFlowParser):
 
     def on_end(self, tag):
         """Keep no markup."""
+
+
+class _HtmlLimitScan(HtmlFlowParser):
+    """Enforce text/html tag-count and nesting-depth bounds without building output."""
+
+    def __init__(self, *, resource=None):
+        super().__init__(html_rcdata=True, omit_hidden=True, resource=resource)
+
+    def feed(self, data):
+        if '&#' in data:
+            data = _LONG_HTML_REFERENCE_RE.sub('&amp;', data)
+        HTMLParser.feed(self, data)
+
+    def handle_data(self, data):
+        """Text changes neither tag count nor nesting depth."""
+
+    def on_start(self, tag, attrs):
+        """Keep no markup."""
+
+    def on_end(self, tag):
+        """Keep no markup."""
+
+
+def check_epub_html_limits(markup, *, resource=None):
+    """Refuse a text/html chapter that exceeds tag-count or nesting-depth bounds (#4552)."""
+    if markup.count('<') <= MAX_HTML_DEPTH:
+        return
+    _HtmlLimitScan(resource=resource).feed(markup)
 
 
 def _count_decode_marks(text):
@@ -909,8 +1105,19 @@ if EPUB_AVAILABLE:
             super().feed(markup, _parser_class=_Html5CommentSoupParser)
 
 
-def _parse_html_soup(markup):
-    """Return ``load_epub``'s BeautifulSoup tree of ``markup`` (Rule 15)."""
+def _parse_html_soup(markup, *, bounded=True):
+    """Return ``load_epub``'s BeautifulSoup tree of ``markup`` (Rule 15).
+
+    Pass ``bounded=False`` for a chapter that ``load_epub`` already checked, or
+    for XHTML, which has no text/html limits (#4552).
+    """
+    if not bounded:
+        pass
+    elif isinstance(markup, bytes):
+        if markup.count(b'<') > MAX_HTML_DEPTH:
+            check_epub_html_limits(markup.decode('utf-8', 'ignore'))
+    elif isinstance(markup, str):
+        check_epub_html_limits(markup)
     return BeautifulSoup(markup, builder=_Html5CommentTreeBuilder())
 
 

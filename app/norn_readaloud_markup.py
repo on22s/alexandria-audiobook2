@@ -680,7 +680,7 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_sv
         labels.start_element(depth, _namespace(node.tag), _local(node.tag))
         for child in node:
             if not ((skip_titles and _is_title_element(child.tag, excluded))
-                    or _is_excluded_tag(child.tag, excluded)
+                    or _is_excluded_tag(child.tag, excluded, legacy_joined=legacy_joined)
                     or _is_hidden_element(child, excluded)):
                 mark_empty_boundaries(child, depth + 1)
         labels.end_element(depth)
@@ -694,7 +694,7 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_sv
         for child in node:
             tag = _flow_name(child.tag, excluded)
             if (_is_skipped_title(child.tag, excluded, skip_titles=skip_titles, in_svg=in_svg)
-                    or _is_excluded_tag(child.tag, excluded)
+                    or _is_excluded_tag(child.tag, excluded, legacy_joined=legacy_joined)
                     or not isinstance(child.tag, str)):
                 events.append(("atom", child))
             elif _is_hidden_element(child, excluded):
@@ -720,7 +720,8 @@ def _inline_events(element, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in_sv
                 if ruby:
                     space, _ = labels.consume_ruby(
                         _collect_ruby_element(
-                            child, excluded, skip_titles=skip_titles, in_svg=in_svg))
+                            child, excluded, skip_titles=skip_titles, in_svg=in_svg,
+                            legacy_joined=legacy_joined))
                     if space:
                         events.append(("space", None))
                 if not legacy_joined and tag == 'option':

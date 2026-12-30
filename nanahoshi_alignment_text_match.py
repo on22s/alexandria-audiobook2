@@ -136,14 +136,57 @@ def get_source_word_lists(text: str) -> tuple:
         if len(words) == 1:
             pieces = [token]
         else:
-            # Removing emphasis can join letters across '*' boundaries. Keep
-            # original offsets while finding the same lexical runs normalize uses.
+            # Mirror every transformation in normalize() while tracking each
+            # surviving character's source offset in ``token``, so punctuation-
+            # joined honorifics (such as "‘Mr.’…then" or "‘Dr.’/‘Mr.’", #4555),
+            # emphasis, pauses, ampersands, and casefold expansions map 1:1 to
+            # ``words``.
             markers = {position for match in _EMPHASIS.finditer(cleaned)
                        for position in (match.start(), match.end() - 1)}
             kept = (i for i, char in enumerate(token) if char not in SILENT_WORD_CHARACTERS)
             offsets = [raw for i, raw in enumerate(kept) if i not in markers]
-            plain = ''.join(token[i] for i in offsets).translate(_SMART_QUOTES)
-            spans = list(re.finditer(r"[\w']+|&", plain))
+            plain = ''.join(token[i] for i in offsets)
+
+            def _apply_sub(pattern, replace, text_in, offs_in):
+                out_chars, out_offs = [], []
+                cursor = 0
+                for match in pattern.finditer(text_in):
+                    start, end = match.span()
+                    if start > cursor:
+                        out_chars.append(text_in[cursor:start])
+                        out_offs.extend(offs_in[cursor:start])
+                    replacement = replace(match)
+                    if replacement:
+                        out_chars.append(replacement)
+                        out_offs.extend([offs_in[start]] * len(replacement))
+                    cursor = end
+                if cursor < len(text_in):
+                    out_chars.append(text_in[cursor:])
+                    out_offs.extend(offs_in[cursor:])
+                return ''.join(out_chars), out_offs
+
+            if '...' in plain:
+                plain, offsets = _apply_sub(_PAUSES, lambda _m: ' ', plain, offsets)
+            plain = plain.translate(_SMART_QUOTES)
+            if '&' in plain:
+                amp_chars, amp_offs = [], []
+                for ch, off in zip(plain, offsets, strict=True):
+                    if ch == '&':
+                        amp_chars.append(' and ')
+                        amp_offs.extend([off] * 5)
+                    else:
+                        amp_chars.append(ch)
+                        amp_offs.append(off)
+                plain, offsets = ''.join(amp_chars), amp_offs
+            plain, offsets = _apply_sub(
+                _HONORIFIC_RE, lambda m: _HONORIFICS[m.group(1).lower()], plain, offsets)
+            lower_chars, lower_offs = [], []
+            for ch, off in zip(plain, offsets, strict=True):
+                folded = ch.lower()
+                lower_chars.append(folded)
+                lower_offs.extend([off] * len(folded))
+            plain, offsets = ''.join(lower_chars), lower_offs
+            spans = list(re.finditer(r"[\w']+", plain))
             if len(spans) != len(words):
                 raise ValueError('Source token cannot be mapped to normalized words')
             boundaries = [0] + [offsets[span.start()] for span in spans[1:]] + [len(token)]

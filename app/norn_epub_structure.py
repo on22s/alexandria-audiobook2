@@ -41,6 +41,9 @@ from alexandria_alignment import (
     HTML_SKIPPED_TAGS,
     HTML_BLOCKS,
     HTML_CONTAINERS,
+    MAX_HTML_DEPTH,
+    MAX_HTML_TAGS,
+    check_epub_html_limits,
     get_epub_markup_refusal,
     html_hidden_handling_applies,
     is_aria_hidden,
@@ -122,7 +125,7 @@ _FLOW_BLOCKS = _BLOCK | _CONTAINER
 # fallback when exporting a script saved by an older version of the app.
 _LEGACY_JOINED_BLOCKS = frozenset({'summary', 'legend', 'listing', 'xmp'})
 _LEGACY_JOINED_CONTAINERS = frozenset({'center', 'details', 'dir', 'form', 'menu', 'search', 'dialog', 'optgroup'})
-_LEGACY_JOINED_TAGS = _LEGACY_JOINED_BLOCKS | _LEGACY_JOINED_CONTAINERS | {'option', 'hr'}
+_LEGACY_JOINED_TAGS = _LEGACY_JOINED_BLOCKS | _LEGACY_JOINED_CONTAINERS | {'option', 'hr', 'svg'}
 _LEGACY_BLOCK = _BLOCK - _LEGACY_JOINED_BLOCKS
 _LEGACY_FLOW_BLOCKS = _FLOW_BLOCKS - (_LEGACY_JOINED_BLOCKS | _LEGACY_JOINED_CONTAINERS)
 _EXCLUDE = HTML_SKIPPED_TAGS - {"title"}
@@ -176,12 +179,13 @@ def _is_skipped_title(tag, excluded, *, skip_titles, in_svg):
             and (skip_titles or excluded is _EXCLUDE_METADATA and not in_svg))
 
 
-def _is_excluded_tag(tag, excluded_tags):
+def _is_excluded_tag(tag, excluded_tags, *, legacy_joined=False):
     if excluded_tags is not _EXCLUDE and _is_head_element(tag, excluded_tags):
         return True
     if excluded_tags is _XHTML_EXCLUDE or excluded_tags is _XHTML_BODY_EXCLUDE:
         return is_xhtml_skipped_tag(
-            _local(tag), _namespace(tag), in_body=excluded_tags is _XHTML_BODY_EXCLUDE)
+            _local(tag), _namespace(tag), in_body=excluded_tags is _XHTML_BODY_EXCLUDE,
+            include_svg_code=not legacy_joined)
     return tag in excluded_tags or _flow_name(tag, excluded_tags) in excluded_tags
 
 
@@ -469,7 +473,7 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=F
         yield from pieces(element.text)
         for child in element:
             if not (_is_skipped_title(child.tag, excluded, skip_titles=skip_titles, in_svg=in_svg)
-                    or _is_excluded_tag(child.tag, excluded)
+                    or _is_excluded_tag(child.tag, excluded, legacy_joined=legacy_joined)
                     or _is_hidden_element(child, excluded)):
                 tag = _flow_name(child.tag, excluded)
                 block = tag in flow_blocks
@@ -480,7 +484,7 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE, *, skip_titles=False, in_svg=F
                     space, spoken = labels.consume_ruby(
                         _collect_ruby_element(
                             child, excluded, skip_titles=skip_titles, in_svg=in_svg,
-                            older_ruby=older_ruby))
+                            older_ruby=older_ruby, legacy_joined=legacy_joined))
                     if space:
                         yield " "
                     if spoken:
@@ -616,14 +620,14 @@ def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments
 
 
 def _collect_ruby_element(ruby, excluded_tags, *, skip_titles=False, in_svg=False, older_ruby=False,
-                          on_reading=None):
+                          on_reading=None, legacy_joined=False):
     """Collect spoken pairs, optionally reporting each completed pair with its rt element."""
     collector = RubyCollector(older_rule=older_ruby)
 
     def _walk(node, in_svg):
         tag = _flow_name(node.tag, excluded_tags)
         if (_is_skipped_title(node.tag, excluded_tags, skip_titles=skip_titles, in_svg=in_svg)
-                or _is_excluded_tag(node.tag, excluded_tags)
+                or _is_excluded_tag(node.tag, excluded_tags, legacy_joined=legacy_joined)
                 or _is_hidden_element(node, excluded_tags)):
             return
         in_svg = in_svg or tag == 'svg'
@@ -737,7 +741,7 @@ def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE, *, skip_titles=Fa
         out.append(node.text)
     for child in node:
         if (_is_skipped_title(child.tag, excluded_tags, skip_titles=skip_titles, in_svg=in_svg)
-                or _is_excluded_tag(child.tag, excluded_tags)
+                or _is_excluded_tag(child.tag, excluded_tags, legacy_joined=legacy_joined)
                 or _is_hidden_element(child, excluded_tags)):
             if child.tail:
                 out.append(child.tail)
@@ -896,7 +900,7 @@ def _get_flow_segments(start, root, saw_body, legacy_bodyless_root, excluded, *,
         if policy is _EXCLUDE_METADATA and _is_head_element(el.tag, policy):
             _process_head_bodies(el, policy)
             return
-        if (_is_excluded_tag(el.tag, policy)
+        if (_is_excluded_tag(el.tag, policy, legacy_joined=legacy_joined)
                 or _is_skipped_title(el.tag, policy, skip_titles=el_skip_titles, in_svg=in_svg)):
             return
         in_svg = in_svg or tag == 'svg'
@@ -972,7 +976,8 @@ def _get_loose_flow_root(root, excluded=_XHTML_EXCLUDE, *, skip_titles=False, in
         if (tag in flow_blocks or _has_block_descendant(child, excluded, legacy_joined=legacy_joined)
                 or _is_skipped_title(child.tag, excluded, skip_titles=skip_titles, in_svg=in_svg)
                 or (root_tag == 'html' and
-                    (_is_excluded_tag(child.tag, excluded) or _is_hidden_element(child, excluded)))):
+                    (_is_excluded_tag(child.tag, excluded, legacy_joined=legacy_joined)
+                     or _is_hidden_element(child, excluded)))):
             run = None
             if child.tail and child.tail.strip():
                 block = copy.copy(child)
@@ -1151,11 +1156,31 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
                         raise refusal
                     raw = encode_epub_markup_as_utf8(
                         _get_projected_markup(markup, **rules), preserve_declaration_limit=True)
+        if not apply_hidden and (raw.count(b'<') > MAX_HTML_DEPTH or b'\x00' in raw[:4]):
+            try:
+                decoded_html = decode_epub_markup(raw, resource=path)
+            except EpubMarkupRefusal:
+                raise
+            except (LookupError, UnicodeError, ValueError):
+                decoded_html = None
+            if decoded_html is not None:
+                check_epub_html_limits(decoded_html, resource=path)
         root = _parse_safe_epub_xhtml_chapter(raw, path)
     except (ET.ParseError, EpubXmlEncodingError) as error:
         # An unprocessable encoding declaration is malformed input here, not
         # an unhandled ValueError (#2370).
         raise ValueError(f"Spine document is malformed: {path}") from error
+    if not apply_hidden:
+        node_count = 0
+        depth_stack = [(root, 1)]
+        while depth_stack:
+            node, depth = depth_stack.pop()
+            node_count += 1
+            if node_count > MAX_HTML_TAGS:
+                raise EpubMarkupRefusal(f'EPUB HTML chapter exceeds tag count limit: {path!r}')
+            if depth > MAX_HTML_DEPTH:
+                raise EpubMarkupRefusal(f'EPUB HTML chapter exceeds nesting depth limit: {path!r}')
+            depth_stack.extend((child, depth + 1) for child in node)
     if _namespace(root.tag) != XHTML_NS:
         raise ValueError(f"Spine document is not in the XHTML namespace: {path}")
     # The exporter publishes this same tree as case-sensitive XHTML. Normalize
@@ -1225,7 +1250,7 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
             policy = _get_flow_exclusions(el, policy)
             is_head = _is_head_element(el.tag, policy)
             if (_is_hidden_element(el, policy)
-                    or _is_excluded_tag(el.tag, policy) and not is_head):
+                    or _is_excluded_tag(el.tag, policy, legacy_joined=legacy_joined) and not is_head):
                 continue
             in_head = in_head or is_head
             el_tag = _flow_name(el.tag, policy)
