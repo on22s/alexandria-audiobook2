@@ -184,7 +184,7 @@ class HearingVerbTests(unittest.TestCase):
         for lead, tail in (
                 ("I caught the words", "that came from the paper pinned above the hatch."),
                 ("Mara could make out the words", "that came from the card stuck to the van.")):
-            self.assertIsNone(self.get_role(lead, tail))
+            self.assertEqual("AMBIGUOUS", self.get_role(lead, tail))
             for before, system in itertools.product((False, True), repeat=2):
                 with self.subTest(lead=lead, before=before, system=system):
                     chunks, rows = get_split(("‘…", "?’"), lead, COMMAND, tail, "NARRATOR", before=before)
@@ -192,15 +192,16 @@ class HearingVerbTests(unittest.TestCase):
 
     def test_the_role_follows_who_said_the_words_or_where_they_came_from(self):
         for tail, role in (("that the captain had shouted.", "SPOKEN"), ("that she whispered.", "SPOKEN"),
-                           ("that Mara said.", "SPOKEN"), ("that came from the captain.", "SPOKEN"),
+                           ("that Mara said.", "SPOKEN"), ("that came from the captain.", "AMBIGUOUS"),
                            ("that everyone shouted.", "SPOKEN"), ("that someone shouted.", "SPOKEN"),
                            ("that SOMEBODY shouted.", "SPOKEN"), ("that the captain HAD shouted.", "SPOKEN"),
-                           ("that came from the MEN.", "SPOKEN"), ("that a note for guards said.", None),
+                           ("that came from the MEN.", "AMBIGUOUS"), ("that a note for guards said.", "AMBIGUOUS"),
                            ("that the captain shouted, but Mara did not move.", "SPOKEN"),
-                           ("that the poster said.", None), ("that the old sign said in red paint.", None),
-                           ("that came from a note the captain left.", None),
+                           ("that the poster said.", "AMBIGUOUS"), ("that the old sign said in red paint.", "AMBIGUOUS"),
+                           ("that came from a note the captain left.", "AMBIGUOUS"),
                            ("that the van said.", "AMBIGUOUS"), ("that asked for silence.", "AMBIGUOUS"),
-                           ("that came from the faded ink.", "AMBIGUOUS")):
+                           ("that came from the faded ink.", "AMBIGUOUS"), ("that came from posters.", "AMBIGUOUS"),
+                           ("that came from their throats.", "SPOKEN"), ("that came from the loudspeakers.", "SPOKEN")):
             for lead in ("I caught the", "Mara made out the words"):
                 with self.subTest(lead=lead, tail=tail):
                     self.assertEqual(role, self.get_role(lead, tail))
@@ -226,7 +227,67 @@ class HearingVerbTests(unittest.TestCase):
         for lead in ("I caught the phrase", "Mara made out the phrase"):
             for never in ("never", "NEVER"):
                 with self.subTest(lead=lead, never=never):
-                    self.assertIsNone(self.get_role(lead, f"that he {never} said out loud."))
+                    self.assertEqual("AMBIGUOUS", self.get_role(lead, f"that he {never} said out loud."))
+
+    def test_a_relative_needs_a_sound_event_bound_to_the_words(self):
+        narrated_cases = (
+            ("I caught the words", "that came from the paper pinned above the hatch."),
+            ("I caught the words", "that the poster said."),
+            ("I caught the phrase", "that he never said out loud."),
+            ("By turning the letter toward the lamp, Mara made out the words", "that came from the captain."),
+            ("Mara made out the words", "that the captain said had been printed on the card."),
+            ("Mara made out the words", "that the captain said in his letter."),
+            ("I caught the words", "that Mara heard of as a child."),
+            ("I caught the words", "that Mara listened for every night."),
+            ("Mara made out the words", "that came from the mouth of the cave."),
+            ("Mara made out the words", "that the captain said he had painted there."),
+            ("Mara made out the words", "that Tom asked me to copy."),
+            ("I caught the words", "that Mara heard about later."),
+            ("Mara made out the words", "that the captain replied by letter."),
+        )
+        spoken_tails = (
+            "which echoed off the stairwell.",
+            "that came from the guard's mouth.",
+            "that the captain had shouted.",
+            "that he quietly whispered.",
+            "that he and his sister whispered.",
+            "that Mara heard over the radio.",
+            "that the captain said on the radio.",
+            "that he whispered that morning.",
+            "that the captain shouted. Nobody moved.",
+            "that he whispered in a hushed voice.",
+        )
+        cuts = (("‘…", "?’"), ("“…", "?”"))
+        for cut, before, system in itertools.product(cuts, (False, True), (False, True)):
+            for lead, tail in narrated_cases:
+                with self.subTest(cut=cut, before=before, system=system, lead=lead, tail=tail):
+                    chunks, rows = get_split(cut, lead, COMMAND, tail, "NARRATOR", before=before)
+                    self.assertEqual(ALL, get_verdicts(chunks, rows, system))
+            for tail, kind in itertools.product(spoken_tails, ("SPOKEN", "NARRATOR")):
+                with self.subTest(cut=cut, before=before, system=system, kind=kind, tail=tail):
+                    chunks, rows = get_split(cut, "I caught the words", COMMAND, tail, kind, before=before)
+                    self.assertEqual(ALL if kind == "SPOKEN" else NONE, get_verdicts(chunks, rows, system))
+
+    def test_the_words_belong_to_the_verb_that_sounds_them(self):
+        for tail in ("that Mara said she had written.", "that he said the old crew had painted.", "that Mara said Tom wrote.",
+                     "that he asked whether the crew had painted.", "that he asked if she wrote.",
+                     "that Mara heard had been painted there.", "that he had asked her to write down.",
+                     "that the captain said to copy.", "that Tom asked me to read.", "that Tom asked\nme to read.",
+                     "that Mara asked for.", "that Mara asked about.", "that Mara hears of.", "that he listens for.",
+                     "that he said to Mara in his letter.", "that he said on the page.", "that he said through the note.",
+                     "that he answered in writing.", "that he answered in red ink.", "that he and the poster said.",
+                     "that he said on Mr. Page's boat in his letter.", "that he didn't shout."):
+            with self.subTest(tail=tail):
+                self.assertEqual("AMBIGUOUS", self.get_role("I caught the words", tail))
+        for tail in ("that he whispered to her.", "that he shouted to the crew.", "that he said about the note.",
+                     "that he said of the note.", "that he shouted for the crew.", "that he shouted each time he passed.",
+                     "that he shouted that morning when he was late.", "that he whispered again in a raised voice.",
+                     "that he said, and the crew painted the van.", "that he whispered. The crew had painted the van.",
+                     "that he shouted, and Mara put it in the letter.", "that he had quietly whispered.",
+                     "that came from the captain's lips. He never moved.", "that came from the RADIO.",
+                     "that came from his lips at the end of the watch."):
+            with self.subTest(tail=tail):
+                self.assertEqual("SPOKEN", self.get_role("I caught the words", tail))
 
     def get_role(self, lead, tail):
         text = f"{lead} “{COMMAND}” {tail}"
@@ -236,9 +297,13 @@ class HearingVerbTests(unittest.TestCase):
     def test_the_verb_alone_proves_no_sound(self):
         for lead in ("I caught the", "Mara could make out the"):
             for tail in ("that came from the sign.", "that came from the back page.", "that was printed on the sign.",
-                         "that was painted on the wall.", "on the wall.", "twice.", "and turned."):
+                         "that was painted on the wall."):
+                with self.subTest(lead=lead, tail=tail):
+                    self.assertEqual("AMBIGUOUS", self.get_role(lead, tail))
+            for tail in ("on the wall.", "twice.", "and turned.", "without turning."):
                 with self.subTest(lead=lead, tail=tail):
                     self.assertIsNone(self.get_role(lead, tail))
+        self.assertIsNone(self.get_role("I heard the words", "that were printed on the card."))
         for lead in ("I never caught the", "She recaught the", "She could not make out the", "She made up the", "He made the",
                      "Mara made out the notice", "I caught the sign"):
             with self.subTest(lead=lead):

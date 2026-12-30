@@ -565,8 +565,8 @@ def _get_governing_verb_role(text, start, end):
 
     Heard words are speech and copied ones are narration. Only the nearest verb counts, and only for a quote in its own
     object: `I heard the bell and copied the notice “…”` copies, and `I copied the card, but I heard the “…”` hears.
-    Words that somebody caught or made out from a place or a thing are "AMBIGUOUS". They can be seen or heard, so the reply
-    decides.
+    Words that somebody caught or made out can be seen or heard. They are speech behind a proof of sound, and "AMBIGUOUS"
+    where the sentence only names a source or a speaker of something else. The reply then decides.
     """
     # A comma closes the clause before a speech (`she said, pinning the notice, “Go!”`). A colon introduces the words.
     prefix, colon = re.subn(r"\s*:\s*$", "", text[max(0, start - _AUTO_CONTEXT):start])
@@ -601,31 +601,46 @@ def _get_governing_verb_role(text, start, end):
                                             or verb_low.endswith("ing") and _FRONTED_GERUND.match(clause_lead)):
         return None
     if is_heard:
-        if clause["place"] or _VERB_END.search(noun) or _WRITTEN_RELATIVE.match(suffix):
+        if clause["place"] or _VERB_END.search(noun) or not (colon or _is_utterance_object(verb, clause["det"], noun)):
             return None
-        if not (colon or _is_utterance_object(verb, clause["det"], noun)):
-            return None
-        if clause["perceived"]:
-            relative = re.sub(r"^\s*,?\s*(?:which|that)\b", "", suffix, count=1, flags=re.I)
-            if re.search(_NEGATION, _CLAUSE_EDGE.split(relative)[0], re.I):
-                return None
-            if _singular_auto_noun("".join(noun.split()[-1:])) in _AUTO_VOCAL_NOUNS or _AUTO_AUDIBLE_PREDICATE.match(relative):
-                return "SPOKEN"
-            spoken = _SPOKEN_RELATIVE.match(suffix)
-            found = spoken or _AUTO_ORIGIN_PREDICATE.match(relative)
-            if not found:
-                return None
-            # `that the captain had shouted` and `that came from the captain` are heard, but a poster can also say something.
-            source = re.sub(r"\s+(?:had|has|have)$", "", found["source"].strip(), flags=re.I)
-            words = source.split()
-            if (spoken and (_is_auto_plain_speaker_subject(source) or re.fullmatch(r"(?:some|every)(?:one|body)", source))
-                    or not spoken and _is_auto_speaker_word(words[-1])):
-                return "SPOKEN"
-            # In `the paper pinned above the hatch` the source ends at `pinned`, so each of its words can be the noun.
-            if any(_TEXT_OBJECT.search(" ".join(words[:end])) for end in range(1, len(words) + 1)):
-                return None
+        if _WRITTEN_RELATIVE.match(suffix):
+            return "AMBIGUOUS" if clause["perceived"] else None
+        if not clause["perceived"]:
+            return "SPOKEN"
+        # `that the captain shouted. Nobody moved.`: the next sentence says nothing about the words.
+        suffix = _AUTO_SENTENCE_BREAK.split(_mask_auto_abbreviation_dots(suffix))[0]
+        relative, has_relative = re.subn(r"^\s*,?\s*(?:which|that)\b", "", suffix, count=1, flags=re.I)
+        if has_relative and re.search(_NEGATION, _CLAUSE_EDGE.split(relative, maxsplit=1)[0], re.I):
             return "AMBIGUOUS"
-        return "SPOKEN"
+        if _singular_auto_noun("".join(noun.split()[-1:])) in _AUTO_VOCAL_NOUNS or _AUTO_AUDIBLE_PREDICATE.match(relative):
+            return "SPOKEN"
+        spoken = _SPOKEN_RELATIVE.match(suffix)
+        if spoken:
+            # The words must be the object of this verb. In `said he had painted` and `asked me to copy` they belong to
+            # another verb, nobody says them in `heard of`, and `said in his letter` names a written medium.
+            rest = _CLAUSE_EDGE.split(re.sub(r"^\s+(?:that|whether|if)\b", "", suffix[spoken.end():], flags=re.I))[0]
+            if (re.match(rf"\s+(?:(?:{_PERSONAL_PRONOUN_SUBJECT}|{_OBJECT_DETERMINER})\s+)?(?:{_OBJECT_WORD}\s+){{0,4}}"
+                         rf"{_AUTO_FINITE_VERB}\b", rest, re.I)
+                    or re.search(rf"\b(?:to\s+{_WRITING_VERB}|asked\b.*\sto|(?:hear[sd]?|asked)\s+(?:of|about)|"
+                                 r"(?:listen(?:s|ed)?|asked)\s+for)\b", spoken.group() + rest, re.I | re.S)
+                    or re.search(rf"\b(?:in|on|by|through)\s+(?:{_OBJECT_DETERMINER}\s+)?(?:{_OBJECT_WORD}\s+){{0,2}}"
+                                 rf"(?:{_AUTO_WRITTEN_MEDIA_WORDS}|{_AUTO_WRITTEN_VERB_WORDS})\b", rest, re.I)):
+                return "AMBIGUOUS"
+            source = re.sub(rf"(?:\s+(?:had|has|have|{_AUTO_MODIFIER}))+$", "", spoken["source"].strip(), flags=re.I)
+            subjects = re.split(r"\s+and\s+", source, flags=re.I)
+            if all(_is_auto_plain_speaker_subject(subject)
+                   or re.fullmatch(r"(?:some|every)(?:one|body)", subject) for subject in subjects):
+                return "SPOKEN"
+            return "AMBIGUOUS"
+        if origin := _AUTO_ORIGIN_PREDICATE.match(relative):
+            from roxy_auto_quote_roles import _AUTO_VOCAL_SOURCES, _matches_noun_set
+
+            # People can send a letter. Look for a source that supplies sound in its own right.
+            head = origin["source"].split()[-1]
+            if _matches_noun_set(head, _AUTO_VOCAL_SOURCES) and not re.match(r"\s+of\b", relative[origin.end():], re.I):
+                return "SPOKEN"
+            return "AMBIGUOUS"
+        return None
     if noun:
         text_object = (_WORDS_OBJECT if colon else _TEXT_OBJECT).search(noun)
         # `as she typed the radio called “…”`: the object of the first verb can be the subject of the next one.
