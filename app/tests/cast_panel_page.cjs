@@ -44,6 +44,7 @@ function setup() {
     const status = {innerHTML: ''};
     let book, button, note;
     const panel = {
+        html: '',
         set innerHTML(html) {
             this.html = html;
             const submit = html.match(/<button\b[^>]*\bid="(btn-cast-apply(?:-bulk)?-submit)"[^>]*>/);
