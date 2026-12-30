@@ -155,6 +155,39 @@ class PreparerFileLockTests(unittest.TestCase):
                         self.assertTrue(flags & os.O_NOFOLLOW)
                         self.assertTrue(lock.is_fifo())
 
+    def test_a_folder_with_the_name_of_a_zip_lock_is_named(self):
+        """#4228: Linux calls the folder EISDIR, and Windows calls it access denied."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            lock = root / CLIENTS[publication]
+            lock.mkdir()
+            journal = root / 'book.zip.volumes.pending.json'
+            journal.write_text('')  # Only an output with a record of a stopped run takes the lock at the start.
+            denied = PermissionError(errno.EACCES, 'Permission denied', str(lock))
+            for system, opening in (('this one', {'wraps': publication.open_lock_file}), ('Windows', {'side_effect': denied})):
+                with self.subTest(system=system), patch.object(publication, 'open_lock_file', **opening):
+                    for step in (lambda: self.run_client(publication, root, self.fail),
+                                 lambda: publication.ensure_zip_output_ready(root / 'book.zip')):
+                        with self.assertRaises(publication.ZipPublicationError) as caught:
+                            step()
+                        self.assertNotIsInstance(caught.exception, publication.ZipFamilyBusyError)
+                        self.assertEqual(f'ZIP publication lock must be a regular file without links: {lock}',
+                                         str(caught.exception))
+            self.assertEqual([lock, journal], sorted(root.iterdir()))
+
+    def test_a_zip_lock_that_this_user_may_not_open_keeps_the_error_of_the_system(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            lock = root / CLIENTS[publication]
+            denied = PermissionError(errno.EACCES, 'Permission denied', str(lock))
+            for exists in (False, True):
+                if exists:
+                    lock.touch()
+                with self.subTest(exists=exists), patch.object(publication, 'open_lock_file', side_effect=denied), \
+                        self.assertRaises(PermissionError) as caught:
+                    self.run_client(publication, root, self.fail)
+                self.assertIs(denied, caught.exception)
+
     def test_corpus_reuses_a_write_only_lock(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

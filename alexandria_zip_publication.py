@@ -15,7 +15,7 @@ import zipfile
 import zlib
 
 from alexandria_file_lock import acquire_exclusive_file_lock, open_lock_file, release_exclusive_file_lock
-from alexandria_run_manifest import (RunStateError, ZIP_NAME_MAX_BYTES, sync_run_directory,
+from alexandria_run_manifest import (RunStateError, ZIP_NAME_MAX_BYTES, sync_run_directory, load_json_record,
                                     write_json_atomic, get_file_identity, is_link_or_junction)
 
 
@@ -25,6 +25,10 @@ class ZipPublicationError(RunStateError):
 
 class ZipFamilyBusyError(ZipPublicationError):
     """Another program uses the ZIP family at this moment."""
+
+
+class ZipLockPathError(ZipPublicationError):
+    """A folder, a link or another special file has the name of a ZIP lock."""
 
 
 JOURNAL_SUFFIX = '.volumes.pending.json'
@@ -172,8 +176,10 @@ def _ensure_locks(output):
             try:
                 descriptor = open_lock_file(lock)
             except OSError as error:
-                if error.errno in (errno.ELOOP, errno.EINVAL):
-                    raise ZipPublicationError(f'ZIP publication lock must be a regular file without links: {lock}') from error
+                # Linux calls a folder EISDIR, and Windows calls it access denied.
+                if (error.errno in (errno.ELOOP, errno.EINVAL)
+                        or os.path.exists(lock) and not os.path.isfile(lock)):
+                    raise ZipLockPathError(f'ZIP publication lock must be a regular file without links: {lock}') from error
                 raise
             try:
                 acquire_exclusive_file_lock(descriptor)
@@ -346,7 +352,7 @@ def _get_journal(output):
     journal = Path(str(output) + JOURNAL_SUFFIX)
     _get_hash(journal)
     try:
-        document = json.loads(journal.read_text(encoding='utf-8'))
+        document = load_json_record(journal)
         originals, replacements = document['originals'], document['replacements']
         workspace = document['workspace']
         manifest_name = output.name + MANIFEST_SUFFIX
@@ -418,7 +424,7 @@ def _validate_evidence(output, document):
                 if _get_existing_hash(path) == digest:
                     try:
                         return _get_names(output, json.loads(path.read_text(encoding='utf-8'))['volumes'])
-                    except (ValueError, KeyError, TypeError) as error:
+                    except (ValueError, KeyError, TypeError, RecursionError) as error:
                         raise ZipPublicationError('Invalid recorded ZIP manifest') from error
             raise ZipPublicationError('Missing recorded ZIP manifest')
         new_names = get_names_for_hash(document['replacements'][manifest_name],
@@ -590,6 +596,8 @@ def ensure_zip_output_ready(output_path):
             ensure_recovered_zip_family(owner)
         except ZipFamilyBusyError:
             continue
+        except ZipLockPathError:
+            raise  # The record is not the problem, so the advice below does not fit.
         except ZipPublicationError as error:
             raise ZipPublicationError(
                 f'{error}\nAn earlier run stopped while it replaced the ZIP files of {owner.name}, and its record '

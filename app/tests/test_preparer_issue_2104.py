@@ -112,6 +112,29 @@ class PreparerPathRedactionTests(unittest.TestCase):
         self.assertEqual("error.preparer.zip_unavailable", error.message_key)
         self.assertNotIn(root, error.detail)
 
+    def test_a_folder_with_the_name_of_the_zip_lock_refuses_the_download(self):
+        """#4228: the download gave status 500 and no reason."""
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        api = FastAPI()
+        api.include_router(preparer.router)
+        api.add_exception_handler(core.AppError, core.handle_app_error)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            archive, lock = root / "fixture.zip", root / ".fixture.zip.volumes.lock"
+            archive.write_bytes(b"synthetic")
+            lock.mkdir()
+            with patch.object(preparer, "PREPARER_OUTPUT_DIR", str(root)), TestClient(api) as client, \
+                    self.assertLogs(preparer.logger, "ERROR") as logs:
+                response = client.get("/api/preparer/download/fixture.zip")
+            self.assertEqual(409, response.status_code, response.text)
+            self.assertEqual("error.preparer.zip_unavailable", response.json()["message_key"])
+            self.assertNotIn(str(root), response.text)
+            self.assertIn(str(lock), "\n".join(logs.output))
+            self.assertEqual([lock, archive], sorted(root.iterdir()))
+            self.assertEqual(b"synthetic", archive.read_bytes())
+
     def test_new_error_keys_ship_in_all_four_catalogs(self):
         for locale in ("en", "zh-CN", "ja", "es-419"):
             with self.subTest(locale=locale):

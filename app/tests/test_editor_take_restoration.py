@@ -13,6 +13,8 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 import core
 from routers import editor
+import synthesis_recovery_serving as serving
+from synthesis_recovery_identity import RecoveryIdentityUnavailable
 from synthesis_recovery_serving import NativeRecoveryServingIdentity
 from synthesis_workspace import is_synthesis_workspace_supported
 from tests.test_support import use_private_cpu_fixture_lock
@@ -183,6 +185,44 @@ class EditorTakeRestorationTests(unittest.TestCase):
                 row=manager.get_saved_chunks()[0]
                 for field in ('audio_path','audio_revision','take'):self.assertEqual(row[field],current[field])
                 self.assertEqual((root/row['audio_path']).read_bytes(),displaced)
+
+    def test_an_unproven_identity_is_explained_without_its_code_word(self):
+        """#3771: the Editor showed only a code word, and the log had no reason."""
+        files = ('This take cannot be restored, because the app cannot check its own program files. Its audio is still '
+                 'saved. Restart the app, then try again. If that does not help, repair the permissions of the program '
+                 'files or install the app again.')
+        model = ('This take cannot be restored, because the app cannot check the voice model and the libraries that it '
+                 'uses now. Its audio is still saved. Restart the app, then try again. If that does not help, generate '
+                 'the line again.')
+        cases = (('unproven_loaded_app_code', files, 1), ('model_loaded_without_identity', model, 1),
+                 ('model_loaded_without_identity', model, 2))   # The second check, before publication.
+        for word, sentence, failing_call in cases:
+            with self.subTest(word=word, failing_call=failing_call), self.fixture() as (args, client, state):
+                root, manager, _, request, _, _, current, displaced, _ = args
+                original, calls, refusal = serving.capture_native_serving_identity, [], RecoveryIdentityUnavailable(word)
+
+                def capture(*values, original=original, calls=calls, refusal=refusal, failing_call=failing_call):
+                    calls.append(1)
+                    if len(calls) == failing_call:
+                        raise refusal
+                    return original(*values)
+
+                with patch.object(serving, 'capture_native_serving_identity', capture), \
+                        patch('take_code_identity.get_take_code_sha256',
+                              side_effect=refusal if sentence == files else None), \
+                        self.assertLogs('AlexandriaUI', 'WARNING') as logs:
+                    response = client.post('/api/chunks/0/take_restore', json=vars(request))
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual(failing_call, len(calls))
+                self.assertEqual('failed', state['audio']['status'])
+                self.assertEqual(sentence, state['audio']['error'])
+                self.assertNotIn(word, str(state['audio']))
+                self.assertIn(word, '\n'.join(logs.output))
+                self.assertEqual({}, core._task_claims)
+                row = manager.get_saved_chunks()[0]
+                for field in ('audio_path', 'audio_revision', 'take'):
+                    self.assertEqual(current[field], row[field])
+                self.assertEqual(displaced, (root / row['audio_path']).read_bytes())
 
 
 if __name__=='__main__':unittest.main()

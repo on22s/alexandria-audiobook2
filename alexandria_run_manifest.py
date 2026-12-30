@@ -105,6 +105,13 @@ def is_link_or_junction(path):
     return is_app_link_or_junction(path)
 
 
+def load_json_record(path):
+    """Read a record that is saved again later. Python 3.14 reads deeper nesting than it can write (#4134)."""
+    _ensure_app_modules_importable()
+    from json_depth import loads_bounded
+    return loads_bounded(path.read_text(encoding='utf-8'))
+
+
 def acquire_run_lock(temp_dir):
     """Lock the shared work directory across the parent and its phase children."""
     lock_path = Path(temp_dir).absolute().with_name('.alexandria_preparer.lock')
@@ -260,7 +267,7 @@ def get_manifest(temp_dir):
     if not path.exists():
         return None
     try:
-        manifest = json.loads(path.read_text(encoding='utf-8'))
+        manifest = load_json_record(path)
     except (OSError, ValueError) as error:
         raise RunStateError(f'Unreadable run manifest {path}: {error}') from error
     if not isinstance(manifest, dict) or not isinstance(manifest.get('artifacts'), dict):
@@ -646,7 +653,7 @@ def is_verified_artifact(temp_dir, identity, name, path):
         if name == 'scratch':
             return True
         data = json.loads(artifact.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
     return _valid_artifact_shape(name, data)
 
@@ -662,7 +669,10 @@ def mark_artifact_complete(temp_dir, identity, name, path):
     """Record a fully written phase artifact after checking its actual bytes."""
     artifact = Path(path)
     if name != 'scratch':
-        data = json.loads(artifact.read_text(encoding='utf-8'))
+        try:
+            data = json.loads(artifact.read_text(encoding='utf-8'))
+        except RecursionError as error:
+            raise RunStateError(f'Invalid {name} artifact: {artifact}') from error
         if not _valid_artifact_shape(name, data):
             raise RunStateError(f'Invalid {name} artifact: {artifact}')
     manifest = ensure_run_manifest(temp_dir, identity, fresh=False)
