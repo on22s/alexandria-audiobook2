@@ -124,13 +124,10 @@ def _get_pause_bounds(before, text, after):
     chunk's first paragraph, however far in, or no paragraph end in it at all:
     score8 R1) or, after a paragraph end, reopens it with a single opener. A
     lone U+2029 is no paragraph end here, as for the scanner.
-    A blank neighbour hides the chunk past it, so the speech may cross it (#3457).
     """
     before, after = before or "", after or ""
-    opened = bool(before) and next(_iter_single_quote_paragraph_ends(before, len(before.rstrip())), None) is None
-    if after.isspace():
-        open_end = True
-    elif next(_iter_single_quote_paragraph_ends(text, len(text.rstrip())), None):
+    opened = bool(before.strip()) and next(_iter_single_quote_paragraph_ends(before, len(before.rstrip())), None) is None
+    if next(_iter_single_quote_paragraph_ends(text, len(text.rstrip())), None):
         open_end = after.lstrip()[:1] in _SINGLE_QUOTE_OPEN_CLOSE
     else:
         # With no paragraph end the speech may cross the whole next chunk and close past it.
@@ -504,7 +501,8 @@ _OWN_TAG = lazy_compile(
 # A relative clause behind the quote can name the other medium: `heard the “…” that was printed on the sign`.
 _WRITTEN_RELATIVE = lazy_compile(
     rf"\s*,?\s*(?:which|that)\s+(?:(?:{_AUTO_AUXILIARY}|been|being)\s+)+(?:{_AUTO_MODIFIER}\s+)?{_WRITING_VERB}", re.I)
-_SPOKEN_RELATIVE = lazy_compile(rf"\s*,?\s*(?:which|that)\s+(?:\w+\s+){{0,4}}?(?:{_HEARING_VERB}|{_AUTO_SPEECH_VERB}\b)", re.I)
+_SPOKEN_RELATIVE = lazy_compile(
+    rf"\s*,?\s*(?:which|that)\s+(?P<source>(?:\w+\s+){{0,4}}?)(?:{_HEARING_VERB}|{_AUTO_SPEECH_VERB}\b)", re.I)
 # `But when he copied the notice “…” fell off the wall`: the quote is the subject of the next clause. In `he had left before
 # she copied the notice “…”` that clause came first, and `“…” printed on the card` can also describe the quote.
 _FRONTED_CLAUSE = lazy_compile(
@@ -567,6 +565,8 @@ def _get_governing_verb_role(text, start, end):
 
     Heard words are speech and copied ones are narration. Only the nearest verb counts, and only for a quote in its own
     object: `I heard the bell and copied the notice “…”` copies, and `I copied the card, but I heard the “…”` hears.
+    Words that somebody caught or made out from a place or a thing are "AMBIGUOUS". They can be seen or heard, so the reply
+    decides.
     """
     # A comma closes the clause before a speech (`she said, pinning the notice, “Go!”`). A colon introduces the words.
     prefix, colon = re.subn(r"\s*:\s*$", "", text[max(0, start - _AUTO_CONTEXT):start])
@@ -603,15 +603,29 @@ def _get_governing_verb_role(text, start, end):
     if is_heard:
         if clause["place"] or _VERB_END.search(noun) or _WRITTEN_RELATIVE.match(suffix):
             return None
+        if not (colon or _is_utterance_object(verb, clause["det"], noun)):
+            return None
         if clause["perceived"]:
-            # Only a cry, or a clause that says how it sounded or that it came from no written thing, proves ears (#3354).
             relative = re.sub(r"^\s*,?\s*(?:which|that)\b", "", suffix, count=1, flags=re.I)
-            origin = _AUTO_ORIGIN_PREDICATE.match(relative)
-            if not (_singular_auto_noun("".join(noun.split()[-1:])) in _AUTO_VOCAL_NOUNS
-                    or _SPOKEN_RELATIVE.match(suffix) or _AUTO_AUDIBLE_PREDICATE.match(relative)
-                    or origin and not _TEXT_OBJECT.search(origin["source"])):
+            if re.search(_NEGATION, _CLAUSE_EDGE.split(relative)[0], re.I):
                 return None
-        return "SPOKEN" if colon or _is_utterance_object(verb, clause["det"], noun) else None
+            if _singular_auto_noun("".join(noun.split()[-1:])) in _AUTO_VOCAL_NOUNS or _AUTO_AUDIBLE_PREDICATE.match(relative):
+                return "SPOKEN"
+            spoken = _SPOKEN_RELATIVE.match(suffix)
+            found = spoken or _AUTO_ORIGIN_PREDICATE.match(relative)
+            if not found:
+                return None
+            # `that the captain had shouted` and `that came from the captain` are heard, but a poster can also say something.
+            source = re.sub(r"\s+(?:had|has|have)$", "", found["source"].strip(), flags=re.I)
+            words = source.split()
+            if (spoken and (_is_auto_plain_speaker_subject(source) or re.fullmatch(r"(?:some|every)(?:one|body)", source))
+                    or not spoken and _is_auto_speaker_word(words[-1])):
+                return "SPOKEN"
+            # In `the paper pinned above the hatch` the source ends at `pinned`, so each of its words can be the noun.
+            if any(_TEXT_OBJECT.search(" ".join(words[:end])) for end in range(1, len(words) + 1)):
+                return None
+            return "AMBIGUOUS"
+        return "SPOKEN"
     if noun:
         text_object = (_WORDS_OBJECT if colon else _TEXT_OBJECT).search(noun)
         # `as she typed the radio called “…”`: the object of the first verb can be the subject of the next one.
@@ -808,7 +822,8 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, o
     governed = {(a, b): role for a, b in unsettled if (role := _get_governing_verb_role(text, a, b))}
     if governed:
         # The verb decides, so the role is no guess that a reply can override. Every other quote reads as it does in a
-        # chunk that no pause crosses, and its guesses stay guesses.
+        # chunk that no pause crosses, and its guesses stay guesses. An ambiguous quote has no role here.
+        governed = {pair: None if role == "AMBIGUOUS" else role for pair, role in governed.items()}
         opens_at = None if trailing_open is None else trailing_open - len(prefix)
         uncut = _get_uncut_reading(text, before, after, leading, trailing, opens_at, analysis)
         positional = _get_positional_spans(

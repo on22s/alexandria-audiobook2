@@ -74,6 +74,17 @@ class SharedPauseRowTests(unittest.TestCase):
                     with self.subTest(chunks=chunks, texts=texts, system=system):
                         self.assertEqual(ALL, get_verdicts(chunks, batches, system))
 
+        # The later transitions in the run must also work in the positional walk.
+        lead = "He stopped."
+        text = lead + " ‘…!’ ‘…?’ ‘…"
+        start = len(lead) + 1
+        spans = [(start, start + 3, "SPOKEN"), (start + 5, start + 8, "SPOKEN"),
+                 (start + 10, len(text), "SPOKEN")]
+        for system in (False, True):
+            with self.subTest(system=system):
+                self.assertEqual((2, None), pq._walk_auto_quote_rows(
+                    text, [*narrated(lead), spoken("…! …? …")], spans, 0, model_system=system))
+
     def test_only_pauses_with_nothing_between_them_share_a_row(self):
         for left, texts in (("‘Go!’ ‘…", "Go! …"), ("‘…!’ he said. ‘…", "…! …"), ("‘…!’ — ‘…", "…! …"),
                             ("‘…!’ — ‘…", "…! — …"), ("‘…!’ ‘Go…", "…! Go…")):
@@ -111,12 +122,25 @@ class SharedPauseRowTests(unittest.TestCase):
                         ["He waited. ‘…!’ ‘— …", "?’ He left."], [[*narrated("He waited."), spoken(text)], last], system))
 
     def test_a_cut_further_on_does_not_join_two_closed_pauses(self):
-        chunks, last = ["‘…!’ ‘…?’ he said. ‘…", "?’ He left."], [spoken("?"), *narrated("He left.")]
-        for system in (False, True):
+        last = [spoken("?"), *narrated("He left.")]
+        for lead, system in itertools.product(("", "He waited."), (False, True)):
+            chunks = [f"{lead} ‘…!’ ‘…?’ he said. ‘…".strip(), "?’ He left."]
             for pair, verdict in (([spoken("…!"), spoken("…?")], ALL), ([spoken("…! …?")], NONE)):
-                with self.subTest(pair=pair, system=system):
+                with self.subTest(lead=lead, pair=pair, system=system):
                     self.assertEqual(verdict, get_verdicts(
-                        chunks, [[*pair, *narrated("he said."), spoken("…")], last], system))
+                        chunks, [[*narrated(lead), *pair, *narrated("he said."), spoken("…")], last], system))
+        # Only the run at the cut shares a row. The pause before it is a run of its own.
+        chunks = ["He waited. ‘…!’ he said. ‘…?’ ‘…", "?’ He left."]
+        for system in (False, True):
+            self.assertEqual(ALL, get_verdicts(
+                chunks, [[*narrated("He waited."), spoken("…!"), *narrated("he said."), spoken("…? …")], last], system))
+
+    def test_a_row_without_a_shared_pause_keeps_the_space_of_the_source(self):
+        text, spans = "He saw … it. “Go … now!”", [(13, 23, "SPOKEN")]
+        for narration, speech, end in (("He saw … it.", "Go … now!", (2, None)), ("He saw… it.", "Go … now!", (None, (0, 7))),
+                                       ("He saw … it.", "Go… now!", (None, (1, 17)))):
+            with self.subTest(narration=narration, speech=speech):
+                self.assertEqual(end, pq._walk_auto_quote_rows(text, [*narrated(narration), spoken(speech)], spans, 0))
 
     def test_a_system_row_still_needs_the_marks_of_the_source(self):
         chunks, last = ["He waited. ‘…!’ ‘…", "?’ He left."], [spoken("?"), *narrated("He left.")]
@@ -140,8 +164,69 @@ class HearingVerbTests(unittest.TestCase):
     def test_a_command_that_somebody_caught_or_made_out_is_speech(self):
         for lead in ("I caught the", "He catches the", "Mara could make out the", "She made out the",
                      "They were making out the"):
-            for tail in ("that came from the bridge.", "which echoed off the stairwell."):
+            for tail in ("that came from the guard's mouth.", "which echoed off the stairwell.",
+                         "WHICH ECHOED OFF THE STAIRWELL."):
                 self.assert_only("SPOKEN", lead, tail)
+
+    def test_an_origin_without_a_medium_leaves_both_replies_open(self):
+        for lead, tail in (
+                ("I caught the", "that came from the bridge."),
+                ("I caught the words", "that came from London."),
+                ("Mara could make out the words", "that the clock said."),
+                ("She made out the", "that said it all."),
+                ("Through binoculars, Mara could make out the", "that came from the side of the van.")):
+            for before, system, kind in itertools.product((False, True), (False, True), ("SPOKEN", "NARRATOR")):
+                with self.subTest(lead=lead, before=before, system=system, kind=kind):
+                    chunks, rows = get_split(("‘…", "?’"), lead, COMMAND, tail, kind, before=before)
+                    self.assertEqual(ALL, get_verdicts(chunks, rows, system))
+
+    def test_a_written_source_with_an_attachment_does_not_force_speech(self):
+        for lead, tail in (
+                ("I caught the words", "that came from the paper pinned above the hatch."),
+                ("Mara could make out the words", "that came from the card stuck to the van.")):
+            self.assertIsNone(self.get_role(lead, tail))
+            for before, system in itertools.product((False, True), repeat=2):
+                with self.subTest(lead=lead, before=before, system=system):
+                    chunks, rows = get_split(("‘…", "?’"), lead, COMMAND, tail, "NARRATOR", before=before)
+                    self.assertEqual(ALL, get_verdicts(chunks, rows, system))
+
+    def test_the_role_follows_who_said_the_words_or_where_they_came_from(self):
+        for tail, role in (("that the captain had shouted.", "SPOKEN"), ("that she whispered.", "SPOKEN"),
+                           ("that Mara said.", "SPOKEN"), ("that came from the captain.", "SPOKEN"),
+                           ("that everyone shouted.", "SPOKEN"), ("that someone shouted.", "SPOKEN"),
+                           ("that SOMEBODY shouted.", "SPOKEN"), ("that the captain HAD shouted.", "SPOKEN"),
+                           ("that came from the MEN.", "SPOKEN"), ("that a note for guards said.", None),
+                           ("that the captain shouted, but Mara did not move.", "SPOKEN"),
+                           ("that the poster said.", None), ("that the old sign said in red paint.", None),
+                           ("that came from a note the captain left.", None),
+                           ("that the van said.", "AMBIGUOUS"), ("that asked for silence.", "AMBIGUOUS"),
+                           ("that came from the faded ink.", "AMBIGUOUS")):
+            for lead in ("I caught the", "Mara made out the words"):
+                with self.subTest(lead=lead, tail=tail):
+                    self.assertEqual(role, self.get_role(lead, tail))
+        # The base takes the narrated reply here, and so must every path now.
+        for system in (False, True):
+            chunks, rows = get_split(("‘…", "?’"), "I caught the words", COMMAND, "that the poster said.", "NARRATOR")
+            self.assertEqual(ALL, get_verdicts(chunks, rows, system))
+
+    def test_a_colon_introduces_the_words_of_any_source(self):
+        self.assertEqual("SPOKEN", self.get_role("I listened to the wind:", "and nodded."))
+        self.assertIsNone(self.get_role("I listened to the wind", "and nodded."))
+
+    def test_an_open_quote_leaves_the_role_of_the_next_one_alone(self):
+        for kind, copied, system in itertools.product(("SPOKEN", "NARRATOR"), ("SPOKEN", "NARRATOR"), (False, True)):
+            chunks = ["“…", f"?”\n\nI caught the “{COMMAND}” that came from the bridge. I copied the notice “Return!” twice."]
+            rows = [[spoken("…")], [spoken("?"), *narrated("I caught the"), {"type": kind, "text": COMMAND},
+                                    *narrated("that came from the bridge. I copied the notice"),
+                                    {"type": copied, "text": "Return!"}, *narrated("twice.")]]
+            with self.subTest(kind=kind, copied=copied, system=system):
+                self.assertEqual(ALL if copied == "NARRATOR" else NONE, get_verdicts(chunks, rows, system))
+
+    def test_a_negated_speech_relative_is_not_audible_evidence(self):
+        for lead in ("I caught the phrase", "Mara made out the phrase"):
+            for never in ("never", "NEVER"):
+                with self.subTest(lead=lead, never=never):
+                    self.assertIsNone(self.get_role(lead, f"that he {never} said out loud."))
 
     def get_role(self, lead, tail):
         text = f"{lead} “{COMMAND}” {tail}"
@@ -160,7 +245,8 @@ class HearingVerbTests(unittest.TestCase):
                 self.assertIsNone(self.get_role(lead, "that came from the bridge."))
 
     def test_a_cry_is_a_sound_by_itself(self):
-        for lead in ("Mara caught the cry", "Mara made out the shouts"):
+        for lead in ("Mara caught the cry", "Mara made out the shouts",
+                     "Mara caught the muffled cry", "Mara made out the distant shouts"):
             self.assertEqual("SPOKEN", self.get_role(lead, "twice."))
 
     def test_a_clause_can_say_that_somebody_uttered_the_words(self):
@@ -173,31 +259,33 @@ class HearingVerbTests(unittest.TestCase):
 
 
 class BlankNeighbourTests(unittest.TestCase):
-    """#3457: speech can cross a blank chunk, so the chunk before it gives an elided-looking word no certain reading."""
+    """A blank chunk alone supplies no evidence that an open speech continues."""
 
-    def test_a_blank_neighbour_may_carry_speech(self):
+    def test_a_blank_neighbour_supplies_no_evidence_of_speech(self):
         bounds = lara_pause_readings._get_pause_bounds
         text = "Give ‘em a hand."
-        for blank in (" ", "\n", " \n ", "\t"):
+        for blank in ("", " ", "\n", " \n ", "\t", "\n\n"):
             with self.subTest(blank=blank):
-                self.assertEqual((False, True), bounds("", text, blank))
-                self.assertEqual((False, True), bounds("", text + "\n\n", blank))
-                self.assertEqual((True, False), bounds(blank, text, ""))
-        # A blank chunk that ends a paragraph still ends it. Speech can open again behind it.
-        self.assertEqual((False, True), bounds("", text, "\n\n"))
-        self.assertEqual((False, False), bounds("\n\n", text, ""))
+                self.assertEqual((False, False), bounds("", text, blank))
+                self.assertEqual((False, False), bounds("", text + "\n\n", blank))
+                self.assertEqual((False, False), bounds(blank, text, ""))
 
-    def test_the_live_gate_takes_the_same_replies_with_and_without_the_blank_chunk(self):
-        # Counted resume refuses every plan with a blank chunk, also one of plain narration, so only the live gate can agree.
-        for lead, start in (("he shouted", "em lads are coming up the lane."), ("He stammered", "n no, not now.")):
-            for body, blank, system in itertools.product(("…?", "— …"), ("   ", " \n ", "\n\n"), (False, True)):
-                head = f"{lead} ‘{start} She asked"
-                chunk, end = f"{head} ‘{body}’ and left", "and that was all.’ He nodded."
-                for rows in ([*narrated(lead), spoken(f"{start} She asked ‘{body}’ and left")],
-                             [*narrated(head), spoken(body), *narrated("and left")], narrated(chunk)):
-                    with self.subTest(chunk=chunk, blank=blank, rows=rows, system=system):
-                        self.assertTrue(get_live([chunk, end], rows, 0, system))
-                        self.assertTrue(get_live([chunk, blank, end], rows, 0, system))
+    def test_a_blank_with_no_closer_cannot_erase_the_pause(self):
+        head, tail = "he shouted ‘em lads are coming up the lane. She asked", "and left"
+        chunk = f"{head} ‘…?’ {tail}"
+        for blank, system in itertools.product(("", "   ", " \n ", "\n\n"), (False, True)):
+            with self.subTest(blank=blank, system=system):
+                end = "Nothing more happened.\n\nNo one moved."
+                chunks = [chunk, blank, end]
+                literal = narrated(chunk)
+                with_pause = [*narrated(head), spoken("…?"), *narrated(tail)]
+                saved_tail = [[{"type": "NARRATOR", "text": blank}], narrated(end)]
+                self.assertFalse(get_live(chunks, literal, 0, system))
+                self.assertTrue(get_live(chunks, with_pause, 0, system))
+                self.assertEqual(NONE, get_verdicts(chunks, [literal, *saved_tail], system))
+                if blank:
+                    self.assertEqual((False, True, True, True),
+                                     get_verdicts(chunks, [with_pause, *saved_tail], system))
 
 
 class GuillemetDirectionTests(unittest.TestCase):
@@ -214,6 +302,15 @@ class GuillemetDirectionTests(unittest.TestCase):
                     with self.subTest(cut=cut, pair=pair, before=before, lead=lead, kind=kind, system=system):
                         chunks, batches = get_split(cut, lead, "Lock the windows!", tail, kind, pair=pair, before=before)
                         self.assertEqual(ALL if kind == role else NONE, get_verdicts(chunks, batches, system))
+
+        # A chunk can have both a restored prefix and a trailing cut.
+        lead, words, tail = "Tess copied the label", "Lock the windows!", "that covered the brown switch."
+        chunks = ["«…", f"！»\n\n{lead} »{words}« {tail}\n\n«…", "！»"]
+        for system, kind in itertools.product((False, True), ("SPOKEN", "NARRATOR")):
+            with self.subTest(system=system, kind=kind):
+                batches = [[spoken("…")], [spoken("！"), *narrated(lead), {"type": kind, "text": words},
+                                          *narrated(tail), spoken("…")], [spoken("！")]]
+                self.assertEqual(ALL if kind == "NARRATOR" else NONE, get_verdicts(chunks, batches, system))
 
     def test_the_cut_pause_itself_stays_speech(self):
         lead, tail, role = self.LEADS[0]

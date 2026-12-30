@@ -1240,7 +1240,7 @@ class AutoQuoteGateTests(unittest.TestCase):
     def test_indirect_hearing_leads_voice_the_command(self):
         # #3354. The clause behind the command says that it made a sound.
         before = ("‘…", [{"type": "SPOKEN", "text": "…"}])
-        words, tail = "Close the hatch! Start the pumps!", "that came from the bridge."
+        words, tail = "Close the hatch! Start the pumps!", "that echoed off the bridge."
         for lead in ("I caught the", "Mara could make out the"):
             for kind in ("SPOKEN", "NARRATOR"):
                 rows = [{"type": "SPOKEN", "text": "?"}, *narrated(lead), {"type": kind, "text": words},
@@ -5806,8 +5806,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         text, ended = "Give ‘em a hand.", "Give ‘em a hand.\n\n"
         for before, chunk, after, expected in (
                 ("", text, "", (False, False)),
-                # #3457: a blank chunk hides the one past it, so speech may cross it
-                (" \n ", text, "", (True, False)),
+                (" \n ", text, "", (False, False)),
                 (None, text, None, (False, False)),
                 ("He sat.\n\n", text, "", (False, False)),
                 ("He sat.\u2029\u2029", text, "", (False, False)),
@@ -5819,7 +5818,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                 # fix10 shape A: no mark and no paragraph end in the next chunk, so speech may cross it and
                 # close in the chunk after (was the fix9 known limit `(False, False)`)
                 ("", text, "Rain fell.", (False, True)),
-                ("", text, " \n ", (False, True)),
+                ("", text, " \n ", (False, False)),
                 ("", text, "Rain fell.\n\nThen she came back.", (False, False)),
                 ("", text, "again.’ He nodded.", (False, True)),
                 # fix10 fermut: a closer as the next chunk's first character still counts
