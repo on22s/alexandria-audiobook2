@@ -794,7 +794,7 @@ class VoiceSuggestionLegacyDefaultStyleTests(unittest.TestCase):
                     atomic_json_write({"Hero": {
                         "type": kind, "adapter_id": name, "adapter_path": f"{folder}/{name}",
                         "character_style": character_style, "default_style": default_style,
-                        "seed": str(character_voice_seed("Hero")),
+                        "seed": str(character_voice_seed("Hero")), "adapter_generation_sha256": "a" * 64,
                     }}, str(root / "voice_config.json"))
                     atomic_json_write([{
                         "id": 0, "uid": "u0", "speaker": "Hero", "text": "Synthetic hero line.",
@@ -811,6 +811,8 @@ class VoiceSuggestionLegacyDefaultStyleTests(unittest.TestCase):
                     self.assertEqual((suggested, style.strip()), (saved["adapter_id"], saved["character_style"]))
                     self.assertEqual(style.strip(), tts.get_lora_served_instruct(saved, "").strip())
                     self.assertEqual("done" if stays else "pending", chunk["status"])
+                    # The pinned files belong to the adapter, so another adapter must not keep them.
+                    self.assertEqual("a" * 64 if suggested == name else None, saved["adapter_generation_sha256"])
                     if stays:
                         self.assertEqual(default_style, saved["default_style"])
                     else:

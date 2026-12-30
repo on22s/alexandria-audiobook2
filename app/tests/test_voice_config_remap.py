@@ -2709,6 +2709,41 @@ class ChosenVoiceTests(unittest.TestCase):
                 self.assertEqual("Vivian", self.get_heard(saved, "Carol", 0))
                 self.assertEqual(["Vivian", "Serena"], self.get_heard_version(saved, "Crowd", "group"))
 
+    def test_a_voice_that_becomes_a_group_later_does_not_fit_in_a_working_group(self):
+        # #4599 item 4: Harriet is one person at first. From line 2 she is a group, and that would break the group of
+        # Crowd there. So Carol takes the voice of Zoe.
+        group = self.get_group("Carol", "Bob")
+        later = {**self.RYAN, "versions": {"both": self.get_group("Bob", "Joe")},
+                 "version_timeline": [{"from_index": 2, "version_id": "both"}]}
+        for case, crowd in (("now", group), ("saved version", {**self.RYAN, "versions": {"group": group}})):
+            for names in (("Harriet", "Zoe"), ("Zoe", "Harriet")):
+                with self.subTest(case=case, names=names):
+                    cards = {"Crowd": crowd, "Carol": dict(self.UNSET), "Bob": dict(self.SERENA), "Joe": dict(self.RYAN),
+                             **{name: {"Harriet": later, "Zoe": {**self.SERENA, "voice": "Vivian"}}[name] for name in names}}
+                    saved = self.join(cards, dict.fromkeys(names, "Carol"), original_speakers={*cards},
+                                      remaining_speakers={"Crowd", "Carol", "Bob", "Joe"})
+                    self.assertEqual(["Vivian"] * 2, [self.get_heard(saved, "Carol", line) for line in (0, 2)])
+                    self.assertEqual(crowd, saved["Crowd"])
+            with self.subTest(case=case, already_broken=True):
+                # Bob is a group from line 2 too, so Crowd has no voice there anyway. Harriet breaks nothing more.
+                cards["Bob"] = {**self.SERENA, "versions": {"both": self.get_group("Joe", "Ann")},
+                                "version_timeline": later["version_timeline"]}
+                cards["Harriet"] = {**later, "versions": {"both": self.get_group("Joe", "Ann")}}
+                saved = self.join({**cards, "Ann": dict(self.SERENA)}, {"Harriet": "Carol", "Zoe": "Carol"},
+                                  original_speakers={*cards, "Ann"}, remaining_speakers={"Crowd", "Carol", "Bob", "Joe", "Ann"})
+                self.assertEqual("Ryan", self.get_heard(saved, "Carol", 0))
+                self.assertEqual("both", saved["Carol"]["version_timeline"][0]["version_id"])
+
+    def test_two_joins_that_fail_one_after_the_other_are_both_undone(self):
+        # Carol borrows her voice from Zed, he from Dora, and she from Alice, whose clone is unfinished. One undo is
+        # not enough here. The second one must take the other join, not the first join again.
+        cards = {"Al": self.get_group(), "Dora": {"alias_of": "Alice"}, "Alice": dict(self.EMPTY_CLONE),
+                 "Carol": {"alias_of": "Zed"}, "Zed": {"alias_of": "Dora"}}
+        for mapping in ({"Zed": "Carol", "Dora": "Al"}, {"Dora": "Al", "Zed": "Carol"}):
+            with self.subTest(mapping=mapping):
+                self.assertEqual((cards, 0), review._remapped_voice_config(
+                    copy.deepcopy(cards), mapping, original_speakers={*cards}))
+
     @example(True, "clone", False)
     @example(True, "ensemble", True)
     @example(False, "lora", False)

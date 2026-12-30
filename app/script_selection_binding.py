@@ -859,6 +859,25 @@ def binding_for_controlled_edit(data_dir, old_script, new_script):
         return _binding_for_controlled_edit_locked(data_dir, old_script, new_script)
 
 
+# A publication reads no more than this from voice_config.json, so it must not write more either (#4600).
+_MAX_VOICE_REMAP_BYTES = 16 * 1024**2
+
+
+def _encode_voice_remap(config):
+    """Indented JSON, or compact JSON if only that fits. Indents can turn 1 MiB of deep lists into 80 MiB."""
+    for indent, separators in ((2, None), (None, (',', ':'))):
+        encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, indent=indent, separators=separators)
+        payload = bytearray()
+        for piece in encoder.iterencode(config):
+            encoded = piece.encode('utf-8')
+            if len(payload) + len(encoded) > _MAX_VOICE_REMAP_BYTES:
+                break
+            payload.extend(encoded)
+        else:
+            return bytes(payload)
+    raise ValueError('The updated voice configuration is too large; review was not published')
+
+
 def _get_voice_remap(root, name, mapping, remap, expected_sha256):
     """Capture once, even if a take reset makes us reconsider a scheduled voice.
 
@@ -868,7 +887,7 @@ def _get_voice_remap(root, name, mapping, remap, expected_sha256):
     needs the file; an unexpected removal still refuses.
     """
     from project_scope_files import capture_scope_file
-    _, raw = capture_scope_file(root, name, limit=16 * 1024**2, include_bytes=True)
+    _, raw = capture_scope_file(root, name, limit=_MAX_VOICE_REMAP_BYTES, include_bytes=True)
     if raw is None:
         if not mapping and expected_sha256 is None:
             return _get_no_voice_bytes
@@ -896,9 +915,9 @@ def _get_voice_remap(root, name, mapping, remap, expected_sha256):
             updated, moved = remap(cards, mapping)
         if cards != before:
             moved = moved or 1  # a voice change went with its line, even if no card moved
+        payload = _encode_voice_remap(updated) if moved else raw
         joined = updated, moved
-        return (json.dumps(updated, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
-                if moved else raw), moved
+        return payload, moved
     return get_bytes
 
 
@@ -1230,6 +1249,7 @@ def _get_voice_staging(data_dir, replacements, get_voice_bytes=None, *, generate
                 'The voice changes in voice_config.json keep their old line numbers in the new script, because '
                 'this file cannot be saved again (%s). Check them on the Voices page.', type(error).__name__)
             get_voice_bytes = _get_no_voice_bytes
+            staged.update(bytes=None, moved=0)  # an earlier round may have staged a file that still fitted
         if staged['moved']:
             replacements[name] = staged['bytes']
             return loads_bounded(staged['bytes'])
