@@ -395,20 +395,29 @@ def neutralize_lossy_residue(text, substitute=None):
 # A story can open with "All rights reserved." too, so more text after those words counts
 # only when it is the usual legal notice or another publisher line (#4658).
 _ALL_RIGHTS_RESERVED = r"all rights reserved\b"
-_LEGAL_SENTENCE_CHAR = r"(?:U\.\s?[SK]\.|[^.!?…])"
-_COPYRIGHT_STATUTE = r"\bcopyright\s+(?:act|law|conventions?)\b"
+_COUNTRY_ABBREVIATION = r"U\.\s?[SK]\."
+# A comma after a period keeps the clause going. A country abbreviation can
+# also end a sentence, so require a continuation or the end of the notice.
+_LEGAL_SENTENCE_CHAR = (
+    rf"(?:\b{_COUNTRY_ABBREVIATION}(?=\Z|\s+(?-i:[a-z])|,)|"
+    r"\b(?:[a-z]\.){2,}(?=,)|\.(?=,)|[^.!?…;])")
+_COPYRIGHT_STATUTE = (
+    rf"(?:the\s+)?(?:(?:{_COUNTRY_ABBREVIATION}|international|applicable)\s+)?"
+    r"copyright\s+(?:act|law|conventions?)\b")
 _PROTECTED_WORK = r"(?:book|publication|work|e-?book)\b"
 _REPRODUCTION_NOTICE = (
     rf"(?:no\s+(?:part|portion)\s+of\s+(?:this|the)|(?:this|the))\s+{_PROTECTED_WORK}"
-    r"[^.!?…]{0,80}?\bmay(?:\s+not)?(?:\s*,[^.!?…]{1,80}?,)?\s+be\s+"
-    r"(?:[^.!?…]{0,80}?\s)?(?:copied|reproduced|transmitted)\b")
+    r"[^.!?…;]{0,80}?\bmay(?:\s+not)?"
+    r"(?:\s*,\s*(?:with|without)\s+(?:prior\s+)?(?:written\s+)?permission"
+    r"(?:\s+(?:of|from)\s+[^,.!?…;]{1,60})?\s*,)?\s+be\s+"
+    r"(?:[^.!?…;]{0,80}?\s)?(?:copied|reproduced|transmitted)\b")
 # Require a legal opening and the end of the paragraph. A legal term in a
 # story sentence, or a real notice followed by narration, does not prove a boundary.
 _LEGAL_NOTICE = (
     rf"(?:\.\s+(?:{_REPRODUCTION_NOTICE}|"
     rf"(?:in accordance with|except as permitted (?:by|under)|under)\s+"
-    rf"{_LEGAL_SENTENCE_CHAR}{{0,100}}?{_COPYRIGHT_STATUTE})"
-    rf"|\s+under\s+{_LEGAL_SENTENCE_CHAR}{{0,100}}?{_COPYRIGHT_STATUTE}"
+    rf"{_COPYRIGHT_STATUTE})"
+    rf"|\s+under\s+{_COPYRIGHT_STATUTE}"
     r"|,\s+including\s+the\s+right\s+(?:to\s+reproduce|of\s+reproduction)\b)"
     rf"{_LEGAL_SENTENCE_CHAR}*[.!]?\Z")
 # Match metadata-shaped lines, not publisher keywords mentioned in prose.
