@@ -8,6 +8,7 @@ import three_pass_generate as tp
 from tests import hypothesis_profile  # noqa: F401 - use the bounded CI profile
 from tests.test_issue_3091_straight_quote_reading import (
     MODES, _GateCase, _get_analyses, _get_quotes_rows, _passes, _resumes, _show)
+from tests.test_issue_4562_4382_4408_4424_resume import _checkpoint, _params, _retries, _rows
 
 HAIR = "\u200a"
 TURN = "'Well, that is fine,' said Ann."
@@ -293,6 +294,17 @@ class CarriedStraightMarkTests(_GateCase):
                 self.assertEqual(rows, _get_quotes_rows(chunks)[1])
                 self.assertFalse(_get_analyses(chunks, "quotes")[1].get("reads_damaged_marks"))
 
+    def test_a_repeated_nested_paragraph_keeps_each_inner_speech_at_the_end(self):
+        chunks = [
+            '"The others listened.',
+            f'"{HAIR}‘{HAIR}"I have spoken," he said. The guard went back to the door.',
+            f'"{HAIR}‘{HAIR}"Bring the lamps," he said. The guard took one.'
+            f'\n\n"{HAIR}‘He turned to me. "Tell the others." She waited, then said, "Stay here," and closed the door.',
+        ]
+        good = ("+Bring the lamps, he said.", "-The guard took one.", "+He turned to me.",
+                "+Tell the others.", "-She waited, then said,", "+Stay here,", "-and closed the door.")
+        self.check_gate(chunks, good, [(*good[:3], "-Tell the others.", *good[4:])])
+
 
 class OlderSavesTests(unittest.TestCase):
     """#4608: a book that an older version left half done goes on."""
@@ -434,6 +446,17 @@ class OlderSavesTests(unittest.TestCase):
         chunks, labels = ["“Yes.“No,” she said.", "He left."], ["quote_presegmented", "clean"]
         self.assertTrue(_resumes(chunks, [("+Yes.No,", "-she said."), ("-He left.",)], "lexical", labels))
         self.assertFalse(_resumes(chunks, [("+Yes.No,", "+she said."), ("-He left.",)], "lexical", labels))
+
+    def test_lexical_model_reply_keeps_the_latest_older_reading(self):
+        chunks = [f'"No."" she said.\n\n"Go," he said.\n\n{TURN}\n\n{VERSE}', "The rain fell."]
+        params = _params("lexical", model_system=True)
+        rows = _rows(("S", "No."), ("S", "she said."), ("S", "Go,"), ("N", "he said."),
+                     ("S", "Well, that is fine,"), ("N", "said Ann."), ("S", "Verse one\nVerse two"), ("N", "she sang."))
+        for counted in (False, True):
+            with self.subTest(counted=counted):
+                self.assertTrue(_retries(chunks, _checkpoint([rows], ["clean"], counted), params))
+                edited = [*rows[:-1], dict(rows[-1], text="she sang. Edited.")]
+                self.assertFalse(_retries(chunks, _checkpoint([edited], ["clean"], counted), params))
 
     def test_the_older_readings_stop_where_they_agree_with_the_new_one(self):
         first, *others = _get_analyses(['"No."" she said.', '"Go," he said.', "He left."], "quotes")

@@ -61,6 +61,7 @@ from roxy_single_quote_spans import (
 )
 from roxy_quote_regions import analyze_outer_quote_regions, split_outer_quote_regions
 from roxy_system_quotes import (
+    LAST_READING_KEY,
     UNCLOSED_REGIONS_KEY,
     _get_analysis_before,
     _get_carried_paragraph_reading,
@@ -2367,6 +2368,17 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
                 for resolution, value, now, before, before_value, old, old_value, her, her_value, again, older in zip(
                     resolutions, expected, analyses, pre_carry, pre_expected, earlier, earlier_expected,
                     before_her, her_expected, reopened, older_dash_reading, strict=True)]
+    if segmentation == "lexical":
+        # The reading before the damaged-mark fixes can agree with neither
+        # the current reading nor the one before the carry fixes. Its saved
+        # label and all its roles must be checked together.
+        for index, now in enumerate(analyses):
+            last = now.get(LAST_READING_KEY)
+            if last is None or last is pre_carry[index]:
+                continue
+            _, label = get_prior_decision(admitted_chunks[index], last)
+            if _is_resolution_consistent(resolutions[index], label):
+                readings[index].append(last)
     # The reading from before #4466, where it left the chunk to the model (#4562). A save without labels has the label of
     # today's decision, so any label can stand for a reply. `_keeps_dash_singles` tells the reply from today's split.
     older_replies = [dash if value is None else None for dash, value in zip(before_dash, dash_expected, strict=True)]

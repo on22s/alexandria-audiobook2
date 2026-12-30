@@ -875,7 +875,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         if not reads_damage or (start < 0 and not is_carried) or not is_opener(index):
             return None
         end = paragraph_end_after(start + 1)
-        close = _get_straight_term_close(text, index, end) if index < end and paragraph_span[3] == mark else None
+        # A repeated outer mark followed by a hair-spaced single opener also
+        # identifies a nested paragraph. Its paired inner double marks do not
+        # end the outer speech when there is no following paragraph to check.
+        nested_paragraph = reopened_at >= 0 and text.startswith(mark + "\u200a‘", reopened_at)
+        close = (_get_straight_term_close(text, index, end)
+                 if index < end and (paragraph_span[3] == mark or nested_paragraph) else None)
         positions = mark_positions(mark)
         if close is None or not (bisect.bisect_left(positions, end) - bisect.bisect_right(positions, index)) % 2:
             return None
