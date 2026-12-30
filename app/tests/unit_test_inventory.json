@@ -6512,6 +6512,7 @@
     , "tests.test_dash_tag_tails.DashTagTailTests.test_a_dash_behind_more_stops_leaves_the_words_to_the_narrator"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_a_later_tag_does_not_settle_an_earlier_noun_tag"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_a_noun_before_the_verb_behind_a_terminal_stop_leaves_the_line_to_the_reply"
+    , "tests.test_dash_tag_tails.DashTagTailTests.test_a_period_in_an_abbreviation_keeps_the_comma_tag_range"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_a_person_can_hold_each_bare_mass_noun"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_a_reply_that_narrates_quoted_turns_is_split_back_into_speech"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_a_short_title_does_not_end_a_dash_tag"

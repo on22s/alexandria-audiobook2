@@ -356,6 +356,7 @@ class DashTagTailTests(unittest.TestCase):
     @example(("Yes,", "he said"), ".", "... ", "I will come.")
     @example(("Yes,", "he said"), ".", ") ", "I will come.")
     @example(("Yes,", "he said"), ".", ".., ", "I will come.")
+    @example(("Oui,", "dit Luc en lisant « Va, va »"), ".", ".., ", "Je viens.")
     @example(("Yes,", "he said"), ".", " …", "")
     @example(("Yes,", "he said"), ".", " ", "“…”")
     @example(("No,", "he said,", "I go,", "she added"), ".", " ", "I will come.")
@@ -384,6 +385,31 @@ class DashTagTailTests(unittest.TestCase):
                 _, passes = _get_decision("auto", source)
                 self.assertTrue(passes(_rows(("SPOKEN", "Yes,"), ("NARRATOR", source[6:start + len(tail)]),
                                              *([("NARRATOR", stop.strip())] if stop else []))))
+
+    @given(st.sampled_from(("Mr. J.", "Ms. B.", "Dr.", "Jo Hale")),
+           st.sampled_from(("she added.", "she added, if you ask.")))
+    @example("Mr. J.", "she added.")
+    @example("Dr.", "she added, if you ask.")
+    def test_a_period_in_an_abbreviation_keeps_the_comma_tag_range(self, name, ending):
+        tag = f"said {name},"
+        source = f"—Yes, {tag} I will come, {ending}"
+        start = source.index("I will")
+        stop = source.index(" she added")
+        parts, _, _, _, nested = ad.get_dash_line_reading(source, 1, len(source))
+        ranges = list(ad.get_dash_comma_tails(source, parts, nested))
+        self.assertEqual((source.index("said "), start, stop), ranges[0])
+
+        opening = _rows(("SPOKEN", "Yes,"), ("NARRATOR", tag))
+        correct = [*opening, *_rows(("SPOKEN", "I will come,"))]
+        if ending.endswith("ask."):
+            correct.extend(_rows(("NARRATOR", "she added,"), ("SPOKEN", "if you ask.")))
+        else:
+            correct.extend(_rows(("NARRATOR", ending)))
+        for mode in ("auto", "lexical"):
+            _, passes = _get_decision(mode, source)
+            self.assertTrue(passes(correct))
+            for role in ("SPOKEN", "NARRATOR"):
+                self.assertFalse(passes([*opening, *_rows((role, source[start:]))]))
 
     def test_a_dash_behind_more_stops_leaves_the_words_to_the_narrator(self):
         for gap in ("....--", "....— ", ".) — "):

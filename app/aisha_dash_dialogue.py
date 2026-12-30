@@ -2319,6 +2319,9 @@ def get_dash_comma_tails(text, parts, quotes):
         stop_end = speech_end if tail in openers else _rstrip_index(text, speech_end, closing)
         # The tag's own stop is the first one (`he said...,` ends a sentence, `he said (at last),` does not).
         own_stop = text[_rstrip_index(text, end, _DASH_TAG_ENDS):end].lstrip(HORIZONTAL_SPACE + ")]}")[:1]
+        # A period in an initial or title (`said Mr. J.,`) belongs to the name.
+        if own_stop == "." and text[end - 1] == "," and _dash_tag_clause_end(text, start, end) == (end, ","):
+            own_stop = ","
         if (prev_role == "SPOKEN" and role == "NARRATOR" and next_role == "SPOKEN"
                 and (text[stop_end - 1] in "," + _DASH_TAG_INTRODUCERS or text.endswith("...", 0, stop_end))
                 and own_stop and own_stop in stops
