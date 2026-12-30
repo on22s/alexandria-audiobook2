@@ -43,7 +43,7 @@ from roxy_quote_vocabulary import (
     _STATEMENT_START,
     _UNASSERTED,
 )
-from roxy_auto_quote_roles import classify_lexical_quote_regions
+from roxy_auto_quote_roles import _AUTO_REPORTING_CLAUSES, _is_auto_reporting_subject, classify_lexical_quote_regions
 from roxy_single_quote_spans import (
     _AUTO_HINT_LEAD_COMMAS,
     _AUTO_HINT_SOFT_MARKS,
@@ -86,6 +86,7 @@ from roxy_system_quotes import (
 )
 from roxy_quote_region_match import (
     _get_unverified_entry_numbers, _iter_entry_places, _quote_region_findings, _region_contains_entry)
+from roxy_quote_source_evidence import _is_mixed_sibling_reporting_tag
 from roxy_divider_rows import get_divider_reconciled_rows
 from roxy_segment_quality import (
     _get_pause_mismatch,
@@ -1868,12 +1869,22 @@ def _has_misplaced_speech(rows, chunk, analysis, counted):
     regions = _get_cut_word_regions(chunk, analysis)
     has_narration = any(region["type"] == "NARRATOR" and any(map(str.isalnum, region["text"])) for region in regions)
     # A narrator can read a quotation that ends in a letter, such as a title. A turn that goes on can read it too.
-    # A reporting tag behind the quotation shows a speech. So does a chunk without narration, unless the row kept the marks.
-    titles = {
-        left: chunk[left:right + 1]
-        for (left, right), (next_left, _) in itertools.pairwise([*pairs, (len(chunk), len(chunk))])
-        if chunk[right - 1].isalnum() and not is_quote_reporting_tag(chunk[right + 1:next_left])
-    }
+    # A reporting clause shows a speech. So does a chunk without narration, unless the row kept the marks.
+    titles, previous_end = {}, 0
+    lead_pattern, _ = _AUTO_REPORTING_CLAUSES[True]
+    for (left, right), (next_left, _) in itertools.pairwise([*pairs, (len(chunk), len(chunk))]):
+        before = chunk[previous_end:left].rstrip()
+        previous_end = right + 1
+        if not chunk[right - 1].isalnum():
+            continue
+        tail = chunk[right + 1:next_left]
+        lead = lead_pattern.search(before) if before.endswith((",", ":")) else None
+        if lead and _is_auto_reporting_subject(lead, attached=True):
+            continue
+        if is_quote_reporting_tag(tail) or (
+                tail.lstrip(" \t").startswith(",") and _is_mixed_sibling_reporting_tag(tail)):
+            continue
+        titles[left] = chunk[left:right + 1]
     turn_goes_on = bool(analysis.get("unverified_carried_ranges"))
     owners, at = [None] * len(chunk), 0
     for region in regions:

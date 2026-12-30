@@ -212,6 +212,41 @@ class WholeSpeechTests(ResumeVerdictTests):
         for kind, verdicts in (("S", EVERY_PATH), ("N", NO_PATH)):
             self.assert_verdicts(verdicts, ["“Run now”."], [_rows((kind, "Run now"), ("N", "."))])
 
+    def test_a_reporting_clause_still_marks_an_unpunctuated_speech(self):
+        for lead, tail in (("", ", she said softly."), ("", ", she whispered to the child."),
+                           ("", ", she finally said."), ("She said, ", ""), ("She said softly: ", "")):
+            before = [("N", lead.strip())] if lead else []
+            after = [("N", tail)] if tail else []
+            for role, verdicts in (("N", NO_PATH), ("S", EVERY_PATH)):
+                self.assert_verdicts(verdicts, [f"“…” {lead}“Run now”{tail}"],
+                                     [_rows(("S", "…"), *before, (role, "Run now"), *after)],
+                                     modes=(("auto", True),))
+        self.assert_verdicts(EVERY_PATH, ["“…” She read “Silver Trails” twice."],
+                             [_rows(("S", "…"), ("N", "She read Silver Trails twice."))],
+                             modes=(("auto", True),))
+
+    def test_only_a_clause_that_reports_a_quotation_makes_it_a_speech(self):
+        pause, modes = ("S", "…"), (("auto", True),)
+        for chunk, before, after in (
+                ("“…” He ran. She said, “Run now”", [pause, ("N", "He ran. She said,")], []),
+                ("“…” A voice said, “Run now”", [pause, ("N", "A voice said,")], []),
+                ("I said, “Run now” “…”", [("N", "I said,")], [pause]),
+                ("“…” “Run now” , she said softly.", [pause], [("N", ", she said softly.")]),
+                ("“…” “Run now” asked Tom.", [pause], [("N", "asked Tom.")])):
+            for role, verdicts in (("N", NO_PATH), ("S", EVERY_PATH)):
+                self.assert_verdicts(verdicts, [chunk], [_rows(*before, (role, "Run now"), *after)], modes)
+        # A narrator can read these titles and words. Resume keeps them, as before, though the live gate is stricter.
+        word = "The word home she said softly."
+        for chunk, *rows in (
+                ("“…” She said “Dune” twice.", ("N", "She said Dune twice.")),
+                ("“…” The book was called: “Silver Trails”", ("N", "The book was called: Silver Trails")),
+                ("“…” The word “home” she said softly.", ("N", word)),
+                ("“…” She said, “Run now” The word “home” she said softly.",
+                 ("N", "She said,"), ("S", "Run now"), ("N", word)),
+                ("“…” “Run now”, she said softly. The word “home” she said softly.",
+                 ("S", "Run now"), ("N", f", she said softly. {word}"))):
+            self.assert_verdicts((False, True, True, True), [chunk], [_rows(pause, *rows)], modes)
+
     def test_a_title_in_one_spoken_row_with_narration_does_not_resume(self):
         for rows in ((("N", "She read"), ("S", "Dune twice.")), (("S", "She read Dune"), ("N", "twice."))):
             self.assert_verdicts(NO_PATH, ["She read “Dune” twice."], [_rows(*rows)])
