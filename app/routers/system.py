@@ -47,6 +47,7 @@ from config_settings import (
     load_app_config,
     load_app_config_result,
 )
+from cast_list_settings import DEFAULT_INCREMENTAL
 from export_limits import MAX_PAUSE_MS
 from external_tts_client import (
     ExternalTTSClient,
@@ -253,7 +254,7 @@ def _builtin_prompt_presets() -> list[dict]:
 
 
 class AttributionPreviewRequest(BaseModel):
-    cast_aliases: StrictBool = False
+    cast_aliases: StrictBool = DEFAULT_INCREMENTAL
     variant: PromptVariant = "default"
     system_prompt: str = ""
     user_prompt: str = ""

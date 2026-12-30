@@ -6,10 +6,10 @@ model answers UNKNOWN or hands the line to a named neighbour. Measured on five
 PDNC novels (#727, DeepSeek v4-pro): unnamed speakers 0% -> 71.5%, named 69.0% ->
 93.2%, lines left UNKNOWN 722 -> 91, from one request per book (~$0.05).
 
-By default one request over the whole prepared text, through the active profile's client -
-so `transport: "manual"` turns it into a paste on the Script tab with no code
-here. Refuses a source over the limit rather than truncating it. Opt-in
---incremental uses consecutive windows with the entire accumulated roster and aliases.
+By default consecutive windows with the entire accumulated roster and aliases (#3781),
+through the active profile's client - so `transport: "manual"` turns each request into a
+paste on the Script tab with no code here. --no-incremental sends the whole prepared text
+in one request, and refuses a source over the limit rather than truncating it.
 
     python -u cast_list.py book.txt --out cast.json [--no-strip-front-matter]
 """
@@ -165,7 +165,8 @@ def main(argv=None):
     parser.add_argument("--max-tokens", type=int, default=None,
                         help="Reply token budget (saved setting, otherwise 8000; profile limits still apply)")
     parser.add_argument("--incremental", action=argparse.BooleanOptionalAction, default=None,
-                        help="Experimental sequential discovery; saved setting is off by default")
+                        help="Build the cast in sequential windows; --no-incremental sends the whole "
+                             "book in one request (saved setting, otherwise on)")
     parser.add_argument("--source-chars", type=int, default=None,
                         help="Maximum source characters per paragraph-aligned window, including separators; "
                              "paragraphs longer than this limit are split into bounded chunks. "

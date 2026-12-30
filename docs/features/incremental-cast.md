@@ -1,8 +1,23 @@
-# Experimental incremental cast discovery (#1931)
+# Cast list in parts: incremental cast discovery (#1931)
 
-In Setup, enable **Experimental incremental cast and Step 2 aliases**, then Save
-Configuration. It is off by default. Set **Cast source characters per request**
-(default 30,000) and **Cast reply budget (tokens)** (default 8,000).
+The app builds the cast list in parts by default (#3781). To send the whole book in
+one request instead, clear **Experimental incremental cast and Step 2 aliases** in
+Setup, then Save Configuration.
+
+The default applies only to settings that never held this option. If your saved
+settings have it off, it stays off until you turn it on. The change also leaves saved
+cast lists as they are. If such settings started a script run before the default
+changed, that run resumes with the option off, unless you changed something else
+about it. This covers the Script tab, batches, and the command line.
+
+If you save this option for the first time while a batch is starting, the batch stops
+and keeps the saved progress of its books. Start the batch again to use the saved
+option. A batch can also stop a book because its saved checkpoint does not match the
+current settings. To resume that book, put back the setting that you changed. To start
+the book over, turn this option off.
+
+Set **Cast source characters per request** (default 30,000) and **Cast reply budget
+(tokens)** (default 8,000).
 The reply budget also applies to the existing whole-book mode. Profile input,
 output and total-context limits still apply; these controls do not enlarge them.
 
@@ -10,8 +25,8 @@ Build cast list processes every character of the same prepared source generation
 uses, in consecutive windows. Each request includes the complete validated roster
 with every retained alias from all earlier windows. Only source text counts toward
 the character target; instructions and the growing roster also consume context.
-The whole-book 1,200,000-character limit remains in the default mode. Experimental
-mode can process larger books without dropping a tail or truncating the roster.
+The whole-book 1,200,000-character limit remains in whole-book mode. Building in
+parts can process larger books without dropping a tail or truncating the roster.
 Windows pack complete paragraphs and end at blank-line paragraph breaks, including
 blank lines containing Unicode whitespace. Unicode line separators (U+2028) follow
 the same rule; a single Unicode paragraph separator (U+2029) is also a paragraph
@@ -59,7 +74,7 @@ window has three attempts. If the last reply is malformed, the build reads the o
 windows, saves a separate partial file and ends with an error. If the last reply is cut
 off, the build stops at that window. It then saves a partial file only if it already
 refused an earlier window. Other unfinished or unknown completion
-reasons are refused in experimental mode even if the JSON parses. No repair of truncated JSON is attempted.
+reasons are refused in a build in parts even if the JSON parses. No repair of truncated JSON is attempted.
 
 A description such as "the guard" or a title such as "the Doctor" does not join the rows
 of two characters, because two characters can share it. That is also true if neither of
@@ -98,7 +113,7 @@ source quotes** in the **Script** tab and use the current cast as a draft. Selec
 rows, choose **Merge selected** and approve the draft. Or give both rows the same voice.
 
 Two descriptions can claim one name, such as "the guard [Toby]" and "the tall man [Toby]".
-Then Toby gets his own row, so that he does not disappear from the cast. The default
+Then Toby gets his own row, so that he does not disappear from the cast. The
 whole-book mode does the same, but there the name gets no row if a character who claims it
 already has another name in the cast. A group is more than one person. So if a row for a group has
 two names or more, and no other row has them, each of these names gets its own row.
@@ -141,15 +156,15 @@ Usage totals cover accepted window responses only, excluding discarded attempts 
 questions about names. Each question records its own usage. A
 missing usage field stays unknown rather than being counted as zero.
 Configured profile limits check the full prompt, including the roster, before each
-experimental window. If limits are undeclared, the provider can still reject a
+window. If limits are undeclared, the provider can still reject a
 request; the character target alone cannot guarantee model-context fit.
 
 The switch also appends explicit canonical-name/alias associations to every Step 2
 request, including the default prompt, alternate variants and custom presets.
-The prompt preview uses the current experimental checkbox and synthetic sample aliases.
+The prompt preview uses the current checkbox and synthetic sample aliases.
 Request sizing uses the same evidence. Generation logs a diagnostic if the switch is on
 but no cast aliases are loaded; building a cast remains optional. Step 2 validation/canonicalization remains
-unchanged. The opt-in and alias evidence participate in checkpoint identity; legacy
+unchanged. The switch and alias evidence participate in checkpoint identity; legacy
 prompts and checkpoint semantics stay unchanged with the switch off. Existing
 alias-oriented variants retain their previous behavior when it is off.
 
@@ -165,7 +180,7 @@ python -u app/cast_list.py synthetic.txt --out cast.json --incremental --source-
 python -u app/three_pass_generate.py synthetic.txt --cast-file cast.json --cast-aliases
 ~~~
 
-Use --no-incremental or --no-cast-aliases to override the opt-in.
+Use --no-incremental or --no-cast-aliases to turn it off for one run.
 
 POST /api/cast_list/build accepts strip_front_matter plus optional incremental,
 source_chars and max_tokens overrides. Omitted controls use the saved configuration.

@@ -1184,7 +1184,7 @@
             document.getElementById('tp-unquoted-must-be-narrator').checked = g.three_pass_unquoted_must_be_narrator !== false;
             document.getElementById('tp-keep-whole-batch').checked = g.three_pass_keep_whole_batch === true;
             document.getElementById('tp-group-rule').checked = g.three_pass_group_rule === true;
-            document.getElementById('cast-list-incremental').checked = g.cast_list_incremental === true;
+            document.getElementById('cast-list-incremental').checked = g.cast_list_incremental !== false;
             document.getElementById('tp-speaker-traits').checked = g.three_pass_speaker_traits === true;
         }
 

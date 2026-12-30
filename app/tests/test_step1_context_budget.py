@@ -25,7 +25,7 @@ from three_pass_run_spec import canonical_spec
 from tests.test_step1_plan_and_reasoning import _synthetic_cjk_book, _synthetic_english_book
 import ruijerd_batch_script_jobs
 from tests.refactor_patch_helpers import patch_family
-from tests.script_router_family import SCRIPT_ROUTER_FAMILY
+from tests.script_router_family import NO_CAST_YET, SCRIPT_ROUTER_FAMILY
 from tests.three_pass_family import THREE_PASS_FAMILY
 import sylphiette_segment_cut_plan
 import sylphiette_segment_step
@@ -912,7 +912,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
         with patch.object(ruijerd_batch_script_jobs, "get_output_source_cut_plan", return_value=(False, checkpoint, "a" * 64)):
             try:
                 _, identity = script.get_batch_script_sizing(
-                    {"output_path": "book.json"}, text, settings, 8192, [500], None)
+                    {"output_path": "book.json"}, text, settings, 8192, [500], NO_CAST_YET)
             except KeyError as error:
                 self.fail(f"Valid checkpoint job rejected: {error}")
         self.assertEqual(("book.json", "a" * 64), identity[1:])
@@ -920,14 +920,14 @@ class BatchReasoningPreflightTests(unittest.TestCase):
     def test_cached_sizing_matches_fresh_capacity_and_checks_rescue_windows(self):
         settings = script.get_script_sizing_settings(self._config())
         text = "A bell rang."
-        report, identity = script.get_batch_script_sizing({}, text, settings, 8192, [500], None)
+        report, identity = script.get_batch_script_sizing({}, text, settings, 8192, [500], NO_CAST_YET)
         job = {"prepared_source": {"preflight": {"report": report, "identity": identity}}}
         with patch.object(ruijerd_batch_script_jobs, "build_three_pass_request_preflight",
                           wraps=tp.build_three_pass_request_preflight) as scan:
-            cached, key = script.get_batch_script_sizing(job, text, settings, 8192, [500], None)
+            cached, key = script.get_batch_script_sizing(job, text, settings, 8192, [500], NO_CAST_YET)
             self.assertEqual((report, identity), (cached, key))
             scan.assert_not_called()
-            changed, new_key = script.get_batch_script_sizing(job, text, settings, 8192, [250, 500], None)
+            changed, new_key = script.get_batch_script_sizing(job, text, settings, 8192, [250, 500], NO_CAST_YET)
             self.assertNotEqual(identity, new_key)
             self.assertEqual(1, scan.call_count)
             self.assertEqual(2, sum(r["stage"] == "segment_context_rescue" for r in changed["requests"]))
@@ -937,13 +937,13 @@ class BatchReasoningPreflightTests(unittest.TestCase):
         text = '"Come home."'
 
         def check(source, delta, old_windows, new_windows, reuse):
-            report, key = script.get_batch_script_sizing({}, source, settings, 0, old_windows, None)
+            report, key = script.get_batch_script_sizing({}, source, settings, 0, old_windows, NO_CAST_YET)
             context = report["worst_predicted_tokens"] + delta
             job = {"prepared_source": {"preflight": {"report": report, "identity": key}}}
             with patch.object(ruijerd_batch_script_jobs, "build_three_pass_request_preflight",
                               wraps=tp.build_three_pass_request_preflight) as scan:
                 try:
-                    result, _ = script.get_batch_script_sizing(job, source, settings, context, new_windows, None)
+                    result, _ = script.get_batch_script_sizing(job, source, settings, context, new_windows, NO_CAST_YET)
                 except KeyError as error:
                     self.fail(f"Complete sizing receipt rejected: {error}")
                 except TokenBudgetError:
@@ -999,7 +999,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
         plain_total = (len(system) + len(rescue_user) + 2) // 3 + 512 + 512
         tight_context = plain_total + 200  # 2129
         with self.assertRaisesRegex(TokenBudgetError, "Pass-1"):
-            script.get_batch_script_source_preflight({}, target, settings, tight_context, [500], None)
+            script.get_batch_script_source_preflight({}, target, settings, tight_context, [500], NO_CAST_YET)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1052,7 +1052,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
         )
         for ctx, expect_mid_rescue in ((exact_mid_rescue - 1, 0), (exact_mid_rescue, 1)):
             with self.subTest(ctx=ctx, expect_mid_rescue=expect_mid_rescue):
-                rep = script.get_batch_script_source_preflight({}, book, settings_multi, ctx, [500], None)
+                rep = script.get_batch_script_source_preflight({}, book, settings_multi, ctx, [500], NO_CAST_YET)
                 mid_prompt = (len(sys_mid) + len(mid_rescue_user) + 2) // 3
                 mid_rows = [
                     r for r in rep["requests"]
@@ -1131,7 +1131,7 @@ class BatchReasoningPreflightTests(unittest.TestCase):
             "three_pass_attribute_batch_size": 5,
         })
         settings = script.get_script_sizing_settings(cfg)
-        report = script.get_batch_script_source_preflight({}, quoted, settings, 8192, [500], None)
+        report = script.get_batch_script_source_preflight({}, quoted, settings, 8192, [500], NO_CAST_YET)
         seg_rows = [r for r in report["requests"] if r["stage"] == "segment"]
         self.assertTrue(seg_rows)
         self.assertLessEqual(max(r["predicted_total_tokens"] for r in seg_rows), 8192)

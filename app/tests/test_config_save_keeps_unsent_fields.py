@@ -168,7 +168,7 @@ class AttributionPresetSaveTests(unittest.TestCase):
 
     def test_preview_respects_experimental_alias_switch(self):
         legacy = asyncio.run(system_module.attribution_preview(
-            system_module.AttributionPreviewRequest()))
+            system_module.AttributionPreviewRequest(cast_aliases=False)))
         experimental = asyncio.run(system_module.attribution_preview(
             system_module.AttributionPreviewRequest(cast_aliases=True)))
         self.assertNotIn('VALIDATED CAST ALIASES', legacy['user_message'])
@@ -194,8 +194,13 @@ class AttributionPresetSaveTests(unittest.TestCase):
         self.assertIn('|1|', spoken_preview["user_message"])
 
         edited = asyncio.run(system_module.attribution_preview(
-            system_module.AttributionPreviewRequest(variant="michel2", user_prompt="MY INSTRUCTION")))
+            system_module.AttributionPreviewRequest(
+                variant="michel2", user_prompt="MY INSTRUCTION", cast_aliases=False)))
         self.assertTrue(edited["user_message"].endswith("MY INSTRUCTION"))
+        with_aliases = asyncio.run(system_module.attribution_preview(
+            system_module.AttributionPreviewRequest(variant="michel2", user_prompt="MY INSTRUCTION")))
+        self.assertTrue(with_aliases["user_message"].startswith(
+            edited["user_message"] + "\n\nVALIDATED CAST ALIASES "))
         from fastapi import HTTPException
         with self.assertRaises(HTTPException):
             asyncio.run(system_module.attribution_preview(

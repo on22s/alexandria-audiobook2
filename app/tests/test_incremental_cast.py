@@ -459,7 +459,7 @@ class IncrementalCastTests(unittest.TestCase):
                     self.calls += 1
                     return build_reply()
 
-            for extra in (['--incremental'], []):
+            for extra in (['--incremental'], ['--no-incremental']):
                 with self.subTest(reply=label, extra=extra), tempfile.TemporaryDirectory() as directory:
                     source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
                     source.write_text('Synthetic dialogue.', encoding='utf8')
@@ -868,7 +868,7 @@ class IncrementalCastTests(unittest.TestCase):
     def test_saved_configuration_drives_cli_defaults_and_explicit_off_wins(self):
         from cast_list_settings import get_cast_list_settings
         from config_settings import GenerationConfig
-        self.assertEqual({'incremental': False, 'source_chars': 30000, 'max_tokens': 8000}, get_cast_list_settings({}))
+        self.assertEqual({'incremental': True, 'source_chars': 30000, 'max_tokens': 8000}, get_cast_list_settings({}))
         config = {'generation': {'cast_list_incremental': True, 'cast_list_source_chars': 20, 'cast_list_max_tokens': 12345}}
         with tempfile.TemporaryDirectory() as directory:
             source, out = Path(directory) / 'book.txt', Path(directory) / 'cast.json'
