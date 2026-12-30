@@ -13,8 +13,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
+import core
 from core import AppError
 from routers import dataset_builder
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import can_symlink
 
 
@@ -163,7 +165,7 @@ class DatasetBuilderDeleteAndStateSafetyTests(unittest.TestCase):
 
         with TestClient(self.app) as client, \
              patch.object(dataset_builder, "check_global_gpu_lock"), \
-             patch.object(dataset_builder, "claim_gpu_task") as claim, \
+             patch_family((core, dataset_builder), "claim_gpu_task") as claim, \
              patch.object(dataset_builder, "reserve_background_task") as reserve:
             for dot_name in (".hidden", " .hidden", "..hidden"):
                 with self.subTest(dot_name=dot_name):
@@ -296,7 +298,7 @@ class DatasetBuilderDeleteAndStateSafetyTests(unittest.TestCase):
 
         with TestClient(self.app) as client, \
              patch.object(dataset_builder, "check_global_gpu_lock"), \
-             patch.object(dataset_builder, "claim_gpu_task") as claim, \
+             patch_family((core, dataset_builder), "claim_gpu_task") as claim, \
              patch.object(dataset_builder, "reserve_background_task") as reserve:
             listed = client.get("/api/dataset_builder/list")
             self.assertEqual(200, listed.status_code, listed.text)
@@ -419,7 +421,7 @@ class DatasetBuilderDeleteAndStateSafetyTests(unittest.TestCase):
 
         with TestClient(self.app) as client, \
              patch.object(dataset_builder, "check_global_gpu_lock"), \
-             patch.object(dataset_builder, "claim_gpu_task") as claim:
+             patch_family((core, dataset_builder), "claim_gpu_task") as claim:
             for label, raw in payloads:
                 with self.subTest(case=label):
                     state_path.write_bytes(raw)

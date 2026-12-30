@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 from fastapi import HTTPException
 import core
 from routers import dataset_builder
+from tests.refactor_patch_helpers import patch_family
 from tests.test_support import can_symlink, use_private_cpu_fixture_lock
 
 _SYMLINK_SKIP_REASON = 'symlink creation not permitted (WinError 1314 / host refusal)'
@@ -197,7 +198,7 @@ class DatasetBuilderRegressionTests(unittest.TestCase):
                 before = (self.root / "voice/state.json").read_bytes()
                 with patch.object(dataset_builder, "project_manager", manager), \
                      patch.object(dataset_builder, "check_global_gpu_lock"), \
-                     patch.object(dataset_builder, "claim_gpu_task") as claim, \
+                     patch_family((core, dataset_builder), "claim_gpu_task") as claim, \
                      patch.object(dataset_builder.logger, "exception"):
                     with self.assertRaises(HTTPException) as raised:
                         asyncio.run(dataset_builder.dataset_builder_generate_sample(request))

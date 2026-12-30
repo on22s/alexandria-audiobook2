@@ -44,8 +44,34 @@ def get_deep_json_array():
     return b'[' * 1_000_000 + b'0' + b']' * 1_000_000
 
 
+@contextmanager
+def _time_started_threads():
+    """Yield a list. Each thread that this one starts, or its helpers start, adds its CPU time when it ends."""
+    seconds, inside, start = [], threading.local(), threading.Thread.start
+    inside.on = True
+
+    def start_timed(thread):
+        if getattr(inside, 'on', False):
+            run = thread.run
+
+            def run_timed():
+                inside.on = True
+                try:
+                    run()
+                finally:
+                    seconds.append(time.thread_time())   # the clock of a new thread starts at zero
+            thread.run = run_timed
+        start(thread)
+
+    with patch.object(threading.Thread, 'start', start_timed):
+        yield seconds
+
+
 def get_cpu_seconds(call):
-    """Return the CPU time of call(), which other programs hardly change.
+    """Return the CPU time of call(), which other programs and threads hardly change.
+
+    A thread that call() starts and waits for counts too: on Windows a scan with a
+    deadline runs in one. Any other thread of the process does not (#4523).
 
     The garbage collector stays off: a full collection takes longer the more a test
     process holds, and it would count for the call during which it happens to run.
@@ -53,9 +79,15 @@ def get_cpu_seconds(call):
     was_on = gc.isenabled()
     gc.disable()
     try:
-        started = time.process_time()
-        call()
-        return time.process_time() - started
+        if not hasattr(time, 'thread_time'):
+            started = time.process_time()
+            call()
+            return time.process_time() - started
+        with _time_started_threads() as helpers:
+            started = time.thread_time()
+            call()
+            own = time.thread_time() - started
+        return own + sum(helpers)
     finally:
         if was_on:
             gc.enable()
@@ -67,11 +99,22 @@ def assert_linear_time(case, read, get_text, count):
     It takes 4 times as long if its time is linear, 16 times if it is quadratic, and 8
     times is the limit. A number of seconds would be a limit for the computer instead.
     """
+    # A CPU clock on Windows moves in steps of 15.6 ms, so one short call can read as zero
+    # (#4523). The average of three calls is at most 5.2 ms off. That error in `large` and
+    # 8 times in `small` is 47 ms, which the .05 seconds cover.
+    calls = 3 if sys.platform == 'win32' else 1
+
+    def get_seconds(source):
+        def repeat():
+            for _ in range(calls):
+                read(source)
+        return get_cpu_seconds(repeat) / calls
+
     text, long_text = get_text(count), get_text(4 * count)
     small = large = float('inf')
     for _ in range(3):   # a disturbed run is only ever slower
-        small = min(small, get_cpu_seconds(lambda: read(text)))
-        large = min(large, get_cpu_seconds(lambda: read(long_text)))
+        small = min(small, get_seconds(text))
+        large = min(large, get_seconds(long_text))
         if large < 8 * small + .05:
             return
     case.fail(f'{small:.3f} s became {large:.3f} s for four times the text')
@@ -1310,6 +1353,46 @@ class RemoteFilesystemFixtureTests(unittest.TestCase):
             self.assertIsNotNone(process.poll())
 
 
+class RouteCheckPathTests(unittest.TestCase):
+    def test_a_changed_file_keeps_its_name_whatever_git_quotes(self):
+        # tools/api_fuzz --changed-against missed app/é.json (#4432). The files are only
+        # in the index, so a name that this file system refuses can be tested too.
+        from hypothesis import example, given, strategies as st
+        import tests.hypothesis_profile  # noqa: F401 - registers and loads the profile
+        with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[2]), *sys.path]):
+            from tools.api_fuzz import hitogami_routes as routes
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+
+        def run_git(*args, text=''):
+            done = subprocess.run(['git', '-C', folder.name, *args], input=text.encode(), check=True, capture_output=True)
+            return done.stdout.decode().strip()
+
+        def get_tree(blobs):
+            run_git('read-tree', '--empty')
+            run_git('update-index', '-z', '--index-info', text=''.join(f'100644 {blobs[n]}\t{n}\0' for n in blobs))
+            return run_git('write-tree')
+
+        letters = st.sampled_from('é日😀 "\\\t\n\r\x7f\'a1') | st.characters(exclude_categories=['Cs'], exclude_characters='/\0')
+
+        @given(st.text(letters, min_size=1, max_size=8), st.sampled_from(('true', 'false')))
+        @example('é', 'true')
+        @example('é', 'false')
+        @example('é" b\\303', 'false')
+        @example('ends with a space ', 'true')
+        def check(name, quote_path):
+            run_git('config', 'core.quotePath', quote_path)
+            base = get_tree({f'app/_{name}': old, f'app/old{name}.py': old})
+            head = get_tree({f'app/_{name}': new, f'app/new{name}.py': new})
+            self.assertEqual({f'app/_{name}': {2}, f'app/old{name}.py': set(), f'app/new{name}.py': {1, 2}},
+                             routes.git_changed_lines(folder.name, base, head))
+
+        with patch.dict(os.environ, get_isolated_git_environment(), clear=True):
+            run_git('init', '-q')
+            old, new = (run_git('hash-object', '-w', '--stdin', text=text) for text in ('1\n2\n', '1\n3\n'))
+            check()
+
+
 class FixtureCapabilityTests(unittest.TestCase):
     def test_growth_and_not_the_speed_of_the_computer_decides_about_linear_time(self):
         from types import SimpleNamespace
@@ -1325,6 +1408,65 @@ class FixtureCapabilityTests(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, 'for four times the text'):
                         assert_linear_time(self, read, 'word '.__mul__, 10)
                 self.assertTrue(gc.isenabled())
+
+    def test_only_the_threads_that_the_call_starts_count_as_its_cpu_time(self):
+        def burn(seconds=.2):
+            end = time.thread_time() + seconds
+            while time.thread_time() < end:
+                pass
+
+        def run_in_thread(target):
+            worker = threading.Thread(target=target)
+            worker.start()
+            worker.join()
+
+        started, burned = threading.Event(), threading.Event()
+        stranger = threading.Thread(target=lambda: (started.wait(HANG_SECONDS), run_in_thread(burn), burned.set()))
+        stranger.start()
+        self.addCleanup(stranger.join)
+        self.addCleanup(started.set)
+        # A thread of another test works, through a thread that it starts, while the call only waits.
+        self.assertLess(get_cpu_seconds(lambda: (started.set(), burned.wait(HANG_SECONDS))), .1)
+        self.assertTrue(burned.is_set())
+        # A Windows clock step is 15.6 ms, so .2 seconds can read as .18.
+        for label, call in (('own', burn), ('started', lambda: run_in_thread(burn)),
+                            ('nested', lambda: run_in_thread(lambda: run_in_thread(burn)))):
+            with self.subTest(work=label):
+                self.assertGreater(get_cpu_seconds(call), .18)
+
+    def test_the_clock_steps_of_windows_do_not_decide_about_linear_time(self):
+        from types import SimpleNamespace
+        from hypothesis import example, given, strategies as st
+        import tests.hypothesis_profile  # noqa: F401 - registers and loads the profile
+        step = 1 / 64
+
+        def compare(power, seconds, phase):
+            now = [phase * step]
+
+            def read(text):
+                now[0] += seconds * (len(text) / 50) ** power
+
+            def get_time():
+                return now[0] // step * step
+            with patch(__name__ + '.time', SimpleNamespace(thread_time=get_time, process_time=get_time)), \
+                    patch.object(sys, 'platform', 'win32'):
+                assert_linear_time(self, read, 'word '.__mul__, 10)
+
+        phases = st.floats(0, 1, exclude_max=True)
+
+        @given(st.floats(0, .2), phases)
+        @example(.0155, 0)   # one call reads as 0.000 s and 0.062 s
+        @example(.0052, 0)   # three calls read as 0.000 s and 0.062 s in total
+        def pass_linear(seconds, phase):
+            compare(1, seconds, phase)
+
+        @given(st.floats(.0125, .2), phases)
+        @example(.0125, .9)
+        def fail_quadratic(seconds, phase):
+            with self.assertRaisesRegex(AssertionError, 'for four times the text'):
+                compare(2, seconds, phase)
+        pass_linear()
+        fail_quadratic()
 
     def test_windows_bash_cold_start_retries_once_and_caches_only_native_shell(self):
         from types import SimpleNamespace
