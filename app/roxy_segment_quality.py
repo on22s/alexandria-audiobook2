@@ -135,8 +135,9 @@ _REPLY_PAUSE = lazy_compile(
     r"(?:[?!？！]{1,2}[\s—–―-]*|[—–―-]\s*)?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–-]*[?!？！]{1,2})?")
 _SINGLE_PAUSE_DASH = lazy_compile(r"([—–-])\s*’")
 # Signs between two ellipses of one row. Written against the first and spaced
-# from the second (`…! …`) they are the first one's. Any other could be either's.
-_SHARED_PAUSE_SIGN = lazy_compile(r"(?![?!？！]{1,2}\s)[\s—–-]*[?!？！]{1,2}")
+# from the second (`…! …`) they are the first one's. Any other could be either's,
+# unless more signs follow (`… ??!…`, `…?—!…`): the second ellipsis has the last ones.
+_SHARED_PAUSE_SIGN = lazy_compile(r"(?![?!？！]{1,2}\s)[\s—–-]*[?!？！]{1,2}(?![\s\S]*[?!？！])")
 
 
 class _PauseMark(NamedTuple):
@@ -533,16 +534,24 @@ def _get_pause_turn_signs(marks, turns, words, offsets, spoken_signs):
     return found
 
 
+def _get_pause_dot_length(text):
+    """-> how many dots the first ellipsis in `text` prints. `…` and `...` have the same length."""
+    return len(_get_compact_marks(_REPLY_ELLIPSIS.search(text)[0]).replace("⋯", "..."))
+
+
 def _get_misplaced_pause_row(pieces, marks, words, offsets):
     """-> the row of the first pause with a sign that another pause lost, or None (#3359).
 
     Several pauses at one word position have no words to tell them apart, and a turn without a question or exclamation
     mark agrees with any reply mark. So compare the whole ordered sequence. A reply can drop a sign or add one, as it
-    can beside words, but it cannot move one to another turn. `pieces` is the source sequence (`_get_pause_sequence`),
-    and `marks` has one reply mark per pause.
+    can beside words, but it cannot move one to another turn. In the same way it can print an ellipsis longer or
+    shorter, but it cannot give a turn the length that another turn lost (`…` and `……`). `pieces` is the source
+    sequence (`_get_pause_sequence`), and `marks` has one reply mark per pause.
     """
-    turns = [_get_pause_signs(text) for text, _, own in pieces if own]
-    if len(turns) != len(marks):
+    source_marks = [text for text, _, own in pieces if own]
+    turns = [_get_pause_signs(text) for text in source_marks]
+    # No reply mark fits a source pause such as `。。`, so the marks could belong to other turns.
+    if len(turns) != len(marks) or not all(map(_REPLY_ELLIPSIS.search, source_marks)):
         return None
     before = "".join(text for text, _, _ in itertools.takewhile(lambda piece: piece[2] is False, pieces))
     found = _get_pause_turn_signs(marks, turns, words, offsets, _get_pause_signs(before))
@@ -550,8 +559,12 @@ def _get_misplaced_pause_row(pieces, marks, words, offsets):
     lost = sum((Counter(old) - Counter(new) for old, new in zip(turns, found, strict=True)), Counter())
     reordered = [new != old and Counter(new) == Counter(old) for old, new in zip(turns, found, strict=True)]
     replaced = set(itertools.compress(turns, reordered))
-    for mark, old, new, changed in zip(marks, turns, found, reordered, strict=True):
-        if (Counter(new) - Counter(old)) & lost or changed and new in replaced:
+    sizes = [(_get_pause_dot_length(text), _get_pause_dot_length(mark.text))
+             for text, mark in zip(source_marks, marks, strict=True)]
+    lost_sizes = {size for size, printed in sizes if printed != size}
+    for mark, old, new, changed, (size, printed) in zip(marks, turns, found, reordered, sizes, strict=True):
+        if ((Counter(new) - Counter(old)) & lost or changed and new in replaced
+                or printed != size and printed in lost_sizes):
             return mark.row
     return None
 
@@ -705,10 +718,13 @@ def _get_system_text_mismatch(source, source_tokens, entries, analysis):
     if not taken:
         return mismatch
     masked = _get_system_masked_source(analysis.get("system_masked_source", source), taken)
-    mismatch = _get_model_system_mismatch(
+    rest = _get_model_system_mismatch(
         _get_system_masked_source(source, taken), source_tokens, [row for _, row in kept],
         {**analysis, "system_masked_source": masked})
-    return kept[mismatch - 1][0] if mismatch else mismatch
+    if rest is None:
+        return None
+    # When every row is out, the second check has no row to name.
+    return kept[rest - 1][0] if kept else mismatch
 
 
 def _get_source_label_mismatch(rows, regions, *, model_system=False):
@@ -1201,6 +1217,33 @@ def _get_voiced_retold_tags(source_text, entries, analysis):
     return entries if all(map(operator.is_, rows, entries)) else rows
 
 
+def _get_hidden_pause_mismatch(source, entries, analysis):
+    """-> the index of the first row that breaks the order of the pauses when each SYSTEM pause is speech, or None.
+
+    The mask for the marks of a SYSTEM row without words (`“…?”`) can also hide marks of the pauses beside it, and then
+    a lost or swapped turn does not show (#3357). Speech without its marks hides nothing. `analysis` has no mask yet.
+    """
+    rows = [{**row, "type": "SPOKEN", "text": re.sub(_ANY_DELIMITER, " ", row["text"]).strip()}
+            if is_model_system_row(row, True) and not tokens(row["text"]) else row for row in entries]
+    if rows == entries:
+        return None
+
+    def with_plain_dots(text):
+        # The source can print a pause as `。。` or `・・`, but in a reply only a longer run of them is an ellipsis.
+        return re.sub(r"[・･。｡]{2,}", lambda run: "." * len(run[0]), text)
+
+    for view in get_system_mask_views(get_system_quote_analysis(source, rows, analysis, auto_quote_roles=True)):
+        if not (pauses := view.get("auto_quote_pauses")):
+            continue
+        reply, regions = ([{**part, "text": with_plain_dots(part["text"])} for part in parts]
+                          for parts in (rows, view["regions"]))
+        mismatch = _get_pause_mismatch(
+            with_plain_dots(view.get("system_masked_source", source)), reply, pauses, True, regions)
+        if mismatch is not None:
+            return mismatch
+    return None
+
+
 def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *,
                                     quoted_must_be_spoken=True,
                                     unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False,
@@ -1215,11 +1258,15 @@ def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *
             and isinstance(entries, list) and entries):
         analysis = analysis or analyze_outer_quote_regions(source_text, earlier_reading=False)
         if model_system and any(is_model_system_row(row, True) for row in entries):
-            analysis = get_system_quote_analysis(source_text, entries, analysis, auto_quote_roles=True)
-            views = get_system_mask_views(analysis)
-            if len(views) > 1:
-                reports = [_validate_typed_segment_quality(source_text, entries, view, **options) for view in views]
-                return next((report for report in reports if not report["passed"]), reports[0])
+            unmasked, analysis = analysis, get_system_quote_analysis(
+                source_text, entries, analysis, auto_quote_roles=True)
+            if analysis is not unmasked:
+                reports = [_validate_typed_segment_quality(source_text, entries, view, **options)
+                           for view in get_system_mask_views(analysis)]
+                report = next((report for report in reports if not report["passed"]), reports[0])
+                mismatch = _get_hidden_pause_mismatch(source_text, entries, unmasked) if report["passed"] else None
+                return report if mismatch is None else _get_pause_refusal(
+                    report, source_text, entries, unmasked, mismatch)
     else:
         return _validate_segment_quality(source_text, entries, analysis, **options)
 
@@ -1245,13 +1292,18 @@ def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *
            for finding in report["findings"]):
         return report
     mismatch = _get_pause_mismatch(source, entries, pauses, model_system, analysis["regions"])
-    if mismatch is not None:
-        finding = {"code": "quote_region_misclassified", "entry_number": mismatch + 1,
-                   "message": "Preserve the source text and order, keeping spoken quotations separate from narration."}
-    elif report["passed"] and not _matches_pause_route(entries, source, analysis, model_system):
+    if mismatch is None and (not report["passed"] or _matches_pause_route(entries, source, analysis, model_system)):
+        return report
+    return _get_pause_refusal(report, source_text, entries, analysis, mismatch)
+
+
+def _get_pause_refusal(report, source_text, entries, analysis, mismatch):
+    """-> `report` with a finding for the row index that breaks the order of the pauses, or for the text (None)."""
+    if mismatch is None:
         finding = {"code": "segment_text_mismatch", "message": "Keep the exact source text in order."}
     else:
-        return report
+        finding = {"code": "quote_region_misclassified", "entry_number": mismatch + 1,
+                   "message": "Preserve the source text and order, keeping spoken quotations separate from narration."}
     findings = [*report["findings"], finding]
     return {**report, "passed": False, "quote_gate": "ran", "findings": findings,
             "rejection_evidence": get_segment_rejection_evidence(

@@ -12,7 +12,7 @@ from generate_script import LLMGenParams
 from tests import hypothesis_profile  # noqa: F401 - register and load the bounded CI profile
 
 
-_PAUSES = st.sampled_from(("…", "…?", "…!", "?…", "!…", "…—", "—…", "…?!", "?…!", "!…?"))
+_PAUSES = st.sampled_from(("…", "…?", "…!", "?…", "!…", "…—", "—…", "…?!", "?…!", "!…?", "……", "……?", "……—"))
 _WORDED = st.sampled_from(("", "Wait…", "Go on", "Tap tap…?", "Ready!"))
 _GAP = st.sampled_from(("", " "))
 _LEAD, _TAG = {"type": "NARRATOR", "text": "Tom looked over."}, {"type": "NARRATOR", "text": "he said."}
@@ -20,20 +20,27 @@ _LEAD, _TAG = {"type": "NARRATOR", "text": "Tom looked over."}, {"type": "NARRAT
 
 @st.composite
 def _get_pause_replies(draw):
-    """-> the worded turn, the pauses, the gap, SYSTEM on or off, whether the order is right, the rows, SYSTEM rows."""
+    """-> the worded turn, the pauses, the gap, SYSTEM on or off, whether the order is right, the rows, SYSTEM rows.
+
+    A reply can lose a turn, and the row of one SYSTEM pause can keep its quotation marks.
+    """
     worded, gap, system = draw(_WORDED), draw(_GAP), draw(st.booleans())
     dots = draw(st.sampled_from(("…", "...")))
     turns = [turn.replace("…", dots) for turn in draw(st.lists(_PAUSES, min_size=1, max_size=4))]
     order = draw(st.permutations(turns))
+    if draw(st.booleans()):
+        del order[draw(st.integers(0, len(order) - 1))]
     texts, voiced = [worded] if worded else [], []
     for turn in order:
         # In a joined row (`… !…`) a sign can belong to either turn, so a longer wrong order needs a row for each turn.
-        if texts and (order == turns or len(turns) == 2) and draw(st.booleans()):
+        if texts and "”" not in texts[-1] and (order == turns or len(turns) == 2) and draw(st.booleans()):
             texts[-1] += " " + turn
             continue
         texts.append(turn)
         if system and draw(st.booleans()):
             voiced.append(len(texts) - 1)
+            if draw(st.booleans()):
+                texts[-1] = f"“{turn}”"
     return worded, turns, gap, system, order == turns, texts, voiced
 
 
@@ -61,7 +68,8 @@ class PauseRowPropertyTests(unittest.TestCase):
             self.assertIs(configured, hypothesis_profile.ACTIVE_SETTINGS, name)
 
     @given(_get_pause_replies())
-    # #3359, #3357, a pair in one row, and a sign that moves to or from the words.
+    # #3359, #3357, a pair in one row, a sign that moves to or from the words, a turn that is lost beside a SYSTEM row
+    # with its marks, and turns of two lengths.
     @example(("Tap tap…", ["…—", "?…"], "", True, False, ["Tap tap…", "?…", "…—"], []))
     @example(("Wait…", ["…?"], "", True, True, ["Wait…", "…?"], [1]))
     @example(("", ["…!", "…?"], "", True, True, ["…! …?"], [0]))
@@ -70,6 +78,9 @@ class PauseRowPropertyTests(unittest.TestCase):
     @example(("", ["…", "?…"], " ", False, True, ["… ?…"], []))
     @example(("Go on", ["…", "?…"], "", False, False, ["Go on ?…", "…"], []))
     @example(("Tap tap…?", ["…!", "…", "…?!"], "", False, False, ["Tap tap…?", "…?!", "…", "…!"], []))
+    @example(("", ["…?", "…!"], " ", True, False, ["“…?”"], [0]))
+    @example(("Go on", ["…?", "…!"], " ", True, True, ["Go on", "“…?”", "…!"], [1]))
+    @example(("Wait…", ["…?", "……?"], " ", False, False, ["Wait…", "……?", "…?"], []))
     def test_each_pause_keeps_its_place(self, reply):
         # The source order passes on every path, and any other order fails on every path.
         worded, turns, gap, system, accepted, texts, voiced = reply
@@ -77,6 +88,11 @@ class PauseRowPropertyTests(unittest.TestCase):
         quotes = gap.join(f"“{text}”" for text in ([worded] if worded else []) + turns)
         chunk = f"Tom looked over. {quotes} he said."
         self.assertEqual((accepted,) * 3, _get_verdicts([chunk], [[_LEAD, *rows, _TAG]], 0, system=system))
+        # Before a worded turn, the marks of a SYSTEM row can hide the next pause.
+        chunk = f"Tom looked over. {quotes} “Go on.”"
+        found = _get_verdicts([chunk], [[_LEAD, *rows, {"type": "SPOKEN", "text": "Go on."}]], 0, system=system)
+        if not accepted or not any("”" in text for text in texts):
+            self.assertEqual((accepted,) * 3, found)
 
     @given(turns=st.lists(st.tuples(st.one_of(_PAUSES, _WORDED.filter(bool), st.just("Right")),
                                     st.sampled_from(("", " ", "—", "?", " — ", " … ", ".", " She left. "))),
