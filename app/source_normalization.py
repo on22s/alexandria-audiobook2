@@ -395,10 +395,22 @@ def neutralize_lossy_residue(text, substitute=None):
 # A story can open with "All rights reserved." too, so more text after those words counts
 # only when it is the usual legal notice or another publisher line (#4658).
 _ALL_RIGHTS_RESERVED = r"all rights reserved\b"
+_LEGAL_SENTENCE_CHAR = r"(?:U\.\s?[SK]\.|[^.!?…])"
+_COPYRIGHT_STATUTE = r"\bcopyright\s+(?:act|law|conventions?)\b"
+_PROTECTED_WORK = r"(?:book|publication|work|e-?book)\b"
+_REPRODUCTION_NOTICE = (
+    rf"(?:no\s+(?:part|portion)\s+of\s+(?:this|the)|(?:this|the))\s+{_PROTECTED_WORK}"
+    r"[^.!?…]{0,80}?\bmay(?:\s+not)?(?:\s*,[^.!?…]{1,80}?,)?\s+be\s+"
+    r"(?:[^.!?…]{0,80}?\s)?(?:copied|reproduced|transmitted)\b")
+# Require a legal opening and the end of the paragraph. A legal term in a
+# story sentence, or a real notice followed by narration, does not prove a boundary.
 _LEGAL_NOTICE = (
-    r"\W+(?:U\.\s?S\.|[^.!?]){0,200}?\b(?:copyright\s+(?:act|law|convention)|"
-    r"right\s+(?:to\s+reproduce|of\s+reproduction)|"
-    r"may\s+(?:not\s+)?be\s+(?:[^.!?]{0,80}?\s)?(?:copied|reproduced|transmitted)\b)")
+    rf"(?:\.\s+(?:{_REPRODUCTION_NOTICE}|"
+    rf"(?:in accordance with|except as permitted (?:by|under)|under)\s+"
+    rf"{_LEGAL_SENTENCE_CHAR}{{0,100}}?{_COPYRIGHT_STATUTE})"
+    rf"|\s+under\s+{_LEGAL_SENTENCE_CHAR}{{0,100}}?{_COPYRIGHT_STATUTE}"
+    r"|,\s+including\s+the\s+right\s+(?:to\s+reproduce|of\s+reproduction)\b)"
+    rf"{_LEGAL_SENTENCE_CHAR}*[.!]?\Z")
 # Match metadata-shaped lines, not publisher keywords mentioned in prose.
 # Nothing but a rights page is made of these lines, so one of them also shows that
 # the page goes on after an ordinary sentence (#4658).
