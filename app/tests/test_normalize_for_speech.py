@@ -382,9 +382,10 @@ class TestTerminalBoundaryEvidence(unittest.TestCase):
                 with self.subTest(source=source, reading=reading):
                     self.assertEqual(expected, get_speech_normalization(source, reading)['text'])
 
+    # Keep the delivery cue beside a word so concatenation cannot make a tilde range.
     @given(text=st.lists(st.sampled_from((
-        'He ~~ran~~ waited', ' 3-5 days', ' £-500', ' $4.50', '「はい、そうです', '」', '――☆――', '❤️', '1️⃣', '♪', '~', '−',
-        '…', '.', '\n',
+        'He ~~ran~~ waited', ' 3-5 days', ' £-500', ' $4.50', '「はい、そうです', '」', '――☆――', '❤️', '1️⃣', '♪', 'Oh~',
+        '−', '…', '.', '\n',
     )), max_size=8).map(''.join))
     @example(text='「はい、そうです」')
     @example(text='He ~~ran~~ waited.')
