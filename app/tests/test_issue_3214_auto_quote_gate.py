@@ -1136,15 +1136,17 @@ class AutoQuoteGateTests(unittest.TestCase):
                 rows = [{"type": "SPOKEN", "text": t} for t in ("找找找…", marks)]
                 self.assert_cut_marks(rows, marks == "…！？", system)
 
-    def test_opposite_guillemets_still_voice_the_copied_label(self):
-        # #3355. Opposite directions still make this written label speech.
+    def test_opposite_guillemets_narrate_the_copied_label(self):
+        # #3355. The label is written text, whichever way its marks point.
         lead = "Tess heard the gate swing and copied the label"
         tail = "that covered the switch."
         chunks = ["«...", f"！»\n\n{lead} »Lock the windows!« {tail}"]
-        rows = [{"type": "SPOKEN", "text": "！"}, *narrated(lead),
-                {"type": "SPOKEN", "text": "Lock the windows!"}, *narrated(tail)]
         analysis = list(pq.iter_chunk_quote_analyses(chunks))[1]
-        self.assertTrue(worker.validate_segment_for_params(chunks[1], rows, self.params, analysis)["passed"])
+        for kind in ("SPOKEN", "NARRATOR"):
+            rows = [{"type": "SPOKEN", "text": "！"}, *narrated(lead),
+                    {"type": kind, "text": "Lock the windows!"}, *narrated(tail)]
+            self.assertEqual(worker.validate_segment_for_params(chunks[1], rows, self.params, analysis)["passed"],
+                             kind == "NARRATOR")
 
     def test_correct_source_label_resumes(self):
         # #3356: exact recovery reads the source-backed label too.
@@ -1230,15 +1232,16 @@ class AutoQuoteGateTests(unittest.TestCase):
                         *narrated("she called.")]
                 self.assert_pause_reply("Tamar stepped forward. 「Gale…」「…—」「—…」 she called.", rows, True, system=system)
 
-    def test_indirect_hearing_leads_still_refuse_the_command(self):
-        # #3354. These leads still lack evidence for the spoken reading.
+    def test_indirect_hearing_leads_accept_the_command(self):
+        # #3354. The clause behind the command does not say whether somebody heard or read it, so the reply decides.
         before = ("‘…", [{"type": "SPOKEN", "text": "…"}])
         words, tail = "Close the hatch! Start the pumps!", "that came from the bridge."
         for lead in ("I caught the", "Mara could make out the"):
-            rows = [{"type": "SPOKEN", "text": "?"}, *narrated(lead), {"type": "SPOKEN", "text": words},
-                    *narrated(tail)]
-            for system in (False, True):
-                self.assert_pause_reply(f'?’\n\n{lead} "{words}" {tail}', rows, False, system=system, before=before)
+            for kind in ("SPOKEN", "NARRATOR"):
+                rows = [{"type": "SPOKEN", "text": "?"}, *narrated(lead), {"type": kind, "text": words},
+                        *narrated(tail)]
+                for system in (False, True):
+                    self.assert_pause_reply(f'?’\n\n{lead} "{words}" {tail}', rows, True, system=system, before=before)
 
     def test_split_pause_keeps_a_labelled_word_narrated_before_a_relative_clause(self):
         # A lexical label is written evidence even before a relative clause.
@@ -1383,13 +1386,13 @@ class AutoQuoteGateTests(unittest.TestCase):
         rows = [*narrated("Tom looked over."), {"type": "SPOKEN", "text": "Wait… !…"}, *narrated("he said.")]
         self.assert_pause_reply("Tom looked over. “Wait…” “…?” he said.", rows, True, exact=False)
 
-    def test_merged_single_pauses_at_a_cut_still_fail(self):
-        # #3344 refuses a merged spoken row beside another curly single pause.
+    def test_merged_single_pauses_at_a_cut_share_a_spoken_row(self):
+        # #3344: a merged spoken row beside another curly single pause passes, as beside a curly double one.
         self.assert_pause_reply("He waited. ‘…!’ ‘…", [*narrated("He waited."), {"type": "SPOKEN", "text": "…! …"}],
-                                False, system=False, after="?’ He left.")
+                                True, system=False, after="?’ He left.")
         before = ("He left. ‘?", [*narrated("He left."), {"type": "SPOKEN", "text": "?"}])
         self.assert_pause_reply("…’ ‘…!’ she said.", [{"type": "SPOKEN", "text": "… …!"}, *narrated("she said.")],
-                                False, system=False, before=before)
+                                True, system=False, before=before)
 
     def test_padded_pause_keeps_the_live_neighbour_punctuation_rule(self):
         for space in (" ", "\u202f"):

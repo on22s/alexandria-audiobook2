@@ -21,6 +21,7 @@ from dialogue_spans import (
 from roxy_quote_vocabulary import (
     _AUTO_WORDS,
     _PAIRED_QUOTE_CHARS,
+    _PAUSE_HALF,
     _QUOTE_CHARS,
     _SELF_PAIRED,
     _SIGN_BEHIND_CLOSER,
@@ -383,7 +384,28 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
     previous_end = 0
     failed_at = None
 
-    def consume(start, end, role, skip=()):
+    def is_pause(start, end):
+        """Is this quotation only a pause, or the half of one that a chunk edge cuts?"""
+        if 0 <= start and end < len(source):
+            return _PAUSE_BODY.fullmatch(source, start + 1, end) is not None
+        return re.fullmatch(_PAUSE_HALF, source[start + 1:end]) is not None
+
+    def get_shared_pauses():
+        """-> the starts of the pauses that can share the row of the pause right before them (#3344).
+
+        Double quotes let a cut pause and its closed neighbours share one row, so single ones do too.
+        """
+        runs = [[]]
+        for start, end, _ in spans:
+            if is_pause(start, end):
+                if runs[-1] and source[runs[-1][-1][1] + 1:start].strip():
+                    runs.append([])
+                runs[-1].append((start, end))
+        return {start for run in runs if run and (run[0][0] < 0 or run[-1][1] == len(source)) for start, _ in run[1:]}
+
+    shared_pauses = get_shared_pauses()
+
+    def consume(start, end, role, skip=(), *, any_space=False):
         nonlocal current, previous_row, visible_row, previous_end, failed_at
         for match in words.finditer(source, start, end):
             if match.start() in skip:
@@ -397,11 +419,12 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
                     return False
             elif current[0] != match.group() or role is not None and role != current[1]:
                 return False
-            if current[2] == previous_row and not (
+            if current[2] == previous_row and not any_space and not (
                     current_is_system() and _is_system_space_optional(source[previous_end - 1], match.group())):
                 has_space = any(c.isspace() for c in source[previous_end:match.start()])
                 if current[3] != has_space:
                     return False
+            any_space = False
             previous_row = current[2]
             if match.start() not in hidden:
                 visible_row = current[2]
@@ -561,11 +584,15 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
                 and is_bracket_system_row(entries[current[2]]) and current[0] != source[start]):
             return stopped(start)
         role = role or current[1]
-        if (role == "SPOKEN" and previous_row == current[2] and not current_is_system()
+        text = entries[current[2]]["text"] if current[1] else ""  # An unreadable row has no type and may have no text.
+        # A closed pause drops its own marks in a shared row.
+        same_row = role == "SPOKEN" and previous_row == current[2] and not current_is_system()
+        joined = same_row and start in shared_pauses and not text.startswith("‘")
+        if (same_row and not joined
                 and (open_end is None or source[open_end:start].strip())):
             # Only a speech whose paragraph before is left open can go on in the same row (#3784).
             return stopped(start)
-        if (role == "SPOKEN" and 0 <= start < end < len(source) and current[0] == source[start] == "‘"
+        if (role == "SPOKEN" and not joined and 0 <= start < end < len(source) and current[0] == source[start] == "‘"
                 and _PAUSE_BODY.fullmatch(source, start + 1, end)):
             # A complete single pause may retain its literal pair. Its
             # empty word list cannot tell the two spellings apart.
@@ -579,12 +606,13 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
                 source, start, end, tokens(entries[current[2]]["text"]), at_row_start=True,
                 continuations=continuations))
         elif role == "SPOKEN" and (start < 0 or end == len(source)):
-            # A legacy row can keep the delimiter on its exact half.
-            keep_marks = entries[current[2]]["text"] == source[max(0, start):end + 1]
+            # A legacy row can keep the delimiter on its exact half, also in a shared row.
+            half = source[max(0, start):end + 1]
+            keep_marks = text == half or (text.startswith(half) if start < 0 else joined and text.endswith(half))
         else:
             keep_marks = role == "NARRATOR" and current[:2] == (source[start], role)
         if not consume(start if keep_marks else start + 1, end + 1 if keep_marks else end, role,
-                       () if keep_marks else continuations):
+                       () if keep_marks else continuations, any_space=joined):
             return stopped(failed_at)
         return None
 
