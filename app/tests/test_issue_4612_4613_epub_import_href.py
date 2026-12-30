@@ -12,9 +12,12 @@ from hypothesis import example, given, strategies as st
 from alexandria_alignment import load_epub
 from epub_package import _resolve_epub_href, split_epub_navigation_href
 from epub_readaloud import get_spine_documents, validate_epub_readaloud
-from ruijerd_epub_text_import import extract_epub_text, get_epub_resource_text_with_anchors
+from ruijerd_epub_text_import import (
+    _get_xhtml_with_html_references, extract_epub_text, get_epub_resource_text_with_anchors,
+)
 from tests import hypothesis_profile  # noqa: F401
 from tests.test_epub_hidden_attribute import make_epub
+from tests.test_epub_readaloud import _add_ncx
 from tests.test_epub_readaloud_uri import _build, _opf_items, _rewrite, make_epub2, make_epub3
 
 
@@ -25,6 +28,37 @@ def _chapter(body, prolog=''):
 
 
 class XhtmlEntityTests(unittest.TestCase):
+    def _check_unrecoverable_references(self, doc):
+        """Reject XML recovery in both forms. Only bare chapters have an HTML fallback."""
+        self.assertIsNone(_get_xhtml_with_html_references(doc))
+        strict = '<title' in doc or '<script' in doc
+        titled = doc if strict else doc.replace('<body', '<title>T</title><body', 1)
+        with self.assertRaisesRegex(ValueError, 'undefined entity'):
+            extract_epub_text('', archive_bytes=make_epub('', raw_document=titled, toc_links=[]))
+        if not strict:
+            raw = make_epub('', raw_document=doc, toc_links=[])
+            text = ' '.join(extract_epub_text('', archive_bytes=raw).split())
+            aligned = ' '.join(load_epub(io.BytesIO(raw)).split())
+            if '<head>&copy;</head>' in doc:
+                # The HTML readers have always spaced stray head text differently.
+                self.assertEqual(('© Text.', '©Text.'), (text, aligned))
+            else:
+                self.assertEqual(aligned, text)
+
+    def test_bare_chapter_with_loose_markup_keeps_the_html_reader(self):
+        for loose, expected in (
+                ('<p>One.<br>Two.</p>', 'One. Two.'), ('<p>Tom & Ann.</p>', 'Tom & Ann.'),
+                ('<p align=center>Mid.</p>', 'Mid.'), ('<p>One.<p>Two.</p>', 'One. Two.'),
+                ('<P>Upper.</p>', 'Upper.'), ('<p>A &unknownx; B.</p>', 'A &unknownx; B.'),
+                ('<section epub:type="chapter"><p>In.</p></section>', 'In.')):
+            for prolog in ('', '<?xml version="1.0" encoding="utf-8"?>', '<!doctype html>'):
+                doc = f'{prolog}<html><body><p>Caf&eacute;&nbsp;noon.</p>{loose}</body></html>'
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                with self.subTest(loose=loose, prolog=prolog):
+                    text = ' '.join(extract_epub_text('', archive_bytes=raw).split())
+                    self.assertEqual('Café noon. ' + expected, text)
+                    self.assertEqual(' '.join(load_epub(io.BytesIO(raw)).split()), text)
+
     def test_bare_chapter_matches_alignment_with_or_without_a_title(self):
         for head in ('<head><title>Ch 1</title></head>', '',
                      '<head><title>A &amp; B</title><!-- &bogus; --></head>'):
@@ -50,9 +84,8 @@ class XhtmlEntityTests(unittest.TestCase):
                 '<html><section><body>&copy;</body></section></html>',
                 '<html><body><body>&copy;</body></body></html>',
                 '<html><body>One.</body><body>&copy;</body></html>'):
-            raw = make_epub('', raw_document=doc, toc_links=[])
-            with self.subTest(doc=doc), self.assertRaisesRegex(ValueError, 'undefined entity'):
-                extract_epub_text('', archive_bytes=raw)
+            with self.subTest(doc=doc):
+                self._check_unrecoverable_references(doc)
 
     def test_every_reference_must_be_in_body_flow(self):
         for ns in ('', ' xmlns="http://www.w3.org/1999/xhtml"'):
@@ -71,9 +104,8 @@ class XhtmlEntityTests(unittest.TestCase):
                     '<body>&copy;<script title="&nbsp;"/>&mdash;</body>',
                     '<body><p>&copy;</p><p>&notarealentity;</p></body>'):
                 doc = f'<html{ns}>{contents}</html>'
-                raw = make_epub('', raw_document=doc, toc_links=[])
-                with self.subTest(doc=doc), self.assertRaisesRegex(ValueError, 'undefined entity'):
-                    extract_epub_text('', archive_bytes=raw)
+                with self.subTest(doc=doc):
+                    self._check_unrecoverable_references(doc)
 
     @example(refs=['&copy;', '&nbsp;', '&mdash;'])
     @given(refs=st.lists(st.sampled_from([
@@ -127,6 +159,9 @@ class XhtmlEntityTests(unittest.TestCase):
                        '<mi><![CDATA[formula]]></mi></math>',
                        '<textarea><![CDATA[literal]]></textarea>',
                        '<textarea><![CDATA[x > <script>literal]]></textarea>',
+                       '<textarea><![CDATA[x > <!-- unclosed]]></textarea>',
+                       '<TEXTAREA><![CDATA[x > <!-- unclosed]]></TEXTAREA>',
+                       '<script><![CDATA[if (a > 0) { var x = "<!--"; }]]></script>',
                        '<svg xmlns="http://www.w3.org/2000/svg">'
                        '<text><![CDATA[label]]></text></svg>'):
             with self.subTest(markup=markup):
@@ -134,6 +169,33 @@ class XhtmlEntityTests(unittest.TestCase):
                 aligned = ' '.join(load_epub(io.BytesIO(raw)).split())
                 extracted = extract_epub_text('', archive_bytes=raw)
                 self.assertEqual(aligned, ' '.join(extracted.split()))
+
+    def test_cdata_recovery_refuses_unclosed_html_tails_and_keeps_closed_comments(self):
+        for literal in ('x > <!-- closed --> kept', 'x > <!-- closed --!> kept',
+                        'x > <span title="<!--">kept</span>',
+                        'x > <textarea>kept</textarea>',
+                        'x > <ruby>base<rt>reading</rt></ruby>'):
+            doc = _chapter(f'<p>Before &copy; <![CDATA[{literal}]]> after.</p><p>Rest.</p>')
+            raw = make_epub('', raw_document=doc, toc_links=[])
+            with self.subTest(closed=literal):
+                aligned = ' '.join(load_epub(io.BytesIO(raw)).split())
+                extracted = ' '.join(extract_epub_text('', archive_bytes=raw).split())
+                self.assertIn('Rest.', extracted)
+                self.assertEqual(aligned, extracted)
+        for tail in ('<!-- unclosed', '<!-- ok --> <!-- unclosed', '<!--', '<!-- a --',
+                     '<span title="unclosed', "<span title='unclosed",
+                     '<textarea>unclosed', '<xmp>unclosed', '<plaintext>unclosed',
+                     '<iframe src="x">unclosed', '<noembed>unclosed', '<noframes>unclosed',
+                     '<ruby>base<rt>reading', '<ruby>base<rp>(', '<ruby><ruby>inner</ruby>'):
+            body = f'<p>Before &copy; <![CDATA[x > {tail}]]> after.</p><p>Rest.</p>'
+            for doc in (_chapter(body), f'<html><body>{body}</body></html>'):
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                with self.subTest(doc=doc), self.assertRaisesRegex(ValueError, 'invalid XML'):
+                    extract_epub_text('', archive_bytes=raw)
+        # A later real comment could close the first one after losing a paragraph.
+        doc = _chapter('<p>Before &copy; <![CDATA[x > <!-- open]]> Middle.</p><!-- real --><p>Rest.</p>')
+        with self.assertRaisesRegex(ValueError, 'invalid XML'):
+            extract_epub_text('', archive_bytes=make_epub('', raw_document=doc, toc_links=[]))
 
     def test_cdata_recovery_keeps_visibility_and_refuses_exposed_skip_tags(self):
         for suffix, expected in (('', 'Before ©. Keep tail]]> after.'),
@@ -156,9 +218,8 @@ class XhtmlEntityTests(unittest.TestCase):
         raw = make_epub('', raw_document=legacy, toc_links=[])
         self.assertEqual('Café © —words.\n\n© é.', extract_epub_text('', archive_bytes=raw))
         for truncated in ('<html><body title="&copy;"><p>End.</p>', '<html><body><p>End &copy;.</p>'):
-            raw = make_epub('', raw_document=truncated, toc_links=[])
-            with self.subTest(doc=truncated), self.assertRaisesRegex(ValueError, 'undefined entity'):
-                extract_epub_text('', archive_bytes=raw)
+            with self.subTest(doc=truncated):
+                self._check_unrecoverable_references(truncated)
 
     def test_titleless_doctype_keeps_its_existing_html_fallback(self):
         doc = '<!DOCTYPE html><html><body><p>A&nbsp;B.</p></body></html>'
@@ -291,9 +352,47 @@ class BracketedMemberTests(unittest.TestCase):
                             path, '../' + name, epub3_navigation=True))
                         self.assertEqual((None, None), _resolve_epub_href(
                             path, '../../../OEBPS/' + name, epub3_navigation=True))
+                        self.assertEqual((None, None), _resolve_epub_href(
+                            'OEBPS/nav.xhtml', '../..', epub3_navigation=True))
                     outside = _rewrite(raw, path, b'../Text/', b'../../../OEBPS/Text/')
                     with self.assertRaisesRegex(ValueError, 'escapes the archive'):
                         _build(outside)
+
+    def test_missing_bracketed_space_toc_link_skips_or_falls_back_cleanly(self):
+        name = 'Text/[Part 1].xhtml'
+        missing = 'Text/[Missing 1].xhtml'
+        # Single missing TOC link falls back to chapter links instead of failing URI validation.
+        only_missing = make_epub3(zip_path='OEBPS/' + name, href=name, nav_href=missing)
+        _, report = extract_epub_text('', archive_bytes=only_missing, include_report=True)
+        self.assertIn('missing files', report['readaloud_warning'])
+        self.assertNotIn('Invalid URI', report['readaloud_warning'])
+        built, _ = _build(only_missing)
+        self.assertEqual(1, validate_epub_readaloud(built)['toc_links'])
+        href = ET.fromstring(_opf_items(built, 'OEBPS/content.opf')[2]['OEBPS/nav.xhtml']).find('.//{*}a').get('href')
+        self.assertEqual(quote(name), href)
+        # Missing link beside a valid link drops only the dead link and escapes the valid one.
+        mixed = _rewrite(only_missing, 'OEBPS/nav.xhtml', b'</ol>',
+                         f'<li><a href="{name}">Valid Chapter</a></li></ol>'.encode())
+        built_mixed, _ = _build(mixed)
+        self.assertEqual(1, validate_epub_readaloud(built_mixed)['toc_links'])
+        mixed_hrefs = [
+            a.get('href')
+            for a in ET.fromstring(_opf_items(built_mixed, 'OEBPS/content.opf')[2]['OEBPS/nav.xhtml']).findall('.//{*}a')
+        ]
+        self.assertEqual(['Text/[Part%201].xhtml'], mixed_hrefs)
+        # Dead bracketed-with-space nav link with a valid NCX replaces the list from NCX.
+        ncx_xml = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">'
+            '<navMap><navPoint id="p1" playOrder="1"><navLabel><text>NCX Chapter</text></navLabel>'
+            f'<content src="{name}"/></navPoint></navMap></ncx>'
+        )
+        built_ncx, _ = _build(_add_ncx(only_missing, ncx_xml.encode(), keep_nav=True))
+        self.assertEqual(1, validate_epub_readaloud(built_ncx)['toc_links'])
+        ncx_link = ET.fromstring(
+            _opf_items(built_ncx, 'OEBPS/content.opf')[2]['OEBPS/nav.xhtml']).find('.//{*}a')
+        self.assertEqual('NCX Chapter', ncx_link.text)
+        self.assertEqual(quote(name), ncx_link.get('href'))
 
     def test_damaged_source_label_keeps_the_heading_and_escapes_only_spaces(self):
         name = 'Text/[Part 1].xhtml'
@@ -310,9 +409,27 @@ class BracketedMemberTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Invalid URI in nav href'):
             validate_epub_readaloud(corrupt)
 
+        # Check the actual label before validation refuses the query. A placeholder
+        # would produce the same final error as a correctly recovered heading.
+        from nanahoshi_epub_navigation_text import get_epub_navigation_export_bytes
+        labels = []
+
+        def record_label(*args, **kwargs):
+            prepared = get_epub_navigation_export_bytes(*args, **kwargs)
+            labels.append(ET.fromstring(prepared).find('.//{*}a').text)
+            return prepared
+
+        query = _rewrite(raw, path, name.encode(), (name + '?view=1').encode())
+        with patch('epub_readaloud.get_epub_navigation_export_bytes', record_label):
+            with self.assertRaisesRegex(ValueError, 'external'):
+                _build(query)
+        self.assertEqual(['Chapter One'], labels)
+
     def test_safe_source_spelling_and_missing_advisory_items(self):
-        for href in ('Text/[Part%201].xhtml', 'Text/[Part1].xhtml', './Text/[Part1].xhtml'):
-            raw = make_epub3(zip_path='OEBPS/' + unquote(href).removeprefix('./'), href=href)
+        for href in ('Text/[Part%201].xhtml', 'Text/[Part1].xhtml', './Text/[Part1].xhtml',
+                     'Text/sub/../[Part1].xhtml'):
+            target = 'OEBPS/Text/[Part 1].xhtml' if '%20' in href else 'OEBPS/Text/[Part1].xhtml'
+            raw = make_epub3(zip_path=target, href=href)
             with self.subTest(href=href):
                 built, _ = _build(raw)
                 self.assertEqual(href, _opf_items(built, 'OEBPS/content.opf')[0]['c1'].get('href'))
@@ -339,6 +456,12 @@ class BracketedMemberTests(unittest.TestCase):
             raw = make_epub3(zip_path='OEBPS/' + name, href=href, nav_href=quote(name))
             with self.subTest(href=href), self.assertRaisesRegex(ValueError, 'Invalid URI in manifest href'):
                 get_spine_documents(raw)
+        raw_bs = make_epub3(zip_path='OEBPS/Text/ch1.xhtml', href='Text/Bad%5C.xhtml', nav_href='Text/ch1.xhtml')
+        with self.assertRaisesRegex(ValueError, 'Invalid URI in manifest href'):
+            get_spine_documents(raw_bs)
+        bad_ncx = make_epub2(ncx_src='Text/Bad%C2%85.xhtml')
+        with self.assertRaisesRegex(ValueError, 'Invalid URI in NCX href'):
+            _build(bad_ncx)
         with self.assertRaisesRegex(ValueError, 'Invalid URI in nav href'):
             split_epub_navigation_href('chap one.xhtml?parts=[1]', allow_query=True)
 

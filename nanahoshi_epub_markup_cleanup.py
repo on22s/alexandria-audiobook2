@@ -3,6 +3,7 @@ import codecs
 import sys
 import xml.parsers.expat as expat
 from html import escape
+from html.parser import HTMLParser
 from pathlib import Path
 from collections import Counter
 from typing import NamedTuple
@@ -14,6 +15,7 @@ from nanahoshi_epub_html_flow import (
     HTML_RCDATA_TAGS,
     HTML_SKIPPED_TAGS,
     HTML_SKIP_OPEN_RE,
+    Html5CommentMixin,
     _DECODE_DAMAGE_ERRORS,
     _DECODE_DAMAGE_MARK,
     _ENTITY_REF_RE,
@@ -850,6 +852,47 @@ HTML_PROJECTION_RE = re.compile(
     r'<!\[CDATA\[|<[^\s<>/:!?="\']+:(?:%s)[\s/>]' % '|'.join(sorted(_HTML_RULED_NAMES)), re.I)
 
 
+class _HtmlCdataTailProbe(Html5CommentMixin, HTMLParser):
+    """Check that the exposed end of a CDATA section cannot hide later prose."""
+
+    # AFTER-PY310: drop the raw-text fallback once all runtimes know RCDATA (3.14).
+    if not hasattr(HTMLParser, 'RCDATA_CONTENT_ELEMENTS'):
+        CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + (
+            'textarea', 'xmp', 'iframe', 'noembed', 'noframes')
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.hazardous = False
+        self.ruby_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in HTML_SKIPPED_TAGS or tag == 'plaintext':
+            self.hazardous = True
+        elif tag == _RUBY_TAG:
+            self.ruby_depth += 1
+
+    def handle_endtag(self, tag):
+        if tag == _RUBY_TAG and self.ruby_depth:
+            self.ruby_depth -= 1
+
+
+def _is_hazardous_html_cdata_tail(tail: str) -> bool:
+    """Probe exactly the bytes the extractor reads, including the closing ]]>."""
+    if '<' not in tail:
+        return False
+    probe = _HtmlCdataTailProbe()
+    # Like extraction, feed without close(). Flushing at this artificial
+    # boundary could disguise a comment or attribute waiting for more input.
+    probe.feed(tail + ']]>')
+    return bool(
+        probe.hazardous
+        or probe.cdata_elem is not None
+        or probe.ruby_depth
+        or probe.rawdata
+        or getattr(probe, '_pending', None)
+    )
+
+
 def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                      omit_processing_instructions=False, empty_cdata=False, plain_prefixes=False,
                      literal_entities=False, project_foreign=False,
@@ -1071,8 +1114,12 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             # A raw-text close in a script can expose a second skipped
             # element. A textarea instead keeps its entire literal text.
             close = data.find(b'>', cdata_start, end)
-            if close != -1 and HTML_SKIP_OPEN_RE.search(data[close + 1:end].decode('utf-8')):
-                raise ValueError('invalid XML: skipped markup in CDATA with an undefined entity')
+            if close != -1:
+                tail = data[close + 1:end].decode('utf-8')
+                if HTML_SKIP_OPEN_RE.search(tail):
+                    raise ValueError('invalid XML: skipped markup in CDATA with an undefined entity')
+                if not ignored_depth and _is_hazardous_html_cdata_tail(tail):
+                    raise ValueError('invalid XML: unclosed HTML markup in CDATA with an undefined entity')
         if skip_set and not ignored_depth:
             after = end + len(b']]>')
             if not html_cdata_comments:

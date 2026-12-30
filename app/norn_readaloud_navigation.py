@@ -625,9 +625,7 @@ def _get_recovered_nav_href(href, nav_dir, resolver):
     target = _resolve_uri_path(parsed.path, nav_dir, "nav href")
     resolved, recovered = resolver.resolve_navigation_target(target)
     fragment = _decode_nav_href_fragment(href)
-    if resolved is None:
-        return None
-    if not recovered:
+    if resolved is None or not recovered:
         # Keep the exact source spelling apart from the spaces escaped
         # by split_epub_navigation_href, including any encoded fragment.
         return parsed.geturl() if ' ' in href else None

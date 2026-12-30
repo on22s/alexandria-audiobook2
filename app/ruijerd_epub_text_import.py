@@ -700,8 +700,8 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     and a DOCTYPE whose internal subset or identifiers could carry literal
     skip markup makes the whole nonspoken prolog be omitted at the root
     element (its lexical start is not directly reported by Expat).
-    A chapter without a title can still need the XML pass to check where
-    undeclared names occur. Otherwise keep the fast path for plain markup.
+    A chapter without a title takes the XML pass only if its named references
+    can be recovered. Otherwise it keeps the tolerant path, loose markup included.
     This helper is invoked only for application/xhtml+xml resources (see
     extract_epub_text): if the resource is not XML well-formed, a genuine
     ExpatError rejects actionably with the pending ignored element named
@@ -716,7 +716,7 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     if (not has_skip and not has_hidden_attr
             and not omit_head and not (needs_xhtml_projection(html_content)
                                        and is_well_formed_xml(html_content))
-            and not html_cdata_comments and not _has_xhtml_named_reference(html_content)):
+            and not html_cdata_comments and _get_xhtml_with_html_references(html_content) is None):
         return get_tolerant_xhtml_markup(html_content)
 
     def track_hidden(name, attrs, line, inside_ignored, in_hidden, hidden_start):
@@ -924,17 +924,6 @@ _XHTML_REFERENCE = re.compile(
     r'<!DOCTYPE|&(?!(?:amp|lt|gt|apos|quot);)([A-Za-z][A-Za-z0-9]*;)', re.DOTALL)
 
 
-def _has_xhtml_named_reference(content):
-    """Keep declared entities and literal regions on their existing path."""
-    if '&' in content:
-        for match in _XHTML_REFERENCE.finditer(content):
-            if match[1]:
-                return True
-            if match[0] == '<!DOCTYPE':
-                break
-    return False
-
-
 def _are_xhtml_body_references(data, offsets):
     """Require every replacement to lie in the same direct HTML body."""
     # The caller ruled out DTDs. Bound expanded names before asking Expat
@@ -1002,9 +991,12 @@ def _get_xhtml_with_html_references(content):
     """Retry only an undeclared name in an XHTML body without a DTD (#4612)."""
     # Exact names only. Numeric references cannot introduce markup, close
     # an attribute or make a second reference out of an escaped ampersand.
-    if len(content) > MAX_EPUB_XML_MEMBER_BYTES:
+    if '&' not in content or len(content) > MAX_EPUB_XML_MEMBER_BYTES:
         return None
-    if len(content.encode('utf-8')) > MAX_EPUB_XML_MEMBER_BYTES:
+    try:
+        if len(content.encode('utf-8')) > MAX_EPUB_XML_MEMBER_BYTES:
+            return None
+    except UnicodeEncodeError:
         return None
     output = bytearray()
     cursor = 0
@@ -1027,9 +1019,10 @@ def _get_xhtml_with_html_references(content):
         cursor = match.end()
         if len(output) > MAX_EPUB_XML_MEMBER_BYTES:
             return None
+    if not offsets:
+        return None
     output.extend(content[cursor:].encode('utf-8'))
-    if (not offsets or len(output) > MAX_EPUB_XML_MEMBER_BYTES
-            or not _are_xhtml_body_references(output, offsets)):
+    if len(output) > MAX_EPUB_XML_MEMBER_BYTES or not _are_xhtml_body_references(output, offsets):
         return None
     return output.decode('utf-8')
 
