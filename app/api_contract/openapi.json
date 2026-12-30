@@ -2953,6 +2953,30 @@
         "title": "DriftCheckRequest",
         "type": "object"
       },
+      "EarlierVoiceRequest": {
+        "properties": {
+          "book_token": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Book Token",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "speaker": {
+            "title": "Speaker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "book_token",
+          "name",
+          "speaker"
+        ],
+        "title": "EarlierVoiceRequest",
+        "type": "object"
+      },
       "ExistingUploadRequest": {
         "properties": {
           "filename": {
@@ -19052,6 +19076,60 @@
           }
         },
         "summary": "Voice Library Catalog Member"
+      }
+    },
+    "/api/voice_library/earlier_voices": {
+      "get": {
+        "description": "List the voices of old names that a rebuilt cast list renamed or separated, and who could get each one.\n\nThe app assigns nothing by itself. The user gives a voice to one character with the apply route.",
+        "operationId": "voice_library_earlier_voices_api_voice_library_earlier_voices_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Voice Library Earlier Voices"
+      }
+    },
+    "/api/voice_library/earlier_voices/apply": {
+      "post": {
+        "description": "Copy the voice and persona of an old name to one character. The card of the old name stays.",
+        "operationId": "voice_library_apply_earlier_voice_api_voice_library_earlier_voices_apply_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EarlierVoiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Voice Library Apply Earlier Voice"
       }
     },
     "/api/voice_library/favorites/{adapter_id}": {

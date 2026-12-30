@@ -542,6 +542,46 @@
             showActionError(t('casting.saved.create', 'Create saved cast'), error);
         } finally { el('create-collection').disabled = false; }
     }
+    // The server sends the value of an option of #narrator-strategy. Its label is in the language of the page.
+    const getNarratorSelectionLabel = value => document.querySelector(`#narrator-strategy option[value="${value}"]`)?.textContent ?? value;
+    // The sentences are the CAST_NOTES of voice_library.py. An unknown one stays in English (#3748).
+    function formatCastNote(item) {
+        const values = {...item.message_values};
+        for (const field of ['shown', 'wanted', 'previous']) {
+            if (Object.hasOwn(values, field)) { values[field] = getNarratorSelectionLabel(values[field]); }
+        }
+        if (values.reason) {
+            values.reason = describeApiError({message: values.reason.detail, messageKey: values.reason.message_key, messageValues: values.reason.message_values});
+        }
+        const notes = {
+            alias_ended: () => t('voice.cast.note.alias_ended', '"Alias of" is now None for {name} (it was {alias}), because this cast has a voice for {name}.', values),
+            one_person: () => t('voice.cast.note.one_person', '{name} still speaks with the voice of {other}, because both names are one person.', values),
+            one_person_choose: () => t('voice.cast.note.one_person_choose', '{name} still speaks with the voice of {other}, because both names are one person. Choose the same cast voice for {other} too.', values),
+            selection_unused: () => t('voice.cast.note.selection_unused', 'The narrator selection of {name} is now "{shown}", because this cast selects by "{wanted}" but has no saved versions. The book keeps its own: {versions}. To let narration choose from them, set the narrator selection to "{wanted}".', values),
+            selection_unused_states: () => t('voice.cast.note.selection_unused_states', 'The narrator selection of {name} is now "{shown}", because this cast selects by "{wanted}" but has no saved versions. The book keeps its own: the character states. To let narration choose from them, set the narrator selection to "{wanted}".', values),
+            selection_changed: () => t('voice.cast.note.selection_changed', 'The narrator selection of {name} is now "{shown}" (it was "{previous}").', values),
+            version_replaced: () => t('voice.cast.note.version_replaced', 'The saved version {version} of {name} now comes from the cast. The one that had this name stays as {kept}.', values),
+            versions_moved: () => t('voice.cast.note.versions_moved', 'The narrator selection "{shown}" chooses among the saved versions of {name}. So that it chooses from the cast\'s, these versions of the book are now saved candidates: {versions}.', values),
+            versions_moved_changes: () => t('voice.cast.note.versions_moved_changes', 'The narrator selection "{shown}" chooses among the saved versions of {name}. So that it chooses from the cast\'s, these versions of the book are now saved candidates: {versions}. The voice changes that used them are removed.', values),
+            states_chosen: () => t('voice.cast.note.states_chosen', 'The character states of {name} stay in this book, and the narrator selection "{shown}" also chooses among them.', values),
+            changes_stay: () => t('voice.cast.note.changes_stay', 'The voice changes of this book stay. They use these saved versions: {versions}.', values),
+            states_stay: () => t('voice.cast.note.states_stay', 'The character states of {names} keep their own voices.', values),
+            labels_busy: () => t('voice.cast.note.labels_busy', "Voices from cast '{cast}' were applied, but learned character labels could not be saved because the voice library is busy. Confirm the character mappings when applying this cast to another book.", values),
+            labels_failed: () => t('voice.cast.note.labels_failed', "Voices from cast '{cast}' were applied, but learned character labels could not be saved. {reason}", values),
+            labels_failed_log: () => t('voice.cast.note.labels_failed_log', "Voices from cast '{cast}' were applied, but learned character labels could not be saved. Check the server log.", values),
+            members_damaged: () => t('voice.cast.note.members_damaged', 'These saved voices are damaged, so they were left out: {members}. Remove them on the Voices tab, then save them again.', values),
+            book_left_out: () => t('voice.cast.note.book_left_out', "Book '{book}' was left out: {reason}", values),
+        };
+        const name = item.message_key.split('.').pop();
+        return Object.hasOwn(notes, name) ? notes[name]() : item.detail;
+    }
+    // The `warnings` of a match or an apply, in the language of the page. `warning_items` has the same order.
+    function getCastNotes(answer) {
+        return (answer?.warnings || []).map((english, index) => {
+            const item = answer.warning_items?.[index];
+            return item?.detail === english ? formatCastNote(item) : english;
+        });
+    }
     async function reviewCollection() {
         const cast = el('collection').value;
         if (!cast) { showToast(t('casting.saved.choose', 'Choose a saved cast first.'), 'info'); return; }
@@ -587,7 +627,7 @@
                         {title: t('casting.saved.apply-title', 'Apply saved cast?'), actionLabel: t('casting.saved.apply', 'Apply reviewed mappings')})) { return; }
                     if (!current()) { return; }
                     const result = await API.post('/api/voice_library/apply', {cast, mapping, book_token: matched.book_token});
-                    const warnings = result.warnings || [];
+                    const warnings = getCastNotes(result);
                     // The notes stay in the panel, as on the Voices tab. A toast closes before they can be read.
                     if (current()) {
                         panel.replaceChildren(node('p', result.count === 1 ? t('casting.saved.applied.one', 'Applied {count} voice.', {count: result.count}) : t('casting.saved.applied.many', 'Applied {count} voices.', {count: result.count})),
@@ -599,7 +639,7 @@
                 } catch (error) { showActionError(t('casting.saved.apply-action', 'Apply collection'), error); }
                 finally { apply.disabled = false; }
             });
-            panel.replaceChildren(...(matched.warnings || []).map(getNote), table, apply);
+            panel.replaceChildren(...getCastNotes(matched).map(getNote), table, apply);
         } catch (error) {
             if (current()) { panel.replaceChildren(node('p', t('casting.saved.match-failed', 'Could not match this collection. Try again.'), 'text-warning')); showActionError(t('casting.saved.review-action', 'Review collection'), error); }
         }
@@ -1082,7 +1122,57 @@
             showActionError(t('casting.load.action', 'Load casting library'), error);
         }
     };
-    window.CastingLibrary = {parseQuery, filterVoices, countValues, sortVoices, markOf, previewUrl, onReviewKey, getModeVoices, lifecycleOf,
+    // ---- The old voice after a rebuilt cast list renames or separates a character (#3777) ----
+    const earlierVoicesPanel = node('div');
+    let earlierVoicesRequest = 0;
+    async function giveEarlierVoice(offer, speaker, bookToken, control) {
+        control.disabled = true;
+        try {
+            if (typeof flushVoiceSaves === 'function') { await flushVoiceSaves(); }
+            await API.post('/api/voice_library/earlier_voices/apply', {book_token: bookToken, name: offer.name, speaker});
+            showToast(t('voice.earlier.done', '{speaker} now has the voice and persona of {name}.', {speaker, name: offer.name}), 'success');
+        } catch (error) {
+            showActionError(t('voice.earlier.action', 'Give the old voice'), error);
+        } finally { control.disabled = false; }
+        try {
+            if (typeof loadVoices === 'function') { await loadVoices(); }
+        } catch (error) {
+            showActionError(t('voice.reload_failed', 'Voice reload failed'), error);
+        }
+        await loadEarlierVoices();
+    }
+    function getEarlierVoiceNote(offer, bookToken) {
+        const note = node('div', undefined, 'alert alert-info py-2 px-3 small mb-2');
+        const values = {name: offer.name, speakers: offer.speakers.join(', ')};
+        // Not a plural pair: Japanese and Chinese also need two sentences here, "that character" and "one of them".
+        note.append(node('p', offer.speakers.length === 1
+            ? t('voice.earlier.intro.single', '{name} has a voice but no lines in this script. The cast list connects {name} with {speakers}, who has no voice yet. You can give that character the voice and persona of {name}.', values)
+            : t('voice.earlier.intro.several', '{name} has a voice but no lines in this script. The cast list connects {name} with {speakers}, who have no voice yet. You can give one of them the voice and persona of {name}.', values), 'mb-1'));
+        if (offer.persona) { note.append(node('p', '“' + offer.persona + '”', 'mb-1')); }
+        for (const speaker of offer.speakers) {
+            const give = button(t('voice.earlier.give', 'Give to {speaker}', {speaker}), 'btn btn-sm btn-outline-primary me-2 mb-1', () => giveEarlierVoice(offer, speaker, bookToken, give));
+            note.append(give);
+        }
+        return note;
+    }
+    async function loadEarlierVoices() {
+        const request = ++earlierVoicesRequest;
+        let answer = {offers: []};
+        try {
+            answer = await API.get('/api/voice_library/earlier_voices');
+        } catch (error) {
+            console.warn('Could not check for the voices of old names:', error);  // the page works without this help
+        }
+        if (request !== earlierVoicesRequest) { return; }
+        earlierVoicesPanel.replaceChildren(...answer.offers.map(offer => getEarlierVoiceNote(offer, answer.book_token)));
+    }
+    // The cards are drawn again after a change of the book, its script or its voices.
+    const voiceList = document.querySelector('#voices-list');
+    if (voiceList && typeof MutationObserver === 'function') {
+        voiceList.before(earlierVoicesPanel);
+        new MutationObserver(() => { void loadEarlierVoices(); }).observe(voiceList, {childList: true});
+    }
+    window.CastingLibrary = {parseQuery, filterVoices, countValues, sortVoices, markOf, previewUrl, onReviewKey, getModeVoices, lifecycleOf, getCastNotes,
                              getNameKey, getNameGroups, getHealthCounts, getCoverage, chipKey, chipPair,
                              state: () => s};
 })();

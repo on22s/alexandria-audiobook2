@@ -1,5 +1,7 @@
 """The clone-reference gate: normalise, measure, refuse by named rule, record."""
 import asyncio
+import errno
+import hashlib
 import io
 import json
 import os
@@ -1479,6 +1481,156 @@ class ReferenceImportSafetyTests(unittest.TestCase):
         self.assertEqual({}, measures)
         self.assertIn("too long: at least 31.0s", problems[0])
         self.assertFalse(dst.exists())
+
+    def test_measured_sha256_is_the_digest_of_the_whole_file(self):
+        # Longer than one 1 MiB read, so a digest of only the first or the last block is seen too.
+        clip = Path(_write(str(self.root / "long.wav"), _tone(25.0)))
+        content = clip.read_bytes()
+        self.assertGreater(len(content), 1024 * 1024)
+        self.assertEqual(hashlib.sha256(content).hexdigest(), vri.measure_reference_audio(str(clip))["sha256"])
+
+    def test_parent_directory_descriptor_is_closed_even_if_the_sync_fails(self):
+        real_open, real_close = os.open, os.close
+        for sync_error in (None, OSError(errno.EIO, "Input/output error")):
+            with self.subTest(sync_error=sync_error):
+                opened, closed = [], []
+
+                def track_open(path, flags, *args, _opened=opened, **kwargs):
+                    fd = real_open(path, flags, *args, **kwargs)
+                    _opened.append((path, fd))
+                    return fd
+
+                def track_close(fd, *, _closed=closed):
+                    _closed.append(fd)
+                    return real_close(fd)
+
+                with patch.object(vri.os, "open", side_effect=track_open), \
+                     patch.object(vri.os, "close", side_effect=track_close), \
+                     patch.object(vri.os, "fsync", side_effect=sync_error) as sync:
+                    vri._fsync_parent_dir(str(self.root))
+                # Windows has no descriptor for a directory, so nothing is opened there.
+                self.assertEqual([] if os.name == "nt" else [str(self.root)], [path for path, _ in opened])
+                descriptors = [fd for _, fd in opened]
+                self.assertEqual(descriptors, [sent.args[0] for sent in sync.call_args_list])
+                self.assertEqual(descriptors, closed)
+                for fd in descriptors:
+                    with self.assertRaises(OSError):
+                        os.fstat(fd)
+
+    def test_hard_linked_source_is_read_and_only_a_destination_refuses_it(self):
+        src = self._make_good_src()
+        second_name = self.root / "second_name.wav"
+        try:
+            os.link(src, second_name)
+        except OSError as error:
+            self.skipTest(f"hard links are unavailable: {error}")
+        info = os.lstat(src)
+        self.assertEqual(2, info.st_nlink)
+        vri._ensure_regular_stat(info, label="source audio")
+        vri._ensure_regular_stat(info, label="source audio", refuse_hardlink=False)
+        with self.assertRaisesRegex(ValueError, "destination must not be a hard link"):
+            vri._ensure_regular_stat(info, label="destination", refuse_hardlink=True)
+
+        original = src.read_bytes()
+        dst = self.root / "from_link.wav"
+        measures, problems = vri.import_reference_audio(str(src), str(dst))
+        self.assertEqual([], problems)
+        self.assertAlmostEqual(4.0, measures["duration_s"], places=1)
+        self.assertEqual(4.0, vri.measure_reference_audio(str(second_name))["duration_s"])
+        self.assertEqual(original, src.read_bytes())
+
+    def test_zero_inode_cleanup_removes_only_the_file_this_import_published(self):
+        """A cloud drive reports st_ino == 0, so the times must tell this file from one that replaced it."""
+        dst = self.root / "cloud.wav"
+        real_lstat = os.lstat
+        parent_abs, dst_abs = os.path.abspath(self.root), os.path.abspath(dst)
+
+        def clean_up(**changes):
+            """-> True if cleanup removed the file. ``changes`` differ from what was published."""
+            dst.write_bytes(b"PUBLISHED")
+            published = self._stat_clone(real_lstat(dst), st_dev=777, st_ino=0)
+            parent_before = self._stat_clone(real_lstat(self.root), st_dev=777, st_ino=0)
+
+            def cloud_lstat(path):
+                info = self._stat_clone(real_lstat(path), st_dev=777, st_ino=0)
+                if os.path.abspath(path) == parent_abs:  # writing the file made the folder newer
+                    info.st_mtime_ns = parent_before.st_mtime_ns + 5_000_000_000
+                    info.st_ctime_ns = parent_before.st_ctime_ns + 5_000_000_000
+                elif os.path.abspath(path) == dst_abs:
+                    for field, change in changes.items():
+                        setattr(info, field, getattr(published, field) + change)
+                return info
+
+            with patch.object(vri.os, "lstat", side_effect=cloud_lstat):
+                self.assertEqual(not changes, vri._matches_published_stat(published, vri.os.lstat(str(dst))))
+                vri._cleanup_imported_destination(
+                    str(dst), parent_before, None, True, entered_normalize=True, published_stat=published)
+            return not dst.exists()
+
+        self.assertTrue(clean_up(), "a newer parent folder must not keep the orphan")
+        for field in ("st_ctime_ns", "st_mtime_ns", "st_size"):
+            for change in (1, -1):
+                with self.subTest(changed=field, change=change):
+                    self.assertFalse(clean_up(**{field: change}), "another file must stay")
+                    self.assertEqual(b"PUBLISHED", dst.read_bytes())
+
+    def test_a_rename_that_changes_only_ctime_still_matches_a_real_inode(self):
+        clip = self._make_good_src()
+        published = self._stat_clone(os.lstat(clip), st_ino=42)
+        renamed = self._stat_clone(os.lstat(clip), st_ino=42, st_ctime_ns=published.st_ctime_ns + 1)
+        self.assertTrue(vri._matches_published_stat(published, renamed))
+
+    def test_a_windows_path_in_strerror_is_replaced_by_the_error_type(self):
+        for reason in (r"cannot read C:\Users\reader\clip.wav", r"\\server\share\clip.wav is busy"):
+            for error in (PermissionError(errno.EACCES, reason),
+                          PermissionError(errno.EACCES, reason, "clip.wav")):
+                with self.subTest(reason=reason, filename=error.filename):
+                    self.assertEqual(reason, error.strerror)
+                    self.assertEqual("could not decode audio: PermissionError", vri._format_decode_error(error))
+                    self.assertEqual("could not normalise audio: PermissionError",
+                                     vri._format_normalise_error(error))
+
+    def test_a_path_object_that_returns_bytes_is_refused(self):
+        class BytesPath(os.PathLike):
+            def __fspath__(self):
+                return b"clip.wav"
+
+        good = self._make_good_src()
+        for label, call in (
+                ("destination", lambda: vri.normalize_reference_audio(str(good), BytesPath())),
+                ("source audio", lambda: vri.normalize_reference_audio(BytesPath(), str(self.root / "out.wav"))),
+                ("reference audio", lambda: vri.measure_reference_audio(BytesPath()))):
+            with self.subTest(label=label), self.assertRaises(ValueError) as refused:
+                call()
+            self.assertEqual(f"{label} path is invalid", str(refused.exception))
+        self.assertEqual({good}, set(self.root.iterdir()))
+
+    def test_every_decode_failure_starts_with_the_same_words_once(self):
+        """The route shows this text, so a refusal of the source must say that the audio was not decoded."""
+        folder = self.root / "folder.wav"
+        folder.mkdir()
+        dst = str(self.root / "out.wav")
+        with self.assertRaises(ValueError) as refused:
+            vri.normalize_reference_audio(str(folder), dst)
+        self.assertEqual("could not decode audio: source audio must not be a directory", str(refused.exception))
+
+        good = str(self._make_good_src())
+        for inner in ("the audio has no channels", "could not decode audio: the audio has no channels"):
+            with self.subTest(inner=inner), \
+                 patch.object(vri, "get_validated_audio_channel_filter", side_effect=ValueError(inner)), \
+                 self.assertRaises(ValueError) as refused:
+                vri.normalize_reference_audio(good, dst)
+            self.assertEqual("could not decode audio: the audio has no channels", str(refused.exception))
+        self.assertFalse(os.path.exists(dst))
+
+    def test_stereo_is_measured_as_the_mean_of_both_channels(self):
+        loud = np.full(4 * 24000, 0.5, np.float32)
+        for right, peak, silence in ((np.zeros_like(loud), 0.25, 0.0), (-loud, 0.0, 1.0), (loud, 0.5, 0.0)):
+            with self.subTest(right=float(right[0])):
+                clip = _write(str(self.root / "stereo.wav"), np.stack([loud, right], axis=1), subtype="FLOAT")
+                measures = vri.measure_reference_audio(clip)
+                self.assertEqual((4.0, peak, silence),
+                                 (measures["duration_s"], measures["peak"], measures["silence_ratio"]))
 
 
 if __name__ == "__main__":

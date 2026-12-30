@@ -552,7 +552,7 @@ the fields and response for that operation.
 <!-- api-reference-start -->
 ### Routes
 
-366 API operations across 29 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`. Run it after changing a route. The table excludes static mounts and framework routes (`/openapi.json`, `/docs`, `/redoc`).
+368 API operations across 29 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`. Run it after changing a route. The table excludes static mounts and framework routes (`/openapi.json`, `/docs`, `/redoc`).
 
 #### System, config and status (`app/routers/system.py`)
 
@@ -946,6 +946,8 @@ the fields and response for that operation.
 | `POST` | `/api/voice_library/match_bulk` | Fuzzy-match the union of characters across several saved books against a |
 | `POST` | `/api/voice_library/apply` | Apply confirmed cast members onto the current voice_config by the given mapping. |
 | `POST` | `/api/voice_library/apply_bulk` | Apply confirmed cast members onto several saved books' voice_config.json |
+| `GET` | `/api/voice_library/earlier_voices` | List the voices of old names that a rebuilt cast list renamed or separated, and who could get each one. |
+| `POST` | `/api/voice_library/earlier_voices/apply` | Copy the voice and persona of an old name to one character. The card of the old name stays. |
 
 #### Casting (`app/routers/casting.py`)
 

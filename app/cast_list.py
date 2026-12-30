@@ -252,7 +252,8 @@ def main(argv=None):
             cast, response, attempts = request_cast_list(
                 client, llm.get("model_name"), text, settings["max_tokens"],
                 prompt=whole_book_prompt, limits=limits)
-            cast, whole_dropped, private_unattested, refused_names = _finalize_whole_book_cast(cast, text)
+            cast, whole_dropped, private_unattested, refused_names = _finalize_whole_book_cast(
+                cast, text, contested_out=contested_aliases)
             for bad_name, bad_reason in refused_names:
                 log_malformed_cast_reply(
                     f"{bad_name}: {bad_reason}", "Cast window 1/1",
