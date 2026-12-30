@@ -471,21 +471,83 @@ class SplitRepairTests(PageCase):
             with self.subTest(tag):
                 self.assertEqual(["tag"], self.get_cues(f"{self.GENDERS}“But I—” {tag}\n", self.KNOWN + ["NITA"])[6])
 
+    def get_asked(self, paragraph, spoken):
+        """The spoken texts in the question about a wrong speaker right after `paragraph`."""
+        page = f"{self.GENDERS}{paragraph}\n\n“Then go,” said Olaf.\n\n“Wait for me,” said Peter.\n"
+        entries = get_page_entries(page)
+        plan = slips.build_recheck_plan(entries, get_speakers(entries, self.KNOWN + spoken + ["PETER", "PETER"]), page)
+        self.assertEqual({}, plan["repairs"])
+        asked = {entries[index]["text"] for piece in plan["slices"] for index in piece["targets"]}
+        self.assertIn("Then go,", asked)
+        return asked - {"Then go,", "Wait for me,"}
+
     def test_a_dash_hides_no_tag_that_cannot_open_the_next_quotation(self):
         # The interrupted speaker goes on in the same paragraph. The tag settles both lines, so a question about the
         # slip in the next paragraph does not include them.
         for tag in ("began Nita.", "Nita began.", "said Nita,", "began Nita, and stopped."):
             for dash in ("--", "—", "\u2060—"):
-                page = (f"{self.GENDERS}“I was only{dash}” {tag} “Let me speak.”\n\n“Then go,” said Olaf.\n\n"
-                        "“Wait for me,” said Peter.\n")
                 with self.subTest(tag=tag, dash=dash):
-                    entries = get_page_entries(page)
-                    plan = slips.build_recheck_plan(
-                        entries, get_speakers(entries, self.KNOWN + ["NITA", "NITA", "PETER", "PETER"]), page)
-                    asked = {entries[index]["text"] for piece in plan["slices"] for index in piece["targets"]}
-                    self.assertEqual({}, plan["repairs"])
-                    self.assertIn("Then go,", asked)
-                    self.assertTrue(asked.isdisjoint({f"I was only{dash}", "Let me speak."}), asked)
+                    paragraph = f"“I was only{dash}” {tag} “Let me speak.”"
+                    self.assertEqual(set(), self.get_asked(paragraph, ["NITA", "NITA"]))
+                    # And it speaks against anybody else.
+                    self.assertEqual(["tag"], self.get_cues(self.GENDERS + paragraph, self.KNOWN + ["OLAF", "OLAF"])[6])
+
+    def test_an_unclear_tag_protects_a_speaker_but_doubts_nobody(self):
+        # Nita goes on: her tag keeps both lines out of the question about the next paragraph.
+        for words in ("looking at Olaf", "before Olaf could answer", "her hand trembling", "then continued", "as she looked at Olaf",
+                      "while Olaf listened", "when Olaf looked up", "though Olaf shook his head", "the tears in her eyes",
+                      "and she looked at Olaf", "Olaf’s hand in hers", "and stopped"):
+            for paragraph in (f"“I was only—” Nita began, {words}, “trying to help.”",
+                              f"“I was only—” Nita began, {words}. “Let me speak.”"):
+                with self.subTest(paragraph):
+                    self.assertEqual(set(), self.get_asked(paragraph, ["NITA", "NITA"]))
+        self.assertEqual(set(), self.get_asked("“I was only asking” — Nita said — “for you.”", ["NITA", "NITA"]))
+        # Olaf cuts in: her tag is no reason to doubt that the second line is his.
+        for words in ("but Olaf cut in", "as Olaf cut in", "until Olaf broke in", "whereupon Olaf said", "and at once Olaf cried",
+                      "but, before she could finish, Olaf interposed", "when Olaf, who had been listening, suddenly replied",
+                      "only for Olaf to cut in", "and her brother cut in", "and a voice cried"):
+            with self.subTest(words):
+                page = f"{self.GENDERS}“I was only—” Nita began, {words}, “No!”"
+                self.assertEqual([[], []], self.get_cues(page, self.KNOWN + ["NITA", "OLAF"])[6:])
+        # If Step 2 gave her that line too, nothing protects the mistake where the page names him as the next speaker.
+        for words in ("but Olaf cut in", "as Olaf cut in", "whereupon Olaf said", "and Olaf interposed",
+                      "when Olaf, who had been listening, suddenly replied"):
+            with self.subTest(words):
+                self.assertEqual({"I was only—", "No!"}, self.get_asked(f"“I was only—” Nita began, {words}, “No!”", ["NITA", "NITA"]))
+
+    def test_an_action_after_a_quotation_is_not_its_tag(self):
+        for mark in ("—", "--", "\u2060—", "!", "?"):
+            for action in (
+                    "began to pack her suitcase", "began packing her bag", "began a long speech", "began slowly to pack", "began again to pack",
+                    "began her letter", "Began to cry", "continued to pack", "continued walking", "continues the game", "continued on her way",
+                    "went on packing", "went on with her work", "went on up the stairs", "resumed her seat", "resumes his walk",
+                    "returned to her packing", "returned the letter", "returns home", "pursued him", "put in another log", "called a cab",
+                    "called Peter over", "calls it a day", "snapped the lid shut", "said nothing", "said softly that it was late", "replied no more"):
+                with self.subTest(mark=mark, action=action):
+                    self.assertEqual([], self.get_cues(f"{self.GENDERS}“Do not go{mark}” Nita {action}.\n", self.KNOWN + ["OLAF"])[6])
+                    # The one who acts is still the likely speaker, so her own line stays settled.
+                    self.assertEqual(set(), self.get_asked(f"“Do not go{mark}” Nita {action}.", ["NITA"]))
+        # Nor is it the tag of the quotation after it.
+        page = f"{self.GENDERS}“Do not go—” Nita began to pack, “or I shall be sad.”"
+        self.assertEqual([[], []], self.get_cues(page, self.KNOWN + ["OLAF", "OLAF"])[6:])
+
+    def test_a_verb_that_can_also_be_an_action_is_still_a_tag(self):
+        for tag in ("began", "began to say", "began again", "began slowly", "began in a low voice", "began, looking at Olaf", "began, and stopped",
+                    "began with a smile", "went on", "went on after a pause", "continued", "continued to Olaf", "returned with a laugh",
+                    "called", "called out", "called to Olaf", "called after him", "said to her brother"):
+            for mark in ("—", "!"):
+                with self.subTest(tag=tag, mark=mark):
+                    self.assertEqual(["tag"], self.get_cues(f"{self.GENDERS}“I was only{mark}” Nita {tag}.\n", self.KNOWN + ["OLAF"])[6])
+
+    def test_an_interruption_is_not_the_tag_of_the_line_that_it_cuts_off(self):
+        for words in ("interrupted", "interrupted him", "interrupts him with a laugh", "suddenly interrupted"):
+            with self.subTest(words):
+                self.assertEqual([], self.get_cues(f"{self.GENDERS}“But if you—” Nita {words}.\n", self.KNOWN + ["OLAF"])[6])
+                # It rather speaks against her, so it does not settle the line as hers.
+                self.assertEqual({"But if you—"}, self.get_asked(f"“But if you—” Nita {words}.", ["NITA"]))
+        for page in ("“Say no more,” Nita interrupted.\n", "“Say no more!” Nita interrupted him.\n", "“But if you—” interrupted Nita.\n"):
+            with self.subTest(page):
+                self.assertEqual(["tag"], self.get_cues(self.GENDERS + page, self.KNOWN + ["OLAF"])[6])
 
     def test_a_quote_embedded_in_a_narrative_clause_keeps_its_speaker(self):
         page = ("“Will you wait?” She leaned closer to hear what he had said; "

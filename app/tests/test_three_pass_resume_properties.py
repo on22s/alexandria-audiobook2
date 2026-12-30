@@ -281,7 +281,9 @@ _BETWEEN_QUOTES = {
     "?” asked {a}. “": False, ",” said {a}. The door shut. “": False, ",” said {a}.-- “": False, ",” said {a}; “": False,
     ",” said {a}—“": False, ".” “": False, ",” and {b} said, “": False, ",” then {b} said, “": False,
     ",” said {a}, upon {b} saying “": False, ",” said {a}, and the other, “": False,
-    "—” {a} began, but {b} cut in, “": False, "—” {he} began; and then {b}, who had heard it all, replied: “": False}
+    "—” {a} began, but {b} cut in, “": False, "—” {he} began; and then {b}, who had heard it all, replied: “": False,
+    "—” {a} began, as {b} cut in, “": False, "—” {b} began to pack. “": False, "!” {b} went on packing. “": False,
+    "—” {b} interrupted. “": False}
 
 
 @st.composite

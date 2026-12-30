@@ -30,7 +30,7 @@ from functools import lru_cache
 from itertools import pairwise
 
 from lazy_regex import lazy_compile
-from roxy_quote_vocabulary import _SOURCE_TAG_VERBS
+from roxy_quote_vocabulary import _FINITE_CUT_IN_PAT, _SOURCE_TAG_VERBS
 from silent_word_characters import SILENT_WORD_CHARACTERS, WORD_BOUNDARIES
 
 # Fields of a Step 2 row that describe its speaker, so they are wrong once the speaker changes.
@@ -63,7 +63,16 @@ _SUBJECT = (rf"(?:(?:his|her|the|my|their|our)\s+(?:{_WORD}\s+){{0,2}}{_WORD}"
             rf"|{_WORD}(?:\s+[A-Z](?:[\w’'-]*\w)?){{0,3}})")
 _TAG_AFTER = lazy_compile(
     rf"^(?P<punctuation>\W*)(?:(?i:{_VERB})\s+(?P<s1>{_SUBJECT})|"
-    rf"(?P<s2>{_SUBJECT})\s+(?:[a-z]+ly\s+)?(?i:{_VERB})\b)")
+    rf"(?P<s2>{_SUBJECT})\s+(?:[a-z]+ly\s+)?(?P<verb>(?i:{_VERB}))\b)")
+# The quotation is the object of the verb in its tag. A verb with an object of its own tells of something else:
+# "Go--" Nita began to pack. "Go!" Nita went on with her work. "Go?" Nita said nothing.
+_OWN_OBJECT = lazy_compile(
+    r"(?:(?i:began|continue[sd]|went on|resume[sd]|return(?:ed|s)|pursued|put in|call(?:ed|s)|snapped)"
+    r"(?:\s+(?:[a-z]+ly|again))*\s+(?:to\s+(?!say\b)[a-z]|(?:(?:with|on)\s+)?(?:the|his|her|its|their|my|our|your)\b"
+    r"|(?:an?|another|this|that|it|him|them|me|us|you|into|up|down|along|across|through|towards?|past|home|[a-z]+ing)\b"
+    r"|[A-Z])|\w+(?:\s+[a-z]+ly)?\s+(?:nothing|no\s+more|that)\b)")
+# "A--" Nita began, but Olaf cut in, "B."
+_OTHER_SPEAKS = lazy_compile(rf"\b[A-Z][\w’'-]*(?:,[^,]*,)?\s+(?:[a-z]+ly\s+)?(?:{_VERB}|{_FINITE_CUT_IN_PAT}|interposed)\b")
 _TAG_BEFORE = lazy_compile(rf"(?P<s>{_SUBJECT})\s+(?:[a-z]+ly\s+)?(?i:{_VERB})\b[^.!?]*[:,]\W*$")
 # A stop that ends a sentence of narration, not a title.
 _SENTENCE_END = lazy_compile(r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bSt)(?<!\bMrs)[.!?…]")
@@ -130,15 +139,31 @@ def get_paragraph_breaks(source):
 
 
 def get_trailing_tag(text):
-    """The tag after a quotation, unless a dash before it can hand the turn to the paragraph's next quotation.
+    """The tag after a quotation, or None if its words can mean something else than who spoke the quotation."""
+    match = _TAG_AFTER.match(text[:TAG_CHARS])
+    if match is None or match.group("s1"):
+        return match                # "said Olaf" always belongs to the quotation before it
+    if _OWN_OBJECT.match(text, match.start("verb")) or is_interruption(match):
+        return None
+    # "A!" -- Olaf said, "B." can be Olaf's B. But "Olaf said." has ended.
+    can_open_next = _QUOTE_EDGE_DASH.search(match.group("punctuation")) and _NEXT_OPENS.search(text)
+    return None if can_open_next and not _SENTENCE_END.match(text, match.end()) else match
 
-    "A!" -- Olaf said, "B." can be Olaf's B. But "said Olaf" never opens a quotation, and "Olaf said." has ended.
+
+def is_interruption(tag):
+    """Does the tag tell why the quotation breaks off: "A--" Nita interrupted? Then somebody else spoke it."""
+    return tag.group("verb").startswith("interrupt") and _QUOTE_EDGE_DASH.search(tag.group("punctuation"))
+
+
+def get_likely_speaker(text):
+    """Whom a name-first tag after a quotation names, even if it can mean something else than who spoke it, or None.
+
+    This is enough to leave a speaker alone who agrees with it. It is not enough to doubt one who does not.
     """
     match = _TAG_AFTER.match(text[:TAG_CHARS])
-    if (match and match.group("s2") and _QUOTE_EDGE_DASH.search(match.group("punctuation"))
-            and _NEXT_OPENS.search(text) and not _SENTENCE_END.match(text, match.end())):
+    if match is None or match.group("s1") or is_interruption(match) or _OTHER_SPEAKS.search(text, match.end()):
         return None
-    return match
+    return match.group("s2").strip()
 
 
 def get_lead_parts(lead):
@@ -153,7 +178,8 @@ def get_lead_parts(lead):
     if get_trailing_tag(lead) is None:
         # "A!" -- Olaf said, "B." can be Olaf's B. "A--" Olaf began, but Nita cut in, "B." cannot.
         words = lead[tag.end():].rstrip(_OPENING)
-        return None, lead[tag.end():] if _NEW_CLAUSE.search(words) or _PERSON.search(words) else lead
+        return None, lead[tag.end():] if (_OWN_OBJECT.match(lead, tag.start("verb")) or _NEW_CLAUSE.search(words)
+                                          or _PERSON.search(words)) else lead
     end = _SENTENCE_END.search(lead, tag.end())
     cut = end.end() if end else len(lead)
     rest = lead[tag.end():cut]
@@ -200,7 +226,7 @@ def build_page(entries, source, settled=()):
         # A quotation left open at the end of a paragraph is one speech that goes on in the next.
         closing = re.match(r"\W*", row["tail"]).group(0)
         row["closed"] = not QUOTE_MARKS.isdisjoint(closing) or QUOTE_MARKS.isdisjoint(row["lead"][-4:])
-        row["tag"] = get_tag_subject(row)
+        row["tag"], row["likely"] = get_tag_subject(row), get_likely_speaker(row["tail"])
         if row["first"]:
             units.append([])
         units[-1].append(k)
@@ -356,7 +382,8 @@ def find_turn_slips(page, speakers, alias_groups=(), narrator=None):
             for index, verdict in zip(indexes, verdicts, strict=True):
                 if verdict == "against":
                     cues[index].add("tag")
-            if "own" in verdicts and len({get_speaker(k) for k in unit}) == 1:
+            likely = [read_tag(rows[k]["likely"], get_speaker(k), names, genders, teller)[0] for k in unit]
+            if "own" in verdicts + likely and len({get_speaker(k) for k in unit}) == 1:
                 anchors.update(indexes)
         for unit, following in pairwise(chain):
             a, b = rows[unit[-1]], rows[following[0]]

@@ -160,6 +160,48 @@ class WholeRunTests(RecheckCase):
                     self.assertEqual(1, len(model.requests))
                     self.assertIn(f"{{NITA}} “{interrupted}” {tag}.", model.requests[0][1])
 
+    def test_a_modifier_in_a_speech_tag_keeps_the_resumed_line_out_of_recheck(self):
+        modifiers = ("looking at Olaf", "before Olaf could answer", "her hand trembling", "then continued")
+        for dash_number, dash in enumerate(("—", "\u2060—", "--")):
+            for modifier_number, modifier in enumerate(modifiers):
+                with self.subTest(dash=dash, modifier=modifier):
+                    self.output = self.output.with_name(f"script-{dash_number}-{modifier_number}.json")
+                    self.instructed.clear()
+                    interrupted = f"I was only{dash}"
+                    book = (
+                        "They had walked all day, and they were tired and cold.\n\n"
+                        "“We can begin,” said Olaf.\n\n"
+                        f"“{interrupted}” Nita began, {modifier}, “trying to help.”\n\n"
+                        "“Then go,” said Olaf.\n\n"
+                        "“Wait for me,” said Peter.\n\n"
+                    ) + REST
+                    step_2 = {"We can begin,": "OLAF", interrupted: "NITA", "trying to help.": "NITA",
+                              "Then go,": "PETER", "Wait for me,": "PETER"}
+                    model = StubModel({**step_2, interrupted: "PETER", "trying to help.": "PETER", "Then go,": "OLAF"})
+                    rows, _ = self.run_book(model, book=book, step_2=step_2)
+                    self.assert_speakers({**step_2, "Then go,": "OLAF"}, rows)
+                    self.assertEqual(1, len(model.requests))
+                    self.assertIn(f"{{NITA}} “{interrupted}”", model.requests[0][1])
+                    self.assertIn("{NITA} “trying to help.”", model.requests[0][1])
+                    changed = self.get_checkpoint()["turn_slip"]["changed"]
+                    self.assertEqual(["Then go,"], [row["text"] for row in changed.values()])
+                    self.assertEqual("NITA", dict(self.instructed)["trying to help."])
+
+    def test_an_action_after_an_interruption_does_not_take_the_line(self):
+        for number, (dash, action) in enumerate((dash, action) for dash in ("—", "\u2060—", "--") for action in (
+                "began to pack her suitcase", "began packing her bag", "began a long speech", "went on with her packing",
+                "interrupted him")):
+            with self.subTest(dash=dash, action=action):
+                self.output = self.output.with_name(f"script-{number}.json")
+                line = f"Do not go{dash}"
+                book = ("They had walked all day, and they were tired and cold.\n\n“I leave tonight,” said Nita.\n\n"
+                        f"Olaf called after her from the garden gate.\n\n“{line}” Nita {action}.\n\n") + REST
+                step_2 = {"I leave tonight,": "NITA", line: "OLAF"}
+                model = StubModel({**step_2, line: "NITA"})
+                rows, _ = self.run_book(model, book=book, step_2=step_2)
+                self.assert_speakers(step_2, rows)
+                self.assertEqual([], model.requests)
+
     def test_the_question_is_the_measured_one_and_does_not_show_the_present_speakers(self):
         model = StubModel()
         self.run_book(model)
