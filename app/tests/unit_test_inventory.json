@@ -1926,6 +1926,13 @@
     , "tests.test_b2_fe_frontend_safety_js.WorkbenchLocalizationAndSpacingTests.test_workbench_project_list_refresh_failed_has_no_trailing_space_and_separates_button"
     , "tests.test_b2_fe_frontend_safety_js.WorkbenchLocalizationAndSpacingTests.test_workbench_show_action_errors_and_nearby_throws_translate_across_all_locales"
   ]
+  , "test_background_error_credentials": [
+    "tests.test_background_error_credentials.BackgroundErrorCredentialTests.test_a_key_is_masked_before_its_label_can_be_cut_off"
+    , "tests.test_background_error_credentials.BackgroundErrorCredentialTests.test_a_key_on_a_later_line_does_not_reach_the_run_history"
+    , "tests.test_background_error_credentials.BackgroundErrorCredentialTests.test_an_error_without_a_key_keeps_its_text"
+    , "tests.test_background_error_credentials.BackgroundErrorCredentialTests.test_every_message_shape_and_error_kind"
+    , "tests.test_background_error_credentials.BackgroundErrorCredentialTests.test_the_sentence_for_a_refused_file_masks_a_key_in_its_name"
+  ]
   , "test_background_speakers": [
     "tests.test_background_speakers.AbScoringTest.test_cast_alias_credits_full_name_strict_does_not"
     , "tests.test_background_speakers.AbScoringTest.test_incomplete_pass_two_is_refused"
