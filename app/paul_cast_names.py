@@ -10,6 +10,7 @@ import re
 import unicodedata
 from english_noun_heads import HUMAN_ROLE_NOUNS
 from luke_group_labels import (
+    _EU_PERSONAL_TITLES,
     _EXTRA_PERSON_NOUNS,
     _JA_HONORIFIC_ENDINGS,
     _JA_SPOKEN_ROLES,
@@ -918,6 +919,30 @@ def _get_name_without_title(label, single_names=()):
     return plain
 
 
+def _get_personal_titles_and_name(label):
+    """({"miss"}, HART) for MISS HART, and ({"senora"}, ORTEGA) for SEÑORA ORTEGA. "The" and "his" are no titles here."""
+    from pass_quality import _get_speaker_title_and_words
+    titles, words = _get_speaker_title_and_words(label, compare_aliases=True)
+    while len(words) > 1 and get_speaker_identity_key(words[0]) in _EU_PERSONAL_TITLES:
+        titles, words = [*titles, get_speaker_identity_key(words[0])], words[1:]
+    return set(titles) - _DESCRIPTION_START_WORDS, " ".join(words)
+
+
+def _is_titled_name_of(label, other, labels=()):
+    """True if ``label`` is a title and a part of the name ``other``: MISS HART for CLARA HART, whose other ``labels`` can say more (#4594).
+
+    MISS HART is not MR. TOBY HART, and not TOBY HART if he is MR. HART too. MRS. TOBY HART has her husband's first name.
+    """
+    from pass_quality import _MARRIED_WOMAN_TITLES
+    titles, name = _get_personal_titles_and_name(label)
+    if not titles or not name or "st" in titles:        # ST. CLARE is a surname.
+        return False
+    others = [other_titles for other_titles, _ in map(_get_personal_titles_and_name, (other, *labels)) if other_titles]
+    full = _get_personal_titles_and_name(other)[1]
+    return (_is_part_of(name, full) and (not others or titles in others)
+            and not (_MARRIED_WOMAN_TITLES & titles and _is_first_name_of(name, full)))
+
+
 def _is_first_name_and_surname(label, text):
     """True for JOHN DASHWOOD if the book writes John Dashwood, and for HENRY VAN DER LUYDEN.
 
@@ -992,4 +1017,44 @@ def get_cast_with_full_names(cast, dropped, text, *, isolated=()):
                 and _is_build_alias_allowed(plain, name) and _is_first_name_and_surname(plain, text)):
             aliases = [*aliases, plain]
         result.append({**item, "name": name, "aliases": aliases})
+    return result
+
+
+def _get_given_name(label, single_names=()):
+    """ROBERT for ROBERT LEBRUN and THADDEUS for MR. THADDEUS SHOLTO, or "" if the label has no given name before a family name.
+
+    There is no book here to look the name up. So OLD SALLY, FIRST GUARD, FRAU KELLER, KNAVE OF HEARTS and J. HART give none.
+    """
+    from roxy_alias_identity import _DIFFERENT_PERSON_EXTRA_WORDS
+    plain = _get_name_without_title(label, single_names)
+    first, *others = _get_name_words(plain) or ("",)
+    name = (plain.split() or [""])[0]
+    roles = HUMAN_ROLE_NOUNS | _EXTRA_PERSON_NOUNS
+    if (not others or min(len(first), len(others[-1])) < 2 or _get_name_words(name) != (first,) or name.endswith((".", ","))
+            or _get_personal_titles_and_name(plain)[0] or "of" in others or not roles.isdisjoint((first, others[-1]))
+            or first in _NAME_START_WORDS | _DESCRIPTION_START_WORDS | _DIFFERENT_PERSON_EXTRA_WORDS):
+        return ""
+    return name
+
+
+def get_family_cues(groups):
+    """The extra labels that tell the people of one family apart, as a list for each group of cast labels (#4626).
+
+    Next to MADAME LEBRUN, ROBERT LEBRUN gets ROBERT. Next to BARTHOLOMEW SHOLTO, MR. THADDEUS SHOLTO gets THADDEUS and MR. THADDEUS.
+    A word that another row has too tells nobody apart. A title with the family name is no cue either: both brothers can be MR. SHOLTO.
+    """
+    words = [[_get_name_words(label) for label in labels] for labels in groups]
+    rows_with = collections.Counter(word for own in words for word in {word for label in own for word in label})
+    families = collections.Counter(last for own in words for last in {label[-1] for label in own if len(label) > 1})
+    taken, result = {get_speaker_identity_key(label) for labels in groups for label in labels}, []
+    for labels, own in zip(groups, words, strict=True):
+        single_names, cues = {label for label in own if len(label) == 1}, {}
+        for label, its_words in zip(labels, own, strict=True):
+            name = _get_given_name(label, single_names)
+            if name and families[its_words[-1]] > 1 and rows_with[_get_name_words(name)[0]] == 1:
+                titled = label.split()[:label.split().index(name) + 1]
+                cues.update({get_speaker_identity_key(cue): cue for cue in (name, " ".join(titled))})
+        given = {_get_name_words(cue)[-1] for cue in cues.values()}
+        result.append([cue for key, cue in cues.items() if key not in taken and _is_build_alias_allowed(cue, labels[0])]
+                      if len(given) == 1 else [])        # EDWARD REED [CHARLES REED] has two given names.
     return result

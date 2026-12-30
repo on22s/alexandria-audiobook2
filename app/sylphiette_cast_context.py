@@ -232,6 +232,9 @@ def load_cast(path):
     colliding canonical or alias identity, with `kind`, `variants` and, for an
     alias two characters claim, `owners`. The cast list routes return these
     rows for review without refusing the cast (#2468).
+
+    If two people share a family name, `alias_groups` also has the given name
+    that tells them apart, for Step 2 only (#4626). The file stays as it is.
     """
     with open(path, "rb") as handle:
         raw = handle.read()
@@ -239,7 +242,18 @@ def load_cast(path):
         cast = get_cast_from_data(loads_bounded(raw.decode("utf-8"), max_depth=SCRIPT_MAX_JSON_DEPTH))
     except ValueError as exc:
         raise ValueError(f"cast file {get_safe_file_name(path)}: {exc}") from exc
-    return {**cast, "sha256": hashlib.sha256(raw).hexdigest()}
+    return {**get_cast_with_family_cues(cast), "sha256": hashlib.sha256(raw).hexdigest()}
+
+
+def get_cast_with_family_cues(cast):
+    """``cast`` from get_cast_from_data, with ROBERT for ROBERT LEBRUN if MADAME LEBRUN is in the cast too (#4626).
+
+    An answer ROBERT counts as his, because the prompt says that it is his name.
+    """
+    from paul_cast_names import get_family_cues
+    groups = [[*labels, *cues] for labels, cues in zip(cast["alias_groups"], get_family_cues(cast["alias_groups"]), strict=True)]
+    owners = {alias: name for name, *aliases in groups for alias in aliases}
+    return {**cast, "alias_groups": groups, "alias_to_name": owners, "known_names": frozenset(cast["names"]) | frozenset(owners)}
 
 
 def is_cast_alias_allowed(alias, name, *, saved=False):
