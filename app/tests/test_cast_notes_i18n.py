@@ -3,6 +3,7 @@
 The server writes each note in English into `warnings`, and says in `warning_items` which note it is. The page has the
 same sentences in every language. The tests send the real requests and run the real page code. All names are synthetic.
 """
+from html import unescape
 import json
 from pathlib import Path
 import subprocess
@@ -140,6 +141,16 @@ class AnswerTests(LibraryCase):
                                 apply=one)
                 self.assertEqual(([translate(locale, item) for item in match["warning_items"]],
                                   [translate(locale, item) for item in one["warning_items"]]), (page["review"], page["result"]))
+        # The Voices tab too. After a save to saved books it shows the notes of each book, and those of the review again.
+        proposals = [{"character": "ANNA", "line_count": 1, "match": {"key": "anna", "exact": True}}]
+        for locale in CATALOGS:
+            with self.subTest(locale, tab="voices"):
+                shown = run_page(locale, tab={"match": {**match, "proposals": proposals}, "apply": one, "apply_bulk": rows,
+                                              "match_bulk": {**many, "proposals": proposals}})["tab"]
+                expected = {name: [translate(locale, item) for item in answer["warning_items"]] for name, answer in (
+                    ("match", match), ("apply", one), ("match_bulk", many), ("apply_bulk", rows["results"][0]))}
+                expected["apply_bulk"] += expected["match_bulk"]
+                self.assertEqual(expected, {name: [*map(unescape, notes)] for name, notes in shown.items()})
 
     def test_the_labels_warning_says_why(self):
         self.write_pools({"anna": {**HEALTHY, "name": "Anna"}})

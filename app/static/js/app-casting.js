@@ -1144,9 +1144,10 @@
     function getEarlierVoiceNote(offer, bookToken) {
         const note = node('div', undefined, 'alert alert-info py-2 px-3 small mb-2');
         const values = {name: offer.name, speakers: offer.speakers.join(', ')};
+        // Not a plural pair: Japanese and Chinese also need two sentences here, "that character" and "one of them".
         note.append(node('p', offer.speakers.length === 1
-            ? t('voice.earlier.intro.one', '{name} has a voice but no lines in this script. The cast list connects {name} with {speakers}, who has no voice yet. You can give that character the voice and persona of {name}.', values)
-            : t('voice.earlier.intro.many', '{name} has a voice but no lines in this script. The cast list connects {name} with {speakers}, who have no voice yet. You can give one of them the voice and persona of {name}.', values), 'mb-1'));
+            ? t('voice.earlier.intro.single', '{name} has a voice but no lines in this script. The cast list connects {name} with {speakers}, who has no voice yet. You can give that character the voice and persona of {name}.', values)
+            : t('voice.earlier.intro.several', '{name} has a voice but no lines in this script. The cast list connects {name} with {speakers}, who have no voice yet. You can give one of them the voice and persona of {name}.', values), 'mb-1'));
         if (offer.persona) { note.append(node('p', '“' + offer.persona + '”', 'mb-1')); }
         for (const speaker of offer.speakers) {
             const give = button(t('voice.earlier.give', 'Give to {speaker}', {speaker}), 'btn btn-sm btn-outline-primary me-2 mb-1', () => giveEarlierVoice(offer, speaker, bookToken, give));

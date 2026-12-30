@@ -292,7 +292,7 @@
                 <div class="border rounded p-2">
                     <div class="small fw-bold mb-1">${escapeHtml(t('voice.cast.apply-heading', 'Apply "{cast}" to this book', {cast: context.cast}))}</div>
                     <div class="alert alert-light border py-1 px-2 small mb-2"><i class="fas fa-info-circle me-1"></i>${escapeHtml(t('safety.voice.cast_apply_note', 'Review matches before applying.'))} <span class="badge bg-warning text-dark">~score</span> ${escapeHtml(t('safety.voice.cast_apply_note2', "rows are fuzzy guesses — confirm or change the target. Applying replaces those characters' voices. Their saved candidates are kept, and the voice each one has now joins them, unless it is a preset without a persona or any typed text."))}</div>
-                    <div class="mb-2">${getCastApplyWarningsHtml(res.warnings)}</div>
+                    <div class="mb-2">${getCastApplyWarningsHtml(res)}</div>
                     ${anyMatch ? '' : '<div class="alert alert-warning small py-1 px-2">' + escapeHtml(t('voice.cast.no-matches', 'No matches found for this cast.')) + '</div>'}
                     <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
                         <table class="table table-sm table-hover mb-0">
@@ -326,9 +326,14 @@
             return mapping;
         }
 
-        function getCastApplyWarningsHtml(warnings) {
-            return (warnings || []).map(warning =>
+        function getCastApplyWarningsHtml(answer) {
+            return getCastNotes(answer).map(warning =>
                 `<div class="alert alert-warning py-1 px-2 small mt-1 mb-0">${escapeHtml(warning)}</div>`).join('');
+        }
+
+        // app-casting.js has the notes of a cast in every language (#3748).
+        function getCastNotes(answer) {
+            return window.CastingLibrary?.getCastNotes(answer) ?? (answer.warnings || []);
         }
 
         let castApplyPending = false;
@@ -348,7 +353,7 @@
                 if (button) { button.disabled = true; }
                 const res = await API.post('/api/voice_library/apply', { cast: context.cast, mapping, book_token: context.matchBookToken });
                 if (!isCastApplyContextCurrent(context)) { return; }
-                setCastStatus(`<i class="fas fa-check text-success me-1"></i>${escapeHtml(res.count === 1 ? t('voice.cast.applied.one', 'Applied {count} voice', {count: res.count}) : t('voice.cast.applied.many', 'Applied {count} voices', {count: res.count}))}${getCastApplyWarningsHtml(res.warnings)}`);
+                setCastStatus(`<i class="fas fa-check text-success me-1"></i>${escapeHtml(res.count === 1 ? t('voice.cast.applied.one', 'Applied {count} voice', {count: res.count}) : t('voice.cast.applied.many', 'Applied {count} voices', {count: res.count}))}${getCastApplyWarningsHtml(res)}`);
                 await loadVoices();  // re-render cards with the applied configs
             } catch (e) {
                 if (!isCastApplyContextCurrent(context)) { return; }
@@ -472,7 +477,7 @@
                 <div data-cast-bulk-match class="border rounded p-2">
                     <div class="small fw-bold mb-1">${escapeHtml(res.book_count === 1 ? t('voice.cast.bulk-match-heading.one', 'Apply "{cast}" to {count} selected book', {cast, count: res.book_count}) : t('voice.cast.bulk-match-heading.many', 'Apply "{cast}" to {count} selected books', {cast, count: res.book_count}))}</div>
                     <div class="alert alert-light border py-1 px-2 small mb-2"><i class="fas fa-info-circle me-1"></i>${escapeHtml(t('safety.voice.cast_bulk_note', 'Review matches before applying.'))} <span class="badge bg-warning text-dark">~score</span> ${escapeHtml(t('safety.voice.cast_bulk_note2', "rows are fuzzy guesses — confirm or change the target. Each book only receives entries for characters that appear in it. Applying replaces those characters' voices in that book's saved config. Their saved candidates are kept, and the voice each one has now joins them, unless it is a preset without a persona or any typed text."))}</div>
-                    <div class="mb-2">${getCastApplyWarningsHtml(res.warnings)}</div>
+                    <div class="mb-2">${getCastApplyWarningsHtml(res)}</div>
                     ${anyMatch ? '' : '<div class="alert alert-warning small py-1 px-2">' + escapeHtml(t('voice.cast.no-matches', 'No matches found for this cast.')) + '</div>'}
                     <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
                         <table class="table table-sm table-hover mb-0">
@@ -522,7 +527,7 @@
                 const total = successful.reduce((sum, r) => sum + r.count, 0);
                 const rows = res.results.map(r => `
                     <li class="list-group-item d-flex justify-content-between align-items-center py-1 px-2 small">
-                        <div>${escapeHtml(r.name)}${getCastApplyWarningsHtml(r.warnings)}</div>
+                        <div>${escapeHtml(r.name)}${getCastApplyWarningsHtml(r)}</div>
                         <span class="${r.error ? 'text-danger' : 'text-muted'}">${r.error ? escapeHtml(r.message_key
                             ? describeApiError({message: r.error, messageKey: r.message_key, messageValues: r.message_values})
                             : r.error) : escapeHtml(t('voice.cast.bulk-row-applied', '{count} applied', {count: r.count}))}</span>
@@ -532,7 +537,7 @@
                         <div class="small fw-bold mb-1">${escapeHtml(t('voice.cast.bulk-result-heading', '{summary} — cast "{cast}"', {summary, cast}))}</div>
                         <div class="alert alert-light border py-1 px-2 small mb-2"><i class="fas fa-info-circle me-1"></i>${escapeHtml(total === 1 ? t('voice.cast.bulk-total.one', '{count} voice applied in total, across the selected saved books. Your currently loaded book\'s voice settings and audio are unchanged. To use a saved book\'s updated voices, load it from Saved Scripts; loading replaces the current script and chunks.', {count: total}) : t('voice.cast.bulk-total.many', '{count} voices applied in total, across the selected saved books. Your currently loaded book\'s voice settings and audio are unchanged. To use a saved book\'s updated voices, load it from Saved Scripts; loading replaces the current script and chunks.', {count: total}))}</div>
                         <ul class="list-group list-group-flush border rounded mb-2">${rows || '<li class="list-group-item small text-muted py-2 px-2">' + escapeHtml(t('voice.cast.bulk-no-books', 'No books updated.')) + '</li>'}</ul>
-                        <div class="mb-2">${getCastApplyWarningsHtml(match.warnings)}</div>
+                        <div class="mb-2">${getCastApplyWarningsHtml(match)}</div>
                         <button class="btn btn-sm btn-outline-secondary" onclick="renderCastMembers()">${escapeHtml(t('voice.cast.done', 'Done'))}</button>
                     </div>`;
                 setCastStatus(`${failed || !successful.length ? '' : '<i class="fas fa-check text-success me-1"></i>'}${escapeHtml(summary)}`,

@@ -55,6 +55,7 @@ from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting
                             get_voice_lifecycle)
 from cast_list import get_cast_list_path
 from cliff_speaker_dedupe import _has_own_voice
+from paul_cast_parsing import _DESCRIPTION_JOIN_REASON, _GROUP_MERGE_DROPPED_REASON, _SHARED_DESCRIPTION_REASON
 from speaker_identity import get_speaker_identity_key
 from sylphiette_cast_context import get_cast_from_data
 from tts import (VoiceAliasResolutionError, get_resolved_speaker, get_voice_alias, get_voice_config_for_version,
@@ -65,7 +66,7 @@ from voice_candidates import (NARRATOR_SELECTIONS, VERSION_SELECTIONS, get_card_
                               has_voice_to_save, is_chosen_by_narration, is_same_voice)
 from voice_collisions import get_person_key, is_one_voice, require_one_cast_voice_per_person
 from voice_config_store import (InvalidVoiceConfigError, VoiceConfigReadError, ensure_voice_config_storable,
-                                read_voice_config)
+                                get_voice_config_revision, read_voice_config)
 from voice_storage import (_lock_voice_library, translate_library_storage_errors,
                            translate_book_storage_errors, translate_voice_storage_errors)
 from routers.voices import (_apply_book_voice_update, _get_stored_timeline, _refuse_reserved_delivery_version,
@@ -1303,22 +1304,34 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
 
 # ---- The old voice after a rebuilt cast renames or separates a character (#3777) ----
 
+# Why the builder separated a row: its reasons in `dropped_aliases` that connect two real labels of the book.
+_SEPARATED_REASONS = (_DESCRIPTION_JOIN_REASON, _SHARED_DESCRIPTION_REASON, _GROUP_MERGE_DROPPED_REASON)
+_DISPUTED_REASON = "more than one character claims it"
+
+
 def _get_connected_names(document):
     """-> {key of a name: the keys of the other names that the cast list connects with it}.
 
-    A renamed character has its old name among its aliases. If the builder separates a row, `dropped_aliases`
-    has each label and the row that it left, in either order: the name can leave the description, or the reverse."""
+    A renamed character has its old name among its aliases. `dropped_aliases` has each label that left a row, and why.
+    Only some reasons mean that the builder separated a row. The others are for a guess of the model that it refused."""
     rows = {}
     for group in get_cast_from_data(document)["alias_groups"]:
         keys = {get_speaker_identity_key(label) for label in group}
         rows.update(dict.fromkeys(keys, keys))
     connected = {key: row - {key} for key, row in rows.items()}
     provenance = document.get("provenance") if isinstance(document, dict) else None
-    dropped = provenance.get("dropped_aliases") if isinstance(provenance, dict) else None
-    for item in dropped if isinstance(dropped, list) else ():
-        labels = [item.get("alias"), item.get("name")] if isinstance(item, dict) else [None]
+
+    def get_records(field):
+        items = provenance.get(field) if isinstance(provenance, dict) else None
+        return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+    disputed = [item.get("key") for item in get_records("contested_aliases")]
+    for item in get_records("dropped_aliases"):
+        labels, reason = [item.get("alias"), item.get("name")], item.get("reason")
         if all(isinstance(label, str) and label.strip() for label in labels):
             one, other = map(get_speaker_identity_key, labels)
+            # A build of the whole book also gives this reason to a label that is not in the text, and it lists no disputes.
+            if reason not in _SEPARATED_REASONS and not (reason == _DISPUTED_REASON and one in disputed):
+                continue
             for here, there in ((one, other), (other, one)):
                 for key in rows.get(here, {here}):
                     connected.setdefault(key, set()).add(there)
@@ -1353,31 +1366,38 @@ def get_earlier_voices(document, voices, speakers):
     return offers
 
 
-def _get_open_book_earlier_voices(root, snapshot, voices):
-    """The offers for the open book. The caller holds its state. Without a readable cast list there are none."""
+def _get_open_book_cast_path(root, snapshot):
     source = snapshot["identity"].get("input_file_path")
-    if not source or not os.path.isfile(source):
-        return []
-    path = get_cast_list_path(source, root)
-    if not os.path.isfile(path):
-        return []
-    counts = _get_open_book_line_counts()
-    try:
-        document = safe_load_json(path, raise_on_recursion=True, max_depth=SCRIPT_MAX_JSON_DEPTH)
-        return get_earlier_voices(document, voices, sorted(counts, key=lambda name: counts[name], reverse=True))
-    except (ValueError, RecursionError) as error:  # generation refuses this file too, and says why
-        logger.warning("No old voice is offered, because the cast list cannot be read: %s", type(error).__name__)
-        return []
+    if isinstance(source, str) and os.path.isfile(source):
+        try:
+            return get_cast_list_path(source, root)
+        except OSError:
+            return None
+    return None
+
+
+def _get_earlier_voices_answer(snapshot, voices, cast_path):
+    """Build the offers and bind the approval to the cast and the offered voice cards."""
+    document, offers = None, []
+    if cast_path and os.path.isfile(cast_path):
+        counts = _get_open_book_line_counts()
+        try:
+            document = safe_load_json(cast_path, raise_on_recursion=True, max_depth=SCRIPT_MAX_JSON_DEPTH)
+            offers = get_earlier_voices(document, voices, sorted(counts, key=counts.__getitem__, reverse=True))
+        except (ValueError, RecursionError) as error:
+            logger.warning("No old voice is offered, because the cast list cannot be read: %s", type(error).__name__)
+    revisions = [get_voice_config_revision(voices[offer["name"]]) for offer in offers]
+    identity = [get_book_snapshot_token(snapshot), cast_path, document, offers, revisions]
+    token = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=True).encode("ascii")).hexdigest()
+    return {"book_token": token, "offers": [
+        {**offer, "persona": str(voices[offer["name"]].get("description") or "").strip()} for offer in offers]}
 
 
 def _build_earlier_voices_response():
     root = os.path.dirname(VOICE_CONFIG_PATH)
     with ensure_book_state(root):
         snapshot = get_book_snapshot(root, allow_missing_script=True)
-        voices = snapshot["voices"]
-        return {"book_token": get_book_snapshot_token(snapshot), "offers": [
-            {**offer, "persona": str(voices[offer["name"]].get("description") or "").strip()}
-            for offer in _get_open_book_earlier_voices(root, snapshot, voices)]}
+        return _get_earlier_voices_answer(snapshot, snapshot["voices"], _get_open_book_cast_path(root, snapshot))
 
 
 @router.get("/api/voice_library/earlier_voices")
@@ -1398,17 +1418,20 @@ def _apply_earlier_voice(request: EarlierVoiceRequest):
 
     with ensure_book_state(root):
         snapshot = get_book_snapshot(root, allow_missing_script=True)
-        if get_book_snapshot_token(snapshot) != request.book_token:
+        cast_path = _get_open_book_cast_path(root, snapshot)
+        if not cast_path or not os.path.isfile(cast_path):
             refuse()
 
         def transform(current):
-            if not any(offer["name"] == request.name and request.speaker in offer["speakers"]
-                       for offer in _get_open_book_earlier_voices(root, snapshot, current)):
+            answer = _get_earlier_voices_answer(snapshot, current, cast_path)
+            if request.book_token != answer["book_token"] or not any(
+                    offer["name"] == request.name and request.speaker in offer["speakers"] for offer in answer["offers"]):
                 refuse()
             # A cast of one: the character keeps its own states, voice changes and saved voices, as with any cast.
             library = {"casts": {"": {"members": {request.name: {"config": current[request.name]}}}}}
             return _apply_cast_mapping(library, "", {request.speaker: request.name}, current)[0]
-        _apply_book_voice_update(transform, config_path=VOICE_CONFIG_PATH)
+        with file_lock(cast_path, timeout=0.25):
+            _apply_book_voice_update(transform, config_path=VOICE_CONFIG_PATH)
     return {"status": "applied", "name": request.name, "speaker": request.speaker}
 
 

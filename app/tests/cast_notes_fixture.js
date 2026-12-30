@@ -1,5 +1,5 @@
 // The real page code for the notes of a cast (#3748) and for the voices of old names (#3777), on the shared test DOM.
-// This is not browser QA. stdin: {locale, notes, match, apply, offers} -> stdout: what the page shows and sends.
+// This is not browser QA. stdin: {locale, notes, match, apply, tab, offers} -> stdout: what the page shows and sends.
 const fs = require('fs'), path = require('path');
 const root = path.resolve(__dirname, '../..'), read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const dom = read('app/tests/speaker_review_ui_fixture.js');
@@ -23,7 +23,7 @@ const input = JSON.parse(fs.readFileSync(0, 'utf8'));
     };
     list.before = panel => { list.parentElement.children.unshift(panel); panel.parentElement = list.parentElement; };
     let redraw;
-    w.MutationObserver = class { constructor(callback) { redraw = callback; } observe(target, options) { sent.push(['observe', target.id, options]); } };
+    w.MutationObserver = class { constructor(callback) { redraw = callback; } observe(target, options) { sent.push(['observe', target.id, options]); } takeRecords() { return []; } };
     w.console = {...console, warn: (...parts) => logs.push(parts.map(String).join(' '))};
     w.Audio = class { addEventListener() {} pause() {} };
     w.showToast = (message, kind) => toasts.push([kind, message]);
@@ -76,6 +76,25 @@ const input = JSON.parse(fs.readFileSync(0, 'utf8'));
         answer.review = shown();
         get('collection-review').querySelector('button').click(); await settle();
         answer.result = shown();
+    }
+    if (input.tab) {
+        // The Voices tab writes its panel and its status as HTML text, so these two parts only keep the text.
+        const panel = {innerHTML: '', querySelector: () => panel}, status = {innerHTML: ''}, submit = {};
+        const parts = {'cast-panel': panel, 'cast-status': status, 'series-cast-card': {open: true},
+            'btn-cast-apply-submit': submit, 'btn-cast-apply-bulk-submit': submit};
+        const getNotes = part => [...part.innerHTML.matchAll(/<div class="alert alert-warning [^"]*mb-0">(.*?)<\/div>/g)].map(note => note[1]);
+        w.document.getElementById = id => parts[id] ?? null;
+        w.document.querySelectorAll = () => [{dataset: {name: 'one', char: 'ANNA'}}];
+        w.document.querySelector = () => ({value: 'anna'});
+        w.API.post = async url => input.tab[url.split('/').pop()];
+        w.CSS = {escape: String};
+        Object.assign(w, {_selectedCast: 'series', currentBookFilename: 'one', _voiceSaveSnapshot: {}});
+        w.eval(cut(core, 'function escapeHtml(', '\n        }\n') + '}');
+        w.eval(read('app/static/js/app-eris-cast-series.js'));
+        await w.openCastApply(); answer.tab = {match: getNotes(panel)};
+        await w.submitCastApply(); answer.tab.apply = getNotes(status);
+        await w.openCastApplyBulkMatch(); answer.tab.match_bulk = getNotes(panel);
+        await submit.onclick(); answer.tab.apply_bulk = getNotes(panel);
     }
     if (input.offers) {
         const panel = list.parentElement.children[0];
