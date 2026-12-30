@@ -421,8 +421,10 @@ _OBJECT_DETERMINER = (rf"(?:(?!(?:{_PERSONAL_PRONOUN_SUBJECT}|it|that|there|here
 _OBJECT_WORD = (rf"(?!(?:{'|'.join(sorted(_AUTO_CLAUSE_INTRODUCER))}|about|{_PERSONAL_PRONOUN_SUBJECT}|{_OBJECT_DETERMINER})"
                 rf"(?![\w’'-]))\w+(?:[’'-]\w+)*")
 # The verb nearest to a quotation (`.*` is greedy), and its own object right before it: `copied down the notice on the wall`.
+# `caught the “…”` and `made out the “…”` can mean eyes or ears (`perceived`).
 _GOVERNING_VERB = lazy_compile(
-    rf"^(?P<before>.*){_MEDIUM_VERB}(?:\s+(?:down|out|up|over))?(?:\s+{_AUTO_MODIFIER})?\s+"
+    rf"^(?P<before>.*)(?:{_MEDIUM_VERB}|(?<![\w’'-])(?P<perceived>caught|catch(?:es|ing)?|ma(?:de|k(?:es?|ing))(?=\s+out\b))"
+    rf"(?![\w’'-]))(?:\s+(?:down|out|up|over))?(?:\s+{_AUTO_MODIFIER})?\s+"
     rf"(?P<det>{_OBJECT_DETERMINER})(?P<noun>(?:\s+{_OBJECT_WORD}){{0,3}})"
     rf"(?P<place>(?:\s+{_AUTO_PLACEMENT_PREP}\s+{_OBJECT_DETERMINER}(?:\s+{_OBJECT_WORD}){{1,3}}){{0,2}})\s*$", re.I | re.S)
 # Another verb with the same object: `heard and copied the notice`.
@@ -440,7 +442,7 @@ _ADVERBS_BEHIND_NEGATION = lazy_compile(
 
 # `past`, `letters`, `cries` or `hearing` can also be no verb. Only the words before one of these forms can prove that it is,
 # and without a proof the quotation has no role here. Forms that no noun shares need none.
-_VERB_FORM = lazy_compile(r"(?:re)?wr|(?:over)?hear|listen|[\w-]+ed$|said$", re.I)
+_VERB_FORM = lazy_compile(r"(?:re)?wr|(?:over)?hear|listen|[\w-]+ed$|(?:said|caught|made)$", re.I)
 _PREPOSITIONS = "|".join(sorted(_SOURCE_PREP_STOPS | _AUTO_CLAUSE_INTRODUCER))
 _CLAUSE_START = r"(?:^|[,;:—–(\"”’»]|\b(?i:and|or|but|as|when|while|if|because)\b)\s*"
 _LEAD_ADVERBS = rf"(?:\s+{_AUTO_MODIFIER}){{0,2}}\s+$"
@@ -562,14 +564,21 @@ def _get_governing_verb_role(text, start, end):
 
     Heard words are speech and copied ones are narration. Only the nearest verb counts, and only for a quote in its own
     object: `I heard the bell and copied the notice “…”` copies, and `I copied the card, but I heard the “…”` hears.
+    Words that somebody caught or made out can be seen or heard. Only a noun for a cry makes them speech: `caught the cry
+    “…”`, unless the text behind the quote says that somebody painted or never spoke it. A relative clause about a sound, a
+    speaker, an origin or a text is "AMBIGUOUS", and the reply decides. Words can echo off a wall or in a mind, and somebody
+    can shout or write them, so no such clause proves that anybody spoke (#3354).
     """
     # A comma closes the clause before a speech (`she said, pinning the notice, “Go!”`). A colon introduces the words.
     prefix, colon = re.subn(r"\s*:\s*$", "", text[max(0, start - _AUTO_CONTEXT):start])
     suffix = text[end + 1:end + 1 + _AUTO_CONTEXT]
     clause = _GOVERNING_VERB.search(_AUTO_SENTENCE_BREAK.split(_mask_auto_abbreviation_dots(prefix))[-1])
-    if not clause or not _is_verb_use(clause["verb"], clause["before"], noun=clause["noun"]):
+    if not clause:
         return None
-    before, noun, is_heard = clause["before"], clause["noun"], bool(clause["spoken"])
+    verb = clause["verb"] or clause["perceived"]
+    if not _is_verb_use(verb, clause["before"], noun=clause["noun"]):
+        return None
+    before, noun, is_heard = clause["before"], clause["noun"], bool(clause["spoken"] or clause["perceived"])
     follower = "".join(re.findall(r"^\s*([^\W\d_]+)", suffix)).casefold()
     if not noun and follower and follower not in _AUTO_CLAUSE_INTRODUCER:
         return None  # `heard the “Stop!” sign fall`: the quote belongs to the noun behind it.
@@ -585,7 +594,7 @@ def _get_governing_verb_role(text, start, end):
     if re.search(_NEGATION, _CLAUSE_EDGE.split(own)[-1], re.I):
         return None
     clause_lead = re.split(r"[,;:—–()]", before)[-1].lstrip()
-    verb_low = clause["verb"].casefold()
+    verb_low = verb.casefold()
     ambiguous_clause_verb = (not _VERB_FORM.match(verb_low) and not verb_low.endswith("ing")
                              and not _WRITTEN_IN_LEAD.search(before)
                              and not re.search(r"\b(?:that|who|which|to)\s+$", before, re.I))
@@ -593,9 +602,46 @@ def _get_governing_verb_role(text, start, end):
                                             or verb_low.endswith("ing") and _FRONTED_GERUND.match(clause_lead)):
         return None
     if is_heard:
-        if clause["place"] or _VERB_END.search(noun) or _WRITTEN_RELATIVE.match(suffix):
+        if clause["place"] or _VERB_END.search(noun) or not (colon or _is_utterance_object(verb, clause["det"], noun)):
             return None
-        return "SPOKEN" if colon or _is_utterance_object(clause["verb"], clause["det"], noun) else None
+        written = _WRITTEN_RELATIVE.match(suffix)
+        if not clause["perceived"]:
+            return None if written else "SPOKEN"
+        # `that rang out. Nobody moved.`: only the clause itself can deny the words.
+        sentence = _AUTO_SENTENCE_BREAK.split(_mask_auto_abbreviation_dots(suffix), maxsplit=1)[0]
+        marker = re.match(r"^\s*,?\s*(which|that)\b", sentence, re.I)
+        leading_aside = r"^\s*,[^,]+,"
+        relative = sentence
+        if marker:
+            # A paired comma immediately after the marker introduces an aside, not the end of the relative clause.
+            relative = re.sub(leading_aside, " ", sentence[marker.end():], count=1)
+            sentence = f"{marker[1]}{relative}"
+            written = _WRITTEN_RELATIVE.match(sentence)
+        if _singular_auto_noun("".join(noun.split()[-1:])) in _AUTO_VOCAL_NOUNS:
+            # A reduced passive can describe the words. A later action can take them as its object. `“…!” Printed orders lay
+            # on the desk.` starts a new sentence, because the quote holds the mark that ends the one before it.
+            reduced_written = (rf"(?!\s*(?-i:[A-Z][a-z]))\s*,?\s*(?!then\b)(?:{_AUTO_MODIFIER}\s+)?"
+                               rf"(?=[\w-]+ed\b|(?:re)?written\b){_WRITING_VERB}(?!\s+(?:it|them)\b)")
+            if written or re.match(reduced_written, sentence, re.I):
+                return "AMBIGUOUS"
+            cry_edge = rf"{_CLAUSE_EDGE.pattern}|\b(?:if\b|even\s+if\b|(?!even\b){_AUTO_QUALIFIER_FRONTED_ADJUNCT.pattern})"
+            own = re.split(cry_edge, relative, maxsplit=1, flags=re.I)[0] if marker else ""
+            negation = _AUTO_NEGATION.search(own)
+            if negation:
+                # The negation must govern the vocal act itself.
+                remainder = re.sub(leading_aside, " ", relative[negation.end():], count=1)
+                clause = re.split(cry_edge, remainder, maxsplit=1, flags=re.I)[0]
+                auxiliary = rf"^\s*(?:(?:{_AUTO_AUXILIARY}|{_AUTO_REPORT_ADVERB}|do|does|did|be|been|being|ever|even)\s+)*"
+                predicate = re.sub(auxiliary, "", clause, count=1, flags=re.I)
+                voice = (rf"^(?!(?:answer|repl|rejoin|retort)\w*\b)(?:{_HEARING_VERB}|{_UTTERING_VERB}|"
+                         r"speak(?:s|ing)?|spoke|spoken|utter(?:s|ed|ing)?|voic(?:e[ds]?|ing))\b")
+                if re.match(voice, predicate, re.I) or _AUTO_AUDIBLE_PREDICATE.match(predicate):
+                    return "AMBIGUOUS"
+            return "SPOKEN"
+        own = _CLAUSE_EDGE.split(relative, maxsplit=1)[0] if marker else ""
+        is_open = (written or re.search(_NEGATION, own, re.I) or _SPOKEN_RELATIVE.match(sentence)
+                   or _AUTO_AUDIBLE_PREDICATE.match(relative) or _AUTO_ORIGIN_PREDICATE.match(relative))
+        return "AMBIGUOUS" if is_open else None
     if noun:
         text_object = (_WORDS_OBJECT if colon else _TEXT_OBJECT).search(noun)
         # `as she typed the radio called “…”`: the object of the first verb can be the subject of the next one.
@@ -744,9 +790,11 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, o
     whole = prefix + text + suffix
     # A punctuation-only opener can look like a closer, especially when
     # the next quote touches this one. The cut already gives us the pair.
+    # Its guillemets can also run against those of the rest (#3355).
     carried = len(prefix) + len(leading) if prefix.startswith(("«", "»")) else 0
+    stop = len(prefix) + len(text) - len(trailing) if trailing.startswith(("«", "»")) else len(whole)
     unpaired = []
-    paired = _paired_quote_intervals(whole, carried, len(whole), [], unpaired, keep_open_turn=True)
+    paired = _paired_quote_intervals(whole, carried, stop, [], unpaired, keep_open_turn=True)
     trailing_open = None
     if unpaired:
         if not suffix and after and len(unpaired) == 1 and unpaired[0][1] == len(whole):
@@ -757,6 +805,8 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, o
             return {}
     if carried:
         paired.insert(0, (0, carried - 1))
+    if stop < len(whole):
+        paired.append((stop, len(whole) - 1))
     limit = trailing_open if trailing_open is not None else len(whole)
     singles = get_single_quoted_speech_spans(whole[:limit], mixed_siblings=mixed_siblings)
     bounds = _get_pause_bounds(before, whole[:limit], whole[limit:] + after)
@@ -785,13 +835,11 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, o
                  if len(prefix) <= a and b < len(prefix) + len(text)]
     spans = analysis.get("auto_quote_spans") or []
     unsettled = [(a, b) for a, b in intervals if a >= carry_end and _is_unsettled_pause_neighbor(text, a, b)]
-    # Marks that run against those of the cut pause (`«…|!» »Stop!«`) leave open which one opens (#3355).
-    marks = {(half[0], half[-1]) for half in (prefix + leading, trailing + suffix) if half and half[0] != half[-1]}
-    governed = {(a, b): role for a, b in unsettled if (text[b], text[a]) not in marks
-                and (role := _get_governing_verb_role(text, a, b))}
+    governed = {(a, b): role for a, b in unsettled if (role := _get_governing_verb_role(text, a, b))}
     if governed:
         # The verb decides, so the role is no guess that a reply can override. Every other quote reads as it does in a
-        # chunk that no pause crosses, and its guesses stay guesses.
+        # chunk that no pause crosses, and its guesses stay guesses. An ambiguous quote has no role here.
+        governed = {pair: None if role == "AMBIGUOUS" else role for pair, role in governed.items()}
         opens_at = None if trailing_open is None else trailing_open - len(prefix)
         uncut = _get_uncut_reading(text, before, after, leading, trailing, opens_at, analysis)
         positional = _get_positional_spans(

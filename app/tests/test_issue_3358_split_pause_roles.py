@@ -575,10 +575,10 @@ class SplitPauseNeighbourTests(unittest.TestCase):
             for system, kind in itertools.product((False, True), ("SPOKEN", "NARRATOR")):
                 with self.subTest(chunks=chunks, system=system, kind=kind):
                     self.assertEqual(ALL, get_verdicts(chunks, [[spoken("...")], make_rows(kind)], system))
-        # Reversed guillemets opposing a cut pause stay unattributed (#3355).
+        # The verb also decides for guillemets that run against those of the cut pause (#3355).
         rev_guil = list(pq.iter_chunk_quote_analyses(
             ["»…", "!«\n\nI copied the notice «Return by dawn!» twice."]))[1]
-        self.assertIsNone(rev_guil.get("auto_quote_spans"))
+        self.assertEqual([(-1, 1, "SPOKEN"), (24, 40, "NARRATOR")], rev_guil.get("auto_quote_spans"))
         # The half of the next pause is no quote behind the tag, even when original spans were already present.
         for chunks, make_rows, right_role in (
                 (["I copied the notice “Return!” twice. ‘Sorry’ she said „…", "?“"],
