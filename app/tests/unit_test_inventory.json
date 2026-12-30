@@ -5012,6 +5012,7 @@
     , "tests.test_check_pr_text.PullRequestTextTests.test_closing_references_need_plain_text_and_a_keyword_per_issue"
     , "tests.test_check_pr_text.PullRequestTextTests.test_code_is_neither_a_heading_nor_a_comment"
     , "tests.test_check_pr_text.PullRequestTextTests.test_fenced_examples_inside_markdown_containers"
+    , "tests.test_check_pr_text.PullRequestTextTests.test_fences_end_at_a_matching_close_or_the_end_of_the_document"
     , "tests.test_check_pr_text.PullRequestTextTests.test_inline_closing_references_block_even_among_valid_links"
     , "tests.test_check_pr_text.PullRequestTextTests.test_inlines_respect_escapes_and_block_boundaries"
     , "tests.test_check_pr_text.PullRequestTextTests.test_long_texts_and_large_changes_only_warn"
@@ -28125,6 +28126,7 @@
     , "tests.test_speech_verification.FinishedSpeechVerificationTests.test_unavailable_confirmation_retains_primary_evidence_and_never_claims_pass"
     , "tests.test_speech_verification.FinishedSpeechVerificationTests.test_unavailable_render_keeps_the_break_for_a_later_recheck"
     , "tests.test_speech_verification.FinishedSpeechVerificationTests.test_unavailable_short_acoustic_check_never_becomes_no_candidate"
+    , "tests.test_speech_verification.SpeechVerificationFixtureTests.test_mutation_copy_keeps_only_the_required_benchmark_results"
   ]
   , "test_speech_verification_acoustic": [
     "tests.test_speech_verification_acoustic.ShortAcousticEvidenceTests.test_breath_sized_impulses_and_stutter_are_not_utterance_count"
