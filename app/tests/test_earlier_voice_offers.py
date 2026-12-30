@@ -15,7 +15,7 @@ from cast_list import get_cast_list_path
 import generate_script
 from paul_cast_parsing import (_ABSENT_NAME_REASON, _DESCRIPTION_JOIN_REASON, _GROUP_MERGE_DROPPED_REASON, _HELD_NAME_REASON,
                                _SEPARATE_SPEAKER_REASON, _SHARED_DESCRIPTION_REASON)
-from routers import voice_library
+from routers import ruijerd_script_review, voice_library
 from tests import test_incremental_cast as builds, test_voice_collisions as collisions
 from tests.refactor_patch_helpers import patch_family
 from tests.test_cast_apply_keeps_voices import BASS, TENOR, ApplyCase
@@ -251,6 +251,43 @@ class OfferTests(OfferCase):
                 self.assertEqual([], self.names())
                 self.assertEqual(409, self.give(old_name, "MR. HOLT").status_code)
                 self.assertEqual(before, self.config.read_bytes())
+
+    def test_a_roster_edit_can_resolve_a_whole_book_voice_dispute(self):
+        text = "Tom spoke. Harry spoke. Mabel spoke. A man in the yard waved. Tom and Harry laughed."
+        speakers = ["TOM", "HARRY", "MABEL"]
+        rows = [row(name) for name in speakers]
+        self.replace(ruijerd_script_review, DATA_DIR=str(self.root))
+        for replacement, expected, refused in (
+                ([*rows, row(YARD)], [], "TOM"),
+                ([*rows[:2], row("MABEL", YARD)], ["MABEL"], "TOM"),
+                ([*rows, row("OTTO")], ["TOM", "HARRY"], "MABEL")):
+            with self.subTest(replacement=replacement):
+                self.build_cast(text, [row("TOM", YARD), row("HARRY", YARD), row("MABEL")])
+                before = self.write_book({YARD: OLD}, speakers)
+                self.assertEqual([(YARD, ["TOM", "HARRY"])], self.names())
+                with collisions.api_client(ruijerd_script_review.router) as client:
+                    saved = client.post("/api/cast_list", json={"cast": replacement})
+                self.assertEqual(200, saved.status_code, saved.text)
+                self.assertEqual([(YARD, expected)] if expected else [], self.names())
+                self.assertEqual(409, self.give(YARD, refused).status_code)
+                self.assertEqual(before, self.config.read_bytes())
+                if expected:
+                    self.assertEqual(200, self.give(YARD, expected[-1]).status_code)
+                    self.assertEqual(OLD, {key: self.read_voices()[expected[-1]][key] for key in OLD})
+
+    def test_a_roster_edit_can_resolve_a_voice_dispute_between_two_parts_of_the_book(self):
+        text = "Tom spoke. Harry spoke. Mabel spoke. A man in the yard waved. Tom and Harry laughed."
+        self.build_cast(text, [row("TOM", YARD)], [row("HARRY", YARD), row("MABEL")])
+        before = self.write_book({YARD: OLD}, ["TOM", "HARRY", "MABEL"])
+        self.assertEqual([(YARD, ["TOM", "HARRY"])], self.names())
+        self.replace(ruijerd_script_review, DATA_DIR=str(self.root))
+        with collisions.api_client(ruijerd_script_review.router) as client:
+            saved = client.post("/api/cast_list", json={"cast": [row("TOM", YARD), row("HARRY"), row("MABEL")]})
+        self.assertEqual(200, saved.status_code, saved.text)
+        self.assertEqual([(YARD, ["TOM"])], self.names())
+        self.assertEqual(409, self.give(YARD, "HARRY").status_code)
+        self.assertEqual(before, self.config.read_bytes())
+        self.assertEqual(200, self.give(YARD, "TOM").status_code)
 
     def test_a_book_without_a_readable_source_has_no_offers(self):
         self.write_cast(row("MR. HOLT", "THE GARDENER"))

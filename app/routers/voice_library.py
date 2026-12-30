@@ -1329,8 +1329,9 @@ def _get_connected_names(document):
         labels, reason = [item.get("alias"), item.get("name")], item.get("reason")
         if all(isinstance(label, str) and label.strip() for label in labels):
             one, other = map(get_speaker_identity_key, labels)
-            # An unattested guess can have the same reason. Only admitted disputes are listed in contested_aliases.
-            if reason not in _SEPARATED_REASONS and not (reason == _DISPUTED_REASON and one in disputed):
+            # The roster can assign a label after the builder recorded its dispute.
+            is_open_dispute = reason == _DISPUTED_REASON and one in disputed and one not in rows
+            if reason not in _SEPARATED_REASONS and not is_open_dispute:
                 continue
             for here, there in ((one, other), (other, one)):
                 for key in rows.get(here, {here}):

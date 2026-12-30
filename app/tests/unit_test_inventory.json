@@ -8399,6 +8399,8 @@
     , "tests.test_earlier_voice_offers.OfferTests.test_a_disputed_name_that_becomes_a_character_of_its_own_keeps_its_voice"
     , "tests.test_earlier_voice_offers.OfferTests.test_a_rejected_model_suggestion_cannot_offer_or_transfer_a_voice"
     , "tests.test_earlier_voice_offers.OfferTests.test_a_renamed_character_can_get_its_old_voice"
+    , "tests.test_earlier_voice_offers.OfferTests.test_a_roster_edit_can_resolve_a_voice_dispute_between_two_parts_of_the_book"
+    , "tests.test_earlier_voice_offers.OfferTests.test_a_roster_edit_can_resolve_a_whole_book_voice_dispute"
     , "tests.test_earlier_voice_offers.OfferTests.test_both_characters_of_a_separated_row_can_get_the_voice"
     , "tests.test_earlier_voice_offers.OfferTests.test_only_a_reason_for_a_separated_row_leads_to_an_offer"
     , "tests.test_earlier_voice_offers.OfferTests.test_the_first_preset_of_a_new_name_is_no_voice"
