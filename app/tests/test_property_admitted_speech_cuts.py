@@ -50,7 +50,7 @@ def is_speech_running_on(chunks, at, style):
     return bool(before and before[-1]["opener"] and not is_new)
 
 
-def get_fresh_size(chunks, index, start, params, is_last):
+def get_fresh_size(chunks, index, start, params, is_last, *, count_open_speech=True):
     """-> the largest request of the chunks from `index` on when each chunk is read again, or 0 without a request.
 
     `start` is the first chunk of their paragraph. Nothing is remembered from an earlier move.
@@ -59,7 +59,7 @@ def get_fresh_size(chunks, index, start, params, is_last):
     analyses = list(pq.iter_chunk_quote_analyses(chunks, earlier_reading=True, allow_open_end=not is_last))
     for at in range(index, len(chunks)):
         analysis = analyses[at]
-        runs_on = params.quotation_style and is_speech_running_on(chunks, at, params.quotation_style)
+        runs_on = count_open_speech and params.quotation_style and is_speech_running_on(chunks, at, params.quotation_style)
         if runs_on or params.quotation_style and any(map(quotes._LOOSE_MARK.search, chunks[start:at])):
             analysis = {**analysis, "previous_quote_tail": chunks[at - 1][-240:], "unmarked_start": True}
         if runs_on or tp.quote_regions_decision("auto", chunks[at], analysis, auto_quote_roles=True)[0] is None:
@@ -124,6 +124,9 @@ class SpeechCutProperties(unittest.TestCase):
                                                    [("plain", False), ("plain", True), ("plain", False)]])
     @example(style="''", context=None, paragraphs=[[("plain", False), ("opening", False), ("plain", False)],
                                                   [("closing", False), ("plain", True), ("plain", False)]])
+    @example(style="‘’", context=32768, paragraphs=[[("closed", False), ("closed", False), ("opening", False)],
+                                                  [("plain", True), ("opening", False), ("opening", True),
+                                                   ("closing", True), ("opening", False)]])
     def test_a_move_and_the_cuts_do_not_depend_on_what_was_read_before(self, style, context, paragraphs):
         """A move gets the answer of a fresh reading, and a change in the reader of the book's marks moves no cut (#3195)."""
         book = get_book(paragraphs, style)
@@ -131,30 +134,37 @@ class SpeechCutProperties(unittest.TestCase):
                          quotation_style=style if style in OWN_STYLES else "")
         needed = []
 
-        def split(text, **options):
-            def fits(pieces, index, prior_text, is_last, start):
-                answer = options["fits_relocated_group"](pieces, index, prior_text, is_last, start)
-                needed.append(get_fresh_size([prior_text(at) for at in range(index)] + list(pieces), index, start, params, is_last))
-                self.assertEqual(params.max_input_tokens is None or needed[-1] <= params.max_input_tokens, answer)
-                return answer
-
-            return split_into_chunk_records(text, **{**options, "fits_relocated_group": fits})
-
         def plan():
             try:
                 return get_chunks(book, SIZE, params)
             except TokenBudgetError:
                 return None
 
-        with patch.object(planner, "split_into_chunk_records", split):
-            chunks = plan()
+        def checked_plan():
+            def split(text, **options):
+                # The retry counts only the fixed reading and marks in this paragraph.
+                count_open_speech = layout.call_args.kwargs.get("count_open_speech", True)
+
+                def fits(pieces, index, prior_text, is_last, start):
+                    answer = options["fits_relocated_group"](pieces, index, prior_text, is_last, start)
+                    needed.append(get_fresh_size([prior_text(at) for at in range(index)] + list(pieces),
+                                                 index, start, params, is_last, count_open_speech=count_open_speech))
+                    self.assertEqual(params.max_input_tokens is None or needed[-1] <= params.max_input_tokens, answer)
+                    return answer
+
+                return split_into_chunk_records(text, **{**options, "fits_relocated_group": fits})
+
+            with patch.object(planner, "_get_segment_layout", wraps=planner._get_segment_layout) as layout, \
+                 patch.object(planner, "split_into_chunk_records", split):
+                return plan()
+
+        chunks = checked_plan()
         # Only the fixed reading asks the model about the short turns, which are the last chunk.
         needed.append(get_fresh_size(chunks, len(chunks) - 1, len(chunks) - 1, params, True))
         # Each limit is what a move or that chunk needs, or one token less.
         for limit in sorted({size - less for size in needed if size for less in (0, 1)}):
             params = replace(params, max_input_tokens=limit, context_length=context)
-            with patch.object(planner, "split_into_chunk_records", split):
-                chunks = plan()
+            chunks = checked_plan()
             with patch.object(quotes, "_get_chunk_marks", return_value=None):
                 self.assertEqual(chunks, plan())
 

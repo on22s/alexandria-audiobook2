@@ -206,6 +206,7 @@ class SingleBookScriptErrorSanitizationTests(unittest.TestCase):
     @given(secret_segment=_SECRET_SEGMENTS, is_oserror=st.booleans())
     @example(secret_segment="host_secret_dir", is_oserror=True)
     @example(secret_segment="host_secret_dir", is_oserror=False)
+    @example(secret_segment="privat", is_oserror=False)
     def test_start_script_generation_never_leaks_host_directory_segments(self, secret_segment, is_oserror):
         host_path = f"/srv/{secret_segment}/private_file.json"
         exc = (
@@ -220,7 +221,10 @@ class SingleBookScriptErrorSanitizationTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as caught:
                 rsg.start_script_generation(None, host_path, None)
             self.assertEqual(400, caught.exception.status_code)
-            self.assertNotIn(secret_segment, str(caught.exception.detail))
+            # A folder can also be part of the visible basename or the error text.
+            expected = ("PermissionError (Permission denied)" if is_oserror
+                        else "Failed reading private_file.json: malformed payload")
+            self.assertEqual(expected, str(caught.exception.detail))
 
 
 class VoiceLibrarySaveValidationTests(unittest.TestCase):

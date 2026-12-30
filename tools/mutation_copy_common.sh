@@ -16,6 +16,8 @@ copy_tracked_repo_files() {
         # tools/listening_lab is 6.8 MB of JavaScript assets. .github/ is small
         # and stays in: tests list its workflows or build their paths (#4575).
         case "$f" in
+            # test_speech_verification_faults reads this archive in the baseline (#4598).
+            docs/benchmarks/raw/speech-verification-1434-20261024/results.jsonl) ;;
             app/env/*|app/venv/*|app/.venv/*|app/uploads/*|app/logs/*| \
             app/output_audio/*|app/output_audio_cloned/*| \
             ab_test_runtime/*|docs/*|codebase-analysis-docs/*|run_chains/*| \

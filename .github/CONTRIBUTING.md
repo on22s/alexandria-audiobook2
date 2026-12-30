@@ -40,7 +40,9 @@ Keep the headings, the line with the issue, and the two lines about AI (the firs
 4. **How it works.** This section is optional. Tell a reviewer in two or three sentences where to start reading.
 5. **Checklist.** Tick each box that is true, and suggest labels below it.
 
-Write `Closes #<number>` for each issue that the change fully fixes, and `Related: #<number>` for the others. If there are several, make a list with one issue and its title on each line: `- Closes #<number>: <title>`. GitHub closes an issue even if you write "does not close" in front of its number.
+Write `Closes #<number>` for each issue that the change fully fixes. For other issues, use `Related: #<number>` or `Part of #<number>`. Both count as references and leave the issue open. GitHub closes an issue even if you write "does not close" in front of its number.
+
+For several issues, list one issue and its title per line, as in `- Closes #<number>: <title>`. If you put several on one line, repeat the keyword for each issue, as in `Closes #1, closes #2`.
 
 If there is no issue, write `No issue: ` and the reason. An example is `No issue: a typo in the README`.
 
@@ -49,6 +51,7 @@ Put logs, long tables, and repair history in a comment or a linked file.
 The `pr-text` check reads your pull request description.
 
 - It fails if any of the first three sections is missing or empty, the issue line is missing, or an AI-written change lacks a `Review:` line with a score.
+- It fails if you put a closing reference in backticks or omit the next keyword, as in `Closes #1, #2` or `Fixes #1 and #2`.
 - It warns about a long description or a large change. Neither warning blocks the pull request.
 - Edit the description to start a new check. "Re-run" checks the old text. Until your first pull request merges, a maintainer must approve each run.
 

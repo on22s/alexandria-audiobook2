@@ -1691,6 +1691,8 @@ class CastPropertyTests(unittest.TestCase):
     @example(windows=[[("TOBY", [TALL])], [("THE OLD MAN", [GUARD])], [(GUARD, [TALL])]], seed=1)
     @example(windows=[[("THE DOCTOR", ["THE CAPTAIN"])], [("TOBY", ["THE DOCTOR"])], [("MILES", ["THE CAPTAIN"])]], seed=1)
     @example(windows=[[("TOBY", []), (GUARD, ["TOBY"]), (GUARD, ["MILES"])]], seed=0)
+    @example(windows=[[("MILES", [GUARD]), (GUARD, [])], [("TOBY", ["MILES", GUARD])],
+                      [(GUARD, []), ("MILES", [GUARD])]], seed=1)
     def test_the_order_of_the_rows_changes_nobody(self, windows, seed):
         cast, labels, rows = [], {}, []
         for number, window in enumerate(windows):
@@ -1702,6 +1704,8 @@ class CastPropertyTests(unittest.TestCase):
             cast, _, _ = cast_list.merge_cast_window(cast, named)
         people, doubts, names = paul_cast_identity._get_people(cast, rows, [], labels, ENGLISH)
         random.Random(seed).shuffle(rows)
+        # Keep the shuffle within each reply. Later replies can update an earlier pairing.
+        rows.sort(key=lambda pair: pair[0])
         again, doubts_again, names_again = paul_cast_identity._get_people(cast, rows, [], dict(random.Random(seed).sample([*labels.items()], len(labels))), ENGLISH)
         self.assertEqual(get_groups(people), get_groups(again))
         self.assertEqual(names, names_again)
