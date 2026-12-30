@@ -853,6 +853,8 @@
                 _voiceSaveSnapshot = ownSnapshot;
                 window._voicesByName = Object.create(null);
                 for (const voice of voices) { window._voicesByName[voice.name] = voice; }
+                // The library can finish before this snapshot makes a book change visible.
+                if (previous?.book_token !== ownBookToken && typeof dismissStaleCastApplyView === 'function') { dismissStaleCastApplyView(); }
                 if (previous && ownRevision !== previous.revision) {
                     window.refreshEditorForVoiceChange?.();
                 }
