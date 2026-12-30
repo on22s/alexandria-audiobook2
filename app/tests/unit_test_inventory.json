@@ -3919,7 +3919,8 @@
     , "tests.test_cast_alias_pairs.AliasPairTests.test_who_else_is_in_the_row"
   ]
   , "test_cast_apply_context_js": [
-    "tests.test_cast_apply_context_js.CastApplyContextJsTests.test_both_dialogs_say_that_saved_voices_stay"
+    "tests.test_cast_apply_context_js.CastApplyContextJsTests.test_a_review_waits_for_an_earlier_save_and_says_so"
+    , "tests.test_cast_apply_context_js.CastApplyContextJsTests.test_both_dialogs_say_that_saved_voices_stay"
     , "tests.test_cast_apply_context_js.CastApplyContextJsTests.test_stale_matches_and_old_panel_submission_are_refused"
   ]
   , "test_cast_apply_keeps_voices": [
@@ -21132,6 +21133,10 @@
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_right_rows_in_another_spelling_save_the_text_of_the_book"
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_right_rows_pass_and_are_saved_whole"
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_wrong_rows_are_never_saved_where_the_marks_show_the_speech"
+  ]
+  , "test_property_cast_apply_orders": [
+    "tests.test_property_cast_apply_orders.CastApplyOrderPropertyTests.test_apply_and_its_result_are_never_hidden"
+    , "tests.test_property_cast_apply_orders.CastApplyOrderPropertyTests.test_uses_shared_hypothesis_profile"
   ]
   , "test_property_cast_group_multilingual": [
     "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_a_count_of_one_wins_over_a_crowd_noun"
