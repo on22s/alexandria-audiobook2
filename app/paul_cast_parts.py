@@ -864,10 +864,9 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                for alias, name, reason in dropped]
     isolated = _get_isolated_partial_rows(group_refusals, replies, repeated_leads, text) if group_refusals and repeated_leads else []
     replies = [[{**row, "aliases": [alias for alias in row["aliases"] if (alias, row["name"]) not in in_crowd]} for row in reply] for reply in replies]
-    cast, dropped = _get_finished_cast(people, dropped, replies, accepted, text, answers)
+    cast, dropped = _get_finished_cast(people, dropped, replies, accepted, text, answers, isolated=isolated)
     if isolated:
         report(f"Kept {len(isolated)} unrelated row(s) from refused windows in the partial cast.")
-        cast = cast + isolated
     if contested_out is not None:
         # MILES can be in dispute as an alias of CLARA HART and still get a row of his own. Then only the drops tell of the dispute (#4579).
         in_cast = {get_speaker_identity_key(label) for row in cast for label in (row["name"], *row["aliases"])}

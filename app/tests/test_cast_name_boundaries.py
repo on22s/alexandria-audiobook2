@@ -107,9 +107,9 @@ class CastNameBoundaryTests(unittest.TestCase):
             self.assertEqual([{"name": "蓮見", "aliases": ["蓮"]}], cast)
 
     def test_an_older_generated_cast_can_be_rebuilt(self):
-        for version in (1, 2):      # #4563 changed the cast that the same replies give.
+        for version in (1, 2, 3):
             self.assertTrue(cast_list.is_cast_from_older_builder({"written": "then", "builder_version": version}))
-        self.assertFalse(cast_list.is_cast_from_older_builder({"written": "now", "builder_version": 3}))
+        self.assertFalse(cast_list.is_cast_from_older_builder({"written": "now", "builder_version": 4}))
         self.assertFalse(cast_list.is_cast_from_older_builder({"builder_version": 1}))
 
     def test_unspaced_family_and_given_names_have_evidence_for_the_split(self):
