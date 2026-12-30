@@ -34581,6 +34581,15 @@
     "tests.test_workbench_status_js.WorkbenchStatusJsTests.test_page_initialization_restores_existing_voicelab_run_and_controls"
     , "tests.test_workbench_status_js.WorkbenchStatusJsTests.test_remote_optimize_toggle_tracks_actual_status_after_endpoint_switch"
   ]
+  , "test_worker_log_credentials": [
+    "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_a_key_is_masked_and_every_other_line_is_unchanged"
+    , "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_a_malformed_review_reason_is_still_masked"
+    , "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_a_redrawn_progress_bar_keeps_its_steps"
+    , "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_every_credential_shape_on_both_streams"
+    , "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_ordinary_lines_and_the_pause_marker_keep_their_text"
+    , "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_the_reason_of_a_failed_review_is_masked_and_stays_readable"
+    , "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_the_returned_lines_keep_the_text_that_the_parsers_read"
+  ]
   , "test_worker_stdio_encoding": [
     "tests.test_worker_stdio_encoding.ChildStdoutTests.test_a_child_printing_non_ansi_text_finishes_and_the_parent_reads_it_back"
     , "tests.test_worker_stdio_encoding.ChildStdoutTests.test_a_legacy_stdio_child_dies_before_its_marker_line"
