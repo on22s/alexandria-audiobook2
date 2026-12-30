@@ -648,12 +648,13 @@ _DASH_VERB = lazy_compile(
     re.IGNORECASE)
 # Words before a reporting verb may name a subject but never an object,
 # conjunction, relative, adverb or determiner (#2329 review finding 2).
-_DASH_TAG_STOPWORDS = frozenset(
+_DASH_ENGLISH_STOPWORDS = frozenset(
     "an the this that these those my your his her its our their some any no "
     "every each and or but so yet for nor because which who whom whose what "
     "when where while if then here there now again still just only too also "
     "never always not very quite well suddenly finally immediately quietly "
-    "softly loudly quickly slowly already almost really perhaps maybe however "
+    "softly loudly quickly slowly already almost really perhaps maybe however".split())
+_DASH_TAG_STOPWORDS = _DASH_ENGLISH_STOPWORDS | frozenset(
     "el la los las un una unos unas este esta estos estas ese esa esos esas "
     "aquel aquella mi tu su nuestro nuestra y e o u pero sino que como cuando "
     "porque aunque mientras si et mais ou car donc or ni ce cet cette ces mon "
@@ -970,12 +971,30 @@ def validate_spoken_spans(spans, text):
     return True
 
 
+@lru_cache(maxsize=1)
+def _get_dotted_titles():
+    # The shared vocabulary imports dialogue_spans, so it is read on first use.
+    from lucy_reply_attribution import _REPLY_HONORIFICS
+    from roxy_quote_vocabulary import _TAG_ABBREVIATIONS, DOTTED_TITLE_PREFIXES
+    return (DOTTED_TITLE_PREFIXES | _TAG_ABBREVIATIONS
+            | {title[:-1].lower() for title in _REPLY_HONORIFICS if title.endswith(".")})
+
+
+def _is_initial(word):
+    return len(word) == 1 and word.isupper()
+
+
+def _is_dotted_title(word):
+    return word[:1].isupper() and word.lower() in _get_dotted_titles()
+
+
 def _dash_tag_clause_end(text, start, limit, *, quote=False):
     """-> (end, delimiter) for the tag clause beginning at `start`.
 
     The clause ends at the first comma, period, `!`, `?`, ellipsis, semicolon
     or dash after the verb and its subject (#2329 review finding 1). A period
-    inside a single-letter abbreviation (`M. Homais`) is not a boundary.
+    behind an initial or a short title (`M. Homais`, `Mr. Power`) is not a boundary.
+    `quote` is for the reader of quotation tags, which handles titles itself.
     """
     index = start
     while index < limit:
@@ -995,7 +1014,7 @@ def _dash_tag_clause_end(text, start, limit, *, quote=False):
             while before >= start and text[before].isalpha():
                 before -= 1
             word = text[before + 1:word_end + 1]
-            if len(word) == 1 and word.isupper():
+            if _is_initial(word) or not quote and _is_dotted_title(word):
                 index += 1
                 continue
             return index + 1, "."
@@ -1266,6 +1285,44 @@ def _dash_tag_candidate(
                     and _dash_preverb_is_subject([words[0].group()]))
         return delimiter not in ("!", "?") and _dash_preverb_is_real_subject([words[0].group()])
     return True
+
+
+_DASH_NOUN_TAG = lazy_compile(
+    rf"((?:[^\W\d_]+(?:[’'-][^\W\d_]+)*\.?[{HORIZONTAL_SPACE}]+){{1,6}}?)(?:{_DASH_ENGLISH_VERBS})(?![\w’'-])")
+
+
+@lru_cache(maxsize=1)
+def _get_noun_tag_vocabulary():
+    # The shared vocabulary imports dialogue_spans, so it is read on first use.
+    from roxy_quote_vocabulary import _AUTO_REPORT_DET, _CONTINUATION_TAG_PRONOUNS
+    return re.compile(_AUTO_REPORT_DET), _CONTINUATION_TAG_PRONOUNS
+
+
+def _get_noun_tag_verb_end(text, pos, limit, quotes):
+    """-> the end of the reporting verb where an English clause at `pos` puts a noun before it, or None.
+
+    `—About the boatman? Mr Power asked.` and `—Drink! the editor cried.` have such a tag, but `—Stop! Enough said.`
+    has the same shape. The clause is a question for the reply, never proof of a tag. A capital determiner or a
+    pronoun (`—Wait! He asked.`) opens a new sentence, and nobody narrates an echo question (`—What! Mary said?`).
+    """
+    match = _DASH_NOUN_TAG.match(text, pos, limit)
+    if not match or _dash_tag_clause_end(text, match.end(), limit)[1] in ("!", "?"):
+        return None
+    determiner, pronouns = _get_noun_tag_vocabulary()
+    words = list(re.finditer(r"\S+", match[1]))
+    for index, found in enumerate(words):
+        word = found.group()
+        if (word.endswith(".") and not (_is_initial(word[:-1]) or _is_dotted_title(word[:-1]))
+                # The mask writes letters over a nested quotation (`—Why? “Emma” said it all.`).
+                or quotes and pos + found.start() in quotes
+                or word.lower() in pronouns):
+            return None
+        if determiner.fullmatch(word):
+            if index + 1 == len(words):
+                return None
+        elif (word.lower() in _DASH_ENGLISH_STOPWORDS or word == "A") and (index == 0 or word != "and"):
+            return None
+    return match.end()
 
 
 # `_get_dash_tag_verdict` answers. A French incise is speech like any other
@@ -1567,10 +1624,10 @@ def _split_dash_line_with_break(text, start, end, *, quote_stops=(), quotes=None
     split_any, unverified, first_break = False, False, None
     unverified_ranges = []
     pending_unverified = False
-    # A subjectless French-only incise before the first tag keeps the line
-    # routed even after a later tag splits it (#2442): the later tag vouches
-    # for its own clause, not for the incise.
-    pending_french_incise = False
+    # A subjectless French-only incise, or a clause with a noun before its
+    # English verb, keeps the line routed even after a later tag splits it
+    # (#2442, #4558): the later tag vouches for its own clause only.
+    pending_incise = False
     # Text after the last unverified break, closed at the next evidenced tag:
     # a later real tag is vouched for and must not be swallowed by the range
     # (#2390 review 3 finding 4).
@@ -1628,7 +1685,15 @@ def _split_dash_line_with_break(text, start, end, *, quote_stops=(), quotes=None
             # ellipsis is speech punctuation unless a lower-case reporting
             # verb follows (#2329 finding 3). A dash with no tag is the
             # interior-dash ambiguity already tracked by #1216.
-            if sep in _DASH_SEPS:
+            noun_tag = (_get_noun_tag_verb_end(text, after, limit, quotes)
+                        if not after_quote_stop and (sep in _DASH_TAG_INTRODUCERS or sep == "...") else None)
+            if noun_tag and not split_any and not text[noun_tag:limit].strip(HORIZONTAL_SPACE + "."):
+                # The clause ends the line. Quote marks only mode takes this split. The other modes ask for the
+                # whole line, because the clause can also be speech.
+                return ([("SPOKEN", speech_start, close_end), ("NARRATOR", after, limit)], True,
+                        first_break or (start, match.start()), [(speech_start, limit)])
+            pending_incise = pending_incise or noun_tag is not None
+            if sep in _DASH_SEPS or noun_tag:
                 if first_break is None:
                     first_break = (start, match.start())
                 if split_any:
@@ -1657,11 +1722,11 @@ def _split_dash_line_with_break(text, start, end, *, quote_stops=(), quotes=None
             else:
                 pending_unverified = True
                 if verdict == _DASH_FRENCH_INCISE:
-                    pending_french_incise = True
+                    pending_incise = True
             scan = match.end()
             continue
         close_unverified(match.start())
-        if not split_any and pending_french_incise:
+        if not split_any and pending_incise:
             unverified = True
         split_any = True
         pending_unverified = False
@@ -1945,13 +2010,18 @@ def _is_written_reading(clause):
     head = match[2] or match[4]
     if not (get_canonical_noun_head(head, nouns) or marking.fullmatch(head)):
         return False
-    for index, word in enumerate(mods):
+    # A reader can hold or write bare plural things (`the boy holding books`, `the boy who wrote letters`). A bare
+    # singular noun is the head of a compound instead (`the men working sign`, `the new WHO notice`).
+    plural = re.search(r"[^s]s$", head.casefold()) is not None
+    for index, word in enumerate(mods[1:], 1):
+        behind = mods[index + 1:]
         if (word.islower() or word.isupper()) and word.casefold() in _WRITTEN_CLAUSE_WORDS:
-            return False
-        if index > 0 and _is_written_participle_modifier(word):
-            if get_canonical_noun_head(mods[index - 1], reader_nouns):
+            if plural and (behind or word.casefold() == "without"):
                 return False
-            if index + 1 < len(mods) and det_word.fullmatch(mods[index + 1]):
+        elif _is_written_participle_modifier(word):
+            if plural and get_canonical_noun_head(mods[index - 1], reader_nouns):
+                return False
+            if behind and det_word.fullmatch(behind[0]):
                 return False
     return True
 
@@ -1965,7 +2035,7 @@ def _is_clause_behind_speech(line, start, end, clause):
             or is_quote_reporting_tag(clause, quote_stopped=inner in tuple(".,!?…")))
 
 
-def get_dash_line_reading(text, start, end):
+def _get_dash_tag_reading(text, start, end):
     """Split a line outside nested quotes and return original source offsets.
 
     The last value lists the nested quotes. None says that the marks do not
@@ -2163,6 +2233,36 @@ def get_dash_line_reading(text, start, end):
             [(start + a, start + b) for a, b in spans])
 
 
+def get_dash_line_reading(text, start, end):
+    """Like `_get_dash_tag_reading`, with speech behind a tag that ends in a stop (`—Yes, he said. I will come.`).
+
+    The reply still decides who has those words, so the ambiguity and its ranges stay the same. Quote marks only mode
+    has no reply to ask. A dash before the tag, or a quotation that opens the line, lets the narration go on instead
+    (`—Hola —dijo Ana. Se levantó.`). `split_dash_line` keeps the shorter reading for the source map.
+    """
+    reading = _get_dash_tag_reading(text, start, end)
+    parts, _ambiguous, _first, tails, nested = reading
+    if not tails or nested and nested[0][0] == parts[0][1]:
+        return reading
+    masked, options = text[start:end], {}
+    if nested:
+        masked, _, options = _get_masked_line_reading(
+            masked, _mask_inner_quotes(masked)[0], [(a - start, b - start) for a, b in nested])
+    parts, rows = list(parts), parts
+    while (len(rows) > 1 and tails and rows[-1][0] == "NARRATOR" and rows[-1][1] < tails[-1][0]
+           and not text[rows[-2][2]:rows[-1][1]].strip(HORIZONTAL_SPACE)):
+        resume, limit = tails[-1]
+        tag_end = _rstrip_index(text, resume, HORIZONTAL_SPACE)
+        if text[tag_end - 1] in _NESTED_CLOSERS:
+            break  # The stop belongs to a title in the tag (`dit Luc en lisant « Va ! » sur le mur.`).
+        parts[-1] = ("NARRATOR", rows[-1][1], tag_end)
+        rows, _, _, tails = _split_dash_line_with_break(masked, resume - start, limit - start, **options)
+        rows = [(role, start + a, start + b) for role, a, b in rows]
+        tails = [(start + a, start + b) for a, b in tails]
+        parts += rows
+    return parts, *reading[1:]
+
+
 def split_dash_line(text, start, end):
     """Split one dash-opened line body into (parts, ambiguous).
 
@@ -2173,19 +2273,22 @@ def split_dash_line(text, start, end):
     reporting-verb tag evidence. Single shared rule for `dialogue_spans` and
     `pass_quality` (#2329).
     """
-    parts, ambiguous, _break, _ranges, _quotes = get_dash_line_reading(text, start, end)
+    parts, ambiguous, _break, _ranges, _quotes = _get_dash_tag_reading(text, start, end)
     return parts, ambiguous
 
 
 def get_dash_comma_tails(text, parts, quotes):
-    """Yield (tag start, tail start, tail end) for undashed comma incises.
+    """Yield (tag start, tail start, tail end) for undashed tags with words behind them.
 
-    The source map keeps the resumed speech. Step 1 also allows narration
-    after the tag (`Yes, he said, smiling.`, `Yes! said Jo, smiling.`), up to
-    the next reporting tag. A dialogue dash on either side of the tag settles
+    Step 1 allows speech or narration after the tag (`Yes, he said, smiling.`,
+    `Yes! said Jo, smiling.`), up to the next reporting tag, or up to the end
+    of the line behind a tag that ends in a stop (`Yes, he said. He left.`).
+    A dialogue dash on either side of the tag settles
     the boundary instead. `quotes` holds the line's nested quotations.
     """
     openers = {opener for opener, _ in quotes or ()}
+    # A quotation that opens the line settles a tag that ends in a stop (`“Halt!” Tom said. “Run!”`).
+    stops = "," if parts and parts[0][1] in openers else ",.;:" + _DASH_TAG_INTRODUCERS
     closing = HORIZONTAL_SPACE + "".join(_NESTED_CLOSERS)
     for (prev_role, _, speech_end), (role, start, end), (next_role, tail, stop) in zip(
             parts, parts[1:], parts[2:], strict=False):
@@ -2194,9 +2297,12 @@ def get_dash_comma_tails(text, parts, quotes):
         stop_end = speech_end if tail in openers else _rstrip_index(text, speech_end, closing)
         if (prev_role == "SPOKEN" and role == "NARRATOR" and next_role == "SPOKEN"
                 and (text[stop_end - 1] in "," + _DASH_TAG_INTRODUCERS or text.endswith("...", 0, stop_end))
-                and text[end - 1] == ","
+                and text[end - 1] in stops
                 and not text[speech_end:start].strip(HORIZONTAL_SPACE)
                 and not text[end:tail].strip(HORIZONTAL_SPACE) and not get_dash_mark_length(text, tail)):
+            if text[end - 1] != ",":
+                yield start, tail, parts[-1][2]
+                return
             yield start, tail, stop
 
 

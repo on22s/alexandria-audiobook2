@@ -1,9 +1,11 @@
 """Step 1 distinguishes a possible speech continuation from a written quotation."""
 import sys
 import unittest
+from unittest import mock
 
 from hypothesis import example, given, strategies as st
 
+import aisha_dash_dialogue as ad
 import dialogue_spans as ds
 import pass_quality as pq
 import three_pass_generate as tp
@@ -46,6 +48,39 @@ _COMMA_TAGS = (
     ("I cried « Au feu ! »", "dit Paul,", "en riant."),
     ("Он крикнул «Стой!»", "сказал Кейн,", "хмурясь."),
 )
+
+
+# Each subject is synthetic. The last two are speech with the shape of a tag (`Enough said.`, `Least said, soonest mended.`).
+_NOUN_TAGS = (
+    ("Mary", "asked"), ("Mr Hale", "said"), ("Mr. Hale", "said"), ("A. B. O’Dell", "cried"), ("the editor", "cried"),
+    ("a voice", "whispered"), ("his sharp voice", "said"), ("Mary and the editor", "shouted"),
+    ("old Tom Reed’s quiet voice", "answered"), ("Enough", "said"), ("Least", "said"),
+)
+_NOUN_TAG_OPENINGS = ("About the boatman?", "Drink!", "Well…", "Well...", "Go home, I beg you!")
+
+# (speech, tag, resumed speech)
+_RESUMED = (
+    ("Shakespeare?", "he said.", "I seem to know the name."),
+    ("Shakespeare,", "he said.", "I seem to know the name."),
+    ("Run!", "said Jo.", "The door is open."),
+    ("Well…", "she muttered;", "leave it."),
+    ("Yes,", "said Mr. Hale.", "I am sure."),
+    ("Yes,", "said the Rev. Dr. Hale.", "Come in."),
+    ("No,", "he said…", "I read “Emma” once."),
+    ("Partez !", "dit Emma.", "Il est tard."),
+    ("Oui,", "répondit M. Hale.", "Venez."),
+    ("Sí,", "dijo el Sr. Hale.", "Es tarde."),
+    ("Да,", "ответил Кейн.", "Я иду."),
+)
+
+
+def _get_decision(mode, source):
+    params = _params(mode)
+    analysis = tp.get_segment_analysis(source, params)
+
+    def passes(rows):
+        return pq.get_segment_chunk_quality(source, rows, analysis, params)["passed"]
+    return tp.quote_regions_decision(mode, source, analysis), passes
 
 
 class DashTagTailTests(unittest.TestCase):
@@ -172,14 +207,176 @@ class DashTagTailTests(unittest.TestCase):
         self.assertEqual(["he asked, reading “Emma.”"],
                          [titled[a:b] for a, b in titled_analysis.get("dash_credit_ranges", ())])
 
-        # Echo questions, non-third-person pronouns, and capitalized new sentences stay speech.
+        # Echo questions, non-third-person pronouns, and capitalized pronouns stay speech.
         for spoken in ("—What! he asked?", "—Really? she cried!", "—Wait! I asked, turning.",
-                       "—Wait! you asked, turning.", "—Wait! He asked, turning.",
-                       "—Wait! Mary asked, turning."):
+                       "—Wait! you asked, turning.", "—Wait! He asked, turning."):
             with self.subTest(spoken=spoken):
                 parts, ambiguous = ds.split_dash_line(spoken, 1, len(spoken))
                 self.assertFalse(ambiguous)
                 self.assertEqual([("SPOKEN", spoken[1:].strip())], [(k, spoken[a:b]) for k, a, b in parts])
+
+    @given(st.sampled_from(_NOUN_TAG_OPENINGS), st.sampled_from(_NOUN_TAGS),
+           st.sampled_from(("", ".", ", turning.", " in a low voice.", ". Come here.")),
+           st.sampled_from(("—", "–")), st.sampled_from(("", " ", "\u202f")), st.sampled_from(("auto", "lexical")))
+    @example("Wait!", ("Mary", "asked"), ", turning.", "—", "", "auto")
+    @example("About the boatman?", ("Mr Hale", "asked"), ".", "—", "", "auto")
+    @example("About the boatman?", ("Mr. Hale", "asked"), ".", "—", "", "lexical")
+    @example("Drink!", ("the editor", "cried"), ".", "—", "", "auto")
+    @example("Drink!", ("the editor", "cried"), " in wonder.", "—", "", "auto")
+    @example("Stop!", ("Enough", "said"), ".", "—", "", "auto")
+    @example("Eh!", ("Least", "said"), ", soonest mended.", "—", " ", "auto")
+    @example("Well...", ("Mary and the editor", "said"), "", "–", " ", "lexical")
+    def test_a_noun_before_the_verb_behind_a_terminal_stop_leaves_the_line_to_the_reply(
+            self, opening, words, ending, dash, gap, mode):
+        clause = " ".join(words) + ending
+        narration = "The door closed."
+        source = f"{dash}{gap}{opening} {clause}\n\n{narration}"
+        decision, passes = _get_decision(mode, source)
+        self.assertEqual((None, None), decision)
+        after = ("NARRATOR", narration)
+        self.assertTrue(passes(_rows(("SPOKEN", opening), ("NARRATOR", clause), after)))
+        self.assertTrue(passes(_rows(("SPOKEN", f"{opening} {clause}"), after)))
+        self.assertFalse(passes(_rows(("NARRATOR", opening), ("NARRATOR", clause), after)))
+        self.assertFalse(passes(_rows(("SPOKEN", f"{opening} {clause} {narration}"))))
+        self.assertFalse(passes(_rows(("SPOKEN", opening), ("NARRATOR", clause), ("SPOKEN", narration))))
+        if ending == ". Come here.":
+            # The words behind the tag can be speech, and so can they alone.
+            tag, tail = clause[:-len(ending) + 1], ending[2:]
+            for role in ("NARRATOR", "SPOKEN"):
+                self.assertTrue(passes(_rows(("SPOKEN", opening), ("NARRATOR", tag), (role, tail), after)))
+
+    @given(st.sampled_from(_NOUN_TAG_OPENINGS), st.sampled_from(_NOUN_TAGS[:-2]), st.sampled_from(("", ".")),
+           st.sampled_from(("—", "– ")))
+    @example("About the boatman?", ("Mr Hale", "asked"), ".", "—")
+    @example("Drink!", ("the editor", "cried"), "", "—")
+    def test_quote_marks_only_mode_narrates_a_noun_tag_that_ends_the_line(self, opening, words, stop, dash):
+        tag = " ".join(words) + stop
+        source = f"{dash}{opening} {tag}"
+        self.assertEqual(_rows(("SPOKEN", opening), ("NARRATOR", tag)), _get_decision("quotes", source)[0][0])
+        self.assertEqual([opening], [source[a:b] for a, b in ds.spoken_spans(source, "dash_lines")])
+        book = f"{source}\n\n" + "\n\n".join(f"—Yes, said Jo {number}." for number in range(12))
+        marked = ds.mark_entries(_rows(("SPOKEN", opening), ("NARRATOR", tag)), book, "dash_lines")
+        self.assertIs(True, marked[0].get("spoken"))
+        self.assertNotIn("spoken", marked[1])
+        self.assertEqual("unverified_dash_tail", marked[1]["dialogue_ambiguity"])
+
+    def test_a_later_tag_does_not_settle_an_earlier_noun_tag(self):
+        for source, rows in (
+                ("—Good! Mary said. I will come, she added.",
+                 _rows(("SPOKEN", "Good!"), ("NARRATOR", "Mary said."), ("SPOKEN", "I will come,"),
+                       ("NARRATOR", "she added."))),
+                ("— Go — he said — and hurry. Quick! Mary cried.",
+                 _rows(("SPOKEN", "Go"), ("NARRATOR", "he said"), ("SPOKEN", "and hurry. Quick!"),
+                       ("NARRATOR", "Mary cried."))),
+                ("—Good! Mary said, turning. Quick! Tom cried.",
+                 _rows(("SPOKEN", "Good!"), ("NARRATOR", "Mary said, turning."), ("SPOKEN", "Quick!"),
+                       ("NARRATOR", "Tom cried.")))):
+            with self.subTest(source=source):
+                decision, passes = _get_decision("auto", source)
+                self.assertEqual((None, None), decision)
+                self.assertTrue(passes(rows))
+                self.assertFalse(passes([dict(rows[0], type="NARRATOR"), *rows[1:]]))
+
+    def test_other_clauses_behind_a_terminal_stop_stay_speech(self):
+        for spoken in ("—Wait! The editor asked.", "—Wait! A voice asked, turning.", "—Wait! His voice said.",
+                       "—Who? They said.", "—Why? I said.", "—What! Mary said?", "—Really? Mary cried!",
+                       "—Stop! Then Mary said.", "—Stop! When Mary asked.", "—Go! Mary who said it.",
+                       "—Go! Mary never said it.", "—Go! What he said.", "—Go! Mary. Tom said it.",
+                       "—Go! The said man.", "—Go! the said man.", "—Go! Mary asked-for bread.",
+                       "—Wait. Mary asked.", "—Oui ! Marie dit cela.", "—Go! and Mary said it.",
+                       "—O, I say, here’s a man says he saw Ada.",
+                       "—Go! One two three four five six seven said."):
+            with self.subTest(spoken=spoken):
+                source = f"{spoken}\n\nThe door closed."
+                self.assertEqual((_rows(("SPOKEN", spoken[1:]), ("NARRATOR", "The door closed.")), "quote_presegmented"),
+                                 _get_decision("auto", source)[0])
+        # Quote marks only mode cannot tell who has the words behind a noun tag, so it does not split there.
+        drain = "—Drain? Mary said. It was down."
+        self.assertEqual(_rows(("SPOKEN", drain[1:])), _get_decision("quotes", drain)[0][0])
+        # A quotation is not the subject of a tag. Its own marks decide the line.
+        nested = "—Why ask? “Emma” said it all to me, and he agreed."
+        parts, ambiguous = ds.split_dash_line(nested, 1, len(nested))
+        self.assertEqual(([("SPOKEN", 1, len(nested))], False), (parts, ambiguous))
+
+    @given(st.sampled_from(_RESUMED), st.sampled_from(("—", "–")), st.sampled_from(("", " ", "\u202f")))
+    @example(_RESUMED[0], "—", "")
+    @example(_RESUMED[1], "—", "")
+    @example(_RESUMED[2], "—", "")
+    @example(_RESUMED[3], "—", " ")
+    @example(_RESUMED[4], "—", "")
+    @example(_RESUMED[5], "—", "")
+    @example(_RESUMED[6], "—", "")
+    @example(_RESUMED[9], "–", " ")
+    def test_quote_marks_only_mode_keeps_resumed_speech_spoken(self, parts, dash, gap):
+        speech, tag, tail = parts
+        rows = _rows(("SPOKEN", speech), ("NARRATOR", tag), ("SPOKEN", tail))
+        source = f"{dash}{gap}{speech} {tag} {tail}"
+        self.assertEqual(rows, _get_decision("quotes", source)[0][0])
+        for mode in ("auto", "lexical"):
+            decision, passes = _get_decision(mode, source)
+            self.assertEqual((None, None), decision)
+            self.assertTrue(passes(rows))
+            self.assertTrue(passes([*rows[:2], dict(rows[2], type="NARRATOR")]))
+            self.assertTrue(passes(_rows(("SPOKEN", speech), ("NARRATOR", f"{tag} {tail}"))))
+            self.assertFalse(passes([rows[0], dict(rows[1], type="SPOKEN"), rows[2]]))
+            self.assertFalse(passes([dict(rows[0], type="NARRATOR"), *rows[1:]]))
+        # The source map still does not vouch for either reading of the tail.
+        self.assertEqual([speech], [source[a:b] for a, b in ds.spoken_spans(source, "dash_lines")])
+
+    def test_quote_marks_only_mode_reads_each_later_tag_in_resumed_speech(self):
+        source = "—No, he said. I will not, he added. Never! said Jo; go, “Ada,” go."
+        rows = _rows(("SPOKEN", "No,"), ("NARRATOR", "he said."), ("SPOKEN", "I will not,"), ("NARRATOR", "he added."),
+                     ("SPOKEN", "Never!"), ("NARRATOR", "said Jo;"), ("SPOKEN", "go, “Ada,” go."))
+        self.assertEqual(rows, _get_decision("quotes", source)[0][0])
+        _, passes = _get_decision("auto", source)
+        self.assertTrue(passes(rows))
+        # Everything behind the first stopped tag stays the reply's choice, as one range.
+        tail = source.index("I will")
+        self.assertTrue(passes([*rows[:2], {"type": "NARRATOR", "text": source[tail:]}]))
+        parts, _, _, _, nested = ad.get_dash_line_reading(source, 1, len(source))
+        self.assertEqual([(source.index("he said"), tail, len(source))],
+                         list(ad.get_dash_comma_tails(source, parts, nested)))
+
+    def test_resumed_speech_reads_like_a_line_of_its_own(self):
+        for tail, roles in (("I heard “Yes, said Jo. Go,” and left.", "S"), ("I heard “Run!” said Jo. Go.", "SNS"),
+                            ("I heard “Run!” Jo said.", "S"), ("I go, said Jo reading “Go!” on the wall.", "SN")):
+            with self.subTest(tail=tail):
+                alone = _get_decision("quotes", f"—{tail}")[0][0]
+                self.assertEqual(roles, "".join(row["type"][0] for row in alone))
+                self.assertEqual([*_rows(("SPOKEN", "No,"), ("NARRATOR", "he said.")), *alone],
+                                 _get_decision("quotes", f"—No, he said. {tail}")[0][0])
+
+    def test_quote_marks_only_mode_keeps_narration_that_continues_the_tag(self):
+        for source, rows in (
+                ("—Hola —dijo Ana. Se levantó.", (("SPOKEN", "Hola"), ("NARRATOR", "dijo Ana. Se levantó."))),
+                ("— Yes! — said Jo. The door closed.", (("SPOKEN", "Yes!"), ("NARRATOR", "said Jo. The door closed."))),
+                # The stop belongs to the title, so the tag goes on.
+                ("— Partons, dit Luc en lisant « Va ! » sur le mur.",
+                 (("SPOKEN", "Partons,"), ("NARRATOR", "dit Luc en lisant « Va ! » sur le mur."))),
+                ("—Yes, said Jo reading “Go!” on the wall. Come.",
+                 (("SPOKEN", "Yes,"), ("NARRATOR", "said Jo reading “Go!” on the wall. Come."))),
+                ("—“Halt!” Tom said. “Run!”",
+                 (("SPOKEN", "“Halt!”"), ("NARRATOR", "Tom said."), ("SPOKEN", "“Run!”")))):
+            with self.subTest(source=source):
+                self.assertEqual(_rows(*rows), _get_decision("quotes", source)[0][0])
+        # The marks still settle a line that a quotation opens.
+        self.assertEqual("quote_presegmented", _get_decision("auto", "—“Halt!” Tom said. “Run!”")[0][1])
+
+    def test_a_short_title_does_not_end_a_dash_tag(self):
+        for tag in ("said Mr. Hale.", "Mr. Hale said.", "said Lt. Col. Ada Hale.", "said Gen. Hale.", "said Sen. Hale."):
+            with self.subTest(tag=tag):
+                self.assertEqual((_rows(("SPOKEN", "Yes,"), ("NARRATOR", tag)), "quote_presegmented"),
+                                 _get_decision("auto", f"—Yes, {tag}")[0])
+        # Without a capital the same letters end the tag.
+        self.assertEqual(_rows(("SPOKEN", "Yes,"), ("NARRATOR", "said the rev."), ("SPOKEN", "I agree.")),
+                         _get_decision("quotes", "—Yes, said the rev. I agree.")[0][0])
+
+    def test_resumed_speech_masks_its_quotations_once(self):
+        line = "—" + "He said “Go,” yes, he said. " * 60
+        with mock.patch.object(ad, "_mask_inner_quotes", wraps=ad._mask_inner_quotes) as mask:
+            parts = ad.get_dash_line_reading(line, 1, len(line))[0]
+        self.assertEqual(120, len(parts))
+        self.assertLessEqual(mask.call_count, 3)
 
     def test_a_credit_range_names_only_a_narrated_row_with_its_whole_quotation(self):
         for source, credits in (
@@ -252,7 +449,15 @@ class DashTagTailTests(unittest.TestCase):
                             "read both her letters.", "read both these signs.", "both her letters read.",
                             "read the This Way Up label.", "the This Way Up label read.",
                             "read the old warning sign.", "read the smiling king’s letter.",
-                            "read the guest book.", "read the guard house sign.")),
+                            "read the guest book.", "read the guard house sign.", "read the men working sign.",
+                            "read the MEN WORKING sign.", "read the guest parking sign.",
+                            "the children crossing sign read.", "read the soldier recruiting notice.",
+                            "read the nurse training pass.", "read the WHO notice.", "read the new WHO notice.",
+                            "read the old WHO health notice.",
+                            "read the WHO notices.", "read the new WHO notices.", "read the without prejudice letter.",
+                            "read the Who Goes There sign.", "read the old Who Goes signs.",
+                            "read the boy king letters.", "read the guest Parking signs.",
+                            "read the old warning road sign.", "read the old warning road signs.")),
            st.sampled_from(("!", "?", ".", "")), st.sampled_from(("", " “Come in!”")))
     @example("read the sign.", "!", "")
     @example("read the signs.", "!", "")
@@ -280,6 +485,25 @@ class DashTagTailTests(unittest.TestCase):
     @example("read the smiling king’s letter.", "!", "")
     @example("read the guest book.", "!", "")
     @example("read the guard house sign.", "!", "")
+    @example("read the men working sign.", "!", "")
+    @example("read the men working sign.", "!", " “Come in!”")
+    @example("read the MEN WORKING sign.", "!", "")
+    @example("read the guest parking sign.", "!", "")
+    @example("the children crossing sign read.", "!", "")
+    @example("read the soldier recruiting notice.", "!", "")
+    @example("read the nurse training pass.", "!", "")
+    @example("read the WHO notice.", "!", "")
+    @example("read the new WHO notice.", "!", "")
+    @example("read the old WHO health notice.", "!", "")
+    @example("read the WHO notices.", "!", "")
+    @example("read the new WHO notices.", "!", "")
+    @example("read the without prejudice letter.", "!", "")
+    @example("read the Who Goes There sign.", "!", "")
+    @example("read the old Who Goes signs.", "!", "")
+    @example("read the boy king letters.", "!", "")
+    @example("read the guest Parking signs.", "!", "")
+    @example("read the old warning road sign.", "!", "")
+    @example("read the old warning road signs.", "!", "")
     def test_written_words_stay_in_the_tag_between_real_speeches(self, predicate, stop, ending):
         sentence = f"said Jo. “Welcome{stop}” {predicate}"
         source = f"— “Go!” {sentence}{ending}"
@@ -351,6 +575,13 @@ class DashTagTailTests(unittest.TestCase):
         "the boy given HIS book",
         "the figure given its badge",
         "the boy holding both her letters",
+        "the men carrying signs",
+        "the guest writing letters",
+        "the old man without letters",
+        "the boy who wrote letters",
+        "the men working her sign",
+        "the boy holding This book",
+        "the boy holding HIS Book",
     )), st.booleans())
     @example("the boy holding books", False)
     @example("the boy holding books", True)
@@ -372,6 +603,14 @@ class DashTagTailTests(unittest.TestCase):
     @example("the boy given HIS book", False)
     @example("the figure given its badge", False)
     @example("the boy holding both her letters", False)
+    @example("the men carrying signs", False)
+    @example("the men carrying signs", True)
+    @example("the guest writing letters", False)
+    @example("the old man without letters", False)
+    @example("the boy who wrote letters", False)
+    @example("the men working her sign", False)
+    @example("the boy holding This book", False)
+    @example("the boy holding HIS Book", False)
     def test_postmodified_human_readers_keep_their_speech(self, phrase, subject_first):
         predicate = f"{phrase} read." if subject_first else f"read {phrase}."
         source = f"— “Go!” said Jo. “Welcome!” {predicate}"
