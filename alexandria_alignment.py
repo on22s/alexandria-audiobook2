@@ -29,10 +29,12 @@ import os
 import posixpath
 import re
 import stat
+import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
 import zipfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import BinaryIO
+from urllib.parse import unquote
 
 import nanahoshi_epub_text_decode
 from nanahoshi_alignment_text_match import (
@@ -506,9 +508,25 @@ def _read_epub_container(archive):
     return raw
 
 
+_SIGIL_IDENTIFIER_ATTRIBUTE = b' refines">"#pub-i"'
+
+
 def _read_epub_opf(archive, path):
     raw = _read_epub_package_xml(archive, path)
     _check_opf_names(raw, path)
+    # Leave EbookLib's other recovery paths alone. Even the Sigil marker
+    # can be ordinary text in a well-formed package.
+    if _SIGIL_IDENTIFIER_ATTRIBUTE in raw:
+        package = _get_epub_package_reader()
+        try:
+            package.parse_epub_xml(raw, path, package=True)
+        except ET.ParseError:
+            repaired = package.repair_sigil_opf_identifier(raw)
+            if repaired == raw:
+                raise
+            _check_opf_names(repaired, path)
+            package.parse_epub_xml(repaired, path, package=True)
+            return repaired
     return raw
 
 
@@ -572,21 +590,38 @@ if EPUB_AVAILABLE:
             manifest = self._require_package_element(self.container, 'manifest')
             # EbookLib asks for the name of every child, also of an unknown one.
             check_epub_element_namespaces(manifest, self.opf_file)
-            items = manifest.iterfind(self.namespace + 'item')
+            # Filtering by ID must never hide a second declaration or a
+            # dangling reference, even for callers that read only metadata.
+            root = self.container.getroot()
+            refs = epub_package.get_spine_itemrefs(root, self.namespace)
+            spine_ids = dict.fromkeys(ref.get('idref') for ref in refs)
+            items = manifest.findall(self.namespace + 'item')
+            validate_epub_manifest_ids((item.get('id') for item in items), spine_ids=spine_ids)
             self.manifest, _ = epub_package.get_epub_manifest(self.opf_file, items)
             self.resolver = epub_package.EpubResourceResolver(
                 self.zf.namelist(), epub_package.get_declared_manifest_paths(self.manifest),
                 package_path=self.opf_file)
-            # EbookLib opens every manifest item, even an advisory nav.
+            # EbookLib opens every manifest item, even unused assets.
             missing = set()
             omitted = epub_package.get_epub_navigation_omissions(
-                self.zf, self.container.getroot(), self.namespace, self.manifest, self.resolver,
+                self.zf, root, self.namespace, self.manifest, self.resolver,
                 on_missing=missing.add)
+            for item in items:
+                key = item.get('id')
+                if key in spine_ids or key not in self.manifest or key in omitted or key in missing:
+                    continue
+                # The shared URI parser strips leading slashes and fragments.
+                # Omit only a safe relative href that EbookLib reads the same way.
+                href = posixpath.normpath(unquote(item.get('href')))
+                if not is_safe_epub_member_name(href):
+                    continue
+                path = posixpath.normpath(posixpath.join(self.opf_dir, href))
+                if path == self.manifest[key]['path'] and self.resolver.resolve(path)[0] is None:
+                    missing.add(key)
             if omitted or missing:
                 # Hide missing files only from EbookLib. Keep their declarations
                 # for title selection so a second NCX cannot take over.
-                root = epub_package.get_package_without_nav(
-                    self.container.getroot(), self.namespace, missing.union(omitted))
+                root = epub_package.get_package_without_nav(root, self.namespace, missing.union(omitted))
                 self.container = root.getroottree()
                 for nav_id in omitted:
                     del self.manifest[nav_id]
@@ -780,15 +815,15 @@ def _needs_manifest_properties(book) -> bool:
 
 def repair_sigil_opf_identifier(raw: bytes) -> bytes:
     """Remove the known malformed Sigil identifier-refinement attribute."""
-    return raw.replace(b' refines">"#pub-i"', b'')
+    return raw.replace(_SIGIL_IDENTIFIER_ATTRIBUTE, b'')
 
 
-def validate_epub_manifest_ids(item_ids) -> None:
-    """Require every declared, nonempty OPF manifest id to be unique.
+def validate_epub_manifest_ids(item_ids, *, spine_ids=()) -> None:
+    """Require unique nonempty OPF manifest IDs and resolve any supplied spine IDs.
 
     Apply this to all manifest items, including off-spine items and items
     without an href. Read-aloud checks uniqueness among items with an href.
-    Missing or empty ids are left to the caller's manifest and spine checks.
+    Missing or empty ids cannot satisfy a spine reference.
     """
     seen = set()
     for item_id in item_ids:
@@ -799,6 +834,9 @@ def validate_epub_manifest_ids(item_ids) -> None:
             # retains the last, so choosing either can change narration.
             raise EpubMarkupRefusal(f'Invalid EPUB: duplicate manifest id {item_id!r}')
         seen.add(item_id)
+    for item_id in spine_ids:
+        if item_id not in seen:
+            raise ValueError(f"EPUB spine references missing document: {item_id}")
 
 
 def _get_epub_package_path(archive, name):
@@ -830,22 +868,17 @@ def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
         # The book reader owns errors that prevent package discovery.
         return
 
-    # Also inspect the known Sigil repair that extraction can apply.
-    repaired = repair_sigil_opf_identifier(raw)
+    try:
+        package = parse_string(raw)
+    except (XMLSyntaxError, LookupError, ValueError):
+        return
+    root = package.getroot()
+    _check_opf_tree_attributes(root, opf_path)
     opf = f"{{{epub.NAMESPACES['OPF']}}}"
-    for xml in (raw,) if repaired == raw else (raw, repaired):
-        if xml is not raw:
-            _check_opf_names(xml, opf_path)
-        try:
-            package = parse_string(xml)
-        except (XMLSyntaxError, LookupError, ValueError):
-            continue
-        root = package.getroot()
-        _check_opf_tree_attributes(root, opf_path)
-        manifest = root.find(f'{opf}manifest') if root is not None else None
-        if manifest is not None:
-            validate_epub_manifest_ids(item.get('id')
-                                       for item in manifest.iterfind(f'{opf}item'))
+    manifest = root.find(f'{opf}manifest') if root is not None else None
+    if manifest is not None:
+        validate_epub_manifest_ids(item.get('id')
+                                   for item in manifest.iterfind(f'{opf}item'))
 
 
 def load_epub(path: str | BinaryIO) -> str:
