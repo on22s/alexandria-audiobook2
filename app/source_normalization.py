@@ -396,19 +396,26 @@ def neutralize_lossy_residue(text, substitute=None):
 # only when it is the usual legal notice or another publisher line (#4658).
 _ALL_RIGHTS_RESERVED = r"all rights reserved\b"
 _COUNTRY_ABBREVIATION = r"U\.\s?[SK]\."
-# A comma after a period keeps the clause going. A country abbreviation can
-# also end a sentence, so require a continuation or the end of the notice.
-_LEGAL_SENTENCE_CHAR = (
-    rf"(?:\b{_COUNTRY_ABBREVIATION}(?=\Z|\s+(?-i:[a-z])|,)|"
-    r"\b(?:[a-z]\.){2,}(?=,)|\.(?=,)|[^.!?…;])")
+_STATUTE_TYPE = r"copyright\s+(?:act|law|conventions?)\b"
 _COPYRIGHT_STATUTE = (
-    rf"(?:the\s+)?(?:(?:{_COUNTRY_ABBREVIATION}|international|applicable)\s+)?"
-    r"copyright\s+(?:act|law|conventions?)\b")
+    rf"(?:the\s+)?(?:applicable\s+)?"
+    rf"(?:(?:(?:{_COUNTRY_ABBREVIATION}|international)\s+)?{_STATUTE_TYPE}|"
+    r"(?-i:[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}\s+Copyright\s+Act)\b)")
+# A comma after a period keeps the clause going. A country abbreviation can
+# also end a sentence. Accept a capital after it within a reference introduced
+# by a legal preposition, where the words name a statute or a rights agency.
+_LEGAL_SENTENCE_CHAR = (
+    rf"(?:\b(?:by|under)\s+(?:the\s+)?{_COUNTRY_ABBREVIATION}"
+    rf"\s+(?-i:(?=[A-Z])){_STATUTE_TYPE}|"
+    rf"\b(?:from|with)\s+the\s+{_COUNTRY_ABBREVIATION}"
+    r"\s+(?-i:Copyright\s+(?:Office|Clearance\s+Center))(?=\Z|[.,!]|\s+(?:and|or)\b)|"
+    rf"\b{_COUNTRY_ABBREVIATION}(?=\Z|\s+(?-i:[a-z])|,)|"
+    r"\b(?:[a-z]\.){2,}(?=,)|\.(?=,)|[^.!?…;])")
 _PROTECTED_WORK = r"(?:book|publication|work|e-?book)\b"
 _REPRODUCTION_NOTICE = (
     rf"(?:no\s+(?:part|portion)\s+of\s+(?:this|the)|(?:this|the))\s+{_PROTECTED_WORK}"
     r"[^.!?…;]{0,80}?\bmay(?:\s+not)?"
-    r"(?:\s*,\s*(?:with|without)\s+(?:prior\s+)?(?:written\s+)?permission"
+    r"(?:\s*,\s*(?:with|without)\s+(?:the\s+)?(?:prior\s+)?(?:written\s+)?permission"
     r"(?:\s+(?:of|from)\s+[^,.!?…;]{1,60})?\s*,)?\s+be\s+"
     r"(?:[^.!?…;]{0,80}?\s)?(?:copied|reproduced|transmitted)\b")
 # Require a legal opening and the end of the paragraph. A legal term in a

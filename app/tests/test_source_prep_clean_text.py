@@ -149,6 +149,7 @@ class RightsPageTests(unittest.TestCase):
                "All rights reserved. No part of this book may be reproduced by any means, e.g., by mechanical copying, "
                "without permission.",
                "All rights reserved. This book may, with prior written permission from the publisher, be copied.",
+               "All rights reserved. This book may, with the prior written permission of the publisher, be copied.",
                "All rights reserved. No part of this book may, without written permission of the press, be copied.",
                "All rights reserved. This book may not be copied in the U. S., in whole or in part.",
                "All rights reserved. Except as permitted by applicable copyright law, ask the press first.",
@@ -156,6 +157,18 @@ class RightsPageTests(unittest.TestCase):
                "All rights reserved. Except as permitted under the copyright convention, ask the press first.",
                "All rights reserved. In accordance with the U.S. Copyright Act of 1976, sharing this book is theft.",
                "All rights reserved. In accordance with the U. S. Copyright Act, sharing this book is theft.",
+               "All rights reserved. Except as permitted under the United States Copyright Act of 1976, "
+               "reproduction requires written permission.",
+               "All rights reserved. Except as permitted under the Canadian Copyright Act, "
+               "reproduction requires written permission.",
+               "All rights reserved. Except as permitted under the Australian Copyright Act 1968, "
+               "reproduction requires written permission.",
+               "All rights reserved. Except as permitted by applicable U.S. copyright law, "
+               "reproduction requires written permission.",
+               "All rights reserved. This book may be copied only as allowed under the U.S. Copyright Act.",
+               "All rights reserved. This work may be copied for deposit with the U.S. Copyright Office.",
+               "All rights reserved. No part of this book may be copied without written permission "
+               "from the U.S. Copyright Clearance Center.",
                "All rights reserved under international copyright conventions.",
                "All rights reserved. Except as permitted by copyright law, ask the press first.",
                "All rights reserved, including the right to reproduce this book in any form.",
@@ -232,6 +245,7 @@ class RightsPageTests(unittest.TestCase):
                 ["All rights reserved. Under the lamp… Mara read about copyright law.", rights],
                 ["All rights reserved. Under the lamp Mara read the act.", rights],
                 ["All rights reserved. Under the lamp, Mara read about copyright law.", rights],
+                ["All rights reserved. Under the Old Bridge, Mara read about copyright law.", rights],
                 [opening, "All rights reserved under the old seal, Mara noted beside a reference to copyright law."],
                 ["All rights reserved. This book may, Mara thought as she watched it fall, be copied from memory.", rights],
                 ["All rights reserved. No part of this book may be copied; Mara folded the letter.", rights],
@@ -239,6 +253,10 @@ class RightsPageTests(unittest.TestCase):
                 ["All rights reserved. No part of this book was true; it may be copied.", rights],
                 ["All rights reserved. This book may be old; it was never copied.", rights],
                 ["All rights reserved. This e-book may not be copied in the U.S. Mara folded the letter.", rights],
+                ["All rights reserved. No part of this book may be copied in the U.S. "
+                 "Copyright Office staff were gone.", rights],
+                ["All rights reserved. No part of this book may be copied without permission from the U.S. "
+                 "Copyright Office staff were gone.", rights],
                 ["All rights reserved, no part of this book may be copied, said the sign on the gate.", rights],
                 ["All rights reserved, under copyright law, said the sign on the gate.", rights],
                 ["All rights reserved. Published in 1987, the notice had made her famous.", rights],
