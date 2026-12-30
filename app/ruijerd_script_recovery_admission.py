@@ -102,6 +102,7 @@ from pass_quality import (
     validate_instruct,
 )
 from quotation_style import QUOTATION_STYLE_KEY, respell_marks
+from lilia_turn_slip import get_record_with_hand_rows
 from speaker_identity import stabilize_speaker_identities
 from generate_script import LLMGenParams
 from json_metadata import safe_load_json
@@ -1763,6 +1764,8 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                     named.append(None)
                 named[index] = entry
             checkpoint["named"] = named
+            if not pass_fallback:
+                checkpoint["turn_slip"] = get_record_with_hand_rows(checkpoint.get("turn_slip"), destinations)
             checkpoint["stage"] = "attribute"
             ensure_recovered_checkpoint_shape(checkpoint, fingerprint, chunk_count)
             unit = {"batch_indices": destinations}

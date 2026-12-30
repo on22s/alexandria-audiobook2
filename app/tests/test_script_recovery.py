@@ -539,9 +539,25 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(["NARRATOR", "HOLMES", "NARRATOR", "WATSON"],
                          [e["speaker"] for e in checkpoint["named"]])
         self.assertEqual("Where is he?", checkpoint["named"][1]["text"])
+        # The second look (#4627) leaves the user's own answers alone, but not the lines that they skipped.
+        self.assertEqual([1, 2, 3], checkpoint["turn_slip"]["by_hand"])
         result, checkpoint = self._run(script_module.generate_script_skip, script_module.SkipChunkRequest(),
                                        writer=_write_failed_attribute_run)
+        self.assertNotIn("turn_slip", checkpoint)
         self.assertEqual("narrated_as_is", result["resolution"])
+
+        def write_second_failure(tmp):
+            script_path = _write_failed_attribute_run(tmp)
+            path = three_pass_checkpoint_path(script_path)
+            with open(path, encoding="utf-8") as handle:
+                saved = json.load(handle)
+            atomic_json_write({**saved, "turn_slip": {"answers": {"key": None}, "changed": {}, "by_hand": [7]}}, path)
+            return script_path
+
+        _, checkpoint = self._run(script_module.generate_script_inject, good, writer=write_second_failure)
+        self.assertEqual({"answers": {"key": None}, "changed": {}, "by_hand": [1, 2, 3, 7]}, checkpoint["turn_slip"])
+        result, checkpoint = self._run(script_module.generate_script_skip, script_module.SkipChunkRequest(),
+                                       writer=_write_failed_attribute_run)
         self.assertEqual(["NARRATOR", "UNKNOWN", "NARRATOR", "UNKNOWN"],
                          [e["speaker"] for e in checkpoint["named"]])
 

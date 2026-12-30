@@ -101,9 +101,20 @@ from pass_quality import (
     analyze_outer_quote_regions,
     split_outer_quote_regions,
 )
-from language_prompt_packs import PROMPT_LANGUAGE_MODES
+from language_prompt_packs import PROMPT_LANGUAGE_MODES, detect_book_language
+from lilia_turn_slip import (
+    build_recheck_plan,
+    build_saved_record,
+    build_slice_passage,
+    get_answer_key,
+    get_matching_annotations,
+    get_rechecked_speakers,
+    get_restored_rows,
+    get_rows_with_speakers,
+    get_saved_record,
+)
 from review_script import normalize_text
-from config_settings import load_app_config, get_generation_config
+from config_settings import load_app_config, get_generation_config, is_turn_slip_recheck_on
 from lmstudio_settings import (
     ensure_ideal_settings,
     get_active_llm_config,
@@ -773,6 +784,153 @@ class RunProgress:
                 f"[eta_seconds={int(round(remaining))} fraction={fraction:.3f}]")
 
 
+def ask_turn_slip_slice(client, model_name, params, segmented, targets, request, roster, *, source_text, cast,
+                        record_attempt):
+    """One second-look question through the normal Pass 2 call, so the same checks and retries apply."""
+    batch = [segmented[index] for index in targets]
+
+    def get_slice_params(request_params, profile_bound=False):
+        return get_indexed_reasoning_request_params(
+            request_params, params, lambda _params: [request], allow_retry_growth=True,
+            profile_bound=profile_bound)
+
+    request_params = ensure_run_request_params(client, replace(
+        params, request_params_resolver=get_slice_params,
+        reasoning_reservation={"entry_count": len(batch), "per_entry_tokens": ATTRIBUTE_TOKENS_PER_ENTRY}))
+    if not does_request_fit_context(*request, request_params, max(256, 24 * len(batch)), allow_retry_growth=True):
+        raise TokenBudgetError("the passage does not fit the model's context")
+    from attribution_prompt_variants import make_turn_slip_provider
+    return [row["speaker"] for row in attribute_batch(
+        client, model_name, batch, request_params, roster, max_retries=2, on_exhaustion="fail",
+        attempt_observer=lambda attempt: record_attempt("turn_slip", attempt),
+        source_text=source_text, cast=cast,
+        entries_provider=make_turn_slip_provider(request, len(batch)),
+        preceding_entries=get_preceding_entries(segmented, targets))]
+
+
+# A server that answers nothing ends the second look at once; other errors get this many passages in a row.
+TURN_SLIP_FAILURE_LIMIT = 3
+
+
+def try_turn_slip_step(step, *args, **kwargs):
+    """-> (result, None) or (None, the problem). The second look is an extra, so no problem in it stops the book."""
+    try:
+        return step(*args, **kwargs), None
+    except Exception as exc:                                   # noqa: BLE001
+        return None, exc
+
+
+def get_turn_slip_questions(segmented, speakers, source_text, cast, narrator, by_hand, asks):
+    """-> (the recheck plan, the roster, one (system, user) request per slice, one answer key per slice)."""
+    from attribution_prompt_variants import build_turn_slip_request
+    aliases = (cast or {}).get("alias_groups") or ()
+    settled = {index for index, entry in enumerate(segmented)
+               if index in by_hand or get_deterministic_named_entry(entry, cast) is not None}
+    plan = build_recheck_plan(segmented, speakers, source_text, settled, aliases, narrator, asks=asks)
+    roster = get_seeded_attribution_roster(build_roster(
+        [{"speaker": speaker} for speaker in plan["found"]["speakers"]], source_text), cast, narrator)
+    requests = [build_turn_slip_request(*build_slice_passage(plan["page"], plan["found"], piece),
+                                        roster, aliases, narrator) for piece in plan["slices"]]
+    keys = [get_answer_key(piece["targets"], request)
+            for piece, request in zip(plan["slices"], requests, strict=True)]
+    return plan, roster, requests, keys
+
+
+def recheck_turn_slips(client, model_name, params, segmented, named, source_text, *, cast, narrator, asks,
+                       answers, attempts, record_attempt, save_answers, by_hand=(), progress=None):
+    """The focused second look between Pass 2 and Pass 3 (#4627, #4633; lilia_turn_slip has the rules).
+
+    The repair of split paragraphs is free and always runs; `asks` says whether the model may be asked
+    about the rest. `named` holds Pass 2's own speakers and `answers` what an earlier run
+    already asked. Each new answer goes to save_answers, so that no question is paid for twice. The
+    entries in `by_hand` keep the speaker that the user gave them.
+    -> {"speakers", "answers", "summary"}. Whatever goes wrong here, the book goes on with the speakers
+    that Pass 2 gave; only a failed save stops the run, as everywhere else.
+    """
+    speakers, answers = [row["speaker"] for row in named], dict(answers)
+
+    def get_result(status, speakers=speakers, **summary):
+        return {"speakers": speakers, "answers": answers, "summary": {"status": status, **summary}}
+
+    def get_failed_result(problem):
+        print(f"Second look at the speakers FAILED ({type(problem).__name__}: {get_path_free_text(problem)}); "
+              "every line keeps its Step 2 speaker", flush=True)
+        return get_result("failed")
+
+    language, problem = try_turn_slip_step(detect_book_language, source_text)
+    if problem is not None:
+        return get_failed_result(problem)
+    if language != "en":
+        print("Second look at the speakers: skipped. It reads English only, and this book reads as "
+              f"{language or 'no known language'}.", flush=True)
+        return get_result("not_english")
+    questions, problem = try_turn_slip_step(
+        get_turn_slip_questions, segmented, speakers, source_text, cast, narrator, by_hand, asks)
+    if questions is None:
+        return get_failed_result(problem)
+    plan, roster, requests, keys = questions
+    repaired = len(plan["repairs"])
+    if not asks:
+        print(f"Second look at the speakers: {repaired} lines corrected from their own speech tags; asking the "
+              "model about other passages is off", flush=True)
+        return get_result("repair_only", plan["found"]["speakers"], repaired=repaired, changed=repaired)
+    lines = sum(len(piece["targets"]) for piece in plan["slices"])
+    waiting = sum(key not in answers for key in keys)
+    print(f"Second look at the speakers: {repaired} lines corrected from their own speech tags; "
+          f"{len(keys)} passages ({lines} lines) do not fit the page, {waiting} still to ask", flush=True)
+    if progress:
+        progress.set_total(2, progress.total_for(2) + waiting)
+    unanswered, failures = 0, 0
+    for number, (piece, request, key) in enumerate(zip(plan["slices"], requests, keys, strict=True), 1):
+        if key in answers:
+            continue
+        attempt_start = len(attempts)
+        announce_step(2, "second look", number, len(keys))
+        if progress:
+            progress.note_call_started(2)
+        answer, problem = try_turn_slip_step(
+            ask_turn_slip_slice, client, model_name, params, segmented, piece["targets"], request, roster,
+            source_text=source_text, cast=cast, record_attempt=record_attempt)
+        tried = attempts[attempt_start:]
+        last = tried[-1] if tried else {}
+        # A reply that breaks the rules, or a passage that is too long, would only repeat itself, so it
+        # counts as asked. A server error says nothing about the question.
+        if (problem is None or isinstance(problem, TokenBudgetError)
+                or last.get("error_category") == "context_budget"
+                or (isinstance(problem, PassExhausted) and last and last.get("outcome") != "api_error")):
+            answers[key] = answer
+            failures = 0
+            save_answers(answers)
+        else:
+            unanswered, failures = unanswered + 1, failures + 1
+        if problem is not None:
+            print(f"  Second look {number} of {len(keys)} gave no usable answer ({type(problem).__name__}: "
+                  f"{get_path_free_text(problem)}); its {len(piece['targets'])} lines keep their speakers", flush=True)
+        if progress:
+            (progress.note_done if key in answers else progress.note_dropped)(2)
+            print(progress.eta_line(2, requests=len(attempts)), flush=True)
+        if is_attribution_outage(tried) or failures >= TURN_SLIP_FAILURE_LIMIT:
+            break
+    missing = sum(key not in answers for key in keys)
+    if progress:
+        progress.set_total(2, progress.total_for(2) - (missing - unanswered))
+    judged, problem = try_turn_slip_step(
+        get_rechecked_speakers, plan, [answers.get(key) for key in keys], roster,
+        (cast or {}).get("alias_groups") or (), narrator)
+    if judged is None:
+        return get_failed_result(problem)
+    checked, taken = judged
+    changed = sum(before != after for before, after in zip(speakers, checked, strict=True))
+    print(f"Second look at the speakers: {changed} lines have a new speaker; {taken} of {len(keys)} answers "
+          "fit the page better and were used", flush=True)
+    if missing:
+        print(f"  No answer came for {missing} passages, so they keep their speakers. A resumed run asks them "
+              "again.", flush=True)
+    return get_result("incomplete" if missing else "complete", checked,
+                      passages=len(keys), lines=lines, repaired=repaired, answers_used=taken,
+                      refused=sum(answers.get(key, ()) is None for key in keys), unanswered=missing, changed=changed)
+
+
 def require_nonempty_source(source_text):
     if not source_text or not source_text.strip():
         raise ValueError("prepared source contains no text to generate")
@@ -792,7 +950,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     defer_final_publication=False, require_matching_checkpoint=False,
                     run_id=None, run_spec_receipt=None, source_normalizations=None,
                     attribution_attempt_sink=None, on_completed_checkpoint=None,
-                    relocate_source_cuts=None, on_run_start=None, count_unspaced_scripts=True):
+                    relocate_source_cuts=None, on_run_start=None, count_unspaced_scripts=True,
+                    turn_slip_recheck=False):
     """Full flow. Returns the assembled [{speaker,text,instruct}] list, or raises
     RuntimeError if pass 1 exhausts a chunk. first_person_narrator optionally
     seeds that exact character into the pass-2 roster. When output_path is given, saves a
@@ -806,7 +965,9 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     and attribute_prompt_texts is the active preset's {"system", "user",
     "example"} (None = the variant's builtin texts). A preset with edited
     text is sent through the variant provider for every variant, default
-    included, so what Setup shows is what the model gets."""
+    included, so what Setup shows is what the model gets. turn_slip_recheck
+    lets the second look after pass 2 ask the model (recheck_turn_slips); it
+    is no part of the run's identity, so a resumed run may change it."""
     require_nonempty_source(source_text)
     # Rule 17: observed_calls and reasoning_allowance are run-local counters,
     # not outputs the caller asked us to write into its params. The nested
@@ -1174,10 +1335,13 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                          pass2_keep_scope=keep_scope,
                                          checkpoint_spec_digest=checkpoint_spec_digest,
                                          segment_chunk_counts=segment_chunk_counts,
+                                         turn_slip=turn_slip,
                                          reasoning_allowance=(reasoning_allowance.current()
                                                               if reasoning_allowance.has_observations
                                                               else None))
     passes = {}
+    # What the second look asked and changed so far (#4627, lilia_turn_slip.build_saved_record).
+    turn_slip = state.get("turn_slip") if state else None
     narration_resets = None            # set once the dialogue map has run (#1534)
 
     def emit_manifest(status, failed_pass=None, failed_chunk=None):
@@ -1712,6 +1876,32 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                f["pass"] == "attribute" for f in diagnostic_failures)
                                else "complete"),
                            "unchecked_entries": unchecked_entries}
+    if passes["attribute"]["status"] != "complete" or unchecked_entries:
+        print("Second look at the speakers: waits until Step 2 has a checked speaker for every line", flush=True)
+        passes["attribute"]["turn_slip"] = {"status": "waiting"}
+    else:
+        saved_look = get_saved_record(turn_slip)
+
+        def save_turn_slip(answers, changed=saved_look["changed"]):
+            nonlocal turn_slip
+            record = build_saved_record(answers, changed, saved_look["by_hand"])
+            elapsed_s["attribute"] = attr_base + time.time() - attr_start
+            if record != (turn_slip or build_saved_record({}, {})):
+                turn_slip = record
+                save("attribute")
+
+        # It starts from Pass 2's own speakers each time, so the saved answers belong to the same questions.
+        # Until it is over, the checkpoint keeps the rows and the delivery notes that belong together.
+        step_2_rows = get_restored_rows(named, saved_look["changed"])
+        result = recheck_turn_slips(
+            client, model_name, params, segmented, step_2_rows, source_text, cast=cast, narrator=narrator,
+            asks=turn_slip_recheck, answers=saved_look["answers"], attempts=attempts, record_attempt=record_attempt,
+            save_answers=save_turn_slip, by_hand=saved_look["by_hand"], progress=progress)
+        checked_rows, changed_rows = get_rows_with_speakers(step_2_rows, result["speakers"])
+        annotated = get_matching_annotations(annotated, named, checked_rows)
+        named = checked_rows
+        save_turn_slip(result["answers"], changed_rows)
+        passes["attribute"].update(elapsed_s=round(elapsed_s["attribute"], 3), turn_slip=result["summary"])
     # Pass 3 uses the same duplicate-free scheduling so ambiguous heads cannot
     # slip through there either (finding #5).
     annotated.extend([None] * (len(named) - len(annotated)))
@@ -2270,6 +2460,9 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                         default=True)
     parser.add_argument("--cast-aliases", action=argparse.BooleanOptionalAction, default=None,
                         help="Explicit Pass 2 cast aliases; saved incremental-cast setting by default")
+    parser.add_argument("--turn-slip-recheck", action=argparse.BooleanOptionalAction, default=None,
+                        help="After Pass 2, ask again about short English passages whose speakers do "
+                             "not fit the page (#4627); generation.three_pass_turn_slip_recheck, on by default")
     parser.add_argument("--cast-file", default=None,
                         help="JSON cast list [{name, aliases}] put on the pass-2 roster "
                              "ahead of attested names (experiments/build_cast_list.py).")
@@ -2656,6 +2849,9 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         "attribute_prompt_variant": attribute_prompt_variant,
         "attribute_prompt_texts": attribute_prompt_texts,
         "cast": cast,
+        # Never from a receipt: a resumed run follows the current setting (#4627).
+        "turn_slip_recheck": (is_turn_slip_recheck_on(config) if args.turn_slip_recheck is None
+                              else args.turn_slip_recheck),
     })
     planning_settings = MappingProxyType({
         **generation_settings, **run_options,
@@ -2749,6 +2945,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
             'literal_source_preserving': bool(params.literal_source_preserving),
             **({'bracket_roles': params.bracket_roles} if params.bracket_roles else {}),
             **({MODEL_SYSTEM_KEY: True} if is_model_system_allowed(params) else {}),
+            'turn_slip_recheck': run_options['turn_slip_recheck'],
             **get_generation_setting_sources(model_profile, {
                 **({} if admitted_receipt is not None else {
                     'chunk_size': args.chunk_size, 'quote_mode': args.segmentation,

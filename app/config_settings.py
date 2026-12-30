@@ -183,6 +183,15 @@ def validate_review_batch_size(value):
     return value
 
 
+# The one place that decides whether #4627's second look is on when config.json does not say.
+TURN_SLIP_RECHECK_DEFAULT = True
+
+
+def is_turn_slip_recheck_on(config):
+    """Whether Step 2 may ask again about passages whose speakers do not fit the page (#4627)."""
+    return (config.get("generation") or {}).get("three_pass_turn_slip_recheck", TURN_SLIP_RECHECK_DEFAULT) is True
+
+
 class GenerationConfig(BaseModel):
     chunk_size: int = Field(default=3000, ge=500)
     max_tokens: int = Field(default=4096, ge=256)
@@ -257,6 +266,10 @@ class GenerationConfig(BaseModel):
     # look and act) and an ageless flag (speaker_traits.py). Off by default;
     # measured in character_traits.json (+2.6% tokens, who-speaks unchanged).
     three_pass_speaker_traits: bool = False
+    # Pass 2: ask again about short English passages whose speakers do not fit
+    # the page (lilia_turn_slip.py, #4627). No UI control yet. The free repair of
+    # split paragraphs (#4633) does not depend on it.
+    three_pass_turn_slip_recheck: bool = TURN_SLIP_RECHECK_DEFAULT
     three_pass_model_profiles: Dict[str, ThreePassModelProfile] = Field(default_factory=dict)
 
 
