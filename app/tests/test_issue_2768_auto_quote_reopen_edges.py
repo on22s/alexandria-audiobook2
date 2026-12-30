@@ -82,14 +82,19 @@ class LostCloserBeforeTagTests(unittest.TestCase):
                 self.assertEqual([4], [number for _code, number in codes(text, narrated)][:1])
 
     def test_straight_marks_defer_and_keep_the_walker_reading(self):
-        # Known limit: the strict pairing balances straight marks, so no
-        # stretch is found and the gate still reads `Tom asked.` as speech.
-        # Base refused the truthful reply the same way.
+        # The strict pairing balances straight marks, so no stretch is found
+        # and the marks still read `Tom asked.` as speech. The truthful reply
+        # passes all the same, because a clause in a speech that stays open
+        # can be narration (#3295).
         for opener, closer in STYLES[7:]:
             text = _lost_closer(opener, closer)
             with self.subTest(opener=opener):
                 self.assertNotIn("auto_quote_unpaired_ranges", analyze(text))
-                self.assertEqual([("quote_region_misclassified", 2)], codes(text, LOST_TRUTH))
+                self.assertEqual([], codes(text, LOST_TRUTH))
+                for number, (kind, row) in enumerate(LOST_TRUTH):
+                    if kind == "SPOKEN":
+                        wrong = [*LOST_TRUTH[:number], ("NARRATOR", row), *LOST_TRUTH[number + 1:]]
+                        self.assertIn(number + 1, [at for _code, at in codes(text, wrong)])
 
     def test_a_continued_speech_without_a_tag_is_still_certified(self):
         for text, rows in (

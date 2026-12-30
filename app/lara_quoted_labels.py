@@ -481,10 +481,14 @@ def _matches_displayed_object_entries(source_text, entries, *, model_system=Fals
 
 
 def is_displayed_object_narrator_row(source_text, entry_text):
-    """True when `entry_text` is a valid narrator slice containing the displayed object."""
-    info = _match_displayed_object(source_text)
-    if not info or not info["regions"] or not entry_text:
+    """True when `entry_text` is a valid narrator slice containing the displayed object, or terms beside a dash turn (#4471)."""
+    if not entry_text:
         return False
+    info = _match_displayed_object(source_text)
+    if not info or not info["regions"]:
+        # That module reads chunks with the help of this one.
+        from roxy_quote_region_match import is_narrated_term_beside_dash_row
+        return is_narrated_term_beside_dash_row(source_text, entry_text)
     report = info["regions"][1]["text"]
     pos = report.find(entry_text)
     while pos != -1:

@@ -476,10 +476,16 @@ class Issue3938MonotonicRoleMatchTests(unittest.TestCase):
                         report = tp.validate_segment_for_params(source + unclosed, wrong, params)
                         self.assertEqual([("quote_region_misclassified", index + 1)], _codes(report))
 
-    def test_label_row_needs_its_words_in_the_narration_as_before(self):
+    def test_label_row_needs_no_other_narration_with_its_words(self):
+        # Before #4221 the gate refused the first row, because no narration has the name again.
         source = "Mara: “Wait here.”\n\nThe rain fell."
         rows = _rows(("NARRATOR", "Mara:"), ("SPOKEN", "Wait here."), ("NARRATOR", "The rain fell."))
-        self.assertEqual([("crosses_quote_boundary", 1)], _codes(pq.validate_segment_quality(source, rows)))
+        self.assertEqual([], _codes(pq.validate_segment_quality(source, rows)))
+        for index, role, code in ((0, "SPOKEN", "crosses_quote_boundary"), (1, "NARRATOR", "quote_region_misclassified"),
+                                  (2, "SPOKEN", "quote_region_misclassified")):
+            wrong = [dict(row) for row in rows]
+            wrong[index]["type"] = role
+            self.assertEqual([(code, index + 1)], _codes(pq.validate_segment_quality(source, wrong)))
 
     def test_printed_label_keeps_a_later_letter_in_narration(self):
         source = "Mara: “Wait.”\n\nMara smiled. The note read:\n\n“Home now.”"
