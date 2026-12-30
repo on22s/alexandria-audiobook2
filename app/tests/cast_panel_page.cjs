@@ -9,7 +9,7 @@ const handlers = extractSection(source, '// --- Series Cast:', '// Identity anch
 const errorText = extractSection(source, 'function showActionError(', 'function setFieldFeedback(');
 
 function setup() {
-    const requests = [], toasts = [];
+    const requests = [], toasts = [], reloads = [];
     let open = true;
     let observer;
     let records = [];
@@ -78,7 +78,9 @@ function setup() {
         currentBookFilename: 'Current', _voiceSaveSnapshot: {book_token: 'token'},
         t: (key, text, values) => text.replace(/\{(\w+)\}/g, (_, name) => values[name]),
         showToast: (message, type = 'info', duration, lasting = type === 'error') => toasts.push({message, type, lasting}),
-        loadVoices: async () => {},
+        // 'all' also redraws the cast panel in the app (loadVoices calls loadCastLibrary). 'cards' redraws only the voice cards.
+        loadVoices: async () => { reloads.push('all'); },
+        refreshVoiceMetadata: async () => { reloads.push('cards'); },
         API: {post: (path, body) => new RequestPromise((resolve, reject) => {
             requests.push({path, body: JSON.parse(JSON.stringify(body)), resolve, reject});
         })},
@@ -111,7 +113,7 @@ function setup() {
         return {done, ...request};
     }
     function snapshot() { return [panel.innerHTML, status.innerHTML, button]; }
-    return {ui, card, elements, change, match, matchOpenBook, requests, toasts, snapshot, submit: () => button.onclick(),
+    return {ui, card, elements, change, match, matchOpenBook, requests, toasts, reloads, snapshot, submit: () => button.onclick(),
         apply: () => ({disabled: button.disabled, note: !note || note.hidden ? '' : note.text})};
 }
 
