@@ -29,7 +29,9 @@ from core import (
     ensure_saved_book_destination_available,
     process_state,
 )
+from diagnostics import get_redacted_credentials
 from fastapi import APIRouter, BackgroundTasks, HTTPException
+from file_access import get_task_failure_text
 from review_startup import get_path_free_text, get_safe_load_error
 from pydantic import BaseModel, Field, StrictBool
 from llm_provider import get_effective_authorization, get_provider_extra_body
@@ -460,6 +462,19 @@ def get_validated_batch_script_narrators(request):
     return [job["first_person_narrator"] for job in get_prepared_batch_script_jobs(request)]
 
 
+@contextlib.contextmanager
+def ensure_queued_books_fail_with_batch(state):
+    """Fail each book still queued when an error ends the batch, so the rows agree with the run history (#4673)."""
+    try:
+        yield
+    except Exception as error:
+        reason = get_redacted_credentials(get_task_failure_text(error))
+        for task in state["tasks"]:
+            if task["status"] == "pending":
+                task.update(status="failed", failure_message=reason)
+        raise
+
+
 @router.post("/api/generate_script/batch/start")
 async def generate_script_batch_start(request: BatchScriptRequest, background_tasks: BackgroundTasks):
     """Process multiple text/EPUB files through three_pass_generate.py - the
@@ -469,12 +484,16 @@ async def generate_script_batch_start(request: BatchScriptRequest, background_ta
     await asyncio.to_thread(raise_if_saved_book_journal_invalid, SCRIPTS_DIR)
 
     def _run():
-        with ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR):
-            pass
         state = process_state["batch_script"]
         _init_batch_state(state,
                           [f"Starting batch of {len(request.tasks)} file(s)..."],
                           [{"filename": t.filename, "status": "pending"} for t in request.tasks])
+        with ensure_queued_books_fail_with_batch(state):
+            _run_queued_books(state)
+
+    def _run_queued_books(state):
+        with ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR):
+            pass
 
         # One full on-disk log for the whole batch (in-memory list is a capped tail)
         log_path = _init_task_log("batch_script")
@@ -531,8 +550,6 @@ async def generate_script_batch_start(request: BatchScriptRequest, background_ta
             config = load_app_config(CONFIG_PATH)
             if get_batch_admission_digest(config) != prepared_jobs[0]["admitted_config_sha256"]:
                 # A worker with other settings would start its book over and replace the saved progress.
-                for job in jobs:
-                    state["tasks"][job["index"]]["status"] = "failed"
                 raise ValueError("Batch generation settings changed after preflight. Run preflight again.")
             llm = get_active_llm_config(config)
             _, _, settings_message = ensure_ideal_settings(

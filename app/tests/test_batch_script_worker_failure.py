@@ -6,6 +6,7 @@ import copy
 import json
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,14 +14,15 @@ from fastapi import BackgroundTasks, FastAPI
 from fastapi.testclient import TestClient
 
 import core
-from routers import script, scripts_library
+from routers import ruijerd_script_batch, script, scripts_library
 from utils import file_lock
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class BatchScriptWorkerFailureTests(unittest.TestCase):
-    def _dispatch(self, names, stream, file_lock_factory=None, existing=(), late_save=None):
+    def _dispatch(self, names, stream, file_lock_factory=None, existing=(), late_save=None,
+                  overrides=None, after_start=None):
         with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
             root = Path(tmp)
             data = root / "data"
@@ -48,6 +50,9 @@ class BatchScriptWorkerFailureTests(unittest.TestCase):
             states = copy.deepcopy(core.process_state)
             for value in states.values():
                 value["running"] = False
+            # The page still shows the last batch until this one replaces its rows and log.
+            states["batch_script"]["tasks"] = [{"filename": "last-batch.txt", "status": "done"}]
+            (api_logs / "batch_script-latest.log").write_text("last batch log")
             for owner, name, value in (
                     (core, "process_state", states),
                     (script, "process_state", states),
@@ -74,6 +79,8 @@ class BatchScriptWorkerFailureTests(unittest.TestCase):
                 SCRIPT_ROUTER_FAMILY, "ensure_ideal_settings", return_value=(True, {}, "CPU test provider")))
             streamed = stack.enter_context(
                 patch_family(SCRIPT_ROUTER_FAMILY, "_stream_subprocess_to_logs", side_effect=stream))
+            for name, value in (overrides or {}).items():
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value))
             app = FastAPI()
             app.include_router(scripts_library.router)
             stack.enter_context(TestClient(app))
@@ -84,7 +91,10 @@ class BatchScriptWorkerFailureTests(unittest.TestCase):
                 response = asyncio.run(script.generate_script_batch_start(request, tasks))
                 self.assertEqual("started", response["status"])
                 config.update(late_save or {})
+                if after_start is not None:
+                    after_start(root)
                 asyncio.run(tasks())
+                self.log_text = (api_logs / "batch_script-latest.log").read_text()
                 runs = [json.loads(path.read_text())
                         for path in (root / "run_history").glob("*.json")]
                 return states["batch_script"], streamed, runs
@@ -131,6 +141,116 @@ class BatchScriptWorkerFailureTests(unittest.TestCase):
         self.assertEqual(1, "\n".join(state["logs"]).count("Batch generation settings changed after preflight"))
         self.assertEqual("failed", runs[0]["status"])
         self.assertIn("Batch generation settings changed after preflight", runs[0]["error"])
+        self.assertEqual([runs[0]["error"], None, runs[0]["error"]],
+                         [task.get("failure_message") for task in state["tasks"]])
+
+    def test_a_worker_sizing_error_fails_the_queued_books_with_its_reason(self):
+        def fail_sizing(jobs, *, config=None):
+            raise ValueError("No room for /srv/private/books/book-1.txt with key sk-abcdefghijklmnop1234")
+
+        state, streamed, runs = self._dispatch(
+            ["book-1.txt", "book-2.txt", "book-3.txt", "book-4.txt"], lambda *args, **kwargs: (0, []),
+            existing=["book-2.json"], overrides={"_get_batch_script_workers": fail_sizing},
+            after_start=lambda root: (root / "book-3.txt").unlink())
+
+        streamed.assert_not_called()
+        reason = "No room for book-1.txt with key [REDACTED]"
+        # A book that already has its own outcome keeps it (#4673).
+        self.assertEqual([
+            {"filename": "book-1.txt", "status": "failed", "failure_message": reason},
+            {"filename": "book-2.txt", "status": "skipped"},
+            {"filename": "book-3.txt", "status": "failed"},
+            {"filename": "book-4.txt", "status": "failed", "failure_message": reason}], state["tasks"])
+        self.assertFalse(state["running"])
+        self.assertNotIn("Batch script generation finished.", state["logs"])
+        self.assertEqual(["failed"], [run["status"] for run in runs])
+        self.assertIn("No room for book-1.txt", runs[0]["error"])
+
+    def test_a_book_that_turns_unreadable_after_start_fails_the_queued_books(self):
+        state, streamed, runs = self._dispatch(
+            ["book-1.txt", "book-2.txt"], lambda *args, **kwargs: (0, []),
+            overrides={"_get_batch_script_workers": script._get_batch_script_workers,
+                       "get_planned_request_context": lambda config: {"parallel": 2, "context": 32768, "known": True}},
+            after_start=lambda root: (root / "book-2.txt").write_bytes(b"A short\x00 source story."))
+
+        streamed.assert_not_called()
+        self.assertIn("book-2.txt: source text contains unsupported control characters", runs[0]["error"])
+        self.assertEqual([("failed", runs[0]["error"])] * 2,
+                         [(task["status"], task.get("failure_message")) for task in state["tasks"]])
+
+    def test_any_error_before_the_workers_start_fails_the_queued_books(self):
+        def fail(*args, **kwargs):
+            raise RuntimeError("setup step failed")
+
+        def fail_later(name, calls):
+            """Let the start request use the real function, then fail in the batch."""
+            real, seen = getattr(ruijerd_script_batch, name), []
+
+            def run(*args, **kwargs):
+                seen.append(name)
+                return fail() if len(seen) > calls else real(*args, **kwargs)
+            return run
+
+        names = ["book-1.txt", "book-2.txt"]
+        steps = {
+            "saved book recovery": {"ensure_saved_book_state": fail},
+            "log start": {"_init_task_log": fail},
+            # The request resolves both books; the batch then queues book 1 and fails on book 2.
+            "output choice": {"get_batch_script_output": fail_later("get_batch_script_output", 3)},
+            "settings check": {"get_batch_admission_digest": fail_later("get_batch_admission_digest", 1)},
+            "model settings": {"ensure_ideal_settings": fail},
+            "worker sizing": {"_get_batch_script_workers": fail},
+            "worker pool": {"ThreadPoolExecutor": fail}}
+        for step, overrides in steps.items():
+            with self.subTest(step=step):
+                state, streamed, runs = self._dispatch(names, lambda *args, **kwargs: (0, []), overrides=overrides)
+
+                streamed.assert_not_called()
+                self.assertEqual([{"filename": name, "status": "failed", "failure_message": "setup step failed"}
+                                  for name in names], state["tasks"])
+                self.assertEqual([("failed", "setup step failed")], [(run["status"], run["error"]) for run in runs])
+                # A batch that stops before its own log starts leaves the last batch's log alone (#2743).
+                self.assertEqual(step in ("saved book recovery", "log start"), self.log_text == "last batch log")
+
+    def test_a_pool_that_stops_taking_books_keeps_the_finished_book(self):
+        class ShortPool(ThreadPoolExecutor):
+            taken = 0
+
+            def submit(self, *args, **kwargs):
+                if self.taken:
+                    raise RuntimeError("can't start new thread")
+                self.taken += 1
+                return super().submit(*args, **kwargs)
+
+        def stream(command, *args, **kwargs):
+            Path(command[command.index("--output") + 1]).write_text('[{"text":"generated"}]')
+            return 0, []
+
+        state, _, runs = self._dispatch(["book-1.txt", "book-2.txt"], stream,
+                                        overrides={"ThreadPoolExecutor": ShortPool})
+
+        self.assertEqual([
+            {"filename": "book-1.txt", "status": "done", "saved_as": "book-1"},
+            {"filename": "book-2.txt", "status": "failed", "failure_message": "can't start new thread"}],
+            state["tasks"])
+        self.assertEqual(["failed"], [run["status"] for run in runs])
+
+    def test_cancel_during_worker_sizing_agrees_with_history(self):
+        for error, status in ((None, "cancelled"), (ValueError("sizing failed"), "failed")):
+            def size(jobs, *, config=None, error=error):
+                core.process_state["batch_script"]["cancel"] = True
+                if error is not None:
+                    raise error
+                return 2, 100, 4096
+
+            with self.subTest(status=status):
+                state, streamed, runs = self._dispatch(
+                    ["book-1.txt", "book-2.txt"], lambda *args, **kwargs: (0, []),
+                    overrides={"_get_batch_script_workers": size})
+
+                streamed.assert_not_called()
+                self.assertEqual([status] * 2, [task["status"] for task in state["tasks"]])
+                self.assertEqual([status], [run["status"] for run in runs])
 
     def test_cancel_with_a_real_exception_logs_it_and_agrees_with_history(self):
         def stream(command, *args, **kwargs):
