@@ -468,7 +468,8 @@ def ensure_queued_books_fail_with_batch(state):
     try:
         yield
     except Exception as error:
-        reason = get_redacted_credentials(get_task_failure_text(error))
+        # Shortening paths can remove the label from a credential that contains a slash.
+        reason = get_task_failure_text(error, scrub_text=get_redacted_credentials)
         for task in state["tasks"]:
             if task["status"] == "pending":
                 task.update(status="failed", failure_message=reason)

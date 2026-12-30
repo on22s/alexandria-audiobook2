@@ -3,7 +3,9 @@ running to completion, and report every worker's failure (#2271)."""
 import asyncio
 import contextlib
 import copy
+import errno
 import json
+import string
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -12,10 +14,13 @@ from unittest.mock import patch
 
 from fastapi import BackgroundTasks, FastAPI
 from fastapi.testclient import TestClient
+from hypothesis import example, given, strategies as st
 
 import core
+from file_access import TakeCopyError, get_file_refusal
 from routers import ruijerd_script_batch, script, scripts_library
 from utils import file_lock
+from tests import hypothesis_profile  # noqa: F401
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
@@ -165,6 +170,38 @@ class BatchScriptWorkerFailureTests(unittest.TestCase):
         self.assertNotIn("Batch script generation finished.", state["logs"])
         self.assertEqual(["failed"], [run["status"] for run in runs])
         self.assertIn("No room for book-1.txt", runs[0]["error"])
+
+    @given(tail=st.text(alphabet=string.ascii_letters + string.digits, min_size=1, max_size=24),
+           os_error=st.booleans())
+    @example(tail="SyntheticTail987654321", os_error=False)
+    @example(tail="SyntheticTail987654321", os_error=True)
+    def test_sizing_redacts_credentials_before_shortening_paths(self, tail, os_error):
+        def fail_sizing(*args, **kwargs):
+            message = f"Sizing blocked at /srv/private/input.txt with api_key=firstpart/{tail}"
+            raise OSError(errno.EIO, message) if os_error else ValueError(message)
+
+        state, streamed, runs = self._dispatch(
+            ["book-1.txt", "book-2.txt"], lambda *args, **kwargs: (0, []),
+            overrides={"_get_batch_script_workers": fail_sizing})
+
+        streamed.assert_not_called()
+        reason = "Sizing blocked at input.txt with api_key=[REDACTED]"
+        if os_error:
+            reason = f"OSError ({reason})"
+        self.assertEqual([("failed", reason)] * 2,
+                         [(task["status"], task.get("failure_message")) for task in state["tasks"]])
+        self.assertEqual(["failed"], [run["status"] for run in runs])
+
+    def test_the_sentence_for_a_refused_file_hides_a_credential_in_its_name(self):
+        def fail_sizing(*args, **kwargs):
+            raise TakeCopyError(OSError(errno.EIO, "Input/output error"), "/srv/private/sk-abcdefghijklmnop1234.wav")
+
+        state, _, _ = self._dispatch(["book-1.txt"], lambda *args, **kwargs: (0, []),
+                                     overrides={"_get_batch_script_workers": fail_sizing})
+
+        sentence = get_file_refusal(TakeCopyError(None, "[REDACTED].wav")).message
+        self.assertIn("[REDACTED].wav", sentence)
+        self.assertEqual([sentence], [task["failure_message"] for task in state["tasks"]])
 
     def test_a_book_that_turns_unreadable_after_start_fails_the_queued_books(self):
         state, streamed, runs = self._dispatch(

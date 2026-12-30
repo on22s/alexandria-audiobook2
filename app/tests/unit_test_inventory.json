@@ -2239,6 +2239,8 @@
     , "tests.test_batch_script_worker_failure.BatchScriptWorkerFailureTests.test_cancel_with_a_real_exception_logs_it_and_agrees_with_history"
     , "tests.test_batch_script_worker_failure.BatchScriptWorkerFailureTests.test_cleanup_failure_after_publish_keeps_the_done_row_and_reports_it"
     , "tests.test_batch_script_worker_failure.BatchScriptWorkerFailureTests.test_raising_worker_fails_its_book_and_every_failure_is_logged"
+    , "tests.test_batch_script_worker_failure.BatchScriptWorkerFailureTests.test_sizing_redacts_credentials_before_shortening_paths"
+    , "tests.test_batch_script_worker_failure.BatchScriptWorkerFailureTests.test_the_sentence_for_a_refused_file_hides_a_credential_in_its_name"
   ]
   , "test_batch_silent_worker": [
     "tests.test_batch_silent_worker.RealWorkerTests.test_a_hanging_worker_ends_with_its_children_and_the_next_book_is_made"
