@@ -14,8 +14,10 @@ from hypothesis import strategies as st
 
 import paul_cast_identity
 import paul_cast_names
+from luke_group_labels import _EU_PERSONAL_TITLES
+from roxy_quote_vocabulary import NAME_TITLE_PREFIXES
 from speaker_identity import get_speaker_identity_key as get_key
-from sylphiette_annotate_steps import get_attribute_sizing_request
+from sylphiette_annotate_steps import _get_speaker_sieve, get_attribute_sizing_request
 from tests.test_cast_identity_graph import ENGLISH, ONE_HART, build_parts, build_whole, get_groups, write_text
 from three_pass_generate import LLMGenParams, get_cast_from_data, load_cast
 
@@ -144,6 +146,30 @@ class FamilyClaimTests(unittest.TestCase):
             self.check([[him], [("MABEL", [GUARD])], [(GUARD, ["MISS HART", "MABEL"])]],
                        {"TOBY HART", him[0], *him[1]} - {GUARD}, {"MABEL", "MISS HART"}, {GUARD})
 
+    def test_an_existing_family_title_separates_opposite_titles(self):
+        examples = (
+            ("TOBY HART", "MR. HART", "MISS HART"),
+            ("CLARA HART", "MISS HART", "MR. HART"),
+            ("RAÚL VEGA", "SEÑOR VEGA", "SEÑORA VEGA"),
+        )
+        text = ENGLISH + TITLED + write_text("Raúl Vega, Señor Vega, Señora Vega")
+        for full, own, other in examples:
+            for aliases in ([full, other], [other, full]):
+                self.check([[(full, [own, GUARD])], [(GUARD, aliases)]],
+                           {full, own}, {other}, {GUARD}, text=text)
+
+    def test_a_bare_repetition_keeps_established_title_evidence(self):
+        first = [("TOBY HART", ["MR. HART", GUARD])]
+        last = [("TOBY HART", []), (GUARD, ["MISS HART", "MABEL"])]
+        for rows in (last, last[::-1]):
+            self.check([first, [("MABEL", [GUARD])], rows],
+                       {"TOBY HART", "MR. HART"}, {"MABEL", "MISS HART"}, {GUARD})
+
+    def test_a_professional_title_leaves_the_rival_claim_open(self):
+        self.check([[("DR. CLARA HART", [GUARD])], [("MILES", [GUARD])], [(GUARD, ["MISS HART", "MILES"])]],
+                   {"DR. CLARA HART", CLARA}, {"MISS HART"}, {"MILES"}, {GUARD},
+                   text=ENGLISH + TITLED + write_text("Dr. Clara Hart"))
+
     def test_only_a_name_is_a_claim_on_her_family_name(self):
         """THE HART COUSIN is a description of MILES. It doesn't say that HART is his name."""
         self.check([[("MILES", [GUARD, "THE HART COUSIN"])], [(GUARD, [HART, "TOBY"])]], {"MILES", "THE HART COUSIN"}, {HART, "TOBY"}, {GUARD},
@@ -153,7 +179,10 @@ class FamilyClaimTests(unittest.TestCase):
         for label, other, more, expected in (
                 ("MISS HART", CLARA, (), True), ("MISS CLARA", CLARA, (), True), ("MRS. HART", CLARA, (), True), ("DOCTOR HART", CLARA, (), True),
                 ("SEÑORA ORTEGA", "LUCÍA ORTEGA", (), True), ("FRAU KELLER", "ANNA KELLER", (), True), ("MR. ST. CLARE", "AUGUSTINE ST. CLARE", (), True),
-                ("MISS HART", "DR. CLARA HART", (), False), ("MISS HART", "TOBY HART", ("MR. HART",), False), ("MISS HART", CLARA, ("MISS CLARA HART",), True),
+                ("MISS HART", "DR. CLARA HART", (), True), ("MISS HART", "TOBY HART", ("MR. HART",), False), ("MISS HART", CLARA, ("MISS CLARA HART",), True),
+                ("DR. HART", CLARA, ("MISS HART",), True), ("CAPTAIN HART", "DR. TOBY HART", ("MR. HART",), True), ("MR. HART", "SIR TOBY HART", (), True),
+                ("LADY HART", "SIR TOBY HART", (), False), ("LADY HART", CLARA, ("MISS HART",), True), ("MISS HART", CLARA, ("MRS. HART",), False),
+                ("MRS. HART", CLARA, ("MISS HART", "MRS. HART"), True), ("KING HART", CLARA, ("QUEEN HART",), False),
                 ("MRS. TOBY", "TOBY HART", (), False), ("MRS. TOBY HART", "TOBY HART", (), False), ("ST. CLARE", "EVA CLARE", (), False),
                 (HART, CLARA, (), False), ("THE HART", CLARA, (), False), ("THE CAPTAIN", CLARA, (), False), ("MISS VANE", CLARA, (), False), ("MISS HART", "THE CAPTAIN", (), False)):
             with self.subTest(label=label, other=other, more=more):
@@ -194,6 +223,120 @@ class FamilyClaimTests(unittest.TestCase):
         cast, _, model, _ = build_parts(windows, ENGLISH + TITLED, clear=clear)
         self.assertFalse(any({name, "MILES"} <= group for group in get_groups(cast)), (windows, cast))
         self.assertLessEqual(len(model.questions), 20)
+
+
+class TwoOfAFamilyTests(unittest.TestCase):
+    """#4594. MR. HART and MISS HART never get one voice, in whatever order the replies come."""
+
+    PAIRS = (("TOBY HART", "MR. HART", "MISS HART"), ("CLARA HART", "MRS. HART", "MR. HART"), ("SIR TOBY HART", "MR. HART", "LADY HART"),
+             ("KARL KELLER", "HERR KELLER", "FRAU KELLER"), ("ANNA KELLER", "FRÄULEIN KELLER", "HERR KELLER"),
+             ("ROBERT LEBRUN", "MONSIEUR LEBRUN", "MADAME LEBRUN"), ("RAÚL VEGA", "SEÑOR VEGA", "SEÑORITA VEGA"),
+             ("PIETRO CONTI", "SIGNOR CONTI", "SIGNORA CONTI"), ("RUI COSTA", "SENHOR COSTA", "SENHORA COSTA"),
+             ("ИВАН ПЕТРОВ", "ГОСПОДИН ПЕТРОВ", "ГОСПОЖА ПЕТРОВ"))
+    TEXT = ENGLISH + TITLED + write_text("Dr. Clara Hart, Captain Hart, Dr. Hart, " + ", ".join(
+        " ".join(word if word.endswith(".") and len(word) < 3 else word.capitalize() for word in label.split()) for labels in PAIRS for label in labels))
+    TITLES = ("MR. HART", "MISS HART", "MRS. HART", "LADY HART", "SIR TOBY HART", "MR. TOBY HART", "MISS CLARA HART")
+    MENS = {"MR. HART", "SIR TOBY HART", "MR. TOBY HART"}
+
+    def check(self, windows, *groups):
+        cast, _, _, report = build_parts(windows, self.TEXT)
+        self.assertEqual({"completed"}, {part["status"] for part in report})
+        self.assertEqual({*map(frozenset, groups)}, get_groups(cast))
+
+    def test_the_other_title_leaves_the_row_in_each_language(self):
+        """Who THE GUARD is depends on the order. The names don't."""
+        for name, own, other in self.PAIRS:
+            first, last = (name, [own, GUARD]), (GUARD, [name, other])
+            for windows in ([[first], [last]], [[last], [first]], [[first, last]], [[last, first]]):
+                for cast in (build_parts(windows, self.TEXT)[0], build_whole([row for window in windows for row in window], self.TEXT)[0]):
+                    with self.subTest(windows=windows):
+                        self.assertEqual({frozenset({name, own}), frozenset({other})}, {group - {GUARD} for group in get_groups(cast)} - {frozenset()})
+
+    def test_a_row_that_a_name_leads_cannot_have_both_titles(self):
+        """No reply says which title is his. So he gets none, and both people stay in the cast. One reply with only his title is enough."""
+        self.check([[("TOBY HART", ["MR. HART"])], [("TOBY HART", ["MR. HART", "MISS HART"])]], {"TOBY HART", "MR. HART"}, {"MISS HART"})
+        for windows in ([[("TOBY HART", ["MR. HART", "MISS HART"])]], [[("TOBY HART", ["MR. HART"])], [("TOBY HART", ["MISS HART"])]]):
+            self.check(windows, {"TOBY HART"}, {"MR. HART"}, {"MISS HART"})
+        self.check([[("TOBY HART", ["MR. HART"])], [("TOBY HART", ["MR. TOBY HART", "MISS HART"])]], {"TOBY HART", "MR. HART", "MR. TOBY HART"}, {"MISS HART"})
+        self.check([[("TOBY HART", ["MR. HART", "MISS HART"])], [("MISS HART", [])]], {"TOBY HART"}, {"MR. HART"}, {"MISS HART"})
+        self.check([[("MILES", ["SIR TOBY HART"])], [("MILES", ["LADY HART"])]], {"MILES"}, {"SIR TOBY HART"}, {"LADY HART"})
+        self.check([[("MR. HART", ["MISS HART"])]], {"MR. HART"}, {"MISS HART"})
+        self.check([[("MR. HART", ["MISS HART", "TOBY HART"])]], {"MR. HART", "TOBY HART"}, {"MISS HART"})
+        self.check([[("MR. HART", [GUARD])], [(GUARD, ["MR. HART", "MISS HART"])]], {"MR. HART"}, {"MISS HART"}, {GUARD})
+
+    def test_the_report_says_who_left_the_row(self):
+        windows = [[("TOBY HART", ["MR. HART"])], [("TOBY HART", ["MR. HART", "MISS HART"])]]
+        self.assertIn(("MISS HART", "TOBY HART", paul_cast_identity._FAMILY_TITLES_REASON), build_parts(windows, self.TEXT)[1])
+
+    def test_which_labels_are_two_people_of_one_family(self):
+        for label, other, expected in (("MR. HART", "MISS HART", True), ("MR. TOBY HART", "MISS CLARA HART", True), ("LORD JOHN", "LADY JOHN RUSSELL", True),
+                                       ("MISS HART", "MRS. HART", False), ("MR. HART", "DR. HART", False), ("MR. HART", "MISS VANE", False),
+                                       ("MR. HART", CLARA, False), ("THE KING", "THE QUEEN", False)):       # A title without a name is a description.
+            with self.subTest(label=label, other=other):
+                self.assertEqual([expected] * 2, [paul_cast_names._are_two_of_a_family(*pair) for pair in ((label, other), (other, label))])
+
+    def test_a_person_is_no_rival_of_herself(self):
+        """DR. CLARA HART is known with THE GUARD. In THE GUARD [DR. CLARA HART, MISS HART], that is still her."""
+        for name, title, short in (("DR. CLARA HART", "MISS HART", CLARA), ("SIR TOBY HART", "MR. HART", "TOBY HART")):
+            for more in (title, "MILES"):
+                for aliases in ([name, more], [more, name]):
+                    self.check([[(name, [GUARD])], [(GUARD, aliases)]], {name, short, more, GUARD})
+
+    def test_a_rank_or_a_job_goes_with_any_form_of_address(self):
+        for name, own, title in (("TOBY HART", "CAPTAIN HART", "MR. HART"), (CLARA, "DR. HART", "MISS HART"), ("TOBY HART", "MR. HART", "CAPTAIN HART"),
+                                 (CLARA, "MISS HART", "MRS. HART")):
+            self.check([[(name, [own, GUARD])], [(GUARD, [name, title])]], {name, own, title, GUARD})
+            if own != "MISS HART":          # The same title is a claim. So it doesn't go to MILES.
+                self.check([[(name, [own, GUARD])], [("MILES", [GUARD])], [(GUARD, [title, "MILES"])]], {name, own}, {title}, {"MILES"}, {GUARD})
+
+    def test_a_relative_with_a_row_of_her_own_keeps_her_labels(self):
+        """THE GUARD [TOBY HART, MR. HART, MISS HART] is wrong about her. The row MISS HART [THE TALL MAN] is not."""
+        for hers in (("MISS HART", [TALL]), (CLARA, ["MISS HART", TALL])):
+            her, wrong = {hers[0], *hers[1]}, (GUARD, ["TOBY HART", "MR. HART", "MISS HART"])
+            for rows in ([wrong, hers], [hers, wrong]):
+                self.check([[("TOBY HART", [GUARD])], rows], {"TOBY HART", "MR. HART", GUARD}, her)
+
+    def test_a_wrong_row_of_a_description_takes_no_title_from_its_owner(self):
+        him, her, wrong = ("TOBY HART", ["MR. HART"]), (CLARA, ["MISS HART"]), (GUARD, ["MR. HART", "MISS HART"])
+        for windows in ([[him, her, wrong]], [[wrong, her, him]], [[him, her], [wrong]],
+                        [[her], [("TOBY HART", ["MR. HART", GUARD])], [(GUARD, [CLARA, "MISS HART", "MR. HART"]), ("TOBY HART", [])]]):
+            self.check(windows, {"TOBY HART", "MR. HART"}, {CLARA, "MISS HART"}, {GUARD})
+
+    def test_a_row_about_two_relatives_says_nothing_about_a_third_name(self):
+        """MILES can be Mr. Hart or somebody else, so he gets a row. If TOBY HART is known as MR. TOBY HART, DR. CLARA HART stays with him as on base."""
+        self.check([[(GUARD, ["MR. HART", "LADY HART", "MILES"])]], {"MR. HART"}, {"LADY HART"}, {"MILES"}, {GUARD})
+        self.check([[(GUARD, ["SIR TOBY HART", "CAPTAIN HART", "MISS HART"])]], {"SIR TOBY HART"}, {"CAPTAIN HART"}, {"MISS HART"}, {GUARD})
+        self.check([[(GUARD, ["TOBY HART", "MR. TOBY HART"])], [(GUARD, ["LADY HART", "DR. CLARA HART", "MR. TOBY HART"])]],
+                   {"TOBY HART", "MR. TOBY HART", "DR. CLARA HART"}, {"LADY HART"}, {GUARD})
+
+    def test_a_claim_in_the_same_reply_counts(self):
+        """THE GUARD [MILES, TOBY HART] can be about SIR TOBY HART, who has THE GUARD in the same reply. So Miles doesn't get his name."""
+        self.check([[(GUARD, ["MILES", "TOBY HART"]), ("SIR TOBY HART", [GUARD])]], {"SIR TOBY HART"}, {"MILES"}, {"TOBY HART"}, {GUARD})
+
+    def test_a_second_family_in_the_row_is_separated_too(self):
+        rows = [("TOBY HART", ["MR. HART", "MISS HART", "HERR KELLER", "FRAU KELLER"])]
+        self.check([rows], *({label} for label in ("TOBY HART", "MR. HART", "MISS HART", "HERR KELLER", "FRAU KELLER")))
+        self.check([[("TOBY HART", ["MR. HART"])], rows], {"TOBY HART", "MR. HART"}, *({label} for label in ("MISS HART", "HERR KELLER", "FRAU KELLER")))
+
+    def test_the_title_sets_have_only_titles_that_the_app_knows(self):
+        men, women = paul_cast_names._MENS_TITLES, paul_cast_names._WOMENS_TITLES
+        self.assertEqual(frozenset(), men & women)
+        self.assertEqual(frozenset(), (men | women) - NAME_TITLE_PREFIXES - _EU_PERSONAL_TITLES)
+        for title in men | women:
+            with self.subTest(title=title):
+                self.assertEqual(({title}, "HART"), paul_cast_names._get_personal_titles_and_name(f"{title.upper()} HART"))
+
+    @given(rows=st.lists(st.tuples(st.sampled_from([GUARD, "TOBY HART", CLARA, "MR. HART", "MISS HART"]),
+                                   st.lists(st.sampled_from([GUARD, TALL, "TOBY HART", CLARA, *TITLES]), min_size=1, max_size=3, unique=True)),
+                         min_size=2, max_size=4), cut=st.integers(0, 3))
+    @example(rows=[("TOBY HART", ["MR. HART", GUARD]), (GUARD, ["TOBY HART", "MISS HART"])], cut=1)
+    @example(rows=[(GUARD, ["TOBY HART", "MR. HART"]), (GUARD, ["TOBY HART", "MISS HART"])], cut=1)
+    def test_no_row_ever_has_both_titles(self, rows, cut):
+        rows = [(name, [alias for alias in aliases if alias != name]) for name, aliases in rows]
+        for cast in (build_parts([window for window in (rows[:cut], rows[cut:]) if window], self.TEXT)[0], build_whole(rows, self.TEXT)[0]):
+            for group in get_groups(cast):
+                titled = group.intersection(self.TITLES)
+                self.assertTrue(titled <= self.MENS or titled.isdisjoint(self.MENS), group)
 
 
 class GroupNameTests(unittest.TestCase):
@@ -291,6 +434,10 @@ class FamilyCueTests(unittest.TestCase):
         self.assertEqual("ROBERT LEBRUN", cast["alias_to_name"]["ROBERT"])
         self.assertIn("ROBERT", cast["known_names"])
 
+    def test_a_row_with_only_the_family_name_is_no_second_person_with_a_full_name(self):
+        self.assertEqual({}, self.get_cues(["ROBERT LEBRUN"], ["LEBRUN"]))
+        self.assertEqual({"ROBERT LEBRUN": ["ROBERT"]}, self.get_cues(["ROBERT LEBRUN"], ["LEBRUN"], ["MADAME LEBRUN"]))
+
     def test_the_editor_and_a_cast_without_a_family_see_no_change(self):
         rows = [{"name": "ROBERT LEBRUN", "aliases": []}, {"name": "MADAME LEBRUN", "aliases": []}]
         self.assertEqual([["ROBERT LEBRUN"], ["MADAME LEBRUN"]], get_cast_from_data(rows)["alias_groups"])
@@ -301,6 +448,51 @@ class FamilyCueTests(unittest.TestCase):
                          self.get_cues(["MR. THADDEUS SHOLTO"], ["BARTHOLOMEW SHOLTO"]))
         self.assertEqual({"MISS BINGLEY": ["CAROLINE"], "CHARLES BINGLEY": ["CHARLES"]},
                          self.get_cues(["MISS BINGLEY", "CAROLINE BINGLEY"], ["CHARLES BINGLEY", "MR. BINGLEY"]))
+
+    def test_ambiguous_compound_name_cannot_supply_a_cast_alias(self):
+        for one, other, tag, expected in (("ÁNNE-MARIE", "ANNEMARIE", "Annemarie", {}),
+                                          ("ANNE-MARIE", "ANNE MARIE", "Anne-Marie", {}),
+                                          ("ANNE", "ANNE-MARIE", "Anne", {"ANNE-MARIE": "ANNE-MARIE REED"})):
+            groups = ([f"{one} HART"], ["MISS HART"], [f"{other} REED"], ["MISS REED"])
+            cast = self.load(*groups)
+            with self.subTest(groups=groups):
+                self.assertEqual(expected, cast["alias_to_name"])
+                batch = [{"type": "SPOKEN", "text": "We can wait,"}]
+                fixed, _ = _get_speaker_sieve(batch, [], {"source_text": f'"We can wait," {tag} said.', "cast": cast})
+                self.assertEqual({}, fixed)
+
+    @given(names=st.lists(st.tuples(st.sampled_from(["ANNE", "MARIE", "ANNE-MARIE", "ANNE MARIE", "ANNEMARIE", "ÁNNE-MARIE", "RAÚL", "RAUL", "D'ARCY", "DARCY"]),
+                                    st.sampled_from(["HART", "REED"])), min_size=2, max_size=5, unique=True))
+    @example(names=[("ÁNNE-MARIE", "HART"), ("ANNEMARIE", "REED")])
+    @example(names=[("RAÚL", "HART"), ("ANNE", "HART")])
+    def test_a_cue_has_one_person_whatever_the_spelling(self, names):
+        """The key of a cue is in no other row, neither as a word nor as words in a row: ANNE MARIE is ANNEMARIE."""
+        groups = list({get_key(label): [label] for label in map(" ".join, names)}.values())
+        runs = []
+        for [label] in groups:
+            parts = [get_key(part) for part in label.replace("-", " ").split()]
+            runs.append({"".join(parts[start:end]) for start, end in itertools.combinations(range(len(parts) + 1), 2)})
+        for number, (group, more) in enumerate(zip(groups, self.load(*groups)["alias_groups"], strict=True)):
+            for cue in more[len(group):]:
+                self.assertFalse([other for other, its in enumerate(runs) if other != number and get_key(cue) in its], (cue, groups))
+
+    def test_a_role_or_description_is_not_a_given_name(self):
+        self.assertEqual({"SOPHIA CROFT": ["SOPHIA"]},
+                         self.get_cues(["ADMIRAL CROFT"], ["SOPHIA CROFT"], ["ANOTHER ENEMY"], ["THIRD ENEMY"]))
+        for label in ("SECOND CROFT", "SOMEONE CROFT", "SOMEONE ELSE", "UNNAMED CROFT", "SHE DEVIL", "SHE CROFT", "GOVERNOR CROFT", "MALE VOICE", "GOD EMPEROR"):
+            with self.subTest(label=label):
+                self.assertEqual({}, self.get_cues([label], ["MISS " + label.split()[-1]]))
+        for name in ("DAWN", "SUMMER", "GRACE", "ED"):      # They are words too, but also given names.
+            self.assertEqual({f"{name} CROFT": [name]}, self.get_cues([f"{name} CROFT"], ["MISS CROFT"]))
+
+    @given(name=st.sampled_from(["TOBY", "LÚCIA", "ÉVA", "ANNE-MARIE"]), surname=st.sampled_from(["HART", "VEGA", "REED"]),
+           reverse=st.booleans())
+    def test_each_unambiguous_given_name_is_exposed(self, name, surname, reverse):
+        full = f"{name} {surname}"
+        rows = [[full], [f"MISS {surname}"]]
+        if reverse:
+            rows.reverse()
+        self.assertEqual({full: [name]}, self.get_cues(*rows))
 
     def test_a_name_that_tells_nobody_apart_is_no_cue(self):
         for rows in ([["MR. PONTELLIER"], ["MRS. PONTELLIER"]],                         # The titles are in the prompt already.
