@@ -355,16 +355,41 @@
             if (!Object.keys(mapping).length) { setCastStatus(escapeHtml(t('voice.cast.nothing-selected', 'Nothing selected to apply.')), true); return; }
             const button = document.getElementById('btn-cast-apply-submit');
             const wasDisabled = button?.disabled;
+            const isBookOpen = () => context.book === currentBookFilename;
+            const hasLeftReview = () => !isCastApplyContextCurrent(context) || document.getElementById('btn-cast-apply-submit') !== button;
+            const getHeading = summary => {
+                const heading = t('voice.cast.bulk-result-heading', '{summary} — cast "{cast}"', {summary, cast: context.cast});
+                return isBookOpen() || !context.book ? heading : t('speaker_review.source.missing', '{label}: {reason}', {label: context.book, reason: heading});
+            };
+            let saved = false, left = false;
             castApplyPending = context;
             try {
                 renderCastApplyState();
                 const res = await API.post('/api/voice_library/apply', { cast: context.cast, mapping, book_token: context.matchBookToken });
-                if (!isCastApplyContextCurrent(context)) { return; }
-                setCastStatus(`<i class="fas fa-check text-success me-1"></i>${escapeHtml(res.count === 1 ? t('voice.cast.applied.one', 'Applied {count} voice', {count: res.count}) : t('voice.cast.applied.many', 'Applied {count} voices', {count: res.count}))}${getCastApplyWarningsHtml(res.warnings)}`);
+                saved = true;
+                left = hasLeftReview();
+                const summary = res.count === 1 ? t('voice.cast.applied.one', 'Applied {count} voice', {count: res.count}) : t('voice.cast.applied.many', 'Applied {count} voices', {count: res.count});
+                if (left) {
+                    // Another view has the panel now, so a toast tells how this save ended (#4656).
+                    const warnings = res.warnings || [];
+                    const type = res.count && !warnings.length ? 'success' : 'warning';
+                    showToast([getHeading(summary), ...warnings].join('\n'), type, undefined, type !== 'success');
+                    // Refresh the cards only: loadVoices() also redraws the panel, which would remove the newer view.
+                    if (isBookOpen()) { await refreshVoiceMetadata(); }
+                    return;
+                }
+                setCastStatus(`<i class="fas fa-check text-success me-1"></i>${escapeHtml(summary)}${getCastApplyWarningsHtml(res.warnings)}`);
                 await loadVoices();  // re-render cards with the applied configs
             } catch (e) {
-                if (!isCastApplyContextCurrent(context)) { return; }
-                setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.apply_failed', 'Applying cast voices failed'), e, t('safety.voice.cast_apply_recovery', 'Reload Voices and review the current book assignments before applying again.'))), !isLocalVoiceLoadObsolete(e));
+                if (saved && (left || !isCastApplyContextCurrent(context))) {
+                    // The save worked and was told. Only the cards are out of date.
+                    if (isBookOpen()) { showActionError(t('voice.reload_failed', 'Voice reload failed'), e, t('safety.voice.reload_recovery', 'Check the current book and saved voices before retrying. Review any unsaved edits shown in Voices.'), 'warning'); }
+                    return;
+                }
+                const action = t('voice.cast.apply_failed', 'Applying cast voices failed');
+                const recovery = t('safety.voice.cast_apply_recovery', 'Reload Voices and review the current book assignments before applying again.');
+                if (!saved && hasLeftReview()) { showActionError(getHeading(action), e, recovery); return; }
+                setCastStatus(escapeHtml(getActionErrorMessage(action, e, recovery)), !isLocalVoiceLoadObsolete(e));
             } finally {
                 castApplyPending = null;
                 renderCastApplyState();
@@ -388,9 +413,10 @@
             });
             if (!closed) { return; }
             const submit = document.getElementById('btn-cast-apply-bulk-submit');
-            if ((!submit || submit === castApplyBulkPending) && document.getElementById('cast-panel')?.querySelector('[data-cast-bulk-match]')) {
-                renderCastMembers();
-            }
+            const isBulkWork = (!submit || submit === castApplyBulkPending) && document.getElementById('cast-panel')?.querySelector('[data-cast-bulk-match]');
+            // A single-book review whose own save runs leaves the panel too (#4656).
+            const isSingleSave = castApplyPending && castApplyPending === window._castApplyContext && document.getElementById('btn-cast-apply-submit');
+            if (isBulkWork || isSingleSave) { renderCastMembers(); }
         }
 
         // Render a saved-scripts checkbox picker into #cast-panel

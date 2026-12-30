@@ -50,3 +50,8 @@ c._selectedCast='A';const freshIndex=posts.length,fresh=c.openCastApply();posts[
         fixture = Path(__file__).with_name('cast_apply_wait_fixture.js')
         result = subprocess.run(['node', str(fixture), str(SOURCE)], capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_a_save_whose_review_the_user_left_is_told_in_a_toast(self):
+        fixture = Path(__file__).with_name('cast_apply_left_fixture.js')
+        result = subprocess.run(['node', str(fixture), str(SOURCE)], capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)

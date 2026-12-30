@@ -1,7 +1,8 @@
 """Property test: in any order of clicks and replies, a cast review never hides what its Apply button does.
 
-#4591: Apply is off, with a note, exactly while an earlier save of the same kind runs. #4593: the end of a save to
-several books is told once, on the page or in a toast. The page code is real. The server replies are synthetic.
+#4591: Apply is off, with a note, exactly while an earlier save of the same kind runs. #4593 and #4656: the end of a save
+is told once, on the page or in a toast. #4656: the voice cards reload after each save to the open book that worked.
+The page code is real. The server replies are synthetic.
 """
 import json
 from pathlib import Path
@@ -32,6 +33,9 @@ class CastApplyOrderPropertyTests(unittest.TestCase):
     @example(steps=["review one", "apply", "review one", "apply", "one succeeds", "apply"])  # #4591
     @example(steps=["review many", "apply", "review many", "many succeeds"])  # #4593
     @example(steps=["review many", "apply", "review many", "many fails"])  # #4593
+    @example(steps=["review one", "apply", "cancel", "one succeeds"])  # #4656
+    @example(steps=["review one", "apply", "review one", "one fails"])  # #4656
+    @example(steps=["review one", "apply", "collapse", "one succeeds"])  # #4656
     def test_apply_and_its_result_are_never_hidden(self, steps):
         result = subprocess.run(["node", str(FIXTURE), str(SOURCE), json.dumps(steps)],
                                 capture_output=True, text=True, encoding="utf-8", timeout=30)
