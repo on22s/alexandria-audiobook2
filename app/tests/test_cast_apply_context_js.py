@@ -45,3 +45,8 @@ c._selectedCast='A';const freshIndex=posts.length,fresh=c.openCastApply();posts[
 '''
         result = subprocess.run(['node', '-e', code, str(SOURCE)], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_review_waits_for_an_earlier_save_and_says_so(self):
+        fixture = Path(__file__).with_name('cast_apply_wait_fixture.js')
+        result = subprocess.run(['node', str(fixture), str(SOURCE)], capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)

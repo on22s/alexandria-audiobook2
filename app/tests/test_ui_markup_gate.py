@@ -171,6 +171,8 @@ KEEP_ENGLISH = frozenset({
     'btn-apply-all-suggestions',
     # #4226 DOM IDs of the bulk cast Apply button and of the keyed note beside it.
     'btn-cast-apply-bulk-submit', 'cast-bulk-apply-wait',
+    # #4591 DOM ID of the same note for the open book.
+    'cast-apply-wait',
 })
 
 # Measured 2026-11-10 on the P5 tree by the counters below. A pane or file that
