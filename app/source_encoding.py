@@ -3,6 +3,7 @@ import codecs
 from collections import Counter
 from pathlib import Path
 import re
+from string import ascii_letters
 import unicodedata
 
 
@@ -14,6 +15,22 @@ _BOMS = (
 )
 _CJK_ENCODINGS = ("cp932", "euc_jp", "gb18030", "big5")
 _CJK_SENTENCE_END = re.compile(r"[。！？]")
+# The accented letters of the languages that Windows-1250 and ISO-8859-2 serve,
+# with the fewest that 100 plain letters must have. Foreign names in an English
+# book also use á, é, í, ó and ú, so the alphabets with those letters need more.
+# Slovak also has ŕ and ĺ. They are rare, and their bytes are à and å in
+# Windows-1252, the most common accents of Catalan, Italian and Swedish.
+_CENTRAL_EUROPEAN_ALPHABETS = {
+    "ąćęłńóśźż": 1,  # Polish
+    "áčďéěíňóřšťúůýž": 3,  # Czech
+    "áäčďéíľňóôšťúýž": 3,  # Slovak
+    "áéíóöőúüű": 3,  # Hungarian
+    "ćčđšž": 1,  # Bosnian, Croatian, Serbian and Slovene
+    "ăâîşţ": 1,  # Romanian
+}
+# Between two plain letters. A footnote mark, "m³", "£5" or "¿" is no evidence,
+# and a UTF-8 character has at least two bytes that are not plain letters.
+_INNER_ACCENTED_LETTER = re.compile(r"(?<=[a-z])[^\W\d_a-z](?=[a-z])")
 
 
 def _get_cjk_chapter_encodings(raw: bytes) -> list[str]:
@@ -70,6 +87,32 @@ def _detect_legacy_source(raw: bytes) -> tuple[str, str] | None:
     return text, match.encoding
 
 
+def _get_central_european_source(raw: bytes) -> tuple[str, str] | None:
+    """Read Windows-1250 or ISO-8859-2 if the accents spell one of its languages (#4674).
+
+    These encodings and Windows-1252 accept almost any byte, so only the letters
+    can decide. Almost all accents must be in one alphabet, at least half of the
+    alphabet must occur, and the text must have enough accents for its language.
+    Weaker evidence keeps the Windows-1252 reading.
+    """
+    plain = len(raw) - len(raw.translate(None, ascii_letters.encode()))
+    best, most = None, 0
+    for encoding in ("cp1250", "iso8859_2"):
+        text = raw.decode(encoding, errors="replace")
+        counts = Counter(_INNER_ACCENTED_LETTER.findall(text.lower()))
+        for alphabet, percent in _CENTRAL_EUROPEAN_ALPHABETS.items():
+            used = [letter for letter in alphabet if counts[letter]]
+            covered = sum(counts[letter] for letter in used)
+            # Irish and Spanish share most Hungarian accents. Some of the
+            # letters must be ones that Windows-1252 reads differently.
+            changed = sum(counts[letter] for letter in used
+                          if letter.encode(encoding) != letter.encode("cp1252", errors="replace"))
+            if (covered > most and covered * 20 >= counts.total() * 19 and len(used) * 2 >= len(alphabet)
+                    and covered * 100 >= plain * percent and changed * 50 >= covered):
+                best, most = (text, encoding), covered
+    return best
+
+
 def _get_unicode_encoding(raw: bytes) -> str:
     for signatures, encoding in _BOMS:
         if raw.startswith(signatures):
@@ -96,6 +139,11 @@ def _decode_source_bytes(raw: bytes) -> tuple[str, str]:
     detected = _detect_legacy_source(raw)
     if detected is not None:
         return detected
+    detected = _get_central_european_source(raw)
+    if detected is not None:
+        text, encoding = detected
+        # Windows-1250 has five bytes without a character.
+        return text, encoding + "/replace" if "\ufffd" in text else encoding
     try:
         return raw.decode("cp1252"), "cp1252"
     except UnicodeDecodeError:

@@ -505,15 +505,19 @@ _TAG_ATTRIBUTE = re.compile(rb'\s+([^\s<>=/"\']+)\s*=\s*(?:"([^"<]*)"|\'([^\'<]*
 
 
 def get_opf_without_repeated_xmlns(raw):
-    """Drop repeats of one default namespace from the package tag (#4649).
+    """Drop repeats of one default namespace from the root package tag (#4649).
 
     If the values differ, nothing changes and the parser still refuses them.
     """
+    sound_tags = []
     parser = expat.ParserCreate(get_epub_xml_parser_encoding(raw))
+    parser.StartElementHandler = lambda name, _: sound_tags.append(name)
     try:
         parser.Parse(raw, True)
     except (expat.ExpatError, LookupError, ValueError):
         pass  # The caller got the same error. Only its place counts here.
+    if sound_tags:
+        return raw  # The root tag has no fault (#4681).
     tag = _PACKAGE_TAG.match(raw, max(raw.rfind(b'<', 0, parser.ErrorByteIndex + 1), 0))
     values, kept, position = set(), [], 0
     attribute = _TAG_ATTRIBUTE.match(raw, tag.end()) if tag else None
@@ -528,7 +532,7 @@ def get_opf_without_repeated_xmlns(raw):
 
 
 def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, include_details=False,
-                     require_safe_names=False, allow_source_spaces=True):
+                     require_safe_names=False, allow_source_faults=True):
     """Read an EPUB package without extracting archive members.
 
     Text extraction keeps its existing first-rootfile behavior while bounding
@@ -537,8 +541,9 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
     Publication review can additionally tighten ``max_xml_bytes`` and require
     an unambiguous, confined package. Neither mode follows external references.
 
-    ``allow_source_spaces`` returns each plain space in a safe local manifest
-    link as ``%20`` (#4651). A finished export must hold the escape itself.
+    ``allow_source_faults`` repairs the known faults of source books. It returns
+    each plain space in a safe local manifest link as ``%20`` (#4651). A finished
+    export must be well-formed and hold the escape itself (#4681).
     """
     if max_xml_bytes is None:
         max_xml_bytes = MAX_PACKAGE_XML_BYTES
@@ -583,6 +588,8 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
         try:
             package = parse_epub_xml(opf_xml, opf_path, package=True)
         except ET.ParseError:
+            if not allow_source_faults:
+                raise
             # Preserve the narrow repair used for two verified Sigil-generated
             # books; unrelated malformed XML must still fail.
             without_sigil = repair_sigil_opf_identifier(opf_xml)
@@ -600,7 +607,7 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
                 f'Invalid EPUB: package document: {_MISPLACED_DECLARATION}') from error
         raise ValueError(
             'Invalid EPUB: package document declares an unknown encoding') from error
-    if allow_source_spaces:
+    if allow_source_faults:
         opf_ns = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
         for item in package.findall(f'{opf_ns}manifest/{opf_ns}item'):
             href = item.get('href') or ''
