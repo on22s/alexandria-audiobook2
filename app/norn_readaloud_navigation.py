@@ -35,6 +35,7 @@ from alexandria_alignment import (
     split_xml_tokens,
 )
 from epub_package import (
+    EpubAmbiguousResourceError,
     EpubNavigationEvidence,
     validate_retained_member_name as _validate_retained_member_name,
     EpubResourceResolver,
@@ -62,6 +63,7 @@ from norn_epub_structure import (
     _encode_uri_path,
     _local,
     _namespace,
+    _read_manifest_items,
     _remove_keeping_tail,
     _resolve_uri_path,
     get_readaloud_toc_status,
@@ -155,6 +157,50 @@ def validate_readaloud_spine(spine_refs):
         raise ValueError("Built EPUB spine has duplicate itemrefs.")
 
 
+def get_old_smil_paths(package, namespace, base_dir, paths):
+    """Return the source's own overlay files, which export removes. ``paths`` maps item id to file."""
+    old = set()
+    for item in package.findall(namespace + 'manifest/' + namespace + 'item'):
+        if item.get('media-type') != SMIL_MEDIA_TYPE:
+            continue
+        if item.get('id') in paths:
+            old.add(paths[item.get('id')])
+            continue
+        parsed = split_epub_href(item.get('href') or '')
+        if (parsed is None or parsed.scheme or parsed.netloc
+                or parsed.query or parsed.fragment):
+            raise ValueError("Retained EPUB has an external/fragment SMIL reference.")
+        old.add(_resolve_uri_path(parsed.path, base_dir, "SMIL href"))
+    return old
+
+
+def get_new_nav_path(base_dir):
+    """Return the path of the contents page that export adds to a book without one."""
+    return posixpath.join(base_dir, 'nav.xhtml')
+
+
+def validate_readaloud_manifest(opf_path, package, namespace, resolver):
+    """Refuse the source manifest links that export would refuse (#4651)."""
+    items = _read_manifest_items(opf_path, package, namespace)
+    base_dir = _opf_dir(opf_path)
+    has_nav = any(is_navigation_document(properties) for *_, properties, _ in items)
+    paths = {}
+    for item_id, _, path, *_ in items:
+        try:
+            paths[item_id], _ = resolver.resolve(path)
+        except EpubAmbiguousResourceError:
+            paths[item_id] = None
+    old = get_old_smil_paths(package, namespace, base_dir, paths)
+    for item in package.findall(namespace + 'manifest/' + namespace + 'item'):
+        if item.get('media-type') != SMIL_MEDIA_TYPE and not (item.get('id') and item.get('href')):
+            raise ValueError("Built EPUB manifest item is missing id or href.")
+    for item_id, _, path, media_type, *_ in items:
+        if not has_nav and path == get_new_nav_path(base_dir):
+            continue
+        if media_type != SMIL_MEDIA_TYPE and (paths[item_id] is None or paths[item_id] in old):
+            raise ValueError(f"Built EPUB manifest references a missing file: {path}")
+
+
 class MissingNavTarget(ValueError):
     """A local link has no target. Invalid or ambiguous URIs remain errors."""
 
@@ -205,7 +251,8 @@ def validate_epub_readaloud(archive_bytes):
         _preflight_readaloud_archive(infos, allow_large_audio=True)
         _validate_archive_package_entities(archive, member_index)
         opf_path, package = get_epub_package(
-            archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES, require_unique=True)
+            archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES, require_unique=True,
+            allow_source_spaces=False)
         namespace = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
         if package.tag != namespace + 'package' or _namespace(package.tag) != OPF_NS:
             raise ValueError("Built EPUB package is not in the OPF namespace.")
@@ -228,7 +275,7 @@ def validate_epub_readaloud(archive_bytes):
             path = _resolve_uri_path(parsed.path, str(PurePosixPath(opf_path).parent),
                                      "manifest href")
             if path not in names:
-                raise ValueError("Built EPUB manifest references a missing file.")
+                raise ValueError(f"Built EPUB manifest references a missing file: {path}")
             if 'media-overlay' in split_xml_tokens(item.get('properties')):
                 raise ValueError(
                     "Built EPUB uses media-overlay as a properties token; "

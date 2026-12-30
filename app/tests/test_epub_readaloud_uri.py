@@ -279,7 +279,8 @@ def _rewrite(out, member, old, new):
 
 class UriNegativeTests(unittest.TestCase):
     def test_builder_rejects_malformed_source_escapes(self):
-        for bad in ("chap%2Gone.xhtml", "chap%one.xhtml", "chap one.xhtml",
+        # A plain space inside a safe name is allowed since #4651, but not around it.
+        for bad in ("chap%2Gone.xhtml", "chap%one.xhtml", "chap one.xhtml ",
                     "chap%FFone.xhtml", "chap%00one.xhtml"):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):

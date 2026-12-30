@@ -449,7 +449,8 @@ class BracketedMemberTests(unittest.TestCase):
                 raw = make_epub3(zip_path='OEBPS/' + name, href=href, nav_href=quote(name))
                 with self.subTest(href=href), self.assertRaisesRegex(ValueError, 'Invalid URI in manifest href'):
                     get_spine_documents(raw)
-        for href in ('Text/[Left 1.xhtml', 'Text/Right 1].xhtml', 'Text/[A B].xhtml ',
+        # A plain space in a safe path is allowed since #4651, but not at its end.
+        for href in ('Text/[Left 1.xhtml ', 'Text/Right 1].xhtml ', 'Text/[A B].xhtml ',
                      '[Bad%3Aone].xhtml', 'Text/Bad%C2%85.xhtml', 'Text/Bad\x85.xhtml',
                      'Text/%5BBad%C2%85%5D.xhtml', 'Text/[Part%FF].xhtml'):
             name = unquote(href)
@@ -463,7 +464,7 @@ class BracketedMemberTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Invalid URI in NCX href'):
             _build(bad_ncx)
         with self.assertRaisesRegex(ValueError, 'Invalid URI in nav href'):
-            split_epub_navigation_href('chap one.xhtml?parts=[1]', allow_query=True)
+            split_epub_navigation_href('chap one.xhtml?parts=[1 2]', allow_query=True)
 
     def test_old_smil_path_uses_the_validated_manifest_member(self):
         path = 'OEBPS/Text/[Old 1].smil'
@@ -494,7 +495,7 @@ class BracketedMemberTests(unittest.TestCase):
             get_spine_documents(orphan)
 
     def test_brackets_in_fragment_do_not_allow_raw_spaces(self):
-        raw = make_epub3(nav_href='chap one.xhtml#[1]')
+        raw = make_epub3(nav_href='chap one.xhtml#[1 2]')
         with self.assertRaisesRegex(ValueError, 'Invalid URI in nav href'):
             get_spine_documents(raw)
 
