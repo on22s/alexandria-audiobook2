@@ -48,6 +48,7 @@ from bracket_roles import (
 )
 from three_pass_generate import get_batch_config_digest
 from cast_list import get_cast_list_path_for_digest
+from cast_list_settings import has_cast_build_choice
 from utils import file_lock, atomic_json_write
 from ruijerd_batch_script_jobs import (
     _capture_and_validate_batch_script_source,
@@ -213,6 +214,8 @@ def ensure_batch_dispatch_sizing(job, state, directory):
     config_digest = get_batch_config_digest(config)
     if config_digest != job.get("dispatch_config_sha256", config_digest):
         raise ValueError("Batch generation settings changed after pool sizing. Run preflight again.")
+    if job.get("cast_aliases_use_default") and has_cast_build_choice(config):
+        raise ValueError("Batch cast settings changed after preflight. Run preflight again.")
     settings = get_script_sizing_settings(config)
     text, _, identity = _get_validated_batch_source_capture(job)
     # The library can replace a cast while its book is running. Size and

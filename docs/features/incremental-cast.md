@@ -10,6 +10,12 @@ cast lists as they are. If such settings started a script run before the default
 changed, that run resumes with the option off, unless you changed something else
 about it. This covers the Script tab, batches, and the command line.
 
+If you save this option for the first time while a batch is starting, the batch stops
+and keeps the saved progress of its books. Start the batch again to use the saved
+option. A batch can also stop a book because its saved checkpoint does not match the
+current settings. To resume that book, put back the setting that you changed. To start
+the book over, turn this option off.
+
 Set **Cast source characters per request** (default 30,000) and **Cast reply budget
 (tokens)** (default 8,000).
 The reply budget also applies to the existing whole-book mode. Profile input,

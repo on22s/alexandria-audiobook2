@@ -210,7 +210,7 @@ class RouteTests(unittest.TestCase):
                 command = schedule.call_args.args[3]
                 self.assertEqual([flag], [part for part in command if part.endswith('incremental')])
 
-    def run_batch(self, config, controls=None):
+    def run_batch(self, config, controls=None, *, dispatch_config=None):
         """-> the commands of one book of a batch that builds missing cast lists."""
         request = script.BatchScriptRequest(tasks=[{'filename': 'book.txt'}], build_cast_lists=True,
                                             **({'cast_list_settings': controls} if controls else {}))
@@ -221,7 +221,8 @@ class RouteTests(unittest.TestCase):
             if 'cast_list.py' in command:
                 save_cast_list(str(self.cast_path), cast_fixtures.ALICE)
             return 0, None
-        with patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config', return_value=config), \
+        with patch_family(SCRIPT_ROUTER_FAMILY, 'load_app_config',
+                          return_value=config if dispatch_config is None else dispatch_config), \
                 patch_family(SCRIPT_ROUTER_FAMILY, 'SCRIPTS_DIR', str(self.root / 'scripts')), \
                 patch_family(SCRIPT_ROUTER_FAMILY, 'get_active_reasoning_effort', return_value=None), \
                 patch_family(SCRIPT_ROUTER_FAMILY, '_stream_subprocess_to_logs', side_effect=run):
@@ -245,6 +246,19 @@ class RouteTests(unittest.TestCase):
                 self.assertIn(build_flag, build)
                 self.assertEqual([alias_flag] if alias_flag else [],
                                  [arg for arg in generate if arg in ('--cast-aliases', '--no-cast-aliases')])
+
+    def test_batch_refuses_a_cast_choice_saved_after_admission(self):
+        for choice in (False, True):
+            with self.subTest(choice=choice):
+                with self.assertRaisesRegex(ValueError, 'Batch cast settings changed after preflight'):
+                    self.run_batch({}, dispatch_config=_get_config(cast_list_incremental=choice))
+                self.assertFalse(self.cast_path.exists())
+
+    def test_explicit_batch_choice_survives_a_later_setup_save(self):
+        build, generate = self.run_batch({}, {'incremental': True},
+                                         dispatch_config=_get_config(cast_list_incremental=False))
+        self.assertIn('--incremental', build)
+        self.assertIn('--cast-aliases', generate)
 
     def test_a_saved_whole_book_cast_is_reused_and_keeps_its_bytes(self):
         provenance = {'written': '2026-12-01T00:00:00', 'incremental': False, 'attempts': 1,
