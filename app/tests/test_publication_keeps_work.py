@@ -16,7 +16,8 @@ import generate_script as single
 from project import ProjectManager, group_into_chunks
 import script_selection_binding as binding
 from speech_policy import ELONGATION_HINT, SIGNS_OF_3768, extract_delivery_cues
-from speech_text import SPEECH_BEFORE_4343, get_speech_normalization
+from speech_text import (SPEECH_BEFORE_4343, SPEECH_BEFORE_TCI3, get_prelexicon_speech_normalization,
+                         get_speech_normalization)
 from take_retention import make_retained_take
 from tests.test_generation_model_binding import config
 from tests.test_support import write_three_pass_completion_manifest
@@ -1150,6 +1151,65 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual('He wrote that it lost £ 500 million in a year.', saved['text'])
         self.assertEqual('He wrote that it lost £-500 million in a year.', get_speech_normalization(text)['text'])
         self.check_japanese_take(text, saved)
+        self.check_real_take_proof(text)  # and a take of today
+        # After #4343 a Japanese quotation got no extra period.
+        text = '「はい、そうです。それは£\u2212500です」'
+        saved = get_speech_normalization(text, SPEECH_BEFORE_TCI3)
+        self.assertEqual('「はい、そうです。それは£ 500です」', saved['text'])
+        self.assertEqual(saved['text'] + '.', get_speech_normalization(text, SPEECH_BEFORE_4343)['text'])
+        self.check_japanese_take(text, saved)
+
+    def test_takes_with_long_numbers_keep_their_finished_audio(self):
+        """Today's "$1,000,000,000,000,000,000.00" fits no window of 25 characters. The words of the take do."""
+        from synthesis_settings import get_synthesis_window_settings
+        from tests.test_take_publication import TakePublicationTests
+        fixture_engine = TakePublicationTests.engine
+
+        def engine(fixture):
+            value = fixture_engine(fixture)
+            value._synthesis_windows = get_synthesis_window_settings({
+                'enabled': True, 'budgets': {'local.custom': {'max_chars': 25}},
+            })
+            return value
+
+        for text, expected in (
+                ('They budgeted $1,000,000,000,000,000,000.00 for the colony.',
+                 'They budgeted 1,000,000,000,000,000,000 dollars for the colony.'),
+                ('Listen from 1111111111111111111–2222222222222222222 hertz.',
+                 'Listen from 1111111111111111111 to 2222222222222222222 hertz.')):
+            with self.subTest(text=text), patch.object(TakePublicationTests, 'engine', engine):
+                saved = get_speech_normalization(text, SPEECH_BEFORE_TCI3)
+                self.assertEqual(expected, saved['text'])
+                self.assertEqual(text, get_speech_normalization(text)['text'])
+                self.check_japanese_take(text, saved)
+
+    def test_a_rule_on_the_words_of_an_older_take_keeps_its_finished_audio(self):
+        """An approved pronunciation is bound to all the words that the line had when the user approved it."""
+        from pronunciation import get_occurrence_pronunciation_candidates
+        for text, words, is_saved in (
+                ('Ann pressed 1️⃣ and it lost £\u2212500 million.', 'Ann pressed 1 and it lost £ 500 million.', True),
+                ('Ann pressed 1️⃣ for $1,000,000,000,000,000,000.00.',
+                 'Ann pressed 1 for 1,000,000,000,000,000,000 dollars.', True),
+                ('Ann pressed 1️⃣ now.', 'Ann pressed 2 now.', False)):
+            def get_saved_candidates(prepared, uid, line, query, text=text, words=words):
+                return get_occurrence_pronunciation_candidates(words if line == text else prepared, uid, line, query)
+            grouped = [dict(LINES[0], text=text), LINES[1]]
+            for has_audio in (True, False):
+                with self.subTest(text=text, words=words, has_audio=has_audio), \
+                     patch('pronunciation.get_occurrence_pronunciation_candidates', get_saved_candidates):
+                    self.assertEqual(
+                        is_saved, words == get_prelexicon_speech_normalization(text, SPEECH_BEFORE_TCI3)['text'])
+                    self.assertNotEqual(words, get_prelexicon_speech_normalization(text)['text'])
+                    old = self.seed(grouped)
+                    self.assertEqual(text, old[0]['text'])
+                    if not has_audio:  # so nothing says the words of that time
+                        self.manager.save_chunks([{**old[0], 'audio_path': None, 'status': 'pending'}, old[1]])
+                    new = self.publish('review', grouped)
+                    self.assertEqual(old[1], new[1])
+                    if is_saved and has_audio:
+                        self.assertEqual(old[0], new[0])
+                    else:
+                        self.assert_fresh(new[0], old)
 
     def test_only_the_line_with_a_merged_range_is_made_again(self):
         """#4441: its audio says "35 days" for "3~5 days". All other lines keep theirs."""

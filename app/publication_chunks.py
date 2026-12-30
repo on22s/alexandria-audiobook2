@@ -21,7 +21,7 @@ from link_check import is_link_or_junction
 from literal_policy import CHUNK_POLICY_KEY
 from lora_evidence import (GENERATION_FILES, get_adapter_generation_sha256_from_hashes,
                            get_file_sha256, get_tts_model_settings)
-from project import (NARRATOR_GENERATION_FIELDS, SIGNS_OF_3768, _new_chunk_uid, get_chunk_generation_inputs,
+from project import (NARRATOR_GENERATION_FIELDS, _new_chunk_uid, get_chunk_generation_inputs,
                      get_occurrence_speech_projection, get_saved_chunk_layouts, group_into_chunks,
                      log_review_characters)
 from pronunciation import (OccurrenceAnchorConflict, get_pronunciation_path,
@@ -29,7 +29,7 @@ from pronunciation import (OccurrenceAnchorConflict, get_pronunciation_path,
 from replaced_voice_lines import get_chunk_voice_sound
 from speaker_identity import get_joined_names
 from speech_numbers import get_book_date_order
-from speech_text import SPEECH_BEFORE_4343, get_prelexicon_speech_normalization
+from speech_text import SAVED_SPEECH_READINGS, get_prelexicon_speech_normalization
 from speech_verification_receipt import get_speech_verification_chunk_digest
 from synthesis_recovery_identity import get_recovery_digest
 from synthesis_render import get_synthesis_window_plan
@@ -49,7 +49,7 @@ _SPEECH_CHECKS = ('speech_verification', 'speech_verification_failure', 'speech_
 _UNCHECKED_RECORDING = object()
 _RECOVERY_ERRORS = (ArithmeticError, AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError)
 # Between #3831 and #4343 a take could say "heart" and still end a Japanese quotation with a period.
-_SIGN_READINGS = (True, SPEECH_BEFORE_4343, SIGNS_OF_3768)
+_SIGN_READINGS = (True, *SAVED_SPEECH_READINGS)
 
 
 def _matches_published_synthesis(row, proof):
@@ -92,9 +92,10 @@ def _matches_publication(manager, row, index, voices, proof, sign_readings=_SIGN
     for contextual_breaks in sign_readings:
         preparation = get_occurrence_speech_projection(row, index, voices, settings, contextual_breaks)
         preparation.pop('context')
+        if get_recovery_digest(preparation) != deps['pronunciation_sha256']:
+            continue
         plan = get_synthesis_window_plan(preparation['text'], policy, ['local.' + category])
         if (plan is not None and plan.text_sha256 == proof['speech_sha256']
-                and get_recovery_digest(preparation) == deps['pronunciation_sha256']
                 and get_recovery_digest(dict(plan=asdict(plan), policy=policy)) == deps['recipe_sha256']):
             return True
     return False
@@ -110,14 +111,16 @@ def _can_keep_row(manager, row, token):
                 return False
     if row.get('pronunciation_rules') is not None:
         inputs = row['pronunciation_rules'], row['uid'], row['text']
-        try:
-            validate_occurrence_pronunciation_rules(*inputs, get_prelexicon_speech_normalization(row['text'])['text'])
-        except OccurrenceAnchorConflict:
-            if not row.get('audio_path'):
-                raise
-            # A take from before #3831 has its rules on the words of that time.
-            validate_occurrence_pronunciation_rules(
-                *inputs, get_prelexicon_speech_normalization(row['text'], SIGNS_OF_3768)['text'])
+        # The rules of an older take are on the words of its time.
+        for reading in _SIGN_READINGS if row.get('audio_path') else (True,):
+            try:
+                validate_occurrence_pronunciation_rules(
+                    *inputs, get_prelexicon_speech_normalization(row['text'], reading)['text'])
+                break
+            except OccurrenceAnchorConflict as error:
+                conflict = error
+        else:
+            raise conflict
     proof = row.get('take_publication')
     if row.get('audio_path') or row.get('status') == 'done' or proof:
         path = Path(manager.root_dir) / row['audio_path']

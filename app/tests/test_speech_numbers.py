@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -283,10 +284,32 @@ class MoneyRangeTests(unittest.TestCase):
                      f"Read pages {'9' * 18}-{'1' * 19}.", f"Read pages 3-{long}.", f"Read pages {long}-22."):
             with self.subTest(length=len(text)):
                 self.assertEqual((text, []), verbalize_numbers(text))
+                if len(text) > 4300:
+                    self.assertEqual((text, []), verbalize_numbers(text, read_legacy_amounts=True))
         # The longest numbers under the bound are still read.
         self.assertEqual(f"It cost {'1' * 18} dollars.", spoken(f"It cost ${'1' * 18}.00."))
         self.assertEqual("It cost 1,234,567 dollars and 89 cents.", spoken("It cost $1,234,567.89."))
         self.assertEqual(f"Read pages {'1' * 18} to {'2' * 18}.", spoken(f"Read pages {'1' * 18}-{'2' * 18}."))
+        self.assertEqual(f"Paid {'1' * 19} dollars.",
+                         verbalize_numbers(f"Paid ${'1' * 19}.00.", read_legacy_amounts=True)[0])
+        self.assertEqual(f"Read pages {'1' * 19} to {'2' * 19}.",
+                         verbalize_numbers(f"Read pages {'1' * 19}-{'2' * 19}.", read_legacy_amounts=True)[0])
+
+    def test_an_older_reading_stops_at_the_digit_limit_of_int(self):
+        """A limit of 0 is no limit, and Python before 3.10.7 cannot say what it is."""
+        for system, limit in ((SimpleNamespace(), 4300), (SimpleNamespace(get_int_max_str_digits=lambda: 0), 4300),
+                              (SimpleNamespace(get_int_max_str_digits=lambda: 640), 640),
+                              (SimpleNamespace(get_int_max_str_digits=lambda: 9000), 4300)):
+            for digits in (limit, limit + 1):
+                plain, grouped = "1" * digits, "1" * (digits - limit + 1) + ",000" * (limit // 3)
+                for text, words in ((f"Paid ${plain}.00.", f"Paid {plain} dollars."),
+                                    (f"Paid ${grouped}.00.", f"Paid {grouped} dollars."),
+                                    (f"Read pages {plain}-3{plain[1:]}.", f"Read pages {plain} to 3{plain[1:]}."),
+                                    (f"Read pages {plain[1:]}-{plain}.", f"Read pages {plain[1:]} to {plain}."),
+                                    (f"Read pages {plain}-3.", f"Read pages {plain}-3.")):
+                    with self.subTest(limit=limit, digits=digits, text=text[:15]), patch.object(speech_numbers, "sys", system):
+                        self.assertEqual(words if digits == limit else text,
+                                         verbalize_numbers(text, read_legacy_amounts=True)[0])
 
     # At most a few lengths past the limit of 4,300, where int() starts to refuse a number.
     @given(first=st.integers(1, 4400), second=st.integers(1, 4400), digit=st.sampled_from("1239"),

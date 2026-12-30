@@ -83,28 +83,32 @@ def _persona_voices(designed_dir, skipped):
         if not os.path.isdir(book_dir) or not is_path_inside(book_dir, root):
             continue
         for folder in sorted(os.listdir(book_dir)):
+            voice_id = f'persona/{book_key}/{folder}'
             meta_path = os.path.join(book_dir, folder, 'meta.json')
             if not is_path_inside(meta_path, book_dir):
-                skipped.append({'id': f'persona/{book_key}/{folder}', 'reason': 'outside the voice folder'})
+                skipped.append({'id': voice_id, 'reason': 'outside the voice folder'})
                 continue
             if not os.path.isfile(meta_path):
                 if os.path.isdir(os.path.join(book_dir, folder)):
-                    skipped.append({'id': f'persona/{book_key}/{folder}', 'reason': 'missing meta.json'})
+                    skipped.append({'id': voice_id, 'reason': 'missing meta.json'})
+                continue
+            if not _PERSONA_ID.fullmatch(voice_id):  # get_catalog_voice refuses it
+                skipped.append({'id': voice_id, 'reason': 'malformed persona entry'})
                 continue
             try:
                 meta = _read_meta(meta_path)
             except OSError as error:
                 logging.getLogger("AlexandriaUI").warning(
                     'Could not read persona meta.json for %s',
-                    f'persona/{book_key}/{folder}', exc_info=error)
-                skipped.append({'id': f'persona/{book_key}/{folder}', 'reason': 'unreadable meta.json'})
+                    voice_id, exc_info=error)
+                skipped.append({'id': voice_id, 'reason': 'unreadable meta.json'})
                 continue
             except (ValueError, UnicodeDecodeError) as error:
-                skipped.append({'id': f'persona/{book_key}/{folder}', 'reason': str(error)[:200]})
+                skipped.append({'id': voice_id, 'reason': str(error)[:200]})
                 continue
             expected = f'designed_voices/persona/{book_key}/{folder}/preview.wav'
             preview = _text(meta.get('preview')).replace('\\', '/')
-            voices.append(_voice(f'persona/{book_key}/{folder}', 'persona', _text(meta.get('book_id')) or book_key,
+            voices.append(_voice(voice_id, 'persona', _text(meta.get('book_id')) or book_key,
                                  _text(meta.get('speaker')) or folder, _text(meta.get('description')),
                                  _text(meta.get('ref_text')), expected if preview == expected else '', designed_dir))
             if len(voices) >= MAX_VOICES:

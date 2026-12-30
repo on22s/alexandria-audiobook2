@@ -22,9 +22,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from tests import hypothesis_profile  # noqa: F401 - installs the bounded CI profile
 from tts import normalize_for_speech
-from speech_policy import SIGNS_OF_3768, is_sentence_terminated
-from speech_text import (SPEECH_BEFORE_4343, get_speech_normalization, get_speech_preparation,
-                         get_speech_risks)
+from speech_policy import is_sentence_terminated
+from speech_text import (SAVED_SPEECH_READINGS, SPEECH_BEFORE_4343, SPEECH_BEFORE_TCI3, get_speech_normalization,
+                         get_speech_preparation, get_speech_risks)
 
 
 class TestStructuralMarks(unittest.TestCase):
@@ -375,10 +375,24 @@ class TestTerminalBoundaryEvidence(unittest.TestCase):
     def test_older_readings_keep_the_words_of_saved_takes(self):
         """Publication and the read-along export find an older take by the words that it says."""
         for source, expected in (('He waited 3~5 days.', 'He waited 35 days.'),
-                                 ('It lost £−500 million.', 'It lost £ 500 million.')):
-            for reading in (SPEECH_BEFORE_4343, SIGNS_OF_3768, False):
+                                 ('It lost £−500 million.', 'It lost £ 500 million.'),
+                                 (f"It cost ${'1' * 19}.00.", f"It cost {'1' * 19} dollars.")):
+            self.assertNotEqual(expected, get_speech_normalization(source)['text'])
+            for reading in (*SAVED_SPEECH_READINGS, False):
                 with self.subTest(source=source, reading=reading):
                     self.assertEqual(expected, get_speech_normalization(source, reading)['text'])
+
+    @given(text=st.lists(st.sampled_from((
+        'He ~~ran~~ waited', ' 3-5 days', ' £-500', ' $4.50', '「はい、そうです', '」', '――☆――', '❤️', '1️⃣', '♪', '~', '−',
+        '…', '.', '\n',
+    )), max_size=8).map(''.join))
+    @example(text='「はい、そうです」')
+    @example(text='He ~~ran~~ waited.')
+    @example(text='――☆――')
+    def test_the_newest_older_reading_has_todays_rules_for_all_else(self, text):
+        today = get_speech_normalization(text)
+        self.assertEqual(today, get_speech_normalization(text, SPEECH_BEFORE_TCI3))
+        self.assertEqual(today['risk_categories'], get_speech_normalization(text, SPEECH_BEFORE_4343)['risk_categories'])
 
     def test_trailing_comma_and_semicolon_remain_authored_continuations(self):
         for text in ('I will go,', 'said her father;', '“I will go,”',

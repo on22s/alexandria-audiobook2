@@ -136,9 +136,17 @@ class CastingCatalogTests(unittest.TestCase):
     def test_an_id_with_a_line_ending_is_refused(self):
         """#3817: "$" also matches before a last line ending."""
         (self.dir / 'manifest.json').write_text(json.dumps([{'id': 'v1'}, {'id': 'v2\n'}]), encoding='utf-8')
+        if os.name != 'nt':  # Windows disallows newline characters in directory names.
+            folder = self.dir / 'persona' / 'book' / 'speaker\n'
+            folder.mkdir(parents=True)
+            (folder / 'meta.json').write_text('{}', encoding='utf-8')
+            (folder.parent / 'notes\n').write_text('no voice', encoding='utf-8')  # a stray file is not a voice
         catalog = self.catalog()
         self.assertEqual(['designer/v1'], [voice['id'] for voice in catalog['voices']])
-        self.assertEqual([{'id': 'v2\n', 'reason': 'malformed Designer entry'}], catalog['skipped'])
+        skipped = [{'id': 'v2\n', 'reason': 'malformed Designer entry'}]
+        if os.name != 'nt':
+            skipped.insert(0, {'id': 'persona/book/speaker\n', 'reason': 'malformed persona entry'})
+        self.assertEqual(skipped, catalog['skipped'])
         self.assertIsNotNone(cc.get_catalog_voice(str(self.dir), 'designer/v1'))
         # A stand-in catalog that holds every ID shows that the check itself refuses.
         for bad in ('designer/v1\n', 'persona/dh_1/abel_1\n', 'persona/dh_1/abel_1\r', 'persona/dh_1\n/abel_1'):

@@ -20,7 +20,7 @@ import qwen_runtime
 from readalong_export import build_epub_export
 from speaker_traits import get_persona_state_chunk_indices
 from speech_policy import SIGNS_OF_3768, is_read_as_in_3768
-from speech_text import get_speech_preparation
+from speech_text import SPEECH_BEFORE_TCI3, get_speech_preparation
 from stored_company_grouping import find_stored_chunk_grouping
 from tests import test_qwen_scenarios, test_readalong_r4
 from tests.test_epub_hidden_attribute import make_epub
@@ -178,13 +178,29 @@ class SavedSignLayoutTests(unittest.TestCase):
                 epub_readaloud.build_epub_readaloud(**build)
 
     def test_a_book_with_a_merged_number_range_still_exports(self):
-        """Before #4441 the takes of "3~5 days" said "35 days"."""
-        for days in ("35", "3-5"):
-            with self.subTest(days=days):
-                epub_readaloud.build_epub_readaloud(
-                    retained_epub_bytes=get_epub([["He waited 3~5 days.", "It lost £−500.", "I ❤️ you!"]]),
-                    script_entries=get_takes([f"He waited {days} days.", "It lost £−500. I ❤️ you!", LAST["text"]]),
-                    audio_bytes=b"\xff\xfbmp3", audio_filename="audiobook.mp3")
+        """Before #4441 the takes of "3~5 days" said "35 days". An even older reading does not fit these books."""
+        for paragraphs, takes in (
+                (["He waited 3~5 days.", "It lost £−500.", "I ❤️ you!"],
+                 ["He waited {} days. It lost £−500. I heart you!"]),
+                (["He waited 3~5 days.", "――☆――", "She left."], ["He waited {} days.", "She left."]),
+                (["He ~~ran~~ waited 3~5 days.", "She left."], ["He waited {} days. She left."]),
+                (["He ~~ran~~ waited 3~5 days.", "――☆――", "She left."], ["He waited {} days.", "She left."])):
+            for days in ("3-5", "35", "36"):
+                texts = [take.format(days) for take in takes] + [LAST["text"]]
+                entries = get_takes(texts)
+                build = dict(retained_epub_bytes=get_epub([paragraphs]), script_entries=entries,
+                             audio_bytes=b"\xff\xfbmp3", audio_filename="audiobook.mp3")
+                with self.subTest(paragraphs=paragraphs, days=days):
+                    if days == "36":
+                        with self.assertRaisesRegex(ValueError, "no exact contiguous normalized coverage"):
+                            epub_readaloud.build_epub_readaloud(**build)
+                        continue
+                    if days == "3-5":  # what the app cuts today
+                        self.assertEqual(texts, [row["text"] for row in group_into_chunks(get_script(JOINED, paragraphs))])
+                    epub_readaloud.build_epub_readaloud(**build)
+                    # The aligner gets the words that these takes say, such as "£ 500".
+                    spoken = entries if days == "3-5" else epub_readaloud.get_former_entries(entries, SPEECH_BEFORE_TCI3)
+                    self.assertEqual(spoken, epub_readaloud.get_entries_to_align(**build))
 
     def test_the_former_reading_covers_an_html_chapter(self):
         """A book from before #3831 has takes of "star", and only a browser's reading fits "<br>" and "&nbsp;" (#3651)."""
