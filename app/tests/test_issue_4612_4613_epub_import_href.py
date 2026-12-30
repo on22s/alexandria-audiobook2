@@ -23,6 +23,54 @@ def _chapter(body, prolog=''):
 
 
 class XhtmlEntityTests(unittest.TestCase):
+    def test_bare_chapter_matches_alignment_with_or_without_a_title(self):
+        for head in ('<head><title>Ch 1</title></head>', '',
+                     '<head><title>A &amp; B</title><!-- &bogus; --></head>'):
+            doc = f'<html>{head}<body><p>Copyright &copy; 2026.&nbsp;Hello.</p></body></html>'
+            raw = make_epub('', raw_document=doc, toc_links=[])
+            with self.subTest(head=head):
+                text = extract_epub_text('', archive_bytes=raw)
+                self.assertEqual('Copyright © 2026. Hello.', text)
+                self.assertEqual(text, ' '.join(load_epub(io.BytesIO(raw)).split()))
+
+    def test_only_one_direct_body_in_the_html_root_namespace_can_retry(self):
+        ns = 'xmlns="http://www.w3.org/1999/xhtml"'
+        for doc in (
+                '<doc><body>&copy;</body></doc>',
+                '<svg xmlns="http://www.w3.org/2000/svg"><body>&copy;</body></svg>',
+                f'<doc {ns}><body>&copy;</body></doc>',
+                f'<html><body {ns}>&copy;</body></html>',
+                f'<html {ns}><body xmlns="">&copy;</body></html>',
+                '<html><body xmlns="urn:foreign">&copy;</body></html>',
+                '<html><head><body>&copy;</body></head></html>',
+                '<html><section><body>&copy;</body></section></html>',
+                '<html><body><body>&copy;</body></body></html>',
+                '<html><body>One.</body><body>&copy;</body></html>'):
+            raw = make_epub('', raw_document=doc, toc_links=[])
+            with self.subTest(doc=doc), self.assertRaisesRegex(ValueError, 'undefined entity'):
+                extract_epub_text('', archive_bytes=raw)
+
+    def test_every_reference_must_be_in_body_flow(self):
+        for ns in ('', ' xmlns="http://www.w3.org/1999/xhtml"'):
+            for contents in (
+                    '<head><title>A&nbsp;B</title></head><body title="&copy;">Text.</body>',
+                    '<head><meta content="&copy;"/></head><body>&mdash;</body>',
+                    '<head>&copy;</head><body>Text.</body>',
+                    '<head title="&nbsp;"/><body>&copy;</body>',
+                    '<body>é&copy;</body><footer>&nbsp;</footer>',
+                    '<body>&copy;</body>&mdash;',
+                    '<body>é&copy;<title>&copy;</title>&hellip;End.</body>',
+                    '<body>é&copy;<title>&copy;</title><p>End.</p></body>',
+                    '<body>&acE;&acE;&acE;<title>&copy;</title>&hellip;End.</body>',
+                    '<body>&copy;<head>&nbsp;</head>&mdash;</body>',
+                    '<body>&copy;<head><title>Ch 1</title>&copy;</head>&mdash;</body>',
+                    '<body>&copy;<script title="&nbsp;"/>&mdash;</body>',
+                    '<body><p>&copy;</p><p>&notarealentity;</p></body>'):
+                doc = f'<html{ns}>{contents}</html>'
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                with self.subTest(doc=doc), self.assertRaisesRegex(ValueError, 'undefined entity'):
+                    extract_epub_text('', archive_bytes=raw)
+
     @example(refs=['&copy;', '&nbsp;', '&mdash;'])
     @given(refs=st.lists(st.sampled_from([
         '&nbsp;', '&copy;', '&mdash;', '&hellip;', '&ldquo;', '&eacute;', '&NotEqualTilde;',
@@ -63,6 +111,10 @@ class XhtmlEntityTests(unittest.TestCase):
         doc = _chapter('<p>First.</p><p hidden="">Second.</p>'
                        '<p aria-hidden="true">Third.</p><p>Last.</p>')
         doc = doc.replace('Chapter', 'A&nbsp;B').replace('<body>', '<body title="&copy;">')
+        raw = make_epub('', raw_document=doc, toc_links=[])
+        with self.assertRaisesRegex(ValueError, 'undefined entity'):
+            extract_epub_text('', archive_bytes=raw)
+        doc = doc.replace('&nbsp;', '&#160;')
         raw = make_epub('', raw_document=doc, toc_links=[])
         text = extract_epub_text('', archive_bytes=raw)
         self.assertEqual('First.\n\nSecond.\n\nLast.', text)
