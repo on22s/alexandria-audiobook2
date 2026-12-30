@@ -14981,13 +14981,13 @@
     , "tests.test_issue_4435_nonjoin_anchored_group.NonJoinReviewRouteTests.test_the_log_speaks_of_canonical_names_only_if_the_review_joined_names"
   ]
   , "test_issue_4445_pass2_closing_tag": [
-    "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_a_shorter_batch_cannot_supply_the_missing_prefix"
+    "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_a_batch_that_holds_only_the_end_of_the_tagged_quote_is_checked"
+    , "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_a_shorter_batch_cannot_supply_the_missing_prefix"
     , "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_a_speaker_change_cannot_supply_a_missing_opening_row"
     , "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_an_adjacent_speech_can_have_its_own_speaker"
     , "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_no_proof_across_a_gap_or_a_damaged_row"
     , "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_only_the_last_row_has_the_direct_proof_at_every_batch_cut"
     , "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_only_the_same_quote_and_a_direct_closing_tag_count"
-    , "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_speakers_are_checked_only_at_the_end_of_the_tagged_quote"
     , "tests.test_issue_4445_pass2_closing_tag.ClosingTagTests.test_step_one_omits_the_opening_mark_at_each_new_paragraph"
   ]
   , "test_issue_4446_4447_4469_quote_readings": [
@@ -15031,6 +15031,26 @@
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_unlabelled_checkpoint_requires_the_whole_prior_split_or_a_valid_reply"
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_unlabelled_checkpoint_resumes_repaired_continuation_and_pre3215_splits"
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_unlabelled_prior_checkpoint_preserves_bracket_role_splits_and_rejects_tampers"
+  ]
+  , "test_issue_4554_4546_tag_speakers": [
+    "tests.test_issue_4554_4546_tag_speakers.CutScriptPropertyTests.test_no_request_window_changes_what_the_tag_proves"
+    , "tests.test_issue_4554_4546_tag_speakers.CutScriptPropertyTests.test_uses_the_shared_profile"
+    , "tests.test_issue_4554_4546_tag_speakers.TagBeforeTheNextQuotationTests.test_a_clause_after_the_tag_may_lead_into_the_next"
+    , "tests.test_issue_4554_4546_tag_speakers.TagBeforeTheNextQuotationTests.test_a_sentence_that_goes_on_keeps_its_speaker"
+    , "tests.test_issue_4554_4546_tag_speakers.TagBeforeTheNextQuotationTests.test_a_tag_after_a_cut_off_quotation_may_lead_into_the_next"
+    , "tests.test_issue_4554_4546_tag_speakers.TagBeforeTheNextQuotationTests.test_a_tag_that_ends_before_the_next_quotation_keeps_its_speaker"
+    , "tests.test_issue_4554_4546_tag_speakers.TagBeforeTheNextQuotationTests.test_the_wrong_answer_is_no_longer_forced"
+    , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationRunTests.test_a_run_refuses_a_wrong_early_row_at_every_batch_size"
+    , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationTests.test_a_quotation_that_closes_and_opens_again_is_a_new_one"
+    , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationTests.test_a_request_that_ends_inside_the_quotation_reads_on"
+    , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationTests.test_a_title_that_names_nobody_refuses_the_wrong_title_in_every_row"
+    , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationTests.test_every_row_of_a_tagged_quotation_needs_its_speaker"
+    , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationTests.test_only_the_rows_that_finish_the_quotation_are_read"
+    , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationTests.test_plain_proofs_still_make_evidence"
+    , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationTests.test_reading_on_stops_where_the_quotation_is_in_doubt"
+    , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationTests.test_the_evidence_never_names_a_row_outside_the_request"
+    , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationTests.test_the_other_rows_of_the_request_keep_their_own_evidence"
+    , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationTests.test_the_same_words_in_an_earlier_quotation_do_not_stop_the_reading"
   ]
   , "test_issue_4562_4382_4408_4424_resume": [
     "tests.test_issue_4562_4382_4408_4424_resume.CompactUnitResumeTests.test_a_clean_restart_checks_each_compact_chunk_and_no_other"
@@ -15140,6 +15160,27 @@
     , "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_spine_members_remain_required_even_when_non_linear"
     , "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_unsafe_or_ambiguous_assets_are_not_missing"
     , "tests.test_issue_4615_4616_epub_load_parity.EpubLoadParityTests.test_valid_text_that_mentions_the_marker_stays_intact"
+  ]
+  , "test_issue_4625_dialogue_map_edges": [
+    "tests.test_issue_4625_dialogue_map_edges.DamagedBookPropertyTests.test_speech_keeps_its_voice_and_narration_never_gets_one"
+    , "tests.test_issue_4625_dialogue_map_edges.DamagedBookPropertyTests.test_uses_the_shared_profile"
+    , "tests.test_issue_4625_dialogue_map_edges.LoneMarkTests.test_a_lone_closer_needs_the_words_of_the_book"
+    , "tests.test_issue_4625_dialogue_map_edges.LoneMarkTests.test_a_long_paragraph_after_a_lone_opener_keeps_its_voice"
+    , "tests.test_issue_4625_dialogue_map_edges.LoneMarkTests.test_a_mark_that_opens_nothing_changes_nothing"
+    , "tests.test_issue_4625_dialogue_map_edges.LoneMarkTests.test_a_refused_pair_is_not_judged_again_by_its_closer"
+    , "tests.test_issue_4625_dialogue_map_edges.LoneMarkTests.test_a_row_that_may_be_narration_goes_to_the_narrator"
+    , "tests.test_issue_4625_dialogue_map_edges.LoneMarkTests.test_every_row_of_the_paragraph_is_read_on_its_own"
+    , "tests.test_issue_4625_dialogue_map_edges.LoneMarkTests.test_the_words_of_the_book_settle_a_lone_mark"
+    , "tests.test_issue_4625_dialogue_map_edges.LoneMarkTests.test_words_outside_the_mark_stay_with_the_narrator"
+    , "tests.test_issue_4625_dialogue_map_edges.OddLineTests.test_a_region_missing_from_the_reading_still_refuses_the_speech"
+    , "tests.test_issue_4625_dialogue_map_edges.OddLineTests.test_one_odd_line_does_not_cost_later_speeches_their_voice"
+    , "tests.test_issue_4625_dialogue_map_edges.TwoParagraphSpeechTests.test_a_kept_row_is_marked_for_review_and_not_as_speech"
+    , "tests.test_issue_4625_dialogue_map_edges.TwoParagraphSpeechTests.test_a_last_paragraph_that_may_be_a_report_stays_with_the_narrator"
+    , "tests.test_issue_4625_dialogue_map_edges.TwoParagraphSpeechTests.test_a_long_speech_of_two_paragraphs_keeps_its_voice"
+    , "tests.test_issue_4625_dialogue_map_edges.TwoParagraphSpeechTests.test_a_title_in_single_quotes_belongs_to_the_words"
+    , "tests.test_issue_4625_dialogue_map_edges.TwoParagraphSpeechTests.test_both_paragraphs_need_the_same_voice_and_their_own_row"
+    , "tests.test_issue_4625_dialogue_map_edges.TwoParagraphSpeechTests.test_clear_narration_under_the_marks_goes_to_the_narrator"
+    , "tests.test_issue_4625_dialogue_map_edges.TwoParagraphSpeechTests.test_only_a_note_or_a_tag_may_follow_the_closing_mark"
   ]
   , "test_issue_4649_4651_epub_upload_links": [
     "tests.test_issue_4649_4651_epub_upload_links.ControlCharacterWarningTests.test_a_character_in_an_added_title_names_the_contents_file"
