@@ -220,24 +220,6 @@ module.exports = {
       href: "start.js"
     }
     return [...(ready ? [start, repair] : [repair, start]), {
-      icon: "fa-solid fa-flask",
-      text: "Run Stage 4 Checkpoint",
-      href: "run_stage4_checkpoint.js"
-    }, {
-      icon: "fa-solid fa-brain",
-      text: "Start LLM: Gemma 4",
-      href: "start_llm.js",
-      params: {
-        model: "Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf"
-      }
-    }, {
-      icon: "fa-solid fa-brain",
-      text: "Start LLM: Qwen 2.5 14B",
-      href: "start_llm.js",
-      params: {
-        model: "Qwen2.5-14B-Instruct-Q6_K.gguf"
-      }
-    }, {
       icon: "fa-solid fa-folder-open",
       text: "Open Voicelines",
       href: "voicelines"
