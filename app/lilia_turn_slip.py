@@ -61,7 +61,8 @@ _WORD = r"(?:(?:[Mm]rs?|[Mm]s|[Dd]r|[Ss]t)\.|[^\W\d_](?:[\w’'-]*\w)?)"
 _SUBJECT = (rf"(?:(?:his|her|the|my|their|our)\s+(?:{_WORD}\s+){{0,2}}{_WORD}"
             rf"|{_WORD}(?:\s+[A-Z](?:[\w’'-]*\w)?){{0,3}})")
 _TAG_AFTER = lazy_compile(
-    rf"^\W*(?:(?i:{_VERB})\s+(?P<s1>{_SUBJECT})|(?P<s2>{_SUBJECT})\s+(?:[a-z]+ly\s+)?(?i:{_VERB})\b)")
+    rf"^(?P<punctuation>\W*)(?:(?i:{_VERB})\s+(?P<s1>{_SUBJECT})|"
+    rf"(?P<s2>{_SUBJECT})\s+(?:[a-z]+ly\s+)?(?i:{_VERB})\b)")
 _TAG_BEFORE = lazy_compile(rf"(?P<s>{_SUBJECT})\s+(?:[a-z]+ly\s+)?(?i:{_VERB})\b[^.!?]*[:,]\W*$")
 # A stop that ends a sentence of narration, not a title.
 _SENTENCE_END = lazy_compile(r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bSt)(?<!\bMrs)[.!?…]")
@@ -73,6 +74,9 @@ _MARKS = "".join(sorted(QUOTE_MARKS))
 _OPENS = rf"\s*[{_MARKS}][^\w{_MARKS}]*$"
 # Narration that runs on into the quotation (said Olaf, "b.") and narration that ends before it (He turned. "A.").
 _COMMA_OPENS, _STOP_OPENS = lazy_compile(f",{_OPENS}"), lazy_compile(f"[.!?…]{_OPENS}")
+# A dash at either edge of a quotation can mark an interruption or a handover: "A!" -- Olaf said, "B."
+_DASH = "[-‒–—―]"
+_QUOTE_EDGE_DASH = lazy_compile(rf"[{_MARKS}]\s*{_DASH}|{_DASH}\s*[{_MARKS}]")
 # What can name the person that a stretch of narration speaks of first.
 _PERSON = lazy_compile(r"\b(?:(?i:the|his|her|my)\s+[^\W\d_]+|(?:(?:[Mm]rs?|[Mm]s|[Dd]r|[Ss]t)\.\s+|Miss\s+)?"
                        r"[A-Z][\w’'-]*|he|she)(?!\w)")
@@ -121,13 +125,19 @@ def get_paragraph_breaks(source):
     return [match.end() for match in re.finditer(r"\n\s*", source)]
 
 
+def get_trailing_tag(text):
+    """The tag after a quotation, if its leading punctuation does not mark a new turn."""
+    match = _TAG_AFTER.match(text[:TAG_CHARS])
+    return match if match and not _QUOTE_EDGE_DASH.search(match.group("punctuation")) else None
+
+
 def get_lead_parts(lead):
     """The narration before a later quotation of a paragraph.
 
     -> (what follows the tag of the quotation before it in the same sentence, or None without such a tag,
     the new sentences after that).
     """
-    tag = _TAG_AFTER.match(lead[:TAG_CHARS])
+    tag = get_trailing_tag(lead)
     if tag is None:
         return None, lead
     end = _SENTENCE_END.search(lead, tag.end())
@@ -148,7 +158,7 @@ def get_lead_tag(row):
 
 def get_tag_subject(row):
     """Who the row's own speech tag says is speaking, as written, or None."""
-    match = _TAG_AFTER.match(row["tail"][:TAG_CHARS])
+    match = get_trailing_tag(row["tail"])
     return (match.group("s1") or match.group("s2")).strip() if match else get_lead_tag(row)
 
 
@@ -321,7 +331,9 @@ def find_turn_slips(page, speakers, alias_groups=(), narrator=None):
             indexes = [rows[k]["index"] for k in unit]
             verdicts = [read(k, get_speaker(k))[0] for k in unit]
             # Two people can share a paragraph if the page speaks for both: "A," said Olaf. Nita turned. "B."
-            if any(get_speaker(a) != get_speaker(b) and rows[b]["lead_words"] <= BEAT_WORDS and not (
+            # or if a dash can hand over: "A," said Olaf, "--B."
+            if any(get_speaker(a) != get_speaker(b) and rows[b]["lead_words"] <= BEAT_WORDS
+                   and not _QUOTE_EDGE_DASH.search(rows[b]["lead"]) and not (
                     (verdicts[n] == "own" or is_brought_in(a, get_speaker(a), get_speaker(b)))
                     and (verdicts[n + 1] == "own" or is_brought_in(b, get_speaker(b), get_speaker(a))))
                    for n, (a, b) in enumerate(pairwise(unit))):
@@ -348,12 +360,13 @@ def is_joined(before, row):
 
     Only one plain tag may stand between them. It must belong to the first quotation, and its sentence must run
     on after a comma into the second. Anything else can hand over to a second speaker: a longer stretch, a new
-    clause or sentence ("A?" asked Olaf. "B."), or no words at all after a closed quotation.
+    clause or sentence ("A?" asked Olaf. "B."), a dash beside a quotation mark ("A," said Olaf, "--B."), or no
+    words at all after a closed quotation.
     """
     if not row["lead_words"]:
         return QUOTE_MARKS.isdisjoint(row["lead"])      # one quotation that Step 1 cut in two
     if (row["lead_words"] > BEAT_WORDS or row["rest"] is None or not _COMMA_OPENS.search(row["rest"])
-            or _NEW_CLAUSE.search(row["rest"])):
+            or _NEW_CLAUSE.search(row["rest"]) or _QUOTE_EDGE_DASH.search(row["lead"])):
         return False
     # A quotation inside a clause can be somebody else's than the tag after it: Upon her saying "A," he added, "B."
     if count_words(before["beat"]):

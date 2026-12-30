@@ -19,7 +19,7 @@ from generate_script import LLMGenParams
 from lilia_turn_slip import build_recheck_plan
 import three_pass_generate as tp
 from tests import hypothesis_profile
-from tests.test_lilia_turn_slip import SplitRepairTests, get_page_entries, get_speakers
+from tests import test_lilia_turn_slip as pages       # its classes by name would be collected here a second time
 from tests.test_three_pass_checkpoint_recovery import delivery_client
 from tests.refactor_patch_helpers import patch_family
 from tests.three_pass_family import THREE_PASS_FAMILY
@@ -302,9 +302,9 @@ class TurnSlipBoundaryProperties(unittest.TestCase):
     @staticmethod
     def get_repairs(page, spoken, settled=()):
         """-> (entry types, speakers before, {entry index: new speaker}, the plan of a second repair)."""
-        page, spoken = SplitRepairTests.GENDERS + page, SplitRepairTests.KNOWN + spoken
-        entries = get_page_entries(page)
-        speakers = get_speakers(entries, spoken)
+        page, spoken = pages.SplitRepairTests.GENDERS + page, pages.SplitRepairTests.KNOWN + spoken
+        entries = pages.get_page_entries(page)
+        speakers = pages.get_speakers(entries, spoken)
         repairs = build_recheck_plan(entries, speakers, page, settled, asks=False)["repairs"]
         after = [repairs.get(index, who) for index, who in enumerate(speakers)]
         return ([entry["type"] for entry in entries], speakers, repairs,

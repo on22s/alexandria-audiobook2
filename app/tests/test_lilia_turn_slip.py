@@ -411,6 +411,35 @@ class SplitRepairTests(PageCase):
             with self.subTest(opens):
                 self.assertEqual(["OLAF", "OLAF", "NITA"], self.get_repaired(page, self.KNOWN + ["OLAF", "OLAF", "NITA"])[6:])
 
+    def test_a_dash_at_the_edge_of_a_quotation_can_mark_a_reply(self):
+        for dash in ("-", "--", "‒", "–", "—", "―"):
+            for page, names in (
+                    (f"“Can I leave?” {dash} Olaf said, “Yes, you can.”", ["NITA", "OLAF"]),
+                    (f"“Can I leave{dash}” Olaf said, “Yes, you can.”", ["NITA", "OLAF"]),
+                    (f"“I forbid it,” said Olaf, “{dash} You don’t get to decide!”", ["OLAF", "NITA"]),
+                    (f"“I forbid it,” said Olaf {dash} “You don’t get to decide!”", ["OLAF", "NITA"])):
+                with self.subTest(page=page):
+                    self.assertEqual(names, self.get_repaired(page, names))
+                    self.assertEqual([[], []], self.get_cues(page, names))
+
+    def test_a_dash_after_a_silent_reply_still_marks_the_next_turn(self):
+        page, names = f"{self.GENDERS}“Go,” said Olaf, “…” “—No!”", ["OLAF", "NITA", "NITA"]
+        self.assertEqual(names, self.get_repaired(page, self.KNOWN + names)[6:])
+
+    def test_a_dash_hides_only_the_tag_right_beside_it(self):
+        for page, cues in (
+                ("“Can I leave?” — Olaf said, “Yes, you can.”", [[], ["tag"]]),
+                ("“I forbid it,” said Olaf, “—You don’t get to decide!”", [["tag"], []])):
+            with self.subTest(page=page):
+                self.assertEqual(cues, self.get_cues(self.GENDERS + page, self.KNOWN + ["NITA", "NITA"])[6:])
+        # A name can hold a mark and a hyphen; a tag that stands far away is not the quotation's own.
+        for tail, name in ((",” said Will-o’-the-Wisp.", "Will-o’-the-Wisp"), (",” " + "* " * 200 + "said Olaf.", None)):
+            with self.subTest(tail=tail):
+                self.assertEqual(name, slips.get_tag_subject({"tail": tail, "beat": ""}))
+        # A hyphen inside the narration is not at the edge of a quotation.
+        page = f"{self.GENDERS}“It is far,” said Olaf half-heartedly, “and it is cold.”"
+        self.assertEqual(["OLAF", "OLAF"], self.get_repaired(page, self.KNOWN + ["OLAF", "NITA"])[6:])
+
     def test_a_quote_embedded_in_a_narrative_clause_keeps_its_speaker(self):
         page = ("“Will you wait?” She leaned closer to hear what he had said; "
                 "and after his saying “No,” she added, “Are you sure?”")
