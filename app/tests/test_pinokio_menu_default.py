@@ -27,6 +27,13 @@ REQUIRED_APP_MODULES = (
     "httpcore2",
     "httpx2",
 )
+# What an installed app offers after Start and its repair entry, in order.
+STANDARD_INSTALLED_ACTIONS = [
+    ("Open Voicelines", "voicelines"),
+    ("Update", "update.js"),
+    ("Reinstall", "install.js"),
+    ("Reset", "reset.js"),
+]
 
 
 def _site_packages(env_dir: Path) -> Path:
@@ -203,8 +210,52 @@ class PinokioMenuDefaultTests(PinokioMenuFixture):
         self.assertFalse((_site_packages(env_dir) / "uvicorn" / "__pycache__").exists())
         # Remaining installed actions stay intact.
         texts = [item["text"] for item in menu]
-        for expected in ("Run Stage 4 Checkpoint", "Open Voicelines", "Update", "Reinstall", "Reset"):
+        for expected in ("Open Voicelines", "Update", "Reinstall", "Reset"):
             self.assertIn(expected, texts)
+
+    def test_installed_menu_offers_only_the_standard_actions(self) -> None:
+        """An installed app must not offer the checkpoint runner or fixed GGUF models (#4639)."""
+        self._make_venv()
+        app_file = self.root / "app" / "app.py"
+        move = self.root / "app" / ".env-next"
+        start = ("Start", "start.js")
+        finish = ("Finish the Python update", "install.js")
+        cases = (
+            (True, False, [start, ("Repair bundled Whisper installation", "install.js")], [start]),
+            (True, True, [start, finish], [start]),
+            (False, False, [("Repair app Python environment", "install.js"), start], []),
+            (False, True, [finish, start], [finish]),
+        )
+        for ready, moving, first_entries, default in cases:
+            with self.subTest(ready=ready, moving=moving):
+                app_file.write_text("print('placeholder app')\n" if ready else "", encoding="utf-8")
+                if moving:
+                    move.mkdir(exist_ok=True)
+                elif move.exists():
+                    move.rmdir()
+
+                menu = self._run_menu()
+
+                self.assertEqual(
+                    first_entries + STANDARD_INSTALLED_ACTIONS,
+                    [(item["text"], item["href"]) for item in menu],
+                )
+                self.assertEqual(default, [(item["text"], item["href"]) for item in menu if item.get("default")])
+                # Params and nested menus can also start a script or name a model.
+                whole_menu = json.dumps(menu).lower()
+                for removed in ("run_stage4_checkpoint", "start_llm", ".gguf"):
+                    self.assertNotIn(removed, whole_menu)
+
+    def test_scripts_started_by_hand_show_only_while_they_run(self) -> None:
+        self._make_venv()
+        for script, label in (
+            ("start_llm.js", "LLM Server"),
+            ("run_stage4_checkpoint.js", "Stage 4 Checkpoint Running"),
+        ):
+            with self.subTest(script=script):
+                view = self._run_menu(running={script: True})[0]
+                self.assertEqual((label, script, True), (view["text"], view["href"], view.get("default")))
+                self.assertNotIn(script, [item["href"] for item in self._run_menu()])
 
     def test_interrupted_install_with_real_installed_site_packages_keeps_start_default(self) -> None:
         self._make_venv(link_real_site=True)
