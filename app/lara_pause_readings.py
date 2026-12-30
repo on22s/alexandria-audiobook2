@@ -608,15 +608,38 @@ def _get_governing_verb_role(text, start, end):
         if not clause["perceived"]:
             return None if written else "SPOKEN"
         # `that rang out. Nobody moved.`: only the clause itself can deny the words.
-        sentence = _AUTO_SENTENCE_BREAK.split(_mask_auto_abbreviation_dots(suffix))[0]
-        relative, has_relative = re.subn(r"^\s*,?\s*(?:which|that)\b", "", sentence, count=1, flags=re.I)
-        own = _CLAUSE_EDGE.split(relative)[0] if has_relative else ""
+        sentence = _AUTO_SENTENCE_BREAK.split(_mask_auto_abbreviation_dots(suffix), maxsplit=1)[0]
+        marker = re.match(r"^\s*,?\s*(which|that)\b", sentence, re.I)
+        leading_aside = r"^\s*,[^,]+,"
+        relative = sentence
+        if marker:
+            # A paired comma immediately after the marker introduces an aside, not the end of the relative clause.
+            relative = re.sub(leading_aside, " ", sentence[marker.end():], count=1)
+            sentence = f"{marker[1]}{relative}"
+            written = _WRITTEN_RELATIVE.match(sentence)
         if _singular_auto_noun("".join(noun.split()[-1:])) in _AUTO_VOCAL_NOUNS:
-            # Painted shouts are a text. `without` is no denial here (`that rang out without warning`).
-            is_open = (written or _AUTO_NEGATION.search(own)
-                       or re.match(rf"\s*,?\s*(?:{_AUTO_MODIFIER}\s+)?{_WRITING_VERB}", suffix, re.I))
-            return "AMBIGUOUS" if is_open else "SPOKEN"
-        is_open = (written or re.search(_NEGATION, own, re.I) or _SPOKEN_RELATIVE.match(suffix)
+            # A reduced passive can describe the words. A later action can take them as its object. `“…!” Printed orders lay
+            # on the desk.` starts a new sentence, because the quote holds the mark that ends the one before it.
+            reduced_written = (rf"(?!\s*(?-i:[A-Z][a-z]))\s*,?\s*(?!then\b)(?:{_AUTO_MODIFIER}\s+)?"
+                               rf"(?=[\w-]+ed\b|(?:re)?written\b){_WRITING_VERB}(?!\s+(?:it|them)\b)")
+            if written or re.match(reduced_written, sentence, re.I):
+                return "AMBIGUOUS"
+            cry_edge = rf"{_CLAUSE_EDGE.pattern}|\b(?:if\b|even\s+if\b|(?!even\b){_AUTO_QUALIFIER_FRONTED_ADJUNCT.pattern})"
+            own = re.split(cry_edge, relative, maxsplit=1, flags=re.I)[0] if marker else ""
+            negation = _AUTO_NEGATION.search(own)
+            if negation:
+                # The negation must govern the vocal act itself.
+                remainder = re.sub(leading_aside, " ", relative[negation.end():], count=1)
+                clause = re.split(cry_edge, remainder, maxsplit=1, flags=re.I)[0]
+                auxiliary = rf"^\s*(?:(?:{_AUTO_AUXILIARY}|{_AUTO_REPORT_ADVERB}|do|does|did|be|been|being|ever|even)\s+)*"
+                predicate = re.sub(auxiliary, "", clause, count=1, flags=re.I)
+                voice = (rf"^(?!(?:answer|repl|rejoin|retort)\w*\b)(?:{_HEARING_VERB}|{_UTTERING_VERB}|"
+                         r"speak(?:s|ing)?|spoke|spoken|utter(?:s|ed|ing)?|voic(?:e[ds]?|ing))\b")
+                if re.match(voice, predicate, re.I) or _AUTO_AUDIBLE_PREDICATE.match(predicate):
+                    return "AMBIGUOUS"
+            return "SPOKEN"
+        own = _CLAUSE_EDGE.split(relative, maxsplit=1)[0] if marker else ""
+        is_open = (written or re.search(_NEGATION, own, re.I) or _SPOKEN_RELATIVE.match(sentence)
                    or _AUTO_AUDIBLE_PREDICATE.match(relative) or _AUTO_ORIGIN_PREDICATE.match(relative))
         return "AMBIGUOUS" if is_open else None
     if noun:

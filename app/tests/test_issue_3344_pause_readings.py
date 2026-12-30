@@ -177,7 +177,8 @@ class HearingVerbTests(unittest.TestCase):
         "that Mara heard of as a child.", "that was heard of as a child.",
         # Doubts and corrections
         "that he almost said.", "that he never said out loud.", "that he didn't shout.",
-        "that the captain said, or rather never said, out loud.",
+        "that the captain said, or rather never said, out loud.", "which, to my knowledge, nobody spoke.",
+        "that, to my knowledge, the captain said.",
         # Sounds, in a room or in a mind
         "which echoed off the stairwell.", "WHICH ECHOED OFF THE STAIRWELL.", "that rang out.", "that almost rang out.",
         "which rang out from a room that nobody could see.", "which rang out after the engine did not start.",
@@ -202,20 +203,43 @@ class HearingVerbTests(unittest.TestCase):
     def test_a_cry_is_speech_by_itself(self):
         for lead, tail in (("Mara caught the cry", "twice."), ("Mara made out the shouts", "that came from the bridge."),
                            ("Mara caught the muffled CRY", "on deck."), ("I made out the muffled shouts", "across the yard."),
-                           ("He catches the cry", "and copied the card.")):
+                           ("He catches the cry", "and copied the card."),
+                           ("I caught the cry", "then wrote it down."),
+                           ("I caught the cry", ", then copied it down."),
+                           ("I caught the cry", ", copied it down, and left."),
+                           ("I caught the cry", "that rang out though nobody answered."),
+                           ("I caught the cry", "that nobody could mistake for the wind."),
+                           ("I caught the cry", "that nobody answered."),
+                           # A new sentence and a new paragraph
+                           ("Mara caught the cry", "Printed orders lay on the desk."),
+                           ("Mara caught the cry", "\n\nPrinted orders lay on the desk."),
+                           ("Mara caught the cry", "\n\nprinted orders lay on the desk.")):
             self.assert_verdicts(("SPOKEN",), lead, tail)
         # Only the clause itself can deny the cry. `without` denies nothing here.
         for tail in ("that rang out. Nobody moved.", "that rang out, but nobody moved.", "that rang out without warning.",
-                     "that rang out from a room that nobody could see.", "and nobody moved.", "never to be forgotten."):
+                     "that rang out from a room that nobody could see.", "and nobody moved.", "never to be forgotten.",
+                     "that rang out, but nobody spoke.", "THAT RANG OUT THOUGH NOBODY SPOKE.", "that rang out if nobody spoke.",
+                     "in a hall where nobody spoke.", "that he gave without speaking.", "that nobody stopped shouting.",
+                     "that nobody replied to.", "that nobody rejoined.", "that nobody retorted.",
+                     # A later action of the listener
+                     "then copied the card.", ", copying the card.", ", copied them down, and left."):
             with self.subTest(tail=tail):
                 self.assertEqual("SPOKEN", self.get_role("Mara caught the cry", tail))
 
     def test_a_painted_or_denied_cry_leaves_the_role_to_the_reply(self):
         for lead, tail in (("Mara made out the shouts", "that were painted on the wall."),
-                           ("Mara made out the shouts", "painted on the wall."), ("Mara made out the oath", "that nobody spoke.")):
+                           ("Mara made out the shouts", "painted on the wall."),
+                           ("Mara made out the oath", "that nobody spoke."),
+                           ("Mara made out the cries", "that, despite the message, nobody ever uttered."),
+                           ("Mara made out the cry", "that was not, in fact, ever spoken.")):
             self.assert_verdicts(("SPOKEN", "NARRATOR"), lead, tail)
         for tail in ("PAINTED ON THE WALL.", ", printed on the card.", "hastily written on the wall.", "THAT NOBODY SPOKE.",
-                     "which he didn’t speak.", ", which Mr. Page never spoke."):
+                     "which he didn’t speak.", ", which Mr. Page never spoke.", "rewritten on the wall.",
+                     "that, to my knowledge, were painted on the wall.", "that never rang out.", "that nobody heard.",
+                     "that nobody shouted.", "that nobody voiced.", "THAT NOBODY HAD EVER SPOKEN.", "that nobody really spoke.",
+                     "that nobody even spoke.", "that they never do speak.", "that she never does speak.",
+                     "that he never did speak.", "that should never be spoken.", "that was not being spoken.",
+                     "that had never even been spoken."):
             with self.subTest(tail=tail):
                 self.assertEqual("AMBIGUOUS", self.get_role("Mara caught the cry", tail))
 
