@@ -21,6 +21,8 @@ import three_pass_run_spec
 from generate_script import LLMGenParams
 from generation_checkpoint_deltas import load_generation_delta_checkpoint
 from lilia_turn_slip import get_record_with_hand_rows
+from sylphiette_three_pass_checkpoint import get_pasted_entries
+from utils import atomic_json_write
 from tests.refactor_patch_helpers import patch_family
 from tests.three_pass_family import THREE_PASS_FAMILY
 
@@ -210,6 +212,43 @@ class WholeRunTests(RecheckCase):
         self.assertIn("This book is narrated in the first person by NITA.", model.requests[0][0])
         # The teller says "I asked", so a line that "asked Nita" follows is not settled as the teller's.
         self.assertIn("|0|“Is it far to house one?”|0| asked Nita.", model.requests[0][1])
+        # A teller who has no line of their own yet can still be the answer.
+        model = StubModel()
+        self.run_book(model, first_person_narrator="Ilse", saved=False)
+        self.assertTrue(model.requests[0][1].startswith("ROSTER: ILSE, NITA, OLAF\n"), model.requests[0][1][:60])
+
+    def test_a_name_that_the_book_never_writes_is_not_offered(self):
+        model = StubModel()
+        self.run_book(model, step_2={**STEP_2, "Then we walk to house three.": "ZELDA"})
+        self.assertTrue(model.requests[0][1].startswith("ROSTER: NITA, OLAF\n"), model.requests[0][1][:60])
+
+    def test_a_question_goes_out_as_one_normal_step_2_call(self):
+        """The same checks, two tries, room for reasoning, and a failure that is reported instead of filled in."""
+        cast = {**tp.get_cast_from_data([{"name": "NITA", "aliases": []}, {"name": "OLAF", "aliases": []}]), "sha256": "0" * 64}
+        with patch.object(tp, "attribute_batch", wraps=tp.attribute_batch) as calls, \
+                patch.object(tp, "ensure_run_request_params", wraps=tp.ensure_run_request_params) as sizes, \
+                patch.object(tp, "get_rechecked_speakers", wraps=tp.get_rechecked_speakers) as judge:
+            model = StubModel()
+            self.run_book(model, cast=cast, first_person_narrator="Olaf")
+        segmented = self.get_checkpoint()["segmented"]
+        self.assertEqual(len(model.requests), calls.call_count)
+        for call in calls.call_args_list:
+            batch = call.args[2]
+            targets = [segmented.index(row) for row in batch]
+            self.assertEqual("fixture", call.args[1])
+            self.assertEqual((2, "fail", BOOK, cast["names"]), (
+                call.kwargs["max_retries"], call.kwargs["on_exhaustion"], call.kwargs["source_text"], call.kwargs["cast"]["names"]))
+            self.assertEqual(tp.get_preceding_entries(segmented, targets), call.kwargs["preceding_entries"])
+        asked = [call.args[1] for call in sizes.call_args_list
+                 if (call.args[1].reasoning_reservation or {}).get("per_entry_tokens") == tp.ATTRIBUTE_TOKENS_PER_ENTRY]
+        self.assertEqual([len(call.args[2]) for call in calls.call_args_list],
+                         [params.reasoning_reservation["entry_count"] for params in asked[-calls.call_count:]])
+        with patch.object(tp, "get_indexed_reasoning_request_params") as sized:
+            asked[-1].request_params_resolver(self.PARAMS, profile_bound=True)
+        self.assertEqual({"allow_retry_growth": True, "profile_bound": True}, sized.call_args.kwargs)
+        (_, user), = sized.call_args.args[2](None)
+        self.assertIn("TURN MAP", user)
+        self.assertEqual((cast["alias_groups"], "OLAF"), judge.call_args.args[3:])
 
     def test_a_speaker_that_the_source_states_is_not_asked_about(self):
         original = tp.get_deterministic_named_entry
@@ -235,6 +274,9 @@ class WholeRunTests(RecheckCase):
         self.output = self.output.with_name("outage.json")
         self.assertEqual(["1 of 1", "2 of 4", "2 of 3"], get_counts(
             StubModel(act=lambda number, names: names if number == 1 else build_connection_error())))
+        self.output = self.output.with_name("errors.json")
+        self.assertEqual(["1 of 1", "1 of 3", "1 of 2", "2 of 2"], get_counts(
+            StubModel(act=lambda number, names: names if number == 3 else build_server_error())))
 
 
 class TroubleTests(RecheckCase):
@@ -271,10 +313,18 @@ class TroubleTests(RecheckCase):
         self.assertEqual(2, len(model.requests))
         self.assertEqual(3, self.get_summary()["unanswered"])
 
-    def test_a_good_answer_starts_the_count_of_errors_again(self):
-        def add_fourth(speakers):
-            return {**speakers, **{text.replace("three", "four"): who for text, who in speakers.items() if "three" in text}}
+    def test_three_server_errors_in_a_row_are_the_limit(self):
+        model = StubModel(act=lambda _number, _names: build_server_error())
+        self.run_book(model, book=BOOK + REST + build_scene("four"), step_2=self.add_fourth(STEP_2))
+        self.assertEqual(3, len(model.requests))
+        self.assertEqual((4, 4), (self.get_summary()["passages"], self.get_summary()["unanswered"]))
 
+    @staticmethod
+    def add_fourth(speakers):
+        return {**speakers, **{text.replace("three", "four"): who for text, who in speakers.items() if "three" in text}}
+
+    def test_a_good_answer_starts_the_count_of_errors_again(self):
+        add_fourth = self.add_fourth
         model = StubModel(add_fourth(TRUTH), lambda number, names: build_server_error() if number % 2 else names)
         with patch.object(tp, "TURN_SLIP_FAILURE_LIMIT", 2):
             rows, _ = self.run_book(model, book=BOOK + REST + build_scene("four"), step_2=add_fourth(STEP_2))
@@ -346,6 +396,19 @@ class TroubleTests(RecheckCase):
         self.assertIn("waits until Step 2 has a checked speaker for every line", printed.getvalue())
         self.assertEqual({"status": "waiting"}, self.get_summary())
 
+    def test_a_server_with_structured_answers_gets_the_numbers_of_this_question(self):
+        batch = [{"type": "SPOKEN", "text": "One."}, {"type": "SPOKEN", "text": "Two."}]
+        schema = tp.get_attribution_response_schema(["NITA", "OLAF"])
+        params = LLMGenParams(max_tokens=500, response_schema=schema)
+        provider = variants.make_turn_slip_provider(("system", "user"), 2)
+        with patch.object(variants, "call_llm_for_entries", return_value=[]) as call:
+            provider("client", "model", "", "", params, "log", "label", 1, "checks", "observer", retry_decider="decider",
+                     frozen_batch=batch)
+        self.assertEqual(("client", "model", "system", "user"), call.call_args.args[:4])
+        self.assertEqual(tp.get_exact_index_schema(schema, range(2), frozen_entries=batch), call.call_args.args[4].response_schema)
+        self.assertEqual({"log_name": "log", "label": "label", "max_retries": 1, "validate_entries": "checks",
+                          "attempt_observer": "observer", "retry_decider": "decider"}, call.call_args.kwargs)
+
     def test_part_of_a_question_gets_no_answer(self):
         provider = variants.make_turn_slip_provider(("system", "user"), 2)
         with patch.object(variants, "call_llm_for_entries", side_effect=AssertionError("sent")):
@@ -385,14 +448,15 @@ class ResumeTests(RecheckCase):
         self.assertIn("0 still to ask", printed)
         self.assertEqual(("complete", 3, 4), tuple(self.get_summary()[key] for key in ("status", "answers_used", "changed")))
 
-    def run_older_version(self, **options):
-        """Leave the checkpoint of a run from before this step existed."""
+    def run_older_version(self, *, finishes=False, **options):
+        """Leave the checkpoint of a run from before this step existed. -> the script, if that run finishes."""
         def skip(_client, _model, _params, _segmented, named, *_args, answers, **_kwargs):
             return {"speakers": [row["speaker"] for row in named], "answers": answers, "summary": {}}
 
         with patch.object(tp, "recheck_turn_slips", side_effect=skip):
-            self.interrupt(StubModel(), **options)
+            rows = self.run_book(StubModel(), **options)[0] if finishes else self.interrupt(StubModel(), **options)
         self.assertNotIn("turn_slip", self.get_checkpoint())
+        return rows
 
     def test_a_run_from_before_this_step_resumes_and_gets_it(self):
         def stop_at(number):
@@ -481,19 +545,135 @@ class ResumeTests(RecheckCase):
         yield rows[:18]
         yield rows[18:]
 
-    def test_a_finished_script_gets_only_the_answers_that_never_came(self):
-        self.run_book(StubModel(act=lambda number, names: names if number == 1 else build_connection_error()))
+    def assert_kept(self, before, **options):
+        """Generate on a finished script sends no question, writes no note and gives the same rows."""
+        self.instructed.clear()
+        model = StubModel(act=lambda _number, _names: AssertionError("asked"))
+        rows, printed = self.run_book(model, **options)
+        self.assertEqual(before, rows)
+        self.assertEqual(([], []), (model.requests, self.instructed))
+        self.assertEqual({"status": "already_finished"}, self.get_summary())
+        self.assertIn("skipped, because this script is already finished. Use Start over in Generate", printed)
+
+    def test_a_finished_script_keeps_its_speakers_even_if_some_questions_went_unanswered(self):
+        first = StubModel(act=lambda number, names: names if number == 1 else build_connection_error())
+        before, printed = self.run_book(first)
+        self.assertEqual(2, len(first.requests))
+        self.assertIn("They are asked again only if this run stops before the script is finished.", printed)
+        for asks in (True, False):
+            with self.subTest(asks=asks):
+                self.assert_kept(before, asks=asks)
+
+    def test_a_finished_script_from_before_this_step_stays_as_it_is(self):
+        before = self.run_older_version(finishes=True)
+        self.assert_speakers(STEP_2, before)
+        for asks in (True, False):
+            with self.subTest(asks=asks):
+                self.assert_kept(before, asks=asks)
+
+    def test_a_finished_script_without_a_dialogue_map_stays_as_it_is(self):
+        """The map runs after Step 3. When it fails, the script is finished and only its manifest says incomplete."""
+        with patch.object(tp, "apply_dialogue_map", side_effect=ValueError("fixture")):
+            before = self.run_older_version(finishes=True)
+            self.assertEqual("dialogue_map", self.get_checkpoint()["diagnostic_failures"][0]["pass"])
+            self.assert_kept(before)
+
+    def test_an_unchecked_note_in_a_finished_script_changes_no_speaker(self):
+        before = self.run_older_version(finishes=True)
+        state = self.get_checkpoint()
+        index = next(i for i, row in enumerate(state["annotated"]) if row["text"] == "Then we walk to house one.")
+        state["annotated"][index]["instruct_unchecked"] = True
+        atomic_json_write(state, tp.three_pass_checkpoint_path(str(self.output)))
         self.instructed.clear()
         model = StubModel()
         rows, _ = self.run_book(model)
+        self.assertEqual(before, rows)
+        self.assertEqual(([], [("Then we walk to house one.", "OLAF")]), (model.requests, self.instructed))
+
+    def test_a_finished_run_that_repeats_step_1_gets_its_look(self):
+        """A diagnostic run can finish with a part of the book missing. It starts again there, and so do the speakers."""
+        self.run_older_version(finishes=True)
+        original = tp._load_three_pass_checkpoint
+
+        def load(*args, **kwargs):
+            return {**original(*args, **kwargs), "diagnostic_failures": [{"pass": "segment", "chunk": 1}]}
+
+        model = StubModel()
+        with patch.object(tp, "_load_three_pass_checkpoint", load):
+            rows, _ = self.run_book(model)
+        self.assertEqual(3, len(model.requests))
         self.assert_speakers(TRUTH, rows)
-        self.assertEqual(2, len(model.requests))
-        self.assertEqual({"Then we walk to house two.", "Then we walk to house three."},
-                         {text for text, _ in self.instructed})
-        self.instructed.clear()
-        again = StubModel()
-        self.assertEqual(rows, self.run_book(again)[0])
-        self.assertEqual(([], []), (again.requests, self.instructed))
+
+    def paste_notes(self, texts):
+        """What the recovery panel does with pasted delivery notes. -> the entries that they belong to."""
+        state = self.get_checkpoint()
+        indices = [index for index, row in enumerate(state["named"]) if row["text"] in texts]
+        notes = state["annotated"] + [None] * (len(state["named"]) - len(state["annotated"]))
+        for index in indices:
+            notes[index] = {**state["named"][index], "instruct": "Read this firmly."}
+        atomic_json_write({**state, "annotated": notes, "stage": "instruct",
+                           "turn_slip": get_record_with_hand_rows(state.get("turn_slip"), indices)},
+                          tp.three_pass_checkpoint_path(str(self.output)))
+        return indices
+
+    def test_pasted_notes_keep_the_speakers_that_the_user_saw(self):
+        """Also around them, and also when the server is gone: the passage of a pasted note is not asked again."""
+        def stop(_texts):
+            raise KeyboardInterrupt
+
+        for texts in ({"Then we walk to house one."}, {"Two miles to house one."}, {"Two miles to house one.", "It was late,"}):
+            with self.subTest(texts):
+                self.output = self.output.with_name(f"pasted{len(texts)}{min(texts)[:3]}.json")
+                self.interrupt(StubModel(), instruct=stop)
+                indices = self.paste_notes(texts)
+                model = StubModel(act=lambda _number, _names: build_connection_error())
+                rows, _ = self.run_book(model)
+                self.assert_speakers(TRUTH, rows)
+                self.assertEqual([], model.requests)
+                self.assertEqual(["Read this firmly."] * len(texts), [rows[index]["instruct"] for index in indices])
+                self.assertEqual(indices, self.get_checkpoint()["turn_slip"]["by_hand"])
+
+    def test_what_the_user_pasted_before_this_step_existed_survives(self):
+        """Such a checkpoint does not say what was pasted. The manifest beside it does."""
+        def stop(_texts):
+            raise KeyboardInterrupt
+
+        text = "Then we walk to house one."
+        for pasted, note in (("instruct", "Read this firmly."), ("attribute", "Read naturally.")):
+            with self.subTest(pasted):
+                self.output = self.output.with_name(f"older_{pasted}.json")
+                self.run_older_version(instruct=stop)
+                state = self.get_checkpoint()
+                index = next(i for i, row in enumerate(state["named"]) if row["text"] == text)
+                if pasted == "instruct":
+                    state["annotated"] = [None] * index + [{**state["named"][index], "instruct": note}]
+                atomic_json_write({**state, "stage": pasted}, tp.three_pass_checkpoint_path(str(self.output)))
+                atomic_json_write({"fingerprint": state["fingerprint"], "status": "incomplete", "recovered_units": [
+                    {"pass": pasted, "resolution": "manual", "batch_indices": [index]}]},
+                    tp.three_pass_manifest_path(str(self.output)))
+                # The manifest still says so after a stop. The answers that came before it are not asked again.
+                self.interrupt(StubModel(act=lambda number, names: names if number == 1 else KeyboardInterrupt()))
+                model = StubModel()
+                rows, _ = self.run_book(model)
+                self.assertEqual(2, len(model.requests))
+                self.assertEqual(("OLAF", note), (rows[index]["speaker"], rows[index]["instruct"]))
+                self.assert_speakers({**TRUTH, text: "OLAF"}, rows)
+                self.assertEqual([index], self.get_checkpoint()["turn_slip"]["by_hand"])
+
+    def test_the_manifest_names_the_pasted_entries_of_this_run_only(self):
+        run, unit = {"model": "a"}, {"pass": "instruct", "resolution": "manual", "batch_indices": [4, 2]}
+        manifest = {"fingerprint": run, "status": "incomplete", "recovered_units": [unit]}
+        self.assertEqual({2, 4}, get_pasted_entries(manifest, run))
+        self.assertEqual({2, 4, 7}, get_pasted_entries({**manifest, "recovered_units": [
+            unit, {**unit, "pass": "attribute", "batch_indices": [7, True, "1", None]}]}, run))
+        for name, damaged in {
+                "no manifest": None, "another run": {**manifest, "fingerprint": {"model": "b"}},
+                "finished": {**manifest, "status": "complete"}, "nothing pasted": {**manifest, "recovered_units": None},
+                "skipped": {**manifest, "recovered_units": [{**unit, "resolution": "fallback"}]},
+                "step 1": {**manifest, "recovered_units": [{**unit, "pass": "segment"}]},
+                "no list": {**manifest, "recovered_units": [{**unit, "batch_indices": 4}, "x"]}}.items():
+            with self.subTest(name):
+                self.assertEqual(set(), get_pasted_entries(damaged, run))
 
     def test_a_speaker_given_by_hand_stays(self):
         """The recovery panel lets the user answer a failed batch of Step 2; neither part of the look changes it."""
@@ -512,6 +692,28 @@ class ResumeTests(RecheckCase):
         self.assertEqual(given, self.get_checkpoint()["turn_slip"]["by_hand"])
         rows, _ = self.run_book(StubModel(), asks=False)
         self.assertEqual("NITA", rows[given[1]]["speaker"])
+
+    def test_an_answer_of_the_wrong_length_is_asked_again_alone(self):
+        original = tp._load_three_pass_checkpoint
+        for damage in ([], ["NITA"], ["OLAF", "NITA", "OLAF", "NITA"]):
+            def load(*args, damage=damage, **kwargs):
+                state = original(*args, **kwargs)
+                answers = state["turn_slip"]["answers"]
+                answers[next(iter(answers))] = damage
+                return state
+
+            with self.subTest(damage=damage):
+                self.output = self.output.with_name(f"short{len(damage)}.json")
+                first = StubModel(act=lambda number, names: names if number < 3 else KeyboardInterrupt())
+                self.interrupt(first)
+                self.assertEqual(2, len(self.get_checkpoint()["turn_slip"]["answers"]))
+                model = StubModel()
+                with patch.object(tp, "_load_three_pass_checkpoint", load):
+                    rows, printed = self.run_book(model)
+                self.assertIn(first.requests[2], model.requests)
+                self.assertEqual(2, len(model.requests))
+                self.assertIn("2 still to ask", printed)
+                self.assert_speakers(TRUTH, rows)
 
     def test_a_damaged_record_costs_only_its_requests(self):
         original = tp._load_three_pass_checkpoint

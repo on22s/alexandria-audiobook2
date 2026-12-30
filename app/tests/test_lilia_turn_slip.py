@@ -3,6 +3,7 @@ import copy
 import json
 import re
 import unittest
+from unittest.mock import patch
 
 import lilia_turn_slip as slips
 
@@ -186,6 +187,21 @@ class CueTests(PageCase):
         entries = [{"type": "SPOKEN", "text": "— One."}, {"type": "SPOKEN", "text": "— Two."}]
         found = slips.find_turn_slips(slips.build_page(entries, "— One.\n\n— Two.\n"), ["NITA", "NITA"])
         self.assertEqual({0: {"bounce"}, 1: {"bounce"}}, found["cues"])
+        # A quoted word further back in the narration is not the opening mark of the speech.
+        found = slips.find_turn_slips(slips.build_page(entries, "The sign read “Inn” that night. — One.\n\n— Two.\n"),
+                                      ["NITA", "NITA"])
+        self.assertEqual({0: {"bounce"}, 1: {"bounce"}}, found["cues"])
+
+    def test_a_pronoun_between_the_quotations_can_bring_the_second_speaker_in(self):
+        told = "".join(f"“Line {n},” I said.\n\nA pause.\n\n" for n in range(3))
+        for who, other, tag, turned in (("NITA", "OLAF", "Nita", "He"), ("OLAF", "NITA", "Olaf", "She"), ("NITA", "PETER", "Nita", "I"),
+                                        ("NITA", "ILSE", "Nita", "She")):
+            page = f"{told}{SplitRepairTests.GENDERS}“Come,” said {tag}. {turned} turned. “No!”\n"
+            with self.subTest(turned=turned, other=other):
+                # "She" can be either of two women, so it brings neither of them in.
+                self.assertEqual([[], []] if other != "ILSE" else [["para_split"]] * 2, self.get_cues(
+                    page, ["PETER"] * 3 + ["OLAF"] * 3 + ["NITA", "NITA", "ILSE" if other == "ILSE" else "NITA"] + [who, other],
+                    groups=[["ILSE", "MISS BERG"]])[9:])
 
 
 class CastTests(unittest.TestCase):
@@ -359,7 +375,7 @@ class SplitRepairTests(PageCase):
                 "“Go,” said Olaf, while Nita answered, “No!”", "“Go,” said Olaf; and she turned: “No!”",
                 "“Go,” said Olaf to Nita, “No!”", "“Go,” said Olaf. “No!” Nita turned.", "“Go,” said Olaf. “No!” She turned.",
                 "“Go,” said Olaf. “No!” said a voice.", "“Go,” said Olaf. “No!” she said.", "“Go,” said Olaf: “No!”", "Olaf asked, “Go?” Nita said, “No!”",
-                "Olaf turned. “Go.” Nita said, “No!”", "“Go.” Nita said, “No!”"):
+                "Olaf turned. “Go.” Nita said, “No!”", "“Go.” Nita said, “No!”", "Olaf said, … “Go?” Nita said, “No!”"):
             with self.subTest(page):
                 self.assertEqual(["OLAF", "NITA"], self.get_repaired(
                     f"{self.GENDERS}{page}\n", self.KNOWN + ["OLAF", "NITA"])[6:])
@@ -370,14 +386,67 @@ class SplitRepairTests(PageCase):
                     f"{self.GENDERS}{page}\n", self.KNOWN + ["OLAF", "NITA"])[6:])
 
     def test_one_plain_tag_covers_both_sides(self):
-        for between in (", ", ". ", ". He sat down. ", " quietly, ", " to Peter, ", " to Mr. Berg, ", " to Mrs. Berg, ",
-                        " to Dr. Berg, "):
+        for between in (", ", " quietly, ", " to Peter, ", " to Mr. Berg, ", " to Mrs. Berg, ", " to Dr. Berg, "):
             page = f"{self.GENDERS}“Go,” said Olaf{between}“no!”\n"
             with self.subTest(between):
                 self.assertEqual(["OLAF", "OLAF"], self.get_repaired(page, self.KNOWN + ["OLAF", "ILSE"])[6:])
-        for page in ("“Go?” Olaf said, “No!”\n", "“Go.” Olaf said. “No!”\n"):
+        for page in ("“Go?” Olaf said, “No!”\n", "“Go,” her Father said, “no!”\n", "“Go,” said Olaf, “…no!”\n"):
             with self.subTest(page):
-                self.assertEqual(["OLAF", "OLAF"], self.get_repaired(page, ["OLAF", "NITA"]))
+                self.assertEqual(["OLAF", "OLAF"], self.get_repaired(self.GENDERS + page, self.KNOWN + ["OLAF", "NITA"])[6:])
+
+    def test_a_reply_after_the_sentence_of_the_tag_keeps_its_speaker(self):
+        """Two people can share a paragraph. Each page is right as it stands, so a repair would only break it."""
+        for page in ("“Can you hear me?” asked Olaf. “Yes, I can hear you now.”", "“Go,” said Olaf. He sat down. “No!”",
+                     "“Go.” Olaf said. “No!”", "“Go,” said Olaf.-- “No!”", "“Go,” said Olaf; “no!”", "“Go,” said Olaf—“no!”",
+                     "“Go,” said Olaf “no!”", "“Go,” said Olaf; his sister, “No!”", "“Go,” said Olaf—his sister, “No!”",
+                     "“Go,” said Olaf, and his sister, “No!”", "“Go,” said Olaf, but his sister, “No!”",
+                     "“Go,” said Olaf: his sister, “No!”", "“Go,” said Olaf, right now,” “No!”"):       # a lost opening mark
+            with self.subTest(page):
+                self.assertEqual(["OLAF", "NITA"], self.get_repaired(
+                    f"{self.GENDERS}{page}\n", self.KNOWN + ["OLAF", "NITA"])[6:])
+
+    def test_a_tag_that_opens_the_next_quotation_does_not_hold_the_paragraph_together(self):
+        for opens in ("and Nita said", "then Nita said", "but Miss Nita said", "and she said", "and I said"):
+            page = f"{self.GENDERS}“Come,” said Olaf, “it is late,” {opens}, “No.”\n"
+            with self.subTest(opens):
+                self.assertEqual(["OLAF", "OLAF", "NITA"], self.get_repaired(page, self.KNOWN + ["OLAF", "OLAF", "NITA"])[6:])
+
+    def test_a_quote_embedded_in_a_narrative_clause_keeps_its_speaker(self):
+        page = ("“Will you wait?” She leaned closer to hear what he had said; "
+                "and after his saying “No,” she added, “Are you sure?”")
+        names = ["MRS. HART", "MR. POND", "MRS. HART"]
+        self.assertEqual(names, self.get_repaired(page, names))
+        for before in ("Upon her saying “", "Upon her saying “…", "Upon her saying, “", "He laughed. Upon her saying “"):
+            with self.subTest(before):
+                self.assertEqual(["NITA", "OLAF"], self.get_repaired(
+                    f"{self.GENDERS}{before}No,” he added, “Then I go.”\n", self.KNOWN + ["NITA", "OLAF"])[6:])
+        for tag in ("said Olaf", "said Olaf quietly,"):
+            with self.subTest(tag):
+                self.assertEqual(["OLAF", "NITA", "OLAF"], self.get_repaired(
+                    f"{self.GENDERS}“Go,” {tag} upon her saying “No,” he added, “Then I go.”\n",
+                    self.KNOWN + ["OLAF", "NITA", "OLAF"])[6:])
+
+    def test_a_sentence_before_the_paragraphs_first_quotation_does_not_stop_the_repair(self):
+        for page, spoken in (("He turned. “Go,” he said, “now!”", 2), ("“Go,” said Olaf quietly, “now,” he added, “at once!”", 3)):
+            with self.subTest(page):
+                self.assertEqual(["OLAF"] * spoken, self.get_repaired(
+                    f"{self.GENDERS}{page}\n", self.KNOWN + ["OLAF"] * (spoken - 1) + ["NITA"])[6:])
+
+    def test_a_tag_that_rules_one_person_out_does_not_prove_the_other(self):
+        """"She" is not Olaf. Nothing on these pages says that Peter is a woman, so the question has to decide."""
+        page = self.GENDERS + "“It is far,” she said, “and it is cold.”\n"
+        self.assertEqual(["OLAF", "PETER"], self.get_repaired(page, self.KNOWN + ["OLAF", "PETER"])[6:])
+        self.assertEqual(["NITA", "NITA"], self.get_repaired(page, self.KNOWN + ["OLAF", "NITA"])[6:])
+        # The tag that decides need not be the first one.
+        page = self.GENDERS + "“It is far,” said the stranger, “and it is cold,” she said.\n"
+        self.assertEqual(["NITA", "NITA"], self.get_repaired(page, self.KNOWN + ["NITA", "OLAF"])[6:])
+
+    def test_a_pronoun_that_fits_both_does_not_stop_the_repair(self):
+        women = self.GENDERS.replace(" he ", " she ")
+        for turned, expected in (("She", "NITA"), ("Ilse", "ILSE")):
+            with self.subTest(turned):
+                self.assertEqual(["NITA", expected], self.get_repaired(
+                    f"{women}“Go,” said Nita, “no!” {turned} turned.\n", ["ILSE"] * 3 + ["NITA"] * 3 + ["NITA", "ILSE"])[6:])
 
     def test_he_said_can_be_either_of_two_men(self):
         men = self.GENDERS.replace(" she ", " he ")
@@ -442,9 +511,8 @@ class SliceTests(PageCase):
         self.assertEqual([[0, 1, 2, 3, 4, 5, 6]], self.get_targets(
             self.get_exchange(7), ["NITA", "NITA", "OLAF", "NITA", "OLAF", "OLAF", "NITA"]))
         whole = self.get_targets(self.get_exchange(60), ["NITA"] * 60)
-        self.assertGreater(len(whole), 1)
+        self.assertEqual([(0, 23), (20, 43), (40, 59)], [(piece[0], piece[-1]) for piece in whole])
         self.assertLessEqual(max(map(len, whole)), slips.MAX_UNITS)
-        self.assertEqual(set(range(60)), set().union(*whole))
 
     def test_only_slices_that_share_a_paragraph_become_one(self):
         def get_ranges(*collisions):
@@ -506,6 +574,14 @@ class PassageTests(PageCase):
         found = slips.find_turn_slips(record, ["NITA", "NITA"])
         passage, _ = slips.build_slice_passage(record, found, slips.build_slices(record, found)[0])
         self.assertEqual("|0|Wait|0|.\n\n|1|Élan is here|1|.", passage)
+
+    def test_the_view_is_measured_from_the_edges_of_the_passage(self):
+        page = ("Not shown.\n\nShown before.\n\n“One,” and a long pause, “two.”\n\n“Three,” and a long pause, “four.”\n\n"
+                "Shown after.\n\nNot shown.\n")
+        with patch.object(slips, "BEFORE_CHARS", 8), patch.object(slips, "AFTER_CHARS", 8):
+            passage, _ = self.get_passage(page, ["NITA"] * 4)
+        self.assertEqual("Shown before.\n\n|0|“One,”|0| and a long pause, |1|“two.”|1|\n\n|2|“Three,”|2| and a long pause, "
+                         "|3|“four.”|3|\n\nShown after.", passage)
 
     def test_the_nearest_settled_line_stays_in_view_past_the_usual_limit(self):
         long_line = "“" + "word " * 400 + "end.”"
@@ -576,6 +652,35 @@ class AcceptanceTests(PageCase):
         after = slips.get_checked_speakers(record, found, piece, ["NITA", "OLAF", "NITA", "OLAF", "NITA"], self.ROSTER)
         self.assertIs(found, after)
 
+    def test_the_judge_counts_one_paragraph_to_each_side(self):
+        record, found, indexes = self.build("\n\n".join(f"“Line {n}.”" for n in range(7)) + "\n", ["NITA", "OLAF"] * 3 + ["NITA"])
+        found = {**found, "cues": {index: {"tag"} for index in indexes}}
+        for left, right, expected in ((3, 3, 3), (2, 4, 5), (0, 0, 2), (6, 6, 2), (0, 6, 7)):
+            with self.subTest(left=left, right=right):
+                self.assertEqual(expected, slips.count_contradictions(record, found, {"chain": 0, "left": left, "right": right}))
+
+    def test_the_judge_knows_the_other_names_and_the_teller(self):
+        """Without them these tags name nobody, and two wrong names would look like a page without a contradiction."""
+        for tag, who, options in (("said Nita", "ILSE", {"alias_groups": (("ILSE", "NITA"),)}),
+                                  ("I said", "ILSE", {"narrator": "ILSE"})):
+            page = f"“One,” {tag}.\n\n“Two,” {tag}.\n\nA pause.\n\n“Three.”\n"
+            entries = get_page_entries(page)
+            with self.subTest(tag):
+                plan = slips.build_recheck_plan(entries, get_speakers(entries, [who] * 3), page, **options)
+                self.assertEqual(1, len(plan["slices"]))
+                for given, taken in ((options, 0), ({}, 1)):
+                    self.assertEqual(taken, slips.get_rechecked_speakers(
+                        plan, [["OLAF", "PETER"]], (who, "OLAF", "PETER"), **given)[1])
+
+    def test_the_plan_knows_them_after_a_repair_too(self):
+        for tag, options in (("said Nita", {"alias_groups": (("ILSE", "NITA"),)}), ("I said", {"narrator": "ILSE"})):
+            page = f"“It is far,” said Olaf, “and it is cold.”\n\nA pause.\n\n“Yes,” {tag}.\n\nA pause.\n\n“No.”\n"
+            entries = get_page_entries(page)
+            with self.subTest(tag):
+                plan = slips.build_recheck_plan(entries, get_speakers(entries, ["OLAF", "PETER", "PETER", "ILSE"]), page, **options)
+                self.assertEqual({2: "OLAF"}, plan["repairs"])
+                self.assertEqual([["Yes,"]], [[entries[index]["text"] for index in piece["targets"]] for piece in plan["slices"]])
+
     def test_answers_are_judged_in_page_order_and_a_gap_changes_nothing(self):
         gap = "\nNobody spoke for a while.\n\n"
         page = "“A.”\n\n“B.”\n" + gap + "“C.”\n\n“D.”\n" + gap + "“E.”\n\n“F.”\n"
@@ -641,7 +746,12 @@ class SavedRecordTests(unittest.TestCase):
 
     def test_an_entry_answered_by_hand_joins_the_record(self):
         record = slips.build_saved_record({"a": ["NITA"]}, {3: self.ROW}, [9])
-        self.assertEqual({**record, "by_hand": [2, 4, 9]}, slips.get_record_with_hand_rows(record, [4, 2]))
+        before = copy.deepcopy(record)
+        # The speakers of that moment are the new starting point, so no Step 2 row waits to come back.
+        self.assertEqual({"answers": {"a": ["NITA"]}, "changed": {}, "by_hand": [2, 4, 9]},
+                         slips.get_record_with_hand_rows(record, [4, 2]))
+        self.assertEqual(record, slips.get_record_with_hand_rows(record, [9]))
+        self.assertEqual(before, record)
         self.assertEqual({"answers": {}, "changed": {}, "by_hand": [4]}, slips.get_record_with_hand_rows(None, [4]))
 
     def test_a_plan_that_may_not_ask_still_repairs(self):

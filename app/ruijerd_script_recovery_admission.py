@@ -1784,6 +1784,9 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                 base = named[index] if index < len(named) and isinstance(named[index], dict) else frozen[position]
                 annotated[index] = get_directed_entry(base, by_n[position], direction)
             checkpoint["annotated"] = annotated
+            if not pass_fallback:
+                checkpoint["turn_slip"] = get_record_with_hand_rows(
+                    checkpoint.get("turn_slip"), failed.get("indices") or ())
             checkpoint["stage"] = "instruct"
             unit = {"batch_indices": failed.get("indices") or []}
         else:

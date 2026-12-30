@@ -109,6 +109,7 @@ from lilia_turn_slip import (
     get_answer_key,
     get_matching_annotations,
     get_rechecked_speakers,
+    get_record_with_hand_rows,
     get_restored_rows,
     get_rows_with_speakers,
     get_saved_record,
@@ -383,6 +384,7 @@ from sylphiette_three_pass_checkpoint import (
     get_auto_segment_prompt_fields,
     get_interrupted_checkpoint_cut,
     get_native_three_pass_fingerprint,
+    get_pasted_entries,
     get_segment_chunk_digests,
     get_three_pass_manifest_snapshot,
     get_three_pass_publication_blocker,
@@ -874,6 +876,9 @@ def recheck_turn_slips(client, model_name, params, segmented, named, source_text
         print(f"Second look at the speakers: {repaired} lines corrected from their own speech tags; asking the "
               "model about other passages is off", flush=True)
         return get_result("repair_only", plan["found"]["speakers"], repaired=repaired, changed=repaired)
+    for piece, key in zip(plan["slices"], keys, strict=True):
+        if answers.get(key) is not None and len(answers[key]) != len(piece["targets"]):
+            del answers[key]            # damaged in the checkpoint: ask this one again and keep the others
     lines = sum(len(piece["targets"]) for piece in plan["slices"])
     waiting = sum(key not in answers for key in keys)
     print(f"Second look at the speakers: {repaired} lines corrected from their own speech tags; "
@@ -924,8 +929,8 @@ def recheck_turn_slips(client, model_name, params, segmented, named, source_text
     print(f"Second look at the speakers: {changed} lines have a new speaker; {taken} of {len(keys)} answers "
           "fit the page better and were used", flush=True)
     if missing:
-        print(f"  No answer came for {missing} passages, so they keep their speakers. A resumed run asks them "
-              "again.", flush=True)
+        print(f"  No answer came for {missing} passages, so they keep their speakers. They are asked again only "
+              "if this run stops before the script is finished.", flush=True)
     return get_result("incomplete" if missing else "complete", checked,
                       passages=len(keys), lines=lines, repaired=repaired, answers_used=taken,
                       refused=sum(answers.get(key, ()) is None for key in keys), unanswered=missing, changed=changed)
@@ -967,7 +972,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     text is sent through the variant provider for every variant, default
     included, so what Setup shows is what the model gets. turn_slip_recheck
     lets the second look after pass 2 ask the model (recheck_turn_slips); it
-    is no part of the run's identity, so a resumed run may change it."""
+    is no part of the run's identity, so a resumed run may change it. A finished
+    script keeps its speakers whatever it says."""
     require_nonempty_source(source_text)
     # Rule 17: observed_calls and reasoning_allowance are run-local counters,
     # not outputs the caller asked us to write into its params. The nested
@@ -1105,8 +1111,9 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             state["stage"] != "segment" or state["chunks_done"] != len(chunks)
             or state["named"] or state["annotated"] or state.get("diagnostic_failures")):
         raise RuntimeError("Usage capture requires a complete Pass 1 checkpoint with no later progress.")
+    resumed_manifest = None
     if state is not None:
-        _refuse_checkpoint_replay_over_edited_publication(output_path)
+        resumed_manifest = _refuse_checkpoint_replay_over_edited_publication(output_path)
         # A durable admission without accepted work still needs fresh-run
         # preflight and must start at the first chunk.
         if state['stage'] == 'segment' and state['chunks_done'] == 0:
@@ -1342,6 +1349,10 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     passes = {}
     # What the second look asked and changed so far (#4627, lilia_turn_slip.build_saved_record).
     turn_slip = state.get("turn_slip") if state else None
+    if state and (pasted := get_pasted_entries(resumed_manifest, state["fingerprint"])):
+        turn_slip = get_record_with_hand_rows(turn_slip, pasted)
+    # Every line of a finished script has its speaker. Only Start over may change it.
+    is_finished = bool(state and state["stage"] == "done" and named and all(named))
     narration_resets = None            # set once the dialogue map has run (#1534)
 
     def emit_manifest(status, failed_pass=None, failed_chunk=None):
@@ -1876,7 +1887,11 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                f["pass"] == "attribute" for f in diagnostic_failures)
                                else "complete"),
                            "unchecked_entries": unchecked_entries}
-    if passes["attribute"]["status"] != "complete" or unchecked_entries:
+    if is_finished:
+        print("Second look at the speakers: skipped, because this script is already finished. Use Start over in "
+              "Generate to begin again.", flush=True)
+        passes["attribute"]["turn_slip"] = {"status": "already_finished"}
+    elif passes["attribute"]["status"] != "complete" or unchecked_entries:
         print("Second look at the speakers: waits until Step 2 has a checked speaker for every line", flush=True)
         passes["attribute"]["turn_slip"] = {"status": "waiting"}
     else:

@@ -66,7 +66,13 @@ _TAG_BEFORE = lazy_compile(rf"(?P<s>{_SUBJECT})\s+(?:[a-z]+ly\s+)?(?i:{_VERB})\b
 # A stop that ends a sentence of narration, not a title.
 _SENTENCE_END = lazy_compile(r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bSt)(?<!\bMrs)[.!?…]")
 # Something after a tag that belongs to a new clause, so that it can hand over: "said Olaf, while she answered".
-_NEW_CLAUSE = lazy_compile(rf":|\b(?i:he|she|I|they|we|{_VERB})\b")
+_NEW_CLAUSE = lazy_compile(rf"[:;—–]|\b(?i:and|but|he|she|I|they|we|{_VERB})\b")
+# A joining word in front of a name, so that the tag opens the next quotation: "A," and Nita said, "B."
+_JOINED_NAME = lazy_compile(r"(?!(?:his|her|the|my|their|our)\s)[a-z]+\s+[A-Z]")
+_MARKS = "".join(sorted(QUOTE_MARKS))
+_OPENS = rf"\s*[{_MARKS}][^\w{_MARKS}]*$"
+# Narration that runs on into the quotation (said Olaf, "b.") and narration that ends before it (He turned. "A.").
+_COMMA_OPENS, _STOP_OPENS = lazy_compile(f",{_OPENS}"), lazy_compile(f"[.!?…]{_OPENS}")
 # What can name the person that a stretch of narration speaks of first.
 _PERSON = lazy_compile(r"\b(?:(?i:the|his|her|my)\s+[^\W\d_]+|(?:(?:[Mm]rs?|[Mm]s|[Dd]r|[Ss]t)\.\s+|Miss\s+)?"
                        r"[A-Z][\w’'-]*|he|she)(?!\w)")
@@ -128,7 +134,8 @@ def get_lead_parts(lead):
     cut = end.end() if end else len(lead)
     rest = lead[tag.end():cut]
     # "A." Olaf said, "B." After a full stop the tag opens the next sentence, and so the next quotation.
-    if tag.group("s2") and "." in lead[:tag.start("s2")] and "," in rest:
+    if tag.group("s2") and "," in rest and (
+            "." in lead[:tag.start("s2")] or _JOINED_NAME.match(tag.group("s2"))):
         return None, lead
     return rest, lead[cut:]
 
@@ -339,16 +346,19 @@ def find_turn_slips(page, speakers, alias_groups=(), narrator=None):
 def is_joined(before, row):
     """Do two quotations of one paragraph have one speaker by layout alone: "A," said Olaf, "b."?
 
-    Only one plain tag may stand between them, and it must belong to the first. Anything else can hand over
-    to a second speaker: a longer stretch, a new clause or sentence, or no words at all after a closed quotation.
+    Only one plain tag may stand between them. It must belong to the first quotation, and its sentence must run
+    on after a comma into the second. Anything else can hand over to a second speaker: a longer stretch, a new
+    clause or sentence ("A?" asked Olaf. "B."), or no words at all after a closed quotation.
     """
     if not row["lead_words"]:
         return QUOTE_MARKS.isdisjoint(row["lead"])      # one quotation that Step 1 cut in two
-    if row["lead_words"] > BEAT_WORDS or row["rest"] is None or _NEW_CLAUSE.search(row["rest"]):
+    if (row["lead_words"] > BEAT_WORDS or row["rest"] is None or not _COMMA_OPENS.search(row["rest"])
+            or _NEW_CLAUSE.search(row["rest"])):
         return False
-    if get_lead_tag(before):
-        return False                                    # Nita said, "A?" Olaf said, "B."
-    return not count_words(row["beat"]) or re.match(r"\W*(?:he|she)\b", row["beat"], re.IGNORECASE) is not None
+    # A quotation inside a clause can be somebody else's than the tag after it: Upon her saying "A," he added, "B."
+    if count_words(before["beat"]):
+        return _STOP_OPENS.search(before["beat"]) is not None and get_lead_tag(before) is None
+    return not count_words(before["rest"] or "") or _COMMA_OPENS.search(before["rest"]) is not None
 
 
 def iter_joined_rows(rows, unit):
@@ -365,17 +375,18 @@ def iter_joined_rows(rows, unit):
 def get_split_speaker(part, found, get_speaker):
     """The only one of the part's speakers whom its short tags allow, or None if they leave a choice."""
     present = {get_speaker(k) for k in part}
-    reads = [(get_speaker(k), *found["read"](k, get_speaker(k))) for k in part]
-    reads = [read for read in reads if read[1]]
-    proven = {person for _, _, person in reads if person}
+    reads = [(k, get_speaker(k), *found["read"](k, get_speaker(k))) for k in part]
+    reads = [read for read in reads if read[2]]
+    proven = {person for *_, person in reads if person}
     if proven:
         return next(iter(proven)) if len(proven) == 1 and proven <= present else None
     if len(present) != 2 or not reads:
         return None
-    speaker, verdict, _ = reads[0]
+    tagged, speaker, verdict, _ = reads[0]
     other = next(iter(present - {speaker}))
     if verdict == "against":
-        return other
+        # That "she" is not Olaf proves nothing about a second person whom the book has not shown to be a woman.
+        return other if found["read"](tagged, other)[0] in ("own", "fits") else None
     # "she said" is never the first-person teller, nor the man of the two. Between two women it decides nothing.
     genders = found["genders"]
     if other == found["teller"] or {genders.get(speaker), genders.get(other)} == {"he", "she"}:
@@ -553,8 +564,9 @@ def get_saved_record(saved):
     """-> {"answers", "changed", "by_hand"} from a checkpoint, without anything damaged.
 
     `answers` maps get_answer_key to the speakers, or to None for a question without a usable answer.
-    `changed` holds the untouched Step 2 row of every entry whose speaker changed.
-    `by_hand` holds the entries that the user answered in the recovery panel; the second look leaves them alone.
+    `changed` holds, for every entry whose speaker changed, the untouched row that the look started from.
+    `by_hand` holds the entries whose speaker or delivery note the user gave in the recovery panel; the second
+    look leaves their speakers alone.
     """
     saved = saved if isinstance(saved, dict) else {}
     by_hand = saved.get("by_hand") if isinstance(saved.get("by_hand"), list) else ()
@@ -572,9 +584,15 @@ def build_saved_record(answers, changed, by_hand=()):
 
 
 def get_record_with_hand_rows(saved, indices):
-    """The checkpoint record with these entries added to the ones that the user answered by hand."""
+    """The checkpoint record with these entries added to the ones that the user answered by hand.
+
+    The user answered them beside the speakers that the script has now. So those speakers, and not the ones from
+    Step 2, are what the second look starts from afterwards.
+    """
     record = get_saved_record(saved)
-    return build_saved_record(record["answers"], record["changed"], record["by_hand"].union(indices))
+    by_hand = record["by_hand"].union(indices)
+    changed = record["changed"] if by_hand == record["by_hand"] else {}
+    return build_saved_record(record["answers"], changed, by_hand)
 
 
 def get_rows_with_speakers(named, speakers):

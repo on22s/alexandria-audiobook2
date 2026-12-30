@@ -944,7 +944,12 @@ class RecoveryTests(unittest.TestCase):
                 response, _, checkpoint_after, _, _ = self._inject_http(
                     [], writer=writer, route=route, payload=payload)
                 self.assertEqual(200, response.status_code)
-                validate_three_pass_checkpoint(json.loads(checkpoint_after), 1)
+                saved = json.loads(checkpoint_after)
+                validate_three_pass_checkpoint(saved, 1)
+                if route == 'inject':
+                    self.assertEqual(response.json()["batch_indices"], saved["turn_slip"]["by_hand"])
+                else:
+                    self.assertNotIn("turn_slip", saved)
 
     def test_trailing_row_removed_from_segmentation_and_named_is_refused(self):
         source = _long_source(ATTESTED)

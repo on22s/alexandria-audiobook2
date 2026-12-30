@@ -16,8 +16,10 @@ from unittest.mock import patch
 from hypothesis import example, given, strategies as st
 
 from generate_script import LLMGenParams
+from lilia_turn_slip import build_recheck_plan
 import three_pass_generate as tp
 from tests import hypothesis_profile
+from tests.test_lilia_turn_slip import SplitRepairTests, get_page_entries, get_speakers
 from tests.test_three_pass_checkpoint_recovery import delivery_client
 from tests.refactor_patch_helpers import patch_family
 from tests.three_pass_family import THREE_PASS_FAMILY
@@ -270,6 +272,73 @@ class ThreePassResumePropertyTests(unittest.TestCase):
             self.assertEqual([], final_cp['diagnostic_failures'])
             self.assertEqual('complete',
                              json.loads(Path(tp.three_pass_manifest_path(diag_out)).read_text(encoding='utf-8'))['status'])
+
+
+# What can stand between two quotations of one paragraph, and whether the first speaker must go on. {a} and {b}
+# are the two speakers, {he} is the first one's pronoun.
+_BETWEEN_QUOTES = {
+    ",” said {a}, “": True, ",” {he} said, “": True, "?” {a} asked, “": True, ",” said {a} quietly, “": True,
+    "?” asked {a}. “": False, ",” said {a}. The door shut. “": False, ",” said {a}.-- “": False, ",” said {a}; “": False,
+    ",” said {a}—“": False, ".” “": False, ",” and {b} said, “": False, ",” then {b} said, “": False,
+    ",” said {a}, upon {b} saying “": False, ",” said {a}, and the other, “": False}
+
+
+@st.composite
+def _draw_paragraph(draw):
+    """-> (a paragraph of one to five quotations, who really says each)."""
+    who, spoken, page = draw(st.sampled_from(("Olaf", "Nita"))), [], "“Line 0"
+    spoken.append(who.upper())
+    for number, between in enumerate(draw(st.lists(st.sampled_from(sorted(_BETWEEN_QUOTES)), max_size=4)), 1):
+        after = who if _BETWEEN_QUOTES[between] else draw(st.sampled_from(("Olaf", "Nita")))
+        page += between.format(a=who, b=after, he={"Olaf": "he", "Nita": "she"}[who]) + f"Line {number}"
+        spoken.append(after.upper())
+        who = after
+    return page + ".”\n", spoken
+
+
+class TurnSlipBoundaryProperties(unittest.TestCase):
+    """The free repair of split paragraphs (#4633) on pages whose real speakers are known."""
+
+    @staticmethod
+    def get_repairs(page, spoken, settled=()):
+        """-> (entry types, speakers before, {entry index: new speaker}, the plan of a second repair)."""
+        page, spoken = SplitRepairTests.GENDERS + page, SplitRepairTests.KNOWN + spoken
+        entries = get_page_entries(page)
+        speakers = get_speakers(entries, spoken)
+        repairs = build_recheck_plan(entries, speakers, page, settled, asks=False)["repairs"]
+        after = [repairs.get(index, who) for index, who in enumerate(speakers)]
+        return ([entry["type"] for entry in entries], speakers, repairs,
+                build_recheck_plan(entries, after, page, settled, asks=False)["repairs"])
+
+    @given(end=st.sampled_from((".", ". He sat down.", ".--", ";", "—")))
+    @example(end=".")
+    def test_a_tag_that_ends_before_a_reply_cannot_reassign_the_reply(self, end):
+        tag = f"asked Olaf{end}"
+        page = f"“Can you hear me?” {tag} “Yes, I can hear you now.”"
+        rows = [{"type": "SPOKEN", "text": "Can you hear me?"},
+                {"type": "NARRATOR", "text": tag},
+                {"type": "SPOKEN", "text": "Yes, I can hear you now."}]
+        plan = build_recheck_plan(rows, ["OLAF", "NARRATOR", "NITA"], page, asks=False)
+        self.assertEqual({}, plan["repairs"])
+
+    @given(paragraph=_draw_paragraph())
+    @example(paragraph=("“Can you hear me?” asked Olaf. “Yes, I can hear you now.”\n", ["OLAF", "NITA"]))
+    @example(paragraph=("“Come,” said Olaf, “it is late,” and Nita said, “No.”\n", ["OLAF", "OLAF", "NITA"]))
+    def test_a_right_paragraph_is_never_changed(self, paragraph):
+        self.assertEqual({}, self.get_repairs(*paragraph)[2])
+
+    @given(paragraph=_draw_paragraph(), names=st.lists(st.sampled_from(("OLAF", "NITA", "PETER", "UNKNOWN")), min_size=5,
+                                                       max_size=5), settled=st.sets(st.integers(12, 24), max_size=3))
+    @example(paragraph=("“It is far,” said Nita, “and it is cold.”\n", ["NITA", "NITA"]),
+             names=["OLAF", "NITA"] * 2 + ["OLAF"], settled=set())
+    def test_a_repair_only_spreads_a_speaker_of_the_paragraph(self, paragraph, names, settled):
+        page, real = paragraph
+        types, before, repairs, again = self.get_repairs(page, names[:len(real)], settled)
+        self.assertEqual({}, again)
+        for index, who in repairs.items():
+            self.assertEqual("SPOKEN", types[index])
+            self.assertNotIn(index, settled)
+            self.assertIn(who, set(names[:len(real)]) - {before[index], "UNKNOWN"})
 
 
 if __name__ == '__main__':
