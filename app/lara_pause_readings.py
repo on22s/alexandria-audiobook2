@@ -564,10 +564,10 @@ def _get_governing_verb_role(text, start, end):
 
     Heard words are speech and copied ones are narration. Only the nearest verb counts, and only for a quote in its own
     object: `I heard the bell and copied the notice “…”` copies, and `I copied the card, but I heard the “…”` hears.
-    Words that somebody caught or made out can be seen or heard. Only a noun or a verb that is a sound itself makes them
-    speech: `caught the cry “…”`, `made out the “…” which echoed off the hull`. A clause that names a speaker, an origin or a
-    text is "AMBIGUOUS", and the reply decides. English can put a letter, a report or a doubt behind each of them (`that the
-    guard said the sign reads`), so no pattern proves that anybody spoke (#3354).
+    Words that somebody caught or made out can be seen or heard. Only a noun for a cry makes them speech: `caught the cry
+    “…”`, unless the text behind the quote says that somebody painted or never spoke it. A relative clause about a sound, a
+    speaker, an origin or a text is "AMBIGUOUS", and the reply decides. Words can echo off a wall or in a mind, and somebody
+    can shout or write them, so no such clause proves that anybody spoke (#3354).
     """
     # A comma closes the clause before a speech (`she said, pinning the notice, “Go!”`). A colon introduces the words.
     prefix, colon = re.subn(r"\s*:\s*$", "", text[max(0, start - _AUTO_CONTEXT):start])
@@ -607,25 +607,18 @@ def _get_governing_verb_role(text, start, end):
         written = _WRITTEN_RELATIVE.match(suffix)
         if not clause["perceived"]:
             return None if written else "SPOKEN"
-        if written:
-            return "AMBIGUOUS"
+        # `that rang out. Nobody moved.`: only the clause itself can deny the words.
+        sentence = _AUTO_SENTENCE_BREAK.split(_mask_auto_abbreviation_dots(suffix))[0]
+        relative, has_relative = re.subn(r"^\s*,?\s*(?:which|that)\b", "", sentence, count=1, flags=re.I)
+        own = _CLAUSE_EDGE.split(relative)[0] if has_relative else ""
         if _singular_auto_noun("".join(noun.split()[-1:])) in _AUTO_VOCAL_NOUNS:
-            return "SPOKEN"
-        # `which rang out. Nobody moved.`: a doubt counts only in the clause itself.
-        suffix = _AUTO_SENTENCE_BREAK.split(_mask_auto_abbreviation_dots(suffix))[0]
-        relative, has_relative = re.subn(r"^\s*,?\s*(?:which|that)\b", "", suffix, count=1, flags=re.I)
-        event = re.split(r"\b(?:and|but|while|when|as)\b", relative, maxsplit=1, flags=re.I)[0]
-        negated = re.search(_NEGATION, event, re.I)
-        sound = _AUTO_AUDIBLE_PREDICATE.match(relative)
-        # The sound must be bare. An adverb can deny it (`almost rang out`), a passive can report it (`was heard of`), and an
-        # `echo` with an object only resembles something (`echoed the old motto`).
-        if sound and not negated and not re.search(
-                rf"^\s*(?:was|could|{_AUTO_MODIFIER})\b|\b(?:or|almost|nearly|hardly|scarcely|barely|perhaps)\b|"
-                rf"\becho(?:ed|es)?\s+(?:that\b|(?!(?:{_PREPOSITIONS}|down|up|back|out|away)\b)\w)", event, re.I):
-            return "SPOKEN"
-        if sound or has_relative and negated or _SPOKEN_RELATIVE.match(suffix) or _AUTO_ORIGIN_PREDICATE.match(relative):
-            return "AMBIGUOUS"
-        return None
+            # Painted shouts are a text. `without` is no denial here (`that rang out without warning`).
+            is_open = (written or _AUTO_NEGATION.search(own)
+                       or re.match(rf"\s*,?\s*(?:{_AUTO_MODIFIER}\s+)?{_WRITING_VERB}", suffix, re.I))
+            return "AMBIGUOUS" if is_open else "SPOKEN"
+        is_open = (written or re.search(_NEGATION, own, re.I) or _SPOKEN_RELATIVE.match(suffix)
+                   or _AUTO_AUDIBLE_PREDICATE.match(relative) or _AUTO_ORIGIN_PREDICATE.match(relative))
+        return "AMBIGUOUS" if is_open else None
     if noun:
         text_object = (_WORDS_OBJECT if colon else _TEXT_OBJECT).search(noun)
         # `as she typed the radio called “…”`: the object of the first verb can be the subject of the next one.

@@ -154,14 +154,13 @@ class SharedPauseRowTests(unittest.TestCase):
 class HearingVerbTests(unittest.TestCase):
     """#3354: a command that somebody caught or made out can be speech, and a text that somebody made out can be narration.
 
-    `caught` and `made out` can mean eyes or ears. Two things prove ears: an object that is a sound (`caught the cry “…”`),
-    and a bare verb of sound behind the quote (`which echoed off the stairwell`). A clause that names a speaker, an origin or
-    a text proves nothing, because English can put a letter, a report, a doubt or a correction behind each of them. Guessing
-    that grammar with patterns failed three times. So these clauses stay "AMBIGUOUS": both replies pass, and the model
-    decides. Without such a clause the quote keeps the reading that it has without the two verbs.
+    `caught` and `made out` can mean eyes or ears. Only an object that is a cry proves ears (`caught the cry “…”`), unless
+    the text behind the quote says that it was painted or never spoken. A relative clause proves nothing. Words can echo off
+    a stairwell or in a mind, and English can put a letter, a report, a doubt or a correction behind a speaker or an origin.
+    Guessing that grammar with patterns failed four times. So all these clauses stay "AMBIGUOUS": both replies pass, and the
+    model decides. Without such a clause the quote keeps the reading that it has without the two verbs.
     """
 
-    SOUNDS = ("which echoed off the stairwell.", "WHICH ECHOED OFF THE STAIRWELL.", "that rang out.")
     OPEN = (
         # Speakers and origins, heard or read
         "that came from the bridge.", "THAT CAME FROM THE BRIDGE.", "that came from London.", "that came from the captain.",
@@ -179,6 +178,12 @@ class HearingVerbTests(unittest.TestCase):
         # Doubts and corrections
         "that he almost said.", "that he never said out loud.", "that he didn't shout.",
         "that the captain said, or rather never said, out loud.",
+        # Sounds, in a room or in a mind
+        "which echoed off the stairwell.", "WHICH ECHOED OFF THE STAIRWELL.", "that rang out.", "that almost rang out.",
+        "which rang out from a room that nobody could see.", "which rang out after the engine did not start.",
+        "which echoed loudly off the steel walls.", "which echoed, word for word, the old motto.",
+        "which echoed back the old motto.", "that echoed the old motto.", "which echoed in her mind.",
+        "that echoed through his letters.", "that was shouted.",
     )
 
     def get_role(self, lead, tail):
@@ -194,20 +199,27 @@ class HearingVerbTests(unittest.TestCase):
                 chunks, rows = get_split(cut, lead, COMMAND, tail, kind, before=before)
                 self.assertEqual(ALL if kind in roles else NONE, get_verdicts(chunks, rows, system))
 
-    def test_a_bare_sound_is_speech(self):
-        for lead in ("I caught the", "He catches the", "Mara could make out the", "She made out the words",
-                     "They were making out the"):
-            for tail in self.SOUNDS:
-                self.assert_verdicts(("SPOKEN",), lead, tail)
-
-    def test_a_cry_is_a_sound_by_itself(self):
+    def test_a_cry_is_speech_by_itself(self):
         for lead, tail in (("Mara caught the cry", "twice."), ("Mara made out the shouts", "that came from the bridge."),
-                           ("Mara caught the muffled CRY", "on deck.")):
+                           ("Mara caught the muffled CRY", "on deck."), ("I made out the muffled shouts", "across the yard."),
+                           ("He catches the cry", "and copied the card.")):
             self.assert_verdicts(("SPOKEN",), lead, tail)
-        # A painted one is a text.
-        self.assert_verdicts(("SPOKEN", "NARRATOR"), "Mara made out the shouts", "that were painted on the wall.")
+        # Only the clause itself can deny the cry. `without` denies nothing here.
+        for tail in ("that rang out. Nobody moved.", "that rang out, but nobody moved.", "that rang out without warning.",
+                     "that rang out from a room that nobody could see.", "and nobody moved.", "never to be forgotten."):
+            with self.subTest(tail=tail):
+                self.assertEqual("SPOKEN", self.get_role("Mara caught the cry", tail))
 
-    def test_a_speaker_an_origin_or_a_text_leaves_the_role_to_the_reply(self):
+    def test_a_painted_or_denied_cry_leaves_the_role_to_the_reply(self):
+        for lead, tail in (("Mara made out the shouts", "that were painted on the wall."),
+                           ("Mara made out the shouts", "painted on the wall."), ("Mara made out the oath", "that nobody spoke.")):
+            self.assert_verdicts(("SPOKEN", "NARRATOR"), lead, tail)
+        for tail in ("PAINTED ON THE WALL.", ", printed on the card.", "hastily written on the wall.", "THAT NOBODY SPOKE.",
+                     "which he didn’t speak.", ", which Mr. Page never spoke."):
+            with self.subTest(tail=tail):
+                self.assertEqual("AMBIGUOUS", self.get_role("Mara caught the cry", tail))
+
+    def test_a_relative_clause_leaves_the_role_to_the_reply(self):
         for tail in self.OPEN:
             for lead in ("I caught the", "He catches the words", "Mara could make out the phrase", "Mara made out the"):
                 with self.subTest(lead=lead, tail=tail):
@@ -219,31 +231,16 @@ class HearingVerbTests(unittest.TestCase):
                            ("By turning the letter toward the lamp, Mara made out the words", "that came from the captain.")):
             self.assert_verdicts(("SPOKEN", "NARRATOR"), lead, tail)
 
-    def test_only_a_bare_verb_of_sound_proves_ears(self):
-        for tail in ("that rang out", "which rang out. Nobody moved.", "which rang out, and nobody moved.",
-                     "WHICH RANG OUT, AND NOBODY MOVED.", "which rang out, and perhaps nobody moved.",
-                     "which echoed off the hull, but Mara did not move.",
-                     "which echoed while nobody moved.", "which echoed when nobody moved.", "which rang out as nobody moved.",
-                     "which echoed down the hall.", "which echoed up the stairs.", "which echoed back.", "which echoed out.",
-                     "which echoed away.", "which echoed.", "which resounded through the hall."):
-            with self.subTest(tail=tail):
-                self.assertEqual("SPOKEN", self.get_role("I caught the words", tail))
-        for tail in ("that almost rang out.", "THAT ALMOST RANG OUT.", "that supposedly rang out.", "that suddenly rang out.",
-                     "that never rang out.", "which echoed without end.", "WHICH ECHOED WITHOUT END.", "that was shouted.",
-                     "that could be shouted.",
-                     "which echoed, or so Mara thought, off the hull.", "which echoed, almost, off the hull.",
-                     "which echoed, nearly, off the hull.", "which hardly echoed.", "which echoed, hardly, off the hull.",
-                     "which echoed, scarcely, off the hull.", "which echoed, barely, off the hull.",
-                     "which echoed, perhaps, off the hull.", "which rang out near Mr. Page's boat, or did it?",
-                     "that echoed the old motto.", "that echoes the old motto.", "that echo the old motto.",
-                     "that echoed what he had read.", "that echoed that order.", "THAT ECHOED THE OLD MOTTO."):
+    def test_a_clause_that_denies_the_words_leaves_the_role_to_the_reply(self):
+        for tail in ("that nobody believed.", "THAT NOBODY BELIEVED.", "which Mr. Page never believed.",
+                     "that made sense without a key."):
             with self.subTest(tail=tail):
                 self.assertEqual("AMBIGUOUS", self.get_role("I caught the words", tail))
 
     def test_without_such_a_clause_the_two_verbs_change_nothing(self):
         for lead in ("I caught the", "Mara could make out the words"):
             for tail in ("on the wall.", "twice.", "and turned.", "without turning.", "that hung on the wall.",
-                         "printed on the card."):
+                         "printed on the card.", "that hung on the wall. Nobody moved.", "that hung there, but nobody moved."):
                 with self.subTest(lead=lead, tail=tail):
                     self.assertIsNone(self.get_role(lead, tail))
         for lead in ("I never caught the", "She recaught the", "She could not make out the", "She made up the", "He made the",

@@ -1237,17 +1237,16 @@ class AutoQuoteGateTests(unittest.TestCase):
                 self.assert_pause_reply("Tamar stepped forward. 「Gale…」「…—」「—…」 she called.", rows, True,
                                         exact=not gap, counted=system or not gap, system=system)
 
-    def test_indirect_hearing_leads_voice_the_command(self):
-        # #3354. The clause behind the command says that it made a sound.
+    def test_indirect_hearing_leads_accept_the_command(self):
+        # #3354. The clause behind the command does not say whether somebody heard or read it, so the reply decides.
         before = ("‘…", [{"type": "SPOKEN", "text": "…"}])
-        words, tail = "Close the hatch! Start the pumps!", "that echoed off the bridge."
+        words, tail = "Close the hatch! Start the pumps!", "that came from the bridge."
         for lead in ("I caught the", "Mara could make out the"):
             for kind in ("SPOKEN", "NARRATOR"):
                 rows = [{"type": "SPOKEN", "text": "?"}, *narrated(lead), {"type": kind, "text": words},
                         *narrated(tail)]
                 for system in (False, True):
-                    self.assert_pause_reply(f'?’\n\n{lead} "{words}" {tail}', rows, kind == "SPOKEN",
-                                            system=system, before=before)
+                    self.assert_pause_reply(f'?’\n\n{lead} "{words}" {tail}', rows, True, system=system, before=before)
 
     def test_split_pause_keeps_a_labelled_word_narrated_before_a_relative_clause(self):
         # A lexical label is written evidence even before a relative clause.
