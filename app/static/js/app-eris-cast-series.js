@@ -2,11 +2,13 @@
         window._voiceLibrary = { casts: [], shared: [], current_characters: [] };
         window._lineCounts = Object.create(null);
         window._selectedCast = window._selectedCast || '';
+        // An element of the last view that a reload may replace: the member list, or a review or form whose own save worked.
+        window._castReplaceableView = null;
         let castBulkScripts = [];   // saved-script list for the "apply to multiple books" picker
 
-        function setCastStatus(html, isError) {
+        function setCastStatus(html, isError, keepCurrent = false) {
             const el = document.getElementById('cast-status');
-            if (el) { el.innerHTML = isError ? `<i class="fas fa-times text-danger me-1"></i>${html}` : html; }
+            if (el) { el.innerHTML = (keepCurrent ? el.innerHTML : '') + (isError ? `<i class="fas fa-times text-danger me-1"></i>${html}` : html); }
         }
 
         async function loadCastLibrary() {
@@ -40,7 +42,13 @@
             document.getElementById('btn-cast-apply').disabled = !hasCast;
             document.getElementById('btn-cast-apply-bulk').disabled = !hasCast;
             document.getElementById('btn-cast-delete').disabled = !hasCast;
-            renderCastMembers();
+            // Any view that the user opened since stays, unless what it was built from changed (#4675).
+            if (window._castReplaceableView?.isConnected || window._castPanelBasis !== getCastPanelBasis()) { renderCastMembers(); }
+        }
+
+        // The cast, book and characters that the views in the cast panel are built from.
+        function getCastPanelBasis() {
+            return JSON.stringify([window._selectedCast, currentBookFilename, window._bookSelectionEpoch, window._voiceLibrary.current_characters]);
         }
 
         function getSelectedCastObj() {
@@ -58,6 +66,7 @@
             const panel = document.getElementById('cast-panel');
             const cast = getSelectedCastObj();
             const shared = window._voiceLibrary.shared || [];
+            window._castPanelBasis = getCastPanelBasis();
             if (!window._selectedCast) {
                 panel.innerHTML = '<div class="alert alert-light border small mb-0">' + uiMessageMarkup('voice.cast.empty', 'No casts yet. Click New to create one for this series, then save your configured character voices to it.') + '</div>';
                 return;
@@ -89,6 +98,7 @@
                         `<li class="list-group-item py-1 px-2 small"><strong>${escapeHtml(id)}</strong> — ${escapeHtml(u.character_count === 1 ? t('voice.cast.reuse.one', '{count} character, {lines} lines', {count: u.character_count, lines: u.total_lines}) : t('voice.cast.reuse.many', '{count} characters, {lines} lines', {count: u.character_count, lines: u.total_lines}))}<br><span class="text-muted">${escapeHtml((u.characters || []).join(', '))}</span></li>`
                     ).join('')}</ul>`;
             }
+            window._castReplaceableView = panel.firstElementChild;
         }
 
         async function createCast() {
@@ -142,10 +152,12 @@
         // Save current-book characters into the selected cast
         function openCastSave() {
             if (!window._selectedCast) { return; }
+            window._castApplyContext = null;
             const panel = document.getElementById('cast-panel');
             const chars = window._voiceLibrary.current_characters || [];
             if (!chars.length) {
                 panel.innerHTML = '<div class="alert alert-warning small mb-0">' + escapeHtml(t('voice.cast.no-characters', 'No characters in the current book. Generate a script first.')) + '</div>';
+                window._castReplaceableView = panel.firstElementChild;
                 return;
             }
             const defaultThreshold = 25;
@@ -213,6 +225,7 @@
             try {
                 if (button) { button.disabled = true; }
                 const res = await API.post('/api/voice_library/save', { cast: window._selectedCast, characters, cast_specific });
+                if (button?.isConnected) { window._castReplaceableView = button; }
                 await loadCastLibrary();
                 const nc = res.saved.cast.length, ns = res.saved.shared.length;
                 const skipped = characters.length - nc - ns;
@@ -277,12 +290,20 @@
             window._castApplyContext = context;
             const panel = document.getElementById('cast-panel');
             panel.innerHTML = '<div class="small text-muted"><i class="fas fa-spinner fa-spin me-1"></i>' + escapeHtml(t('voice.cast.matching', 'Matching characters...')) + '</div>';
-            let res;
+            const spinner = panel.firstElementChild;
+            let res, error;
             try {
                 res = await API.post('/api/voice_library/match', { name: context.cast });
-            } catch (e) { if (!isCastApplyContextCurrent(context)) { return; } setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.match_failed', 'Matching cast voices failed'), e, t('safety.voice.cast_match_recovery', 'Check the selected cast and current book, then reopen Apply cast.'))), true); renderCastMembers(); return; }
+            } catch (e) { error = e; }
+            if (!isCastApplyContextCurrent(context)) {
+                if (spinner?.isConnected) {
+                    setCastStatus(escapeHtml(t('safety.voice.cast_changed_apply', 'The cast or book changed. Reopen Apply cast before submitting these matches.')), true);
+                    renderCastMembers();
+                }
+                return;
+            }
+            if (error) { setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.match_failed', 'Matching cast voices failed'), error, t('safety.voice.cast_match_recovery', 'Check the selected cast and current book, then reopen Apply cast.'))), true); renderCastMembers(); return; }
 
-            if (!isCastApplyContextCurrent(context)) { return; }
             context.matchBookToken = res.book_token;
             const pool = _getCastMatchPool();
             const anyMatch = res.proposals.some(p => p.match);
@@ -384,16 +405,20 @@
                     return;
                 }
                 setCastStatus(`<i class="fas fa-check text-success me-1"></i>${escapeHtml(summary)}${getCastApplyWarningsHtml(res)}`);
+                window._castReplaceableView = button;
                 await loadVoices();  // re-render cards with the applied configs
             } catch (e) {
-                if (saved && (left || !isCastApplyContextCurrent(context))) {
+                if (saved) {
                     // The save worked and was told. Only the cards are out of date.
-                    if (isBookOpen()) { showActionError(t('voice.reload_failed', 'Voice reload failed'), e, t('safety.voice.reload_recovery', 'Check the current book and saved voices before retrying. Review any unsaved edits shown in Voices.'), 'warning'); }
+                    const reload = [t('voice.reload_failed', 'Voice reload failed'), e, t('safety.voice.reload_recovery', 'Check the current book and saved voices before retrying. Review any unsaved edits shown in Voices.')];
+                    if (!left && isCastApplyContextCurrent(context)) {
+                        setCastStatus(getCastApplyWarningsHtml({warnings: [getActionErrorMessage(...reload)]}), false, true);
+                    } else if (isBookOpen()) { showActionError(...reload, 'warning'); }
                     return;
                 }
                 const action = t('voice.cast.apply_failed', 'Applying cast voices failed');
                 const recovery = t('safety.voice.cast_apply_recovery', 'Reload Voices and review the current book assignments before applying again.');
-                if (!saved && hasLeftReview()) { showActionError(getHeading(action), e, recovery); return; }
+                if (hasLeftReview()) { showActionError(getHeading(action), e, recovery); return; }
                 setCastStatus(escapeHtml(getActionErrorMessage(action, e, recovery)), !isLocalVoiceLoadObsolete(e));
             } finally {
                 castApplyPending = null;
