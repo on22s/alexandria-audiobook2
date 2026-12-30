@@ -610,13 +610,17 @@ if EPUB_AVAILABLE:
                 key = item.get('id')
                 if key in spine_ids or key not in self.manifest or key in omitted or key in missing:
                     continue
-                # The shared URI parser strips leading slashes and fragments.
-                # Omit only a safe relative href that EbookLib reads the same way.
+                # Resolve against the OPF directory first. A parent step can
+                # stay inside the archive. EbookLib and the URI parser must
+                # agree on the member before we treat it as missing.
                 href = posixpath.normpath(unquote(item.get('href')))
-                if not is_safe_epub_member_name(href):
-                    continue
                 path = posixpath.normpath(posixpath.join(self.opf_dir, href))
-                if path == self.manifest[key]['path'] and self.resolver.resolve(path)[0] is None:
+                if not is_safe_epub_member_name(path) or path != self.manifest[key]['path']:
+                    continue
+                # Joining can hide a drive prefix or a directory-only reference.
+                if PureWindowsPath(href).drive or posixpath.basename(href) in ('.', '..'):
+                    continue
+                if self.resolver.resolve(path)[0] is None:
                     missing.add(key)
             if omitted or missing:
                 # Hide missing files only from EbookLib. Keep their declarations

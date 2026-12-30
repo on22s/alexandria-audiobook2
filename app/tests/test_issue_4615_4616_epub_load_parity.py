@@ -53,6 +53,28 @@ class EpubLoadParityTests(unittest.TestCase):
                 book = self.assert_chapters(make_epub3(extra_manifest=assets))
                 self.assertEqual(['nav', 'c1', 'c2', 'cover'], [item.id for item in book.get_items()])
 
+    def test_parent_relative_asset_resolves_from_the_package_directory(self):
+        for href in ('../js/extra.js', '%2e%2e/js/extra.js'):
+            with self.subTest(href=href):
+                raw = make_epub3(extra_manifest=_SCRIPT.replace('js/extra.js', href))
+                self.assertIsNone(self.assert_chapters(raw).get_item_with_id('script'))
+                present = _put_member(raw, 'JS/Extra.js', b'script bytes')
+                self.assertEqual(b'script bytes', self.assert_chapters(present).get_item_with_id('script').content)
+
+    def test_parent_relative_spine_member_is_required(self):
+        raw = _replace_opf(make_epub3(), b'href="ch2.xhtml"', b'href="../Text/ch2.xhtml"')
+        for read in _READERS:
+            with self.subTest(read=read.__name__), self.assertRaisesRegex(KeyError, 'Text/ch2.xhtml'):
+                read(io.BytesIO(raw))
+
+    def test_only_unambiguous_local_file_references_are_optional(self):
+        for href in ('https://example.invalid/a.js', '//example.invalid/a.js',
+                     '../js/extra.js?version=1', '../js/extra.js#part', 'C%3A/extra.js', './'):
+            raw = make_epub3(extra_manifest=_SCRIPT.replace('js/extra.js', href))
+            for read in _READERS:
+                with self.subTest(href=href, read=read.__name__), self.assertRaises((ValueError, KeyError)):
+                    read(io.BytesIO(raw))
+
     @given(name=st.text(alphabet='abcéΩ 1#%', min_size=1, max_size=12), present=st.booleans())
     @example(name='cover', present=False)
     @example(name='Café 1', present=False)
@@ -102,7 +124,8 @@ class EpubLoadParityTests(unittest.TestCase):
                         read(io.BytesIO(raw))
 
     def test_unsafe_or_ambiguous_assets_are_not_missing(self):
-        for href in ('../../gone', '%2e%2e/%2e%2e/gone', '/gone', '%2Fgone', 'x%5Cgone', 'a%00b'):
+        for href in ('../../gone', '%2e%2e/%2e%2e/gone', '/gone', '%2Fgone', 'x%5Cgone', 'a%00b',
+                     '../../escape.js', '/etc/passwd'):
             item = f'<item id="image" href="{href}" media-type="image/jpeg"/>'
             raw = make_epub3(extra_manifest=item)
             for read in _READERS:
