@@ -75,12 +75,19 @@ def _has_only_nested_single_quotes_in_paired(text, start, end, memo=None):
     return not _gap_has_unscoped_single(cursor, end)
 
 
-def _get_scene_continuation_span(text, opener, boundary, spans, memo=None):
-    """Join a failed opener to its own close before an independently closed sibling."""
+def _get_scene_continuation_span(text, opener, boundary, spans, memo=None, *, outside_pair=False):
+    """Look for the missing closer in the next paragraph, within the original span limit."""
     from bisect import bisect_left
 
     limit = min(len(text), opener + _SINGLE_QUOTE_MAX_SPAN + 1)
-    marker = _SCENE_BREAK_RE.match(text, boundary, limit)
+    scene = _SCENE_BREAK_RE.match(text, boundary, limit)
+    marker = scene
+    if not scene and outside_pair:
+        # A separate double-quoted turn can make an inner quote look like
+        # the first speech. Check the same outer reading as for U+2029
+        # (#3191). Without that competing pair the failed range already
+        # defers, and the paragraph boundary stands (#2331).
+        marker = _BLANK_LINE.match(text, boundary, limit)
     if not marker:
         return None
     if not _has_only_nested_single_quotes_in_paired(text, opener + 1, boundary, memo):
@@ -160,7 +167,14 @@ def _get_scene_continuation_span(text, opener, boundary, spans, memo=None):
         if (char in ("\u2019", "'") and char != closer
                 and not _is_single_quote_apostrophe(text, pos, marker.end(), search_limit)):
             return None
-    if end <= marker.end() or dq_stack or sentence_end != end - 1:
+    if end <= marker.end() or dq_stack:
+        return None
+    if not scene:
+        span = opener, opener + 1, end, end
+        if _contains_paired_quote(text, opener + 1, end) and is_speech_shaped_single_span(text, span):
+            return span
+        return None
+    if sentence_end != end - 1:
         return None
     adjacent = _NEXT_SINGLE_MARK.match(text, end + 1)
     if not adjacent:
@@ -205,6 +219,8 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
     """
     spans, failed_ranges, ambiguous, index, length = [], [], [], 0, len(text)
     elision_spans = []
+    # Rule 17: the walkers share this scan's private cache. They fill it
+    # in place and replay the same ambiguity marks on a hit (#2445).
     memo = {}
     starts = sorted(pieces or ())
 
@@ -289,9 +305,12 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
             index = limit
             continue
     # Recovery needs the raw closed siblings before any enclosing failure is applied.
-    if mixed_siblings and spans and failed_ranges:
+    if mixed_siblings and failed_ranges:
+        outside_pair = _has_paired_quote_outside(
+            text, [*failed_ranges, *((span[0], span[3] + 1) for span in spans)])
         recovered = [span for start, end in failed_ranges
-                     if (span := _get_scene_continuation_span(text, start, end, spans, memo))]
+                     if (span := _get_scene_continuation_span(
+                         text, start, end, spans, memo, outside_pair=outside_pair))]
         if recovered:
             opened = {span[0] for span in recovered}
             failed_ranges = [(start, end) for start, end in failed_ranges if start not in opened]
@@ -306,9 +325,10 @@ def get_single_quoted_speech_spans(text, *, mixed_siblings=True):
 
     ONE function decides what a single-quoted speech span is, so the quote
     decision and the segment gate cannot disagree (#2331). A span opens only on
-    a real opener and normally closes in its paragraph. A standalone scene
-    ornament may intervene before a sentence-final close and a closed sibling
-    of the other convention. The same character limit applies to both.
+    a real opener and normally closes in its paragraph. A nested speech can
+    extend into the next paragraph beside an independent paired quotation.
+    A standalone scene ornament may intervene before a sentence-final close
+    and a closed sibling of the other convention. The same character limit applies.
 
     A span may itself quote with single quotes (`‘He said “run” to ‘Bob’ then
     left,’`): an inner real opener raises the single-quote depth and its closer

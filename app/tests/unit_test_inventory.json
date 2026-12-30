@@ -27292,6 +27292,19 @@
     , "tests.test_single_narrator_voice_save.SingleVoicePreviewSaveTests.test_stale_revision_and_book_token_reject_preview_and_save"
     , "tests.test_single_narrator_voice_save.SingleVoicePreviewSaveTests.test_target_descriptions_are_preserved"
   ]
+  , "test_single_quote_boundaries": [
+    "tests.test_single_quote_boundaries.SingleQuoteBoundaryTests.test_a_blank_line_does_not_join_independent_speeches_or_an_apostrophe"
+    , "tests.test_single_quote_boundaries.SingleQuoteBoundaryTests.test_a_distant_quote_does_not_start_a_possessive_search"
+    , "tests.test_single_quote_boundaries.SingleQuoteBoundaryTests.test_a_mention_in_narration_does_not_consume_a_later_title"
+    , "tests.test_single_quote_boundaries.SingleQuoteBoundaryTests.test_a_paragraph_break_does_not_promote_the_inner_quotation"
+    , "tests.test_single_quote_boundaries.SingleQuoteBoundaryTests.test_a_silent_character_cannot_turn_a_label_or_an_action_into_speech"
+    , "tests.test_single_quote_boundaries.SingleQuoteBoundaryTests.test_a_tagged_single_and_a_title_use_their_own_positions"
+    , "tests.test_single_quote_boundaries.SingleQuoteBoundaryTests.test_an_older_auto_reading_keeps_its_original_choice"
+    , "tests.test_single_quote_boundaries.SingleQuoteBoundaryTests.test_auto_checks_the_tag_without_moving_the_source_offsets"
+    , "tests.test_single_quote_boundaries.SingleQuoteBoundaryTests.test_auto_reads_a_reporting_tag_after_the_speech_too"
+    , "tests.test_single_quote_boundaries.SingleQuoteBoundaryTests.test_local_lookahead_keeps_uncertain_marks_and_straddling_pairs"
+    , "tests.test_single_quote_boundaries.SingleQuoteBoundaryTests.test_the_certified_lexical_split_resumes_with_the_title_in_narration"
+  ]
   , "test_single_voice_js": [
     "tests.test_single_voice_js.SingleVoiceJsTests.test_5xx_save_is_unknown_not_definite"
     , "tests.test_single_voice_js.SingleVoiceJsTests.test_apply_saved_then_refresh_fails_reports_saved_truthfully"

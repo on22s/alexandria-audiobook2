@@ -7,6 +7,7 @@ import bisect
 import re
 import unicodedata
 from lazy_regex import lazy_compile
+from silent_word_characters import remove_silent_word_characters
 from dialogue_spans import BLANK_LINE as _BLANK_LINE, _DASH_ENGLISH_FORMS, _DASH_TAG_FORMS
 
 from roxy_quote_vocabulary import (
@@ -193,6 +194,11 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
             if following:
                 suffix = suffix[:following.start()]
                 suffix_truncated = False
+            # Match the tag as one word, but keep all span offsets in the
+            # original text. Saved readings predate this check (#3245).
+            if single and auto_quote_roles is True and not earlier_reading:
+                prefix = remove_silent_word_characters(prefix)
+                suffix = remove_silent_word_characters(suffix)
             attached = auto_quote_roles != GROUNDED_AUTO_QUOTE_ROLES
             try:
                 role = _get_grounded_auto_quote_role(
