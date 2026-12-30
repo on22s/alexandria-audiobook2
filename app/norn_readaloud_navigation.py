@@ -159,9 +159,9 @@ class MissingNavTarget(ValueError):
     """A local link has no target. Invalid or ambiguous URIs remain errors."""
 
 
-def validate_readaloud_link(nav_path, href, names, *, resolver=None):
-    """Check the original link, allowing case recovery only before publication."""
-    parsed = split_epub_navigation_href(href)
+def validate_readaloud_link(nav_path, href, names, *, resolver=None, source=False):
+    """Check a navigation link before or after publication."""
+    parsed = split_epub_navigation_href(href, allow_source_spaces=source)
     if parsed is None:
         raise ValueError("Built EPUB nav link is external.")
     target = (nav_path if not parsed.path and parsed.fragment
@@ -587,9 +587,8 @@ def _read_ncx_points(archive, manifest, opf_path, ncx_id, resolver=None, *, prep
         return points
 
     def _parse_target(label, href, children):
-        parsed_href = split_epub_href(href)
-        if (parsed_href is None or parsed_href.scheme or parsed_href.netloc
-                or parsed_href.query):
+        parsed_href = split_epub_navigation_href(href, what="NCX href")
+        if parsed_href is None:
             raise ValueError("Retained EPUB NCX has an external NCX reference.")
         full = _resolve_uri_path(parsed_href.path, ncx_dir, "NCX href")
         resolved_full, _ = resolver.resolve_navigation_target(full)
@@ -626,8 +625,10 @@ def _get_recovered_nav_href(href, nav_dir, resolver):
     target = _resolve_uri_path(parsed.path, nav_dir, "nav href")
     resolved, recovered = resolver.resolve_navigation_target(target)
     fragment = _decode_nav_href_fragment(href)
-    if not recovered or resolved is None:
-        return None
+    if resolved is None or not recovered:
+        # Keep the exact source spelling apart from the spaces escaped
+        # by split_epub_navigation_href, including any encoded fragment.
+        return parsed.geturl() if ' ' in href else None
     repaired = _nav_links_href(resolved, fragment, nav_dir)
     if fragment is None:
         # Repair only the chapter path. The original fragment has no UTF-8 spelling.

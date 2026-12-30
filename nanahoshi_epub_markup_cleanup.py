@@ -3,6 +3,7 @@ import codecs
 import sys
 import xml.parsers.expat as expat
 from html import escape
+from html.parser import HTMLParser
 from pathlib import Path
 from collections import Counter
 from typing import NamedTuple
@@ -14,6 +15,7 @@ from nanahoshi_epub_html_flow import (
     HTML_RCDATA_TAGS,
     HTML_SKIPPED_TAGS,
     HTML_SKIP_OPEN_RE,
+    Html5CommentMixin,
     _DECODE_DAMAGE_ERRORS,
     _DECODE_DAMAGE_MARK,
     _ENTITY_REF_RE,
@@ -850,12 +852,53 @@ HTML_PROJECTION_RE = re.compile(
     r'<!\[CDATA\[|<[^\s<>/:!?="\']+:(?:%s)[\s/>]' % '|'.join(sorted(_HTML_RULED_NAMES)), re.I)
 
 
+class _HtmlCdataTailProbe(Html5CommentMixin, HTMLParser):
+    """Check that the exposed end of a CDATA section cannot hide later prose."""
+
+    # AFTER-PY310: drop the raw-text fallback once all runtimes know RCDATA (3.14).
+    if not hasattr(HTMLParser, 'RCDATA_CONTENT_ELEMENTS'):
+        CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + (
+            'textarea', 'xmp', 'iframe', 'noembed', 'noframes')
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.hazardous = False
+        self.ruby_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in HTML_SKIPPED_TAGS or tag == 'plaintext':
+            self.hazardous = True
+        elif tag == _RUBY_TAG:
+            self.ruby_depth += 1
+
+    def handle_endtag(self, tag):
+        if tag == _RUBY_TAG and self.ruby_depth:
+            self.ruby_depth -= 1
+
+
+def _is_hazardous_html_cdata_tail(tail: str) -> bool:
+    """Probe exactly the bytes the extractor reads, including the closing ]]>."""
+    if '<' not in tail:
+        return False
+    probe = _HtmlCdataTailProbe()
+    # Like extraction, feed without close(). Flushing at this artificial
+    # boundary could disguise a comment or attribute waiting for more input.
+    probe.feed(tail + ']]>')
+    return bool(
+        probe.hazardous
+        or probe.cdata_elem is not None
+        or probe.ruby_depth
+        or probe.rawdata
+        or getattr(probe, '_pending', None)
+    )
+
+
 def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                      omit_processing_instructions=False, empty_cdata=False, plain_prefixes=False,
                      literal_entities=False, project_foreign=False,
                      doctype_hazard=None, on_element=None, omit_xhtml_head=False,
                      keep_subtree_at=None, relocate_element=None, limit_navigation_labels=False,
-                     omit_excess_headings=False):
+                     omit_excess_headings=False, html_cdata_comments=False):
     """Cut ignored and hidden subtrees out of a well-formed XML document.
 
     This is the one XML walk behind both callers (Rule 15): script
@@ -880,6 +923,9 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     * ``empty_cdata`` - read CDATA as text/html does (#3299). It is text in a
       graphic or formula, and raw text in :data:`_HTML_CDATA_KEPT`'s other
       elements. Anywhere else it is a comment, so omit it.
+    * ``html_cdata_comments`` - when projecting from XML to the tolerant HTML
+      reader, a prose CDATA opener starts a bogus comment that ends at the
+      first ``>``. Keep what the HTML reader sees after that comment.
     * ``plain_prefixes`` - text/html has no namespaces, so ``h:title`` is an
       unknown element there, and its text is prose. Rename it when its local
       name is one of :data:`_HTML_RULED_NAMES`. An SVG or MathML prefix stays:
@@ -975,6 +1021,10 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     ruby_offset = 0
     body_depth = 0
     html_cdata_depth = 0
+    cdata_start = 0
+    cdata_kept_tags = _HTML_CDATA_KEPT if empty_cdata else frozenset()
+    if html_cdata_comments:
+        cdata_kept_tags = HTML_RCDATA_TAGS
     body_lead = None
     non_spoken = set()
     seen_root = False
@@ -1045,25 +1095,44 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             omitted = True
 
     def start_cdata():
-        nonlocal cursor
+        nonlocal cursor, cdata_start
+        cdata_start = parser.CurrentByteIndex + len(b'<![CDATA[')
         if skip_set and not ignored_depth:
             candidate.extend(view[cursor:parser.CurrentByteIndex])
-            cursor = parser.CurrentByteIndex + len(b'<![CDATA[')
+            cursor = cdata_start
         elif not ignored_depth and not html_cdata_depth:
             # Keep the delimiters: joining the surrounding character data
             # could manufacture a forbidden literal "]]>" in valid XML.
-            candidate.extend(view[cursor:parser.CurrentByteIndex + len(b'<![CDATA[')])
+            candidate.extend(view[cursor:cdata_start])
             parser.CharacterDataHandler = None
 
     def end_cdata():
         nonlocal cursor, omitted
+        end = parser.CurrentByteIndex
+        close = -1
+        if html_cdata_comments and not html_cdata_depth:
+            # A raw-text close in a script can expose a second skipped
+            # element. A textarea instead keeps its entire literal text.
+            close = data.find(b'>', cdata_start, end)
+            if close != -1:
+                tail = data[close + 1:end].decode('utf-8')
+                if HTML_SKIP_OPEN_RE.search(tail):
+                    raise ValueError('invalid XML: skipped markup in CDATA with an undefined entity')
+                if not ignored_depth and _is_hazardous_html_cdata_tail(tail):
+                    raise ValueError('invalid XML: unclosed HTML markup in CDATA with an undefined entity')
         if skip_set and not ignored_depth:
-            end = parser.CurrentByteIndex
-            candidate.extend(escape(data[cursor:end].decode('utf-8'), quote=False).encode('utf-8'))
-            cursor = end + len(b']]>')
+            after = end + len(b']]>')
+            if not html_cdata_comments:
+                candidate.extend(escape(data[cursor:end].decode('utf-8'), quote=False).encode('utf-8'))
+            elif html_cdata_depth:
+                literal = data[cdata_start - len(b'<![CDATA['):after].decode('utf-8')
+                candidate.extend(escape(literal, quote=False).encode('utf-8'))
+            elif close != -1:
+                candidate.extend(view[close + 1:after])
+            cursor = after
             omitted = True
         elif not ignored_depth and not html_cdata_depth:
-            cursor = parser.CurrentByteIndex
+            cursor = end
             parser.CharacterDataHandler = character_data
             omitted = True
 
@@ -1110,7 +1179,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             head_depth += 1
         elif local == 'title' and head_depth:
             head_title_depth += 1
-        if empty_cdata and name.lower() in _HTML_CDATA_KEPT:
+        if cdata_kept_tags and name.lower() in cdata_kept_tags:
             html_cdata_depth += 1
         if exact_local == 'body':
             body_depth += 1
@@ -1268,7 +1337,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             cursor = end + 2 + len(name.encode('utf-8'))
         if len(ns_undo_stack) in non_spoken:
             non_spoken.remove(len(ns_undo_stack))
-        if empty_cdata and name.lower() in _HTML_CDATA_KEPT:
+        if cdata_kept_tags and name.lower() in cdata_kept_tags:
             html_cdata_depth -= 1
         if exact_local == 'body':
             body_depth -= 1
@@ -1425,14 +1494,15 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
 
 def get_xhtml_text_cut(content, *, omit_hidden=True, omit_head=True,
                        keep_subtree_at=None, on_element=None, relocate_element=None,
-                       project_foreign=False):
+                       project_foreign=False, html_cdata_comments=False):
     """Project a whole chapter or its head body for the HTML tokenizers."""
     return cut_xml_subtrees(content, skip_tags=HTML_SKIPPED_TAGS, project_foreign=project_foreign,
                             omit_processing_instructions=True,
                             doctype_hazard=is_extraction_doctype_hazard,
                             omit_hidden=omit_hidden, omit_xhtml_head=omit_head,
                             keep_subtree_at=keep_subtree_at, on_element=on_element,
-                            relocate_element=relocate_element)
+                            relocate_element=relocate_element,
+                            html_cdata_comments=html_cdata_comments)
 
 
 def _ensure_head_body_decision(content, outside):

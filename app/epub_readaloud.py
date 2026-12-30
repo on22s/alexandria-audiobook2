@@ -108,6 +108,7 @@ from epub_package import (
     is_ncx_document,
     parse_epub_xhtml_chapter,
     split_epub_href,
+    split_epub_navigation_href,
 )
 
 from nanahoshi_epub_navigation_text import _get_inline_visibility
@@ -1083,8 +1084,8 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
 
         def replacement_title(href, warning):
             encoding_warnings.append(warning)
-            parsed = split_epub_href(href)
-            if parsed and parsed.path and not parsed.scheme and not parsed.netloc and href.isascii():
+            parsed = split_epub_navigation_href(href, allow_query=True) if href.isascii() else None
+            if parsed and parsed.path:
                 path = _resolve_uri_path(parsed.path, posixpath.dirname(resource), 'navigation target')
                 return chapter_titles.get(path)
             return None
@@ -1112,6 +1113,10 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
     old_smil_paths = set()
     for item in package.findall(namespace + 'manifest/' + namespace + 'item'):
         if item.get('media-type') == SMIL_MEDIA_TYPE:
+            validated_item = manifest.get(item.get('id'))
+            if validated_item is not None:
+                old_smil_paths.add(validated_item['path'])
+                continue
             href = item.get('href') or ''
             parsed = split_epub_href(href)
             if (parsed is None or parsed.scheme or parsed.netloc
@@ -1379,7 +1384,8 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                 for link in toc.iter():
                     if _local(link.tag) == 'a' and link.get('href'):
                         try:
-                            validate_readaloud_link(path, link.get('href'), member_index, resolver=nav_resolver)
+                            validate_readaloud_link(path, link.get('href'), member_index,
+                                                    resolver=nav_resolver, source=True)
                         except MissingNavTarget:
                             pass  # The NCX list replaces this link below.
                 if any(len(group) for group in toc.iter() if _local(group.tag) in ('ol', 'ul')):
