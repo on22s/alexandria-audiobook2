@@ -13180,6 +13180,9 @@
     , "tests.test_issue_3091_straight_quote_reading.NestedTurnTests.test_a_save_without_labels_cannot_narrate_the_sibling"
     , "tests.test_issue_3091_straight_quote_reading.NestedTurnTests.test_the_sibling_of_a_nested_turn_stays_speech"
     , "tests.test_issue_3091_straight_quote_reading.NestedTurnTests.test_the_worker_asks_again_after_a_reply_that_narrates_the_sibling"
+    , "tests.test_issue_3091_straight_quote_reading.OlderSavesTests.test_a_nested_single_quotes_save_with_an_unclosed_speech_resumes"
+    , "tests.test_issue_3091_straight_quote_reading.OlderSavesTests.test_a_nested_turn_behind_a_carried_speech_keeps_its_older_rows"
+    , "tests.test_issue_3091_straight_quote_reading.OlderSavesTests.test_both_older_splits_of_a_nested_chunk_with_an_unclosed_speech_resume"
     , "tests.test_issue_3091_straight_quote_reading.OlderSavesTests.test_each_save_resumes_at_every_chunk"
     , "tests.test_issue_3091_straight_quote_reading.OlderSavesTests.test_the_current_rows_resume_too"
     , "tests.test_issue_3091_straight_quote_reading.VerseLinesTests.test_a_closer_that_a_line_break_moved_still_closes"
@@ -13203,6 +13206,7 @@
     , "tests.test_issue_3091_straight_quote_reading.VerseLinesTests.test_speeches_that_close_on_their_line_stay_separate"
     , "tests.test_issue_3091_straight_quote_reading.VerseLinesTests.test_the_middle_line_of_a_verse_stays_in_the_speech"
     , "tests.test_issue_3091_straight_quote_reading.VerseLinesTests.test_the_model_decides_between_a_term_and_a_verse_with_an_unknown_tag"
+    , "tests.test_issue_3091_straight_quote_reading.VerseLinesTests.test_unclosed_reading_keeps_the_chunk_wrap_width"
   ]
   , "test_issue_3214_auto_quote_gate": [
     "tests.test_issue_3214_auto_quote_gate.AutoQuoteGateTests.test_a_blank_line_after_the_chunk_edge_ends_the_open_turn"

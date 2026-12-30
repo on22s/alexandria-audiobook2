@@ -169,7 +169,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                                 auto_quote_roles=True, previous_tail="", next_head="", enclosing_speech=None,
                                 carried_cut_word_roles=False, single_turns=None, closes_later=True,
                                 earlier_reading=True, is_copy=False, before_post_carry=False,
-                                before_asked_her=False, straight_close_ahead=False, lexical_dash_singles=None):
+                                before_asked_her=False, straight_close_ahead=False, lexical_dash_singles=None,
+                                line_width=None):
     """Split source into narrator/spoken regions using outer quote boundaries.
 
     Curly quotes may be nested. Some source dialogue also uses an inner opening
@@ -182,7 +183,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     `earlier_reading` gives the reading from before #2928, #3784 and #3803. Only the Step 1 gate asks for the later
     one. Every other reader of the marks, a saved cut and a saved row keep the earlier one. `before_post_carry` gives
     the later reading as it was before #3787 and #3215, and `before_asked_her` as it was before #4305 and #4289. Only a
-    saved row asks for them.
+    saved row asks for them. `line_width` is the wrap width of the whole chunk, for a caller that reads one part of it.
     """
     context = dict(initial_depth=initial_depth, initial_outer_opener=initial_outer_opener,
                    allow_open_end=allow_open_end, unverified_continuation=unverified_continuation,
@@ -195,6 +196,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         context["before_post_carry"] = True
     if before_asked_her:
         context["before_asked_her"] = True
+    if line_width is not None:
+        context["line_width"] = line_width
     cut_prefix = cut_leading = ""
     pause_at_cut = (not initial_depth and previous_tail
                     and _LEADING_PAUSE_HALF.match(text) and _TRAILING_PAUSE_HALF.search(previous_tail))
@@ -748,6 +751,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         if not line_layout:
             line_layout.append(_get_line_layout(text))
         above, width = line_layout[0]
+        if line_width is not None:
+            width = line_width
         length, indent = above.get(index, (width, 0))
         if (width and length + 1 + len(_WORD.match(text, index)[0]) > width
                 and index - line_start(index) <= indent):
@@ -1949,7 +1954,9 @@ def _analyze_quote_remainder(text, boundary, analysis, auto_quote_roles):
     """Read the rest of a cut chunk without letting the carried words supply a speech tag."""
     context = analysis.get("chunk_quote_context", {})
     options = {key: context[key] for key in ("allow_open_end", "mixed_siblings", "next_head", "earlier_reading",
-                                              "is_copy", "before_asked_her") if key in context}
+                                              "is_copy", "before_asked_her", "line_width") if key in context}
+    if boundary and "line_width" not in options:
+        options["line_width"] = _get_line_layout(text)[1]
     return analyze_outer_quote_regions(text[boundary:], auto_quote_roles=auto_quote_roles, **options)
 
 

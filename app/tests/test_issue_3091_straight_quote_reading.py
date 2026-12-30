@@ -303,6 +303,28 @@ class VerseLinesTests(_GateCase):
             self.assertFalse(_passes(chunks, voiced, mode), mode)
             self.assertFalse(analysis.get("reads_later_marks"), mode)
 
+    def test_unclosed_reading_keeps_the_chunk_wrap_width(self):
+        chunk = (
+            "The rain fell on the roofs of the old town, and\n"
+            "nobody saw the lamp go out in the dark street.\n\n"
+            '"Stop that. Tom stared out into the cold rain as\n'
+            '"So there!"\n\n'
+            "He walked away."
+        )
+        rows = [
+            "-The rain fell on the roofs of the old town, and\nnobody saw the lamp go out in the dark street.",
+            "+Stop that. Tom stared out into the cold rain as",
+            "-So there!",
+            "-He walked away.",
+        ]
+        analysis = _get_analyses([chunk], "quotes")[0]
+        self.assertIsNotNone(analysis.get("unclosed_quote_regions"))
+        self.assertEqual([rows], _get_quotes_rows([chunk]))
+        self.assertTrue(_resumes([chunk], [rows], "quotes", ["quote_forced"]))
+        remainder = rqr._analyze_quote_remainder(
+            chunk, chunk.index('"Stop'), analysis, auto_quote_roles=False)
+        self.assertFalse(remainder.get("reads_later_marks"))
+
     @given(st.lists(st.sampled_from(("Lamp one", "Snow, snow", "Won’t you wait", "Go on;", "All is well.")),
                     min_size=2, max_size=5),
            st.sampled_from(("", "  ", "\t", "\u3000")), st.sampled_from(("\n", "\r\n")),
@@ -633,6 +655,69 @@ class OlderSavesTests(unittest.TestCase):
             with self.subTest(chunk=chunks[0][:40]):
                 self.assertTrue(_resumes(chunks, [_show(rows) for rows, _ in decisions], "quotes",
                                          [label for _, label in decisions]))
+
+    def test_a_nested_single_quotes_save_with_an_unclosed_speech_resumes(self):
+        chunk = (
+            "'Hello!' Bob said.\n\n"
+            "'She yelled \"Go!\"' said Paul.\n\n"
+            '"Wait for me at the corner.\n\n'
+            "'Well, that is fine,' said Ann."
+        )
+        base_rows = [
+            "-'Hello!' Bob said.",
+            "+She yelled Go!",
+            "-said Paul.",
+            "+Wait for me at the corner.",
+            "+Well, that is fine,",
+            "-said Ann.",
+        ]
+        self.assertTrue(_resumes([chunk], [base_rows], "quotes", ["quote_forced"]))
+        self.assertTrue(_resumes([chunk], [base_rows], "quotes"))
+        self.assertFalse(_resumes([chunk], [base_rows], "lexical", ["quote_presegmented"]))
+        self.assertFalse(_resumes([chunk], [[*base_rows[:-1], base_rows[-1] + " Edited."]], "quotes", ["quote_forced"]))
+
+    def test_both_older_splits_of_a_nested_chunk_with_an_unclosed_speech_resume(self):
+        nested, unclosed = "'Hello!' Bob said.\n\n'She yelled \"Go!\"' said Paul.\n\n", '"Wait for me at the corner.\n\n'
+        verse, turn = '"Verse one\n"Verse two" she sang.', "'Well, that is fine,' said Ann."
+        lead = ("-'Hello!' Bob said.", "+She yelled Go!", "-said Paul.", "+Wait for me at the corner.")
+        inverted, spoken = ("+Verse one", "-Verse two", "+she sang."), ("+Well, that is fine,", "-said Ann.")
+        # The first rows are from after #3244. The second ones are from before it, when the unclosed speech ran on.
+        for chunk, ended, ran_on in (
+                (f"{nested}{unclosed}{turn}", (*lead, *spoken), (*lead, "+" + turn)),
+                (f"{nested}{unclosed}He left.\n\n{verse}", (*lead, "-He left.", *inverted), (*lead, "+He left.", *inverted)),
+                (f"{verse}\n\n{unclosed}{turn}", (*inverted, lead[-1], *spoken), (*inverted, lead[-1], "+" + turn))):
+            for rows, second in ((ended, "-He sat."), (ran_on, "+He sat.")):
+                chunks, saved, labels = [chunk, "He sat. “No,” she said."], [rows, (second, "+No,", "-she said.")], ["quote_forced"] * 2
+                for done in (1, 2):
+                    with self.subTest(chunk=chunk[:40], rows=rows[3:], done=done):
+                        self.assertTrue(_resumes(chunks, saved[:done], "quotes", labels[:done]))
+                        self.assertTrue(_resumes(chunks, saved[:done], "quotes"))
+                        self.assertFalse(_resumes(chunks, [(*rows[:-1], rows[-1] + " Edited."), *saved[1:done]], "quotes", labels[:done]))
+                        if chunk.startswith(nested):
+                            self.assertFalse(_resumes(chunks, saved[:done], "lexical", ["quote_presegmented"] * done))
+
+    def test_a_nested_turn_behind_a_carried_speech_keeps_its_older_rows(self):
+        nested, turn = "'Hello!' Bob said.\n\n'She yelled “Go!”' said Paul.", "'Well, that is fine,' said Ann."
+        straight, rows = nested.replace("“", '"').replace("”", '"'), ("+She yelled Go!", "-said Paul.")
+        # The rows are what #3244 wrote before #4536.
+        for name, chunks, saved in (
+                ("the carried speech closes",
+                 ["He sat. “Wait for me", f"at the corner,” he said.\n\n{turn}\n\n“Stay.\n\nHe left.\n\n{nested}"],
+                 [("-He sat.", "+Wait for me"), ("+at the corner,", "-he said.", "+Well, that is fine,", "-said Ann.",
+                                                 "+Stay.", "-He left.\n\n'Hello!' Bob said.", *rows)]),
+                ("the carried speech lost its closer",
+                 ['"Go on," he said. "Wait for me', f'at the corner.\n\n"Stay here," he said.\n\n{straight}'],
+                 [("+Go on,", "-he said.", "+Wait for me"),
+                  ("-at the corner.", "+Stay here,", "-he said.\n\n'Hello!' Bob said.", *rows)]),
+                ("a lost closer on both sides",
+                 ["He sat. “Wait for me", f"at the corner.\n\n{nested}\n\n“Stay.\n\nHe left."],
+                 [("-He sat.", "+Wait for me"),
+                  ("-at the corner.\n\n'Hello!' Bob said.", *rows, "+Stay.", "-He left.")])):
+            labels = ["quote_presegmented_continuation", "quote_forced"]
+            with self.subTest(name):
+                self.assertTrue(_resumes(chunks, saved, "quotes", labels))
+                self.assertTrue(_resumes(chunks, saved, "quotes"))
+                self.assertFalse(_resumes(chunks, [saved[0], (*saved[1][:-1], saved[1][-1] + " Edited.")], "quotes", labels))
 
 
 if __name__ == "__main__":
