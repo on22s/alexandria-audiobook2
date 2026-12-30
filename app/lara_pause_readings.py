@@ -501,8 +501,7 @@ _OWN_TAG = lazy_compile(
 # A relative clause behind the quote can name the other medium: `heard the “…” that was printed on the sign`.
 _WRITTEN_RELATIVE = lazy_compile(
     rf"\s*,?\s*(?:which|that)\s+(?:(?:{_AUTO_AUXILIARY}|been|being)\s+)+(?:{_AUTO_MODIFIER}\s+)?{_WRITING_VERB}", re.I)
-_SPOKEN_RELATIVE = lazy_compile(
-    rf"\s*,?\s*(?:which|that)\s+(?P<source>(?:\w+\s+){{0,4}}?)(?:{_HEARING_VERB}|{_AUTO_SPEECH_VERB}\b)", re.I)
+_SPOKEN_RELATIVE = lazy_compile(rf"\s*,?\s*(?:which|that)\s+(?:\w+\s+){{0,4}}?(?:{_HEARING_VERB}|{_AUTO_SPEECH_VERB}\b)", re.I)
 # `But when he copied the notice “…” fell off the wall`: the quote is the subject of the next clause. In `he had left before
 # she copied the notice “…”` that clause came first, and `“…” printed on the card` can also describe the quote.
 _FRONTED_CLAUSE = lazy_compile(
@@ -565,8 +564,10 @@ def _get_governing_verb_role(text, start, end):
 
     Heard words are speech and copied ones are narration. Only the nearest verb counts, and only for a quote in its own
     object: `I heard the bell and copied the notice “…”` copies, and `I copied the card, but I heard the “…”` hears.
-    Words that somebody caught or made out can be seen or heard. They are speech behind a proof of sound, and "AMBIGUOUS"
-    where the sentence only names a source or a speaker of something else. The reply then decides.
+    Words that somebody caught or made out can be seen or heard. Only a noun or a verb that is a sound itself makes them
+    speech: `caught the cry “…”`, `made out the “…” which echoed off the hull`. A clause that names a speaker, an origin or a
+    text is "AMBIGUOUS", and the reply decides. English can put a letter, a report or a doubt behind each of them (`that the
+    guard said the sign reads`), so no pattern proves that anybody spoke (#3354).
     """
     # A comma closes the clause before a speech (`she said, pinning the notice, “Go!”`). A colon introduces the words.
     prefix, colon = re.subn(r"\s*:\s*$", "", text[max(0, start - _AUTO_CONTEXT):start])
@@ -603,42 +604,26 @@ def _get_governing_verb_role(text, start, end):
     if is_heard:
         if clause["place"] or _VERB_END.search(noun) or not (colon or _is_utterance_object(verb, clause["det"], noun)):
             return None
-        if _WRITTEN_RELATIVE.match(suffix):
-            return "AMBIGUOUS" if clause["perceived"] else None
+        written = _WRITTEN_RELATIVE.match(suffix)
         if not clause["perceived"]:
+            return None if written else "SPOKEN"
+        if written:
+            return "AMBIGUOUS"
+        if _singular_auto_noun("".join(noun.split()[-1:])) in _AUTO_VOCAL_NOUNS:
             return "SPOKEN"
-        # `that the captain shouted. Nobody moved.`: the next sentence says nothing about the words.
+        # `which rang out. Nobody moved.`: a doubt counts only in the clause itself.
         suffix = _AUTO_SENTENCE_BREAK.split(_mask_auto_abbreviation_dots(suffix))[0]
         relative, has_relative = re.subn(r"^\s*,?\s*(?:which|that)\b", "", suffix, count=1, flags=re.I)
-        if has_relative and re.search(_NEGATION, _CLAUSE_EDGE.split(relative, maxsplit=1)[0], re.I):
-            return "AMBIGUOUS"
-        if _singular_auto_noun("".join(noun.split()[-1:])) in _AUTO_VOCAL_NOUNS or _AUTO_AUDIBLE_PREDICATE.match(relative):
+        event = re.split(r"\b(?:and|but|while|when|as)\b", relative, maxsplit=1, flags=re.I)[0]
+        negated = re.search(_NEGATION, event, re.I)
+        sound = _AUTO_AUDIBLE_PREDICATE.match(relative)
+        # The sound must be bare. An adverb can deny it (`almost rang out`), a passive can report it (`was heard of`), and an
+        # `echo` with an object only resembles something (`echoed the old motto`).
+        if sound and not negated and not re.search(
+                rf"^\s*(?:was|could|{_AUTO_MODIFIER})\b|\b(?:or|almost|nearly|hardly|scarcely|barely|perhaps)\b|"
+                rf"\becho(?:ed|es)?\s+(?:that\b|(?!(?:{_PREPOSITIONS}|down|up|back|out|away)\b)\w)", event, re.I):
             return "SPOKEN"
-        spoken = _SPOKEN_RELATIVE.match(suffix)
-        if spoken:
-            # The words must be the object of this verb. In `said he had painted` and `asked me to copy` they belong to
-            # another verb, nobody says them in `heard of`, and `said in his letter` names a written medium.
-            rest = _CLAUSE_EDGE.split(re.sub(r"^\s+(?:that|whether|if)\b", "", suffix[spoken.end():], flags=re.I))[0]
-            if (re.match(rf"\s+(?:(?:{_PERSONAL_PRONOUN_SUBJECT}|{_OBJECT_DETERMINER})\s+)?(?:{_OBJECT_WORD}\s+){{0,4}}"
-                         rf"{_AUTO_FINITE_VERB}\b", rest, re.I)
-                    or re.search(rf"\b(?:to\s+{_WRITING_VERB}|asked\b.*\sto|(?:hear[sd]?|asked)\s+(?:of|about)|"
-                                 r"(?:listen(?:s|ed)?|asked)\s+for)\b", spoken.group() + rest, re.I | re.S)
-                    or re.search(rf"\b(?:in|on|by|through)\s+(?:{_OBJECT_DETERMINER}\s+)?(?:{_OBJECT_WORD}\s+){{0,2}}"
-                                 rf"(?:{_AUTO_WRITTEN_MEDIA_WORDS}|{_AUTO_WRITTEN_VERB_WORDS})\b", rest, re.I)):
-                return "AMBIGUOUS"
-            source = re.sub(rf"(?:\s+(?:had|has|have|{_AUTO_MODIFIER}))+$", "", spoken["source"].strip(), flags=re.I)
-            subjects = re.split(r"\s+and\s+", source, flags=re.I)
-            if all(_is_auto_plain_speaker_subject(subject)
-                   or re.fullmatch(r"(?:some|every)(?:one|body)", subject) for subject in subjects):
-                return "SPOKEN"
-            return "AMBIGUOUS"
-        if origin := _AUTO_ORIGIN_PREDICATE.match(relative):
-            from roxy_auto_quote_roles import _AUTO_VOCAL_SOURCES, _matches_noun_set
-
-            # People can send a letter. Look for a source that supplies sound in its own right.
-            head = origin["source"].split()[-1]
-            if _matches_noun_set(head, _AUTO_VOCAL_SOURCES) and not re.match(r"\s+of\b", relative[origin.end():], re.I):
-                return "SPOKEN"
+        if sound or has_relative and negated or _SPOKEN_RELATIVE.match(suffix) or _AUTO_ORIGIN_PREDICATE.match(relative):
             return "AMBIGUOUS"
         return None
     if noun:
