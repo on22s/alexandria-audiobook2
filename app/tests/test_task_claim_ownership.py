@@ -101,14 +101,18 @@ class TaskClaimOwnershipTests(unittest.TestCase):
 
     def test_cancelled_asgi_request_keeps_started_worker_admitted_until_completion(self):
         arrived=threading.Event();release=threading.Event();finished=threading.Event();tasks=BackgroundTasks()
+        worker = None
         def work():
             arrived.set()
             try:
                 if not release.wait(5):raise AssertionError('worker not released')
             finally:finished.set()
         async def application(scope,receive,send):
+            nonlocal worker
             core.schedule_claimed_background_task(tasks,'audio',work)
-            await tasks()
+            # Cancel the request while the worker runs, even when AnyIO waits for it on cancellation.
+            worker = asyncio.create_task(tasks())
+            await asyncio.shield(worker)
         async def receive():return {'type':'http.request','body':b''}
         async def send(message):pass
         async def exercise():
@@ -117,13 +121,14 @@ class TaskClaimOwnershipTests(unittest.TestCase):
                 self.assertTrue(await asyncio.to_thread(arrived.wait,2))
                 request.cancel()
                 with self.assertRaises(asyncio.CancelledError):await request
+                self.assertFalse(finished.is_set())
                 self.assertTrue(core.is_task_running('audio'))
                 with self.assertRaises(HTTPException):core.claim_gpu_task('dataset_builder')
             finally:
-                release.set();self.assertTrue(await asyncio.to_thread(finished.wait,2))
-                for _ in range(100):
-                    if not core.is_task_running('audio'):break
-                    await asyncio.sleep(.01)
+                release.set()
+                if worker is not None:
+                    await asyncio.wait_for(worker, 2)
+                self.assertTrue(finished.is_set())
             self.assertFalse(core.is_task_running('audio'))
         asyncio.run(exercise())
 

@@ -66,6 +66,7 @@ class CpuTaskClaimTests(unittest.TestCase):
 
     def test_cancelled_request_keeps_started_cpu_owner_until_worker_exits(self):
         tasks=BackgroundTasks();arrived=threading.Event();release=threading.Event();finished=threading.Event()
+        worker = None
         def work():
             self.states['voicelab']['running']=False
             arrived.set()
@@ -73,8 +74,11 @@ class CpuTaskClaimTests(unittest.TestCase):
                 if not release.wait(5):raise AssertionError('worker not released')
             finally:finished.set()
         async def application(scope,receive,send):
+            nonlocal worker
             core.schedule_claimed_background_task(tasks,'voicelab',work,cpu_only=True)
-            await tasks()
+            # Cancel the request while the worker runs, even when AnyIO waits for it on cancellation.
+            worker = asyncio.create_task(tasks())
+            await asyncio.shield(worker)
         async def receive():return {'type':'http.request','body':b''}
         async def send(message):pass
         async def exercise():
@@ -83,13 +87,14 @@ class CpuTaskClaimTests(unittest.TestCase):
                 self.assertTrue(await asyncio.to_thread(arrived.wait,2))
                 request.cancel()
                 with self.assertRaises(asyncio.CancelledError):await request
+                self.assertFalse(finished.is_set())
                 self.assertTrue(core.is_task_running('voicelab'))
                 with self.assertRaises(HTTPException):core.claim_gpu_task('voicelab')
                 audio=core.claim_gpu_task('audio');core.release_gpu_task_claim('audio',audio)
             finally:
-                release.set();self.assertTrue(await asyncio.to_thread(finished.wait,2))
-                for _ in range(100):
-                    if not core.is_task_running('voicelab'):break
-                    await asyncio.sleep(.01)
+                release.set()
+                if worker is not None:
+                    await asyncio.wait_for(worker, 2)
+                self.assertTrue(finished.is_set())
             self.assertFalse(core.is_task_running('voicelab'))
         asyncio.run(exercise())
