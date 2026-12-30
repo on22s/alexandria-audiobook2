@@ -15,6 +15,7 @@ from speaker_identity import get_speaker_identity_key, is_group_mention
 from paul_cast_parsing import (
     NAME_PASSAGE_MARGIN,
     _DESCRIPTION_JOIN_REASON,
+    _FAMILY_TITLES_REASON,
     _HELD_NAME_REASON,
     _SEPARATE_SPEAKER_REASON,
     _SHARED_DESCRIPTION_REASON,
@@ -25,6 +26,7 @@ from paul_cast_parsing import (
 )
 
 from paul_cast_names import (
+    _are_two_of_a_family,
     _UNCASED_DESCRIPTION_RE,
     _can_be_one_name,
     _get_attestation_tokens,
@@ -39,6 +41,7 @@ from paul_cast_names import (
     _is_name_in_both,
     _is_part_of,
     _is_part_of_fuller_name_in_text,
+    _is_titled_name_of,
     _iter_label_occurrences,
     get_cast_with_full_names,
 )
@@ -303,13 +306,94 @@ def _get_cast_with_waiting_names(cast, dropped):
     return [*cast, *new], [drop for drop in dropped if drop[2] != _HELD_NAME_REASON] + waiting
 
 
+def _get_group_owners(replies):
+    """{"thecrowd": {"theguard", "toby"}} for THE GUARD [THE CROWD] and TOBY [THECROWD]: the names of the rows that have a group.
+
+    A reply can write THE CROWD as THECROWD too. That is still nobody. But the row THECROWD [THE CROWD] says only that one label
+    has two spellings. If no other row has THE CROWD, the set is empty.
+    """
+    owners, closed, groups = {}, set(), set()
+    for row in (row for reply in replies for row in reply):
+        lead = get_speaker_identity_key(row["name"])
+        for label in (row["name"], *row["aliases"]):
+            key = get_speaker_identity_key(label)
+            owners.setdefault(key, set()).add(lead)
+            if _is_closed_cast_label(label):
+                closed.add(key)
+                if key != lead or _is_closed_cast_label(row["name"]):
+                    groups.add(key)
+    return {key: owners[key] if key in groups else set() for key in closed}
+
+
+def _get_rows_without_group_names(rows, replies, groups):
+    """(rows, dropped) without THECROWD in the row of THE TALL MAN, if another row of a reply has THE CROWD (#4622).
+
+    Both have one key, so the lines of the crowd would get his voice. ``groups`` comes from _get_group_owners.
+    A label that leads a row of a reply still leads its own.
+    """
+    result, dropped = [], []
+    for row in rows:
+        own = {label: get_speaker_identity_key(label) for label in (row["name"], *row["aliases"])}
+        lost = [label for label, key in own.items() if not _is_closed_cast_label(label) and groups.get(key, set()) - ({*own.values()} - {key})]
+        if row["name"] in lost and any(get_speaker_identity_key(other["name"]) == own[row["name"]] for reply in replies for other in reply):
+            lost.remove(row["name"])
+        if kept := [label for label in own if label not in lost]:
+            result.append({**row, "name": kept[0], "aliases": kept[1:]} if lost else row)
+            dropped += [(label, kept[0], _SEPARATE_SPEAKER_REASON) for label in lost]
+    return result, dropped
+
+
+def _get_rows_without_two_of_a_family(rows, replies, text):
+    """(rows, dropped) without MISS HART in the row of MR. HART (#4594).
+
+    The reply TOBY HART [MR. HART] says whose title that is. THE GUARD [TOBY HART, MISS HART] doesn't, and neither does a reply with
+    both titles. If the replies say it of both or of none, the title that leads the row stays. If TOBY HART leads it, neither does.
+    """
+    said = [{*map(get_speaker_identity_key, (row["name"], *row["aliases"]))} for reply in replies for row in reply
+            if _get_label_kind(row["name"], text) == "name"]
+    result, dropped = [], []
+    for row in rows:
+        labels = (row["name"], *row["aliases"])
+        rivals = {label: {other for other in labels if _are_two_of_a_family(label, other)} for label in labels}
+        if not any(rivals.values()):
+            result.append(row)
+            continue
+        together = [{label for label in labels if get_speaker_identity_key(label) in keys} for keys in said]
+        proved = {label for its in together if len(its) > 1 for label in its if rivals[label] and rivals[label].isdisjoint(its)}
+        if not proved or any(rivals[label] & proved for label in proved):
+            proved = {labels[0]}
+        refuted = {label for label in labels if rivals[label] & proved}
+        lost = [label for label in labels if rivals[label] - refuted]
+        name, *aliases = (label for label in labels if label not in lost)
+        result.append({**row, "name": name, "aliases": aliases})
+        dropped += [(label, name, _FAMILY_TITLES_REASON) for label in lost]
+    return result, dropped
+
+
 def _get_finished_cast(cast, dropped, replies, rows, text, answers=(), *, isolated=()):
     """(cast, dropped) after the last steps of a build. ``replies`` has the rows of each reply, ``rows`` the accepted ones."""
+    from three_pass_generate import is_cast_alias_allowed
+    groups = _get_group_owners(replies)
+    cast, lost = _get_rows_without_group_names(cast, replies, groups)
+    # THECROWD [THE GUARD] can add the guard to the row of THE CROWD, or THE CROWD to his. No book accepts a cast with that alias.
+    lost += [(alias, item["name"], _SEPARATE_SPEAKER_REASON) for item in cast for alias in item["aliases"]
+             if not is_cast_alias_allowed(alias, item["name"])]
+    refused = {(alias, name) for alias, name, _ in lost}
+    cast = [{**item, "aliases": [alias for alias in item["aliases"] if (alias, item["name"]) not in refused]} for item in cast]
+    # If such a label led a row of a reply, it gets its row back. The merge gave THE CROWD to the man with THECROWD.
+    leads = {get_speaker_identity_key(row["name"]): row["name"] for reply in replies for row in reply}
+    alone = [leads[key] for alias, _ in refused if (key := get_speaker_identity_key(alias)) in leads]
+    cast, others = _get_rows_without_two_of_a_family(cast, replies, text)      # So MISS HART has a row for her held aliases.
+    alone += [label for label, _, _ in others]
+    dropped = [*dropped, *lost, *others, *((name, name, _HELD_NAME_REASON) for name in sorted(alone))]
     cast, dropped = _get_cast_with_waiting_names(cast, dropped)
     cast, dropped = get_cast_with_held_aliases(cast, dropped, replies, text, answers)
+    # Recovering held aliases can put two relatives back in one row.
+    cast, others = _get_rows_without_two_of_a_family(cast, replies, text)
+    if others:
+        cast, waiting = _get_cast_with_waiting_names(cast, [(label, label, _HELD_NAME_REASON) for label, _, _ in others])
+        dropped = [*dropped, *others, *waiting]
     cast, dropped = get_cast_without_chance_joins(cast, dropped, replies, text)
-    groups = {get_speaker_identity_key(label) for reply in replies for row in reply for label in (row["name"], *row["aliases"])
-              if _is_closed_cast_label(label)}      # A reply can write THE CROWD as THECROWD too. That is still nobody.
     owners, held = {}, {}       # TOBY of COOK [HART, TOBY] gets a row, if HART turned out to be Clara and nobody else has him.
     for alias, name, _ in dropped:
         owners.setdefault(get_speaker_identity_key(alias), set()).add(get_speaker_identity_key(name))
@@ -495,6 +579,33 @@ def _get_restated_labels(rows, prior, text, contested, retry_disputes):
     return result
 
 
+def _get_rows_per_known_person(rows, prior, text, contested):
+    """``rows`` with one row for each known person that the reply only describes again (#4630).
+
+    THE TALL MAN has the aliases CLARA HART and THE GUARD. Then CLARA HART [THE GUARD] and THE GUARD [THE TALL MAN] are one person,
+    because they share a label. Her rows stay as they are if they can be about two people: with TOBY [THE GUARD], with a label of
+    another known person, with the names CLARA HART and MILES, or with a row that shares no label with the others.
+    """
+    keys = [[*dict.fromkeys(map(get_speaker_identity_key, (row["name"], *row["aliases"])))] for row in rows]
+    labels = {get_speaker_identity_key(label): label for row in rows for label in (row["name"], *row["aliases"])}
+    result = dict(enumerate(rows))
+    for owner, aliases, spellings in {*prior.values()}:
+        ours = aliases | {owner}
+        hers = [number for number, own in enumerate(keys) if not ours.isdisjoint(own)]
+        said = {*keys[hers[0]]} if hers else set()
+        while more := {key for number in hers if not (ours & said).isdisjoint(keys[number]) for key in keys[number]} - said:
+            said |= more
+        names = [labels[key] for key in said if _get_label_kind(labels[key], text) == "name"]
+        full_names = [*names, *([spellings] if isinstance(spellings, str) else spellings)]
+        if (len(hers) > 1 and all(keys[number][0] in ours & said for number in hers) and said.isdisjoint((prior.keys() - ours) | contested)
+                and any(all(_is_part_of(name, full) or _is_titled_name_of(name, full) for name in names) for full in full_names)):
+            order = sorted(dict.fromkeys(key for number in hers for key in keys[number]), key=lambda key: key != owner)
+            result[hers[0]] = {"name": labels[order[0]], "aliases": [labels[key] for key in order[1:]]}
+            for number in hers[1:]:
+                del result[number]
+    return [*result.values()]
+
+
 def _get_reply_rows(reply, cast, people, near_names, text, restated=(), *, earlier=()):
     """(rows for the merge, rows for _get_people, dropped aliases) of one reply in a build in parts.
 
@@ -510,6 +621,7 @@ def _get_reply_rows(reply, cast, people, near_names, text, restated=(), *, earli
     known = {get_speaker_identity_key(label): item for item in people for label in (item["name"], *item["aliases"])}
     row_keys = [[*dict.fromkeys(map(get_speaker_identity_key, (row["name"], *row["aliases"])))] for row in reply]
     mentions = collections.Counter(key for keys in row_keys for key in keys)
+    labels = {get_speaker_identity_key(label): label for item in (*people, *reply) for label in (item["name"], *item["aliases"])}
 
     def get_cast_name(person):
         """The key of the person's name in ``cast``. The first label in ``people`` can be a description."""
@@ -538,7 +650,6 @@ def _get_reply_rows(reply, cast, people, near_names, text, restated=(), *, earli
                for keys in row_keys for key in keys):
             return None
         ours = {*map(get_speaker_identity_key, (person["name"], *person["aliases"])), short}
-        labels = {get_speaker_identity_key(label): label for item in (*people, *reply) for label in (item["name"], *item["aliases"])}
         return None if _is_shared_short_name(short, ours, (), labels, text) else names[full]
 
     def is_lone_name(key):
@@ -547,24 +658,41 @@ def _get_reply_rows(reply, cast, people, near_names, text, restated=(), *, earli
         return person is None or not any(get_speaker_identity_key(label) != key and _get_label_kind(label, text) == "name"
                                          for label in (person["name"], *person["aliases"]))
 
+    def get_linked_names(keys, rows):
+        """The names that a row with a name first puts next to a name in ``keys``: CLARA HART for CLARA, after CLARA HART [CLARA] (#4594)."""
+        named_rows = ([key for key in row if key in labels and _get_label_kind(labels[key], text) == "name"] for row in rows)
+        return {key for row, names in zip(rows, named_rows, strict=True) if row[0] in names and not keys.isdisjoint(names) for key in names}
+
     def get_split(keys, spelled, names, claimants):
         """The names ``keys`` of a row about the person with ``names``, as one list for each person (#4563).
 
-        If CLARA HART had the guard too, HART in THE GUARD [HART, MILES] can be Clara, so it doesn't go with Miles. In THE GUARD
-        [HART, TOBY HART] it is Toby's name. ``claimants`` has the names of the people who share a row with the description.
+        If CLARA HART had the guard too, HART in THE GUARD [HART, MILES] can be Clara, so it doesn't go with Miles. The same for
+        MISS HART (#4594). In THE GUARD [HART, TOBY HART] it is Toby's name, and so is MISS HART, unless the other one is MISS CLARA HART
+        or he is MR. HART. A title that contradicts the row gets a list of its own, or none if another row has it.
+        ``claimants`` has the labels of each person who shares a row with the description, by the key of each label.
         """
-        shared = {key for key in keys if is_lone_name(key) and any(
-            key != other and _is_part_of(spelled[key], label) and _get_label_kind(label, text) == "name" for other, label in claimants.items())}
-        sure = [key for key in keys if key not in shared]
+        lone = [key for key in keys if is_lone_name(key)]
+        theirs = [(other, its) for other, its in claimants.items() if _get_label_kind(labels[other], text) == "name"]
+        shared = {key for key in lone if any(key != other and _is_part_of(spelled[key], labels[other]) for other, _ in theirs)}
+        titled = {key for key in lone if any(key != other and _is_titled_name_of(spelled[key], labels[other], its) for other, its in theirs)} - shared
+        # If CLARA HART has the title MISS HART, THE GUARD [TOBY HART, MR. HART, MISS HART] is about Toby.
+        hers = {*map(get_speaker_identity_key, names)}
+        taken = known.keys() | {key for own in row_keys if _get_label_kind(labels[own[0]], text) == "name" for key in own}
+        others = {key for key in keys if key not in hers and any(_are_two_of_a_family(spelled[key], label) for label in (
+            *names, *(spelled[other] for other in keys if other not in taken or key in taken)))}
+        shared |= titled
+        sure = [key for key in keys if key not in shared | others]
         names = [label for label in names if get_speaker_identity_key(label) not in shared]
         names += [spelled[key] for key in sure if key not in known and key not in claimants]
-        groups = [(names, sure)] if sure else []
-        for key in filter(shared.__contains__, keys):
-            part = next((part for labels, part in groups if any(_is_form_of(spelled[key], label) for label in labels)), None)
+        groups = [(names, sure)]        # THE GUARD [HART, CLARA], if CLARA HART [CLARA] is known: no key is sure, but the full name is.
+        for key in filter((shared - others).__contains__, keys):
+            part = next((part for its, part in groups if any(
+                _is_form_of(spelled[key], label) or key in titled and _is_titled_name_of(spelled[key], label, its) for label in its)), None)
             if part is None:
                 groups.append(([spelled[key]], part := []))
             part.append(key)
-        return [[key for key in keys if key in part] for _, part in groups]
+        groups.extend(([], [key]) for key in keys if key in others - taken)
+        return [[key for key in keys if key in part] for _, part in groups if part]
 
     from three_pass_generate import is_cast_alias_allowed
     for row_number, row in enumerate(reply):
@@ -639,11 +767,18 @@ def _get_reply_rows(reply, cast, people, near_names, text, restated=(), *, earli
         lead = cast_name if cast_name in its_keys else name
         spelled = {**own, **{get_speaker_identity_key(label): label for label in its_names}}
         # CLARA HART [CLARA] and THE GUARD [CLARA] say that CLARA HART had the guard. This row is no claim of somebody else's.
-        claimed = {key for keys in (*(keys for _, keys in earlier), *others) if first in keys for key in keys}
-        claimants = {get_speaker_identity_key(label): label for labels in ((item["name"], *item["aliases"]) for item in (*people, *reply) if item is not row)
-                     if not claimed.isdisjoint(map(get_speaker_identity_key, labels)) for label in labels}
-        mine = [lead, *(key for key in leads if key not in strange and key != lead)]
-        for keys, its, more in ((mine, its_names, closed), (strange, (), ())):
+        other_rows = [*(keys for _, keys in earlier), *others]
+        claimed = {key for keys in other_rows if first in keys for key in keys}
+        claimed |= get_linked_names(claimed, other_rows)        # CLARA [THE GUARD] is CLARA HART's claim too, if a row has both names.
+        claimants = collections.defaultdict(set)       # A bare row TOBY HART doesn't take back that he is MR. HART.
+        for its in ((other["name"], *other["aliases"]) for other in (*people, *reply) if other is not row):
+            if not claimed.isdisjoint(keys := [*map(get_speaker_identity_key, its)]):
+                for key in keys:
+                    claimants[key].update(its)
+        full_names = [*its_names, *(labels[key] for key in get_linked_names(its_keys, other_rows) - its_keys)]
+        # If the lead leaves the row, a person with another row in this reply doesn't get the other names: CLARA HART [TOBY].
+        mine = [lead, *sorted((key for key in leads if key not in strange and key != lead), key=lambda key: known.get(key) in apart)]
+        for keys, its, more in ((mine, full_names, closed), (strange, (), ())):
             named.extend({**row, "name": spelled[part[0]], "aliases": [*(spelled[key] for key in part[1:]), *(more if lead in part else ())]}
                          for part in get_split(keys, spelled, its, claimants))
     return named, described, dropped

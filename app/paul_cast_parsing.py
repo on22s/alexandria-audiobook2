@@ -93,6 +93,8 @@ _GROUP_MERGE_DROPPED_REASON = "group label cannot merge multiple people"
 
 _SEPARATE_SPEAKER_REASON = "narration, UNKNOWN and groups stay separate speakers"
 
+_FAMILY_TITLES_REASON = "the titles are of two people in one family"
+
 _DESCRIPTION_JOIN_REASON = "only a description joins the two names"
 
 _SHARED_DESCRIPTION_REASON = "the two names share this label"
