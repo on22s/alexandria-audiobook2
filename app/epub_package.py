@@ -29,7 +29,8 @@ from alexandria_alignment import (EPUB_HEADING_TAGS, EpubMarkupRefusal, cut_xml_
                                   get_ncx_point_target,
                                   encode_epub_markup_as_utf8,
                                   get_epub_declared_encoding,
-                                  get_epub_markup_refusal, get_epub_navigation_import_bytes,
+                                  get_epub_markup_refusal,
+                                  get_epub_navigation_export_bytes, get_epub_navigation_import_bytes,
                                   get_epub_utf8_recovery, get_epub_xml_parser_encoding,
                                   get_toc_navigation, is_aria_hidden, is_epub_navigation_text_bounded,
                                   is_epub_declaration_usable, is_linear_spine_value,
@@ -898,6 +899,17 @@ def _resolve_epub_href(base_path, href, *, epub3_navigation=False):
     return path, fragment or None
 
 
+def is_remote_epub_resource(href, media_type):
+    """Say whether a manifest item can stay on the web, so that no reader opens it (#4621).
+
+    EPUB 3 lets audio, video, fonts and data for scripts stay there, but not
+    the scripts of the book.
+    """
+    parsed = split_epub_href(href)
+    return (parsed is not None and parsed.scheme in ('http', 'https') and bool(parsed.netloc)
+            and not get_normalized_media_type(media_type).endswith(('javascript', 'ecmascript')))
+
+
 def get_epub_manifest(opf_path, items):
     """Index local resources and keep all declared IDs for missing-href diagnostics."""
     manifest = {}
@@ -1519,7 +1531,14 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
             if selected:
                 return entries, decisions + [(nav_member, 'selected_epub3_navigation')]
             return None, decisions + [(nav_member, 'no_usable_toc_entries')]
-        decisions.append((nav_member, 'no_usable_toc_entries'))
+        reason = 'no_usable_toc_entries'
+        if not is_epub_navigation_text_bounded(root):
+            try:
+                get_epub_navigation_export_bytes(raw, nav_member)
+            except EpubMarkupRefusal:
+                # Export cannot keep this page. The NCX can then replace it (#4239).
+                reason = 'missing_or_malformed_navigation'
+        decisions.append((nav_member, reason))
     return None, decisions
 
 
