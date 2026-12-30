@@ -555,6 +555,21 @@ def _validate_voicelab_path(path: str, what: str) -> None:
                        f"uploaded/generated content, not trusted pipeline code.")
 
 
+def _get_unusable_voicelab_keys(data: dict) -> List[str]:
+    """Known settings whose saved value has another type, or has half of a character that needs two (a lone
+    surrogate) and cannot be sent to the page. A null holds nothing, so it is a missing setting."""
+    unusable = []
+    for key, default in VOICELAB_DEFAULTS.items():
+        value = data.get(key)
+        paths = value if isinstance(value, list) else [value]
+        if value is not None and (
+                isinstance(value, list) != isinstance(default, list)
+                or not all(isinstance(path, str) for path in paths)
+                or _has_invalid_manifest_json(paths)):
+            unusable.append(key)
+    return unusable
+
+
 def _load_voicelab_config(*, for_update=False) -> dict:
     """Allow read-only defaults, but only start a new file on first use."""
     cfg = {**VOICELAB_DEFAULTS, "epub_dirs": list(VOICELAB_DEFAULTS["epub_dirs"])}
@@ -570,6 +585,10 @@ def _load_voicelab_config(*, for_update=False) -> dict:
         if isinstance(error, FileNotFoundError) and not os.path.lexists(VOICELAB_CONFIG_PATH):
             return cfg
         if for_update:
+            refusal = get_file_refusal(error, VOICELAB_CONFIG_PATH) if isinstance(error, OSError) else None
+            if refusal is not None:  # in use, read-only or too deep, not damaged: name the reason
+                failure = AppError(409, refusal.message, key=refusal.key, values=refusal.values)
+                raise failure from error
             _warn_corrupted_json("voicelab config", VOICELAB_CONFIG_PATH, "leaving unchanged", error)
             name = os.path.basename(VOICELAB_CONFIG_PATH)
             raise AppError(409, f"The settings file {name} could not be read. Check its permissions, then try again.",
@@ -577,13 +596,17 @@ def _load_voicelab_config(*, for_update=False) -> dict:
         _warn_corrupted_json("voicelab config", VOICELAB_CONFIG_PATH, "using defaults", error)
         return cfg
 
-    cfg["rocm_python"] = get_voicelab_python(data, cfg["rocm_python"])
-    for key in ("profiler_model", "zips_dir"):
-        if isinstance(data.get(key), str):
-            cfg[key] = data[key]
-    epub_dirs = data.get("epub_dirs")
-    if isinstance(epub_dirs, list) and all(isinstance(path, str) for path in epub_dirs):
-        cfg["epub_dirs"] = list(epub_dirs)
+    unusable = _get_unusable_voicelab_keys(data)
+    if unusable:
+        name, settings = os.path.basename(VOICELAB_CONFIG_PATH), ", ".join(unusable)
+        if for_update:  # a save writes every setting, so it would replace what the user has there
+            raise AppError(409, f"The settings file {name} has a value for {settings} that cannot be used, so "
+                                "nothing was saved. Correct or remove that value in the file, then save again.",
+                           key="error.settings.unusable_value", values={"name": name, "settings": settings})
+        logger.warning("Using defaults for unusable Voice Lab settings in %s: %s", name, settings)
+    usable = {key: value for key, value in data.items() if key not in unusable and value is not None}
+    cfg["rocm_python"] = get_voicelab_python(usable, cfg["rocm_python"])
+    cfg.update({key: usable[key] for key in ("profiler_model", "epub_dirs", "zips_dir") if key in usable})
     return cfg
 
 
