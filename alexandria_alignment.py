@@ -172,6 +172,8 @@ __all__ = [
     "Html5CommentMixin",
     "MAX_HTML_DEPTH",
     "MAX_HTML_TAGS",
+    "SOURCE_EXTENSIONS",
+    "SourceFileRefusal",
     "XHTML_HEAD_OPEN_RE",
     "auto_anchor",
     "check_epub_html_limits",
@@ -198,6 +200,7 @@ __all__ = [
     "get_epub_xml_parser_encoding",
     "get_foreign_tag_name",
     "get_ncx_point_target",
+    "get_source_extension",
     "get_source_word_lists",
     "get_toc_navigation",
     "get_xhtml_text_cut",
@@ -220,6 +223,7 @@ __all__ = [
     "is_xhtml_skipped_tag",
     "load_epub",
     "load_source",
+    "load_text_source",
     "merge_annotations_with_source",
     "needs_xhtml_projection",
     "normalize",
@@ -1146,8 +1150,35 @@ def _load_epub(path, html5_reader):
     return '\n'.join(parts)
 
 
+SOURCE_EXTENSIONS = ('.epub', '.txt', '.md')
+
+
+class SourceFileRefusal(EpubMarkupRefusal):
+    """A source file that is no readable book text. Both command-line tools report the base class and stop."""
+
+
+def get_source_extension(path: str) -> str:
+    """Return the extension of a supported source file. Refuse every other format (#4652)."""
+    extension = Path(path).suffix.lower()
+    if extension not in SOURCE_EXTENSIONS:
+        raise SourceFileRefusal('Supported source text formats are EPUB (.epub), TXT (.txt) and Markdown (.md).')
+    return extension
+
+
+def load_text_source(path: str) -> str:
+    """Decode a text file as script generation does. Refuse it if characters would be lost (#4653)."""
+    # The command-line tools can start with only the root on sys.path, and the decoder imports other app modules.
+    app_dir = str(Path(__file__).resolve().parent / 'app')
+    if app_dir not in sys.path:
+        sys.path.append(app_dir)
+    from source_encoding import get_decoded_source_text, get_normalized_source_newlines, is_lossy_source_encoding
+
+    text, encoding = get_decoded_source_text(Path(path).read_bytes())
+    # Unsigned UTF-16 in most languages other than English can pass as Windows-1252, with NULs between the letters.
+    if is_lossy_source_encoding(encoding) or '\0' in text:
+        raise SourceFileRefusal('The source text could not be decoded. Save it as UTF-8 text and try again.')
+    return get_normalized_source_newlines(text)
+
+
 def load_source(path: str) -> str:
-    p = Path(path)
-    if p.suffix.lower() == '.epub':
-        return load_epub(path)
-    return p.read_text(encoding='utf-8', errors='replace')
+    return load_epub(path) if get_source_extension(path) == '.epub' else load_text_source(path)
