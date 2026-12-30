@@ -11,7 +11,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 from contextvars import ContextVar
 from pathlib import PurePosixPath
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 from norn_epub_xml_safety import (
     MAX_EPUB_READALOUD_XML_BYTES,
@@ -58,6 +58,7 @@ from epub_package import (
     check_epub_raw_uri,
     get_declared_manifest_paths,
     get_decoded_epub_fragment,
+    get_decoded_epub_path,
     get_epub_declaration_refusal,
     get_epub_local_uri,
     get_epub_toc_entries,
@@ -199,21 +200,6 @@ def _is_excluded_tag(tag, excluded_tags):
 # and is accepted on resolution. Only bracketed local paths in source
 # manifests and navigation may use literal spaces (#4613).
 
-def _decode_uri_path(raw, what):
-    # The NCX reader and the title lookup receive the original link
-    # instead of the checked path from split_epub_navigation_href.
-    if what in ("NCX href", "navigation target"):
-        raw = get_epub_local_uri(raw, what)
-    check_epub_raw_uri(raw, what)
-    try:
-        decoded = unquote(raw, errors="strict")
-    except (UnicodeDecodeError, ValueError) as error:
-        raise ValueError(f"Invalid URI in {what}: {raw!r}") from error
-    if "\\" in decoded:
-        raise ValueError(f"Invalid URI in {what}: {raw!r}")
-    return decoded
-
-
 def _decode_uri_fragment(raw, what, *, optional=False):
     if isinstance(raw, str) and "#" in raw:
         raise ValueError(f"Invalid URI in {what}: {raw!r}")
@@ -240,7 +226,8 @@ def _encode_uri_fragment(decoded_fragment):
 
 
 def _resolve_uri_path(raw_path, base_dir, what):
-    decoded = _decode_uri_path(raw_path, what)
+    check_epub_raw_uri(raw_path, what)
+    decoded = get_decoded_epub_path(raw_path, what)
     base = base_dir if base_dir else "."
     joined = posixpath.normpath(posixpath.join(base, decoded))
     if joined == ".." or joined.startswith(("../", "/")):

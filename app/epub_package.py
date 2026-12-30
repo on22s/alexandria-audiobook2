@@ -272,18 +272,30 @@ _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 _RAW_URI_FORBIDDEN = frozenset(' "<>\\^`{|}')
 
 
+def get_decoded_epub_path(raw, what):
+    """Decode a local path once, rejecting controls even when percent-encoded."""
+    try:
+        decoded = unquote(raw, errors='strict')
+    except (UnicodeDecodeError, ValueError) as error:
+        raise ValueError(f"Invalid URI in {what}: {raw!r}") from error
+    if '\\' in decoded or re.search(r'[\x00-\x1f\x7f-\x9f]', decoded):
+        raise ValueError(f"Invalid URI in {what}: {raw!r}")
+    return decoded
+
+
 def get_epub_local_uri(raw, what):
     """Escape spaces only in a bracketed local manifest or TOC path (#4613)."""
     # urlsplit accepts brackets in a path. Some converters also leave
     # spaces in that path. Keep the original query and fragment checks.
     path = raw.partition('#')[0].partition('?')[0]
+    decoded = get_decoded_epub_path(path, what)
     if '[' not in path and ']' not in path:
         return raw
-    try:
-        decoded = unquote(path, errors='strict')
-    except UnicodeDecodeError as error:
-        raise ValueError(f"Invalid URI in {what}: {raw!r}") from error
-    if (not is_safe_epub_member_name(decoded.removeprefix('./'))
+    # Relative links may climb out of their own directory. The caller
+    # resolves them against the document's location and checks confinement.
+    candidate = decoded if ' ' in path else posixpath.normpath(decoded)
+    name = re.sub(r'^(?:\.{1,2}/)+', '', candidate)
+    if (decoded.startswith('/') or not is_safe_epub_member_name(name)
             or ':' in decoded.split('/', 1)[0] or path != path.strip(' ')):
         raise ValueError(f"Invalid URI in {what}: {raw!r}")
     if '[' in path and ']' in path:
@@ -311,8 +323,9 @@ def check_epub_raw_uri(raw, what):
             i += 1
 
 
-def split_epub_navigation_href(href, *, allow_query=False):
-    """Split a local EPUB 3 TOC link and validate its original spelling.
+def split_epub_navigation_href(href, *, allow_query=False, allow_source_spaces=True,
+                               what="nav href"):
+    """Split a local TOC link and validate its original spelling.
 
     Text extraction historically ignores a local link's query when looking up
     its archive member. Retained read-aloud navigation rejects queries.
@@ -321,8 +334,8 @@ def split_epub_navigation_href(href, *, allow_query=False):
     if parsed is None or parsed.scheme or parsed.netloc or (parsed.query and not allow_query):
         return None
     # Check the original spelling before using any normalized component.
-    uri = get_epub_local_uri(href, "nav href")
-    check_epub_raw_uri(uri, "nav href")
+    uri = get_epub_local_uri(href, what)
+    check_epub_raw_uri(uri if allow_source_spaces else href, what)
     return parsed if uri == href else split_epub_href(uri)
 
 
@@ -879,6 +892,8 @@ def _resolve_epub_href(base_path, href, *, epub3_navigation=False):
     else:
         path = posixpath.normpath(posixpath.join(
             posixpath.dirname(base_path), decoded_path))
+    if epub3_navigation and (path == '..' or path.startswith('../')):
+        return None, None
     fragment = parsed.fragment if epub3_navigation else unquote(parsed.fragment)
     return path, fragment or None
 
