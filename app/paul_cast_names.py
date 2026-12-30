@@ -897,3 +897,65 @@ def _is_isolated_description_alias(label, text):
     words = _get_words(label)       # A book writes the Captain, but Le Blanc. A label with only capitals can be a name.
     return len(words) >= 2 and words[0] in _DESCRIPTION_START_WORDS and (
         words[0] == "l" or label[1:2] not in ("'", "\u2019")) and _get_label_style(label, text) != "name"
+
+
+def _get_name_without_title(label):
+    """FREDERICK WENTWORTH for CAPTAIN FREDERICK WENTWORTH. A label stays as it is if no title comes off.
+
+    MRS. JOHN DASHWOOD has her husband's name after the title, so hers stays. In ST. JOHN RIVERS, the St. is part of the name.
+    """
+    from pass_quality import _MARRIED_WOMAN_TITLES, _get_speaker_title_and_words
+    titles, words = _get_speaker_title_and_words(label, compare_aliases=True)
+    if _DESCRIPTION_START_WORDS.issuperset(titles) or "st" in titles or _MARRIED_WOMAN_TITLES.intersection(titles):
+        return label
+    return " ".join(words)
+
+
+def _is_first_name_and_surname(label, text):
+    """True for JOHN DASHWOOD if the book writes John Dashwood, and for HENRY VAN DER LUYDEN.
+
+    VAN DER LUYDEN and ST. CLARE are surnames. Queen of Hearts and Charles the butler have a small word that no name has.
+    """
+    def is_spelled_as_name(words):
+        """A name can have a small "van" in it, and any small word right after that: van der, de la, van 't."""
+        keys = ["", *map(get_speaker_identity_key, words)]
+        return all(not word[0].islower() or {before, key} & _NAME_START_WORDS for word, before, key in zip(words, keys[:-1], keys[1:], strict=True))
+
+    first, *others = _get_name_words(label) or ("",)
+    if not others or first in _NAME_START_WORDS | _DESCRIPTION_START_WORDS | {"st", "saint"}:
+        return False
+    cleaned, tokens, index = _get_attestation_tokens(text)
+    spelled = [cleaned[start:end] for start, end in _iter_label_occurrences(_get_words(label), tokens, index)]
+    spelled = [words for words in spelled if not words.isupper()] or spelled      # A chapter title proves nothing.
+    return any(is_spelled_as_name(_ATTESTATION_TOKEN_RE.findall(words)) for words in spelled)
+
+
+def get_cast_with_full_names(cast, dropped, text):
+    """The finished cast with the full name of each person, where only one person can have it (#4610).
+
+    CHARLES [CHARLES MUSGROVE] next to CHARLES HAYTER becomes CHARLES MUSGROVE [CHARLES], and MR. JOHN DASHWOOD gets the alias
+    JOHN DASHWOOD. Nobody loses a label, and no two rows become one. ``dropped`` has the labels that the build refused.
+    """
+    plain_names = [{label: _get_name_without_title(label) for label in (item["name"], *item["aliases"])} for item in cast]
+    owners, first_names, claimants = collections.Counter(), collections.Counter(), {}
+    for names in plain_names:
+        owners.update({get_speaker_identity_key(label) for label in names.values()})
+        first_names.update({word for label in names.values() for word in _get_name_words(label)[:1]})
+    for alias, owner, _ in dropped:
+        claimants.setdefault(get_speaker_identity_key(alias), set()).add(get_speaker_identity_key(owner))
+    result = []
+    for item, names in zip(cast, plain_names, strict=True):
+        name, aliases, plain = item["name"], item["aliases"], names[item["name"]]
+        words, own, key = _get_name_words(name), {*map(get_speaker_identity_key, names)}, get_speaker_identity_key(plain)
+        if len(words) == 1 and first_names[words[0]] > 1:
+            # EDWARD REED is another full name of CHARLES. COUSIN CHARLES is none.
+            full = {get_speaker_identity_key(other) for other in names.values()
+                    if words[0] not in _get_name_words(other)[1:] and _is_first_name_and_surname(other, text)}
+            lead = next((alias for alias in aliases if get_speaker_identity_key(alias) in full and _get_name_words(alias)[:1] == words), None)
+            if lead and len(full) == 1 and owners[get_speaker_identity_key(lead)] == 1:
+                name, aliases = lead, [name, *(alias for alias in aliases if alias != lead)]
+        elif (key not in own and owners[key] == 1 and own.issuperset(claimants.get(key, ()))
+                and _is_build_alias_allowed(plain, name) and _is_first_name_and_surname(plain, text)):
+            aliases = [*aliases, plain]
+        result.append({**item, "name": name, "aliases": aliases})
+    return result

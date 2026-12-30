@@ -40,6 +40,7 @@ from paul_cast_names import (
     _is_part_of,
     _is_part_of_fuller_name_in_text,
     _iter_label_occurrences,
+    get_cast_with_full_names,
 )
 
 
@@ -316,8 +317,9 @@ def _get_finished_cast(cast, dropped, replies, rows, text, answers=()):
         if reason == _HELD_NAME_REASON and len(owners[get_speaker_identity_key(alias)]) == 1:
             held.setdefault(name, []).append(alias)
     rows = [*rows, *({"name": name, "aliases": others} for name, *others in held.values())]
-    return cast + [{"name": name, "aliases": []} for name in _get_lost_names(cast, rows, text)
-                   if get_speaker_identity_key(name) not in groups], dropped
+    cast = cast + [{"name": name, "aliases": []} for name in _get_lost_names(cast, rows, text)
+                   if get_speaker_identity_key(name) not in groups]
+    return get_cast_with_full_names(cast, dropped, text), dropped
 
 
 def _get_claims(rows):

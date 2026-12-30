@@ -4068,6 +4068,9 @@
     , "tests.test_cast_chance_joins.ChanceJoinTests.test_two_names_with_the_same_last_word_can_be_one_person"
     , "tests.test_cast_chance_joins.ChanceJoinTests.test_without_capitals_a_rare_label_joins_nobody_unless_it_is_part_of_the_name"
   ]
+  , "test_cast_full_names_properties": [
+    "tests.test_cast_full_names_properties.FullNamesPropertyTest.test_each_person_gets_the_name_that_only_this_person_can_have"
+  ]
   , "test_cast_group_multilingual": [
     "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_choir_spelling_does_not_count_as_another_person"
     , "tests.test_cast_group_multilingual.MultilingualCastGroupGuardTests.test_a_description_keeps_its_speaker_with_other_articles_and_nouns"
@@ -14723,6 +14726,22 @@
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_unlabelled_checkpoint_requires_the_whole_prior_split_or_a_valid_reply"
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_unlabelled_checkpoint_resumes_repaired_continuation_and_pre3215_splits"
     , "tests.test_issue_4466_lexical_dash_singles.LexicalDashSinglesTests.test_unlabelled_prior_checkpoint_preserves_bracket_role_splits_and_rejects_tampers"
+  ]
+  , "test_issue_4610_cast_canonical_aliases": [
+    "tests.test_issue_4610_cast_canonical_aliases.FullNameForSharedFirstNameTest.test_a_canonical_name_of_two_words_stays"
+    , "tests.test_issue_4610_cast_canonical_aliases.FullNameForSharedFirstNameTest.test_a_title_does_not_hide_the_shared_first_name"
+    , "tests.test_issue_4610_cast_canonical_aliases.FullNameForSharedFirstNameTest.test_the_first_name_leads_otherwise"
+    , "tests.test_issue_4610_cast_canonical_aliases.FullNameForSharedFirstNameTest.test_the_full_name_leads_if_two_people_have_the_first_name"
+    , "tests.test_issue_4610_cast_canonical_aliases.FullNameForSharedFirstNameTest.test_the_other_aliases_stay_and_a_title_makes_no_second_full_name"
+    , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_a_book_in_capitals_only_still_has_names"
+    , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_a_chapter_title_in_capitals_does_not_turn_a_description_into_a_name"
+    , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_a_couple_in_one_row_is_no_person_with_a_title"
+    , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_a_husband_gets_his_plain_name_and_his_wife_does_not"
+    , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_a_label_that_is_no_title_with_a_full_name_stays_as_it_is"
+    , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_a_plain_name_that_fits_somebody_else_goes_to_nobody"
+    , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_a_plain_name_that_two_people_claimed_stays_out"
+    , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_a_title_before_a_first_name_and_a_surname_comes_off"
+    , "tests.test_issue_4610_cast_canonical_aliases.PlainFullNameTest.test_an_alias_that_one_part_did_not_have_is_no_dispute"
   ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
