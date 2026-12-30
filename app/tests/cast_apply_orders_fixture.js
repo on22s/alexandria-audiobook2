@@ -39,14 +39,14 @@ async function run(steps) {
         const save = saves[kind];
         if (!save) { return; }
         status.innerHTML = '';
-        const panel = f.snapshot()[0], told = f.toasts.length;
+        const panel = f.snapshot()[0], told = f.toasts.length, reloaded = f.reloads.length;
         if (works) { save.request.resolve(KINDS[kind].reply); } else { save.request.reject(Error('offline')); }
         await save.done;
         saves[kind] = null;
         const toasts = f.toasts.length - told;
-        if (kind === 'many') {
-            assert.equal(toasts + (status.innerHTML ? 1 : 0), 1, 'the end of a bulk save is told once');
-        }
+        assert.equal(toasts + (status.innerHTML ? 1 : 0), 1, 'the end of a save is told once');
+        const reloads = kind === 'one' && works ? [toasts ? 'cards' : 'all'] : [];
+        assert.deepEqual(f.reloads.slice(reloaded), reloads, 'the voice cards reload exactly after a save to the open book');
         if (toasts) { assert.equal(f.snapshot()[0], panel, 'a toast leaves the panel alone'); }
     }
 
