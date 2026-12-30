@@ -3492,6 +3492,11 @@
             "title": "Three Pass Speaker Traits",
             "type": "boolean"
           },
+          "three_pass_turn_slip_recheck": {
+            "default": true,
+            "title": "Three Pass Turn Slip Recheck",
+            "type": "boolean"
+          },
           "three_pass_unquoted_must_be_narrator": {
             "default": true,
             "title": "Three Pass Unquoted Must Be Narrator",

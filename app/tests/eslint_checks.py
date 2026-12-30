@@ -1424,6 +1424,58 @@ class EslintGateTests(unittest.TestCase):
         self.assertIn("app/static/index.html:3:13: aa2/no-duplicate-global-decl", output)
         self.assertIn("inlineDup", output)
 
+    def test_var_in_a_block_is_a_global_declaration(self):
+        """It replaces the global of another classic script, like a var outside a block (#4368)."""
+        raw = 'sharedHelper = () => "raw"'
+        for source in (
+            f"if (true) {{ var {raw}; }}",
+            f"if (a) {{ b(); }} else if (b) {{ c(); }} else {{ var {raw}; }}",
+            f"{{ {{ var {raw}; }} }}",
+            f"for (var {raw}; ;) {{ break; }}",
+            "for (var sharedHelper in a) { b(); }",
+            "for (const x of a) { for (var sharedHelper of x) { b(); } }",
+            f"while (a) {{ var {raw}; }}",
+            f"do {{ var {raw}; }} while (a);",
+            f"try {{ var {raw}; }} catch {{ b(); }}",
+            f"try {{ b(); }} catch (e) {{ var {raw}; }}",
+            f"try {{ b(); }} finally {{ var {raw}; }}",
+            f"switch (a) {{ case 1: b(); break; default: var {raw}; }}",
+            f"outer: {{ var {raw}; }}",
+            "if (a) { var { x: [sharedHelper = 1] } = b; }",
+        ):
+            with self.subTest(source=source):
+                column = source.index("sharedHelper") + 1
+                output = self.check(source + "\n", 1)
+                self.assertIn(
+                    f"app/static/js/b.js:1:{column}: aa2/no-duplicate-global-decl "
+                    "Top-level var 'sharedHelper' is already declared in app/static/js/a.js (function).", output)
+
+        # These names stay in their own block, function or class.
+        for source in (
+            "if (a) { let sharedHelper = 1; b(sharedHelper); }",
+            "for (const sharedHelper of a) { b(sharedHelper); }",
+            "try { b(); } catch (sharedHelper) { c(sharedHelper); }",
+            "if (a) { class sharedHelper {} b(sharedHelper); }",
+            "function own() { if (a) { var sharedHelper = 1; b(sharedHelper); } }",
+            "const own = () => { for (var sharedHelper of a) { b(sharedHelper); } };",
+            "for (let own = function () { var sharedHelper = 1; return sharedHelper; }; ;) { own(); break; }",
+            "let own; for (own = a ? () => { var sharedHelper = 1; b(sharedHelper); } : 0; ;) { break; }",
+            "for (a ? function () { var sharedHelper = 1; b(sharedHelper); } : 0; ;) { break; }",
+            "class Own { static { var sharedHelper = 1; b(sharedHelper); } }",
+            "{ class Own { go() { var sharedHelper = 1; b(sharedHelper); } } b(Own); }",
+        ):
+            with self.subTest(source=source):
+                self.check(source + "\n", 0)
+
+        # A class outside a block is still one.
+        self.assertIn("Top-level class 'sharedHelper'", self.check("class sharedHelper {}\n", 1))
+        # The var can also come first, and in an inline script.
+        self.write_page("if (a) { var late = 1; }")
+        self.assertIn("app/static/js/b.js:1:10: aa2/no-duplicate-global-decl", self.check("function late() {}\n", 1))
+        # Other scripts can read it, and only its own script can assign it.
+        self.check("b(late);\n", 0)
+        self.assertIn("app/static/js/b.js:1:1: no-global-assign", self.check("late = 2;\n", 1))
+
     def test_equality_radix_and_finally_rules(self):
         cases = {
             "eqeqeq": ("if (a == b) { ping(); }\n", "app/static/js/b.js:1:7: eqeqeq"),

@@ -1933,6 +1933,7 @@ app/tests/test_worktree_gpu_lock.py	F401	0e67b77f7965904e	Existing unused import
 app/three_pass_generate.py	B023	66707b4e804936f3 5fa9d48d7d208a98	Size singleton requests with the roster rebuilt after each accepted subdivision.
 app/three_pass_generate.py	B905	717f318353c4786c	Preserve zip truncation until input lengths are checked.
 app/three_pass_generate.py	BLE001	cf65096692473d7e	run_three_pass - Boundary reports failure or records an unavailable result.
+app/three_pass_generate.py	BLE001	ef24bd2dbcdd42b7	try_turn_slip_step - The optional second look must not stop a book; the problem is returned and logged.
 app/timeline_anchors.py	E402	7a22c51f56cc8f43	Hashed by take_code_identity. An edit would invalidate saved takes.
 app/train_lora.py	B905	0e1343bba620d7d2 897e1b796f704414 0e1343bba620d7d2	Preserve zip truncation until input lengths are checked.
 app/train_lora.py	BLE001	09ae0066155b8133	module - Boundary reports failure or records an unavailable result.

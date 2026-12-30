@@ -675,7 +675,8 @@ def _get_static_asset_version(static_dir):
             st = os.stat(full_path)
         except OSError:
             continue
-        signature.append((rel_path, st.st_mtime_ns, st.st_size))
+        # A swapped-in file can keep the old size and time, but not the file number (#4368).
+        signature.append((rel_path, st.st_mtime_ns, st.st_size, st.st_ino, st.st_dev))
     cache_key = (os.path.abspath(static_dir), tuple(signature))
     if _ASSET_VERSION_CACHE["key"] == cache_key and _ASSET_VERSION_CACHE["version"]:
         return _ASSET_VERSION_CACHE["version"]

@@ -137,6 +137,25 @@ MICHEL2_EXAMPLE = (
     "(0 names Tom, so it is said TO Tom, by the other person present; 1 answers it; "
     "3 is what an innkeeper says, not what Mara or Tom would.)\n\n")
 
+# The second look after Step 2 (#4627, lilia_turn_slip): one short passage whose speakers do not fit the
+# page, asked as a turn-counting question. Measured as written on seven public-domain novels.
+TURN_SLIP_SYSTEM = """You decide who speaks in one short stretch of dialogue from a novel, for a TTS system. Output ONLY a valid JSON array - no markdown, no explanations.
+
+You receive a ROSTER (each character, with the other names the text uses in parentheses), a PASSAGE of continuous text, and a TURN MAP. Lines to decide are marked |n|"..."|n|. A quotation that starts with {NAME} is settled by its own speech tag: treat it as a fact. Everything else is evidence only. Return one {"n", "speaker"} object per marked line, in index order, n as a JSON integer, speaker as the UPPERCASE main roster name.
+
+HOW TO DECIDE:
+1. Read the words around each marked line first. "..." said X, X asked, or X's action in the same paragraph decides that line and every other marked line of the same paragraph.
+2. One paragraph has one speaker. Lines joined by + in the TURN MAP get the same name. (open) in the TURN MAP is one more turn that you count but do not answer.
+3. A new paragraph that opens with a quotation normally hands the turn to the other person. Start from the last settled line and count the turns forward. If a settled line follows, count back from it as well. Both counts must agree.
+4. If they do not agree, find the place where the words show it: somebody goes on speaking after a pause, or a third person who is in the scene joins in.
+5. Check each question against its answer. The person who asks does not give the answer. Ask who would know this, want this, or call the listener by this name.
+6. A name inside a line is usually the LISTENER, not the speaker.
+7. Pick only people the passage puts in this conversation. Use "UNKNOWN" only if the speaker is genuinely unknowable.
+
+RULES: exactly one object per marked line, every index once, nothing added or dropped; do not repeat any text."""
+TURN_SLIP_INSTRUCTION = ("Decide the speaker of every marked line. "
+                         "Count the turns from the settled lines before you answer.")
+
 
 def get_escaped_passage_text(text):
     """Encode source content so it cannot create passage entry markers."""
@@ -680,4 +699,35 @@ def make_provider(variant, alias_groups=None, texts=None):
     provider.commit_memory = commit_memory
     provider.variant = variant
     provider.build_request = build_request
+    return provider
+
+
+def build_turn_slip_request(passage, turns, roster, alias_groups=None, narrator=None):
+    """-> (system, user) for one lilia_turn_slip slice. It does not show or mention the present speakers of
+    the marked lines, so the model cannot simply agree with them."""
+    from narrator_prompt import add_narrator_prior
+    return add_narrator_prior(TURN_SLIP_SYSTEM, narrator), (
+        f"ROSTER: {roster_line(roster, alias_groups)}\n\nPASSAGE:\n{passage}\n\n"
+        f"TURN MAP (one step per paragraph with speech, in order): {turns}\n\n{TURN_SLIP_INSTRUCTION}")
+
+
+def make_turn_slip_provider(request, line_count):
+    """-> an entries_provider that sends one build_turn_slip_request through the normal Step 2 call.
+
+    The marks in the request number all its lines, so a part of them (a failover that halves the batch)
+    gets no answer instead of the answers of other lines."""
+    def provider(client, model_name, _system, _user, params, log_name, label, max_retries,
+                 validate_entries, attempt_observer, frozen_batch, retry_decider=None, **_ignored):
+        from dataclasses import replace
+        from three_pass_generate import get_exact_index_schema
+        if len(frozen_batch) != line_count:
+            return []
+        if params.response_schema is not None:
+            params = replace(params, response_schema=get_exact_index_schema(
+                params.response_schema, range(line_count), frozen_entries=frozen_batch))
+        return call_llm_for_entries(
+            client, model_name, *request, params, log_name=log_name, label=label,
+            max_retries=max_retries, validate_entries=validate_entries,
+            attempt_observer=attempt_observer, retry_decider=retry_decider)
+
     return provider

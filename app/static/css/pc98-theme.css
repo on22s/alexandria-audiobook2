@@ -558,45 +558,20 @@ html[data-theme^="pc98"] .casting-mark[aria-pressed="true"] i {
     color: var(--pc98-sel-ink);
 }
 
-/* Navbar focus overrides (beat index.html's #fff rules and keep >=3:1 on both
-   the control surface and the menu bar with a hard zero-blur frame collar). */
+/* Navbar focus overrides (beat index.html's #fff rules). The 2px gap keeps the
+   ring on the menu bar on both sides: 5.8:1 in Light and 8.8:1 in Dark. */
 html[data-theme^="pc98"] .navbar .nav-link:focus-visible {
     box-shadow: none;
 }
-html[data-theme^="pc98"] #theme-toggle:focus-visible {
+html[data-theme^="pc98"] :is(#theme-toggle, #navbarNav .nav-link.nav-pipeline.active):focus-visible {
     outline: 3px solid var(--pc98-bar-focus);
     outline-offset: 2px;
 }
-html[data-theme="pc98-dark"] #theme-toggle:focus-visible {
-    outline: 3px solid var(--pc98-title-heading);
-    outline-offset: 2px;
-    box-shadow: var(--pc98-bevel-out), 0 0 0 6px var(--pc98-frame);
-}
-html[data-theme^="pc98"] #navbarNav .nav-link.nav-pipeline.active:focus-visible {
-    outline: 3px solid var(--pc98-bar-focus);
-    outline-offset: 2px;
-}
-html[data-theme="pc98"] #navbarNav .nav-link.nav-pipeline.active:focus-visible,
-html[data-theme="pc98"] .navbar .nav-link:is(.active, [aria-current="page"]):not(.dropdown-item):focus-visible {
-    outline: 3px solid var(--pc98-title-accent);
-    outline-offset: 2px;
-    box-shadow: 0 0 0 6px var(--pc98-frame);
-}
-html[data-theme="pc98-dark"] #navbarNav .nav-link.nav-pipeline.active:focus-visible,
-html[data-theme="pc98-dark"] .navbar .nav-link:is(.active, [aria-current="page"]):not(.dropdown-item):focus-visible {
-    outline: 3px solid var(--pc98-title-heading);
-    outline-offset: 2px;
-    box-shadow: 0 0 0 6px var(--pc98-frame);
-}
-html[data-theme="pc98"] #skip-main-link:focus-visible {
-    outline: 3px solid var(--pc98-title-accent);
-    outline-offset: 2px;
-    box-shadow: var(--pc98-bevel-out), 0 0 0 6px var(--pc98-frame);
-}
-html[data-theme="pc98-dark"] #skip-main-link:focus-visible {
-    outline: 3px solid var(--pc98-bar-focus);
-    outline-offset: 2px;
-    box-shadow: var(--pc98-bevel-out), 0 0 0 6px var(--pc98-title-heading);
+/* The skip link opens on top of the menu bar, and in Dark no single colour has 3:1
+   on both the black page and the cyan bar. Black and white differ from the ring by
+   over 9:1, so one of the two colours shows on any background (#4592). */
+html[data-theme^="pc98"] #skip-main-link:focus-visible {
+    box-shadow: var(--pc98-bevel-out), 0 0 0 8px var(--pc98-field);
 }
 
 /* ── Fields ─────────────────────────────────────────────────────────────── */

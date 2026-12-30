@@ -517,7 +517,7 @@ def _load_three_pass_checkpoint(output_path, fingerprint, chunk_count=None, *,
 
 
 def _refuse_checkpoint_replay_over_edited_publication(output_path):
-    """Preserve a later edit when a completed checkpoint is replayed."""
+    """Preserve a later edit when a completed checkpoint is replayed. -> the run's manifest, or None without one."""
     from project_scope_files import capture_scope_file
     from script_selection_binding import _unique_pairs
 
@@ -529,7 +529,7 @@ def _refuse_checkpoint_replay_over_edited_publication(output_path):
     except (OSError, ValueError) as error:
         raise RuntimeError('Generation manifest could not be inspected; saved progress was preserved.') from error
     if raw is None:
-        return  # Older checkpoints have no publication receipt.
+        return None  # Older checkpoints have no publication receipt.
     try:
         value = loads_bounded(raw, object_pairs_hook=_unique_pairs,
                            parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid numeric constant')))
@@ -539,7 +539,7 @@ def _refuse_checkpoint_replay_over_edited_publication(output_path):
         raise RuntimeError('Generation manifest is invalid; saved progress was preserved.')
     receipt = value.get('publication')
     if receipt is None:
-        return  # Existing incomplete and legacy checkpoints remain available.
+        return value  # Existing incomplete and legacy checkpoints remain available.
     if value.get('status') != 'complete':
         raise RuntimeError('Generation publication receipt is inconsistent; saved progress was preserved.')
     if (not isinstance(receipt, dict) or not isinstance(receipt.get('script_sha256'), str)
@@ -551,6 +551,21 @@ def _refuse_checkpoint_replay_over_edited_publication(output_path):
         raise RuntimeError('Published script could not be inspected; saved progress was preserved.') from error
     if current['sha256'] != receipt['script_sha256']:
         raise RuntimeError('The published script changed after this checkpoint; saved progress and edits were preserved. Use Start over in Generate to begin again.')
+    return value
+
+
+def get_pasted_entries(manifest, fingerprint):
+    """The entries whose speaker or delivery note the user pasted in the recovery panel, as this run's manifest says.
+
+    Checkpoints from before the second look (#4627) do not hold them, and only an incomplete manifest still does.
+    """
+    units = (manifest or {}).get('recovered_units')
+    if (not isinstance(units, list) or manifest.get('status') != 'incomplete'
+            or get_run_fingerprint_identity(manifest.get('fingerprint')) != get_run_fingerprint_identity(fingerprint)):
+        return set()
+    return {index for unit in units if isinstance(unit, dict) and unit.get('resolution') == 'manual'
+            and unit.get('pass') in ('attribute', 'instruct') and isinstance(unit.get('batch_indices'), list)
+            for index in unit['batch_indices'] if type(index) is int}
 
 
 def _save_three_pass_checkpoint(output_path, fingerprint, stage, segmented,
@@ -559,7 +574,7 @@ def _save_three_pass_checkpoint(output_path, fingerprint, stage, segmented,
                                 failed=None, model_binding=None,
                                 diagnostic_segment_resume=None, checkpoint_writer=None,
                                 pass2_keep_scope=None, checkpoint_spec_digest=None,
-                                segment_chunk_counts=None, reasoning_allowance=None):
+                                segment_chunk_counts=None, reasoning_allowance=None, turn_slip=None):
     """`failed` (only on a pass-1 fail-fast) carries what the recovery panel
     needs to show and to validate a hand-supplied segmentation: the failed
     chunk's number, its exact source text, how many chunks there are, and the
@@ -578,6 +593,8 @@ def _save_three_pass_checkpoint(output_path, fingerprint, stage, segmented,
         data["segment_chunk_counts"] = segment_chunk_counts
     if reasoning_allowance is not None and reasoning_allowance > 0:
         data["reasoning_allowance"] = reasoning_allowance
+    if turn_slip is not None:
+        data["turn_slip"] = turn_slip
     if checkpoint_spec_digest is not None:
         data[CHECKPOINT_DIGEST] = checkpoint_spec_digest
     path = three_pass_checkpoint_path(output_path)

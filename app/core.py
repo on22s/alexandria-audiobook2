@@ -35,7 +35,7 @@ from audio_generation_owner import (AUDIO_GENERATION_CANCELLED, AudioGenerationC
                                     ensure_audio_generation_owner, get_audio_generation_owner)
 from project import ProjectManager
 from config_settings import load_app_config
-from diagnostics import redact_text
+from diagnostics import get_redacted_credentials, redact_text
 from json_metadata import safe_load_json
 from utils import get_app_config_path, get_app_storage_path, get_runtime_data_dir, is_path_inside, secure_filename
 from lmstudio_settings import (get_active_llm_config, get_current_status, get_effective_max_tokens,
@@ -46,9 +46,9 @@ from experiments.gpu_guard import acquire_gpu_lock, release_gpu_lock
 from task_ownership import (acquire_task_lease, ensure_startup_recovery, get_task_resource_path,
                             ensure_task_resources_available, TaskAdmissionBusy, TaskOwnershipBusy,
                             TaskResourceBusy)
-from file_access import get_file_refusal, get_task_failure_text
-from review_startup import (get_exception_evidence, get_safe_command_line, get_safe_error,
-                            get_safe_file_name, record_failure)
+from file_access import get_file_refusal, get_task_failure_text as get_unmasked_failure_text
+from review_startup import (get_exception_evidence, get_safe_command_line, get_safe_file_name,
+                            get_safe_error as get_unmasked_safe_error, record_failure)
 from windows_subprocess_owner import WindowsOwnerCleanupError
 
 
@@ -176,6 +176,31 @@ __all__ = (
 
 
 logger = logging.getLogger("AlexandriaUI")
+
+
+def _get_credential_free_error(error):
+    """-> an error of the same name whose text has its credentials masked, for the two formatters below (#4697).
+
+    They cut each path to its file name. That can cut `api_key=` off a key that
+    contains a slash, and then nothing marks the rest as a key. So mask first.
+    """
+    name = type(error).__name__
+    if isinstance(error, OSError) and error.strerror:
+        return type(name, (OSError,), {})(error.errno, get_redacted_credentials(str(error.strerror)))
+    return type(name, (Exception,), {})(get_redacted_credentials(str(error)))
+
+
+def get_safe_error(error):
+    """`review_startup.get_safe_error` without credentials, for every log line of this module."""
+    return get_unmasked_safe_error(_get_credential_free_error(error))
+
+
+def get_task_failure_text(error):
+    """`file_access.get_task_failure_text` without credentials, for the run history."""
+    refusal = get_file_refusal(error)
+    if refusal is not None:
+        return get_redacted_credentials(refusal.message)
+    return get_unmasked_failure_text(_get_credential_free_error(error))
 
 
 def _warn_corrupted_json(kind: str, path: str, action: str, e: Exception) -> None:

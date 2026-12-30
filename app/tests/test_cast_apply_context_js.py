@@ -55,3 +55,8 @@ c._selectedCast='A';const freshIndex=posts.length,fresh=c.openCastApply();posts[
         fixture = Path(__file__).with_name('cast_apply_left_fixture.js')
         result = subprocess.run(['node', str(fixture), str(SOURCE)], capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_a_late_reload_or_match_keeps_the_view_and_the_result_of_the_save(self):
+        fixture = Path(__file__).with_name('cast_panel_reload_fixture.js')
+        result = subprocess.run(['node', str(fixture), str(SOURCE)], capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)

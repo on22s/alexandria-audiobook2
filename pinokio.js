@@ -134,12 +134,18 @@ module.exports = {
       }]
     }
 
+    const moving = info.exists("app/.env-next")
+    const finishMove = "Finish the Python update"
+
     // STATE: NOT_INSTALLED - auto-run install
     if (!installed) {
+      // An update that stops between its two renames leaves both of these folders and no app/env.
+      // install.js then puts the old environment back and goes on, so this is no new install (#4229).
+      const stopped = moving && info.exists("app/.env-previous")
       return [{
         default: true,
-        icon: "fa-solid fa-plug",
-        text: "Install",
+        icon: stopped ? "fa-solid fa-triangle-exclamation" : "fa-solid fa-plug",
+        text: stopped ? finishMove : "Install",
         href: "install.js"
       }]
     }
@@ -181,11 +187,10 @@ module.exports = {
       )))
       return results.every(result => result.status === "fulfilled")
     }
-    const moving = info.exists("app/.env-next")
     const ready = await canStartApp()
     const getRepairText = async () => {
       if (moving) {
-        return "Finish the Python update"
+        return finishMove
       }
       if (!ready) {
         return "Repair app Python environment"

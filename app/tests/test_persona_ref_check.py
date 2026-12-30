@@ -6,6 +6,7 @@ import io
 import json
 import math
 import os
+import re
 import tempfile
 import unicodedata
 import unittest
@@ -13,6 +14,9 @@ import wave
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import tests.hypothesis_profile  # noqa: F401 - activates deterministic CI profile
+from hypothesis import example, given, strategies as st
 
 import generate_personas as personas
 import persona_ref_check as ref_check
@@ -197,6 +201,33 @@ class ReferenceClipVerifyTests(unittest.TestCase):
         with patch.object(ref_check, "MAX_CELLS", 10):
             with self.assertRaises(ref_check.SpeechComparisonUnavailable):
                 ref_check.score_reference_transcript("one two three four", "one two three four")
+
+    def test_thai_sara_am_scores_the_same_in_each_spelling(self):
+        """SARA AM is one character or NIKHAHIT + SARA AA, and Whisper can write either (#4368)."""
+        with patch.object(ref_check, "get_reference_runtime", return_value=(self.runtime, "th")), \
+             patch.object(ref_check, "transcribe_reference_clip", return_value="\u0e19\u0e49\u0e4d\u0e32"):
+            report = ref_check.verify_reference_clip(self.clip, "\u0e19\u0e49\u0e33", self.root, language="Thai")
+        self.assertEqual(("ok", 1.0, 0), (report["status"], report["score"], report["differences"]))
+        # The report keeps what Whisper wrote.
+        self.assertEqual("\u0e19\u0e49\u0e4d\u0e32", report["transcript"])
+        # Another vowel is another word, and a NIKHAHIT without SARA AA is not a SARA AM.
+        for expected, heard in (("\u0e19\u0e33", "\u0e19\u0e32"), ("\u0e19\u0e49\u0e33", "\u0e19\u0e33"),
+                                ("\u0e2a\u0e4d", "\u0e2a\u0e33"), ("\u0e2a\u0e4d", "\u0e2a")):
+            with self.subTest(expected=expected, heard=heard):
+                self.assertEqual(0.0, ref_check.score_reference_transcript(expected, heard)["score"])
+
+    # A syllable is a consonant, then a tone mark or none, then SARA AM, SARA AA or no vowel.
+    @given(st.lists(st.from_regex("[\u0e01-\u0e23][\u0e48-\u0e4b]?[\u0e33\u0e32]?", fullmatch=True),
+                    min_size=1, max_size=12), st.sampled_from(("", " ")))
+    @example([f"\u0e19{tone}\u0e33" for tone in ("", "\u0e48", "\u0e49", "\u0e4a", "\u0e4b")], "")
+    def test_the_spelling_of_sara_am_never_changes_a_score(self, syllables, separator):
+        text = separator.join(syllables)
+        exact = ref_check.score_reference_transcript(text, text)
+        # The tone mark can come before the NIKHAHIT (as in NFKC) or after it.
+        for spelling in ("\\1\u0e4d\u0e32", "\u0e4d\\1\u0e32"):
+            other = re.sub("([\u0e48-\u0e4b]?)\u0e33", spelling, text)
+            self.assertEqual(exact, ref_check.score_reference_transcript(text, other))
+            self.assertEqual(exact, ref_check.score_reference_transcript(other, text))
 
     def test_multilingual_options_drop_cjk_word_splits_and_guard_language_flag(self):
         with patch.object(ref_check.word_timing, "get_asr_options",
