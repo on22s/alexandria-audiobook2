@@ -1499,18 +1499,42 @@ ghislaine_book_journal._save_journal(root, {'version':3,'phase':'publishing'}, c
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux inode generation qualification')
     def test_linux_generation_distinguishes_a_reused_inode_number(self):
+        import fcntl
+
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'probe'
             path.write_bytes(b'same')
             first = books.get_book_file_generation(path)
-            if first is None:
-                self.skipTest('filesystem does not report inode generations')
+            self.assertEqual(first, books.get_book_file_generation(path))
             inode = path.stat().st_ino
             path.unlink()
             path.write_bytes(b'same')
-            if path.stat().st_ino != inode:
-                self.skipTest('filesystem did not reuse the inode number')
-            self.assertNotEqual(first, books.get_book_file_generation(path))
+            second = books.get_book_file_generation(path)
+            self.assertEqual(first is None, second is None)
+            if first is not None and path.stat().st_ino == inode:
+                self.assertNotEqual(first, second)
+
+            # Hold the file and inode fixed. Only the kernel's generation changes.
+            inode = path.stat().st_ino
+            generation = 7
+
+            def read_generation(fd, request, buffer):
+                self.assertEqual(inode, os.fstat(fd).st_ino)
+                self.assertEqual(ghislaine_book_path_identity._FS_IOC_GETVERSION, request)
+                buffer[:4] = generation.to_bytes(4, sys.byteorder)
+                return 0
+
+            with patch.object(fcntl, 'ioctl', read_generation):
+                row = {'old_file_generation': books.get_book_file_generation(path)}
+                self.assertEqual(7, row['old_file_generation'])
+                current = ghislaine_book_path_identity._is_book_file_generation_current
+                self.assertTrue(current(row, 'old_file_generation', path))
+                generation = 0x80000007
+                self.assertEqual(generation, books.get_book_file_generation(path))
+                self.assertFalse(current(row, 'old_file_generation', path))
+            with patch.object(fcntl, 'ioctl', side_effect=OSError(errno.ENOTTY, 'unsupported')):
+                self.assertIsNone(books.get_book_file_generation(path))
+                self.assertFalse(current(row, 'old_file_generation', path))
 
     def test_oversized_or_duplicate_journal_is_refused_without_mutation(self):
         for raw in (b' ' * 65, b'{"version":1,"version":2}'):
