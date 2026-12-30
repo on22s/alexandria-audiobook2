@@ -46,6 +46,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
 from functools import cache, partial
+from itertools import chain, islice
 from pathlib import PurePosixPath
 from urllib.parse import unquote
 
@@ -175,6 +176,7 @@ from norn_readaloud_markup import (
     _ensure_not_cancelled,
     _event_index,
     _format_clock_ms,
+    _get_script_words,
     _inline_events,
     _is_textless_element,
     _overlay_duration_ms,
@@ -218,6 +220,8 @@ from norn_readaloud_alignment import (
     get_word_alignment_score,
     map_spine_to_chunks,
 )
+from source_normalization import strip_known_front_matter, strip_publisher_matter
+from speech_policy import SCENE_BREAK_MARKER
 
 __all__ = [
     "EPUB_MAX_EXPANDED_BYTES",
@@ -505,6 +509,7 @@ def _build_matching_book(script_entries, **inputs):
     """
     from speech_text import SAVED_SPEECH_READINGS, SPEECH_BEFORE_4343, get_speech_normalization
     texts = {}
+    inputs["get_removed_text"] = cache(partial(_get_removed_source_text, inputs["retained_epub_bytes"]))
     today = _matched_book.set((True, texts))
     try:
         return _build_from_either_html(script_entries=script_entries, **inputs), script_entries
@@ -662,6 +667,12 @@ _RUBY_SCAN_ERRORS = (ValueError, ET.ParseError, OSError, EOFError, RuntimeError,
                      *EPUB_CORRUPT_ARCHIVE_ERRORS, *_EXTRA_CORRUPT_ZIP_ERRORS)
 
 
+def _is_narrated_spine_item(item, manifest):
+    return (item.get("linear") is not False
+            and not is_navigation_document(manifest.get(item.get("idref"), {}).get("properties"))
+            and is_html_document(item.get("media_type") or ""))
+
+
 def _has_decomposed_chapter(archive_bytes, *, seen=(), cancel_check=None, legacy_bodyless_root=False):
     """Return whether an unread narrated chapter has a decomposed ruby reading."""
     opf_path, _package, _namespace, manifest, spine, _meta = get_spine_documents(archive_bytes)
@@ -670,11 +681,7 @@ def _has_decomposed_chapter(archive_bytes, *, seen=(), cancel_check=None, legacy
     for item in spine:
         _ensure_not_cancelled(cancel_check)
         media_type = item.get("media_type") or ""
-        manifest_item = manifest.get(item.get("idref"), {})
-        if (item.get("linear") is False
-                or is_navigation_document(manifest_item.get("properties"))
-                or not is_html_document(media_type)
-                or (item["path"], media_type) in checked):
+        if not _is_narrated_spine_item(item, manifest) or (item["path"], media_type) in checked:
             continue
         root, segments, _full = get_xhtml_segments(
             archive_bytes, item["path"], media_type=media_type,
@@ -696,7 +703,7 @@ def _build_by_either_ruby_rule(**options):
     decomposed = []
     checked = []
     try:
-        return _build_epub_readaloud(
+        return _build_with_or_without_removed_text(
             on_decomposed_reading=decomposed.append,
             on_chapter_checked=checked.append,
             **options)
@@ -715,7 +722,7 @@ def _build_by_either_ruby_rule(**options):
                     seen=checked,
                     cancel_check=cancel_check,
                     legacy_bodyless_root=options.get("aligned_rows") is None):
-                return _build_epub_readaloud(older_ruby=True, **options)
+                return _build_with_or_without_removed_text(older_ruby=True, **options)
         except _ExportCancelledError:
             raise
         except _SynchronizationRefusal as older:
@@ -729,9 +736,124 @@ def _build_by_either_ruby_rule(**options):
         raise
 
 
+def _get_removed_source_text(archive_bytes):
+    """Return the text that source preparation cuts from the start and from the end of this book.
+
+    The functions that prepare the narration decide this, so the export can
+    never leave out a page that they keep (#4720).
+    """
+    from routers.script import extract_epub_text
+    text = extract_epub_text("retained.epub", archive_bytes=archive_bytes)
+    kept = strip_publisher_matter(strip_known_front_matter(text)[0])[0]
+    start = text.find(kept)
+    # Notices inside the book leave no single kept text. Such a book still refuses.
+    return (text[:start], text[start + len(kept):]) if start >= 0 else ("", "")
+
+
+def _get_letters(text):
+    """Extraction and segments differ in spaces, and in the pause that extraction adds."""
+    return "".join(text.replace(SCENE_BREAK_MARKER, "").split())
+
+
+def _get_text_after(text, start, labels):
+    """Return ``text`` after ``start``, or None. Navigation labels, which no page holds, may precede it."""
+    while not text.startswith(start):
+        label = next((label for label in labels if text.startswith(label)), None)
+        if label is None:
+            return None
+        text = text[len(label):]
+    return text[len(start):]
+
+
+def _get_removed_segments(archive_bytes, removed_text, *, legacy_bodyless_root=False, cancel_check=None):
+    """Return the segments of the removed text as (path, segment index, text), for each end of the book.
+
+    Both runs start at an end of the book and stop at the first segment that
+    source preparation keeps. The second run lists the last segment first.
+    """
+    opf_path, _package, _namespace, manifest, spine, meta = get_spine_documents(archive_bytes)
+    declared_paths = get_declared_manifest_paths(manifest)
+    chapters = [item for item in spine if _is_narrated_spine_item(item, manifest)]
+    runs = []
+    # Read the end of the book backwards, so that both runs lead to the story.
+    for text, step in zip(removed_text, (1, -1), strict=True):
+        rest = _get_letters(text)[::step]
+        labels = sorted(filter(None, (_get_letters(entry["label"])[::step] for entry in meta["toc"])),
+                        key=len, reverse=True)
+        run = []
+        for item in chapters[::step]:
+            if not rest:
+                break
+            _ensure_not_cancelled(cancel_check)
+            _root, segments, _full = get_xhtml_segments(
+                archive_bytes, item["path"], media_type=item["media_type"], declared_paths=declared_paths,
+                package_path=opf_path, legacy_bodyless_root=legacy_bodyless_root)
+            for index, segment in list(enumerate(segments))[::step]:
+                rest = _get_text_after(rest, _get_letters(segment["text"])[::step], labels) if rest else None
+                if rest is None:
+                    break
+                run.append((item["path"], index, segment["text"]))
+        runs.append(run)
+    return runs
+
+
+def _get_unspoken_part(run, script_entries, step):
+    """Return a removed run without the segments next to the story that this script speaks.
+
+    An older version of the app may have cut less than today's.
+    """
+    words, starts = [], []
+    for _path, _index, text in run:
+        starts.append(len(words))
+        words.extend(get_spoken_words(text)[::step])
+    spoken = list(islice(chain.from_iterable(
+        _get_script_words(entry["prepared_text"])[::step] for entry in script_entries[::step]), len(words)))
+    for row, start in enumerate(starts):
+        if start < len(words) and words[start:] == spoken[:len(words) - start]:
+            return run[:row]
+    return run
+
+
+def _build_with_or_without_removed_text(*, get_removed_text, **options):
+    """Build from all of the book, then without the text that source preparation removed (#4720)."""
+    try:
+        return _build_epub_readaloud(**options)
+    except _SynchronizationRefusal as error:
+        refusal = error
+    runs = [[], []]
+    try:
+        runs = _get_removed_segments(
+            options["retained_epub_bytes"], get_removed_text(),
+            legacy_bodyless_root=options.get("aligned_rows") is None, cancel_check=options.get("cancel_check"))
+    except _ExportCancelledError:
+        raise
+    except Exception as error:
+        if not isinstance(error, _RUBY_SCAN_ERRORS):
+            logging.getLogger("AlexandriaUI").exception("Unexpected error while reading the source text again.")
+    tried = [[]]
+    for removed in (runs, [_get_unspoken_part(run, options["script_entries"], step)
+                           for run, step in zip(runs, (1, -1), strict=True)]):
+        rows = list(chain.from_iterable(removed))
+        if rows in tried:
+            continue
+        tried.append(rows)
+        unspoken = {}
+        for path, index, text in rows:
+            unspoken.setdefault(path, {})[index] = text
+        try:
+            return _build_epub_readaloud(unspoken=unspoken, **options)
+        except _SynchronizationRefusal as other:
+            # Name the place in the story, unless more of the script fitted before.
+            fitted, other_fitted = (getattr(error, "fitted", None) for error in (refusal, other))
+            if fitted is not None and (other_fitted is None or other_fitted >= fitted):
+                refusal = other
+    raise refusal
+
+
 def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, script_entries,
                           cancel_check=None, aligned_rows=None, source_normalizations=None,
-                          older_ruby=False, on_decomposed_reading=None, on_chapter_checked=None):
+                          older_ruby=False, on_decomposed_reading=None, on_chapter_checked=None,
+                          unspoken=None):
     """Build the archive from the chapters as they are.
 
     audio_bytes: exported MP3 bytes bound to the sidecar timeline.
@@ -743,6 +865,7 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
     older_ruby: read every chapter by the ruby rule from before #4019.
     on_decomposed_reading: called with the path of each chapter that this rule reads differently.
     on_chapter_checked: called with (path, media_type) after each narrated chapter is read.
+    unspoken: {path: {segment index: text}} that source preparation removed and the script leaves out.
     Returns (epub_bytes, report).
     """
     if not script_entries:
@@ -801,8 +924,11 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
 
     def _sync_chapter(spine_path, mtype, ch_root, ch_segments, *,
                       start_cursor, start_carry, start_consumed, legacy_joined):
+        removed = (unspoken or {}).get(spine_path, {})
         ch_mapping, ch_cursor, ch_consumed = map_spine_to_chunks(
-            ch_segments, script_entries, start=start_cursor, allow_span=True,
+            [{**segment, "text": ""} if removed.get(index) == segment["text"] else segment
+             for index, segment in enumerate(ch_segments)],
+            script_entries, start=start_cursor, allow_span=True,
             optional_titles=_get_optional_titles(ch_root, ch_segments, meta.get("toc") or [],
                                                  spine_path, _get_excluded_tags(mtype)),
             carry=start_carry, allow_open_end=True,
@@ -996,6 +1122,24 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             # Image-only / empty XHTML (cover, title page): no narration
             # required and no chunks consumed; real visible text still maps.
             continue
+        removed = (unspoken or {}).get(spine_item["path"])
+        if removed:
+            whole = len(removed) == len(segments)
+            skipped_spine_items.append({
+                "resource": spine_item["path"],
+                "reason": "removed_from_source" if whole else "partly_removed_from_source",
+                "message": ("Source preparation removed this page, so it is not narrated." if whole else
+                            "Source preparation removed part of this page. "
+                            "That part is not narrated and has no highlight.")})
+            if whole:
+                # A closing page can leave its navigation label in the narration, without a highlight.
+                labels = _get_optional_titles(root, segments, meta["toc"], spine_item["path"],
+                                              _get_excluded_tags(mtype))
+                for label in chain.from_iterable(labels.values()):
+                    if smil_records and cursor < len(script_entries) and (
+                            _get_script_words(script_entries[cursor]["prepared_text"]) == get_spoken_words(label)):
+                        cursor += 1
+                continue
 
         try:
             synced = _sync_chapter(

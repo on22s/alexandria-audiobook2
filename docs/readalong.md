@@ -176,6 +176,15 @@ snapshot separately guards the original TXT identity.
   writes no overlay for it. A script saved before this rule was shared still
   contains its text; the build then fails closed rather than placing the
   audio against the wrong document, so re-import the book.
+- Source preparation cuts publisher pages and Project Gutenberg notices from
+  the start and the end of the narration, but the EPUB still has them (#4720).
+  If the whole book does not fit the script, the export asks the same functions
+  what they cut from this EPUB, and tries again without that text. The page stays
+  in the book as it was, with no overlay. If only part of the page was cut, the
+  rest of it keeps its highlight. The report names the page in
+  `skipped_spine_items`, with the reason `removed_from_source` or
+  `partly_removed_from_source`. All other text must still match, so a missing
+  chapter or a changed word fails closed.
 - Retention (R5 original-bytes authority): original EPUB bytes are retained
   under the existing upload transaction (`upload_file` in `app/routers/ruijerd_script_uploads.py`)
   as `<stem>.source.epub` beside the extracted TXT, under the same quota
