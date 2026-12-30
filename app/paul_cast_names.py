@@ -8,7 +8,9 @@ import collections
 import functools
 import re
 import unicodedata
+from english_noun_heads import HUMAN_ROLE_NOUNS
 from luke_group_labels import (
+    _EXTRA_PERSON_NOUNS,
     _JA_HONORIFIC_ENDINGS,
     _JA_SPOKEN_ROLES,
     _JA_STANDALONE_SURNAMES,
@@ -69,11 +71,12 @@ def _get_attestation_tokens(source_text):
     return cleaned_text, tokens, index
 
 
-def _iter_label_occurrences(label_keys, tokens, index):
+def _iter_label_occurrences(label_keys, tokens, index, *, anchor=0):
     width = len(label_keys)
-    for pos in index.get(label_keys[0], ()):
-        if pos + width <= len(tokens) and all(tokens[pos + offset][0] == label_keys[offset]
-                                              for offset in range(width)):
+    for match in index.get(label_keys[anchor], ()):
+        pos = match - anchor
+        if pos >= 0 and pos + width <= len(tokens) and all(tokens[pos + offset][0] == label_keys[offset]
+                                                           for offset in range(width)):
             yield tokens[pos][1], tokens[pos + width - 1][2]
 
 
@@ -899,7 +902,7 @@ def _is_isolated_description_alias(label, text):
         words[0] == "l" or label[1:2] not in ("'", "\u2019")) and _get_label_style(label, text) != "name"
 
 
-def _get_name_without_title(label):
+def _get_name_without_title(label, single_names=()):
     """FREDERICK WENTWORTH for CAPTAIN FREDERICK WENTWORTH. A label stays as it is if no title comes off.
 
     MRS. JOHN DASHWOOD has her husband's name after the title, so hers stays. In ST. JOHN RIVERS, the St. is part of the name.
@@ -908,52 +911,81 @@ def _get_name_without_title(label):
     titles, words = _get_speaker_title_and_words(label, compare_aliases=True)
     if _DESCRIPTION_START_WORDS.issuperset(titles) or "st" in titles or _MARRIED_WOMAN_TITLES.intersection(titles):
         return label
-    return " ".join(words)
+    plain = " ".join(words)
+    # LADY JOHN RUSSELL can have her husband's first name. The alias CATHERINE proves that LADY CATHERINE DE BOURGH has her own.
+    if {"lady", "princess"}.intersection(titles) and _get_name_words(plain)[:1] not in single_names:
+        return label
+    return plain
 
 
 def _is_first_name_and_surname(label, text):
     """True for JOHN DASHWOOD if the book writes John Dashwood, and for HENRY VAN DER LUYDEN.
 
     VAN DER LUYDEN and ST. CLARE are surnames. Queen of Hearts and Charles the butler have a small word that no name has.
+    MRS. KNIGHTLEY and LADY JOHN RUSSELL kept the title, so they have no first name of their own.
     """
+    from pass_quality import _get_speaker_title_and_words
+
     def is_spelled_as_name(words):
         """A name can have a small "van" in it, and any small word right after that: van der, de la, van 't."""
         keys = ["", *map(get_speaker_identity_key, words)]
         return all(not word[0].islower() or {before, key} & _NAME_START_WORDS for word, before, key in zip(words, keys[:-1], keys[1:], strict=True))
 
     first, *others = _get_name_words(label) or ("",)
-    if not others or first in _NAME_START_WORDS | _DESCRIPTION_START_WORDS | {"st", "saint"}:
+    if not others or first in _NAME_START_WORDS | _DESCRIPTION_START_WORDS or _get_speaker_title_and_words(label, compare_aliases=True)[0]:
+        return False
+    # Capitals can hide the small words of CAPTAIN OF THE GUARD and CHARLES THE OLD BUTLER. "The" can be a name: Nguyen The Pham.
+    if "of" in (first, *others) or others[0] == "the" and others[-1] in HUMAN_ROLE_NOUNS | _EXTRA_PERSON_NOUNS:
         return False
     cleaned, tokens, index = _get_attestation_tokens(text)
-    spelled = [cleaned[start:end] for start, end in _iter_label_occurrences(_get_words(label), tokens, index)]
-    spelled = [words for words in spelled if not words.isupper()] or spelled      # A chapter title proves nothing.
-    return any(is_spelled_as_name(_ATTESTATION_TOKEN_RE.findall(words)) for words in spelled)
+    keys = _get_words(label)
+    anchor = min(range(len(keys)), key=lambda offset: len(index.get(keys[offset], ())))
+    caps = mixed = False
+    for start, end in _iter_label_occurrences(keys, tokens, index, anchor=anchor):
+        span = cleaned[start:end]
+        if span.isupper():
+            caps = True
+        else:
+            mixed = True
+            if is_spelled_as_name(_ATTESTATION_TOKEN_RE.findall(span)):
+                return True
+    return caps and not mixed
 
 
-def get_cast_with_full_names(cast, dropped, text):
+def get_cast_with_full_names(cast, dropped, text, *, isolated=()):
     """The finished cast with the full name of each person, where only one person can have it (#4610).
 
     CHARLES [CHARLES MUSGROVE] next to CHARLES HAYTER becomes CHARLES MUSGROVE [CHARLES], and MR. JOHN DASHWOOD gets the alias
     JOHN DASHWOOD. Nobody loses a label, and no two rows become one. ``dropped`` has the labels that the build refused.
+    ``isolated`` has rows that the build adds after this step, so their names are taken too.
     """
-    plain_names = [{label: _get_name_without_title(label) for label in (item["name"], *item["aliases"])} for item in cast]
+    plain_names = []
     owners, first_names, claimants = collections.Counter(), collections.Counter(), {}
-    for names in plain_names:
+    for item in (*cast, *isolated):
+        labels = (item["name"], *item["aliases"])
+        single_names = {words for label in labels if len(words := _get_name_words(label)) == 1}
+        names = {label: _get_name_without_title(label, single_names) for label in labels}
+        plain_names.append(names)
         owners.update({get_speaker_identity_key(label) for label in names.values()})
         first_names.update({word for label in names.values() for word in _get_name_words(label)[:1]})
     for alias, owner, _ in dropped:
-        claimants.setdefault(get_speaker_identity_key(alias), set()).add(get_speaker_identity_key(owner))
+        claimants.setdefault(get_speaker_identity_key(_get_name_without_title(alias)), set()).add(get_speaker_identity_key(owner))
     result = []
-    for item, names in zip(cast, plain_names, strict=True):
+    for item, names in zip(cast, plain_names[:len(cast)], strict=True):
         name, aliases, plain = item["name"], item["aliases"], names[item["name"]]
         words, own, key = _get_name_words(name), {*map(get_speaker_identity_key, names)}, get_speaker_identity_key(plain)
         if len(words) == 1 and first_names[words[0]] > 1:
             # EDWARD REED is another full name of CHARLES. COUSIN CHARLES is none.
-            full = {get_speaker_identity_key(other) for other in names.values()
+            full = {get_speaker_identity_key(other): other for other in names.values()
                     if words[0] not in _get_name_words(other)[1:] and _is_first_name_and_surname(other, text)}
-            lead = next((alias for alias in aliases if get_speaker_identity_key(alias) in full and _get_name_words(alias)[:1] == words), None)
-            if lead and len(full) == 1 and owners[get_speaker_identity_key(lead)] == 1:
-                name, aliases = lead, [name, *(alias for alias in aliases if alias != lead)]
+            if len(full) == 1:
+                lead_key, lead = next(iter(full.items()))
+                lead = next((alias for alias in aliases if get_speaker_identity_key(alias) == lead_key), lead)
+                kept = [name, *(alias for alias in aliases if alias != lead)]
+                if (_get_name_words(lead)[:1] == words and owners[lead_key] == 1
+                        and own.issuperset(claimants.get(lead_key, ()))
+                        and all(_is_build_alias_allowed(alias, lead) for alias in kept)):
+                    name, aliases = lead, kept
         elif (key not in own and owners[key] == 1 and own.issuperset(claimants.get(key, ()))
                 and _is_build_alias_allowed(plain, name) and _is_first_name_and_surname(plain, text)):
             aliases = [*aliases, plain]

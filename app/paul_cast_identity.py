@@ -303,7 +303,7 @@ def _get_cast_with_waiting_names(cast, dropped):
     return [*cast, *new], [drop for drop in dropped if drop[2] != _HELD_NAME_REASON] + waiting
 
 
-def _get_finished_cast(cast, dropped, replies, rows, text, answers=()):
+def _get_finished_cast(cast, dropped, replies, rows, text, answers=(), *, isolated=()):
     """(cast, dropped) after the last steps of a build. ``replies`` has the rows of each reply, ``rows`` the accepted ones."""
     cast, dropped = _get_cast_with_waiting_names(cast, dropped)
     cast, dropped = get_cast_with_held_aliases(cast, dropped, replies, text, answers)
@@ -319,7 +319,8 @@ def _get_finished_cast(cast, dropped, replies, rows, text, answers=()):
     rows = [*rows, *({"name": name, "aliases": others} for name, *others in held.values())]
     cast = cast + [{"name": name, "aliases": []} for name in _get_lost_names(cast, rows, text)
                    if get_speaker_identity_key(name) not in groups]
-    return get_cast_with_full_names(cast, dropped, text), dropped
+    normalized = get_cast_with_full_names(cast, dropped, text, isolated=isolated)
+    return [*normalized, *isolated], dropped
 
 
 def _get_claims(rows):

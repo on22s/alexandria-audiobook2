@@ -7,8 +7,10 @@ import itertools
 import json
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import cast_list
+import paul_cast_names
 import paul_cast_parts
 from three_pass_generate import get_cast_from_data
 
@@ -69,9 +71,10 @@ class PlainFullNameTest(unittest.TestCase):
         for label, plain in (
                 ("Dr. Henry Jekyll", "HENRY JEKYLL"), ("Doctor Henry Jekyll", "HENRY JEKYLL"), ("Mister John Reed", "JOHN REED"),
                 ("Captain Frederick Wentworth", "FREDERICK WENTWORTH"), ("Miss Jane Fairfax", "JANE FAIRFAX"),
-                ("Sir Percival Glyde", "PERCIVAL GLYDE"), ("Lady Catherine de Bourgh", "CATHERINE DE BOURGH"),
+                ("Sir Percival Glyde", "PERCIVAL GLYDE"),
                 ("Dr. Abraham van Helsing", "ABRAHAM VAN HELSING"), ("Mr. Henry van der Luyden", "HENRY VAN DER LUYDEN"), ("Major General John Reed", "JOHN REED"),
-                ("the Reverend John Reed", "JOHN REED"), ("Mr. J. B. Reed", "J. B. REED")):
+                ("the Reverend John Reed", "JOHN REED"), ("Mr. J. B. Reed", "J. B. REED"),
+                ("Mr. Nguyen The Pham", "NGUYEN THE PHAM")):
             with self.subTest(label=label):
                 self.assertEqual({label.upper(): [plain], "ELINOR": []},
                                  build_both([(label.upper(), []), ("ELINOR", [])], label, "Elinor"))
@@ -84,8 +87,31 @@ class PlainFullNameTest(unittest.TestCase):
                 self.assertEqual({label.upper(): [], "ELINOR": []},
                                  build_both([(label.upper(), []), ("ELINOR", [])], label, "Elinor"))
 
+    def test_lady_with_a_given_name_alias_can_gain_her_full_name(self):
+        rows, others = [("LADY CATHERINE DE BOURGH", ["CATHERINE"])], [("LADY LUCAS", []), ("LADY RUSSELL", [])]
+        self.assertEqual({"LADY CATHERINE DE BOURGH": ["CATHERINE", "CATHERINE DE BOURGH"], **dict(others)},
+                         build_both(rows + others, "Lady Catherine de Bourgh", "Catherine", "Lady Lucas", "Lady Russell"))
+
+    def test_married_lady_does_not_gain_her_husbands_name(self):
+        labels = ("Lady John Russell", "Princess Rupert Vane", "Fanny", "Lord John Russell", "Lord John")
+        for wife in ("LADY JOHN RUSSELL", "PRINCESS RUPERT VANE"):
+            for husband in ([], [("LORD JOHN", [])]):
+                rows = [(wife, ["FANNY"]), *husband]
+                self.assertEqual(dict(rows), build_both(rows, *labels))
+
+    def test_capitals_do_not_turn_a_description_into_a_name(self):
+        for label in ("Queen Of Hearts", "CAPTAIN OF THE GUARD"):
+            with self.subTest(label=label):
+                self.assertEqual({label.upper(): []}, build_both([(label.upper(), [])], label))
+        for label in ("CHARLES THE BUTLER", "CHARLES THE OLD BUTLER", "Charles The Old Butler", "CHARLES OF THE GUARD", "Charles Of The Guard"):
+            with self.subTest(label=label):
+                rows = [("CHARLES", [label.upper()]), ("CHARLES HAYTER", [])]
+                self.assertEqual(dict(rows), build_both(rows, "CHARLES", label, "CHARLES HAYTER"))
+
     def test_a_chapter_title_in_capitals_does_not_turn_a_description_into_a_name(self):
         self.assertEqual({"QUEEN OF HEARTS": []}, build_both([("QUEEN OF HEARTS", [])], "Queen of Hearts", "the QUEEN OF HEARTS"))
+        rows = [("CHARLES", ["CHARLES THE BOLD"]), ("CHARLES HAYTER", [])]
+        self.assertEqual(dict(rows), build_both(rows, "Charles", "Charles the bold", "CHARLES THE BOLD", "Charles Hayter"))
 
     def test_a_book_in_capitals_only_still_has_names(self):
         self.assertEqual({"MR. JOHN DASHWOOD": ["JOHN DASHWOOD"]}, build_both([("MR. JOHN DASHWOOD", [])], "MR. JOHN DASHWOOD"))
@@ -121,10 +147,50 @@ class PlainFullNameTest(unittest.TestCase):
         self.assertEqual([("JOHN REED", "ANN", "not attested in source text")], dropped)
         self.assertEqual({"MR. JOHN REED": [], "ANN": []}, {row["name"]: row["aliases"] for row in cast})
 
+    def test_a_dropped_titled_alias_still_claims_the_plain_name(self):
+        first = "Then Captain John Reed spoke to Ann. "
+        second = "Then nobody else spoke to Ann. "
+        rows = [[("CAPTAIN JOHN REED", []), ("ANN", [])], [("ANN", ["MR. JOHN REED"])]]
+        cast, dropped = build_parts(rows, [first.ljust(42), second.ljust(42)])
+        self.assertIn(("MR. JOHN REED", "ANN", "not attested in source text"), dropped)
+        self.assertEqual({"CAPTAIN JOHN REED": [], "ANN": []}, {row["name"]: row["aliases"] for row in cast})
+
+    def test_a_refused_label_makes_no_third_row(self):
+        rows = [("THE GUARD", ["THE CROWD"]), ("THE TALL MAN", ["THECROWD"])]
+        cast, _ = build_whole(rows, write_book("The Guard", "The Crowd", "The Tall Man", "TheCrowd"))
+        self.assertEqual([{"name": "THE GUARD", "aliases": []}, {"name": "THE TALL MAN", "aliases": []}], cast)
+
+    def test_the_search_finds_the_same_places_from_each_word(self):
+        cleaned, tokens, index = paul_cast_names._get_attestation_tokens("John Reed John Reed John. John Smith Reed. Reed John John Reed")
+        for label, places in ((["john", "reed"], 3), (["reed", "john"], 3), (["john", "reed", "john"], 2), (["reed", "john", "john", "reed"], 1)):
+            found = [list(paul_cast_names._iter_label_occurrences(label, tokens, index, anchor=anchor)) for anchor in range(len(label))]
+            with self.subTest(label=label):
+                self.assertEqual([found[0]] * len(label), found)
+                self.assertEqual([" ".join(label)] * places, [cleaned[start:end].lower().replace(".", "") for start, end in found[0]])
+
+    def test_a_common_first_name_is_not_read_again_for_each_person(self):
+        class CountedList(list):
+            """The places of one word in the book. It counts how many of them the search looks at."""
+            read = 0
+
+            def __iter__(self):
+                for item in super().__iter__():
+                    CountedList.read += 1
+                    yield item
+
+        surnames = [f"Reed{letter}" for letter in "abcdefghij"]
+        cleaned, tokens, index = paul_cast_names._get_attestation_tokens("Then John spoke. " * 500 + write_book(*(f"Mr. John {name}" for name in surnames)))
+        counted = cleaned, tokens, {word: CountedList(places) for word, places in index.items()}
+        cast = [{"name": f"MR. JOHN {name.upper()}", "aliases": []} for name in surnames]
+        with patch.object(paul_cast_names, "_get_attestation_tokens", return_value=counted):
+            cast = paul_cast_names.get_cast_with_full_names(cast, [], "the book")
+        self.assertEqual([[f"JOHN {name.upper()}"] for name in surnames], [row["aliases"] for row in cast])
+        self.assertLessEqual(CountedList.read, 3 * len(surnames))
+
 
 class FullNameForSharedFirstNameTest(unittest.TestCase):
     BOOK = ("Charles", "Charles Musgrove", "Charles Hayter", "cousin Charles", "Mr. Charles Musgrove", "Mr. Musgrove",
-            "Edward Reed", "Charles Edward Musgrove", "Mrs. Charles", "Charles the butler", "Charles the Elder", "Hayter", "Sailor", "Mr. Charles Hayter")
+            "Edward Reed", "Adam Reed", "Buddy", "Charles Edward Musgrove", "Mrs. Charles", "Charles the butler", "Charles the Elder", "Hayter", "Sailor", "Mr. Charles Hayter")
 
     def test_the_full_name_leads_if_two_people_have_the_first_name(self):
         for other in (("CHARLES HAYTER", ["COUSIN CHARLES"]), ("HAYTER", ["CHARLES HAYTER"]), ("MR. CHARLES HAYTER", ["CHARLES HAYTER"])):
@@ -133,14 +199,58 @@ class FullNameForSharedFirstNameTest(unittest.TestCase):
                 with self.subTest(order=order):
                     self.assertEqual({"CHARLES MUSGROVE": ["CHARLES"], other[0]: other[1]}, build_both(order, *self.BOOK))
 
+    def test_a_titled_full_name_alone_can_lead_in_its_plain_form(self):
+        rows = [("CHARLES", ["MR. CHARLES MUSGROVE"]), ("CHARLES HAYTER", [])]
+        self.assertEqual({"CHARLES MUSGROVE": ["CHARLES", "MR. CHARLES MUSGROVE"], "CHARLES HAYTER": []},
+                         build_both(rows, *self.BOOK))
+        other = ("SAILOR", ["CHARLES MUSGROVE"])
+        self.assertEqual(dict(rows + [other]), build_both(rows + [other], *self.BOOK))
+
+    def test_a_full_name_that_one_part_gave_to_somebody_else_does_not_lead(self):
+        first, second = "Then Mr. Charles Musgrove, Charles and Charles Hayter spoke to Ann. ", "Then nobody else spoke to Ann. "
+        rows = [("CHARLES", ["MR. CHARLES MUSGROVE"]), ("CHARLES HAYTER", []), ("ANN", [])]
+        cast, dropped = build_parts([rows, [("ANN", ["CHARLES MUSGROVE"])]], [first, second.ljust(len(first))])
+        self.assertEqual([("CHARLES MUSGROVE", "ANN", "not attested in source text")], dropped)
+        self.assertEqual(dict(rows), {row["name"]: row["aliases"] for row in cast})
+
+    def test_the_spelling_that_the_cast_has_leads(self):
+        for aliases in (["CHARLES O'BRIEN", "MR. CHARLES OBRIEN"], ["MR. CHARLES OBRIEN", "CHARLES O'BRIEN"]):
+            with self.subTest(aliases=aliases):
+                self.assertEqual({"CHARLES O'BRIEN": ["CHARLES", "MR. CHARLES OBRIEN"], "CHARLES HAYTER": []},
+                                 build_both([("CHARLES", aliases), ("CHARLES HAYTER", [])], "Charles", "Charles Hayter", "Charles O'Brien", "Mr. Charles OBrien"))
+
+    def test_a_relation_before_the_full_name_is_no_second_full_name(self):
+        rows = [("CHARLES", ["CHARLES MUSGROVE", "COUSIN CHARLES MUSGROVE"]), ("CHARLES HAYTER", [])]
+        self.assertEqual({"CHARLES MUSGROVE": ["CHARLES", "COUSIN CHARLES MUSGROVE"], "CHARLES HAYTER": []},
+                         build_both(rows, *self.BOOK, "Cousin Charles Musgrove"))
+
+    def test_a_full_name_can_have_three_words(self):
+        rows = [("CHARLES", ["CHARLES EDWARD MUSGROVE"]), ("CHARLES HAYTER", [])]
+        self.assertEqual({"CHARLES EDWARD MUSGROVE": ["CHARLES"], "CHARLES HAYTER": []}, build_both(rows, *self.BOOK))
+
+    def test_a_label_that_keeps_its_title_is_no_second_full_name(self):
+        for married in ("Mrs. Knightley", "Mrs. George Knightley", "Lady Knightley", "Lady George Knightley"):
+            with self.subTest(married=married):
+                rows = [("EMMA", ["EMMA WOODHOUSE", married.upper()]), ("EMMA HAYTER", [])]
+                self.assertEqual({"EMMA WOODHOUSE": ["EMMA", married.upper()], "EMMA HAYTER": []},
+                                 build_both(rows, "Emma", "Emma Woodhouse", "Emma Hayter", married))
+
+    def test_a_row_that_a_refused_part_left_shares_the_first_name(self):
+        text = write_book(*self.BOOK)
+        rows, recovered = [{"name": "CHARLES", "aliases": ["CHARLES MUSGROVE"]}], [{"name": "CHARLES HAYTER", "aliases": []}]
+        self.assertEqual(rows, paul_cast_names.get_cast_with_full_names(rows, [], text))
+        self.assertEqual([{"name": "CHARLES MUSGROVE", "aliases": ["CHARLES"]}],
+                         paul_cast_names.get_cast_with_full_names(rows, [], text, isolated=recovered))
+
     def test_a_title_does_not_hide_the_shared_first_name(self):
         rows = [("CHARLES", ["CHARLES MUSGROVE"]), ("MR. CHARLES HAYTER", [])]
         self.assertEqual({"CHARLES MUSGROVE": ["CHARLES"], "MR. CHARLES HAYTER": ["CHARLES HAYTER"]}, build_both(rows, *self.BOOK))
 
     def test_the_other_aliases_stay_and_a_title_makes_no_second_full_name(self):
-        rows = [("CHARLES", ["MR. MUSGROVE", "CHARLES MUSGROVE", "MR. CHARLES MUSGROVE", "COUSIN CHARLES"]), ("CHARLES HAYTER", [])]
+        rows = [("CHARLES", ["BUDDY", "CHARLES THE BUTLER", "MR. MUSGROVE", "CHARLES MUSGROVE", "MR. CHARLES MUSGROVE", "COUSIN CHARLES"]),
+                ("CHARLES HAYTER", [])]
         for book in (self.BOOK, (*self.BOOK, "Cousin Charles", "Cousin Charles", "Cousin Charles")):
-            self.assertEqual({"CHARLES MUSGROVE": ["CHARLES", "MR. MUSGROVE", "MR. CHARLES MUSGROVE", "COUSIN CHARLES"],
+            self.assertEqual({"CHARLES MUSGROVE": ["CHARLES", "BUDDY", "CHARLES THE BUTLER", "MR. MUSGROVE", "MR. CHARLES MUSGROVE", "COUSIN CHARLES"],
                               "CHARLES HAYTER": []}, build_both(rows, *book))
 
     def test_the_first_name_leads_otherwise(self):
@@ -151,6 +261,7 @@ class FullNameForSharedFirstNameTest(unittest.TestCase):
                 (["CHARLES MUSGROVE", "CHARLES EDWARD MUSGROVE"], ("CHARLES HAYTER", [])),
                 (["CHARLES MUSGROVE", "EDWARD REED"], ("CHARLES HAYTER", [])),
                 (["EDWARD REED"], ("CHARLES HAYTER", [])),
+                (["ADAM REED"], ("CHARLES HAYTER", [])),
                 (["CHARLES THE BUTLER"], ("CHARLES HAYTER", [])),                   # a description
                 (["CHARLES THE ELDER"], ("CHARLES HAYTER", [])),
                 (["MR. MUSGROVE"], ("CHARLES HAYTER", [])),
