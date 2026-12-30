@@ -144,7 +144,13 @@ class RightsPageTests(unittest.TestCase):
                      self.HEAD + [self.SENTENCE] + self.TAIL,
                      self.HEAD + ["© 2019 Tobin Ash", self.SENTENCE,
                                   "The press is not responsible for websites."] + self.TAIL,
-                     ["Copyright", self.SENTENCE, "All rights reserved.", "First published in 2019."]):
+                     ["Copyright", self.SENTENCE, "All rights reserved.", "First published in 2019."],
+                     ["Copyright", self.SENTENCE, "First published in 2019."],
+                     # A volume number is part of the title here, not the start of a story.
+                     ["Copyright", "Lantern Days", "Volume 6", "© 2019 Tobin Ash"],
+                     # A clear rights line starts the count again for both.
+                     ["Copyright", self.SENTENCE, "© 2019 Tobin Ash", "Cover art by Tobin Ash", "Copyright"],
+                     ["Copyright", "Volume 6", "© 2019 Tobin Ash", self.SENTENCE, "Copyright"]):
             with self.subTest(page=page):
                 self.assertEqual((STORY, {"front_paragraphs": len(page), "back_paragraphs": 0}),
                                  self.strip(page + STORY))
@@ -167,13 +173,19 @@ class RightsPageTests(unittest.TestCase):
                 [opening, "Translation by moonlight was slow work."],
                 [opening, "First published in 1987, the notice had made her famous."],
                 [opening, "All rights reserved, the notice said."],
+                [opening, "All rights reserved. That was all it said."],
                 [opening, "ISBN 978-0-00-000000-0 was written under it."],
                 [opening, "She waited.", "Nobody came.", "The gate stayed shut.", "Dawn came.", rights],
                 [opening, "“Who wrote this?”", rights],
                 [opening, "She waited by the gate and counted. " * 12, rights],
                 ["Chapter 1", opening, rights],
+                ["Chapter 1", "All rights reserved. That was all it said."],
                 ["CHAPTER I.", opening, rights],
                 [opening, "Chapter 2", rights],
+                ["Chapter 1", "Two lanterns and a rope", "Cover art by the door", rights],
+                ["Prologue", rights],
+                ["Volume 6", opening, rights],
+                [opening, "Volume 6", rights],
                 ["Prologue", opening, rights]):
             with self.subTest(middle=middle):
                 kept = [paragraph.strip() for paragraph in middle] + STORY
@@ -215,6 +227,21 @@ LICENCE = ("\n\nUpdated editions will replace the previous one.\n\n"
            + "\n\nProject Gutenberg is a registered trademark.\n\n"
            + "\n\n".join(f"1.F.{i}. Keep this notice in every copy." for i in range(1, 6))
            + "\n\nThis website includes information about Project Gutenberg.\n")
+CLOSING = ("This Web site includes information about Project Gutenberg-tm,\nincluding how to "
+           "subscribe to our email newsletter to hear about new eBooks.")
+# The three older licences. The second goes on after the closing sentence, for more
+# paragraphs than a story may have. The third is the "small print" of 2003.
+OLD_LICENCES = (
+    "\n\n***** This file should be named 1.txt *****\n\n"
+    "THE FULL PROJECT GUTENBERG LICENSE\nPLEASE READ THIS\n\n1.A. You agree to the terms.\n\n"
+    "This Web site includes a list of donors.\n\n" + CLOSING,
+    "\n\n*** START: FULL LICENSE ***\n\nTHE FULL PROJECT GUTENBERG LICENSE\n\n1.A. You agree.\n\n" + CLOSING
+    + "\n\nEBooks posted prior to November 2003, with eBook numbers BELOW #10000,\nare filed by date.\n\n"
+    + "\n\n".join(f"filename {i} would be found at:" for i in range(14)) + "\n\n*** END: FULL LICENSE ***",
+    "\n\nProject Gutenberg eBooks need your donations.\n\n"
+    + "\n\n".join(f"{i} 19{70 + i} July" for i in range(9)) + "\n\n**The Legal Small Print**\n\n"
+    "***START**THE SMALL PRINT!**FOR PUBLIC DOMAIN EBOOKS**START***\nWhy is this here?\n\n"
+    "This Web site is not named here.\n\n*END THE SMALL PRINT! FOR PUBLIC DOMAIN EBOOKS*Ver.02/11/02*END*")
 
 
 class GutenbergNoticeTests(unittest.TestCase):
@@ -235,10 +262,12 @@ class GutenbergNoticeTests(unittest.TestCase):
                          report["front_matter_removed"])
 
     def test_the_front_matter_option_keeps_the_notices(self):
-        source = NOTICE_TOP + START + self.BODY + END + LICENCE
-        text, report = get_preprocessed_source(source, strip_front_matter=False)
-        self.assertEqual(source, text)
-        self.assertIsNone(report["front_matter_removed"])
+        for header in (NOTICE_TOP, "The Project Gutenberg eBook of Lantern Days\n\nTitle: Lantern Days\n\n"):
+            with self.subTest(header=header):
+                source = header + START + self.BODY + END + LICENCE
+                text, report = get_preprocessed_source(source, strip_front_matter=False)
+                self.assertEqual(source, text)
+                self.assertIsNone(report["front_matter_removed"])
 
     def test_older_markers(self):
         for start, end in (
@@ -278,6 +307,38 @@ class GutenbergNoticeTests(unittest.TestCase):
             with self.subTest(kept=len(kept)):
                 text, _report = get_preprocessed_source(source)
                 self.assertEqual("\n\n".join(kept).split(), text.split())
+        for close_mention in ("Tobin found another book on Project Gutenberg.",
+                              "This web site includes information about Project Gutenberg. Tobin visited it."):
+            for footer in (END, END + LICENCE):
+                with self.subTest(footer=footer, mention=close_mention):
+                    source = NOTICE_TOP + START + self.BODY + footer + "\n\n" + close_mention + "\n\n" + other
+                    text, _report = get_preprocessed_source(source)
+                    self.assertEqual("\n\n".join([self.BODY, close_mention, other]).split(), text.split())
+
+    def test_older_licences_go_to_their_last_line_and_no_further(self):
+        mention = ("Tobin found another book on Project Gutenberg.\n\nHe read it to Mara.\n\n"
+                   "*** END: FULL LICENSE ***\n\nThat line made her laugh.")
+        for licence in OLD_LICENCES:
+            for newline in ("\n", "\r\n"):
+                for gap, after in (("", ""), ("\n", mention), ("\n\n", mention)):
+                    with self.subTest(licence=licence[-30:], newline=newline, gap=gap, after=after):
+                        source = NOTICE_TOP + START + self.BODY + END + licence + gap + after
+                        self.assertEqual((self.BODY + after).split(), strip_known_front_matter(
+                            source.replace("\n", newline))[0].split())
+
+    def test_text_after_the_marker_is_kept_without_a_whole_licence(self):
+        # Half a licence does not show where it ends, so all of it stays.
+        story = "\n\n".join(STORY)
+        half = LICENCE[:LICENCE.index("This website")]
+        text, _notices = strip_known_front_matter(
+            NOTICE_TOP + START + self.BODY + END + half + NOTICE_TOP + START + "\n\nTobin slept.\n\n" + END + LICENCE)
+        self.assertEqual((self.BODY + half + "Tobin slept.").split(), text.split())
+        for rest in (half + story,
+                     "\n\nTobin read about Project Gutenberg.\n\n" + CLOSING + "\n\n" + story,
+                     "\n\n" + story + LICENCE):
+            with self.subTest(rest=rest[:40]):
+                text, _notices = strip_known_front_matter(NOTICE_TOP + START + self.BODY + END + rest)
+                self.assertEqual((self.BODY + rest).split(), text.split())
 
     def test_books_without_the_notice_are_untouched(self):
         for line in ("*** START OF PART TWO ***", "*** END OF PART ONE ***",
@@ -294,15 +355,20 @@ class GutenbergNoticeTests(unittest.TestCase):
         source = NOTICE_TOP + START + "\n\n" + END + LICENCE
         self.assertEqual((source, None), strip_known_front_matter(source))
 
-    @given(paragraphs=st.lists(st.sampled_from((
-               "Contents", "Copyright", "© 1905", "All rights reserved.", "CHAPTER I", "THE END", "***",
-               "Mara opened the door.", "“Who is there?”", "Title: Lantern Days", "End of the first part.")),
-               min_size=1, max_size=12))
-    @example(paragraphs=["LANTERN DAYS", "by Tobin Ash", "‘Who keeps the light?’", "Contents", "CHAPTER I"])
-    def test_everything_between_the_markers_survives(self, paragraphs):
+    PARAGRAPHS = st.sampled_from((
+        "Contents", "Copyright", "© 1905", "All rights reserved.", "CHAPTER I", "THE END", "***",
+        "Mara opened the door.", "“Who is there?”", "Title: Lantern Days", "End of the first part.",
+        "Tobin read about Project Gutenberg."))
+
+    @given(paragraphs=st.lists(PARAGRAPHS, min_size=1, max_size=12), after=st.lists(PARAGRAPHS, max_size=4),
+           licence=st.sampled_from(("", LICENCE) + OLD_LICENCES))
+    @example(paragraphs=["LANTERN DAYS", "by Tobin Ash", "‘Who keeps the light?’", "Contents", "CHAPTER I"],
+             after=[], licence=LICENCE)
+    def test_everything_between_the_markers_survives(self, paragraphs, after, licence):
         body = "\n\n" + "\n\n".join(paragraphs) + "\n\n"
-        text, _report = get_preprocessed_source(NOTICE_TOP + START + body + END + LICENCE)
-        self.assertEqual(body.strip(), text.strip())
+        source = NOTICE_TOP + START + body + END + licence + "\n\n" + "\n\n".join(after)
+        text, _report = get_preprocessed_source(source)
+        self.assertEqual([*paragraphs, *after], [part.strip() for part in text.split("\n\n") if part.strip()])
 
 
 class ProfileTests(unittest.TestCase):

@@ -261,9 +261,20 @@ _GUTENBERG_TITLE = re.compile(
 _GUTENBERG_LAST_LINE = re.compile(
     r"^[^\S\n]*End of (?:the )?Project Gutenberg(?:[^\n]|\n(?!\s*\n))*\s*\Z", re.MULTILINE)
 _MAX_GUTENBERG_LAST_LINE_CHARS = 600
-# The licence keeps naming Project Gutenberg. In 338 plain-text books and 42 EPUBs
-# it never went more than 4 paragraphs without the name. Twice that is its end.
-_MAX_UNNAMED_LICENCE_PARAGRAPHS = 8
+# A licence is cut only between its own first and last words, so a story that
+# follows it may name Project Gutenberg. Files from 2003 carry the "small print".
+_GUTENBERG_LICENCE_START = re.compile(
+    r"\W*(?:START: FULL LICENSE|THE FULL PROJECT GUTENBERG\W+LICENSE|START\W+THE SMALL PRINT)\b")
+_GUTENBERG_LICENCE_END = re.compile(
+    r"\s*This\s+web\s*site\s+includes\s+information\s+about\s+Project\s+Gutenberg\b"
+    r"(?:.*?\bnew\s+eBooks\.|.*)|\W*END\W+THE SMALL PRINT\b[^\n]*", re.IGNORECASE | re.DOTALL)
+# Files from 2004 to 2006 go on after that sentence, up to a last line of their own.
+_GUTENBERG_LICENCE_TAIL = re.compile(
+    r"\s*EBooks\s+posted\s+prior\s+to\s+November\s+2003\b.{0,3000}?"
+    r"\n\*{3} END: FULL LICENSE \*{3}", re.DOTALL)
+# A story after the marker and no licence of its own is not searched to its end. Real
+# notices never go more than 9 paragraphs without naming Project Gutenberg.
+_MAX_UNNAMED_LICENCE_PARAGRAPHS = 12
 
 
 class _GutenbergBook(str):
@@ -303,12 +314,16 @@ def _get_gutenberg_notice_ranges(text):
     for index, marker in enumerate(markers):
         end = after = marker.end()
         if marker.group(1) == "END":
-            unnamed = 0
-            for first, last in iter_source_paragraph_ranges(text[after:starts[index + 1]]):
-                if _GUTENBERG_NAME.search(text, after + first, after + last):
-                    end, unnamed = after + last, 0
-                    continue
-                unnamed += 1
+            limit, in_licence, unnamed = starts[index + 1], False, 0
+            for first, last in iter_source_paragraph_ranges(text[after:limit]):
+                first, last = after + first, after + last
+                in_licence = in_licence or bool(_GUTENBERG_LICENCE_START.match(text, first, last))
+                closing = in_licence and _GUTENBERG_LICENCE_END.match(text, first, last)
+                if closing:
+                    tail = _GUTENBERG_LICENCE_TAIL.match(text, closing.end(), limit)
+                    end = (tail or closing).end()
+                    break
+                unnamed = 0 if _GUTENBERG_NAME.search(text, first, last) else unnamed + 1
                 if unnamed > _MAX_UNNAMED_LICENCE_PARAGRAPHS:
                     break
         ranges.append((starts[index], end))
@@ -381,7 +396,7 @@ def neutralize_lossy_residue(text, substitute=None):
 # the page goes on after an ordinary sentence (#4658).
 _RIGHTS_LINES = (
     r"©|\(c\)\s*\d{4}|copyright(?:\s*$|\s+(?:©|\d{4}))|"
-    r"all rights reserved(?:\.|\s*$)|"
+    r"all rights reserved[. ]*$|first published in[ \t]+\d{4}[. ]*$|"
     r"english translation (?:rights|©|copyright)|"
     r"ISBN(?:-1[03])?\s*:?[ \t]+[0-9][0-9 -]{8,}"
     r"(?:\s*\((?:ebook|e-book|paperback|hardcover)\))?[. ]*$|"
@@ -449,12 +464,13 @@ def _colophon_run(paragraphs, limit, reverse=False):
     while a signature line keeps appearing, so the run cannot creep into prose.
 
     A rights page also holds ordinary sentences ("The publisher is not responsible
-    for websites."). After one, only a clear rights line continues the run. A story
-    that starts with a sentence, or has a chapter heading, ends it (#1147, #4658).
+    for websites."). After one, only a clear rights line continues the run. A chapter
+    heading or a story that starts with a sentence ends it (#1147, #4658). "Volume 6"
+    is part of the title on a rights page, so it ends the run only before a sentence.
     """
     order = range(len(paragraphs) - 1, -1, -1) if reverse else range(len(paragraphs))
     run, last_signature = 0, -1
-    after_sentence = after_heading = False        # since the last signature line
+    after_sentence = after_volume = False         # since the last signature line
     for step, index in enumerate(order):
         if step >= limit:
             break
@@ -468,17 +484,19 @@ def _colophon_run(paragraphs, limit, reverse=False):
                 not after_sentence or _RIGHTS_LINE.search(paragraph)):
             last_signature = step
             run = step + 1
-            after_sentence = after_heading = False
+            after_sentence = after_volume = False
             continue
         if (len(paragraph) > _MAX_COLOPHON_PARAGRAPH_CHARS
                 or any(mark in paragraph for mark in ('"', "“", "”", "「", "」"))):
             break                      # real prose: stop here
-        if get_chapter_heading_offsets(paragraph):
-            after_heading = True
+        headings = get_chapter_heading_offsets(paragraph).values()
+        if any(not heading.startswith("volume") for heading in headings):
+            break                      # the book itself starts here
+        after_volume = after_volume or bool(headings)
         if paragraph.rstrip(
                 '"\'”’»」』)）]】').endswith((".", "!", "?", "。", "！", "？")):
             after_sentence = True
-        if after_sentence and (after_heading or last_signature < 0):
+        if after_sentence and (after_volume or last_signature < 0):
             break                      # the story has begun
         if step - last_signature > 4:
             break                      # drifted too far from the last signature
@@ -500,7 +518,8 @@ def strip_publisher_matter(text):
     Only runs anchored at an end are removed, never a match in the middle, and
     the whole book is never stripped. Returns the text and what was removed.
     """
-    if isinstance(text, _GutenbergBook):
+    # A marker is still there only when the front matter option is off: keep the notices.
+    if isinstance(text, _GutenbergBook) or _GUTENBERG_MARKER.search(text):
         return str(text), {"front_paragraphs": 0, "back_paragraphs": 0}
     ranges = list(iter_source_paragraph_ranges(text))
     paragraphs = [text[start:end] for start, end in ranges]
