@@ -203,6 +203,9 @@ class OfferTests(OfferCase):
         tom, harry, mabel = row("TOM", YARD), row("HARRY", YARD), row("MABEL")
         for label, text, windows, reason, offered in (
                 ("two parts of the book disagree", there, [[tom], [harry, mabel]], DISPUTED, ["TOM", "HARRY"]),
+                ("two rows disagree in a whole-book build", there, [[tom, harry, mabel]], DISPUTED, ["TOM", "HARRY"]),
+                ("a whole-book build also has a guess that is not in the text", there,
+                 [[row("TOM", "THE GARDENER", YARD), row("HARRY", YARD, "THE GARDENER"), mabel]], DISPUTED, ["TOM", "HARRY"]),
                 ("a description joined two names", there, [[row(YARD, "TOM")], [row(YARD, "HARRY"), mabel]],
                  _DESCRIPTION_JOIN_REASON, ["TOM", "HARRY"]),
                 ("the description got its own row", there, [[tom], [row("TOM"), row(YARD), row("HARRY"), mabel]],
@@ -214,8 +217,30 @@ class OfferTests(OfferCase):
                 self.assertEqual({"TOM", "HARRY", "MABEL"}, {item["name"] for item in cast["cast"]} - {YARD})
                 self.assertEqual([], [item["aliases"] for item in cast["cast"] if item["aliases"]])
                 self.assertEqual({reason}, {item["reason"] for item in cast["provenance"]["dropped_aliases"]})
-                self.write_book({YARD: OLD}, ["TOM", "HARRY", "MABEL"])
+                if reason == DISPUTED:
+                    expected = [{"key": "amanintheyard", "label": YARD}] if offered else []
+                    self.assertEqual(expected, cast["provenance"].get("contested_aliases", []))
+                before = self.write_book({YARD: OLD}, ["TOM", "HARRY", "MABEL"])
                 self.assertEqual([(YARD, offered)] if offered else [], self.names())
+                self.assertEqual(before, self.config.read_bytes())
+                response = self.give(YARD, "TOM")
+                if offered:
+                    self.assertEqual(200, response.status_code, response.text)
+                    self.assertEqual(OLD, {key: self.read_voices()["TOM"][key] for key in OLD})
+                else:
+                    self.assertEqual(409, response.status_code, response.text)
+                    self.assertEqual(before, self.config.read_bytes())
+
+    def test_a_disputed_name_that_becomes_a_character_of_its_own_keeps_its_voice(self):
+        text = "".join(f'{name} spoke. "Good day," said {name}. ' for name in ("Miles", "The stranger", "Clara Hart", "The crowd"))
+        cast = self.build_cast(text, [row("THE STRANGER", "MILES"), row("THE CROWD", "MILES", "CLARA HART"), row("CLARA HART")])
+        self.assertEqual(["THE STRANGER", "THE CROWD", "CLARA HART", "MILES"], [item["name"] for item in cast["cast"]])
+        self.assertIn(dropped("MILES", "THE STRANGER", DISPUTED), cast["provenance"]["dropped_aliases"])
+        self.assertNotIn("contested_aliases", cast["provenance"])
+        before = self.write_book({"MILES": OLD}, ["THE STRANGER", "THE CROWD", "CLARA HART"])
+        self.assertEqual([], self.names())
+        self.assertEqual(409, self.give("MILES", "THE STRANGER").status_code)
+        self.assertEqual(before, self.config.read_bytes())
 
     def test_a_rejected_model_suggestion_cannot_offer_or_transfer_a_voice(self):
         for old_name, reason in (("THE GARDENER", _ABSENT_NAME_REASON), ("NARRATOR", _SEPARATE_SPEAKER_REASON)):

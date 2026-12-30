@@ -568,7 +568,14 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
     return merged, dropped, contested_in | newly_contested, refusal_reason, retry_disputed_keys
 
 
-def _finalize_whole_book_cast(cast, text):
+def _get_unassigned_cast_disputes(cast, dropped):
+    # A disputed alias can become a row of its own. The drops still record that change (#4579).
+    in_cast = {get_speaker_identity_key(label) for row in cast for label in (row["name"], *row["aliases"])}
+    return {key: alias for alias, _, reason in reversed(dropped)
+            if reason == "more than one character claims it" and (key := get_speaker_identity_key(alias)) not in in_cast}
+
+
+def _finalize_whole_book_cast(cast, text, *, contested_out=None):
     """Apply attestation before ownership resolution for whole-book parity with admission."""
     from three_pass_generate import is_cast_alias_allowed
     attested, unattested_aliases, refused_names = get_cast_attested_in_source(cast, text)
@@ -599,6 +606,11 @@ def _finalize_whole_book_cast(cast, text):
         private_unattested.append((alias, owner, reason))
     dropped.extend(ownership_dropped)
     final_cast, dropped = _get_finished_cast(final_cast, dropped, [_get_marked_rows(cast, refused_names)], attested, text)
+    if contested_out is not None:
+        # Only the ownership pass sees aliases admitted by source attestation. A guess
+        # made by multiple rows can have the same diagnostic, but it is not a dispute.
+        ownership = set(ownership_dropped)
+        contested_out.update(_get_unassigned_cast_disputes(final_cast, [item for item in dropped if item in ownership]))
     return final_cast, dropped, private_unattested, refused_names
 
 
@@ -868,8 +880,5 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
     if isolated:
         report(f"Kept {len(isolated)} unrelated row(s) from refused windows in the partial cast.")
     if contested_out is not None:
-        # MILES can be in dispute as an alias of CLARA HART and still get a row of his own. Then only the drops tell of the dispute (#4579).
-        in_cast = {get_speaker_identity_key(label) for row in cast for label in (row["name"], *row["aliases"])}
-        contested_out.update((key, alias) for alias, _, reason in reversed(dropped)
-                             if reason == "more than one character claims it" and (key := get_speaker_identity_key(alias)) not in in_cast)
+        contested_out.update(_get_unassigned_cast_disputes(cast, dropped))
     return cast, windows, dropped
