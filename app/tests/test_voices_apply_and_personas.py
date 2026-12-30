@@ -760,6 +760,62 @@ class VoiceSuggestionLegacyDefaultStyleTests(unittest.TestCase):
             chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
             self.assertEqual("done", chunks[0]["status"])
 
+    def test_a_default_style_goes_only_if_the_suggestion_changes_what_the_line_is_read_with(self):
+        """#4596: applying the same adapter in the same style again changes nothing, so its audio stays."""
+        import tts
+        from utils import character_voice_seed
+
+        alto, sage = ("lora", "warm_alto"), ("builtin_lora", "builtin_sage")
+        catalog = [{"adapter_id": name, "name": name, "type": kind} for kind, name in (alto, sage)]
+        # saved adapter, character_style, default_style, suggested adapter and style, whether default style and audio stay
+        cases = (
+            (alto, "Calm", "Legacy gruff", alto, "Calm", True),  # the character style hides the default style
+            (alto, "Calm", "Legacy gruff", alto, "  Calm ", True),
+            (sage, "Calm", "Legacy gruff", sage, "Calm", True),
+            (alto, "Calm", "   ", alto, "Calm", True),
+            (alto, "", "   ", alto, "", True),
+            (alto, "", "Calm", alto, "Calm", False),  # sounds the same, but the card changes, so its audio is made again
+            (alto, None, "   ", alto, "", False),
+            (alto, 5, "Legacy gruff", alto, "Calm", False),
+            (alto, "Calm", "Legacy gruff", alto, "Bright", False),
+            (alto, "Calm", "Legacy gruff", alto, "", False),
+            (alto, "", "Legacy gruff", alto, "", False),
+            (alto, "Calm", "Legacy gruff", sage, "Calm", False),
+            (sage, "Calm", "Legacy gruff", alto, "Calm", False),
+            # Blanks hide this default style today. Without them it would be read, so it goes.
+            (alto, "   ", "Legacy gruff", alto, "", False),
+        )
+        for case in cases:
+            (kind, name), character_style, default_style, (_, suggested), style, stays = case
+            for bulk in (False, True):
+                with self.subTest(case=case, bulk=bulk), _suggestion_fixture() as (root, client), \
+                        patch_family(VOICE_ROUTE_MODULES, "_build_lora_candidates", return_value=catalog):
+                    folder = "builtin_lora" if kind == "builtin_lora" else "lora_models"
+                    atomic_json_write({"Hero": {
+                        "type": kind, "adapter_id": name, "adapter_path": f"{folder}/{name}",
+                        "character_style": character_style, "default_style": default_style,
+                        "seed": str(character_voice_seed("Hero")),
+                    }}, str(root / "voice_config.json"))
+                    atomic_json_write([{
+                        "id": 0, "uid": "u0", "speaker": "Hero", "text": "Synthetic hero line.",
+                        "status": "done", "audio_path": "audio/c0.wav",
+                    }], str(root / "chunks.json"))
+                    suggestion = {"adapter_id": suggested, "book_id": "active-book", "character_style": style}
+                    if bulk:
+                        res = client.post("/api/suggest_voices/apply_bulk", json={"suggestions": {"Hero": suggestion}})
+                    else:
+                        res = client.post("/api/suggest_voices/apply", json={"character": "Hero", "suggestion": suggestion})
+                    self.assertEqual(200, res.status_code, res.text)
+                    saved = json.loads((root / "voice_config.json").read_text(encoding="utf-8"))["Hero"]
+                    chunk = json.loads((root / "chunks.json").read_text(encoding="utf-8"))[0]
+                    self.assertEqual((suggested, style.strip()), (saved["adapter_id"], saved["character_style"]))
+                    self.assertEqual(style.strip(), tts.get_lora_served_instruct(saved, "").strip())
+                    self.assertEqual("done" if stays else "pending", chunk["status"])
+                    if stays:
+                        self.assertEqual(default_style, saved["default_style"])
+                    else:
+                        self.assertEqual("", saved["default_style"])
+
 
 if __name__ == "__main__":
     unittest.main()

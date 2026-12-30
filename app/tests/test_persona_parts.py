@@ -485,9 +485,10 @@ class FailureTests(PersonaPartsCase):
         deep = '{"characters": ' + '[' * 5000 + ']' * 5000 + '}'
         book.get_steps_path().write_text(deep, encoding='utf-8')
         self.assertEqual(1, book.run('descriptions')[0])
+        book.clear_calls()
         code, log = book.run('personas', '--speaker', 'BETH')
-        self.assertEqual(1, code)
-        self.assertIn('Personas failed for BETH: ', log)
+        self.assertEqual((1, []), (code, book.discovery_calls))  # refused before the LLM is asked (#4596)
+        self.assertIn('Cannot read saved persona parts (persona_steps.json): JSONDepthError. ', log)
         code, log = book.run()
         self.assertEqual(0, code, log)
         self.assertIn('Warning: this result was not kept for the separate persona parts: ', log)
@@ -507,7 +508,7 @@ class FailureTests(PersonaPartsCase):
             ('depth_101', '{"a":' * 101 + '1' + '}' * 101),
         )
         for label, payload in payloads:
-            for stage, extra in (('descriptions', ()), ('voices', ()), ('personas', ('--new-only',))):
+            for stage, extra in (('descriptions', ()), ('voices', ()), ('personas', ('--new-only',)), ('personas', ())):
                 with self.subTest(label=label, stage=stage, extra=extra):
                     book = self.get_book(f'{label}_{stage}_{len(extra)}')
                     steps_path = book.get_steps_path()

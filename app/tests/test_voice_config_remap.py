@@ -2473,6 +2473,242 @@ class ChosenVoiceTests(unittest.TestCase):
                                   remaining_speakers={"Carol", "CAROL", "Choir", "Zed"})
         self.assertEqual(["CAROL", "Zed"], resolve_flat_ensemble_members(saved_grouped, saved_grouped["Choir"]))
 
+    EMPTY_CLONE = {"type": "clone", "ref_audio": "", "ref_text": "", "seed": 5}
+
+    @staticmethod
+    def get_group(*members):
+        return {"type": "ensemble", "members": list(members), "seed": 3}
+
+    def get_heard_version(self, cards, speaker, version):
+        return self.get_heard({**cards, speaker: get_voice_config_for_version(cards[speaker], version)}, speaker, 0)
+
+    def test_a_chosen_group_voice_beats_a_default_voice_for_a_name_without_a_card(self):
+        # #4599 item 1: Dora still has the default voice, and she speaks in the group that the other name chose.
+        default = {**self.UNSET, "persona_notes": "Dora is patient."}
+        for group_name in ("Crew", "Zed Crew"):
+            for names in ((group_name, "Dora"), ("Dora", group_name)):
+                with self.subTest(names=names):
+                    cards = {group_name: self.get_group("Dora", "Bob"), "Dora": default, "Bob": dict(self.SERENA)}
+                    before = copy.deepcopy(cards)
+                    saved = self.join({name: cards[name] for name in (*names, "Bob")}, dict.fromkeys(names, "The Crew"),
+                                      original_speakers={*names, "Bob"}, remaining_speakers={"The Crew", "Bob"})
+                    self.assertEqual(before, cards)
+                    self.assertEqual(["Aiden", "Serena"], self.get_heard(saved, "The Crew", 0))
+                    self.assertNotIn("voice", saved["The Crew"])  # nothing of the default voice is mixed in
+                    self.assertEqual(default, saved["Dora"])  # the group still needs her card
+                    # The script can also have no line for them. The group can speak every line, so it still wins.
+                    saved = self.join({name: cards[name] for name in (*names, "Bob")}, dict.fromkeys(names, "The Crew"),
+                                      original_speakers={*names, "Bob"}, remaining_speakers={"Bob"},
+                                      reviewed_entries=[{"speaker": "Bob", "text": "Hello."}])
+                    self.assertEqual(["Aiden", "Serena"], self.get_heard(saved, "The Crew", 0))
+        # Without a chosen voice, the default voice is still taken.
+        saved = self.join({"Al": dict(self.UNSET), "Ben": dict(self.EMPTY_CLONE)}, {"Al": "Alice", "Ben": "Alice"},
+                          original_speakers={"Al", "Ben"}, remaining_speakers={"Alice"})
+        self.assertEqual("Aiden", self.get_heard(saved, "Alice", 0))
+        # A chosen voice that can't speak at all never replaces a default voice that can.
+        saved = self.join({"Al": self.get_group("Nobody"), "Ben": dict(self.UNSET)}, {"Al": "Alice", "Ben": "Alice"},
+                          original_speakers={"Al", "Ben"}, remaining_speakers={"Alice"})
+        self.assertEqual("Aiden", self.get_heard(saved, "Alice", 0))
+        # BEN still speaks, so his default voice stays with him. An unfinished voice then keeps the default fields.
+        saved = self.join({"Al": dict(self.EMPTY_CLONE), "BEN": dict(self.UNSET)}, {"Al": "Alice", "Ben": "Alice"},
+                          original_speakers={"Al", "Ben", "BEN"}, remaining_speakers={"Alice", "BEN"})
+        self.assertEqual(("clone", "Aiden"), (saved["Alice"]["type"], saved["Alice"]["voice"]))
+
+    def test_a_partly_broken_chosen_voice_beats_a_default_voice_only_if_it_speaks_every_line_that_uses_it(self):
+        # #4599 item 1: the chosen voice of Crowd has no recording from line 3. Choir has the default voice.
+        crowd = {**self.SERENA, "versions": {"late": dict(self.EMPTY_CLONE)},
+                 "version_timeline": [{"from_index": 3, "version_id": "late"}]}
+        base = {"Crowd": crowd, "Choir": dict(self.UNSET), "Zed": dict(self.RYAN), "Yan": dict(self.RYAN)}
+        both, linked = {"Crowd": "Bob", "Choir": "Bob"}, {"Zoe": {"alias_of": "Crowd"}}
+        for case, extra, mapping, last, expected in (
+                ("nobody", {}, both, "Yan", "Serena"),
+                ("Bob himself", {}, both, "Bob", "Aiden"),
+                ("another spelling of Bob", {}, both, "BOB", "Aiden"),
+                ("a character that borrows it", linked, both, "Zoe", "Aiden"),
+                ("another spelling of the borrower", linked, both, "ZOE", "Aiden"),
+                ("a borrower that is joined too", linked, {**both, "Zoe": "Zack"}, "Zack", "Aiden"),
+                ("a character that borrows it later", {"Zoe": {
+                    **self.RYAN, "versions": {"borrowed": {"alias_of": "Crowd"}},
+                    "version_timeline": [{"from_index": 2, "version_id": "borrowed"}]}}, both, "Zoe", "Aiden"),
+                ("a character with an own voice", {"Zoe": dict(self.RYAN)}, both, "Zoe", "Serena")):
+            for order in (("Crowd", "Choir"), ("Choir", "Crowd")):
+                with self.subTest(case=case, order=order):
+                    spoken = ["Bob", "Zed", "Bob", "Zed", last, "Zed"]
+                    cards = {**base, **extra}
+                    saved = self.join(cards, {**{name: mapping[name] for name in order}, **mapping},
+                                      original_speakers={*cards}, remaining_speakers={*spoken},
+                                      reviewed_entries=[{"speaker": name, "text": f"Line {index}."}
+                                                        for index, name in enumerate(spoken)])
+                    self.assertEqual([expected] * 2, [self.get_heard(saved, "Bob", line) for line in (0, 2)])
+                    self.assertIsNotNone(self.get_heard(saved, last, 4))
+        # Without the script nobody knows the lines, so one line that it speaks is enough.
+        saved = self.join(base, both, original_speakers={*base}, remaining_speakers={"Bob", "Zed", "Yan"})
+        self.assertEqual("Serena", self.get_heard(saved, "Bob", 0))
+        # If no line uses the voice, the script says nothing for the partly broken one, and the default voice stays.
+        saved = self.join(base, both, original_speakers={*base}, remaining_speakers={"Zed", "Yan"},
+                          reviewed_entries=[{"speaker": "Zed", "text": "Line 0."}, {"speaker": "Yan", "text": "Line 1."}])
+        self.assertEqual("Aiden", self.get_heard(saved, "Bob", 0))
+
+    def test_a_chosen_voice_that_needs_no_joined_card_beats_a_chosen_group_with_one(self):
+        # #4599 item 1: Dora is in the group of Crew. Crowd speaks both lines without another card of the join.
+        crowd = {**self.CLONE, "versions": {"late": dict(self.EMPTY_CLONE)},
+                 "version_timeline": [{"from_index": 3, "version_id": "late"}]}
+        cards = {"Crew": self.get_group("Dora", "Bob"), "Dora": dict(self.UNSET), "Crowd": crowd, "Bob": dict(self.SERENA)}
+        for names in itertools.permutations(("Crew", "Dora", "Crowd")):
+            with self.subTest(names=names):
+                saved = self.join({name: cards[name] for name in (*names, "Bob")}, dict.fromkeys(names, "The Crew"),
+                                  original_speakers={*cards}, remaining_speakers={"The Crew", "Bob"},
+                                  reviewed_entries=[{"speaker": name, "text": "Hello."} for name in ("The Crew", "Bob")])
+                self.assertEqual("a.wav", self.get_heard(saved, "The Crew", 0))
+
+    def test_a_join_that_fails_does_not_cost_another_joined_speaker_the_voice(self):
+        # #4599 item 2: Dora can't join Mr. Snow, because her later group needs his unfinished card. Bob is in that
+        # group too, but his own join to Robert is fine.
+        cards = {
+            "Mr. Snow": dict(self.EMPTY_CLONE),
+            "Dora": {**self.RYAN, "versions": {"group": self.get_group("Mr. Snow", "Bob")},
+                     "version_timeline": [{"from_index": 2, "version_id": "group"}]},
+            "Bob": dict(self.SERENA),
+        }
+        for mapping in ({"Dora": "Mr. Snow", "Bob": "Robert"}, {"Bob": "Robert", "Dora": "Mr. Snow"}):
+            with self.subTest(mapping=mapping):
+                saved, moved = review._remapped_voice_config(
+                    copy.deepcopy(cards), mapping, original_speakers={"Mr. Snow", "Dora", "Bob"},
+                    remaining_speakers={"Mr. Snow", "Robert"})
+                self.assertEqual(1, moved)
+                self.assertEqual("Serena", self.get_heard(saved, "Robert", 0))
+                self.assertEqual({name: cards[name] for name in ("Mr. Snow", "Dora")},
+                                 {name: saved[name] for name in ("Mr. Snow", "Dora")})
+
+    def test_a_failed_join_leaves_the_link_of_another_joined_speaker(self):
+        # #4599 item 2: Alice can't join with Al, because her saved group needs him through Robert. Robert only gets
+        # another name, and he still speaks with the voice of Al.
+        cards = {
+            "Robert": {"alias_of": "Al"},
+            "Alice": {**self.EMPTY_CLONE, "versions": {"group": self.get_group("Robert")}},
+            "Al": {**self.RYAN, "versions": {"old": dict(self.SERENA)}},
+        }
+        for mapping in ({"Robert": "Bob", "Al": "Alice"}, {"Al": "Alice", "Robert": "Bob"}):
+            with self.subTest(mapping=mapping):
+                saved = self.join(copy.deepcopy(cards), mapping, original_speakers={*cards},
+                                  remaining_speakers={"Bob", "Alice"})
+                self.assertEqual("Ryan", self.get_heard(saved, "Bob", 0))
+                self.assertEqual(["Ryan"], self.get_heard_version(saved, "Alice", "group"))
+
+    def test_a_failed_join_into_one_spelling_leaves_the_join_of_the_other_spelling(self):
+        # #4599 item 2: Robert can't join Al, because Robert borrows the voice of Mr. Snow later. AL is a different
+        # spelling in the script, and he and Mr. Snow become Carol.
+        cards = {
+            "Robert": {**self.RYAN, "versions": {"late": {"alias_of": "Mr Snow"}},
+                       "version_timeline": [{"from_index": 4, "version_id": "late"}]},
+            "AL": dict(self.EMPTY_CLONE), "Mr. Snow": dict(self.SERENA),
+        }
+        for mapping in itertools.permutations({"Robert": "Al", "AL": "Carol", "Mr. Snow": "Carol"}.items()):
+            with self.subTest(mapping=mapping):
+                saved = self.join(copy.deepcopy(cards), dict(mapping), original_speakers={*cards},
+                                  remaining_speakers={"Al", "Carol"})
+                self.assertEqual("Serena", self.get_heard(saved, "Carol", 0))
+
+    def test_a_failed_join_leaves_a_joined_speaker_whose_new_name_has_no_card(self):
+        # #4599 item 2: Bob borrows the voice of Al, whose saved group has Carol. She can't take that link. Robert has no
+        # card of his own, so without the voice of Al he could not speak at all.
+        cards = {"Carol": dict(self.EMPTY_CLONE), "Bob": {"alias_of": "Al"},
+                 "Al": {**self.RYAN, "versions": {"group": self.get_group("Carol")}}}
+        for mapping in ({"Al": "Robert", "Bob": "Carol"}, {"Bob": "Carol", "Al": "Robert"}):
+            with self.subTest(mapping=mapping):
+                saved = self.join(copy.deepcopy(cards), mapping, original_speakers={*cards},
+                                  remaining_speakers={"Robert", "Carol"})
+                self.assertEqual("Ryan", self.get_heard(saved, "Robert", 0))
+                self.assertEqual(self.EMPTY_CLONE, saved["Carol"])
+
+    def test_a_failed_join_leaves_a_join_into_a_speaker_whose_voice_it_borrows(self):
+        # #4599 item 2: Mr. Snow would lose his saved voice, so Dora can't join him. That saved voice is a link to Carol,
+        # who gets the voice of Zed, and this join is fine.
+        cards = {
+            "Carol": dict(self.EMPTY_CLONE), "Alice": dict(self.RYAN), "Zed": dict(self.SERENA),
+            "Mr. Snow": {**self.EMPTY_CLONE, "versions": {"old": {"alias_of": "Carol"}}},
+            "Dora": {"alias_of": "Alice", "versions": {"later": {"alias_of": "The Crew"}}},
+        }
+        for mapping in ({"Dora": "Mr. Snow", "Zed": "Carol"}, {"Zed": "Carol", "Dora": "Mr. Snow"}):
+            with self.subTest(mapping=mapping):
+                saved = self.join(copy.deepcopy(cards), mapping, original_speakers={*cards},
+                                  remaining_speakers={"Mr. Snow", "Carol", "Alice"})
+                self.assertEqual("Serena", self.get_heard(saved, "Carol", 0))
+                self.assertEqual("Serena", self.get_heard_version(saved, "Mr. Snow", "old"))
+
+    def test_a_join_of_two_unfinished_voices_leaves_the_card_that_another_speaker_borrows(self):
+        # Nobody can speak yet, and Alice has no card. Zed borrows the clone of Al, and the group of Crew is empty. The
+        # join would leave Zed with the empty group, so it changes nothing, and the user can still finish the clone.
+        cards = {"Al": dict(self.EMPTY_CLONE), "Crew": self.get_group(), "Zed": {"alias_of": "Al"}}
+        self.assertEqual((cards, 0), review._remapped_voice_config(
+            copy.deepcopy(cards), {"Crew": "Alice", "Al": "Alice"}, original_speakers={*cards},
+            remaining_speakers={"Alice", "Zed"}))
+
+    def test_a_link_to_a_joined_group_member_follows_the_join_unless_it_would_get_the_whole_group(self):
+        # Bob borrows the voice of Dora, who joins The Crew. Her card stays, because The Crew has her as a member.
+        # #4599 item 3: a group that is only saved doesn't speak now, so Bob gets the own voice of The Crew.
+        for case, crew, dora, expected in (
+                ("now", self.get_group("Dora", "Joe"), self.RYAN, "Ryan"),
+                ("saved version", {**self.SERENA, "versions": {"group": self.get_group("Dora", "Joe")}}, self.RYAN, "Serena"),
+                ("saved version, no voice", {**self.SERENA, "versions": {"group": self.get_group("Dora", "Joe")}},
+                 self.EMPTY_CLONE, "Serena")):
+            with self.subTest(case):
+                cards = {"Bob": {"alias_of": "Dora"}, "Dora": dict(dora), "The Crew": crew, "Joe": dict(self.SERENA)}
+                saved = self.join(cards, {"Dora": "The Crew"}, original_speakers={*cards},
+                                  remaining_speakers={"Bob", "The Crew", "Joe"})
+                self.assertEqual(expected, self.get_heard(saved, "Bob", 0))
+                self.assertEqual(dora, saved["Dora"])
+
+    def test_a_group_in_a_saved_version_does_not_block_a_join_that_its_owner_can_take(self):
+        # #4599 item 3: the saved group of Alice reaches Al through ALICE. Alice takes the voice of Al, and he keeps
+        # his card for that group.
+        cards = {
+            "Alice": {**self.EMPTY_CLONE, "versions": {"group": self.get_group("ALICE", "Bob")}},
+            "ALICE": {"alias_of": "Al"}, "Al": dict(self.RYAN), "Bob": dict(self.SERENA),
+        }
+        saved, moved = review._remapped_voice_config(
+            copy.deepcopy(cards), {"Al": "Alice"}, original_speakers={"Alice", "ALICE", "Al", "Bob"},
+            remaining_speakers={"Alice", "ALICE", "Bob"})
+        self.assertEqual(1, moved)
+        self.assertEqual(["Ryan", "Ryan"], [self.get_heard(saved, name, 0) for name in ("Alice", "ALICE")])
+        self.assertEqual(["Ryan", "Serena"], self.get_heard_version(saved, "Alice", "group"))
+
+    def test_a_group_that_cannot_play_does_not_cost_the_joining_group_its_card(self):
+        # #4599 item 4: Carol has no voice yet, so no group with her in it can play. Harriet can't become a group in
+        # such a group either, but the user can still pick her card.
+        group, harriet = self.get_group("Carol", "Bob"), self.get_group("Bob", "Joe")
+        for case, walter in (
+                ("now", group), ("saved version", {**self.RYAN, "versions": {"group": group}}),
+                ("later version", {**self.RYAN, "versions": {"group": group},
+                                   "version_timeline": [{"from_index": 2, "version_id": "group"}]})):
+            with self.subTest(case):
+                cards = {"Carol": dict(self.EMPTY_CLONE), "Walter": walter, "Harriet": harriet,
+                         "Bob": dict(self.SERENA), "Joe": dict(self.RYAN)}
+                saved, moved = review._remapped_voice_config(
+                    copy.deepcopy(cards), {"Harriet": "Carol"}, original_speakers={*cards},
+                    remaining_speakers={"Carol", "Walter", "Bob", "Joe"})
+                self.assertEqual((cards, 0), (saved, moved))
+
+    def test_a_join_keeps_a_working_group_that_only_a_saved_version_has(self):
+        # #4599 item 5: Carol is in the saved group of Crowd. As a group herself she would break it.
+        cards = {
+            "Crowd": {**self.RYAN, "versions": {"group": self.get_group("Carol", "Bob")}},
+            "Carol": dict(self.UNSET), "Harriet": self.get_group("Bob", "Joe"),
+            "Bob": dict(self.SERENA), "Joe": dict(self.RYAN),
+        }
+        remaining = {"Crowd", "Carol", "Bob", "Joe"}
+        saved = self.join(cards, {"Harriet": "Carol"}, original_speakers={*cards}, remaining_speakers=remaining)
+        self.assertEqual(self.UNSET, saved["Carol"])
+        self.assertEqual(["Aiden", "Serena"], self.get_heard_version(saved, "Crowd", "group"))
+        # The voice of one person fits in the group, so Carol takes that one.
+        cards["Zoe"] = {**self.SERENA, "voice": "Vivian"}
+        for names in (("Harriet", "Zoe"), ("Zoe", "Harriet")):
+            with self.subTest(names=names):
+                saved = self.join(cards, dict.fromkeys(names, "Carol"), original_speakers={*cards},
+                                  remaining_speakers=remaining)
+                self.assertEqual("Vivian", self.get_heard(saved, "Carol", 0))
+                self.assertEqual(["Vivian", "Serena"], self.get_heard_version(saved, "Crowd", "group"))
+
     @example(True, "clone", False)
     @example(True, "ensemble", True)
     @example(False, "lora", False)

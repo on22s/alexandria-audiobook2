@@ -317,6 +317,55 @@ class RetryTests(FailedPreviewCase):
         previews.save(voiced, voiced, ["CARA"])
         self.assertFalse(Path(previews.path).exists())
 
+    def test_a_second_voice_approval_of_a_pre_approved_preset_does_not_end_the_retry(self):
+        """The approval gives the same card as the failure, so only "Approve persona" can keep it (#4596)."""
+        notice = "The voice was approved before its preview failed: BOB. "
+        pre_approved = {**PRESET, "voice_status": "approved"}
+        for arguments in MODES:
+            for first in ("unreviewed", "rejected", "reviewed"):
+                with self.subTest(arguments=arguments, first=first):
+                    self.open_cards({"BOB": pre_approved, "ALICE": PRESET}, ("BOB", "ALICE"))
+                    log = self.run_personas(*RETRY, *arguments, broken=("BOB", "ALICE"))[1]
+                    self.assertEqual(1, log.count(notice), log)
+                    self.assertIn('select "Approve persona"', log)
+                    failed = self.get_cards()["BOB"]
+                    for status in (first, "approved"):
+                        self.request("post", "/api/voices/BOB/approval", json={"voice_status": status})
+                        self.assertEqual({"BOB", "ALICE"}, self.get_pending())
+                    self.assertEqual(failed, self.get_cards()["BOB"])
+                    # The same failure again changes no record, and the log still says what to do.
+                    record = self.get_record_path().read_bytes()
+                    self.assertIn(notice, self.run_personas(*RETRY, *arguments, broken=("BOB", "ALICE"))[1])
+                    self.assertEqual(record, self.get_record_path().read_bytes())
+                    made, log = self.run_personas(*RETRY, *arguments)
+                    self.assertEqual(["ALICE", "BOB"], sorted(made))
+                    self.assertNotIn(notice, log)
+                    self.assertEqual("clone", self.get_cards()["BOB"]["type"])
+
+    def test_what_the_log_says_about_a_pre_approved_preset_is_true(self):
+        notice = "The voice was approved before its preview failed: "
+        pre_approved = {**PRESET, "voice_status": "approved"}
+        self.open_cards({"BOB": pre_approved}, ("BOB",))
+        self.run_personas(*RETRY, broken=("BOB",))
+        self.request("post", "/api/voices/BOB/approval", json={"persona_status": "approved"})
+        kept = self.get_cards()["BOB"]
+        self.assertEqual(set(), self.get_pending())
+        self.assertEqual([], self.run_personas(*RETRY)[0])
+        self.assertEqual(kept, self.get_cards()["BOB"])
+        # No approval came before this failure, so a later one keeps the voice and the log has no such line.
+        self.open_cards({"BOB": PRESET}, ("BOB",))
+        self.assertNotIn(notice, self.run_personas(*RETRY, broken=("BOB",))[1])
+        # A run names only the characters whose previews it could not make.
+        self.open_cards({"BOB": pre_approved, "CARA": pre_approved}, ("BOB", "CARA"))
+        self.assertIn(notice + "BOB, CARA. ", self.run_personas(*RETRY, broken=("BOB", "CARA"))[1])
+        self.assertIn(notice + "BOB. ", self.run_personas(*RETRY, "--speaker", "BOB", broken=("BOB",))[1])
+        # Without a record, a next run skips the character. The log must not promise a retry then.
+        self.open_cards({"BOB": pre_approved}, ("BOB",))
+        with patch.object(elinalise_failed_previews, "atomic_json_write", side_effect=PermissionError(13, "denied")):
+            log = self.run_personas(*RETRY, broken=("BOB",))[1]
+        self.assertIn("will skip them", log)
+        self.assertNotIn(notice, log)
+
     def test_a_failed_character_whose_card_was_removed_gets_a_voice(self):
         for cards in ({}, {"ALICE": None}):
             with self.subTest(cards=cards):

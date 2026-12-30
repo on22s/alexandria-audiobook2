@@ -84,7 +84,9 @@ class FailedPreviews:
 
         A bare preset that already carried `voice_status == "approved"` before the run was still pending
         (`tts.voice_is_set` is False) and selected by `--new-only`, so it stays retryable via `pre_approved`
-        while post-failure approval of an ordinary failed card still keeps that voice (#4499, #4513)."""
+        while post-failure approval of an ordinary failed card still keeps that voice (#4499, #4513).
+        A second voice approval after the failure does not end `pre_approved`: it gives the card that the failure left,
+        so nothing shows that the user approved again. The run log names what does keep such a card (#4596)."""
         before = self.get_voices_without_texts(saved)
         failed = {name: entry for name, entry in self.failed.items() if self.is_failed(name, voices.get(name))}
         for name in names:
@@ -97,14 +99,19 @@ class FailedPreviews:
                 if pre_approved:
                     entry["pre_approved"] = True
                 failed[name] = entry
-        if failed == self.failed:
-            return
-        try:
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            atomic_json_write({"version": 1, "characters": failed}, self.path, allow_nonatomic_fallback=False)
-        except OSError as error:
-            print("Warning: the failed voice previews could not be recorded, so a run for only the characters without "
-                  f"a voice yet will skip them: {get_safe_error(error)}")
+        if failed != self.failed:
+            try:
+                os.makedirs(os.path.dirname(self.path), exist_ok=True)
+                atomic_json_write({"version": 1, "characters": failed}, self.path, allow_nonatomic_fallback=False)
+            except OSError as error:
+                print("Warning: the failed voice previews could not be recorded, so a run for only the characters without "
+                      f"a voice yet will skip them: {get_safe_error(error)}")
+                return
+        retried = [name for name in names if failed.get(name, {}).get("pre_approved") is True]
+        if retried:
+            print(f"The voice was approved before its preview failed: {', '.join(retried)}. A run for only the characters "
+                  "without a voice yet makes it again, even if you approve the voice now. To keep the card as it is, "
+                  'select "Approve persona".')
 
 
 def is_failed_text_hidden(options):

@@ -644,6 +644,8 @@ def main():
                               'To make it again, set "Apply to" to all characters.')
                         return
                     targets = unfinished
+                elif args.stage == "personas":  # the other parts read the file next. Stop before the LLM is paid (#4596)
+                    steps.get_records([])
                 without_input = get_targets_without_input(steps, args.stage, targets)
             except (JSONDepthError, RecursionError) as error:
                 print(f"Cannot read saved persona parts ({get_safe_file_name(steps.path)}): {type(error).__name__}. "

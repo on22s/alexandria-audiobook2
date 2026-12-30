@@ -871,7 +871,7 @@ def _get_voice_remap(root, name, mapping, remap, expected_sha256):
     _, raw = capture_scope_file(root, name, limit=16 * 1024**2, include_bytes=True)
     if raw is None:
         if not mapping and expected_sha256 is None:
-            return lambda follow=None, *, rebind=False: (None, 0)
+            return _get_no_voice_bytes
         raise ValueError('Voice configuration disappeared during review; edits were preserved')
     def reject_constant(value):
         raise ValueError('Nonfinite value in voice configuration')
@@ -1195,6 +1195,50 @@ def _apply_active_publication_locked(data_dir, replacements, old_script, *,
     return {'pronunciation_rule_losses': losses}
 
 
+def _get_no_voice_bytes(_follow=None, *, rebind=False):
+    return None, 0
+
+
+def _get_voice_staging(data_dir, replacements, get_voice_bytes=None, *, generated=False):
+    """-> (`stage_review_voices` for `_apply_active_publication_locked`, what it staged last).
+
+    A review (#4435) and a new generation (#4600) of the same book keep each voice change at its line. The callback
+    puts the voice config that belongs to the proposed rows into `replacements`, under the same book and file locks as
+    the take checks. The proof of a review must describe these exact bytes.
+    A review without a voice config path still follows the changes in the active config of a bound chunk plan.
+    """
+    from timeline_anchors import build_uid_index, full_uid_index_context
+    from voice_config_store import read_voice_config
+    name = 'voice_config.json'
+    staged = {'bytes': None, 'moved': 0}
+
+    def stage_review_voices(rows, follow=None, *, rebind=False):
+        nonlocal get_voice_bytes
+        if get_voice_bytes is None and follow is None:
+            return None
+        try:
+            if get_voice_bytes is None:
+                get_voice_bytes = _get_voice_remap(data_dir, name, None, None, None)
+            with full_uid_index_context(build_uid_index(rows)):
+                staged['bytes'], staged['moved'] = get_voice_bytes(follow, rebind=rebind)
+        except (OSError, ValueError) as error:
+            if not generated:
+                raise
+            read_voice_config(Path(data_dir) / name)  # The take checks can't read a damaged file either, so it refuses.
+            # A finished generation is expensive, and it never had to write this file. So it is still published.
+            logging.getLogger(__name__).warning(
+                'The voice changes in voice_config.json keep their old line numbers in the new script, because '
+                'this file cannot be saved again (%s). Check them on the Voices page.', type(error).__name__)
+            get_voice_bytes = _get_no_voice_bytes
+        if staged['moved']:
+            replacements[name] = staged['bytes']
+            return loads_bounded(staged['bytes'])
+        replacements.pop(name, None)
+        return None
+
+    return stage_review_voices, staged
+
+
 def publish_active_cli_generation(data_dir, script_bytes, source_path, source_sha256, *,
                                   expected_token, before_replace,
                                   extra_replacements=None, extra_removals=None,
@@ -1246,9 +1290,12 @@ def publish_active_cli_generation(data_dir, script_bytes, source_path, source_sh
                 if name in replacements:
                     raise ValueError(f'Active CLI publication cannot overwrite {name}')
                 replacements[name] = payload
+        # A voice config that the caller brings is published as it is.
+        stage_voices = (None if 'voice_config.json' in replacements
+                        else _get_voice_staging(data_dir, replacements, generated=True)[0])
         return _apply_active_publication_locked(
-            data_dir, replacements, old_script,
-            before_replace=before_replace, extra_removals=extra_removals)
+            data_dir, replacements, old_script, before_replace=before_replace,
+            extra_removals=extra_removals, stage_review_voices=stage_voices)
 
 
 def publish_controlled_script_edit(data_dir, old_script, new_script, *,
@@ -1300,39 +1347,18 @@ def publish_controlled_script_edit(data_dir, old_script, new_script, *,
         if alias_committed is None and registry is None and alias_capture is not None:
             _, alias_committed = capture_scope_file(
                 data_dir, alias_capture.name, limit=MAX_SELECTION_STATE_BYTES, include_bytes=True)
-        moved = 0
-        voice_committed = None
         get_voice_bytes = (_get_voice_remap(data_dir, voice.name, voice_mapping,
                                             remap_voice_config, expected_voice_sha256)
                            if capture_voice else None)
-
-        def stage_review_voices(rows, follow=None, *, rebind=False):
-            # Use the same proposed rows as the take checks, under the same
-            # book and file locks. The proof must describe these exact bytes.
-            # When voice_config_path was omitted, still follow/rebind anchors in
-            # an existing active voice_config.json for bound chunk plans (#4435).
-            from timeline_anchors import build_uid_index, full_uid_index_context
-            nonlocal get_voice_bytes, voice_committed, moved
-            if get_voice_bytes is None:
-                if follow is None:
-                    return None
-                get_voice_bytes = _get_voice_remap(data_dir, voice.name, None, None, None)
-            with full_uid_index_context(build_uid_index(rows)):
-                voice_committed, moved = get_voice_bytes(follow, rebind=rebind)
-            if moved:
-                replacements[voice.name] = voice_committed
-                return loads_bounded(voice_committed)
-            replacements.pop(voice.name, None)
-            return None
-
+        stage_review_voices, staged = _get_voice_staging(data_dir, replacements, get_voice_bytes)
         result = _apply_active_publication_locked(
             data_dir, replacements, old_script if binding else None,
             speaker_mapping=voice_mapping, same_book=True,
             stage_review_voices=stage_review_voices)
         companions = {'aliases': _committed_identity(alias_capture or registry, alias_committed),
-                      'voice': _committed_identity(voice if capture_voice else None, voice_committed)}
+                      'voice': _committed_identity(voice if capture_voice else None, staged['bytes'])}
         raw_sha, entries_sha = _output_proof_values(new_script)
-        return PublicationProof(moved, output_raw_sha256=raw_sha,
+        return PublicationProof(staged['moved'], output_raw_sha256=raw_sha,
                                 output_entries_sha256=entries_sha, companions=companions, **result)
 
 
@@ -1582,4 +1608,6 @@ def publish_generated_script(data_dir, expected_token, expected_source_path,
             replacements[manifest_path.name] = json.dumps(
                 get_completed_three_pass_manifest(manifest, expected_run_id, script_bytes),
                 ensure_ascii=False, indent=2, allow_nan=False).encode()
-        return _apply_active_publication_locked(data_dir, replacements, old_script, before_replace=before_replace)
+        return _apply_active_publication_locked(
+            data_dir, replacements, old_script, before_replace=before_replace,
+            stage_review_voices=_get_voice_staging(data_dir, replacements, generated=True)[0])
