@@ -43,16 +43,23 @@
             document.getElementById('btn-cast-apply-bulk').disabled = !hasCast;
             document.getElementById('btn-cast-delete').disabled = !hasCast;
             // Any view that the user opened since stays, unless what it was built from changed (#4675).
-            const voices = getCastPanelVoices();
+            const voicesChanged = updateCastPanelVoices();
             if (window._castReplaceableView?.isConnected || window._castPanelBasis !== getCastPanelBasis()
-                || (voices !== window._castPanelVoices && document.querySelector('.cast-apply-target'))) { renderCastMembers(); }
-            window._castPanelVoices = voices;
+                || (voicesChanged && document.querySelector('.cast-apply-target'))) { renderCastMembers(); }
         }
 
         // The voices that a review of the selected cast offers. Only a review depends on them, and only on their keys and names.
         function getCastPanelVoices() {
             const cast = window._voiceLibrary.casts?.find(item => item.name === window._selectedCast);
             return JSON.stringify([window._voiceLibrary.shared, cast?.members].map(members => (members || []).map(member => [member.key, member.name])));
+        }
+
+        function updateCastPanelVoices() {
+            const signature = getCastPanelVoices();
+            if (signature === window._castPanelVoices?.signature) { return false; }
+            // Each observed change invalidates pending matches, even if a later reload restores the same voices.
+            window._castPanelVoices = {signature};
+            return true;
         }
 
         // The cast, book and characters that the views in the cast panel are built from.
@@ -77,7 +84,7 @@
             const shared = window._voiceLibrary.shared || [];
             if (window._castApplyContext) { window._castApplyContext.view = null; }
             window._castPanelBasis = getCastPanelBasis();
-            window._castPanelVoices = getCastPanelVoices();
+            updateCastPanelVoices();
             if (!window._selectedCast) {
                 panel.innerHTML = '<div class="alert alert-light border small mb-0">' + uiMessageMarkup('voice.cast.empty', 'No casts yet. Click New to create one for this series, then save your configured character voices to it.') + '</div>';
                 return;
@@ -298,6 +305,7 @@
             if (!window._selectedCast) { return; }
             const context = {cast: window._selectedCast, book: currentBookFilename,
                 bookToken: _voiceSaveSnapshot?.book_token};
+            const voices = window._castPanelVoices;
             window._castApplyContext = context;
             const panel = document.getElementById('cast-panel');
             panel.innerHTML = '<div class="small text-muted"><i class="fas fa-spinner fa-spin me-1"></i>' + escapeHtml(t('voice.cast.matching', 'Matching characters...')) + '</div>';
@@ -312,6 +320,7 @@
                 dismissStaleCastApplyView();
                 return;
             }
+            if (voices !== window._castPanelVoices) { renderStaleCastApply(); return; }
             if (error) { setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.match_failed', 'Matching cast voices failed'), error, t('safety.voice.cast_match_recovery', 'Check the selected cast and current book, then reopen Apply cast.'))), true); renderCastMembers(); return; }
 
             context.matchBookToken = res.book_token;
@@ -350,6 +359,10 @@
         function dismissStaleCastApplyView() {
             const context = window._castApplyContext;
             if (!context?.view?.isConnected || isCastApplyContextCurrent(context)) { return; }
+            renderStaleCastApply();
+        }
+
+        function renderStaleCastApply() {
             setCastStatus(escapeHtml(t('safety.voice.cast_changed_apply', 'The cast or book changed. Reopen Apply cast before submitting these matches.')), true);
             renderCastMembers();
         }
@@ -540,17 +553,19 @@
                     && !!panel.querySelector('[data-cast-bulk-match]');
             };
             panel.innerHTML = '<div data-cast-bulk-match class="small text-muted"><i class="fas fa-spinner fa-spin me-1"></i>' + escapeHtml(t('voice.cast.matching', 'Matching characters...')) + '</div>';
-            let res;
+            const voices = window._castPanelVoices;
+            let res, error;
             try {
                 res = await API.post('/api/voice_library/match_bulk', { name: cast, script_names });
-            } catch (e) {
-                if (!checkCurrentReview()) { return; }
-                setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.bulk_match_failed', 'Matching cast voices to saved books failed'), e, t('safety.voice.cast_bulk_match_recovery', 'Check the selected cast and saved books, then reopen the matching step.'))), true);
+            } catch (e) { error = e; }
+            if (!checkCurrentReview()) { return; }
+            if (voices !== window._castPanelVoices) { renderStaleCastApply(); return; }
+            if (error) {
+                setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.bulk_match_failed', 'Matching cast voices to saved books failed'), error, t('safety.voice.cast_bulk_match_recovery', 'Check the selected cast and saved books, then reopen the matching step.'))), true);
                 renderCastMembers();
                 return;
             }
 
-            if (!checkCurrentReview()) { return; }
             const pool = _getCastMatchPool();
             const anyMatch = res.proposals.some(p => p.match);
             const rows = _renderCastMatchRows(res.proposals, pool);

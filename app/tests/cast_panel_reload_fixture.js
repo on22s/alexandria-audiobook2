@@ -249,6 +249,51 @@ test('only a change to the voices of the selected cast closes its review', async
     }
 });
 
+test('a pending cast match cannot preselect the shared narrator after the cast narrator is removed', async () => {
+    for (const bulk of [false, true]) {
+        for (const change of ['remove', 'restore', 'labels']) {
+            const f = await openPage();
+            const narrator = {key: 'narrator', name: 'Narrator'};
+            const reload = async members => {
+                const library = getLibrary({characters: [{name: 'Narrator', line_count: 30}]});
+                library.shared = [narrator];
+                library.casts[0].members = members;
+                const done = f.ui.loadCastLibrary();
+                f.reads.at(-1).resolve(library);
+                await done;
+            };
+            const match = async () => {
+                if (bulk) { await f.ui.openCastApplyBulk(); return f.match('Saved'); }
+                return f.matchOpenBook();
+            };
+            const reply = async (request, source) => {
+                request.resolve({
+                    book_count: 1, book_token: 'reviewed', book_tokens: {Saved: 'reviewed'},
+                    proposals: [{character: 'Narrator', line_count: 30, match: {...narrator, source, exact: true}}],
+                });
+                await request.done;
+            };
+            await reload([narrator]);
+            const pending = await match();
+            await reload(change === 'labels' ? [{...narrator, known_as: ['Reader'], line_count: 60}] : []);
+            if (change === 'restore') { await reload([narrator]); }
+            assert.equal(getView(f), 'match');
+            await reply(pending, 'cast');
+            if (change === 'labels') {
+                assert.equal(getView(f), bulk ? 'bulk review' : 'review');
+                assert.match(f.snapshot()[0], /selected>Narrator \(cast\)/);
+            } else {
+                assert.equal(getView(f), 'members');
+                assert.match(f.snapshot()[1], /The cast or book changed/);
+                const source = change === 'restore' ? 'cast' : 'shared';
+                await reply(await match(), source);
+                assert.equal(getView(f), bulk ? 'bulk review' : 'review');
+                assert.ok(f.snapshot()[0].includes(`selected>Narrator (${source})`));
+            }
+        }
+    }
+});
+
 test('a library without casts still loads', async () => {
     const f = await openPage(), done = f.ui.loadCastLibrary();
     f.reads.at(-1).resolve({shared: [], casts: [], current_characters: HERO});
