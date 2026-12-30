@@ -49,7 +49,30 @@ def get_widest_tag(value):
     return max(widths)
 
 
+def pep393_bytes(text):
+    if not text:
+        return 0
+    if text.isascii() or max(text) <= '\xff':
+        return len(text)
+    return len(text) * (2 if max(text) <= '\uffff' else 4)
+
+
+def get_attribute_bytes(package):
+    with ZipFile(BytesIO(package)) as parts:
+        return sum(pep393_bytes(value) for name in parts.namelist()
+                   for node in ET.fromstring(parts.read(name)).iter() for value in node.attrib.values())
+
+
 class DocxTagWidthTests(unittest.TestCase):
+    def test_document_declarations_and_settings_attributes_use_docx_tag_limit(self):
+        declarations = ''.join(f' xmlns:p{i}="urn:{i}"' for i in range(65))
+        attributes = ''.join(f' w:a{i}="{i}"' for i in range(65))
+        document = (f'<w:document xmlns:w="{docx.W}"{declarations}><w:body>'
+                    '<w:p><w:r><w:t>Wide</w:t></w:r></w:p></w:body></w:document>')
+        settings = f'<w:settings xmlns:w="{docx.W}"{attributes}/>'
+        package = archive(document=document, extra={'word/settings.xml': settings})
+        self.assertEqual('Wide', docx.extract_docx_preview(package)['text'])
+
     @given(pieces=XML_PIECES)
     @example(pieces=['<y>' + '=' * 14 + '</y>', WIDE_TAG])
     @example(pieces=['<![CDATA[]]>', WIDE_TAG])
@@ -286,8 +309,28 @@ class DocxBudgetTests(unittest.TestCase):
         one_wide_attr = f'<r a="{"=" * 80_000}"/>'.encode()
         self.assertEqual(80_000, len(docx.parse_xml(one_wide_attr).get('a')))
 
+    @given(values=st.lists(st.text(alphabet='abé文🌙', max_size=16), min_size=2, max_size=6))
+    @example(values=['a' * 100 + '🌙', 'b' * 100, 'é', '文'])
+    def test_attribute_values_share_text_bytes_across_package_parts(self, values):
+        attrs = ''.join(f' w:a{i}="{value}"' for i, value in enumerate(values))
+        extra = {
+            'word/settings.xml': f'<w:settings xmlns:w="{docx.W}"{attrs}/>',
+            'word/webSettings.xml': f'<w:webSettings xmlns:w="{docx.W}" plain="abc&#x1f600;"/>',
+        }
+        package = archive('<w:p><w:r><w:t>Hello</w:t></w:r></w:p>', extra=extra)
+        total = get_attribute_bytes(package) + len('Hello')
+        with patch.object(docx, 'MAX_TEXT_BYTES', total):
+            self.assertEqual('Hello', docx.extract_docx_preview(package)['text'])
+        with patch.object(docx, 'MAX_TEXT_BYTES', total - 1):
+            with self.assertRaisesRegex(ValueError, '^DOCX XML exceeds text buffer limit$'):
+                docx.extract_docx_preview(package)
+
+    def test_long_numeric_reference_text_keeps_its_content(self):
+        raw = b'<r>' + b'&#25991;' * 400_005 + b'</r>'
+        self.assertEqual('文' * 400_005, docx.parse_xml(raw).text)
+
     def test_text_chunk_and_buffer_limits_refuse_charrefs_cdata_brackets_and_widening(self):
-        self.assertEqual(400_000, docx.MAX_TEXT_CHUNKS)
+        self.assertEqual(2_000_000, docx.MAX_TEXT_CHUNKS)
         self.assertEqual(16 * 1024**2, docx.MAX_TEXT_BYTES)
         self.assertEqual(1_024, docx._TEXT_FLUSH_CHUNKS)
 
@@ -371,7 +414,7 @@ class DocxBudgetTests(unittest.TestCase):
             'word/webSettings.xml': f'<w:webSettings xmlns:w="{docx.W}"><w:f>{"b" * 100}</w:f></w:webSettings>',
         }
         pkg_bytes = archive('<w:p><w:r><w:t>Hello</w:t></w:r></w:p>', extra=wide_meta)
-        total_bytes = 101 * 4 + 100 + 5
+        total_bytes = 101 * 4 + 100 + 5 + get_attribute_bytes(pkg_bytes)
         with patch.object(docx, 'MAX_TEXT_BYTES', total_bytes):
             self.assertEqual('Hello', docx.extract_docx_preview(pkg_bytes)['text'])
         with patch.object(docx, 'MAX_TEXT_BYTES', total_bytes - 1):
@@ -379,10 +422,11 @@ class DocxBudgetTests(unittest.TestCase):
                 docx.extract_docx_preview(pkg_bytes)
 
         # Default caps refuse dense numeric charrefs and CDATA '] ' without blowing up memory.
-        over_charrefs = f'<w:settings xmlns:w="{docx.W}"><w:f>{"&#x1f300;" * 400_005}</w:f></w:settings>'.encode()
+        # The shortest references fit the new callback boundary in an 8 MiB part.
+        over_charrefs = f'<w:settings xmlns:w="{docx.W}"><w:f>{"&#9;" * 2_000_001}</w:f></w:settings>'.encode()
         with self.assertRaisesRegex(ValueError, '^DOCX XML exceeds text chunk limit$'):
             docx.parse_xml(over_charrefs)
-        over_cdata = f'<w:settings xmlns:w="{docx.W}"><w:f><![CDATA[{"] " * 400_005}]]></w:f></w:settings>'.encode()
+        over_cdata = f'<w:settings xmlns:w="{docx.W}"><w:f><![CDATA[{"] " * 2_000_001}]]></w:f></w:settings>'.encode()
         with self.assertRaisesRegex(ValueError, '^DOCX XML exceeds text chunk limit$'):
             docx.parse_xml(over_cdata)
 
@@ -431,17 +475,20 @@ class DocxBudgetTests(unittest.TestCase):
 
         ET.fromstring(raw, parser=ET.XMLParser(target=CountingTree()))
 
-        def pep393_bytes(text):
-            if not text:
-                return 0
-            if text.isascii() or max(text) <= '\xff':
-                return len(text)
-            return len(text) * (2 if max(text) <= '\uffff' else 4)
-
         expected_bytes = sum(
             pep393_bytes(node.text) + pep393_bytes(node.tail)
             for node in expected.iter()
         )
+        feed = f'<feed><title>{"".join(segments)}</title></feed>'.encode()
+        url = 'https://example.org/catalog'
+        with patch.object(opds, 'MAX_FEED_TEXT_CHUNKS', raw_chunks), \
+                patch.object(opds, 'MAX_FEED_TEXT_BYTES', expected_bytes):
+            self.assertEqual((expected.text or '').strip(), opds.parse_feed(feed, url).title)
+        for limit, cost in (('MAX_FEED_TEXT_CHUNKS', raw_chunks), ('MAX_FEED_TEXT_BYTES', expected_bytes)):
+            if cost:
+                with patch.object(opds, limit, cost - 1), self.assertRaisesRegex(opds.OpdsError, 'exceeds text'):
+                    opds.parse_feed(feed, url)
+
         with patch.object(docx, '_TEXT_FLUSH_CHUNKS', flush_size):
             tree = docx.BoundedTree()
             actual = ET.fromstring(raw, parser=ET.XMLParser(target=tree))
@@ -465,13 +512,58 @@ class DocxBudgetTests(unittest.TestCase):
         self.assertEqual(200_000, docx.MAX_NODES)
         self.assertEqual(400_000, docx.MAX_ATTRIBUTES)
         self.assertEqual(16_384, docx.MAX_TAG_ATTRIBUTES)
-        self.assertEqual(400_000, docx.MAX_TEXT_CHUNKS)
+        self.assertEqual(2_000_000, docx.MAX_TEXT_CHUNKS)
         self.assertEqual(16 * 1024**2, docx.MAX_TEXT_BYTES)
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual([hypothesis_profile.ACTIVE_SETTINGS] * 3, list(configured.values()))
+        self.assertEqual([hypothesis_profile.ACTIVE_SETTINGS] * 4, list(configured.values()))
 
 
 class OpdsBudgetTests(unittest.TestCase):
+    url = 'https://example.org/catalog'
+
+    def test_feed_joins_chunks_without_crossing_element_or_tail_boundaries(self):
+        seen = []
+
+        class RecordingTree(ET.TreeBuilder):
+            def data(self, text):
+                seen.append(text)
+                return super().data(text)
+
+        class FeedTree(opds._FeedTreeBuilder, RecordingTree):
+            pass
+
+        raw = b'<feed><title>' + b'&#65;' * 1_025 + b'<b>B</b><![CDATA[] ]]>&amp;</title></feed>'
+        with patch.object(opds, '_FeedTreeBuilder', FeedTree):
+            self.assertEqual('A' * 1_025, opds.parse_feed(raw, self.url).title)
+        self.assertEqual(['A' * 1_024, 'A', 'B', '] &'], seen)
+
+    def test_feed_counts_raw_callbacks_across_elements(self):
+        # One title callback, then a reference, then one callback per CDATA pair.
+        prefix = b'<feed><title>Catalog</title><entry>&#65;<![CDATA[' + b'] ' * 399_998
+        suffix = b']]></entry></feed>'
+        self.assertEqual('Catalog', opds.parse_feed(prefix + suffix, self.url).title)
+        with self.assertRaisesRegex(opds.OpdsError, 'text chunk limit'):
+            opds.parse_feed(prefix + b'] ' + suffix, self.url)
+
+    def test_feed_counts_decoded_storage_including_late_widening_and_tails(self):
+        # Four title bytes, a widened run, one Latin-1 character and a three-byte tail.
+        wide_length = (4 * 1024**2 - 8) // 4
+        prefix = b'<feed><title>News</title><entry>' + b'a' * (wide_length - 1_025)
+        suffix = b'&#65;' * 1_024 + b'&#x1f600;<b>&#233;</b>end</entry></feed>'
+        self.assertEqual('News', opds.parse_feed(prefix + suffix, self.url).title)
+        with self.assertRaisesRegex(opds.OpdsError, 'text buffer limit'):
+            opds.parse_feed(prefix + suffix.replace(b'end', b'ends'), self.url)
+
+    def test_feed_declarations_are_cumulative_and_stop_before_tree_construction(self):
+        declarations = ''.join(f' xmlns:p{i}="u"' for i in range(40))
+        prefix = b'<feed>' + f'<item{declarations}/>'.encode() * 1_000
+        self.assertEqual(self.url, opds.parse_feed(prefix + b'</feed>', self.url).feed_url)
+        over = prefix + b'<item xmlns="u"/></feed>'
+        self.assertEqual(1_001, len(docx.parse_xml(over)))
+        with patch.object(ET, 'fromstring', side_effect=AssertionError('built a tree')):
+            with self.assertRaisesRegex(opds.OpdsError, 'Too many XML namespace declarations'):
+                opds.parse_feed(over, self.url)
+
     def test_feed_limits_apply_before_tree_construction(self):
         url = 'https://example.org/catalog'
         for codec in ('utf-8', 'utf-16'):

@@ -16,6 +16,53 @@ from tests.refactor_patch_helpers import patch_target
 
 
 class SpeechVerificationCPUAdmissionTests(unittest.TestCase):
+    def test_recheck_reply_uses_saved_identities_without_host_paths(self):
+        fixture = fixtures.EditorSpeechVerificationTests()
+        with fixture.fixture() as (root, manager, row, *_), ExitStack() as stack:
+            state = copy.deepcopy(core.process_state)
+            for task in state.values():
+                task['running'] = False
+            for module, name, value in (
+                (core, 'process_state', state), (editor, 'process_state', state),
+                (core, '_task_claims', {}), (core, '_gpu_leases', {}), (core, 'DATA_DIR', str(root)),
+                (editor, 'project_manager', manager), (editor, 'SCRIPT_PATH', str(root / 'annotated_script.json')),
+            ):
+                stack.enter_context(patch_target(module, name, value))
+            stack.enter_context(patch('speech_verification_runtime.get_verification_runtime', return_value={}))
+            api = FastAPI()
+            api.include_router(editor.router)
+            body = dict(expected_book_token=editor.get_snapshot_digest(editor.get_editor_book_identity(root)),
+                        expected_uid=row['uid'], expected_audio_revision=row['audio_revision'])
+
+            async def recheck():
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url='http://fixture') as client:
+                    return await client.post('/api/chunks/0/speech_verification', json=body)
+
+            for status in ('no_content_candidate', 'corroborated_content_difference'):
+                raw = get_report(root / row['audio_path'], row['speech_verification']['expected_text'], status=status)
+                roles = ('primary',) if status == 'no_content_candidate' else ('primary', 'confirmation')
+                for role in roles:
+                    identity = raw[role]['identity']
+                    identity['adapter_files'] = [{'sha256': 'f' * 64, 'size': 9}]
+                    for file in (identity['model'], identity['binary'], identity['decoder'],
+                                 *identity['libraries'], *identity['adapter_files']):
+                        file.update(path=f'/private-verifier/{role}/asset', resolved_path=f'/real-assets/{role}/asset')
+                digest = editor.get_snapshot_digest(raw)
+                with self.subTest(status=status), patch('editor_speech_verification.verify_finished_speech', return_value=raw):
+                    response = asyncio.run(recheck())
+                    self.assertEqual(200, response.status_code, response.text)
+                    for marker in ('/private-verifier/', '/real-assets/', '"path"', '"resolved_path"'):
+                        self.assertNotIn(marker, response.text)
+                    result = response.json()
+                    receipt = result['receipt']
+                    self.assertEqual(digest, editor.get_snapshot_digest(raw))
+                    self.assertEqual(digest, receipt['report_sha256'])
+                    self.assertEqual(receipt, manager.load_chunks()[0]['speech_verification'])
+                    expected = copy.deepcopy(raw)
+                    for role in roles:
+                        expected[role]['identity'] = receipt[role]['identity']
+                    self.assertEqual(expected, result['report'])
+
     def test_request_cancellation_retains_cpu_claim_and_late_report_cannot_publish(self):
         fixture=fixtures.EditorSpeechVerificationTests()
         with fixture.fixture() as (root,manager,before,prior,flags,unused):

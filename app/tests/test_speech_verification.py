@@ -1,9 +1,13 @@
 """Finished-byte binding, distinct confirmation and explicit unavailable/cancel paths."""
 from contextlib import ExitStack
+import errno
 from itertools import chain, repeat
 import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -13,11 +17,43 @@ import numpy as np
 from hypothesis import example, given, strategies as st
 
 from cpu_asr_scratch import CPUASRScratch, is_close_owned_cpu_asr_supported
+from file_access import FILE_MESSAGES
 from speech_verification import verify_finished_speech, SpeechVerificationCancelled
 from tests import hypothesis_profile  # noqa: F401
+from tests.test_support import get_isolated_git_environment
 from windows_subprocess_owner import WindowsOwnerCleanupError
 
 TEXT = 'The calm guide closed the quiet garden gate before leaving.'
+
+
+class SpeechVerificationFixtureTests(unittest.TestCase):
+    def test_mutation_copy_keeps_only_the_required_benchmark_results(self):
+        root = Path(__file__).resolve().parents[2]
+        fixture = Path('docs/benchmarks/raw/speech-verification-1434-20261024/results.jsonl')
+        data = (root / fixture).read_bytes()
+        self.assertEqual(334, len(data.splitlines()))
+        if os.name == 'nt':
+            return  # The mutation wrappers run on POSIX.
+        with tempfile.TemporaryDirectory() as tmp:
+            source, copy = Path(tmp, 'source'), Path(tmp, 'copy')
+            (source / fixture).parent.mkdir(parents=True)
+            (source / fixture).write_bytes(data)
+            (source / fixture).with_name('other.jsonl').write_bytes(b'other')
+            other_run = fixture.parents[1] / 'other' / fixture.name
+            (source / other_run).parent.mkdir()
+            (source / other_run).write_bytes(b'other')
+            env = get_isolated_git_environment()
+            subprocess.run(['git', 'init', '-q'], cwd=source, env=env, check=True)
+            subprocess.run(['git', 'add', '-f', 'docs'], cwd=source, env=env, check=True)
+            subprocess.run(['bash', '-euc', """
+                source "$1"
+                fail_copy() { echo "$*" >&2; exit 1; }
+                copy_tracked_repo_files "$PWD" "$2" tracked "$3" fail_copy
+            """, 'copy', root / 'tools/mutation_copy_common.sh', copy, sys.executable],
+                cwd=source, env=env, check=True)
+            self.assertEqual(data, (copy / fixture).read_bytes())
+            self.assertFalse((copy / fixture).with_name('other.jsonl').exists())
+            self.assertFalse((copy / other_run).exists())
 
 
 class FinishedSpeechVerificationTests(unittest.TestCase):
@@ -573,15 +609,24 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
 
     @given(folder=st.lists(st.text(st.characters(categories=('L', 'N'), include_characters=" -_.'"), min_size=1, max_size=20)
                            .filter(lambda name: name.strip(" .'")), min_size=1, max_size=5),
-           windows=st.booleans(), code=st.sampled_from((2, 13, 28, 36)))
+           windows=st.booleans(), code=st.sampled_from(sorted({2, 13, 28, 36, errno.ENAMETOOLONG})))
     @example(folder=['Private Person', 'x' * 20], windows=False, code=2)
+    @example(folder=['界' * 20] * 4 + ['界' * 3], windows=True, code=errno.ENAMETOOLONG)
+    @example(folder=['界' * 20] * 4 + ['界' * 3], windows=True, code=13)
+    @example(folder=['界' * 20] * 4 + ['界' * 2 + 'ab'], windows=True, code=errno.ENAMETOOLONG)
     def test_4455_a_file_error_gives_the_same_reason_for_every_folder(self, folder, windows, code):
         path = 'C:\\' + '\\'.join(folder) if windows else '/' + '/'.join(folder)
         reasons = []
         for name in (path, None):
             with patch('speech_verification.CPUASRScratch', side_effect=OSError(code, 'It failed', name)):
                 reasons.append(verify_finished_speech(self.audio, TEXT, 'en', {}, {})['reason'])
-        self.assertEqual(reasons[1], reasons[0])
+        # On POSIX a Windows path is a single name. Only its byte count and limit may appear.
+        length = len(os.fsencode(os.path.basename(path)))
+        if os.name != 'nt' and code == errno.ENAMETOOLONG and length > 255:
+            self.assertEqual(FILE_MESSAGES['error.file.path_too_long_unnamed'], reasons[1])
+            self.assertEqual(FILE_MESSAGES['error.file.path_too_long'].format(length=length, limit=255), reasons[0])
+        else:
+            self.assertEqual(reasons[1], reasons[0])
 
     def test_unavailable_short_acoustic_check_never_becomes_no_candidate(self):
         if not is_close_owned_cpu_asr_supported(): return

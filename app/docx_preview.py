@@ -30,11 +30,11 @@ MAX_NODES = 200000
 # Allow two attributes per node on average for run and paragraph formatting.
 MAX_ATTRIBUTES = 400_000
 MAX_TAG_ATTRIBUTES = 16_384
-# Bound Expat character-data callbacks (e.g. dense numeric charrefs or CDATA
-# ']' splits) and cumulative PEP 393 text storage across all DOCX XML parts.
-MAX_TEXT_CHUNKS = 400_000
+# Allow indented documents and numeric references while bounding callbacks
+# and the combined storage of text, tails and attribute values across parts.
+MAX_TEXT_CHUNKS = 2_000_000
 MAX_TEXT_BYTES = 16 * 1024**2
-_TEXT_FLUSH_CHUNKS = 1_024
+_TEXT_FLUSH_CHUNKS = xml_namespace_limits.TEXT_FLUSH_CHUNKS
 MAX_RATIO = 100
 W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 R = 'http://schemas.openxmlformats.org/package/2006/relationships'
@@ -175,25 +175,16 @@ def get_style_checker(parts):
     return check
 
 
-class BoundedTree(ET.TreeBuilder):
+class BoundedTree(xml_namespace_limits.BoundedTextTreeBuilder):
     def __init__(self, *, nodes=0, attributes=0, text_chunks=0, text_bytes=0):
-        super().__init__()
+        super().__init__(label='DOCX XML', max_text_chunks=MAX_TEXT_CHUNKS,
+                         max_text_bytes=MAX_TEXT_BYTES, flush_chunks=_TEXT_FLUSH_CHUNKS,
+                         text_chunks=text_chunks, text_bytes=text_bytes)
         self.depth = 0
         self.nodes = nodes
         self.attributes = attributes
-        self.text_chunks = text_chunks
-        self.text_bytes = text_bytes
-        self._text_buf: list[str] = []
-        self._run_chars = 0
-        self._run_width = 1
 
     def start(self, tag, attrs):
-        buf = self._text_buf
-        if buf:
-            super().data(buf[0] if len(buf) == 1 else ''.join(buf))
-            buf.clear()
-        self._run_chars = 0
-        self._run_width = 1
         self.depth += 1
         self.nodes += 1
         if self.depth > MAX_DEPTH or self.nodes > MAX_NODES:
@@ -203,45 +194,13 @@ class BoundedTree(ET.TreeBuilder):
         self.attributes += len(attrs)
         if self.attributes > MAX_ATTRIBUTES:
             raise ValueError('DOCX XML exceeds attribute limit')
+        for value in attrs.values():
+            self._add_text_bytes(len(value) * xml_namespace_limits._str_width(value))
         return super().start(tag, attrs)
 
-    def data(self, text):
-        self.text_chunks += 1
-        if self.text_chunks > MAX_TEXT_CHUNKS:
-            raise ValueError('DOCX XML exceeds text chunk limit')
-        if text:
-            width = 1 if text.isascii() else xml_namespace_limits._str_width(text)
-            prev_bytes = self._run_chars * self._run_width
-            if width > self._run_width:
-                self._run_width = width
-            self._run_chars += len(text)
-            self.text_bytes += self._run_chars * self._run_width - prev_bytes
-            if self.text_bytes > MAX_TEXT_BYTES:
-                raise ValueError('DOCX XML exceeds text buffer limit')
-        buf = self._text_buf
-        buf.append(text)
-        if len(buf) >= _TEXT_FLUSH_CHUNKS:
-            super().data(''.join(buf))
-            buf.clear()
-
     def end(self, tag):
-        buf = self._text_buf
-        if buf:
-            super().data(buf[0] if len(buf) == 1 else ''.join(buf))
-            buf.clear()
-        self._run_chars = 0
-        self._run_width = 1
         self.depth -= 1
         return super().end(tag)
-
-    def close(self):
-        buf = self._text_buf
-        if buf:
-            super().data(buf[0] if len(buf) == 1 else ''.join(buf))
-            buf.clear()
-        self._run_chars = 0
-        self._run_width = 1
-        return super().close()
 
     def doctype(self, name, pubid, system):
         raise ValueError('DOCX XML DTD/entities are unsupported')

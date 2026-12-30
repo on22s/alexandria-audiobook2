@@ -37,8 +37,9 @@ _ISSUE = r"(?:[\w.-]+/[\w.-]+)?#\d+|https://github\.com/[\w.-]+/[\w.-]+/issues/\
 _CLOSES = rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:{_ISSUE})"
 _NAMES_ISSUE = rf"(?:{_CLOSES}|\b(?:related(?: to)?|part of):?[ \t]+(?:{_ISSUE}))"
 _CLOSING_REFERENCE = re.compile(_CLOSES, re.IGNORECASE)
+_GAP = r"(?:[ \t]+|[ \t]*\n[ \t]*)"  # A list can wrap onto the next line.
 _MISSING_KEYWORD = re.compile(
-    rf"{_CLOSES}[ \t]*,[ \t]*(?:\n[ \t]*)?(?:and[ \t]+)?(?:{_ISSUE})", re.IGNORECASE)
+    rf"{_CLOSES}(?:[ \t]*,{_GAP}?(?:and{_GAP})?|{_GAP}and{_GAP})(?:{_ISSUE})", re.IGNORECASE)
 # "<the reason>" is what the template says.
 _ISSUE_LINE = re.compile(rf"{_NAMES_ISSUE}|\bNo issue[:\uff1a](?! *<the reason>).*\w", re.IGNORECASE)
 _ISSUE_LIST = re.compile(rf"^[ \t]*[-*][ \t]+{_NAMES_ISSUE}.*$", re.IGNORECASE | re.MULTILINE)

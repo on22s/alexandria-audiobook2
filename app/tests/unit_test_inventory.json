@@ -5012,6 +5012,7 @@
     , "tests.test_check_pr_text.PullRequestTextTests.test_closing_references_need_plain_text_and_a_keyword_per_issue"
     , "tests.test_check_pr_text.PullRequestTextTests.test_code_is_neither_a_heading_nor_a_comment"
     , "tests.test_check_pr_text.PullRequestTextTests.test_fenced_examples_inside_markdown_containers"
+    , "tests.test_check_pr_text.PullRequestTextTests.test_fences_end_at_a_matching_close_or_the_end_of_the_document"
     , "tests.test_check_pr_text.PullRequestTextTests.test_inline_closing_references_block_even_among_valid_links"
     , "tests.test_check_pr_text.PullRequestTextTests.test_inlines_respect_escapes_and_block_boundaries"
     , "tests.test_check_pr_text.PullRequestTextTests.test_long_texts_and_large_changes_only_warn"
@@ -8139,14 +8140,17 @@
   ]
   , "test_docx_opds_limits": [
     "tests.test_docx_opds_limits.DocxBudgetTests.test_all_parts_share_node_and_attribute_limits"
+    , "tests.test_docx_opds_limits.DocxBudgetTests.test_attribute_values_share_text_bytes_across_package_parts"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_bounded_tree_matches_elementtree_across_chunks_tails_and_widths"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_default_budgets_and_shared_profile"
+    , "tests.test_docx_opds_limits.DocxBudgetTests.test_long_numeric_reference_text_keeps_its_content"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_nodes_include_each_root_before_building_the_next_tree"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_standalone_attributes_ignore_declarations_and_literal_text"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_standalone_tree_starts_with_a_full_budget"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_tag_width_skips_long_element_text"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_text_chunk_and_buffer_limits_refuse_charrefs_cdata_brackets_and_widening"
     , "tests.test_docx_opds_limits.DocxBudgetTests.test_wide_tag_stops_before_expat_allocates_its_attribute_map"
+    , "tests.test_docx_opds_limits.DocxTagWidthTests.test_document_declarations_and_settings_attributes_use_docx_tag_limit"
     , "tests.test_docx_opds_limits.DocxTagWidthTests.test_each_candidate_reads_its_sections_once"
     , "tests.test_docx_opds_limits.DocxTagWidthTests.test_later_candidates_do_not_read_earlier_sections_again"
     , "tests.test_docx_opds_limits.DocxTagWidthTests.test_refuses_exactly_the_tags_that_expat_delivers_too_wide"
@@ -8154,6 +8158,10 @@
     , "tests.test_docx_opds_limits.DocxTagWidthTests.test_shortest_attributes_reach_the_exact_limit"
     , "tests.test_docx_opds_limits.DocxTagWidthTests.test_unclosed_section_ends_the_scan"
     , "tests.test_docx_opds_limits.OpdsBudgetTests.test_default_feed_limits"
+    , "tests.test_docx_opds_limits.OpdsBudgetTests.test_feed_counts_decoded_storage_including_late_widening_and_tails"
+    , "tests.test_docx_opds_limits.OpdsBudgetTests.test_feed_counts_raw_callbacks_across_elements"
+    , "tests.test_docx_opds_limits.OpdsBudgetTests.test_feed_declarations_are_cumulative_and_stop_before_tree_construction"
+    , "tests.test_docx_opds_limits.OpdsBudgetTests.test_feed_joins_chunks_without_crossing_element_or_tail_boundaries"
     , "tests.test_docx_opds_limits.OpdsBudgetTests.test_feed_limits_apply_before_tree_construction"
   ]
   , "test_docx_preview": [
@@ -28118,6 +28126,7 @@
     , "tests.test_speech_verification.FinishedSpeechVerificationTests.test_unavailable_confirmation_retains_primary_evidence_and_never_claims_pass"
     , "tests.test_speech_verification.FinishedSpeechVerificationTests.test_unavailable_render_keeps_the_break_for_a_later_recheck"
     , "tests.test_speech_verification.FinishedSpeechVerificationTests.test_unavailable_short_acoustic_check_never_becomes_no_candidate"
+    , "tests.test_speech_verification.SpeechVerificationFixtureTests.test_mutation_copy_keeps_only_the_required_benchmark_results"
   ]
   , "test_speech_verification_acoustic": [
     "tests.test_speech_verification_acoustic.ShortAcousticEvidenceTests.test_breath_sized_impulses_and_stutter_are_not_utterance_count"
@@ -28317,7 +28326,8 @@
     , "tests.test_speech_verification_compare.SpeechVerificationPackFixTests.test_4343_non_contiguous_insert_is_not_repeated_phrase_and_offset_zero_dups_match"
   ]
   , "test_speech_verification_cpu_admission": [
-    "tests.test_speech_verification_cpu_admission.SpeechVerificationCPUAdmissionTests.test_request_cancellation_retains_cpu_claim_and_late_report_cannot_publish"
+    "tests.test_speech_verification_cpu_admission.SpeechVerificationCPUAdmissionTests.test_recheck_reply_uses_saved_identities_without_host_paths"
+    , "tests.test_speech_verification_cpu_admission.SpeechVerificationCPUAdmissionTests.test_request_cancellation_retains_cpu_claim_and_late_report_cannot_publish"
   ]
   , "test_speech_verification_editor": [
     "tests.test_speech_verification_editor.SpeechVerificationEditorTests.test_edited_source_or_reselected_book_does_not_expose_old_evidence"

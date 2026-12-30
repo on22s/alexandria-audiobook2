@@ -31,11 +31,17 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import requests
 
+import xml_namespace_limits
 from xml_namespace_limits import check_xml_names
 
 EPUB_MIME = "application/epub+zip"
 MAX_FEED_PLAIN_ATTRS_PER_TAG = 64
 MAX_FEED_PLAIN_ATTRS = 40_000
+MAX_FEED_DECLARATIONS = 40_000
+# Allow four callbacks per node on average and room for decoded text
+# to widen beyond the default 2 MB wire limit.
+MAX_FEED_TEXT_CHUNKS = 400_000
+MAX_FEED_TEXT_BYTES = 4 * 1024**2
 MAX_FEED_DEPTH = 512
 MAX_FEED_NODES = 100_000
 _ACQ_RELS = {"http://opds-spec.org/acquisition", "acquisition"}
@@ -687,7 +693,11 @@ def _text(elem):
     return (elem.text or "").strip() if elem is not None else ""
 
 
-class _FeedTreeBuilder(ET.TreeBuilder):
+class _FeedTreeBuilder(xml_namespace_limits.BoundedTextTreeBuilder):
+    def __init__(self):
+        super().__init__(label="feed", max_text_chunks=MAX_FEED_TEXT_CHUNKS,
+                         max_text_bytes=MAX_FEED_TEXT_BYTES)
+
     def doctype(self, name, pubid, system):
         # Parser callback sees declarations regardless of XML byte encoding.
         raise OpdsError("DOCTYPE is not allowed in OPDS feeds (entity-expansion defence)")
@@ -704,6 +714,7 @@ def parse_feed(data, feed_url):
             raw,
             max_depth=MAX_FEED_DEPTH,
             max_nodes=MAX_FEED_NODES,
+            max_declarations=min(MAX_FEED_DECLARATIONS, xml_namespace_limits.MAX_DECLARATIONS),
             max_plain_attrs_per_tag=MAX_FEED_PLAIN_ATTRS_PER_TAG,
             max_plain_attrs=MAX_FEED_PLAIN_ATTRS,
         )

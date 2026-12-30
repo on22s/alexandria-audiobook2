@@ -272,10 +272,16 @@ class EpubReadaloudSecurityProperties(unittest.TestCase):
     @example(first_read=7, read_size=1, codec="utf-8")
     @example(first_read=7, read_size=400, codec="utf-8")
     @example(first_read=16, read_size=1, codec="utf-16")
+    @example(first_read=1, read_size=1, codec="utf-16")
+    @example(first_read=1, read_size=1, codec="utf-8")
     def test_svg_attlist_default_never_expands_an_entity_for_any_split_into_reads(
         self, first_read, read_size, codec
     ):
         """A default is refused only if an entity in it can grow, however the bytes arrive."""
+        # The first ZIP read includes the full UTF-16 byte order mark. Later reads can split a code unit.
+        if codec == "utf-16":
+            first_read = max(2, first_read)
+
         class _ShortReads(io.BytesIO):
             def read(self, size=-1):
                 return super().read(min(size, read_size if self.tell() else first_read))

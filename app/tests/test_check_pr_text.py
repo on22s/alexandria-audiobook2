@@ -128,12 +128,15 @@ class PullRequestTextTests(unittest.TestCase):
     @given(keyword=st.sampled_from("close closes closed fix fixes fixed resolve resolves resolved".split()),
            number=st.integers(1, 999999), ticks=st.integers(1, 6))
     @example(keyword="Closes", number=4609, ticks=1)
+    @example(keyword="Fixes", number=1, ticks=1)
     def test_closing_references_need_plain_text_and_a_keyword_per_issue(self, keyword, number, ticks):
         phrase = f"{keyword} #{number}"
         delimiter = "`" * ticks
         self.assert_one_problem(GOOD + f"See {delimiter}{phrase}{delimiter}.", "backticks")
         self.assert_one_problem(GOOD + f"{phrase}, #2", "Repeat")
+        self.assert_one_problem(GOOD + f"{phrase} and #2", "Repeat")
         self.assertEqual([], check.get_problems(GOOD.replace("Closes #12", f"{phrase}, closes #2.")))
+        self.assertEqual([], check.get_problems(GOOD.replace("Closes #12", f"{phrase} and closes #2.")))
 
     def test_inline_closing_references_block_even_among_valid_links(self):
         for line in ("`Closes #4609`", "``Run `FIXED: #1` here``", "`see resolved\t#23.`",
@@ -145,13 +148,17 @@ class PullRequestTextTests(unittest.TestCase):
     def test_a_later_issue_cannot_omit_its_closing_keyword(self):
         for line in ("Closes #1, #2", "Fixes #1, #2, #3", "RESOLVED: #1,#2.",
                      "Closed #1, fixes #2 ,\t#3", "Resolve #1,\r\n  #2", "**Fixes** #1, #2",
-                     "Resolved #1, and #2"):
+                     "Resolved #1, and #2", "Fixes #1 and #2", "Closes #1 and #2",
+                     "Closed #1, fixes #2 AND #3", "Resolves #1\tand\tsomeone/project#2",
+                     "Fix #1\r\n  and #2", "Resolve #1 and\n  https://github.com/a/b/issues/2"):
             with self.subTest(line=line):
                 self.assert_one_problem(GOOD.replace("Closes #12", line), "Repeat")
 
     def test_nonclosing_lists_and_fenced_examples_do_not_trigger_the_guard(self):
         for line in ("Closes #1, closes #2.", "Closes #1.", "Part of #1, #2", "Related: #1, #2",
-                     "Fixes #1 and #2", "Closes #1; #2", "Closes #1 #2",
+                     "Fixes #1 and fixes #2", "Closes #1; #2", "Closes #1 #2",
+                     "Part of #1 and #2", "Related: #1 and #2", "Fixes #1 and see #2",
+                     "Closes #1\n\nand #2", "Fixes #1 and#2", "Fixes #1and #2",
                      "Closes #1. See #2, #3.", "`encloses #1`. Fix #2.", "`a` Closes #1 `b`",
                      "Closes #1\n<!-- `Fixed #2` and resolves #3, #4 -->"):
             with self.subTest(line=line):
@@ -165,6 +172,7 @@ class PullRequestTextTests(unittest.TestCase):
     def test_fenced_examples_inside_markdown_containers(self):
         for opening, continuation, fence in (("> ", "> ", "```"),
                                               ("> > ", "> > ", "~~~"),
+                                              ("> 1. - > ", ">      > ", "```"),
                                               ("1. ", "   ", "~~~"),
                                               ("- ", "  ", "```"),
                                               ("- > ", "  > ", "~~~"),
@@ -178,8 +186,23 @@ class PullRequestTextTests(unittest.TestCase):
                 self.assert_one_problem(GOOD + "\n" + block + "\n`Resolves #4`", "backticks")
                 self.assert_one_problem(GOOD + "\n" + block + "\nResolve #4, #5", "Repeat")
         self.assert_one_problem(GOOD + "\n> ~~~\n> example\n\n`Fixes #8`", "backticks")
+        self.assert_one_problem(GOOD + "\n> - ~~~\n>   example\n> Fixes #1 and #2", "Repeat")
+
+    def test_fences_end_at_a_matching_close_or_the_end_of_the_document(self):
+        for fence in ("```", "~~~~"):
+            example = f"{fence}md\nFixes #1 and #2\n`Closes #3`"
+            with self.subTest(fence=fence):
+                self.assertEqual("code", check.get_plain_text(example))
+                self.assertEqual([], check.get_problems(GOOD + example))
+                for close in (fence + fence[0], "   " + fence, fence + " \t"):
+                    block = f"{example}\n{close}\n"
+                    self.assertEqual("code\n", check.get_plain_text(block))
+                    self.assert_one_problem(GOOD + block + "`Closes #4`", "backticks")
+                for inside in ("    " + fence, fence[:-1], fence + " text"):
+                    self.assertEqual("code", check.get_plain_text(f"{example}\n{inside}\nFixes #5"))
 
     def test_inlines_respect_escapes_and_block_boundaries(self):
+        self.assert_one_problem(GOOD + "\n### Example `Closes #1` here", "backticks")
         self.assertEqual([], check.get_problems(GOOD + "\\`Closes #1`"))
         self.assert_one_problem(GOOD + "\\\\" + "`Closes #1`", "backticks")
         self.assert_one_problem(GOOD + "\\``Closes #1`", "backticks")
@@ -270,6 +293,8 @@ class PullRequestTextTests(unittest.TestCase):
         guidelines = (ROOT / ".github/CONTRIBUTING.md").read_text(encoding="utf-8")
         self.assertIn(f"Aim for {check.MAX_WORDS} words or fewer", guidelines)
         self.assertIn(f"fewer than {check.MAX_APP_LINES} changed lines of app code", guidelines)
+        for phrase in ("Part of #<number>", "backticks", "Closes #1, #2", "Fixes #1 and #2"):
+            self.assertIn(phrase, guidelines)
 
     def test_the_workflow_reports_on_every_pull_request(self):
         # A required check that never reports, or that never reads the new text, blocks a pull request forever.

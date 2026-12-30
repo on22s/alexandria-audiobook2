@@ -671,10 +671,14 @@ class RuntimeTests(unittest.TestCase):
                      patch.object(system_module, "check_disk_space", return_value=(True, 10.0)), \
                      patch_family((system_module, julie_gpu_stats), "_get_torch", return_value=None), \
                      patch_family((system_module, julie_gpu_stats), "run_rocm_smi_json", return_value=None), \
-                     patch.object(system_module, "system_has_gpu", return_value=(False, None)):
+                     patch.object(system_module, "system_has_gpu", return_value=(False, None)), \
+                     patch.object(system_module, "get_runtime_info",
+                                  return_value={"short_revision": "stubbed"}):
                     stats_request = asyncio.create_task(client.get("/api/system/stats"))
                     try:
-                        probe_ready = await asyncio.to_thread(probe_started.wait, 1)
+                        # Only the ETA limit is part of the check. The two 10 s waits
+                        # end a hung run and leave time for a busy machine (#4640).
+                        probe_ready = await asyncio.to_thread(probe_started.wait, 10)
                         self.assertTrue(probe_ready, "system-stats probe did not start")
                         eta_response = await asyncio.wait_for(
                             client.get("/api/status/eta"), timeout=1
@@ -682,10 +686,12 @@ class RuntimeTests(unittest.TestCase):
                     finally:
                         release_probe.set()
 
-                    stats_response = await asyncio.wait_for(stats_request, timeout=1)
+                    stats_response = await asyncio.wait_for(stats_request, timeout=10)
 
             self.assertEqual(200, eta_response.status_code)
             self.assertEqual(200, stats_response.status_code)
+            # The stub was used: the real lookup runs git status, which can be slow.
+            self.assertEqual({"short_revision": "stubbed"}, stats_response.json()["runtime"])
 
         asyncio.run(exercise_requests())
 
