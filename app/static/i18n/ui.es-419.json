@@ -4102,7 +4102,7 @@
   "setup.basic.output": "Salida y comprobaciones de integridad",
   "setup.basic.speed": "Calidad y velocidad de voz",
   "setup.cast.incremental.help": "Activado por defecto. Crea listas en ventanas secuenciales y conserva cada nombre y alias validado para las siguientes. El paso 2 también recibe los alias explícitos con cualquier preajuste de instrucciones. Los conflictos de pertenencia detienen la creación; cancelar o fallar conserva la lista anterior. Guarda la configuración antes de crear o generar.",
-  "setup.cast.incremental.label": "Lista incremental y alias en el paso 2",
+  "setup.cast.incremental.label": "Lista incremental de personajes y alias en el paso 2",
   "setup.cast.max-tokens.help": "Se aplica a ambos modos. Valor predeterminado: 8000; también se aplican los límites de salida y de contexto total del perfil LLM. Las respuestas truncadas se descartan y se intenta hasta tres veces. No se publica una lista parcial.",
   "setup.cast.max-tokens.label": "Presupuesto de respuesta de personajes (tokens)",
   "setup.cast.source-chars.help": "Las ventanas secuenciales abarcan todo el libro preparado. Este valor excluye las instrucciones y la lista acumulada, que también consumen contexto. Las solicitudes demasiado grandes se detienen con un error. Reduce este objetivo o usa un contexto de modelo mayor.",
