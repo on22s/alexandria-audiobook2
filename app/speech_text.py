@@ -2,6 +2,7 @@
 import functools
 import re
 import logging
+import unicodedata
 
 
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
@@ -33,6 +34,7 @@ _SPACE_RE = re.compile(r"[ \t]{2,}")
 # need inside a word and so goes only beside an emoji.
 _EMOJI_JOINER_RE = re.compile("[\uFE0E\uFE0F\u20E3]|(?<=[\uFE0F\u2190-\u2BFF\U0001F000-\U0001FAFF])\u200D"
                               "|\u200D(?=[\u2190-\u2BFF\U0001F000-\U0001FAFF])")
+_SIGNED_MONEY_RE = re.compile(r"(\S)\u2212(?=\.?\d)")
 # A dot with a space before it and a digit right after it is a decimal point, as in
 # "Colt. .45", and stays (#3904). Three spaced dots before a digit are an ellipsis.
 _ORPHAN_PUNCT_RE = re.compile(r"\.(?:\s+\.){2,}(?=\d)|(?:\.\s*){2,}(?!(?<=\s\.)\d)")
@@ -148,7 +150,14 @@ def verbalize_symbols(text):
     return (text.translate(table) if table else text), transformations
 
 
+def _get_ascii_money_signs(text):
+    """Write the U+2212 minus of "£−500" as the "-" of "£-500", which is not dropped as a symbol (#4526)."""
+    return _SIGNED_MONEY_RE.sub(
+        lambda match: match[1] + "-" if unicodedata.category(match[1]) == "Sc" else match[0], text)
+
+
 # Books cut after #3831 but before #4343 have today's signs and still say struck words.
+# Like every older reading, this one also says "35" for "3~5" and "£ 500" for "£−500".
 SPEECH_BEFORE_4343 = "before-4343"
 
 
@@ -174,7 +183,9 @@ def get_prelexicon_speech_normalization(text, contextual_breaks=True):
             "count": removed,
         })
     before_cues = normalized
-    normalized, hints = extract_delivery_cues(normalized, strip_struck_text=contextual_breaks is True)
+    is_todays_reading = contextual_breaks is True
+    normalized, hints = extract_delivery_cues(normalized, strip_struck_text=is_todays_reading,
+                                              keep_number_ranges=is_todays_reading)
     if contextual_breaks == SPEECH_BEFORE_4343:
         contextual_breaks = True
     if hints or normalized != before_cues:
@@ -199,6 +210,11 @@ def get_prelexicon_speech_normalization(text, contextual_breaks=True):
             transformations.append({"type": "spoken_symbol" if word else "dropped_reference_mark",
                                     "symbol": symbol, "replacement": word})
     normalized = re.sub(rf"(?:(?<!\s)\s+)?{SCENE_BREAK_MARKER}\s*", ". ", normalized)
+    if is_todays_reading:
+        signed = _get_ascii_money_signs(normalized)
+        if signed != normalized:
+            normalized = signed
+            transformations.append({"type": "normalized_minus_sign"})
     # Money with cents, rising ranges and slash dates (#1546), before symbols.
     normalized, number_transformations = verbalize_numbers(normalized, get_book_date_order())
     transformations.extend(number_transformations)

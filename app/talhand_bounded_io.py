@@ -286,8 +286,8 @@ def get_retained_epub_sha256(path, cancel_check=None):
 MP3_BITRATE = "128k"
 
 
-_PREFERENCE_DEVICE_RE = re.compile(r"^(auto|cpu|cuda:[0-9]+)$")
-_PREFERENCE_LANGUAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
+_PREFERENCE_DEVICE_RE = re.compile(r"auto|cpu|cuda:[0-9]+")
+_PREFERENCE_LANGUAGE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 _MAX_METADATA_BYTES = 16384
 
 
@@ -366,13 +366,13 @@ def get_validated_readaloud_timing_preference(raw):
         raise ValueError(
             "Persisted timing preference is corrupt (invalid mode); "
             "restore a valid preference and rebuild.")
-    if not isinstance(device, str) or len(device) > 32 or not _PREFERENCE_DEVICE_RE.match(device):
+    if not isinstance(device, str) or len(device) > 32 or not _PREFERENCE_DEVICE_RE.fullmatch(device):
         raise ValueError(
             "Persisted timing preference is corrupt (invalid device); "
             "restore a valid preference and rebuild.")
     if language is not None and (not isinstance(language, str)
                                  or len(language) > 32
-                                 or (language and not _PREFERENCE_LANGUAGE_RE.match(language))):
+                                 or (language and not _PREFERENCE_LANGUAGE_RE.fullmatch(language))):
         raise ValueError(
             "Persisted timing preference is corrupt (invalid language); "
             "restore a valid preference and rebuild.")

@@ -5,6 +5,7 @@ import os
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 import casting_catalog as cc
 from utils import character_voice_seed
@@ -129,6 +130,19 @@ class CastingCatalogTests(unittest.TestCase):
         self.assertIsNotNone(cc.get_catalog_voice(str(self.dir), 'persona/dh_1/abel_1'))
         for bad in ('persona/dh_1', 'persona/../x/y', '../persona/dh_1/abel_1', 'designer/a/b', '', None):
             with self.subTest(bad=bad):
+                self.assertIsNone(cc.get_catalog_voice(str(self.dir), bad))
+
+
+    def test_an_id_with_a_line_ending_is_refused(self):
+        """#3817: "$" also matches before a last line ending."""
+        (self.dir / 'manifest.json').write_text(json.dumps([{'id': 'v1'}, {'id': 'v2\n'}]), encoding='utf-8')
+        catalog = self.catalog()
+        self.assertEqual(['designer/v1'], [voice['id'] for voice in catalog['voices']])
+        self.assertEqual([{'id': 'v2\n', 'reason': 'malformed Designer entry'}], catalog['skipped'])
+        self.assertIsNotNone(cc.get_catalog_voice(str(self.dir), 'designer/v1'))
+        # A stand-in catalog that holds every ID shows that the check itself refuses.
+        for bad in ('designer/v1\n', 'persona/dh_1/abel_1\n', 'persona/dh_1/abel_1\r', 'persona/dh_1\n/abel_1'):
+            with self.subTest(bad=bad), patch.object(cc, 'get_casting_catalog', return_value={'voices': [{'id': bad}]}):
                 self.assertIsNone(cc.get_catalog_voice(str(self.dir), bad))
 
 

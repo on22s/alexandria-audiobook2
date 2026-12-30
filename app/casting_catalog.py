@@ -36,8 +36,8 @@ MAX_ACTIVITY = 100
 MAX_ACTION_LENGTH = 100
 LIFECYCLES = ('active', 'trashed', 'deleted')
 LEGAL_LIFECYCLE_TRANSITIONS = (('active', 'trashed'), ('trashed', 'active'), ('trashed', 'deleted'))
-_PERSONA_ID = re.compile(r'^persona/[^/\\]+/[^/\\]+$')
-_DESIGNER_ID = re.compile(r'^designer/[A-Za-z0-9_.-]+$')
+_PERSONA_ID = re.compile(r'persona/[^/\\\r\n]+/[^/\\\r\n]+')
+_DESIGNER_ID = re.compile(r'designer/[A-Za-z0-9_.-]+')
 
 
 def get_casting_marks_path(voice_library_path):
@@ -125,7 +125,7 @@ def _designer_voices(designed_dir, skipped):
         return []
     voices = []
     for entry in manifest if isinstance(manifest, list) else []:
-        if not isinstance(entry, dict) or not _DESIGNER_ID.match(f"designer/{entry.get('id', '')}"):
+        if not isinstance(entry, dict) or not _DESIGNER_ID.fullmatch(f"designer/{entry.get('id', '')}"):
             skipped.append({'id': str(entry.get('id', ''))[:80] if isinstance(entry, dict) else '',
                             'reason': 'malformed Designer entry'})
             continue
@@ -145,7 +145,7 @@ def get_casting_catalog(designed_dir):
 
 
 def get_catalog_voice(designed_dir, voice_id):
-    if not (_PERSONA_ID.match(voice_id or '') or _DESIGNER_ID.match(voice_id or '')):
+    if not (_PERSONA_ID.fullmatch(voice_id or '') or _DESIGNER_ID.fullmatch(voice_id or '')):
         return None
     return next((v for v in get_casting_catalog(designed_dir)['voices'] if v['id'] == voice_id), None)
 

@@ -1,5 +1,8 @@
 import unittest
 
+from hypothesis import example, given, strategies as st
+
+from tests import hypothesis_profile  # noqa: F401 - installs the bounded CI profile
 from verbalization import (ELONGATION_HINT, SCENE_BREAK_MARKER, SET_APART_HINT,
                            SUNG_HINT,
                            classify, extract_delivery_cues,
@@ -108,6 +111,43 @@ class DeliveryCueTest(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual((expected, expected_hints), extract_delivery_cues(source))
                 self.assertEqual((expected, []), extract_delivery_cues(expected))
+
+    def test_a_tilde_between_digits_is_a_range_and_not_an_elongation(self):
+        """#4441: "3~5 days" became "35 days" with a drawn-out delivery."""
+        for source, expected, expected_hints in (
+            ("He waited 3~5 days.", "He waited 3-5 days.", []),
+            ("It costs $3~5.", "It costs $3-5.", []),
+            ("约3.5～4.5小时", "约3.5-4.5小时", []),
+            ("３～５人", "３-５人", []),
+            ("10~~20", "10-20", []),
+            ("1~2~3", "1-2-3", []),
+            ("♪ 3~5 ♪", "3-5", [SUNG_HINT]),
+            # Only the tilde of a word is a cue, also beside a range.
+            ("Oh~ 3~5 days", "Oh 3-5 days", [ELONGATION_HINT]),
+            ("Oh~ really?", "Oh really?", [ELONGATION_HINT]),
+            ("嗯～", "嗯", [ELONGATION_HINT]),
+            ("5~ people", "5 people", [ELONGATION_HINT]),
+            ("~5 people", "5 people", [ELONGATION_HINT]),
+            ("B~5", "B5", [ELONGATION_HINT]),
+            # A struck old price goes first, before its last tildes can look like a range.
+            ("It costs $~~50~~40 now.", "It costs $40 now.", []),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual((expected, expected_hints), extract_delivery_cues(source))
+                self.assertEqual((expected, []), extract_delivery_cues(expected))
+
+    @given(first=st.integers(0, 9999), second=st.integers(0, 9999), tildes=st.text("~～", min_size=1, max_size=3),
+           before=st.sampled_from(("", "$", "about ", "约", "Oh~ ")), after=st.sampled_from(("", " days", "人", ".5", "%", "~")))
+    @example(first=3, second=5, tildes="~", before="", after=" days")
+    @example(first=3, second=5, tildes="～", before="约", after=".5")
+    def test_two_numbers_around_a_tilde_never_merge(self, first, second, tildes, before, after):
+        text, hints = extract_delivery_cues(f"{before}{first}{tildes}{second}{after}")
+        self.assertEqual(f"{before}{first}-{second}{after}".replace("~", ""), text)
+        self.assertEqual([ELONGATION_HINT] if "~" in before + after else [], hints)
+
+    def test_the_words_of_takes_from_before_4441_can_still_be_read(self):
+        self.assertEqual(("He waited 35 days.", [ELONGATION_HINT]),
+                         extract_delivery_cues("He waited 3~5 days.", keep_number_ranges=False))
 
     def test_escaped_tildes_leave_the_words_in_speech(self):
         for source in (r"Keep \~~literal~~ here.", r"Keep ~~literal\~~ here."):

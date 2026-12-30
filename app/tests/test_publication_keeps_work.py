@@ -15,7 +15,7 @@ from unittest.mock import patch
 import generate_script as single
 from project import ProjectManager, group_into_chunks
 import script_selection_binding as binding
-from speech_policy import ELONGATION_HINT, SIGNS_OF_3768
+from speech_policy import ELONGATION_HINT, SIGNS_OF_3768, extract_delivery_cues
 from speech_text import SPEECH_BEFORE_4343, get_speech_normalization
 from take_retention import make_retained_take
 from tests.test_generation_model_binding import config
@@ -1142,6 +1142,26 @@ class PublicationTests(unittest.TestCase):
         for script_text, instruct in ((text, ''), ('「~~はい、~~そうです❤️では、行こう」', ELONGATION_HINT)):
             with self.subTest(script_text=script_text):
                 self.check_japanese_take(text, saved, script_text=script_text, instruct=instruct)
+
+    def test_a_take_with_the_dropped_minus_of_an_amount_survives(self):
+        """Its proof holds the words from before #4526."""
+        text = 'He wrote that it lost £\u2212500 million in a year.'
+        saved = get_speech_normalization(text, SPEECH_BEFORE_4343)
+        self.assertEqual('He wrote that it lost £ 500 million in a year.', saved['text'])
+        self.assertEqual('He wrote that it lost £-500 million in a year.', get_speech_normalization(text)['text'])
+        self.check_japanese_take(text, saved)
+
+    def test_only_the_line_with_a_merged_range_is_made_again(self):
+        """#4441: its audio says "35 days" for "3~5 days". All other lines keep theirs."""
+        script = [LINES[0], dict(LINES[1], text='He waited 3~5 days.'), dict(LINES[0], text='Ann closed the gate.')]
+        with patch('orsted_chunk_builder.extract_delivery_cues',
+                   partial(extract_delivery_cues, keep_number_ranges=False)):
+            old = self.seed(script)
+        self.assertEqual('He waited 35 days.', old[1]['text'])
+        new = self.publish('review', script)
+        self.assertEqual([old[0], old[2]], [new[0], new[2]])
+        self.assertEqual('He waited 3-5 days.', new[1]['text'])
+        self.assert_fresh(new[1], old)
 
     def check_japanese_take(self, text, saved, **original):
         @contextlib.contextmanager

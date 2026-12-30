@@ -334,6 +334,22 @@ class PreferenceAndRouteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 get_readaloud_timing_preference(tmp)
 
+    def test_a_line_ending_after_a_saved_preference_is_refused(self):
+        """#3817: "$" also matches before a last line ending, so "cpu\\n" passed as a device."""
+        from readalong_export import get_readaloud_timing_preference
+        with tempfile.TemporaryDirectory() as tmp:
+            for device, language, reason in (("cpu\n", None, "invalid device"), ("cuda:0\n", None, "invalid device"),
+                                             ("cpu", "English\n", "invalid language"), ("cpu", "English", None),
+                                             ("cuda:0", "", None), ("auto", None, None)):
+                preference = {"timing_mode": "qwen", "timing_device": device, "timing_language": language}
+                Path(tmp, "readalong_timing.json").write_text(json.dumps(preference), encoding="utf-8")
+                with self.subTest(device=device, language=language):
+                    if reason is None:
+                        self.assertEqual(preference, get_readaloud_timing_preference(tmp))
+                    else:
+                        with self.assertRaisesRegex(ValueError, reason):
+                            get_readaloud_timing_preference(tmp)
+
     def test_missing_preference_still_defaults(self):
         from readalong_export import get_readaloud_timing_preference
         with tempfile.TemporaryDirectory() as tmp:

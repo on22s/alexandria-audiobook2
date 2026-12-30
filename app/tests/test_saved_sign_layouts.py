@@ -177,6 +177,15 @@ class SavedSignLayoutTests(unittest.TestCase):
                     epub_readaloud._build_epub_readaloud(**build)
                 epub_readaloud.build_epub_readaloud(**build)
 
+    def test_a_book_with_a_merged_number_range_still_exports(self):
+        """Before #4441 the takes of "3~5 days" said "35 days"."""
+        for days in ("35", "3-5"):
+            with self.subTest(days=days):
+                epub_readaloud.build_epub_readaloud(
+                    retained_epub_bytes=get_epub([["He waited 3~5 days.", "It lost £−500.", "I ❤️ you!"]]),
+                    script_entries=get_takes([f"He waited {days} days.", "It lost £−500. I ❤️ you!", LAST["text"]]),
+                    audio_bytes=b"\xff\xfbmp3", audio_filename="audiobook.mp3")
+
     def test_the_former_reading_covers_an_html_chapter(self):
         """A book from before #3831 has takes of "star", and only a browser's reading fits "<br>" and "&nbsp;" (#3651)."""
         for body in ("<p>He left.<br>――☆――<br>She stayed.</p>", "<p>He&nbsp;left.<p>――☆――<p>She stayed."):

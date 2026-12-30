@@ -1337,6 +1337,18 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual("cuda", voicelab_module.VoiceLabRequest(
             stages=["train"], device=" ROCm ").device)
 
+    def test_device_normalization_refuses_a_number_that_is_no_device_index(self):
+        """#3817: isdigit() accepts "²", and int() then stopped on it and on 4,301 digits."""
+        for device in ("cuda:²", "cuda:٣", "cuda:３", "cuda:" + "1" * 4301, "cuda:1000", "cuda:", "cuda:-1", "cuda:1 2"):
+            with self.subTest(device=device[:12]):
+                with self.assertRaisesRegex(ValueError, "^Unsupported device"):
+                    device_utils.normalize_device(device)
+                with self.assertRaises(ValueError):
+                    voicelab_module.VoiceLabRequest(device=device)
+        for device, index in (("cuda:0", 0), ("CUDA:7 ", 7), ("cuda:127", 127)):
+            with self.subTest(device=device):
+                self.assertEqual(index, device_utils.get_cuda_device_index(device_utils.normalize_device(device)))
+
     def test_voicelab_passes_canonical_device_to_all_device_aware_stages(self):
         request = voicelab_module.VoiceLabRequest(
             stages=["dedup", "train", "evaluate"], device="hip")

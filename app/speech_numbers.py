@@ -53,11 +53,11 @@ _SPOKEN_CURRENCIES = {
 _MAGNITUDE_WORD = r"(?i:million|billion|trillion|thousand|hundred|bn|m|k)s?\b"
 _MAGNITUDES = r"(?!\s*" + _MAGNITUDE_WORD + r")"
 _MONEY_AMOUNT = r"(?:\d{1,3}(?:,\d{3})+|\d+)"
-# Digits are bounded well under Python's int-string limit so an absurd amount is
-# left as written instead of raising inside _spoken_money. The range rule and
-# its endpoints use the same bound as the prefixed rule; the plain single rule
-# keeps its older unbounded form.
-_BOUNDED_MONEY_AMOUNT = r"(?:\d{1,3}(?:,\d{3}){1,5}|\d{1,18})"
+# Digits are bounded well under Python's int-string limit so an absurd number is
+# left as written instead of raising inside int(). Every rule that calls int()
+# uses this bound or a shorter one (#4020).
+_BOUNDED_DIGITS = r"\d{1,18}"
+_BOUNDED_MONEY_AMOUNT = r"(?:\d{1,3}(?:,\d{3}){1,5}|" + _BOUNDED_DIGITS + r")"
 # An amount joined by "to", "or" (or "and" after "between") to a cents amount
 # that a magnitude word leaves written ("from $1.50 to $2.00 million") is half a
 # pair if spoken alone. The amount before the join stays written too. The dash
@@ -71,7 +71,7 @@ _JOIN_TO_MAGNITUDE_RE = re.compile(
 # spoken. The check lives in _is_money_range_tail, not a lookbehind, because only
 # a "$" amount before the dash makes it a range: a prose dash ("3-$5.00") and a
 # minus sign ("-$1.50") still convert, as main did.
-_MONEY_RE = re.compile(r"(?<![\w$])\$(" + _MONEY_AMOUNT + r")\.(\d{2})"
+_MONEY_RE = re.compile(r"(?<![\w$])\$(" + _BOUNDED_MONEY_AMOUNT + r")\.(\d{2})"
                        + _AFTER + _MAGNITUDES)
 _PREFIXED_MONEY_RE = re.compile(
     r"(?<![" + _TOUCHING + r"$])("
@@ -94,7 +94,7 @@ _MONEY_RANGE_RE = re.compile(
     + _AFTER + _MAGNITUDES)
 _MONEY_ENDPOINT_RE = re.compile(r"\$?(" + _BOUNDED_MONEY_AMOUNT + r")(?:\.(\d{2}))?")
 _MONEY_TAIL_AMOUNT_RE = re.compile(_MONEY_AMOUNT + r"(?:\.\d{2})?")
-_RANGE_RE = re.compile(_BEFORE + r"(\d+)[-–](\d+)" + _AFTER)
+_RANGE_RE = re.compile(_BEFORE + r"(" + _BOUNDED_DIGITS + r")[-–](" + _BOUNDED_DIGITS + r")" + _AFTER)
 _DATE_RE = re.compile(_BEFORE + r"(\d{1,2})/(\d{1,2})/(\d{4})" + _AFTER)
 
 # British and American spellings of the same words, for where the book was written.
