@@ -8,6 +8,7 @@ word timing decoder, speech comparison bounds, and tts.trim_edge_silence.
 import logging
 import os
 from pathlib import Path
+import re
 import time
 import unicodedata
 import uuid
@@ -20,6 +21,8 @@ import whisper_cpp_runtime
 import word_timing
 
 _NO_WORD_SPLIT_CODES = frozenset({"zh", "ja", "yue", "auto"})
+# NIKHAHIT and SARA AA, with the tone mark on either side of the NIKHAHIT.
+_SPLIT_SARA_AM = re.compile("\u0e4d([\u0e48-\u0e4b]?)\u0e32")
 _LOGGER = logging.getLogger("AlexandriaUI")
 
 REF_MATCH_MIN = 0.8
@@ -200,10 +203,11 @@ def _get_spoken_tokens(text):
     Whisper punctuates Chinese and Japanese differently from the book, and
     --max-len 1 splits CJK with spaces, so a whole phrase token would score zero.
     NFC comes first so a kana and its separate voicing mark (U+3099) stay one character.
+    NFC leaves the two spellings of Thai SARA AM apart, so the split one is joined here (#4368).
     """
     if not isinstance(text, str) or len(text) > MAX_TEXT:
         raise SpeechComparisonUnavailable("text_limit")
-    normalized = unicodedata.normalize("NFC", text)
+    normalized = _SPLIT_SARA_AM.sub("\\1\u0e33", unicodedata.normalize("NFC", text))
     return get_comparison_tokens(
         "".join(f" {char} " if is_unspaced_char(char) else char for char in normalized))
 
