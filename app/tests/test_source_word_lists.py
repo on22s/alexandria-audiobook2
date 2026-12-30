@@ -31,6 +31,25 @@ class SourceWordListTests(unittest.TestCase):
                 self.assertEqual((expected_display,expected_match),alignment.get_source_word_lists(source))
         self.assertEqual(([],[]),alignment.get_source_word_lists('... --- !'))
 
+    def test_curly_quoted_honorifics_followed_by_punctuation_and_words_map_cleanly(self):
+        # #4555: honorific expansion consumes the abbreviation period before
+        # a closing curly quote; get_source_word_lists must map every piece 1:1.
+        cases = (
+            ('\u2018Mr.\u2019\u2026then', ['\u2018Mr.\u2019\u2026', 'then'], ["'mister'", 'then']),
+            ('\u2018Dr.\u2019/\u2018Mr.\u2019', ['\u2018Dr.\u2019/', '\u2018Mr.\u2019'], ["'doctor'", "'mister'"]),
+            ('\u2018Mr.\u2019s\u2026then', ['\u2018Mr.\u2019s\u2026', 'then'], ["'mister's", 'then']),
+            ('\u2018Mr.\u2019...then', ['\u2018Mr.\u2019...', 'then'], ["'mister'", 'then']),
+            ('...Mr.\u2019...then', ['...Mr.\u2019...', 'then'], ["mister'", 'then']),
+            ('\u2018Mrs.\u2019!hello', ['\u2018Mrs.\u2019!', 'hello'], ["'missus'", 'hello']),
+            ('\u2018*Mr.*\u2019\u2026then', ['\u2018*Mr.*\u2019\u2026', 'then'], ["'mister'", 'then']),
+            ('\u2018Ms.\u2019&\u2018Jr.\u2019', ['\u2018Ms.\u2019', '&', '\u2018Jr.\u2019'], ["'miss'", 'and', "'junior'"]),
+            ('\u2018M\u00adr.\u2019\u2026then', ['\u2018M\u00adr.\u2019\u2026', 'then'], ["'mister'", 'then']),
+            ('A\u0130B', ['A\u0130', 'B'], ['ai', 'b']),
+        )
+        for source, expected_display, expected_match in cases:
+            with self.subTest(source=source):
+                self.assertEqual((expected_display, expected_match), alignment.get_source_word_lists(source))
+
     def test_actual_compare_writes_the_complete_source_passage_on_accept(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);source=root/'book.txt';source.write_text('Carrigdon&Rudge, waited beside the river.')

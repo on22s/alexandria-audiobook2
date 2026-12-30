@@ -319,17 +319,120 @@ class XhtmlVisibilityTests(unittest.TestCase):
                             '<ruby>漢字<rp>(</rp><rt>かんじ</rt><rp>)</rp></ruby> '
                             '<ruby>Book<rt>gloss</rt></ruby>.</p>')
                     raw = make_epub(body, toc_links=[('ch1.xhtml', 'Alpha')])
-                    parts = ['Alpha.', 'Word & more.', 'Now inside. Last.', 'かんじ Book.']
-                    self.assertEqual('\n\n'.join(parts), extract_epub_text('s.epub', archive_bytes=raw))
-                    self.assertEqual(' '.join(parts),
-                                     ' '.join(_load_bytes(raw).split()))
-                    self.assertEqual(parts, get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2].splitlines())
-                    for aligned in (False, True):
-                        rows, root = _clips(_build(raw, [get_spoken_text(t) for t in parts],
-                                                  qwen=aligned)[0])
-                        self.assertEqual(['Alpha.', 'Word & more.'], [r[1] for r in rows[:2]])
-                        self.assertEqual(['Word & more.', 'inside.', 'Secret.'],
-                                         [''.join(e.itertext()) for e in root.iter(f'{{{ns}}}{tag}')])
+                    if ns == 'http://www.w3.org/2000/svg' and tag in ('style', 'script'):
+                        # #3966: inline SVG style and script are skipped by every reader.
+                        parts = ['Alpha.', 'Now Last.', 'かんじ Book.']
+                        self.assertEqual(
+                            'Alpha.\n\nNow  Last.\n\nかんじ Book.',
+                            extract_epub_text('s.epub', archive_bytes=raw))
+                        self.assertEqual(' '.join(parts), ' '.join(_load_bytes(raw).split()))
+                        self.assertEqual(parts, get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2].splitlines())
+                        for aligned in (False, True):
+                            rows, root = _clips(_build(raw, [get_spoken_text(t) for t in parts],
+                                                      qwen=aligned)[0])
+                            # <m><style>Word & more.</style></m> produces no SMIL clip;
+                            # the inline <f:style> stays in the exported DOM for rendering.
+                            self.assertEqual(3, len(rows))
+                            self.assertEqual(['Alpha.', 'Now inside. Last.'], [r[1] for r in rows[:2]])
+                            self.assertEqual(['Word & more.', 'inside.', 'Secret.'],
+                                             [''.join(e.itertext()) for e in root.iter(f'{{{ns}}}{tag}')])
+                    else:
+                        parts = ['Alpha.', 'Word & more.', 'Now inside. Last.', 'かんじ Book.']
+                        self.assertEqual('\n\n'.join(parts), extract_epub_text('s.epub', archive_bytes=raw))
+                        self.assertEqual(' '.join(parts),
+                                         ' '.join(_load_bytes(raw).split()))
+                        self.assertEqual(parts, get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2].splitlines())
+                        for aligned in (False, True):
+                            rows, root = _clips(_build(raw, [get_spoken_text(t) for t in parts],
+                                                      qwen=aligned)[0])
+                            self.assertEqual(['Alpha.', 'Word & more.'], [r[1] for r in rows[:2]])
+                            self.assertEqual(['Word & more.', 'inside.', 'Secret.'],
+                                             [''.join(e.itertext()) for e in root.iter(f'{{{ns}}}{tag}')])
+
+    def test_inline_svg_style_and_script_skipped_with_legacy_export_compatibility(self):
+        # #3966: import, alignment, and read-along export agree on skipping CSS
+        # and JS inside inline <svg>, keeping <text> and <title>, and still
+        # exporting pre-fix saved scripts that contain the SVG CSS line.
+        svg_unprefixed = (
+            '<p>The mill stood by the river.</p>'
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">'
+            '<style>.wheel { fill: red }</style>'
+            '<script>var wheel = 1;</script>'
+            '<title>Waterwheel</title>'
+            '<text x="1" y="5">Mill</text>'
+            '</svg>'
+            '<p>The boy walked home.</p>'
+        )
+        svg_prefixed = (
+            '<p>The mill stood by the river.</p>'
+            '<s:svg xmlns:s="http://www.w3.org/2000/svg" viewBox="0 0 9 9">'
+            '<s:style>.wheel { fill: red }</s:style>'
+            '<s:script>var wheel = 1;</s:script>'
+            '<s:title>Waterwheel</s:title>'
+            '<s:text x="1" y="5">Mill</s:text>'
+            '</s:svg>'
+            '<p>The boy walked home.</p>'
+        )
+        expected_parts = ['The mill stood by the river.', 'Waterwheel Mill', 'The boy walked home.']
+        legacy_parts = [
+            'The mill stood by the river.',
+            '.wheel { fill: red } var wheel = 1; Waterwheel Mill',
+            'The boy walked home.',
+        ]
+        for label, body in (('unprefixed', svg_unprefixed), ('prefixed', svg_prefixed)):
+            raw = make_epub(body, toc_links=[('ch1.xhtml', 'The mill')])
+            with self.subTest(label=label):
+                extracted = extract_epub_text('mill.epub', archive_bytes=raw)
+                self.assertEqual('\n\n'.join(expected_parts), extracted)
+                self.assertNotIn('.wheel', extracted)
+                self.assertNotIn('var wheel', extracted)
+                loaded = ' '.join(_load_bytes(raw).split())
+                self.assertEqual(' '.join(expected_parts), loaded)
+                self.assertEqual(expected_parts,
+                                 [seg['text'] for seg in get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[1]])
+                for qwen in (False, True):
+                    rows, root = _clips(_build(raw, [get_spoken_text(p) for p in expected_parts], qwen=qwen)[0])
+                    # The exported XHTML keeps <style> and <script> intact for rendering
+                    # while SMIL clips map the three spoken segments.
+                    self.assertEqual(3, len(rows))
+                    self.assertEqual('The mill stood by the river.', rows[0][1])
+                    self.assertIn('Waterwheel', rows[1][1])
+                    self.assertIn('Mill', rows[1][1])
+                    self.assertEqual('The boy walked home.', rows[2][1])
+                    self.assertEqual(['.wheel { fill: red }'],
+                                     [''.join(e.itertext()) for e in root.iter('{http://www.w3.org/2000/svg}style')])
+                    legacy_rows, _ = _clips(_build(raw, [get_spoken_text(p) for p in legacy_parts], qwen=qwen)[0])
+                    self.assertEqual(3, len(legacy_rows))
+        # A graphic without words of its own: the CSS was the only spoken text,
+        # and both timings still export the script that holds it.
+        for tag in ('style', 'script'):
+            raw = make_epub(
+                f'<p>Alpha one.</p><svg xmlns="http://www.w3.org/2000/svg"><{tag}>.wheel {{ fill: red }}</{tag}>'
+                '<path d="M0 0h9"/></svg><p>Beta two.</p>', toc_links=[('ch1.xhtml', 'Alpha')])
+            for parts in (['Alpha one.', 'Beta two.'], ['Alpha one.', '.wheel { fill: red }', 'Beta two.']):
+                for qwen in (False, True):
+                    with self.subTest(tag=tag, parts=len(parts), qwen=qwen):
+                        rows, _ = _clips(_build(raw, [get_spoken_text(p) for p in parts], qwen=qwen)[0])
+                        self.assertEqual(parts, [row[1] for row in rows])
+        # Legacy Qwen export keeps foreign ruby spacing consistent with _visible_pieces.
+        ruby_svg = make_epub(
+            '<svg xmlns="http://www.w3.org/2000/svg"><text>Alpha</text>'
+            f'<ruby xmlns="{XHTML_NS}"><svg xmlns="http://www.w3.org/2000/svg"><style>.wheel {{}}</style></svg>'
+            '<rt>Note</rt></ruby><text>Beta</text></svg>',
+            toc_links=[('ch1.xhtml', 'Alpha')])
+        ruby_legacy_rows, _ = _clips(_build(ruby_svg, [get_spoken_text('Alpha .wheel {} Beta')], qwen=True)[0])
+        self.assertEqual(['Alpha .wheel {} Note Beta'], [row[1] for row in ruby_legacy_rows])
+        # Headless XHTML with style-only prefixed SVG hits load_epub's
+        # un-omitted branch (hidden_scan.omitted is False) and still skips CSS.
+        headless_prefixed = (
+            f'<html xmlns="{XHTML_NS}"><body><p>Alpha.</p>'
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:s="http://www.w3.org/2000/svg">'
+            '<s:style>.wheel { fill: red }</s:style></svg></body></html>'
+        )
+        raw_headless = make_epub('', raw_document=headless_prefixed, toc_links=[])
+        self.assertEqual('Alpha.', extract_epub_text('headless.epub', archive_bytes=raw_headless))
+        self.assertEqual('Alpha.', ' '.join(_load_bytes(raw_headless).split()))
+        self.assertEqual(['Alpha.'], [seg['text'] for seg in get_xhtml_segments(raw_headless, 'OEBPS/ch1.xhtml')[1]])
 
     def test_adjacent_blocks_and_loose_words(self):
         for tag in ('aside', 'figcaption', 'figure', 'header', 'footer', 'nav', 'main',

@@ -438,6 +438,18 @@ class AlignmentDosPropertyTests(unittest.TestCase):
         self.assertEqual(''.join(token for token in re.split('[- ]', marked) if re.search("[ab&'\u2019]", token)),
                          ''.join(marked_display))
 
+    @given(parts=st.lists(st.sampled_from([
+        'Mr.', 'dr.', 'Jr', 'then', '\u0130', '*', '...', '\u2026', '/', '&', "'", '\u2018', '\u2019', '-', ' ']),
+        min_size=1, max_size=9))
+    @example(parts=['\u2018', 'Mr.', '\u2019', '\u2026', 'then'])
+    @example(parts=['\u2018', 'dr.', '\u2019', '/', '\u2018', 'Mr.', '\u2019'])
+    def test_every_normalized_word_keeps_its_exact_source_span(self, parts):
+        tokens = alignment.split_compounds(''.join(parts))
+        display, words = alignment.get_source_word_lists(''.join(parts))
+        self.assertEqual([word for token in tokens for word in alignment.to_words(token)], words)
+        self.assertEqual(''.join(token for token in tokens if alignment.to_words(token)), ''.join(display))
+        self.assertTrue(all(display))
+
     @given(values=st.lists(st.text(alphabet='a=<> ', max_size=40), min_size=1, max_size=12),
            quote=st.sampled_from(['"', "'"]))
     @example(values=['<=', '><', '==='], quote="'")
